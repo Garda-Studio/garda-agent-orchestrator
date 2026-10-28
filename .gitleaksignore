@@ -1,0 +1,26 @@
+# Reviewed historical false positives only; no path-wide or rule-wide exclusions.
+# Fingerprints bind the immutable commit, exact file, rule and line.
+# 17 SHA256 entries in package/source/compiled-module provenance maps:
+223a1a9df1aed7838b4285314d47cb4e50bdbeae:config/release-package-surface-baseline.json:generic-api-key:658
+fdf50653a04838533b3a430e984e68a4bf35b31f:config/release-package-surface-baseline.json:generic-api-key:1211
+fdf50653a04838533b3a430e984e68a4bf35b31f:config/release-package-surface-baseline.json:generic-api-key:1235
+fdf50653a04838533b3a430e984e68a4bf35b31f:config/release-package-surface-baseline.json:generic-api-key:368
+fdf50653a04838533b3a430e984e68a4bf35b31f:config/release-package-surface-baseline.json:generic-api-key:376
+fdf50653a04838533b3a430e984e68a4bf35b31f:config/release-package-surface-baseline.json:generic-api-key:439
+fdf50653a04838533b3a430e984e68a4bf35b31f:config/release-package-surface-baseline.json:generic-api-key:618
+fdf50653a04838533b3a430e984e68a4bf35b31f:config/release-package-surface-baseline.json:generic-api-key:742
+cf3fbe1eecb5dcee08f200d43514e15b3d65ac20:docs/task-resume-context-baseline.json:generic-api-key:24
+cf3fbe1eecb5dcee08f200d43514e15b3d65ac20:docs/task-resume-context-baseline.json:generic-api-key:502
+0914aa6ed728f4e44f677577b68d1ddcae059095:config/release-package-surface-baseline.json:generic-api-key:632
+817a0a7ca706e0cc2b95a9410857972cf891a9f6:config/release-package-surface-baseline.json:generic-api-key:1352
+817a0a7ca706e0cc2b95a9410857972cf891a9f6:config/release-package-surface-baseline.json:generic-api-key:418
+817a0a7ca706e0cc2b95a9410857972cf891a9f6:config/release-package-surface-baseline.json:generic-api-key:722
+8306980abf83b9b0ab2e7218810906f2e1181c0b:config/release-package-surface-baseline.json:generic-api-key:1446
+8306980abf83b9b0ab2e7218810906f2e1181c0b:config/release-package-surface-baseline.json:generic-api-key:451
+8306980abf83b9b0ab2e7218810906f2e1181c0b:config/release-package-surface-baseline.json:generic-api-key:734
+
+# Three isolated test vectors: invalid fixture PEM, offline reviewer identity,
+# and the sequential synthetic AWS-id literal used by the redaction test.
+0a0c3896a3ea6dc0574d5c9a12daddd8050ddfe0:tests/node/gates/review/review-output-correction.test.ts:generic-api-key:571
+af26f925687f4d144cdad93cbee9bfabb4c18546:tests/node/gates/split-required/split-required-wip-runtime-handoff.test.ts:private-key:1578
+bd3de18d85f8be596d5986a1595afa3ba1f705c6:tests/node/gates/review-context/build-review-context-routing.test.ts:generic-api-key:627
