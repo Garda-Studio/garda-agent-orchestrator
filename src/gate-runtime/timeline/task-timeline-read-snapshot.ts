@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import * as fs from 'node:fs';
 import { completePathFileIdentitySync, lstatFileIdentitySync } from '../../core/file-stat';
 import * as path from 'node:path';
-import { inspectTrustedWindowsWriteAuthority } from './windows-acl-authority';
+import { inspectTrustedWindowsWriteAuthority, inspectTrustedWindowsDirectoryFilePair } from './windows-acl-authority';
 export { windowsAclOutputHasExplicitWriteGrant } from './windows-acl-authority';
 
 import {
@@ -231,7 +231,7 @@ function isMissingPathError(error: unknown): boolean {
     return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
-function captureEventsRootBoundary(eventsRoot: string, allowMissing: boolean): EventsRootBoundary {
+function captureEventsRootBoundary(eventsRoot: string, allowMissing: boolean, immediateFile?: string): EventsRootBoundary {
     const resolvedEventsRoot = path.resolve(eventsRoot);
     let identity: fs.Stats;
     try {
@@ -249,6 +249,7 @@ function captureEventsRootBoundary(eventsRoot: string, allowMissing: boolean): E
     if (!identity.isDirectory() || identity.isSymbolicLink()) {
         throw new Error(`Task timeline events root must be a non-redirected directory: ${resolvedEventsRoot}`);
     }
+    if (immediateFile) inspectTrustedWindowsDirectoryFilePair(resolvedEventsRoot, immediateFile);
     if (!hasTrustedWriteAuthority(resolvedEventsRoot, identity)) {
         throw new Error(
             'Task timeline events root must retain trusted owner/DACL write authority and not be '
@@ -425,7 +426,7 @@ function readAuthenticatedTaskTimelineBoundedJsonlTail<T>(
     const timelinePath = path.resolve(filePath);
     const taskId = path.basename(timelinePath, path.extname(timelinePath));
     assertTaskTimelinePathMatchesTaskId(timelinePath, taskId);
-    const boundary = captureEventsRootBoundary(path.dirname(timelinePath), false);
+    const boundary = captureEventsRootBoundary(path.dirname(timelinePath), false, timelinePath);
 
     let beforeRead: fs.Stats;
     try {
@@ -743,6 +744,12 @@ function invokeWithinTaskTimelineSnapshot<T>(
 }
 
 export function withTaskTimelineFileReadSnapshot<T>(filePath: string, callback: () => T): T {
+    return withTaskTimelineFileReadSnapshotInternal(filePath, callback, false);
+}
+
+// Only this module's immediate text/exists reads use true. Public callbacks stay lazy:
+// changing a file ACL before the first read must be observed at that first read.
+function withTaskTimelineFileReadSnapshotInternal<T>(filePath: string, callback: () => T, immediateFileRead: boolean): T {
     const timelinePath = path.resolve(filePath);
     const resolvedEventsRoot = path.dirname(timelinePath);
     const snapshotKey = normalizeSnapshotKey(timelinePath);
@@ -750,7 +757,7 @@ export function withTaskTimelineFileReadSnapshot<T>(filePath: string, callback: 
     if (!activeSnapshots) {
         const invocationSnapshots = retainedInvocationTimelineSnapshots() || new Map<string, ActiveTaskTimelineReadSnapshot>();
         return taskTimelineReadSnapshotStorage.run(invocationSnapshots, () => (
-            withTaskTimelineFileReadSnapshot(timelinePath, callback)
+            withTaskTimelineFileReadSnapshotInternal(timelinePath, callback, immediateFileRead)
         ));
     }
     const existing = activeSnapshots.get(snapshotKey);
@@ -759,7 +766,7 @@ export function withTaskTimelineFileReadSnapshot<T>(filePath: string, callback: 
         return invokeWithinTaskTimelineSnapshot(activeSnapshots, existing, snapshotKey, callback);
     }
 
-    const eventsRootBoundary = captureEventsRootBoundary(resolvedEventsRoot, true);
+    const eventsRootBoundary = captureEventsRootBoundary(resolvedEventsRoot, true, immediateFileRead ? timelinePath : undefined);
     const snapshot: ActiveTaskTimelineReadSnapshot = {
         depth: 1,
         eventsRoot: eventsRootBoundary.eventsRoot,
@@ -828,7 +835,7 @@ export function readTaskTimelineFileMetadataSnapshot(filePath: string): TaskTime
 export function taskTimelineAwareFileExists(filePath: string): boolean {
     const snapshot = getActiveSnapshot(filePath);
     if (!snapshot) {
-        return withTaskTimelineFileReadSnapshot(filePath, () => taskTimelineAwareFileExists(filePath));
+        return withTaskTimelineFileReadSnapshotInternal(filePath, () => taskTimelineAwareFileExists(filePath), true);
     }
     const cachedRead = getCachedRead(snapshot);
     if (cachedRead.state === 'invalid') {
@@ -1379,7 +1386,7 @@ function memoizeTaskTimelineSnapshotValue<T>(
 
 export function readTaskTimelineTextFile(filePath: string): string {
     if (!getActiveSnapshot(filePath)) {
-        return withTaskTimelineFileReadSnapshot(filePath, () => readTaskTimelineTextFile(filePath));
+        return withTaskTimelineFileReadSnapshotInternal(filePath, () => readTaskTimelineTextFile(filePath), true);
     }
     const memoized = memoizeTaskTimelineSnapshot(
         filePath,

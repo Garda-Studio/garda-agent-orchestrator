@@ -68,6 +68,7 @@
 
 - Garda Compact keeps large command output manageable: preview Git results, files and searches, then page through or search the retained output.
 - Navigation, CLI startup and report loading do less repeated work through shared reads, caching and lazy loading.
+- On Windows, immediate navigation reads can acquire a directory/file ACL pair together while retaining every object's permission, identity and independent final checks. Small Git object reads combine headers and content in one bounded response. Both paths fall back to the existing readers when complete evidence is unavailable; lazy snapshot callbacks retain their original check boundaries.
 
 ### More reliable reviews and recovery
 

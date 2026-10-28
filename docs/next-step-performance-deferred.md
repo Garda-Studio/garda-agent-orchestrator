@@ -16,6 +16,28 @@ review owners participate in the final dependency check even after their nested
 snapshot closes. Each invocation starts fresh; metadata is not a cross-call cache.
 Standalone gates retain their existing read paths.
 
+On Windows, an owned immediate file read can acquire its directory/file ACL pair
+in one native listing of a bounded leaf directory. Public lazy snapshot callbacks
+and independent object readers retain their original acquisition points. Each consumed object still
+has its own path/identity observation, exact ACL record bytes, write-authority
+verdict and final comparison. A batch is usable only with complete named records,
+zero native failures, stable object identities and unchanged directory membership.
+Large directories, links, non-ASCII paths and unsupported output use the individual
+reader. Final reads remain individual at each validator's original position:
+grouping them could miss a mutation by an intervening dependency callback.
+Only the requested pair is retained: other listed files never become memoized ACL
+authority. Existing observations cannot be replaced by a later pair acquisition.
+No ACL observation survives an invocation.
+
+Navigation can obtain small Git blob headers and contents in one bounded
+`cat-file --batch` response instead of a size query followed by a content query.
+Only complete, matching blob records within the 1 MiB probe limit are evidence;
+accepted responses retain the native final repeat and process-input binding.
+An incomplete, oversized or unavailable optional probe is discarded before the
+original size-first bounded reader supplies the result. Standalone classification
+retains that original reader. The optimization does not omit Git, index, content,
+permission or final-currentness checks.
+
 The new observation does not span the executing resolver of --execute-effects.
 A concrete native WIP regression has a required Git clean filter that keeps the
 first line and a smudge filter that appends a random UUID. Predicting checkout

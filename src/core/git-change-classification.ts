@@ -8,6 +8,9 @@ import { parsePorcelainV1Z, splitNulRecords } from './git-path-output';
 import { normalizeLineEndings } from './line-endings';
 import { isPathInsideRoot, isPathRealpathInsideRoot } from './paths';
 import { DEFAULT_GIT_TIMEOUT_MS } from './subprocess';
+import { isInvocationReadObservationActive } from './invocation-read-observation';
+import { countNextStepWork } from './next-step-measurement';
+import { tryReadSmallInvocationGitBatch } from './invocation-git-observation';
 
 export const GIT_EOL_CHANGE_POLICY = Object.freeze({
     schemaVersion: 1,
@@ -450,7 +453,7 @@ function splitBlobObjectBatches(objectIds: string[], sizes: ReadonlyMap<string, 
     return batches;
 }
 
-function parseBatchBlobContents(output: Buffer, expectedObjectIds: readonly string[]): Map<string, Buffer> {
+function parseBatchBlobContents(output: Buffer, expectedObjectIds: readonly string[], exact = false): Map<string, Buffer> {
     const contents = new Map<string, Buffer>();
     let offset = 0;
     for (const expectedObjectId of expectedObjectIds) {
@@ -458,9 +461,12 @@ function parseBatchBlobContents(output: Buffer, expectedObjectIds: readonly stri
         if (headerEnd < 0) {
             throw new Error('git cat-file --batch returned a truncated object header.');
         }
-        const [objectId, type, rawSize] = output.subarray(offset, headerEnd).toString('utf8').split(/\s+/u);
+        const header = output.subarray(offset, headerEnd).toString('utf8');
+        const [objectId, type, rawSize] = header.split(/\s+/u);
         const size = Number.parseInt(rawSize, 10);
-        if (objectId !== expectedObjectId || type !== 'blob' || !Number.isSafeInteger(size) || size < 0) {
+        if (objectId !== expectedObjectId || type !== 'blob' || !Number.isSafeInteger(size) || size < 0
+            || (exact && (!/^[0-9a-f]{40,64} blob (?:0|[1-9][0-9]*)$/u.test(header)
+                || size > MAX_CLASSIFICATION_CONTENT_BYTES))) {
             throw new Error('git cat-file --batch returned an unexpected object header.');
         }
         const contentStart = headerEnd + 1;
@@ -471,7 +477,20 @@ function parseBatchBlobContents(output: Buffer, expectedObjectIds: readonly stri
         contents.set(objectId, Buffer.from(output.subarray(contentStart, contentEnd)));
         offset = contentEnd + 1;
     }
+    if (exact && offset !== output.length) throw new Error('git cat-file --batch returned trailing content.');
     return contents;
+}
+
+/** Small checked navigation reads need no separate size process: headers and bytes arrive together.
+ * Overflow or unsupported object records retain the original size-first, bounded batch reader. */
+function readSmallBlobBatch(repoRoot: string, objectIds: string[], budget: GitCommandBudget): Map<string, Buffer> | null {
+    countNextStepWork('git_small_blob_batch');
+    const output = tryReadSmallInvocationGitBatch(repoRoot, objectIds, remainingGitCommandTimeoutMs(budget), bytes => {
+        try { parseBatchBlobContents(bytes, objectIds, true); return true; } catch { return false; }
+    });
+    if (output) return parseBatchBlobContents(output, objectIds, true);
+    countNextStepWork('git_small_blob_batch_fallback');
+    return null;
 }
 
 function readBlobContents(
@@ -483,6 +502,11 @@ function readBlobContents(
         [...objectIds].filter((objectId) => /^[0-9a-f]{40,64}$/iu.test(objectId))
     );
     if (uniqueObjectIds.length === 0) return new Map();
+
+    if (isInvocationReadObservationActive()) {
+        const small = readSmallBlobBatch(repoRoot, uniqueObjectIds, budget);
+        if (small) return small;
+    }
 
     const batchInput = `${uniqueObjectIds.join('\n')}\n`;
     const sizes = parseBatchObjectSizes(runGitBinary(repoRoot, ['cat-file', '--batch-check'], {

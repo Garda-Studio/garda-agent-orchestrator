@@ -1051,6 +1051,10 @@ the measurement boundary, not process startup, module loading or build time.
 | subprocess.API.COMMAND | Synchronous child-process duration, grouped by API and fixed command label |
 | work.closed-review-summary:rejected:STAGE | The stage that rejected a saved review result |
 | work.closed-review-summary:binding-mismatch:FIELD | First differing binding field; comparison still short-circuits |
+| work.acl_probe:initial/final:PATH | Logical per-object ACL observations, including owned initial directory/file pairs |
+| work.acl_batch_probe:initial:PATH / work.acl_batch_hit:initial | Initial leaf-directory listings and consumed records of the requested pair; final ACL reads remain individual |
+| work.acl_batch_fallback:STAGE | Unsupported or incomplete pair acquisition; individual checks remain active |
+| work.git_small_blob_batch / work.git_small_blob_batch_fallback | Small-object batch attempts and returns to the original size-first Git reader |
 
 Phase durations and CPU measurements are **inclusive and overlapping**. Do not
 sum nested phases or subprocess API wrappers as independent costs. Repeated

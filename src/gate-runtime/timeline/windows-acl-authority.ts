@@ -1,6 +1,5 @@
-import * as fs from 'node:fs';
 import { createHash } from 'node:crypto';
-import { lstatFileIdentitySync } from '../../core/file-stat';
+import { aclObjectIdentity, sameAclObject, aclEvidenceBytes, captureAclPairEvidence, type WindowsAclBatchEntry, type WindowsAclObjectIdentity } from './windows-acl-batch';
 import { countNextStepWork } from '../../core/next-step-measurement';
 import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead, registerInvocationDependency } from '../../core/invocation-read-observation';
 import { observeDerivationInput, fingerprintObservationData, markDerivationNonCacheable } from '../../core/derivation-observation-recorder';
@@ -120,14 +119,6 @@ const EXPLICIT_SIDS_EVIDENCE_SCRIPT = WINDOWS_NATIVE_POWERSHELL_BOOTSTRAP + [
     'Microsoft.PowerShell.Utility\\ConvertTo-Json -InputObject @{ trusted = $trustedResult; descriptor = $acl.Sddl } -Compress'
 ].join('\n');
 
-interface WindowsAclObjectIdentity {
-    readonly dev: bigint;
-    readonly ino: bigint;
-    readonly mode: bigint;
-    readonly birthtimeNs: bigint;
-    readonly realPath: string;
-}
-
 interface WindowsAclObservation {
     readonly filePath: string;
     readonly identity: WindowsAclObjectIdentity;
@@ -138,28 +129,24 @@ interface WindowsAclObservation {
 }
 
 const INVOCATION_ACL_OBSERVATIONS = createInvocationReadMemoKey<WindowsAclObservation>('windows-acl-observations');
+const OBSERVED_ACL_PATHS = createInvocationReadMemoKey<Set<string>>('observed-windows-acl-paths');
 
-function aclObjectIdentity(filePath: string): WindowsAclObjectIdentity {
-    const stat = lstatFileIdentitySync(filePath, { bigint: true });
-    return Object.freeze({ dev: stat.dev, ino: stat.ino, mode: stat.mode, birthtimeNs: stat.birthtimeNs,
-        realPath: fs.realpathSync.native(filePath) });
-}
-
-function sameAclObject(left: WindowsAclObjectIdentity, right: WindowsAclObjectIdentity): boolean {
-    return left.dev === right.dev && left.ino === right.ino && left.mode === right.mode
-        && left.birthtimeNs === right.birthtimeNs && left.realPath === right.realPath;
-}
-
-function inspectAclObservation(filePath: string, phase: 'initial' | 'final'): WindowsAclObservation {
+function inspectAclObservation(filePath: string, phase: 'initial' | 'final', grouped?: () => WindowsAclBatchEntry | undefined): WindowsAclObservation {
     const identity = aclObjectIdentity(filePath);
     for (let attempt = 0; attempt < ACL_INSPECTION_MAX_ATTEMPTS; attempt += 1) {
         countNextStepWork('acl_probe:' + phase + ':' + filePath);
-        const result = childProcess.spawnSync(path.join(getWindowsSystemDirectory(), 'icacls.exe'), [filePath], {
-            maxBuffer: 256 * 1024, timeout: ACL_INSPECTION_TIMEOUT_MS, windowsHide: true
-        });
-        const bytes = Buffer.isBuffer(result.stdout) ? result.stdout : Buffer.from(String(result.stdout || ''));
+        const entry = attempt === 0 ? grouped?.() : undefined;
+        let bytes = entry && sameAclObject(identity, entry.identity) ? entry.bytes : null;
+        if (bytes) countNextStepWork('acl_batch_hit:initial');
+        if (!bytes) {
+            const result = childProcess.spawnSync(path.join(getWindowsSystemDirectory(), 'icacls.exe'), [filePath], {
+                maxBuffer: 256 * 1024, timeout: ACL_INSPECTION_TIMEOUT_MS, windowsHide: true
+            });
+            if (result.status !== 0 || result.error) continue;
+            bytes = aclEvidenceBytes(filePath, Buffer.isBuffer(result.stdout) ? result.stdout : Buffer.from(String(result.stdout || '')));
+        }
         const output = bytes.toString('utf8');
-        if (result.status !== 0 || result.error || !output.split(/\r?\n/u).some(line => line.lastIndexOf(':(') >= 0)) continue;
+        if (!output.split(/\r?\n/u).some(line => line.lastIndexOf(':(') >= 0)) continue;
         let trusted = !windowsAclOutputHasExplicitWriteGrant(output);
         let fallbackDescriptor: string | null = null;
         let principalWitness: string | null = null;
@@ -190,14 +177,15 @@ function inspectAclObservation(filePath: string, phase: 'initial' | 'final'): Wi
     return Object.freeze({ filePath, identity, trusted: false, outputSha256: null, fallbackDescriptor: null, principalWitness: null });
 }
 
-function inspectInvocationWindowsWriteAuthority(filePath: string): boolean {
+function inspectInvocationWindowsWriteAuthority(filePath: string, grouped?: () => WindowsAclBatchEntry | undefined): boolean {
     const absolute = path.resolve(filePath), memoId = absolute.toLowerCase();
     const observation = memoizeInvocationRead(INVOCATION_ACL_OBSERVATIONS, memoId, () => {
+        memoizeInvocationRead(OBSERVED_ACL_PATHS, '', () => new Set<string>()).value.add(memoId);
         let environmentSha256: string | null = null;
         try { environmentSha256 = fingerprintObservationData(process.env); }
         catch { markDerivationNonCacheable('opaque-acl-environment'); }
         const original = observeDerivationInput('acl-verdict', 1, { path: absolute, platform: process.platform, environmentSha256 },
-            () => inspectAclObservation(absolute, 'initial'), value => fingerprintObservationData({
+            () => inspectAclObservation(absolute, 'initial', grouped), value => fingerprintObservationData({
                 trusted: value.trusted, outputSha256: value.outputSha256, fallbackDescriptor: value.fallbackDescriptor, principalWitness: value.principalWitness,
                 identity: { dev: String(value.identity.dev), ino: String(value.identity.ino), mode: String(value.identity.mode),
                     birthtimeNs: String(value.identity.birthtimeNs), realPath: value.identity.realPath }
@@ -219,6 +207,24 @@ function inspectInvocationWindowsWriteAuthority(filePath: string): boolean {
         throw new Error('Invocation Windows ACL alias changed: ' + absolute);
     }
     return observation.trusted;
+}
+
+/** Used only inside an owned immediate read, after validating the directory type.
+ * No sibling prefetch, no rebaselining, and no grouped final validation. */
+export function inspectTrustedWindowsDirectoryFilePair(directory: string, filePath: string): void {
+    if (process.platform !== 'win32' || !isInvocationReadObservationActive()) return;
+    const parent = path.resolve(directory), file = path.resolve(filePath);
+    if (path.dirname(file) !== parent) return;
+    const observed = memoizeInvocationRead(OBSERVED_ACL_PATHS, '', () => new Set<string>()).value;
+    if (observed.has(parent.toLowerCase()) || observed.has(file.toLowerCase())) return;
+    let batch: ReadonlyMap<string, WindowsAclBatchEntry> | null | undefined;
+    const entry = (target: string) => {
+        // Acquisition runs inside the first acl-verdict observation's native permit.
+        if (batch === undefined) batch = captureAclPairEvidence(parent, file);
+        return batch?.get(target);
+    };
+    inspectInvocationWindowsWriteAuthority(parent, () => entry(parent));
+    if (batch) inspectInvocationWindowsWriteAuthority(file, () => entry(file));
 }
 
 export function inspectTrustedWindowsWriteAuthority(filePath: string): boolean {

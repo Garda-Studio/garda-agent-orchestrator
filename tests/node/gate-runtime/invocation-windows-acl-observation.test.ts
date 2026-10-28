@@ -48,7 +48,7 @@ test('native ACL observations probe file and directory once initially and once f
     const icaclsCalls = Object.entries(measurement!.work)
         .filter(([key]) => key.startsWith('process:') && key.includes(':icacls.exe:'))
         .reduce((total, [, count]) => total + count, 0);
-    assert.equal(icaclsCalls, 4);
+    assert.equal(icaclsCalls, 3, 'one owned initial root/file read plus two independent final checks');
     assert.equal(readTaskTimelineTextFile(file), '{}\n');
 });
 

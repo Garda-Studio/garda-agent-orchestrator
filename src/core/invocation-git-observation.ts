@@ -8,12 +8,14 @@ type NativeExec = (this: unknown, ...args: unknown[]) => unknown;
 type GitValue = string | Buffer | import('node:child_process').SpawnSyncReturns<string | Buffer>;
 type GitObservation = { value: GitValue; fingerprint: string } | { error: unknown; failure: string };
 const GIT_RESULTS = createInvocationReadMemoKey<GitObservation>('git-command-results');
+const SMALL_BATCH_RESULTS = createInvocationReadMemoKey<GitObservation | null>('git-small-batch-results');
 const READ_COMMANDS = new Set(['rev-parse', 'diff', 'ls-files', 'ls-tree', 'status', 'check-ignore', 'cat-file', 'merge-base', 'log', 'show', 'for-each-ref', 'rev-list']);
 const READ_GLOBAL_FLAGS = new Set(['--no-optional-locks', '--no-pager', '--no-replace-objects', '--literal-pathspecs']);
 const CONFIG_READ_ACTIONS = new Set(['--get', '--get-all', '--get-regexp', '--get-urlmatch', '--list', '-l']);
 const CONFIG_READ_FLAGS = new Set(['--null', '-z', '--name-only', '--show-origin', '--show-scope', '--includes',
     '--no-includes', '--local', '--global', '--system', '--worktree', '--fixed-value']);
 let installed = false;
+let currentNativeReaders: ReadonlyMap<string, NativeExec> | null = null;
 
 function readonlyConfigQuery(args: string[]): boolean {
     let actions = 0;
@@ -136,12 +138,49 @@ function sameResult(left: GitObservation, right: GitObservation | null): boolean
     return left.fingerprint === right.fingerprint;
 }
 
+/** Optional discovery is not evidence until its complete bounded response is accepted.
+ * A declined/truncated probe falls back to the ordinary reader, whose own checks stay live. */
+export function tryReadSmallInvocationGitBatch(repoRoot: string, objectIds: readonly string[], timeout: number | undefined,
+    accept: (bytes: Buffer) => boolean): Buffer | null {
+    const original = currentNativeReaders?.get('execFileSync');
+    if (!original || !isInvocationReadObservationActive() || objectIds.length > 256
+        || objectIds.some(id => !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/iu.test(id))) return null;
+    const args: unknown[] = ['git', ['-C', repoRoot, 'cat-file', '--batch'], {
+        input: objectIds.join('\n') + '\n', maxBuffer: 1024 * 1024, timeout, stdio: ['pipe', 'pipe', 'pipe']
+    }];
+    const describe = () => describeProcessInputs({ name: 'execFileSync', args, cwd: process.cwd(), environment: process.env });
+    const input = describe();
+    if (input.opaque) return null;
+    const read = () => capture(() => Reflect.apply(original, undefined, args));
+    const observation = memoizeInvocationRead(SMALL_BATCH_RESULTS, input.text, () => {
+        const candidateRead = () => {
+            const candidate = read();
+            return candidate && 'value' in candidate && Buffer.isBuffer(candidate.value) && accept(Buffer.from(candidate.value)) ? candidate : null;
+        };
+        const assertInputs = () => {
+            const current = describe();
+            if (current.opaque || current.text !== input.text) throw new Error('Recorded Git command inputs changed.');
+        };
+        const entry = observeDerivationInput('process-result', 1, { command: input.text }, candidateRead,
+            value => fingerprintObservationData(value ? { output: value.fingerprint } : { optional_probe_not_consumed: true }),
+            () => { assertInputs(); return candidateRead(); });
+        if (!entry) return null;
+        registerInvocationDependency(entry, () => {
+            assertInputs();
+            if (!sameResult(entry, read())) throw new Error('Invocation Git observation changed: git');
+        });
+        return entry;
+    }).value;
+    return observation && 'value' in observation && Buffer.isBuffer(observation.value) ? Buffer.from(observation.value) : null;
+}
+
 /** Only the synchronous, read-only navigator installs this boundary. Action gates retain live Git reads. */
 export function withInvocationGitReadObservation<T>(callback: () => T): T {
     if (installed) return callback();
     const native = require('node:child_process') as Record<string, NativeExec>;
     const originals = new Map<string, NativeExec>();
     installed = true;
+    currentNativeReaders = originals;
     try {
         for (const name of ['execFileSync', 'spawnSync']) {
             const original = native[name]; originals.set(name, original);
@@ -177,6 +216,7 @@ export function withInvocationGitReadObservation<T>(callback: () => T): T {
         return callback();
     } finally {
         for (const [name, original] of originals) native[name] = original;
+        currentNativeReaders = null;
         installed = false;
     }
 }
