@@ -31,6 +31,10 @@ test('long-history navigator instrumentation preserves its route and output and 
     assert.equal(observed[0], observed[1]);
     const stable = (result: typeof plain) => { const { generated_utc: _time, ...rest } = result; return rest; };
     assert.deepEqual(stable(measured), stable(plain));
+    assert.equal(measurement?.runtime?.diagnostics_version, 2);
+    assert.equal(measurement?.runtime?.phase_timings, 'inclusive');
+    assert.ok(measurement!.cpu_ms!.total.user >= 0);
+    assert.ok(Object.keys(measurement!.phases_ms).some(key => key.startsWith('subprocess.')));
     assert.equal(measurement?.work.audit, 1);
     assert.equal(measurement?.work.timeline_verify, 1);
     assert.equal(measurement?.work.timeline_parse, 1);

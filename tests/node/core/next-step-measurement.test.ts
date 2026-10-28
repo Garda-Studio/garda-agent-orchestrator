@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { appendTaskEvent, readTaskTimelineBoundedJsonlTail, withTaskTimelineReadSnapshot } from '../../../src/gate-runtime/task-events';
 import { readOrderedTaskEvents } from '../../../src/gates/task-audit/task-audit-summary-lifecycle';
 import { reviewCorrectionWasSuperseded } from '../../../src/gates/next-step/next-step-review-correction-supersession';
-import { countNextStepArrayCopy, withNextStepMeasurement, type NextStepMeasurement } from '../../../src/core/next-step-measurement';
+import { measureNextStepPhase, countNextStepArrayCopy, withNextStepMeasurement, type NextStepMeasurement } from '../../../src/core/next-step-measurement';
 
 test('measurement counts actual direct and helper process boundaries and restores native functions', () => {
     const native = require('node:child_process') as typeof import('node:child_process');
@@ -206,4 +206,74 @@ test('cached timeline consumers count every copied event while preserving their 
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
     }
+});
+
+test('phase diagnostics expose inclusive wall time and parent CPU without changing results', () => {
+    let measurement: NextStepMeasurement | undefined;
+    const result = withNextStepMeasurement(() => measureNextStepPhase('outer', () =>
+        measureNextStepPhase('inner', () => 42)), value => { measurement = value; });
+    assert.equal(result, 42);
+    assert.equal(measurement?.runtime?.diagnostics_version, 2);
+    assert.equal(measurement?.runtime?.phase_timings, 'inclusive');
+    assert.equal(measurement?.runtime?.cpu_scope, 'parent_process');
+    assert.equal(measurement?.runtime?.node_version, process.version);
+    assert.ok(Number.isFinite(Date.parse(measurement!.runtime!.started_utc)));
+    for (const key of ['total', 'outer', 'inner']) {
+        assert.equal(measurement?.work[key], 1);
+        assert.ok(measurement!.phases_ms[key] >= 0);
+        const cpu = measurement!.cpu_ms![key];
+        assert.ok(Number.isFinite(cpu.user) && cpu.user >= 0);
+        assert.ok(Number.isFinite(cpu.system) && cpu.system >= 0);
+    }
+    assert.ok(measurement!.phases_ms.total >= measurement!.phases_ms.outer);
+    assert.ok(measurement!.phases_ms.outer >= measurement!.phases_ms.inner);
+    assert.ok(measurement!.runtime!.rss_before_bytes! > 0);
+    assert.ok(measurement!.runtime!.rss_after_bytes! > 0);
+});
+
+test('CPU diagnostics unavailable preserves original success and exception', t => {
+    t.mock.method(process, 'cpuUsage', () => { throw new Error('CPU sample unavailable'); });
+    const failure = new Error('native failure');
+    let measurement: NextStepMeasurement | undefined;
+    assert.equal(withNextStepMeasurement(() => 42, value => { measurement = value; }), 42);
+    assert.equal(measurement!.work.cpu_measurement_unavailable, 2);
+    assert.deepEqual(measurement!.cpu_ms, {});
+    assert.throws(() => withNextStepMeasurement(() => { throw failure; }, () => {}), error => error === failure);
+});
+
+test('disabled diagnostics do not sample CPU or replace native process functions', t => {
+    const prior = process.env.GARDA_NEXT_STEP_TIMING;
+    delete process.env.GARDA_NEXT_STEP_TIMING;
+    t.after(() => { if (prior === undefined) delete process.env.GARDA_NEXT_STEP_TIMING; else process.env.GARDA_NEXT_STEP_TIMING = prior; });
+    const native = require('node:child_process') as typeof import('node:child_process');
+    const original = native.spawnSync;
+    let samples = 0;
+    t.mock.method(process, 'cpuUsage', () => { samples++; throw new Error('must not sample'); });
+    assert.equal(withNextStepMeasurement(() => measureNextStepPhase('disabled', () => {
+        assert.equal(native.spawnSync, original); return 42;
+    })), 42);
+    assert.equal(samples, 0);
+});
+
+test('opt-in diagnostics emit only stderr and conceal shell commands and environment values', t => {
+    const prior = process.env.GARDA_NEXT_STEP_TIMING;
+    process.env.GARDA_NEXT_STEP_TIMING = '1';
+    t.after(() => { if (prior === undefined) delete process.env.GARDA_NEXT_STEP_TIMING; else process.env.GARDA_NEXT_STEP_TIMING = prior; });
+    let stdout = '', stderr = '';
+    t.mock.method(process.stdout, 'write', (text: string) => { stdout += text; return true; });
+    t.mock.method(process.stderr, 'write', (text: string) => { stderr += text; return true; });
+    const native = require('node:child_process') as typeof import('node:child_process');
+    const secret = 'secret-diagnostic-command-7289';
+    // A harmless real shell command; its argument and environment must remain concealed.
+    const command = '"' + process.execPath + '" -e "process.stdout.write(\'' + secret + '\')"';
+    const output = withNextStepMeasurement(() => native.execSync(command, {
+        encoding: 'utf8', env: { ...process.env, DIAGNOSTIC_SECRET: secret }
+    }));
+    assert.equal(output, secret);
+    assert.equal(stdout, '');
+    assert.ok(stderr.startsWith('GARDA_NEXT_STEP_TIMING '));
+    assert.equal(stderr.includes(secret), false);
+    const value = JSON.parse(stderr.slice('GARDA_NEXT_STEP_TIMING '.length)) as NextStepMeasurement;
+    assert.ok(value.phases_ms['subprocess.execSync.shell'] >= 0);
+    assert.ok(value.cpu_ms!['subprocess.execSync.shell'].user >= 0);
 });

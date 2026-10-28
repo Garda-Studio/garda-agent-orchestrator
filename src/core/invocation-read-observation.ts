@@ -1,3 +1,4 @@
+import { measureNextStepPhase } from './next-step-measurement';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { types } from 'node:util';
 import { captureInvocationMemoTrace, replayInvocationMemoTrace, type ObservationTrace } from './derivation-observation-recorder';
@@ -36,22 +37,24 @@ function throwObservedFailure(observation: InvocationReadObservation): void {
 }
 
 function assertObservationCurrent(observation: InvocationReadObservation): void {
-    throwObservedFailure(observation);
-    if (observation.validating) {
-        failObservation(observation, new Error('Invocation dependency validation cannot be re-entered.'));
-    }
-    observation.validating = true;
-    try {
-        // A live iterator also validates dependencies registered by an earlier validator.
-        for (const validate of observation.dependencies.values()) {
-            validate();
-            throwObservedFailure(observation);
+    return measureNextStepPhase('invocation.dependency_validation', () => {
+        throwObservedFailure(observation);
+        if (observation.validating) {
+            failObservation(observation, new Error('Invocation dependency validation cannot be re-entered.'));
         }
-    } catch (error: unknown) {
-        failObservation(observation, error);
-    } finally {
-        observation.validating = false;
-    }
+        observation.validating = true;
+        try {
+            // A live iterator also validates dependencies registered by an earlier validator.
+            for (const validate of observation.dependencies.values()) {
+                validate();
+                throwObservedFailure(observation);
+            }
+        } catch (error: unknown) {
+            failObservation(observation, error);
+        } finally {
+            observation.validating = false;
+        }
+    });
 }
 
 function closeObservation(observation: InvocationReadObservation): void {

@@ -2,9 +2,16 @@ import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { types } from 'node:util';
 
+export interface NextStepCpuMilliseconds { user: number; system: number }
 export interface NextStepMeasurement {
     phases_ms: Record<string, number>;
     work: Record<string, number>;
+    cpu_ms?: Record<string, NextStepCpuMilliseconds>;
+    runtime?: {
+        diagnostics_version: 2; node_version: string; platform: string; arch: string; pid: number;
+        started_utc: string; phase_timings: 'inclusive'; cpu_scope: 'parent_process';
+        rss_before_bytes?: number; rss_after_bytes?: number;
+    };
 }
 let active: NextStepMeasurement | null = null;
 
@@ -24,13 +31,28 @@ export function countNextStepArrayCopy<T>(name: string, value: T): T {
     return value;
 }
 
+function readCpuUsage(): NodeJS.CpuUsage | null {
+    try { return process.cpuUsage(); } catch { countNextStepWork('cpu_measurement_unavailable'); return null; }
+}
+function readResidentBytes(): number | undefined {
+    try { return process.memoryUsage().rss; } catch { return undefined; }
+}
+
 export function measureNextStepPhase<T>(name: string, action: () => T): T {
     if (!active) return action();
     const measurement = active;
-    const started = performance.now();
+    const started = performance.now(), cpuStarted = readCpuUsage();
     countNextStepWork(name);
     try { return action(); } finally {
         measurement.phases_ms[name] = (measurement.phases_ms[name] || 0) + performance.now() - started;
+        const cpuEnded = readCpuUsage();
+        if (cpuStarted && cpuEnded) {
+            const user = (cpuEnded.user - cpuStarted.user) / 1000, system = (cpuEnded.system - cpuStarted.system) / 1000;
+            if (Number.isFinite(user) && Number.isFinite(system) && user >= 0 && system >= 0) {
+                const phases = measurement.cpu_ms ??= {}, prior = phases[name] ?? { user: 0, system: 0 };
+                phases[name] = { user: prior.user + user, system: prior.system + system };
+            }
+        }
     }
 }
 
@@ -70,6 +92,13 @@ export function describeProcessInputs(inputs: unknown, visit?: (kind: 'value' | 
     return { text, opaque };
 }
 
+// Fixed labels keep shell strings, arguments and environment values out of timing keys.
+function processDiagnosticLabel(api: string, command: unknown): string {
+    if (api === 'execSync') return 'shell';
+    const name = typeof command === 'string' ? path.basename(command).toLowerCase() : '';
+    return /^(?:git|node|icacls|cmd|powershell|pwsh|bash|sh|wsl)(?:\.exe)?$/u.test(name) ? name : 'other';
+}
+
 // Capture the synchronous Node boundary, including callers that bypass our Git helper.
 // Navigation is synchronous; restore every function before returning or throwing.
 function captureProcessWork(): () => void {
@@ -86,10 +115,10 @@ function captureProcessWork(): () => void {
         for (const name of ['spawnSync', 'execFileSync', 'execSync']) {
             const original = native[name]; originals.set(name, original);
             native[name] = function (this: unknown, ...args: unknown[]): unknown {
+                const command = processDiagnosticLabel(name, args[0]);
                 try {
                     const metadata = describeProcessInputs({ args, cwd: process.cwd(), environment: process.env });
                     const digest = createHash('sha256').update(metadata.text).digest('hex');
-                    const command = typeof args[0] === 'string' ? path.basename(args[0]).toLowerCase() : 'opaque-command';
                     if (metadata.opaque) {
                         countNextStepWork('process_metadata_opaque');
                         // Do not merge unknown inputs into a false identical-command bucket.
@@ -98,7 +127,7 @@ function captureProcessWork(): () => void {
                         countNextStepWork('process:' + name + ':' + command + ':' + digest);
                     }
                 } catch { countNextStepWork('process_measurement_unavailable'); }
-                return Reflect.apply(original, this, args);
+                return measureNextStepPhase('subprocess.' + name + '.' + command, () => Reflect.apply(original, this, args));
             };
         }
     } catch { restore(); countNextStepWork('process_measurement_unavailable'); }
@@ -164,7 +193,11 @@ function capturePayloadWork(): () => void {
 
 export function withNextStepMeasurement<T>(action: () => T, receive?: (value: NextStepMeasurement) => void): T {
     if (active || (!receive && process.env.GARDA_NEXT_STEP_TIMING !== '1')) return action();
-    const measurement: NextStepMeasurement = { phases_ms: {}, work: {} };
+    const measurement: NextStepMeasurement = { phases_ms: {}, work: {}, cpu_ms: {}, runtime: {
+        diagnostics_version: 2, node_version: process.version, platform: process.platform, arch: process.arch,
+        pid: process.pid, started_utc: new Date().toISOString(), phase_timings: 'inclusive', cpu_scope: 'parent_process',
+        rss_before_bytes: readResidentBytes()
+    } };
     active = measurement;
     const restoreProcessWork = captureProcessWork();
     const restorePayloadWork = capturePayloadWork();
@@ -172,6 +205,7 @@ export function withNextStepMeasurement<T>(action: () => T, receive?: (value: Ne
         restorePayloadWork();
         restoreProcessWork();
         active = null;
+        if (measurement.runtime) measurement.runtime.rss_after_bytes = readResidentBytes();
         // Diagnostics must never change a navigation result or mask its original exception.
         try {
             receive?.(measurement);

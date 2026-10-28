@@ -11,7 +11,7 @@ function child(scenario: string, root?: string, preload = true) {
     const result = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024 });
     assert.equal(result.status, 0, scenario + ': ' + result.stdout + result.stderr);
 }
-for (const scenario of ['loaded-json-replaced', 'native-json-error', 'loaded-dependency-replaced', 'final-source-replaced', 'module-instance-replaced', 'same-byte-file-replaced',
+for (const scenario of ['diagnostics', 'loaded-json-replaced', 'native-json-error', 'loaded-dependency-replaced', 'final-source-replaced', 'module-instance-replaced', 'same-byte-file-replaced',
     'real-reducer-replaced', 'real-renderer-replaced']) {
     test('shared loaded code authority: ' + scenario, { timeout: 130000 }, () => child(scenario));
 }

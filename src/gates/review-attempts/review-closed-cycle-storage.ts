@@ -73,7 +73,12 @@ const bindingKeys: ReadonlyArray<keyof ClosedReviewNavigationBinding> = ['task_i
     'preflight_domain_fingerprints_sha256', 'normalized_guard_config_sha256', 'authenticated_restart_event_sha256',
     'covered_review_event_sha256', 'covered_review_line_ordinal', 'semantic_query_sha256'];
 export function equalClosedReviewBindings(left: ClosedReviewNavigationBinding, right: ClosedReviewNavigationBinding): boolean {
-    return bindingKeys.every(key => { countNextStepWork('visit:closed-review-summary:binding'); return left[key] === right[key]; });
+    return bindingKeys.every(key => {
+        countNextStepWork('visit:closed-review-summary:binding');
+        const equal = left[key] === right[key];
+        if (!equal) countNextStepWork('closed-review-summary:binding-mismatch:' + key);
+        return equal;
+    });
 }
 function validateBinding(value: unknown): asserts value is ClosedReviewNavigationBinding {
     if (!record(value) || Object.keys(value).length !== bindingKeys.length
@@ -245,23 +250,36 @@ export function readClosedReviewHistory(input: { repoRoot: string; binding: Clos
     query: VerifiedClosedReviewQuery;
     /** Authenticate selected current/reference evidence via exact index, even for a valid summary. */
     validateCurrentReferences: () => boolean }): ReviewCycleGuardReadEvaluationResult | null {
+    // Fixed stage labels explain fallback without disclosing evidence, digests or errors.
+    let stage = 'query';
+    const rejected = () => { countNextStepWork('closed-review-summary:rejected:' + stage); return null; };
     try {
         validateQuery(input.query, input.binding);
+        stage = 'publication';
         const paths = closedReviewPaths(input.repoRoot, input.binding.task_id), publication = input.query.latestPublication;
         if (!validPublication(publication, paths, input.binding.task_id)
             || publication.details.semantic_query_sha256 !== input.query.semanticQuerySha256
             || publication.details.source_event_sha256 !== input.query.source.sha256
-            || publication.details.source_line_ordinal !== input.query.source.lineOrdinal) return null;
+            || publication.details.source_line_ordinal !== input.query.source.lineOrdinal) return rejected();
+        stage = 'authentication';
         const auth = resolveClosedReviewAuthentication(input.repoRoot, false);
-        if (auth.repoRealpath !== input.binding.repo_realpath || auth.gitDirectoryRealpath !== input.binding.git_directory_realpath) return null;
+        stage = 'workspace';
+        if (auth.repoRealpath !== input.binding.repo_realpath || auth.gitDirectoryRealpath !== input.binding.git_directory_realpath) return rejected();
+        stage = 'navigation-bytes';
         const bytes = readClosedReviewBytes(paths.root, paths.navigation, CLOSED_REVIEW_NAVIGATION_LIMIT);
-        if (!bytes || closedReviewDigest(bytes) !== publication.details.navigation_sha256) return null;
+        if (!bytes || closedReviewDigest(bytes) !== publication.details.navigation_sha256) return rejected();
+        stage = 'envelope';
         const value = decodeClosedReviewEnvelope(auth, 'navigation', bytes) as ClosedReviewCompactDocument;
+        stage = 'document-schema';
         if (value.schema_version !== 1 || value.reducer_version !== CLOSED_REVIEW_REDUCER_VERSION || value.available !== true
-            || value.unavailable_reason !== null || !value.result || !record(value.result.evaluation)) return null;
+            || value.unavailable_reason !== null || !value.result || !record(value.result.evaluation)) return rejected();
+        stage = 'binding-schema';
         validateBinding(value.binding);
-        if (!equalClosedReviewBindings(value.binding, input.binding) || !input.validateCurrentReferences()) return null;
+        stage = 'binding';
+        if (!equalClosedReviewBindings(value.binding, input.binding)) return rejected();
+        stage = 'current-references';
+        if (!input.validateCurrentReferences()) return rejected();
         countNextStepWork('closed-review-summary:accepted');
         return value.result; // Parsed per invocation; no retained mutable authority escapes.
-    } catch { countNextStepWork('closed-review-summary:native-fallback'); return null; }
+    } catch { countNextStepWork('closed-review-summary:native-fallback'); return rejected(); }
 }

@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { canonicalFilePathSync, lstatFileIdentitySync, statFileIdentitySync } from './file-stat';
-import { countNextStepWork } from './next-step-measurement';
+import { countNextStepWork, measureNextStepPhase } from './next-step-measurement';
 import { observeDerivationInput, fingerprintObservationData, markDerivationNonCacheable } from './derivation-observation-recorder';
 import {
     createInvocationReadMemoKey, isInvocationReadObservationActive,
@@ -72,31 +72,33 @@ function sameResult<T>(left: InvocationObservedValue<T>, right: InvocationObserv
 }
 
 function capturePath(filePath: string): InvocationPathObservation {
-    const stat = attempt(() => Object.freeze(fs.lstatSync(filePath)));
-    const identity = attempt(() => {
-        observedInvocationValue(stat);
-        return Object.freeze(lstatFileIdentitySync(filePath, { bigint: true }));
+    return measureNextStepPhase('file.path_probe', () => {
+        const stat = attempt(() => Object.freeze(fs.lstatSync(filePath)));
+        const identity = attempt(() => {
+            observedInvocationValue(stat);
+            return Object.freeze(lstatFileIdentitySync(filePath, { bigint: true }));
+        });
+        const realPath = attempt(() => {
+            const entry = observedInvocationValue(stat);
+            // Directory and symlink spelling is persisted by scope fingerprints.
+            return entry.isFile() ? canonicalFilePathSync(filePath) : fs.realpathSync(filePath);
+        });
+        const linkTarget = attempt(() => observedInvocationValue(stat).isSymbolicLink() ? fs.readlinkSync(filePath) : null);
+        const targetStat = attempt(() => {
+            observedInvocationValue(realPath);
+            return Object.freeze(fs.statSync(filePath));
+        });
+        const completeTargetStat = attempt(() => {
+            const target = observedInvocationValue(targetStat);
+            return process.platform === 'win32' && target.dev === 0 && (target.isFile() || target.isDirectory())
+                ? Object.freeze(statFileIdentitySync(filePath)) : target;
+        });
+        const targetIdentity = attempt(() => {
+            observedInvocationValue(targetStat);
+            return Object.freeze(statFileIdentitySync(filePath, { bigint: true }));
+        });
+        return Object.freeze({ path: filePath, stat, identity, realPath, linkTarget, targetStat, completeTargetStat, targetIdentity });
     });
-    const realPath = attempt(() => {
-        const entry = observedInvocationValue(stat);
-        // Directory and symlink spelling is persisted by scope fingerprints.
-        return entry.isFile() ? canonicalFilePathSync(filePath) : fs.realpathSync(filePath);
-    });
-    const linkTarget = attempt(() => observedInvocationValue(stat).isSymbolicLink() ? fs.readlinkSync(filePath) : null);
-    const targetStat = attempt(() => {
-        observedInvocationValue(realPath);
-        return Object.freeze(fs.statSync(filePath));
-    });
-    const completeTargetStat = attempt(() => {
-        const target = observedInvocationValue(targetStat);
-        return process.platform === 'win32' && target.dev === 0 && (target.isFile() || target.isDirectory())
-            ? Object.freeze(statFileIdentitySync(filePath)) : target;
-    });
-    const targetIdentity = attempt(() => {
-        observedInvocationValue(targetStat);
-        return Object.freeze(statFileIdentitySync(filePath, { bigint: true }));
-    });
-    return Object.freeze({ path: filePath, stat, identity, realPath, linkTarget, targetStat, completeTargetStat, targetIdentity });
 }
 
 function observationErrorData(error: unknown): unknown {
@@ -127,16 +129,18 @@ function pathObservationFingerprint(observation: InvocationPathObservation): str
 }
 
 function assertPathCurrent(original: InvocationPathObservation): void {
-    const current = capturePath(original.path);
-    if (!sameResult(original.stat, current.stat, sameStat)
-        || !sameResult(original.identity, current.identity, sameStat)
-        || !sameResult(original.realPath, current.realPath, (a, b) => a === b)
-        || !sameResult(original.linkTarget, current.linkTarget, (a, b) => a === b)
-        || !sameResult(original.targetStat, current.targetStat, sameStat)
-        || !sameResult(original.completeTargetStat, current.completeTargetStat, sameStat)
-        || !sameResult(original.targetIdentity, current.targetIdentity, sameStat)) {
-        throw new Error('Invocation file observation changed: ' + original.path);
-    }
+    return measureNextStepPhase('file.path_validation', () => {
+        const current = capturePath(original.path);
+        if (!sameResult(original.stat, current.stat, sameStat)
+            || !sameResult(original.identity, current.identity, sameStat)
+            || !sameResult(original.realPath, current.realPath, (a, b) => a === b)
+            || !sameResult(original.linkTarget, current.linkTarget, (a, b) => a === b)
+            || !sameResult(original.targetStat, current.targetStat, sameStat)
+            || !sameResult(original.completeTargetStat, current.completeTargetStat, sameStat)
+            || !sameResult(original.targetIdentity, current.targetIdentity, sameStat)) {
+            throw new Error('Invocation file observation changed: ' + original.path);
+        }
+    });
 }
 
 /** Observe every lexical alias and ancestor, even when content is shared by real path. */
@@ -167,48 +171,50 @@ export function invocationExpectedStatMatches(observation: InvocationPathObserva
 }
 
 function captureContent(observation: InvocationPathObservation): InvocationFileContent {
-    const filePath = observation.path;
-    const before = observedInvocationValue(observation.targetIdentity);
-    if (!before.isFile()) throw new Error('Invocation input is not a regular file: ' + filePath);
-    const currentPath = statFileIdentitySync(filePath, { bigint: true });
-    if (!sameStat(before, currentPath)) throw new Error('Invocation file changed before read: ' + filePath);
-    const descriptor = fs.openSync(filePath, 'r');
-    try {
-        const descriptorBefore = fs.fstatSync(descriptor, { bigint: true });
-        if (!descriptorBefore.isFile() || !sameStat(before, descriptorBefore)) {
-            throw new Error('Invocation descriptor does not match observed file: ' + filePath);
-        }
-        const retained = before.size <= BigInt(MAX_RETAINED_FILE_BYTES) ? Buffer.allocUnsafe(Number(before.size)) : null;
-        const digest = createHash('sha256'), buffer = Buffer.allocUnsafe(FILE_HASH_BUFFER_BYTES);
-        let total = 0n;
-        while (true) {
-            const count = fs.readSync(descriptor, buffer, 0, buffer.length, null);
-            if (count === 0) break;
-            if (retained) {
-                if (total + BigInt(count) > before.size) throw new Error('Invocation file grew during read: ' + filePath);
-                buffer.copy(retained, Number(total), 0, count);
+    return measureNextStepPhase('file.content_read_hash', () => {
+        const filePath = observation.path;
+        const before = observedInvocationValue(observation.targetIdentity);
+        if (!before.isFile()) throw new Error('Invocation input is not a regular file: ' + filePath);
+        const currentPath = statFileIdentitySync(filePath, { bigint: true });
+        if (!sameStat(before, currentPath)) throw new Error('Invocation file changed before read: ' + filePath);
+        const descriptor = fs.openSync(filePath, 'r');
+        try {
+            const descriptorBefore = fs.fstatSync(descriptor, { bigint: true });
+            if (!descriptorBefore.isFile() || !sameStat(before, descriptorBefore)) {
+                throw new Error('Invocation descriptor does not match observed file: ' + filePath);
             }
-            digest.update(buffer.subarray(0, count));
-            total += BigInt(count);
-        }
-        const descriptorAfter = fs.fstatSync(descriptor, { bigint: true });
-        const pathAfter = statFileIdentitySync(filePath, { bigint: true });
-        if (total !== before.size || !sameStat(descriptorBefore, descriptorAfter) || !sameStat(descriptorAfter, pathAfter)) {
-            throw new Error('Invocation file changed during read: ' + filePath);
-        }
-        assertPathCurrent(observation);
-        countNextStepWork('file_hash:' + filePath);
-        return Object.freeze({
-            sha256: digest.digest('hex').toLowerCase(), size: Number(total), identity: before,
-            copyBytes: () => {
-                if (!retained) throw new Error('Invocation file exceeds the retained byte bound: ' + filePath);
-                return Buffer.from(retained);
+            const retained = before.size <= BigInt(MAX_RETAINED_FILE_BYTES) ? Buffer.allocUnsafe(Number(before.size)) : null;
+            const digest = createHash('sha256'), buffer = Buffer.allocUnsafe(FILE_HASH_BUFFER_BYTES);
+            let total = 0n;
+            while (true) {
+                const count = fs.readSync(descriptor, buffer, 0, buffer.length, null);
+                if (count === 0) break;
+                if (retained) {
+                    if (total + BigInt(count) > before.size) throw new Error('Invocation file grew during read: ' + filePath);
+                    buffer.copy(retained, Number(total), 0, count);
+                }
+                digest.update(buffer.subarray(0, count));
+                total += BigInt(count);
             }
-        });
-    } finally {
-        try { fs.closeSync(descriptor); }
-        catch { /* Hash descriptor cleanup retains the existing best-effort behavior. */ }
-    }
+            const descriptorAfter = fs.fstatSync(descriptor, { bigint: true });
+            const pathAfter = statFileIdentitySync(filePath, { bigint: true });
+            if (total !== before.size || !sameStat(descriptorBefore, descriptorAfter) || !sameStat(descriptorAfter, pathAfter)) {
+                throw new Error('Invocation file changed during read: ' + filePath);
+            }
+            assertPathCurrent(observation);
+            countNextStepWork('file_hash:' + filePath);
+            return Object.freeze({
+                sha256: digest.digest('hex').toLowerCase(), size: Number(total), identity: before,
+                copyBytes: () => {
+                    if (!retained) throw new Error('Invocation file exceeds the retained byte bound: ' + filePath);
+                    return Buffer.from(retained);
+                }
+            });
+        } finally {
+            try { fs.closeSync(descriptor); }
+            catch { /* Hash descriptor cleanup retains the existing best-effort behavior. */ }
+        }
+    });
 }
 
 /** The content observation is shared across every hash entrypoint and lexical alias. */

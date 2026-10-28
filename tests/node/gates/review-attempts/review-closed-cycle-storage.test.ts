@@ -1,3 +1,4 @@
+import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
 /** Storage tests. Uses native append, integrity, Git, authentication and transactions.
  * Source facts are unit inputs; real record/reuse/A8 ownership stays in the Q1 integration tests.
  */
@@ -157,4 +158,48 @@ test('HMAC is worktree-bound and domain-separated for cadence and guard navigati
     assert.deepEqual(decodeClosedReviewEnvelope(auth, 'cadence', bytes), { task_id: one.taskId, cadence_failed: true });
     assert.throws(() => decodeClosedReviewEnvelope(auth, 'navigation', bytes));
     assert.throws(() => decodeClosedReviewEnvelope(foreign, 'cadence', bytes));
+});
+
+test('closed-summary diagnostics identify rejection stage and first binding mismatch without extra reference reads', t => {
+    const f = fixture(t);
+    const observe = (input: Parameters<typeof readClosedReviewHistory>[0]) => {
+        let measurement: NextStepMeasurement | undefined;
+        const result = withNextStepMeasurement(() => readClosedReviewHistory(input), value => { measurement = value; });
+        return { result, work: measurement!.work };
+    };
+    let references = 0;
+    const validateCurrentReferences = () => { references++; return true; };
+    const missing = observe({ ...f.input(), validateCurrentReferences });
+    assert.equal(missing.result, null);
+    assert.equal(missing.work['closed-review-summary:rejected:publication'], 1);
+    assert.equal(references, 0);
+    publishClosedReviewHistory(f.input());
+    const current = f.input();
+    const accepted = observe({ ...current, validateCurrentReferences });
+    assert.deepEqual(accepted.result, f.read());
+    assert.equal(accepted.work['closed-review-summary:accepted'], 1);
+    assert.equal(accepted.work['visit:closed-review-summary:binding'], 13);
+    assert.equal(references, 1);
+    const mismatched = observe({ ...current, binding: { ...current.binding, producer_bundle_sha256: 'e'.repeat(64),
+        producer_policy_sha256: 'f'.repeat(64) }, validateCurrentReferences });
+    assert.equal(mismatched.result, null);
+    assert.equal(mismatched.work['closed-review-summary:rejected:binding'], 1);
+    assert.equal(mismatched.work['closed-review-summary:binding-mismatch:producer_bundle_sha256'], 1);
+    assert.equal(mismatched.work['closed-review-summary:binding-mismatch:producer_policy_sha256'], undefined);
+    assert.equal(mismatched.work['visit:closed-review-summary:binding'], 4);
+    assert.equal(references, 1);
+    const stale = observe({ ...current, validateCurrentReferences: () => false });
+    assert.equal(stale.result, null);
+    assert.equal(stale.work['closed-review-summary:rejected:current-references'], 1);
+    const thrown = observe({ ...current, validateCurrentReferences: () => { throw new Error('private-reference-data'); } });
+    assert.equal(thrown.result, null);
+    assert.equal(thrown.work['closed-review-summary:rejected:current-references'], 1);
+    assert.equal(thrown.work['closed-review-summary:native-fallback'], 1);
+    assert.equal(JSON.stringify(thrown.work).includes('private-reference-data'), false);
+    const paths = closedReviewPaths(f.root, f.taskId);
+    fs.appendFileSync(paths.navigation, ' ');
+    const changedBytes = observe({ ...current, validateCurrentReferences });
+    assert.equal(changedBytes.result, null);
+    assert.equal(changedBytes.work['closed-review-summary:rejected:navigation-bytes'], 1);
+    assert.equal(references, 1);
 });

@@ -247,5 +247,5 @@ export function readCapturedClosedReviewGuard(input: { repoRoot: string; eventsR
                     return true;
                 } });
         });
-    } catch { return null; }
+    } catch { countNextStepWork('closed-review-summary:rejected:capture'); return null; }
 }

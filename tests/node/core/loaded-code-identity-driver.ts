@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import { createHmac, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { withNextStepMeasurement, type NextStepMeasurement } from '../../../src/core/next-step-measurement';
 import { captureLoadedCodeClosure } from '../../../src/core/loaded-code-identity';
 import { withInvocationReadObservation } from '../../../src/core/invocation-read-observation';
 const scenario = process.argv[2], supplied = process.argv[3];
@@ -30,7 +31,23 @@ function mutate(file: string, before: string, after: string) {
     fs.writeFileSync(file, text.replace(before, after));
 }
 try {
-    if (scenario === 'seed') {
+    if (scenario === 'diagnostics') {
+        writePolicy(); require(policy);
+        let measurement: NextStepMeasurement | undefined;
+        const measured = withNextStepMeasurement(() => withInvocationReadObservation(() => generic().code.sha256),
+            value => { measurement = value; });
+        const plain = withInvocationReadObservation(() => generic().code.sha256);
+        assert.equal(measured, plain);
+        for (const phase of ['code.capture', 'code.initial_graph', 'code.initial_files', 'code.identity_stat',
+            'code.identity_realpath', 'code.file_content', 'code.final_graph', 'invocation.dependency_validation',
+            'file.path_probe', 'file.path_validation', 'file.content_read_hash']) {
+            assert.ok(measurement!.phases_ms[phase] >= 0, phase);
+            assert.ok(measurement!.cpu_ms![phase].user >= 0, phase);
+        }
+        assert.equal(measurement!.work['code.capture'], 1);
+        assert.equal(measurement!.work['code.final_graph'], 1);
+        assert.equal(measurement!.work['invocation.dependency_validation'], 1);
+    } else if (scenario === 'seed') {
         writePolicy(); fs.writeFileSync(keyPath, randomBytes(32));
         const { loaded, code } = generic(); assert.equal(loaded.result(), 'A'); code.assertCurrent();
         const payload = JSON.stringify({ code: code.sha256, result: loaded.result() });

@@ -1021,6 +1021,53 @@ Zero-diff task contract:
 
 ---
 
+## Diagnosing slow next-step calls
+
+Set the process environment variable **GARDA_NEXT_STEP_TIMING=1** for a normal
+next-step invocation. Garda emits one JSON line prefixed with
+**GARDA_NEXT_STEP_TIMING** on stderr; navigator text/JSON on stdout and gate
+decisions remain unchanged. Unset the variable after collecting the affected
+calls. Keep stderr beside any Node CPU profile outside the project when diagnosing
+an installed bundle.
+
+Diagnostics version 2 retains **phases_ms** and **work**, and adds **cpu_ms** and
+**runtime**. Runtime metadata identifies the Node version, platform, PID, UTC start
+time and resident memory before/after navigation. Timings cover navigation inside
+the measurement boundary, not process startup, module loading or build time.
+
+| Field or phase | Meaning |
+|---|---|
+| phases_ms | Cumulative elapsed milliseconds, including synchronous waits |
+| cpu_ms | Cumulative user/system CPU milliseconds of the parent process; child CPU is excluded |
+| code.capture / code.initial_graph / code.initial_files | Loaded-code binding, dependency traversal, and source-file verification |
+| code.identity_stat / code.identity_realpath | File identity and native real-path checks within loaded-code verification |
+| code.file_content / code.native_read | Observed source contents or fallback native file reads |
+| code.final_graph | Later dependency-graph freshness checks |
+| file.path_probe / file.path_validation | Path snapshots and comparisons, including ancestor/alias checks |
+| file.content_read_hash | Content reading, hashing and its integrity checks |
+| invocation.dependency_validation | All dependency-validation passes, including explicit barriers and exit validation |
+| subprocess.API.COMMAND | Synchronous child-process duration, grouped by API and fixed command label |
+| work.closed-review-summary:rejected:STAGE | The stage that rejected a saved review result |
+| work.closed-review-summary:binding-mismatch:FIELD | First differing binding field; comparison still short-circuits |
+
+Phase durations and CPU measurements are **inclusive and overlapping**. Do not
+sum nested phases or subprocess API wrappers as independent costs. Repeated
+phases accumulate; their work counters give the number of calls. CPU sampling is
+best effort; unavailable samples are counted, and CPU fields may be absent.
+Parent CPU versus elapsed time helps narrow down computation versus waiting, but
+does not identify a disk, antivirus, scheduler or child-process bottleneck by
+itself.
+
+New labels never contain commands, arguments, environment values, evidence
+contents, hashes being compared or exception text. Shell calls use the label
+**shell**, recognized executable names use fixed labels, and other commands use
+**other**. Existing per-file work counters still contain local file paths.
+Instrumentation adds overhead, so compare like-for-like measured calls and use
+an uninstrumented run when assessing end-user latency. These diagnostics do not
+disable any integrity checks or authorize reuse of stale evidence.
+
+---
+
 ## Runtime Requirements
 
 | Component | Requirement |
