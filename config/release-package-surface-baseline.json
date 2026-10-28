@@ -4,15 +4,15 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "a4a1fc56146eb11b0b23f8add0e5fd798ad9b83ebcf4c2c48dcbcb75ea0a0a93",
-  "tarballSha256": "deae998310a80d7cd547de1bd318f2f2f7d9fae568fc8ef0f45aec93296e6df4",
+  "packedFileManifestSha256": "bd92fb4ac3d3ebcb8b2722449c18f767bb24bab34161ecc13a78b16fc16e3aa7",
+  "tarballSha256": "6ecbefaa5061dce50b35ee68cea87064d8c501557f2eed1843214a2bfd57e73d",
   "tarballSha256ByPlatform": {
-    "win32": "deae998310a80d7cd547de1bd318f2f2f7d9fae568fc8ef0f45aec93296e6df4"
+    "win32": "6ecbefaa5061dce50b35ee68cea87064d8c501557f2eed1843214a2bfd57e73d"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
     "AGENT_INIT_PROMPT.md": "7bad23533c69447c07627cd53bafdb3c4597715e171904c392c0602fcfd8cbc6",
-    "CHANGELOG.md": "527c7d712feb05aca991668b1790f5318ad75f9105eaee58e4798968ef67c00f",
+    "CHANGELOG.md": "2ffb17c26efc25df497a2c6752b1e914d8e4ed4a68b74e1683dbaf2cf652c37b",
     "CONTRIBUTING.md": "940e1e5d62fc8c700bc0c67d61db074038b9b9d7225c39b740d181b831036bab",
     "HOW_TO.md": "8c595058ab19d43e88d14a579c996e251b6d5436b2ae1a2f989fa69e975cb893",
     "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
@@ -30,7 +30,7 @@
     "bin/garda/process-delegation.js": "8de46ad82a42256e30cfa4fe3e073a634afc48f22c19026d471744d0a39bc61f",
     "bin/garda/root-discovery.js": "a2c381d229ea87e4959ff95573b837da557ad71adfb1a21a5e3ee30ec5ea8e07",
     "bin/garda/runtime-loading.js": "28e2333d62e1338ace5fdc7988082ea5b79c905639d51556fe2de1e328658aaa",
-    "dist/publish-runtime-manifest.json": "8978599d242ffe3ef845110d8b7dd7bbfa3b3e0ee4c31b6ebb29db10599f8964",
+    "dist/publish-runtime-manifest.json": "4bb5919e45c4b949d254ae656bb3e29421759558eec489680fe3a3ee6301946b",
     "dist/src/bin/garda.js": "5bb0b379b56f5dceb7524583e3b485c33ec1d9c519299346c3b079935fc28778",
     "dist/src/bin/garda/compile-cache.js": "1b768334dc250d1c7133d6d38f625c38197eddcae48f60bd4a3fbfbfbfeb691b",
     "dist/src/bin/garda/delegation-policy.js": "742e3ebebee0b0edebead5c9286e9d82b178be34f12c8dfc296923b57b845fc8",
@@ -311,14 +311,14 @@
     "dist/src/core/filesystem.js": "f90df5914cbcc9050195760bf8b3212bc4216c16b6fb8a78dd0091572b524f3b",
     "dist/src/core/full-suite-validation-config.js": "bbfdbd312ac76231c1456b8cf3834e4875eb9bfa1e86fe45213aff1f4069ba81",
     "dist/src/core/garda-cli-prefix.js": "a627f9e0f6b6f91eaec0b1d08c1f058d14eb040408766cd092c2f47d44597d4e",
-    "dist/src/core/git-change-classification.js": "1b2c65cbefd635bed27799e07c98d0534a9385638786e35a62935a575230dbee",
+    "dist/src/core/git-change-classification.js": "d2632e17bd1f0bc3f041d96e33234429bbf0113b4ae14406bddc18c834cba6c4",
     "dist/src/core/git-helpers.js": "0857a946e7464041b2b3d5cc87898abd975e00ef7efc8cabac429b13914d94a6",
     "dist/src/core/git-path-output.js": "e635fc5c8125faa4071c46b70c081285bea65770f5b9cea33e54fcdb1a828f50",
     "dist/src/core/immutable-json.js": "6e3a7c5f99a8ce6d11ec78a51dfea5354e8030c5b745ee1221d7b82488a5a5d8",
     "dist/src/core/intermediate-selected-cases.js": "0a572fa5d327cfbc387757956c68febc4f9b823423965878bd07017256dce919",
     "dist/src/core/invocation-enumeration-observation.js": "33b5e0c73c1fa7653a58069005513d83c73f9da206058fc9bf49837096c36018",
     "dist/src/core/invocation-file-observation.js": "140f9084c6ce507b0f57f59f592a3a522c0e071774724a686ed7e28921830824",
-    "dist/src/core/invocation-git-observation.js": "ad381d6fdf2fda32475622b65c4d3009549653679a94168570df2b5dccba6831",
+    "dist/src/core/invocation-git-observation.js": "9765edadea1cc04d804b5122f3d01cd7247df171e8d659b5b24a1168e76f27f3",
     "dist/src/core/invocation-read-observation.js": "a064c4f4cb91aee14242c612f700e526e0ed338596c00158ebf9a365016bc1d9",
     "dist/src/core/json.js": "7997f6c240ce0987c92383149d079dc34ae4ae7f15547db247595026690f3831",
     "dist/src/core/line-endings.js": "a5d17e4ec683d154cf62503a5ca2e5ae785dec45ade54b9c1e703638cff88650",
@@ -520,12 +520,13 @@
     "dist/src/gate-runtime/timeline/task-history-ledger.js": "f964a583af3a2b245937ffec7e43796f80bcda743eb4a97a29961cb24c70eff5",
     "dist/src/gate-runtime/timeline/task-navigation-query.js": "9315a2c9f2d5921cab98d17047f9bfa3e86a2f98178bc3db0261a99cd7317990",
     "dist/src/gate-runtime/timeline/task-route-query.js": "d327264c622d4f981b6ea3980ac62161de9137cfcbafa00e2c32dc7ee10c08a0",
-    "dist/src/gate-runtime/timeline/task-timeline-read-snapshot.js": "68e485617dd0aef103ede2edd6963930d6b8ac39f9bbebd1ce41d4a2a3f94df0",
+    "dist/src/gate-runtime/timeline/task-timeline-read-snapshot.js": "253587b5333031762c42148607c40f18663d84784a81082560b13abf8e115872",
     "dist/src/gate-runtime/timeline/task-verified-event-index.js": "e5ec90dd5ee4396eedaca4c617e9782b2382d81e8d3cb0f2f42b8661adf8e7c7",
     "dist/src/gate-runtime/timeline/timeline-completeness-cache.js": "95c96867b5de2096fbe0b674571bf99010ed59cc02b1aa83ec883ed94b26969e",
     "dist/src/gate-runtime/timeline/timeline-summary.js": "7e27f1b42de289132255898f0450600026b7f38b839b244ba3cb95372ee765b1",
     "dist/src/gate-runtime/timeline/validation-timeline-query.js": "a87895a65361ae5f51b9a331535b03d7a23c503d3f6468d51bdc4219ee8100b1",
-    "dist/src/gate-runtime/timeline/windows-acl-authority.js": "1c8d98363550cedd3198a83770390035b13e51faecd0f2578c5fa4ab5506c0dc",
+    "dist/src/gate-runtime/timeline/windows-acl-authority.js": "2b872810ab8308a6cecb5395aa8fc0941e6a915521aa2eef9fbefc54dbfb9378",
+    "dist/src/gate-runtime/timeline/windows-acl-batch.js": "ad3a9a66c4269daf51f9f5126a861b3925fce531225d4a2b65cb2c897974a524",
     "dist/src/gate-runtime/token-telemetry.js": "b87b517985ff8dfea6ba1bd7416efe954e7a3874e5a0f8c8eff3c1c134e20e65",
     "dist/src/gates/compile/compile-gate.js": "766f2ba452e181e78fa720539d61671ce836d7ec80476094976e7763889f7d57",
     "dist/src/gates/compile/compile-infra-recovery-hints.js": "1c7db7163fd488e227608a87022da5b222777e1ead267e946d847cc20beade99",
@@ -1422,7 +1423,7 @@
     "docs/architecture.md": "65f28a4f223f1273e1f1156a1125bd7ae73567caae475097c1f0784b193da167",
     "docs/assets/garda-github-social-preview.png": "c0c931bfc9db8aecd1016bcebf65831e2a65b8c1ccb5f0609b0b88488ae579f4",
     "docs/branch-protection.md": "7ec0253b2d14ce2903ab0df706d866a373aa47da434af7ecc9394320f7a5984e",
-    "docs/cli-reference.md": "464e5fbcfc63797b72277bc0f7f7173725cf3227781b42c2db648b2ada682366",
+    "docs/cli-reference.md": "ffe664085d14a3afb0ca3d7947876a0d0d025f40bccb0e3fd45b72977fa5c83d",
     "docs/compatibility-matrix.md": "9629a5c313290ef1f4af53844f92329d1df37f79ac10c59ab883fb48197a31c9",
     "docs/configuration.md": "89f14535733aea0302b5943208596530a98b40ed1db3de8704533e848dc4fd80",
     "docs/contributor-workflow.md": "b1011e5e0c46839d02026504545f2528f9fcfbd605f3fd62a7208c90ba815c7d",
@@ -1658,9 +1659,9 @@
     "tsconfig.node-foundation.json": "bd42060a2b282ed055e487f79886ea9a9f0bd375cdf0a97608f0aea300e1c8ca"
   },
   "metrics": {
-    "fileCount": 1646,
-    "unpackedSizeBytes": 29206504,
-    "installedSizeBytes": 29212100,
+    "fileCount": 1647,
+    "unpackedSizeBytes": 29221995,
+    "installedSizeBytes": 29227591,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1734,10 +1735,10 @@
       }
     },
     "riskSignals": {
-      "child_process": 44,
-      "exec": 215,
+      "child_process": 45,
+      "exec": 217,
       "fetch": 45,
-      "fs": 3770,
+      "fs": 3771,
       "readFile": 567,
       "writeFile": 133
     }
@@ -1755,5 +1756,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "Reviewed opt-in filesystem and per-command diagnostic aggregates in 270baeb7; 14 measurement/navigation and 6 cold native tests pass with static checks and independent review. Preserve all growth and risk allowances. Offline collector installs only into its external temporary scratch prefix."
+  "rationale": "Reviewed checked ACL pair acquisition and bounded Git blob batch in e27bb9dc; final targeted checks pass after native retry-accounting correction, static checks and independent review PASS. Preserve all growth and risk allowances. Offline collector installs only into its external scratch prefix."
 }
