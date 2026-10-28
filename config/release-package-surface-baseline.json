@@ -4,10 +4,10 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "9d2354c6291236d4a003323161a3240a8d27142e0692358e769efa5910602b85",
-  "tarballSha256": "4f556cd4249c8de9f5a1ac9b7a2b9f169f892e91fe451fdaf57349d44ccb14bd",
+  "packedFileManifestSha256": "a4a1fc56146eb11b0b23f8add0e5fd798ad9b83ebcf4c2c48dcbcb75ea0a0a93",
+  "tarballSha256": "deae998310a80d7cd547de1bd318f2f2f7d9fae568fc8ef0f45aec93296e6df4",
   "tarballSha256ByPlatform": {
-    "win32": "4f556cd4249c8de9f5a1ac9b7a2b9f169f892e91fe451fdaf57349d44ccb14bd"
+    "win32": "deae998310a80d7cd547de1bd318f2f2f7d9fae568fc8ef0f45aec93296e6df4"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
@@ -325,7 +325,7 @@
     "dist/src/core/loaded-code-identity.js": "9ae18f94da89b66bed9b8d6f2e2de437b6fec067a4505d751cd76dee398b2554",
     "dist/src/core/loaded-code-lazy-edges.js": "0fe4eafbe6a8e3cb451030f96541c5bc7011d7c36ed982bc39245c975ed6a6d0",
     "dist/src/core/managed-blocks.js": "fbfac1750ffdced8a459dfdf793f94d39ce57b5ca71caeb24b491af26a99abec",
-    "dist/src/core/next-step-measurement.js": "5a92ebdd1fc262519819c9e10ffa898c1bae1d7499609d9fec56a4239f68ac38",
+    "dist/src/core/next-step-measurement.js": "cb205322e927e25630b2a9cd9f7b5c2d4d53a59d04f6e327a80954d9d7c673ea",
     "dist/src/core/node-foundation-test-shard-log-analysis.js": "38a21cc6eb76eeefe0b9dd93e1ac7ea70ec346687f18ec0cfcf6a181143b70e2",
     "dist/src/core/node-foundation-test-shard-markers.js": "27289c3bedeeca2f7580cbc9960c081b8d2edddb8b0cc6727b2597449293c6ad",
     "dist/src/core/onboarding-contract.js": "fade4214921fe502c5b83b0d2fa6ae84e85a1ccaf350c4a9138fdf8b5f748f85",
@@ -1422,7 +1422,7 @@
     "docs/architecture.md": "65f28a4f223f1273e1f1156a1125bd7ae73567caae475097c1f0784b193da167",
     "docs/assets/garda-github-social-preview.png": "c0c931bfc9db8aecd1016bcebf65831e2a65b8c1ccb5f0609b0b88488ae579f4",
     "docs/branch-protection.md": "7ec0253b2d14ce2903ab0df706d866a373aa47da434af7ecc9394320f7a5984e",
-    "docs/cli-reference.md": "e375a2959ce3682a342beb06fabf945f7ebacd72ed0d7dfcf9675aad1c1cbc05",
+    "docs/cli-reference.md": "464e5fbcfc63797b72277bc0f7f7173725cf3227781b42c2db648b2ada682366",
     "docs/compatibility-matrix.md": "9629a5c313290ef1f4af53844f92329d1df37f79ac10c59ab883fb48197a31c9",
     "docs/configuration.md": "89f14535733aea0302b5943208596530a98b40ed1db3de8704533e848dc4fd80",
     "docs/contributor-workflow.md": "b1011e5e0c46839d02026504545f2528f9fcfbd605f3fd62a7208c90ba815c7d",
@@ -1659,8 +1659,8 @@
   },
   "metrics": {
     "fileCount": 1646,
-    "unpackedSizeBytes": 29203853,
-    "installedSizeBytes": 29209449,
+    "unpackedSizeBytes": 29206504,
+    "installedSizeBytes": 29212100,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1738,7 +1738,7 @@
       "exec": 215,
       "fetch": 45,
       "fs": 3770,
-      "readFile": 566,
+      "readFile": 567,
       "writeFile": 133
     }
   },
@@ -1755,5 +1755,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "1.4.4 reviewed OP-033 checklist refresh, Windows path identity correction, shared loaded-code preparation and opt-in next-step diagnostics through 7cd5805. Measure the exact native package with offline installation only in an external temporary scratch prefix. Preserve all growth and risk allowances; approve no new dependencies, lifecycle scripts or package authority."
+  "rationale": "Reviewed opt-in filesystem and per-command diagnostic aggregates in 270baeb7; 14 measurement/navigation and 6 cold native tests pass with static checks and independent review. Preserve all growth and risk allowances. Offline collector installs only into its external temporary scratch prefix."
 }
