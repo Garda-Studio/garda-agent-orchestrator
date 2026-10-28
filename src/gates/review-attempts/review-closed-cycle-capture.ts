@@ -1,7 +1,4 @@
-import { prepareBoundarySourceEvidenceModules } from '../../core/trust-boundary-source-evidence';
-import { prepareClosedObservationPlanModules } from '../../core/derivation-observation-recorder';
-import { prepareRuntimeMutationGenerationCode } from '../../gate-runtime/runtime-mutation-generation';
-import { prepareTaskEventSummaryCode } from '../../gate-runtime/timeline/task-events-io-summary';
+import { prepareLoadedCodeLazyEdges } from '../../core/loaded-code-lazy-edges';
 import { isAuthenticatedReviewRestartEvent } from '../../gate-runtime/review/review-restart-boundary';
 import { captureLoadedCodeClosure } from '../../core/loaded-code-identity';
 import { resolveTaskModeArtifactPath } from '../task-mode/task-mode-artifact';
@@ -73,11 +70,7 @@ function captureProducerModules() {
     for (const modulePath of roots) require(modulePath);
     // Prepare the native writer's fixed lazy code edges before binding the complete closure.
     // This performs no evidence reads and does not replace any freshness or code check.
-    prepareClosedObservationPlanModules();
-    // Checklist validation loads this same fixed edge before the navigation reader runs.
-    prepareBoundarySourceEvidenceModules();
-    prepareRuntimeMutationGenerationCode();
-    prepareTaskEventSummaryCode();
+    prepareLoadedCodeLazyEdges();
     return captureLoadedCodeClosure('garda.closed-review-code.v1', roots.map(modulePath => require.resolve(modulePath)));
 }
 function timelineEvent(entry: CapturedClosedReviewEvent): TimelineEventEntry {

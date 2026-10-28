@@ -952,3 +952,8 @@ export function buildTrustBoundaryMatrixScaffold(): TrustBoundaryMatrixEntry[] {
         }]
     }];
 }
+
+/** Stabilize the legacy declared-source reader's fixed lazy code edge before capture. */
+export function prepareDeclaredBoundarySourceModules(): void {
+    require('./project-validation-identity');
+}
