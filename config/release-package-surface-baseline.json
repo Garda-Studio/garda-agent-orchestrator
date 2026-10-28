@@ -4,10 +4,10 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "bd92fb4ac3d3ebcb8b2722449c18f767bb24bab34161ecc13a78b16fc16e3aa7",
-  "tarballSha256": "6ecbefaa5061dce50b35ee68cea87064d8c501557f2eed1843214a2bfd57e73d",
+  "packedFileManifestSha256": "73df93c425331bf6421f673e840e5e9469bbf1373d586c112ca752bc3861747b",
+  "tarballSha256": "2116a4821c190fa1520456bd24411042bb05c22abb972c7ab6fdb88d2663f344",
   "tarballSha256ByPlatform": {
-    "win32": "6ecbefaa5061dce50b35ee68cea87064d8c501557f2eed1843214a2bfd57e73d"
+    "win32": "2116a4821c190fa1520456bd24411042bb05c22abb972c7ab6fdb88d2663f344"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
@@ -1418,7 +1418,7 @@
     "dist/src/validators/validate-manifest.js": "a5bfd202ca6295835c5aa2a90551936b03b8e95d0b8ed3866d38ddaf3bee7cdf",
     "dist/src/validators/verify.js": "a41993748b69934e312ea613458d3fcb6d67d26fcfd15cd5d878b2125386e6b4",
     "dist/src/validators/why-blocked.js": "c95d432e532202d9d861a51a40cbf54569644f6906296e3fe71eb3b078201718",
-    "dist/src/validators/workspace-layout.js": "091c13cddcbba754509f8d24ceee99dc9e3890e42216bc9c1b3f414451161f65",
+    "dist/src/validators/workspace-layout.js": "129bf9b4595db809f7be7296a9b0a65d3bdb017c2272beab9ebbf08d2c875438",
     "dist/src/validators/workspace-layout/source-runtime.js": "b34ef22557cf24c6baba5acac89d53a10c0ed56155a58b79de18c58c70a092f1",
     "docs/architecture.md": "65f28a4f223f1273e1f1156a1125bd7ae73567caae475097c1f0784b193da167",
     "docs/assets/garda-github-social-preview.png": "c0c931bfc9db8aecd1016bcebf65831e2a65b8c1ccb5f0609b0b88488ae579f4",
@@ -1660,8 +1660,8 @@
   },
   "metrics": {
     "fileCount": 1647,
-    "unpackedSizeBytes": 29221995,
-    "installedSizeBytes": 29227591,
+    "unpackedSizeBytes": 29222185,
+    "installedSizeBytes": 29227781,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1738,8 +1738,8 @@
       "child_process": 45,
       "exec": 217,
       "fetch": 45,
-      "fs": 3771,
-      "readFile": 567,
+      "fs": 3773,
+      "readFile": 569,
       "writeFile": 133
     }
   },
@@ -1756,5 +1756,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "Reviewed checked ACL pair acquisition and bounded Git blob batch in e27bb9dc; final targeted checks pass after native retry-accounting correction, static checks and independent review PASS. Preserve all growth and risk allowances. Offline collector installs only into its external scratch prefix."
+  "rationale": "Archive launcher parity fix: compare exact bytes before reporting timestamp staleness; only compiled workspace-layout changes, checks remain enabled."
 }
