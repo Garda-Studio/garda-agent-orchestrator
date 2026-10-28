@@ -97,6 +97,51 @@ test('detectSourceBundleParity detects stale bundle when launcher is older', () 
     }
 });
 
+for (const fixture of [
+    { name: 'accepts identical archived launchers', source: Buffer.from('same'), deployed: Buffer.from('same'), stale: false },
+    { name: 'rejects differing archived launchers of the same size', source: Buffer.from('same'), deployed: Buffer.from('diff'), stale: true },
+    { name: 'compares raw bytes rather than decoded text', source: Buffer.from([0x80]), deployed: Buffer.from([0x81]), stale: true }
+]) {
+    test(`detectSourceBundleParity ${fixture.name}`, () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'parity-archive-'));
+        try {
+            for (const relativePath of [...CRITICAL_BUNDLE_PATHS, ...BUNDLE_RUNTIME_INVENTORY_PATHS]) {
+                const filePath = path.join(tmpDir, 'garda-agent-orchestrator', relativePath);
+                fs.mkdirSync(path.dirname(filePath), { recursive: true });
+                fs.writeFileSync(filePath, relativePath === 'VERSION' ? '1.4.4' : '{}');
+            }
+            fs.mkdirSync(path.join(tmpDir, 'src'));
+            fs.mkdirSync(path.join(tmpDir, 'bin'));
+            fs.writeFileSync(path.join(tmpDir, 'src', 'index.ts'), 'export {};');
+            fs.writeFileSync(path.join(tmpDir, 'package.json'), '{}');
+            fs.writeFileSync(path.join(tmpDir, 'VERSION'), '1.4.4');
+            const sourceLauncher = path.join(tmpDir, 'bin', 'garda.js');
+            const deployedLauncher = path.join(tmpDir, 'garda-agent-orchestrator', 'bin', 'garda.js');
+            fs.writeFileSync(sourceLauncher, fixture.source);
+            fs.writeFileSync(deployedLauncher, fixture.deployed);
+            const archiveTime = new Date('1985-10-26T08:15:00.000Z');
+            fs.utimesSync(deployedLauncher, archiveTime, archiveTime);
+
+            const result = detectSourceBundleParity(tmpDir);
+            assert.equal(result.isSourceCheckout, true);
+            assert.equal(result.isStale, fixture.stale);
+            assert.equal(result.violations.length, fixture.stale ? 1 : 0);
+            if (fixture.stale) assert.match(result.violations[0], /older than source launcher/);
+            assert.equal(fs.statSync(deployedLauncher).mtimeMs, archiveTime.getTime());
+
+            if (!fixture.stale) {
+                fs.writeFileSync(path.join(tmpDir, 'VERSION'), '2.0.0');
+                assert.ok(detectSourceBundleParity(tmpDir).violations.some(v => v.includes('version')));
+                fs.writeFileSync(path.join(tmpDir, 'VERSION'), '1.4.4');
+                fs.unlinkSync(path.join(tmpDir, 'garda-agent-orchestrator', 'dist', 'src', 'index.js'));
+                assert.ok(detectSourceBundleParity(tmpDir).violations.some(v => v.includes('Bundle invariant violation')));
+            }
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+}
+
 test('detectSourceCheckoutRuntimeStaleness detects gate source newer than generated runtime', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-staleness-test-'));
     try {

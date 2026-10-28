@@ -14,6 +14,7 @@ const CONSUMER_INSTALL_LIFECYCLE_SCRIPTS = ['preinstall', 'install', 'postinstal
 const FORBIDDEN_PUBLISHED_ROOTS = ['.node-build', '.scripts-build', 'src', 'tests'];
 const NPM_PACK_TIMEOUT_MS = 120_000;
 const NPM_INSTALL_TARBALL_TIMEOUT_MS = process.platform === 'win32' ? 300_000 : 120_000;
+const PACKAGE_UPDATE_TIMEOUT_MS = process.platform === 'win32' ? 120_000 : 60_000;
 const LOCAL_TARBALL_INSTALL_BUDGET_MS = process.platform === 'win32' ? 180_000 : 60_000;
 const CLI_COLD_START_BUDGET_MS = 10_000;
 const CLI_FAST_PATH_MODULE_BUDGET = 500;
@@ -320,7 +321,7 @@ function npmInstallTarball(tarballPath: string, installDir: string): number {
     return durationMs;
 }
 
-function runCli(cliScriptPath: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = {}): childProcess.SpawnSyncReturns<string> {
+function runCli(cliScriptPath: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = {}, timeoutMs = 30_000): childProcess.SpawnSyncReturns<string> {
     return childProcess.spawnSync(
         process.execPath,
         [cliScriptPath, ...args],
@@ -328,7 +329,7 @@ function runCli(cliScriptPath: string, args: string[], cwd: string, env: NodeJS.
             cwd,
             encoding: 'utf8',
             env: { ...buildPackagingEnv(), ...env },
-            timeout: 30_000
+            timeout: timeoutMs
         }
     );
 }
@@ -590,6 +591,45 @@ test('npm pack -> install -> CLI invoke smoke test', () => {
         const verifyResult = runCli(cliScript, ['verify', '--target-root', workspaceRoot], workspaceRoot);
         assert.equal(verifyResult.status, 0, formatSpawnFailure('packaged verify', verifyResult));
         assert.match(verifyResult.stdout, /MissingPathCount: 0/);
+
+        // A self-hosted checkout must accept identical launchers copied from a reproducible archive.
+        const updateSourceRoot = path.join(tempRoot, 'archive-source');
+        fs.cpSync(installedPackageRoot, updateSourceRoot, { recursive: true, preserveTimestamps: true });
+        fs.mkdirSync(path.join(workspaceRoot, 'src'), { recursive: true });
+        fs.mkdirSync(path.join(workspaceRoot, 'bin'), { recursive: true });
+        fs.writeFileSync(path.join(workspaceRoot, 'src', 'index.ts'), 'export {};\n');
+        fs.writeFileSync(path.join(workspaceRoot, 'package.json'), '{}\n');
+        fs.writeFileSync(path.join(workspaceRoot, 'VERSION'), expectedVersion);
+        const sourceLauncher = path.join(workspaceRoot, 'bin', 'garda.js');
+        const deployedLauncher = path.join(deployedBundleRoot, 'bin', 'garda.js');
+        const launcherBytes = fs.readFileSync(deployedLauncher);
+        fs.writeFileSync(sourceLauncher, launcherBytes);
+        const archiveTime = new Date('1985-10-26T08:15:00.000Z');
+        fs.utimesSync(deployedLauncher, archiveTime, archiveTime);
+        fs.utimesSync(path.join(updateSourceRoot, 'bin', 'garda.js'), archiveTime, archiveTime);
+        fs.appendFileSync(path.join(deployedBundleRoot, 'CHANGELOG.md'), '\nPrevious deployment fixture.\n');
+        const updateResult = runCli(path.join(updateSourceRoot, 'bin', 'garda.js'), [
+            'update', '--target-root', workspaceRoot,
+            '--init-answers-path', path.join(deployedBundleRoot, 'runtime', 'init-answers.json'),
+            '--source-path', updateSourceRoot, '--trust-override', '--no-prompt', '--json'
+        ], tempRoot, {}, PACKAGE_UPDATE_TIMEOUT_MS);
+        assert.equal(updateResult.status, 0, formatSpawnFailure('archived source checkout update', updateResult));
+        assert.equal(JSON.parse(updateResult.stdout).updateApplied, true);
+        assert.deepEqual(fs.readFileSync(deployedLauncher), launcherBytes);
+        assert.equal(fs.statSync(deployedLauncher).mtimeMs, archiveTime.getTime());
+        const doctorResult = runCli(deployedLauncher, ['doctor', '--target-root', workspaceRoot, '--compact'], workspaceRoot);
+        assert.equal(doctorResult.status, 0, formatSpawnFailure('archived source checkout doctor', doctorResult));
+        assert.match(doctorResult.stdout, /Doctor: PASSED/);
+        const navigatorArgs = ['next-step', 'T-archive-parity', '--repo-root', workspaceRoot];
+        const navigatorResult = runCli(deployedLauncher, navigatorArgs, workspaceRoot);
+        assert.doesNotMatch(`${navigatorResult.stdout}\n${navigatorResult.stderr}`, /PARITY_BLOCKED|PARITY_WARNING/);
+        assert.match(navigatorResult.stdout, /GARDA_NEXT_STEP/);
+
+        fs.appendFileSync(sourceLauncher, '\n// Changed source launcher.\n');
+        const changedLauncherResult = runCli(deployedLauncher, navigatorArgs, workspaceRoot);
+        assert.equal(changedLauncherResult.status, 6);
+        assert.match(changedLauncherResult.stderr, /PARITY_BLOCKED/);
+        fs.writeFileSync(sourceLauncher, launcherBytes);
 
         const deployedRuntimeEntrypoint = path.join(deployedBundleRoot, 'dist', 'src', 'index.js');
         fs.unlinkSync(deployedRuntimeEntrypoint);

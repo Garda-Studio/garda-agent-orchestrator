@@ -337,7 +337,9 @@ export function detectSourceBundleParity(targetRoot: string): SourceBundleParity
     if (pathExists(rootLauncherPath) && pathExists(bundleLauncherPath)) {
         const rootStat = fs.statSync(rootLauncherPath);
         const bundleStat = fs.statSync(bundleLauncherPath);
-        if (rootStat.mtimeMs > bundleStat.mtimeMs + 1000) {
+        // Reproducible package archives retain historical mtimes for identical launcher bytes.
+        if (rootStat.mtimeMs > bundleStat.mtimeMs + 1000
+            && !fs.readFileSync(rootLauncherPath).equals(fs.readFileSync(bundleLauncherPath))) {
             result.isStale = true;
             result.violations.push(
                 `Deployed bundle launcher '${resolveBundleName()}/${PRIMARY_CLI_ENTRYPOINT}' is older than source launcher '${PRIMARY_CLI_ENTRYPOINT}'. ` +
