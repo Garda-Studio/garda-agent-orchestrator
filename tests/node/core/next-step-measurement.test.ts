@@ -277,3 +277,59 @@ test('opt-in diagnostics emit only stderr and conceal shell commands and environ
     assert.ok(value.phases_ms['subprocess.execSync.shell'] >= 0);
     assert.ok(value.cpu_ms!['subprocess.execSync.shell'].user >= 0);
 });
+
+test('filesystem boundary timing preserves native realpath, errors and exact wrapper restoration', t => {
+    const native = require('node:fs') as typeof import('node:fs');
+    const names = ['lstatSync', 'statSync', 'fstatSync', 'existsSync', 'readdirSync', 'readlinkSync', 'realpathSync'] as const;
+    const original = new Map(names.map(name => [name, native[name]]));
+    const nativeRealpath = native.realpathSync.native;
+    const nativeDescriptor = Object.getOwnPropertyDescriptor(native.realpathSync, 'native');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-io-timing-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const file = path.join(root, 'data.json');
+    fs.writeFileSync(file, '{"value":42}');
+    const read = () => {
+        const stat = native.lstatSync(file);
+        const real = native.realpathSync(file);
+        const direct = native.realpathSync.native(file);
+        assert.ok(native.statSync(file).isFile());
+        assert.ok(native.existsSync(file));
+        assert.ok(native.readdirSync(root).includes('data.json'));
+        assert.throws(() => native.lstatSync(path.join(root, 'missing')), { code: 'ENOENT' });
+        return { size: stat.size, real, direct, parsed: JSON.parse(native.readFileSync(file, 'utf8')) };
+    };
+    const plain = read();
+    let measured: NextStepMeasurement | undefined;
+    assert.deepEqual(withNextStepMeasurement(read, value => { measured = value; }), plain);
+    for (const key of ['lstatSync', 'statSync', 'existsSync', 'readdirSync', 'realpathSync', 'realpathSync.native', 'readFileSync', 'JSON.parse']) {
+        const row = measured!.io![key];
+        assert.ok(row.count >= 1, key);
+        assert.ok(Number.isFinite(row.total_ms) && row.total_ms >= row.max_ms && row.max_ms >= 0, key);
+    }
+    assert.equal(measured!.io!.lstatSync.throws, 1);
+    assert.equal(measured!.io!['realpathSync.native'].count, 1);
+    const failure = new Error('original filesystem action error');
+    assert.throws(() => withNextStepMeasurement(() => { read(); throw failure; }, () => {}), error => error === failure);
+    for (const name of names) assert.equal(native[name], original.get(name), name);
+    assert.equal(native.realpathSync.native, nativeRealpath);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(native.realpathSync, 'native'), nativeDescriptor);
+});
+
+test('subprocess timings retain per-input buckets, maxima and native exception identity', () => {
+    const native = require('node:child_process') as typeof import('node:child_process');
+    let measured: NextStepMeasurement | undefined;
+    withNextStepMeasurement(() => {
+        for (let i = 0; i < 2; i++) native.execFileSync(process.execPath, ['--version'], { stdio: 'pipe' });
+        native.execFileSync(process.execPath, ['--help'], { stdio: 'pipe' });
+        assert.throws(() => native.execFileSync('garda-missing-private-command-3927', [], { stdio: 'pipe' }), { code: 'ENOENT' });
+    }, value => { measured = value; });
+    const rows = Object.entries(measured!.subprocesses!);
+    assert.equal(rows.length, 3);
+    assert.deepEqual(rows.map(([, row]) => row.count).sort(), [1, 1, 2]);
+    assert.equal(rows.reduce((total, [, row]) => total + row.throws, 0), 1);
+    for (const [key, row] of rows) {
+        assert.equal(measured!.work[key], row.count);
+        assert.ok(row.total_ms >= row.max_ms && row.max_ms >= 0);
+    }
+    assert.equal(JSON.stringify(measured).includes('garda-missing-private-command-3927'), false);
+});

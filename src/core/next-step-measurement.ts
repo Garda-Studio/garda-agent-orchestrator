@@ -3,10 +3,13 @@ import * as path from 'node:path';
 import { types } from 'node:util';
 
 export interface NextStepCpuMilliseconds { user: number; system: number }
+export interface NextStepBoundaryTiming { count: number; total_ms: number; max_ms: number; throws: number }
 export interface NextStepMeasurement {
     phases_ms: Record<string, number>;
     work: Record<string, number>;
     cpu_ms?: Record<string, NextStepCpuMilliseconds>;
+    io?: Record<string, NextStepBoundaryTiming>;
+    subprocesses?: Record<string, NextStepBoundaryTiming>;
     runtime?: {
         diagnostics_version: 2; node_version: string; platform: string; arch: string; pid: number;
         started_utc: string; phase_timings: 'inclusive'; cpu_scope: 'parent_process';
@@ -53,6 +56,21 @@ export function measureNextStepPhase<T>(name: string, action: () => T): T {
                 phases[name] = { user: prior.user + user, system: prior.system + system };
             }
         }
+    }
+}
+
+// Aggregate elapsed API-boundary costs without sampling CPU for every filesystem call.
+// These inclusive timings overlap (for example readFileSync may call openSync).
+function measureBoundary<T>(kind: 'io' | 'subprocesses', name: string, action: () => T): T {
+    if (!active) return action();
+    const measurement = active, started = performance.now();
+    let failed = false;
+    try { return action(); } catch (error) { failed = true; throw error; } finally {
+        const elapsed = performance.now() - started;
+        const timings = measurement[kind] ??= {};
+        const row = timings[name] ??= { count: 0, total_ms: 0, max_ms: 0, throws: 0 };
+        row.count += 1; row.total_ms += elapsed; row.max_ms = Math.max(row.max_ms, elapsed);
+        if (failed) row.throws += 1;
     }
 }
 
@@ -116,18 +134,22 @@ function captureProcessWork(): () => void {
             const original = native[name]; originals.set(name, original);
             native[name] = function (this: unknown, ...args: unknown[]): unknown {
                 const command = processDiagnosticLabel(name, args[0]);
+                let processKey = 'process:' + name + ':' + command + ':metadata-unavailable';
                 try {
                     const metadata = describeProcessInputs({ args, cwd: process.cwd(), environment: process.env });
                     const digest = createHash('sha256').update(metadata.text).digest('hex');
                     if (metadata.opaque) {
                         countNextStepWork('process_metadata_opaque');
                         // Do not merge unknown inputs into a false identical-command bucket.
-                        countNextStepWork('process:' + name + ':' + command + ':opaque:' + active?.work.process_metadata_opaque);
+                        processKey = 'process:' + name + ':' + command + ':opaque:' + active?.work.process_metadata_opaque;
+                        countNextStepWork(processKey);
                     } else {
-                        countNextStepWork('process:' + name + ':' + command + ':' + digest);
+                        processKey = 'process:' + name + ':' + command + ':' + digest;
+                        countNextStepWork(processKey);
                     }
                 } catch { countNextStepWork('process_measurement_unavailable'); }
-                return measureNextStepPhase('subprocess.' + name + '.' + command, () => Reflect.apply(original, this, args));
+                return measureNextStepPhase('subprocess.' + name + '.' + command, () =>
+                    measureBoundary('subprocesses', processKey, () => Reflect.apply(original, this, args)));
             };
         }
     } catch { restore(); countNextStepWork('process_measurement_unavailable'); }
@@ -144,9 +166,17 @@ function capturePayloadWork(): () => void {
     let wholeFileDepth = 0;
     const fileName = (value: unknown): string | null => typeof value === 'string' ? path.resolve(value)
         : typeof value === 'number' ? descriptors.get(value)?.path || null : null;
-    const wrap = (api: Api, name: string, invoke: (original: (...args: unknown[]) => unknown, self: unknown, args: unknown[]) => unknown) => {
+    const wrap = (api: Api, name: string, invoke: (original: (...args: unknown[]) => unknown, self: unknown, args: unknown[]) => unknown, label = name) => {
         const original = api[name]; originals.push({ api, name, original });
-        api[name] = function (this: unknown, ...args: unknown[]) { return invoke(original, this, args); };
+        const wrapper = function (this: unknown, ...args: unknown[]) {
+            return measureBoundary('io', label, () => invoke(original, this, args));
+        };
+        // Preserve the public native entrypoint on the callable JS realpath wrapper.
+        if (name === 'realpathSync') {
+            const descriptor = Object.getOwnPropertyDescriptor(original, 'native');
+            if (descriptor) Object.defineProperty(wrapper, 'native', descriptor);
+        }
+        api[name] = wrapper;
     };
     const restore = () => {
         for (const { api, name, original } of [...originals].reverse()) {
@@ -155,6 +185,10 @@ function capturePayloadWork(): () => void {
         }
     };
     try {
+        const call = (original: (...args: unknown[]) => unknown, self: unknown, args: unknown[]) => Reflect.apply(original, self, args);
+        for (const name of ['lstatSync', 'statSync', 'fstatSync', 'existsSync', 'readdirSync', 'readlinkSync', 'realpathSync'])
+            wrap(native, name, call);
+        wrap(native.realpathSync as unknown as Api, 'native', call, 'realpathSync.native');
         wrap(native, 'openSync', (original, self, args) => {
             const result = Reflect.apply(original, self, args);
             if (typeof result === 'number' && typeof args[0] === 'string')
@@ -186,7 +220,7 @@ function capturePayloadWork(): () => void {
         wrap(json, 'parse', (original, self, args) => {
             countNextStepWork('json_parse_total');
             return Reflect.apply(original, self, args);
-        });
+        }, 'JSON.parse');
     } catch { restore(); countNextStepWork('payload_measurement_unavailable'); }
     return restore;
 }

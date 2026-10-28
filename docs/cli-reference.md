@@ -1038,6 +1038,8 @@ the measurement boundary, not process startup, module loading or build time.
 | Field or phase | Meaning |
 |---|---|
 | phases_ms | Cumulative elapsed milliseconds, including synchronous waits |
+| io.API | Counts, cumulative elapsed milliseconds, maximum call duration and thrown-call counts for filesystem APIs and JSON.parse |
+| subprocesses.KEY | The same timings per API/command/input-digest bucket, matching existing process work counters; arguments remain concealed |
 | cpu_ms | Cumulative user/system CPU milliseconds of the parent process; child CPU is excluded |
 | code.capture / code.initial_graph / code.initial_files | Loaded-code binding, dependency traversal, and source-file verification |
 | code.identity_stat / code.identity_realpath | File identity and native real-path checks within loaded-code verification |
@@ -1062,6 +1064,13 @@ New labels never contain commands, arguments, environment values, evidence
 contents, hashes being compared or exception text. Shell calls use the label
 **shell**, recognized executable names use fixed labels, and other commands use
 **other**. Existing per-file work counters still contain local file paths.
+Filesystem timings observe Node API boundaries, not kernel syscall counts. A JS
+realpath walk may issue multiple internal operations that these counters do not
+individually expose. Per-command input digests include environment and working
+directory; compare buckets within one invocation, not as stable command IDs
+across processes. A thrown-call count excludes failures returned as status
+objects by spawnSync. These fields identify expensive operations and isolated
+outliers; they do not identify AppContainer policy or the underlying OS cause.
 Instrumentation adds overhead, so compare like-for-like measured calls and use
 an uninstrumented run when assessing end-user latency. These diagnostics do not
 disable any integrity checks or authorize reuse of stale evidence.
