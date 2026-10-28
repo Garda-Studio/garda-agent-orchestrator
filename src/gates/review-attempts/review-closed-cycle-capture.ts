@@ -1,3 +1,4 @@
+import { prepareBoundarySourceEvidenceModules } from '../../core/trust-boundary-source-evidence';
 import { prepareClosedObservationPlanModules } from '../../core/derivation-observation-recorder';
 import { prepareRuntimeMutationGenerationCode } from '../../gate-runtime/runtime-mutation-generation';
 import { prepareTaskEventSummaryCode } from '../../gate-runtime/timeline/task-events-io-summary';
@@ -73,6 +74,8 @@ function captureProducerModules() {
     // Prepare the native writer's fixed lazy code edges before binding the complete closure.
     // This performs no evidence reads and does not replace any freshness or code check.
     prepareClosedObservationPlanModules();
+    // Checklist validation loads this same fixed edge before the navigation reader runs.
+    prepareBoundarySourceEvidenceModules();
     prepareRuntimeMutationGenerationCode();
     prepareTaskEventSummaryCode();
     return captureLoadedCodeClosure('garda.closed-review-code.v1', roots.map(modulePath => require.resolve(modulePath)));

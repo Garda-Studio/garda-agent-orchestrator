@@ -46,6 +46,7 @@
 
 - Navigation defers unused report calculations and reuses authenticated terminal reports while preserving audit blockers, current evidence checks and final report output.
 
+- Cold preflight summaries remain reusable when the next navigator validates boundary checklist evidence. The producer prepares the same fixed code dependency before binding its fingerprint; code integrity and remaining checklist requirements stay enforced.
 - Navigation consumes authenticated outcomes of closed review cycles. Missing or mismatched restart task, event or status bindings cannot close a review cycle. Cold CLI processes prepare native lazy code dependencies before authenticating persisted navigation summaries. Every review attempt in an open cycle and all currently referenced evidence remain authenticated; explicit audit and completion reject corrupted closed archive evidence. Missing or mismatched outcomes use the existing checks.
 - Navigation and validation share event selections collected during full timeline verification, preserving recipe identity, ordering, cancellation and current evidence checks.
 

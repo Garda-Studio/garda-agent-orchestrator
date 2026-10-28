@@ -221,6 +221,46 @@ test('Q5 native publisher rejects loaded reducer A after its executable becomes 
 });
 
 
+test('Q5 cold preflight summary survives boundary checklist reads in the next native navigation', t => {
+    const f = unitTask(t);
+    const fixtureModule = require.resolve('../../cli/commands/gates/review-cycle/gates-review-cycle-fixtures');
+    const bootstrapModule = require.resolve('../../cli/commands/gate-test-repo-bootstrap');
+    const bootstrap = require.resolve('../../../../src/bin/garda/derivation-source-receipts');
+    const producer = [
+        'const fs=require("node:fs"),path=require("node:path");',
+        'const f=require(' + JSON.stringify(fixtureModule) + ');',
+        'const {repoRoot,taskId}=' + JSON.stringify(f) + ';',
+        'require(' + JSON.stringify(bootstrapModule) + ').seedRuleFiles(repoRoot);',
+        'f.seedRemediationRepoBase(repoRoot);f.writeReviewCapabilitiesConfig(repoRoot);f.writeWorkflowConfig(repoRoot,"strict_sequential");',
+        'fs.mkdirSync(path.join(repoRoot,"src"),{recursive:true});',
+        'fs.writeFileSync(path.join(repoRoot,"src/evidence.ts"),"export const value=1;\\n");',
+        'f.initializeGitRepo(repoRoot);fs.writeFileSync(path.join(repoRoot,"src/evidence.ts"),"export const value=2;\\n");',
+        'f.seedTaskQueue(repoRoot,taskId,"TODO","balanced");f.seedInitAnswers(repoRoot,"Codex");',
+        'const entered=f.runEnterTaskMode({repoRoot,taskId,taskSummary:"Cold boundary checklist",plannedChangedFiles:["src/evidence.ts"]});',
+        'if(entered.exitCode!==0)throw Error(entered.outputLines.join("\\n"));',
+        'f.loadTaskEntryRulePack(repoRoot,taskId);f.runHandshakeForTask(repoRoot,taskId);f.runShellSmokeForTask(repoRoot,taskId);',
+        'const preflight=f.runExplicitPreflight(repoRoot,taskId,"Cold boundary checklist",["src/evidence.ts"]);',
+        'f.loadPostPreflightRulePack(repoRoot,taskId,preflight);'
+    ].join('\n');
+    const published = spawnSync(process.execPath, ['-r', bootstrap, '-e', producer],
+        { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    assert.equal(published.status, 0, published.stdout + published.stderr);
+    const navigationPath = closedReviewPaths(f.repoRoot, f.taskId).navigation;
+    const originalSummary = fs.readFileSync(navigationPath);
+    const consumer = [
+        'const {resolveNextStep}=require(' + JSON.stringify(require.resolve('../../../../src/gates/next-step')) + ');',
+        'const {withNextStepMeasurement}=require(' + JSON.stringify(require.resolve('../../../../src/core/next-step-measurement')) + ');',
+        'let work;const result=withNextStepMeasurement(()=>resolveNextStep(' + JSON.stringify({ repoRoot: f.repoRoot, taskId: f.taskId }) + '),value=>work=value.work);',
+        'process.stdout.write(JSON.stringify({nextGate:result.next_gate,accepted:work["closed-review-summary:accepted"]||0,bindings:work["visit:closed-review-summary:binding"]||0}));'
+    ].join('\n');
+    const navigated = spawnSync(process.execPath, ['-r', bootstrap, '-e', consumer],
+        { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    assert.equal(navigated.status, 0, navigated.stdout + navigated.stderr);
+    assert.deepEqual(JSON.parse(navigated.stdout), { nextGate: 'quality-checklist', accepted: 1, bindings: 13 },
+        'native checklist reads must preserve the producer code binding while checklist validation still blocks');
+    assert.deepEqual(fs.readFileSync(navigationPath), originalSummary, 'navigation must not rewrite a rejected or accepted summary');
+});
+
 test('Q5 cold navigation consumes the native producer outcome across processes', async t => {
     const cold = (state: { repoRoot: string; taskId: string }, nextGate: string) => {
         const script = [
