@@ -4,10 +4,10 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "c61e570208149e61932a8eaf8af25109bf310f166315bb1df2034b4895fe4308",
-  "tarballSha256": "91d41526b54e7ebd2f257ea7737d535c1d781cacb934cd6db6e74121ff012baf",
+  "packedFileManifestSha256": "bd92fb4ac3d3ebcb8b2722449c18f767bb24bab34161ecc13a78b16fc16e3aa7",
+  "tarballSha256": "6ecbefaa5061dce50b35ee68cea87064d8c501557f2eed1843214a2bfd57e73d",
   "tarballSha256ByPlatform": {
-    "win32": "91d41526b54e7ebd2f257ea7737d535c1d781cacb934cd6db6e74121ff012baf"
+    "win32": "6ecbefaa5061dce50b35ee68cea87064d8c501557f2eed1843214a2bfd57e73d"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
@@ -712,11 +712,11 @@
     "dist/src/gates/quality-checklist/quality-checklist-policy.js": "86c3a85022e90c032834a99ec6e13831ccac0feb3b150887c08bdb46d314162c",
     "dist/src/gates/quality-checklist/quality-checklist-template-contract.js": "927aa793ce704a9ef5f3f79b62e11375499e1a9bdb269a78492add8374f4aa81",
     "dist/src/gates/quality-checklist/quality-checklist-template-persistence.js": "e15ba2da5f3707cbc3fca44c2df6a214e16bbf44ce1a4b8ba32bdac9132694bd",
-    "dist/src/gates/quality-checklist/quality-checklist-validation-phases.js": "c7cd43be36fc906622591c5cfb7c47dfb6c887210cdefd1c1fa2ab39bcb23ff1",
+    "dist/src/gates/quality-checklist/quality-checklist-validation-phases.js": "6e2a9ca94317bd9899b4ff461aba9c6eaff517c368cefde02a3313e8426e450a",
     "dist/src/gates/quality-checklist/quality-checklist.js": "db48319d77e33c49c6f8f58462919d3d71d09e1f9c06f2c18f24c73d5d0fc52e",
     "dist/src/gates/recovery/restart-command-scope.js": "c814a94fba7c8576e76b8cb353a1535d574a556f641d214565b95b3420afb3b7",
     "dist/src/gates/required-reviews/index.js": "726ed5992ecf0e262a8b0efbac01337d354a9d4b5d7dd67e0278b89f26a96bbe",
-    "dist/src/gates/required-reviews/required-reviews-check-contracts.js": "09863f41339ce5138e01bc0b701624de1571f08c1c35327e32ed92291143aa28",
+    "dist/src/gates/required-reviews/required-reviews-check-contracts.js": "b20e0e2dfa430407cdda99c6da5ae0161783a33815d26f8f413e01c3bae4dfa0",
     "dist/src/gates/required-reviews/required-reviews-check-dependencies.js": "62d5a764a944080ef2a8f684ba82cb73fa09f3ac35414667715c0764d2a02f67",
     "dist/src/gates/required-reviews/required-reviews-check-evidence.js": "58ea297ce1e1ed7f7422e3abb7805f3caceca975f58b8e14ff11ae9dd50a24b3",
     "dist/src/gates/required-reviews/required-reviews-check-output.js": "af67cbaa1bd2b9bf923a96b66c9a274120f1af459295f07e83d9c236efdc7270",
@@ -736,10 +736,10 @@
     "dist/src/gates/review-context/index.js": "3aea0ba873a0519e185f240b822bde0c8844150872f4e8bb009eff580f600f05",
     "dist/src/gates/review-context/review-context-artifacts.js": "6e6c5d87e430d51bd478d695d80663484069ad2a374e0da83bf1d3bf317e96ce",
     "dist/src/gates/review-context/review-context-contract.js": "6b77e0630ce359353995f676e59f49d7efd73817544131a15845e170f5695e35",
-    "dist/src/gates/review-context/review-context-coverage.js": "58b7cbda8b8d9ac87981cf4564d1041d1d4211c930617edac7db683f0c0d92ea",
+    "dist/src/gates/review-context/review-context-coverage.js": "7cee3a31f659d075f387a854d09ab71ee2c168e630942f6a7103bd79da500ea8",
     "dist/src/gates/review-context/review-context-diff.js": "7b62b15c6b941cf55cf7ddfa9210e0d5ea616c0ff1353bfdb59ab4aedb951d53",
     "dist/src/gates/review-context/review-context-focused-intermediate-evidence.js": "171eebf74617c22a76e61da6301726eb0ef818fb910a4c4fb02c2c48cdfe57fb",
-    "dist/src/gates/review-context/review-context-lane.js": "84c37d0eeefc2c5120e3a5b2588723194b2fe93cdd49be0c8c49a2679d2f7916",
+    "dist/src/gates/review-context/review-context-lane.js": "b5be73a0e89cb1aa574d8a8c4d55a562a4975b05e70ba935e47eaf107dae86e0",
     "dist/src/gates/review-context/review-context-manual-validation-evidence.js": "8547682c152248076e3fe26ce58b8f11c939f7b4f8ee045b51802148ec011661",
     "dist/src/gates/review-context/review-context-paths.js": "7e251ae7b97d210dca3ab107898cb895a4aac1bd640dfbcb380c41130904f7b6",
     "dist/src/gates/review-context/review-context-prompt-diff.js": "f08313e5de68d3b621e5df6d7f737266b0a46e3c8da1cc5a76d2456e7cf59a30",
@@ -749,10 +749,10 @@
     "dist/src/gates/review-context/review-context-task-decisions.js": "399ec8d05110c2a11d05ebda983d57d6c3ffa03622871d6b3e233c8f0fc94911",
     "dist/src/gates/review-context/review-context-task-scope-markdown.js": "4d1f5f2bf77d59920e0f261d50590e3e5663b41a872609184f9fdf95ac69ce50",
     "dist/src/gates/review-context/review-context-token-economy.js": "5ff7ae53a9eae6cdc350e04200cbbb7470236a7bd0f5f8f18c28e46b74898949",
-    "dist/src/gates/review-context/review-context-trust-boundary-analysis.js": "c16958d074f7b1c759f65f0180dcae0773257295cc8a13a8a2e94f8d8206f54a",
+    "dist/src/gates/review-context/review-context-trust-boundary-analysis.js": "d47e87199eb578092a0527e8439fa2df70d69b04cd0b06ea7617f2ac86ceaf71",
     "dist/src/gates/review-context/review-context-validation-evidence.js": "650312717cd1f127d1b63dc1b94437985728ed104b5fca3448f6ebaa56638a7d",
     "dist/src/gates/review-context/review-coverage-scope.js": "a668d6506c67aede68ae6211810018f39eebe271a927a77d9b701f5ec7a1bc85",
-    "dist/src/gates/review-context/review-validation-invocation.js": "c0481729e423dc31fa6e1fb500a9a4f3120d10a9ecf1394c395005c2b3496426",
+    "dist/src/gates/review-context/review-validation-invocation.js": "fae17db6b8f2163d28234da9da8e5e4f6fe081fe42de34f2cf0dcf65422a887f",
     "dist/src/gates/review-cycle/index.js": "3d08b041f9f376cb8e1bf8e3a7acf322eaf6fe027c9247f9cb708ed0059623ee",
     "dist/src/gates/review-cycle/review-cycle-continuation.js": "f2c6cb394454a55eaa9349461d7e0b1f2830e202264d1ca48a8dd42d4dd07656",
     "dist/src/gates/review-cycle/review-cycle-split-decision.js": "c87a2cdc1d2c9cfb105d58128ecac5484f0e0da37199111308e965abab335cba",
@@ -810,7 +810,7 @@
     "dist/src/gates/review/reviewer-focused-validation-policy.js": "52a12170104a15704a5e7a4d1b2fd02666b491ad7c66be959b38dfa6b96ac62e",
     "dist/src/gates/review/reviewer-routing.js": "f6f9cca727e02d6ff282291decbbf568a84b55ca3c1aaca8c8199280ff1e80d0",
     "dist/src/gates/review/security/reviewer-result-recovery-identity.js": "7d16331eaae47f35be5c1ceea96ac1a22007a061c5b843ff3eb489a57daa4da6",
-    "dist/src/gates/review/validation-obligations.js": "4b3a3c590455b5225e8ec647ab754c7a3abb6271538608eda3c67e4d97f43a0f",
+    "dist/src/gates/review/validation-obligations.js": "f2f28bf8376f84bac3b1880e036ca1eff2c83f69203f3c6865c45921e69b77ce",
     "dist/src/gates/review/validation-terminal.js": "417ef75de6fef7da006aede7ff79eac3a17eae26306dbb5a5ff5ac4269513ba3",
     "dist/src/gates/rule-pack/index.js": "abd1750cc5e95797015242ce3a55032db33696477ffe9a94d05316f2e90f920e",
     "dist/src/gates/rule-pack/rule-pack-artifact-build.js": "1783acc62e0f5973c04915947a0e79df033aa6a4505c883dbb713ab053287568",
@@ -1660,8 +1660,8 @@
   },
   "metrics": {
     "fileCount": 1647,
-    "unpackedSizeBytes": 29225177,
-    "installedSizeBytes": 29230773,
+    "unpackedSizeBytes": 29221995,
+    "installedSizeBytes": 29227591,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1756,5 +1756,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "Invocation-scoped reuse of exact-byte review preflight derivations and complete descriptor memo keys; preserve all live validation and producer binding checks."
+  "rationale": "Reviewed checked ACL pair acquisition and bounded Git blob batch in e27bb9dc; final targeted checks pass after native retry-accounting correction, static checks and independent review PASS. Preserve all growth and risk allowances. Offline collector installs only into its external scratch prefix."
 }
