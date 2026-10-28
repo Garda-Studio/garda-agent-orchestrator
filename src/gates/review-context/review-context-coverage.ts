@@ -19,7 +19,7 @@ import { readExpectedRedReviewObligations, taskRequiresExpectedRed } from '../te
 import { resolveValidationSemanticReviewLanes, type EffectiveReviewSnapshot } from '../../policy/effective-review-snapshot';
 import { createInvocationReadMemoKey } from '../../core/invocation-read-observation';
 import type { QualityValidationObligation } from '../quality-checklist/quality-checklist-validation-phases';
-import { readReviewValidationNode } from './review-validation-invocation';
+import { readReviewValidationNode, readReviewValidationContentDigest } from './review-validation-invocation';
 
 export interface AuthoritativeReviewCoverageScope {
     changedFiles: string[];
@@ -109,7 +109,7 @@ export function resolveAuthoritativeReviewValidationObligations(options: Authori
     const preflightPath = resolveCurrentNoOpPreflightPath(options.repoRoot, taskId, options.preflightPath);
     const retained = readValidationFile(options.repoRoot,
         path.relative(path.resolve(options.repoRoot), preflightPath).replace(/\\/gu, '/'));
-    if (validationDigest(JSON.parse(retained.bytes.toString('utf8'))) !== validationDigest(options.preflight))
+    if (readReviewValidationContentDigest(retained.bytes) !== validationDigest(options.preflight))
         throw new Error('Declared review coverage preflight differs from current canonical projection.');
     if (!declaredOrMatrix) {
         const lanes = resolveValidationSemanticReviewLanes(options.preflight.effective_review_snapshot as EffectiveReviewSnapshot);
@@ -133,7 +133,7 @@ export function resolveAuthoritativeReviewValidationObligations(options: Authori
     // Keep the live preflight facade (including REVIEW_CONTRACTS synchronization) on every call.
     const projection = readValidationReviewObligations({ ...options, taskId, preflightPath, taskModePath: mode.evidence_path });
     if (retained.identity.sha256 !== projection.preflight_sha256
-        || validationDigest(JSON.parse(retained.bytes.toString('utf8'))) !== validationDigest(options.preflight))
+        || readReviewValidationContentDigest(retained.bytes) !== validationDigest(options.preflight))
         throw new Error('Declared review coverage preflight differs from current canonical projection.');
     const identity = taskValidationIdentity(options, preflightPath, retained.identity.sha256, path.resolve(mode.evidence_path));
     const redGreen = expectedRed ? readTaskExpectedRedObligations(options, taskId, preflightPath,
@@ -170,7 +170,7 @@ export function buildNativeCaseReviewCoverageContract(options: {
         path.resolve(options.repoRoot, options.preflightPath)).replace(/\\/gu, '/');
     const retained = readValidationFile(options.repoRoot, relative);
     if (retained.identity.sha256 !== options.preflightSha256
-        || validationDigest(JSON.parse(retained.bytes.toString('utf8'))) !== validationDigest(options.preflight))
+        || readReviewValidationContentDigest(retained.bytes) !== validationDigest(options.preflight))
         throw new Error('Native case coverage preflight differs from actual retained classification.');
     const scope = resolveAuthoritativeReviewCoverageScope(options);
     const validationObligations = readNativeCaseObligations({ ...options, taskId: String(options.preflight.task_id),

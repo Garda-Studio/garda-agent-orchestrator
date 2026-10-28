@@ -25,6 +25,8 @@ import { readSkillsHeadlinesIfPresent } from '../../runtime/skill-headlines-stor
 import { assertValidTaskId } from '../../gate-runtime/task-events';
 import { fileSha256, resolvePathInsideRepo } from '../shared/helpers';
 import { readReviewValidationBytes } from '../review-context/review-validation-invocation';
+import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead } from '../../core/invocation-read-observation';
+import { countNextStepWork } from '../../core/next-step-measurement';
 
 const BUILT_IN_REVIEW_CONTRACTS = [
     ['code', 'REVIEW PASSED'],
@@ -176,14 +178,27 @@ export function testExpectedVerdict(errors: string[], label: string, required: b
     errors.push(`${label} is not required. Expected 'NOT_REQUIRED' or '${passVerdict}', got '${actualVerdict}'.`);
 }
 
+const PREFLIGHT_SNAPSHOT_STRUCTURE = createInvocationReadMemoKey<readonly string[]>('review-preflight-snapshot-structure');
+
+function privateSnapshotViolations(text: string, snapshot: unknown): readonly string[] {
+    const build = () => {
+        countNextStepWork('derive:review_preflight_snapshot_structure');
+        return Object.freeze(getEffectiveReviewSnapshotViolations(snapshot));
+    };
+    // text belongs to this reader's private JSON.parse, not to a caller-supplied hash or object.
+    return isInvocationReadObservationActive()
+        ? memoizeInvocationRead(PREFLIGHT_SNAPSHOT_STRUCTURE, text, build).value : build();
+}
+
 export function validatePreflightForReview(
     preflightPath: string,
     explicitTaskId: string,
     explicitTaskModePath = ''
 ) {
-    let preflight;
+    let preflight, preflightText: string;
     try {
-        preflight = JSON.parse(readReviewValidationBytes(preflightPath).toString('utf8'));
+        preflightText = readReviewValidationBytes(preflightPath).toString('utf8');
+        preflight = JSON.parse(preflightText);
     } catch {
         throw new Error(`Preflight artifact is not valid JSON: ${preflightPath}`);
     }
@@ -242,7 +257,7 @@ export function validatePreflightForReview(
     if (effectiveReviewSnapshot === undefined) {
         errors.push('Preflight field `effective_review_snapshot` is required for downstream review routing.');
     } else {
-        const snapshotViolations = getEffectiveReviewSnapshotViolations(effectiveReviewSnapshot);
+        const snapshotViolations = privateSnapshotViolations(preflightText, effectiveReviewSnapshot);
         errors.push(...snapshotViolations);
         if (snapshotViolations.length === 0) {
             const snapshot = effectiveReviewSnapshot as EffectiveReviewSnapshot;

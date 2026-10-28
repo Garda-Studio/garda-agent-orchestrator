@@ -1,10 +1,12 @@
 import { executeClosedObservationPlan, unwrapObservationCapture } from '../../core/derivation-observation-recorder';
-import { describeProcessInputs } from '../../core/next-step-measurement';
+import { countNextStepWork, describeProcessInputs } from '../../core/next-step-measurement';
 import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { cloneFrozenJson, cloneJson } from '../../core/immutable-json';
+import { validationDigest } from '../../core/project-validation-identity';
 import {
-    isInvocationReadObservationActive, memoizeInvocationRead, type InvocationReadMemoKey
+    createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead, type InvocationReadMemoKey
 } from '../../core/invocation-read-observation';
 import {
     observedInvocationValue, readInvocationFileContent, readInvocationPathObservation
@@ -13,10 +15,42 @@ import {
 /** Only immutable private nodes are retained; public results keep their mutable-copy contract. */
 export function readReviewValidationNode<T>(key: InvocationReadMemoKey<T>, identity: () => unknown, build: () => T): T {
     if (!isInvocationReadObservationActive()) return build();
-    const input = describeProcessInputs(identity());
+    return readDescribedReviewValidationNode(key, describeProcessInputs(identity()), build);
+}
+
+/** Reuse a freshly inspected descriptor description; never serialize its encoded text again. */
+export function readDescribedReviewValidationNode<T>(key: InvocationReadMemoKey<T>,
+    input: ReturnType<typeof describeProcessInputs>, build: () => T): T {
+    if (!isInvocationReadObservationActive()) return build();
     if (input.opaque) return build();
     const node = memoizeInvocationRead(key, input.text, () => cloneFrozenJson(build()));
     return cloneJson(node.value);
+}
+
+/** Inspect descriptors before resolving roots, including Windows per-drive working directories. */
+export function describeReviewValidationOptions(options: unknown): ReturnType<typeof describeProcessInputs> {
+    let cwd: string;
+    try { cwd = process.cwd(); } catch { return { text: '', opaque: true }; }
+    const description = describeProcessInputs([cwd, options]);
+    if (description.opaque) return description;
+    const root = options !== null && typeof options === 'object'
+        ? Object.getOwnPropertyDescriptor(options, 'repoRoot') : undefined;
+    if (!root || !('value' in root) || typeof root.value !== 'string') return { text: '', opaque: true };
+    const resolved = path.resolve(root.value);
+    return { ...description, text: resolved.length + ':' + resolved + '|' + description.text };
+}
+
+const PREFLIGHT_CONTENT_DIGEST = createInvocationReadMemoKey<string>('review-preflight-content-digest');
+
+/** Bind the pure parse/digest to exact retained bytes; callers still observe files and validate live objects. */
+export function readReviewValidationContentDigest(bytes: Buffer): string {
+    const text = bytes.toString('utf8');
+    const build = () => {
+        countNextStepWork('derive:review_preflight_content_digest');
+        return validationDigest(JSON.parse(text));
+    };
+    return isInvocationReadObservationActive()
+        ? memoizeInvocationRead(PREFLIGHT_CONTENT_DIGEST, text, build).value : build();
 }
 
 export function readQualityArtifactLstat(filePath: string): fs.Stats {

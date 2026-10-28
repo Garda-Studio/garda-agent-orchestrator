@@ -51,6 +51,7 @@ import { buildFocusedRecoveryCoverageContractSha256 } from '../../../../src/gate
 import { buildReviewCoverageAuditSummary } from '../../../../src/gates/task-audit/task-audit-summary-review-coverage';
 import { checkRequiredReviews, validatePreflightForReview } from '../../../../src/gates/required-reviews/required-reviews-check';
 import { REVIEW_CONTRACTS } from '../../../../src/gates/required-reviews/required-reviews-check-contracts';
+import * as preflightContracts from '../../../../src/gates/required-reviews/required-reviews-check-contracts';
 import { collectRequiredReviewEvidence } from '../../../../src/gates/completion/completion-required-review-evidence';
 import { getValidationTerminalViolations } from '../../../../src/gates/review/validation-terminal';
 import { writeSchema4ReviewPackage } from '../review/review-execution-lineage-test-fixture';
@@ -239,17 +240,61 @@ describe('review-context trust-boundary handoff', () => {
             assert.equal((await f.execute()).status, 'PASSED');
             assert.equal(f.publish().exitCode, 0);
             const options = { ...f, preflight: JSON.parse(fs.readFileSync(f.preflightPath, 'utf8')), reviewType: 'code' };
-            withInvocationReadObservation(() => {
+            let measurement: NextStepMeasurement | undefined;
+            withNextStepMeasurement(() => withInvocationReadObservation(() => {
                 const first = resolveAuthoritativeReviewValidationObligations(options);
                 assert.ok(first?.length);
                 REVIEW_CONTRACTS.push(['q3-caller-poison', 'UNEXPECTED VERDICT']);
                 assert.deepEqual(resolveAuthoritativeReviewValidationObligations(options), first);
                 assert.equal(REVIEW_CONTRACTS.some(([lane]) => lane === 'q3-caller-poison'), false);
-            });
+            }), value => { measurement = value; });
+            assert.equal(measurement!.work['derive:review_preflight_snapshot_structure'], 1);
         } finally {
             REVIEW_CONTRACTS.splice(0, REVIEW_CONTRACTS.length, ...originalContracts);
             await f.cleanup();
         }
+    });
+
+    it('private snapshot structure follows exact preflight bytes and rebuilds in a fresh invocation', async () => {
+        const f = declaredReviewFixture('domain', { passing: true });
+        try {
+            const changed = JSON.parse(fs.readFileSync(f.preflightPath, 'utf8'));
+            changed.effective_review_snapshot.required_reviews.code = !changed.effective_review_snapshot.required_reviews.code;
+            const changedPath = path.join(path.dirname(f.preflightPath), 'changed-preflight.json');
+            fs.writeFileSync(changedPath, JSON.stringify(changed));
+            const original = validatePreflightForReview(f.preflightPath, f.taskId, f.taskModePath);
+            const invalid = validatePreflightForReview(changedPath, f.taskId, f.taskModePath);
+            assert.deepEqual(original.errors, []);
+            assert.ok(invalid.errors.length > 0, 'unchanged embedded hashes cannot authenticate changed structure');
+            for (let invocation = 0; invocation < 2; invocation++) {
+                let measurement: NextStepMeasurement | undefined;
+                withNextStepMeasurement(() => withInvocationReadObservation(() => {
+                    assert.deepEqual(validatePreflightForReview(f.preflightPath, f.taskId, f.taskModePath), original);
+                    assert.deepEqual(validatePreflightForReview(f.preflightPath, f.taskId, f.taskModePath), original);
+                    assert.deepEqual(validatePreflightForReview(changedPath, f.taskId, f.taskModePath), invalid);
+                }), value => { measurement = value; });
+                assert.equal(measurement!.work['derive:review_preflight_snapshot_structure'], 2);
+            }
+        } finally { await f.cleanup(); }
+    });
+
+    it('warm obligation memo still rejects a private parse that differs from retained preflight bytes', async () => {
+        const f = declaredReviewFixture('domain', { passing: true });
+        try {
+            assert.equal((await f.execute()).status, 'PASSED');
+            assert.equal(f.publish().exitCode, 0);
+            const validate = preflightContracts.validatePreflightForReview;
+            withInvocationReadObservation(() => {
+                assert.ok(readValidationReviewObligations(f).obligations.length);
+                const poison = mock.method(preflightContracts, 'validatePreflightForReview', (...args: Parameters<typeof validate>) => {
+                    const value = validate(...args);
+                    return { ...value, preflight: { ...value.preflight, unexpected_private_field: true } };
+                });
+                try {
+                    assert.throws(() => readValidationReviewObligations(f), /preflight changed during projection/u);
+                } finally { poison.mock.restore(); }
+            });
+        } finally { await f.cleanup(); }
     });
 
     it('Q3 quality graph retains workflow-migration key rotation and missing-key dependencies', async () => {

@@ -8,7 +8,7 @@ import type { QualityValidationObligation } from '../quality-checklist/quality-c
 import { resolveCurrentNoOpPreflightPath } from '../task-mode/no-op';
 import type { ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
 import { createInvocationReadMemoKey } from '../../core/invocation-read-observation';
-import { readReviewValidationNode } from '../review-context/review-validation-invocation';
+import { readReviewValidationNode, readReviewValidationContentDigest } from '../review-context/review-validation-invocation';
 
 export interface ValidationReviewObligations {
     preflight_sha256: string;
@@ -31,13 +31,15 @@ export function readValidationReviewObligations(options: {
     const validated = validatePreflightForReview(preflightPath, options.taskId, options.taskModePath);
     if (validated.errors.length > 0) throw new Error(`Declared validation preflight rejected: ${validated.errors.join(' ')}`);
     if (validated.preflight_hash !== retained.identity.sha256
-        || validationDigest(validated.preflight) !== validationDigest(JSON.parse(retained.bytes.toString('utf8'))))
+        || validationDigest(validated.preflight) !== readReviewValidationContentDigest(retained.bytes))
         throw new Error('Declared validation preflight changed during projection.');
     return readReviewValidationNode(VALIDATION_OBLIGATIONS, () => [
         path.resolve(options.repoRoot), options.taskId, preflightPath, retained.identity.sha256,
         options.taskModePath?.trim() ? path.resolve(options.repoRoot, options.taskModePath.trim())
             : path.join(path.dirname(preflightPath), `${options.taskId}-task-mode.json`),
-        validated.preflight, options.inspection ?? 'active'
+        // validatePreflightForReview parsed private JSON, and both byte/digest checks above
+        // bind it to this exact retained hash. Caller-owned preflight objects are not shortened.
+        options.inspection ?? 'active'
     ], () => {
         countNextStepWork('derive:readValidationReviewObligations');
         const analysis = readReviewContextTrustBoundaryAnalysis({ repoRoot: options.repoRoot, taskId: options.taskId,
