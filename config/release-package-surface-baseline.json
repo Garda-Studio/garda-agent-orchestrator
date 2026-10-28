@@ -4,15 +4,15 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "9647507846df344419bc5dc0504674eaf8c885abac39c0f4561ee4471b7d49fe",
-  "tarballSha256": "206b0fe5175da88d7754d1b9b04472da84acf8a81d24d7e84b4d9f6fc1660ded",
+  "packedFileManifestSha256": "9d2354c6291236d4a003323161a3240a8d27142e0692358e769efa5910602b85",
+  "tarballSha256": "4f556cd4249c8de9f5a1ac9b7a2b9f169f892e91fe451fdaf57349d44ccb14bd",
   "tarballSha256ByPlatform": {
-    "win32": "206b0fe5175da88d7754d1b9b04472da84acf8a81d24d7e84b4d9f6fc1660ded"
+    "win32": "4f556cd4249c8de9f5a1ac9b7a2b9f169f892e91fe451fdaf57349d44ccb14bd"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
     "AGENT_INIT_PROMPT.md": "7bad23533c69447c07627cd53bafdb3c4597715e171904c392c0602fcfd8cbc6",
-    "CHANGELOG.md": "c94a15a25571fc1627779c966e9a9bd6bdbcbfc43974e2523aaa9580aa255074",
+    "CHANGELOG.md": "527c7d712feb05aca991668b1790f5318ad75f9105eaee58e4798968ef67c00f",
     "CONTRIBUTING.md": "940e1e5d62fc8c700bc0c67d61db074038b9b9d7225c39b740d181b831036bab",
     "HOW_TO.md": "8c595058ab19d43e88d14a579c996e251b6d5436b2ae1a2f989fa69e975cb893",
     "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
@@ -30,7 +30,7 @@
     "bin/garda/process-delegation.js": "8de46ad82a42256e30cfa4fe3e073a634afc48f22c19026d471744d0a39bc61f",
     "bin/garda/root-discovery.js": "a2c381d229ea87e4959ff95573b837da557ad71adfb1a21a5e3ee30ec5ea8e07",
     "bin/garda/runtime-loading.js": "28e2333d62e1338ace5fdc7988082ea5b79c905639d51556fe2de1e328658aaa",
-    "dist/publish-runtime-manifest.json": "8d1d3d7cb2e14296c00d474f289cd00843b817638e954c3e1fb4e1419eb4025b",
+    "dist/publish-runtime-manifest.json": "8978599d242ffe3ef845110d8b7dd7bbfa3b3e0ee4c31b6ebb29db10599f8964",
     "dist/src/bin/garda.js": "5bb0b379b56f5dceb7524583e3b485c33ec1d9c519299346c3b079935fc28778",
     "dist/src/bin/garda/compile-cache.js": "1b768334dc250d1c7133d6d38f625c38197eddcae48f60bd4a3fbfbfbfeb691b",
     "dist/src/bin/garda/delegation-policy.js": "742e3ebebee0b0edebead5c9286e9d82b178be34f12c8dfc296923b57b845fc8",
@@ -306,7 +306,7 @@
     "dist/src/core/event-timestamps.js": "677420ba49266c916643c1240beae938845cb6491be8eabdb6091e313b445cdc",
     "dist/src/core/file-hashing.js": "e54b1c8a102befd2523255fe920575b2181fbc25d7644fda3a27b39de7d23720",
     "dist/src/core/file-role-bindings.js": "a863f659e272d7197e3fbe539d0d85395bee814cd3607fc6a7a89a369c31024d",
-    "dist/src/core/file-stat.js": "032779d5aec08a7ab4a229090cde8aefbb009dc1b710d3f0be794eab37750024",
+    "dist/src/core/file-stat.js": "0d1be6cb904afd6bb590f6cb27da976a36594be0c0d5e13caa8343ed7080c716",
     "dist/src/core/file-transaction-journal.js": "7c93d14b6785f298cac1c79b78570133b03e14c3822dad844b5fc3c05e7e63c9",
     "dist/src/core/filesystem.js": "f90df5914cbcc9050195760bf8b3212bc4216c16b6fb8a78dd0091572b524f3b",
     "dist/src/core/full-suite-validation-config.js": "bbfdbd312ac76231c1456b8cf3834e4875eb9bfa1e86fe45213aff1f4069ba81",
@@ -317,14 +317,15 @@
     "dist/src/core/immutable-json.js": "6e3a7c5f99a8ce6d11ec78a51dfea5354e8030c5b745ee1221d7b82488a5a5d8",
     "dist/src/core/intermediate-selected-cases.js": "0a572fa5d327cfbc387757956c68febc4f9b823423965878bd07017256dce919",
     "dist/src/core/invocation-enumeration-observation.js": "33b5e0c73c1fa7653a58069005513d83c73f9da206058fc9bf49837096c36018",
-    "dist/src/core/invocation-file-observation.js": "ed63b1c632ad37bdb195b05315e23f71f35e3555c5514b5a083d97cbebfa3770",
+    "dist/src/core/invocation-file-observation.js": "140f9084c6ce507b0f57f59f592a3a522c0e071774724a686ed7e28921830824",
     "dist/src/core/invocation-git-observation.js": "ad381d6fdf2fda32475622b65c4d3009549653679a94168570df2b5dccba6831",
-    "dist/src/core/invocation-read-observation.js": "bee7b74707374aa48ac85f97cd4cf1fb1f0fcc61df86721933b7f3461902275d",
+    "dist/src/core/invocation-read-observation.js": "a064c4f4cb91aee14242c612f700e526e0ed338596c00158ebf9a365016bc1d9",
     "dist/src/core/json.js": "7997f6c240ce0987c92383149d079dc34ae4ae7f15547db247595026690f3831",
     "dist/src/core/line-endings.js": "a5d17e4ec683d154cf62503a5ca2e5ae785dec45ade54b9c1e703638cff88650",
-    "dist/src/core/loaded-code-identity.js": "69b9a803687f3812c5b1c530f5a3b08228a01e62848edf3ef69797d994acce4d",
+    "dist/src/core/loaded-code-identity.js": "9ae18f94da89b66bed9b8d6f2e2de437b6fec067a4505d751cd76dee398b2554",
+    "dist/src/core/loaded-code-lazy-edges.js": "0fe4eafbe6a8e3cb451030f96541c5bc7011d7c36ed982bc39245c975ed6a6d0",
     "dist/src/core/managed-blocks.js": "fbfac1750ffdced8a459dfdf793f94d39ce57b5ca71caeb24b491af26a99abec",
-    "dist/src/core/next-step-measurement.js": "a70c0122b57b7c08cea24ed3f6068bbb62706318d51bbf8fcbcaf52d834747ef",
+    "dist/src/core/next-step-measurement.js": "5a92ebdd1fc262519819c9e10ffa898c1bae1d7499609d9fec56a4239f68ac38",
     "dist/src/core/node-foundation-test-shard-log-analysis.js": "38a21cc6eb76eeefe0b9dd93e1ac7ea70ec346687f18ec0cfcf6a181143b70e2",
     "dist/src/core/node-foundation-test-shard-markers.js": "27289c3bedeeca2f7580cbc9960c081b8d2edddb8b0cc6727b2597449293c6ad",
     "dist/src/core/onboarding-contract.js": "fade4214921fe502c5b83b0d2fa6ae84e85a1ccaf350c4a9138fdf8b5f748f85",
@@ -384,7 +385,7 @@
     "dist/src/core/task-reset-one-action-authority.js": "b05aaa651b36b0927b526f4c25e0968a3e3b6a0b8bbf65ef305d1400ed8cf731",
     "dist/src/core/templates.js": "3233473ce4ef18e1c7dceb9667bce752a579911e0fb4e999e42a20b602477095",
     "dist/src/core/test-evidence-lexing.js": "b0641e90904b0f06628d7f033d23be179efc25e292f8a8b2e0559b4ff38061b3",
-    "dist/src/core/trust-boundary-analysis.js": "21a7f27a6b911394ae052e69530e7ecde23573fa6186d1e377bd4c2fd5904f1d",
+    "dist/src/core/trust-boundary-analysis.js": "b399e05c11b249ea55f7feb91137c32e0b6ca137b5a4ff69ab102aee60415a74",
     "dist/src/core/trust-boundary-source-evidence.js": "4e57559739277a65e82c4d64cbe469c8cfebd0ffb6e7ba0e521abc99c29d66dd",
     "dist/src/core/validation-command-contract.js": "6e250c10fffc996ab6651f6f814bddd026c929b7feb6fe08ca2f4bb5cb84ab4f",
     "dist/src/core/validation-command-dispatch.js": "2e26f7fefec526e68d53898044ed8b3c558e4d28b6ca3107228bf7ad6cfb52fa",
@@ -610,7 +611,7 @@
     "dist/src/gates/next-step/next-step-preflight-recovery.js": "c037f4ae1b27c51560f26f59fa41f74ec04a0fb61c583c3753ce2caaf1878fe3",
     "dist/src/gates/next-step/next-step-preflight-workspace-readiness.js": "6f51fa8682c9c699572c443c2f11badef8d91765c09362baec8236996472cf1d",
     "dist/src/gates/next-step/next-step-protected-scope.js": "8ce2d79944c61967ee32428161c26424364d6a98d47a1755e6bd99c032dfefec",
-    "dist/src/gates/next-step/next-step-quality-checklist-readiness.js": "099afd1eef5339cb3fadfb168dc681ab9e8cde5aeae7f0cb695bdce573504ce1",
+    "dist/src/gates/next-step/next-step-quality-checklist-readiness.js": "ed7fc1c650b816a5222df40d57ce2128839ea5c3c18007bb6f24b1737932e192",
     "dist/src/gates/next-step/next-step-readiness-domain-scope.js": "82b144e4fcaf5303ec8c2b34da16e22eb3973b72d2c626116a36c9463ac9dfe3",
     "dist/src/gates/next-step/next-step-readiness-readers.js": "d2fd8d0d4e1a42fe7881bcac08803349da4e905fd03ce581537f69a53180310f",
     "dist/src/gates/next-step/next-step-required-review-lanes.js": "084704424cd3f4b0a428dedf8445f76edbd7dd865ff12b2487d277bba47db052",
@@ -724,10 +725,10 @@
     "dist/src/gates/review-attempts/review-cadence-admission.js": "09848cfbb69fee06536cb2d124a431de4ca1f8eae194f60618f95dd9421602a5",
     "dist/src/gates/review-attempts/review-cadence-window.js": "eeb84aa8f4a64572fd99a6b6251202eb69466392631c1b30a81cb27549790547",
     "dist/src/gates/review-attempts/review-closed-cycle-auth.js": "7ff221624807f880cc6e35ab7e28c926111e5980a58b3f9f85678ebeaf005f15",
-    "dist/src/gates/review-attempts/review-closed-cycle-capture.js": "5c220f05389b2e5505e32e3855506d0615bebb438b3129c3afd9290baa41a01b",
+    "dist/src/gates/review-attempts/review-closed-cycle-capture.js": "562748cece8d35f0bdd0d3bf0de7215ce1ac661aa5b043cc4b6c269009b1d29e",
     "dist/src/gates/review-attempts/review-closed-cycle-facts.js": "47e2f323a77a05d14aa3f94af2e11d6c721a4d937d1691075e01d5fac660b98f",
     "dist/src/gates/review-attempts/review-closed-cycle-gate-hooks.js": "384874b7d61c1c6903df054686f5ff09acaa6a08911c7a2feea9c5f946d4f13c",
-    "dist/src/gates/review-attempts/review-closed-cycle-storage.js": "706c3b9d5ed76bc4c8a415046f5715dea74d55bf41be013b181d0e0370bea062",
+    "dist/src/gates/review-attempts/review-closed-cycle-storage.js": "ccc70a2ce6e8aaafb340cd0af86ef4e94e5fb716c124be793d6e0e24c27115a8",
     "dist/src/gates/review-attempts/review-closed-cycle-summary.js": "4f779b5a7a1eb0f3d2931bb98763ad60f07974d8d0f66980bd62f0b8d1f54788",
     "dist/src/gates/review-attempts/review-history-integrity.js": "b17be6efdeea8cb792f9b17a8f3d0f0e1a7376ba6a79fa1016f4d8926e9503ac",
     "dist/src/gates/review-context/build-review-context.js": "1f4a1c5c79cd62ab53b6c070bd3225e2c942aeab5e8674ce5554d69dec5d4d97",
@@ -853,7 +854,7 @@
     "dist/src/gates/split-required/split-required-wip-runtime-reexec.js": "ecfc12576117a16480c1ad1c2ba9f8b3500c0c078b2931427acd3cfd9924dc42",
     "dist/src/gates/split-required/split-required-wip.js": "3168cf259a4e694c79323aa5cbde8cea7e53e3c2e98e5a53612b89caa63f8ad5",
     "dist/src/gates/task-audit/index.js": "3d8d896b89fd052e276da49e541e530c339a04244cc24aa4caf2181d1b12b4cb",
-    "dist/src/gates/task-audit/task-audit-materialized-terminal.js": "73ec65614aba36c848f9a38ed061c96e47188f2ec8b3c1373e591bb656e9ca32",
+    "dist/src/gates/task-audit/task-audit-materialized-terminal.js": "e25acf7e16ee2bd11370418f7e1cf5d1298b3c5cfc4d446b71819aa8237ee547",
     "dist/src/gates/task-audit/task-audit-summary-closeout-artifact.js": "d7182eb7b434c891db741c862414eeaefb9ad13079d2f764b90cb937f63c8e33",
     "dist/src/gates/task-audit/task-audit-summary-closeout-sync.js": "6b8babf2b1a8631819d7d7732efe37bdacf28062c8030ae4c8f23edd55791ae9",
     "dist/src/gates/task-audit/task-audit-summary-collectors.js": "fa1edd4e1d4fb487aeb4ce02dbac1475987ac7f7f09eb1985e014874b0a95342",
@@ -919,7 +920,7 @@
     "dist/src/gates/workspace/dirty-worktree-protection.js": "fa0fa7affac227e2caa2b418ba289a3eee9a98b70c235ce58e1beb4412510092",
     "dist/src/gates/workspace/index.js": "c6e9536554e22b62a7d562472b640ead060325457fed22404a729610212904b7",
     "dist/src/gates/workspace/workspace-snapshot-cache.js": "ef03c3ad9211a922df8aa41cacd01677b636dc0ea912f84d14efe83dbeb6246e",
-    "dist/src/gates/workspace/worktree-path-state.js": "541e2bf55a37cbbeff629fe4149e1b0400f858753933edf34faa2b13d0b6c763",
+    "dist/src/gates/workspace/worktree-path-state.js": "410ee17aa5226b8967bd5d0d4aeb3e0cf7248a3fccdf4745b671b483e949dae7",
     "dist/src/index.js": "a6651d8d318bf4b9a638ae566449e12ff52cea102e07bd72537297ba1ba74d7a",
     "dist/src/lifecycle/agent-init.js": "f3cff4d622438f1b479efb66e921923b3a29b68fa535b18c08950b3748d26476",
     "dist/src/lifecycle/agent-init/contract-migrations.js": "b96905c5058b223793bb0f6f794f25027f346b03f668606c687e2aba655a9592",
@@ -1421,7 +1422,7 @@
     "docs/architecture.md": "65f28a4f223f1273e1f1156a1125bd7ae73567caae475097c1f0784b193da167",
     "docs/assets/garda-github-social-preview.png": "c0c931bfc9db8aecd1016bcebf65831e2a65b8c1ccb5f0609b0b88488ae579f4",
     "docs/branch-protection.md": "7ec0253b2d14ce2903ab0df706d866a373aa47da434af7ecc9394320f7a5984e",
-    "docs/cli-reference.md": "429e1ad0ddc2327ce77e0093e44ca81f351813424c10a9867f2d6ff1ffffd3d6",
+    "docs/cli-reference.md": "e375a2959ce3682a342beb06fabf945f7ebacd72ed0d7dfcf9675aad1c1cbc05",
     "docs/compatibility-matrix.md": "9629a5c313290ef1f4af53844f92329d1df37f79ac10c59ab883fb48197a31c9",
     "docs/configuration.md": "89f14535733aea0302b5943208596530a98b40ed1db3de8704533e848dc4fd80",
     "docs/contributor-workflow.md": "b1011e5e0c46839d02026504545f2528f9fcfbd605f3fd62a7208c90ba815c7d",
@@ -1657,9 +1658,9 @@
     "tsconfig.node-foundation.json": "bd42060a2b282ed055e487f79886ea9a9f0bd375cdf0a97608f0aea300e1c8ca"
   },
   "metrics": {
-    "fileCount": 1645,
-    "unpackedSizeBytes": 29192523,
-    "installedSizeBytes": 29198119,
+    "fileCount": 1646,
+    "unpackedSizeBytes": 29203853,
+    "installedSizeBytes": 29209449,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1734,9 +1735,9 @@
     },
     "riskSignals": {
       "child_process": 44,
-      "exec": 214,
+      "exec": 215,
       "fetch": 45,
-      "fs": 3768,
+      "fs": 3770,
       "readFile": 566,
       "writeFile": 133
     }
@@ -1754,5 +1755,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "1.4.4 release fixes bd1a4047, b8aec44b and 58a8bf5f: approve the reviewed installed-rule refresh modules, safe mixed-rule preservation and two-mode native commit implementation with compatible rule verifier guidance. Native offline installation measures the exact archive only in a temporary scratch prefix. Keep growth and risk allowances unchanged; no new production dependencies, lifecycle scripts or package authority are approved."
+  "rationale": "1.4.4 reviewed OP-033 checklist refresh, Windows path identity correction, shared loaded-code preparation and opt-in next-step diagnostics through 7cd5805. Measure the exact native package with offline installation only in an external temporary scratch prefix. Preserve all growth and risk allowances; approve no new dependencies, lifecycle scripts or package authority."
 }
