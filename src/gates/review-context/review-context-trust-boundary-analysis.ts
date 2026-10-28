@@ -1,11 +1,11 @@
-import { countNextStepWork } from '../../core/next-step-measurement';
+import { countNextStepWork, describeProcessInputs } from '../../core/next-step-measurement';
 import { readTaskTimelineValidationQuery } from '../../gate-runtime/timeline/task-events-integrity';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createInvocationReadMemoKey, isInvocationReadObservationActive } from '../../core/invocation-read-observation';
 import {
     readReviewValidationBytes, readQualityArtifactLstat,
-    readQualityArtifactStat, readDescribedReviewValidationNode, describeReviewValidationOptions, parseObservedQualityArtifactJson
+    readQualityArtifactStat, readReviewValidationNode, parseObservedQualityArtifactJson
 } from './review-validation-invocation';
 import { currentProjectValidationAuthority } from '../project-validation/authority';
 import { validationDigest } from '../../core/project-validation-identity';
@@ -181,6 +181,11 @@ type BoundQualityEvidence = {
 
 const QUALITY_EVIDENCE = createInvocationReadMemoKey<BoundQualityEvidence>('bound-quality-evidence-v1');
 const QUALITY_ANALYSIS = createInvocationReadMemoKey<ReviewContextTrustBoundaryAnalysis>('bound-quality-analysis-v1');
+
+function qualityEvidenceIdentity(options: QualityAnalysisOptions): unknown[] {
+    return [path.resolve(options.repoRoot), options.taskId, options.preflightSha256,
+        options.preflight, options.inspection ?? 'active'];
+}
 
 function captureBoundQualityEvidence(options: QualityAnalysisOptions): BoundQualityEvidence {
     countNextStepWork('derive:readBoundQualityAnalysis');
@@ -369,14 +374,11 @@ function deriveBoundQualityAnalysis(evidence: BoundQualityEvidence, requireObser
 
 function readBoundQualityAnalysis(options: QualityAnalysisOptions, requireObservedExecution: boolean): ReviewContextTrustBoundaryAnalysis {
     // Inspect caller descriptors before projecting fields: projection must not invoke getters.
-    if (!isInvocationReadObservationActive())
+    if (!isInvocationReadObservationActive() || describeProcessInputs(options).opaque)
         return deriveBoundQualityAnalysis(captureBoundQualityEvidence(options), requireObservedExecution);
-    const description = describeReviewValidationOptions(options);
-    if (description.opaque) return deriveBoundQualityAnalysis(captureBoundQualityEvidence(options), requireObservedExecution);
-    // The complete raw options and cwd remain bound. Only the pure verdict mode differs.
-    return readDescribedReviewValidationNode(QUALITY_ANALYSIS,
-        { ...description, text: description.text + '|observed=' + Number(requireObservedExecution) }, () => {
-            const evidence = readDescribedReviewValidationNode(QUALITY_EVIDENCE, description,
+    return readReviewValidationNode(QUALITY_ANALYSIS,
+        () => [qualityEvidenceIdentity(options), requireObservedExecution], () => {
+            const evidence = readReviewValidationNode(QUALITY_EVIDENCE, () => qualityEvidenceIdentity(options),
                 () => captureBoundQualityEvidence(options));
             return deriveBoundQualityAnalysis(evidence, requireObservedExecution);
         });

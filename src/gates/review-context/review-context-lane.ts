@@ -1,6 +1,6 @@
 import { countNextStepWork, describeProcessInputs } from '../../core/next-step-measurement';
 import { createInvocationReadMemoKey, isInvocationReadObservationActive } from '../../core/invocation-read-observation';
-import { readDescribedReviewValidationNode } from './review-validation-invocation';
+import { readReviewValidationNode } from './review-validation-invocation';
 import { stringSha256 } from '../../gate-runtime/hash';
 import {
     REVIEW_COVERAGE_CATEGORY_IDS,
@@ -137,7 +137,7 @@ function readSnapshotViolations(snapshot: unknown): string[] {
     };
     if (!isInvocationReadObservationActive()) return build();
     const key = describeProcessInputs(snapshot);
-    return readDescribedReviewValidationNode(SNAPSHOT_VALIDATION, key, build);
+    return key.opaque ? build() : readReviewValidationNode(SNAPSHOT_VALIDATION, () => key.text, build);
 }
 
 export function resolveReviewContextLaneBinding(preflight: Record<string, unknown>, reviewType: string): ReviewContextLaneBinding {
@@ -145,7 +145,7 @@ export function resolveReviewContextLaneBinding(preflight: Record<string, unknow
     if (!isInvocationReadObservationActive()) return build();
     // All contract fields participate; descriptor-only inspection never invokes caller hooks.
     const key = describeProcessInputs([preflight, reviewType]);
-    return readDescribedReviewValidationNode(LANE_BINDING, key, build);
+    return key.opaque ? build() : readReviewValidationNode(LANE_BINDING, () => key.text, build);
 }
 
 function deriveReviewContextLaneBinding(

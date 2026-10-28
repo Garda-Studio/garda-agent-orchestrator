@@ -11,8 +11,8 @@ import { readCurrentValidationSnapshot } from '../project-validation/attempt-evi
 import { readValidationFile } from '../../core/project-validation-identity';
 import * as path from 'node:path';
 import { createInvocationReadMemoKey, isInvocationReadObservationActive } from '../../core/invocation-read-observation';
-import { countNextStepWork } from '../../core/next-step-measurement';
-import { readDescribedReviewValidationNode, describeReviewValidationOptions } from '../review-context/review-validation-invocation';
+import { countNextStepWork, describeProcessInputs } from '../../core/next-step-measurement';
+import { readReviewValidationNode } from '../review-context/review-validation-invocation';
 
 type ExecutionObservation = 'PENDING' | 'OBSERVED' | 'REJECTED';
 export interface QualityValidationObligation {
@@ -197,8 +197,10 @@ const QUALITY_PHASES = createInvocationReadMemoKey<ReturnType<typeof captureQual
 
 export function inspectQualityValidationPhases(options: QualityValidationPhaseInspectionOptions) {
     // Opaque caller inputs retain native evaluation order and cannot seed a projected key.
-    if (!isInvocationReadObservationActive())
+    if (!isInvocationReadObservationActive() || describeProcessInputs(options).opaque)
         return captureQualityValidationPhases(options);
-    return readDescribedReviewValidationNode(QUALITY_PHASES, describeReviewValidationOptions(options),
-        () => captureQualityValidationPhases(options));
+    return readReviewValidationNode(QUALITY_PHASES, () => [
+        path.resolve(options.repoRoot), options.taskId, options.preflightSha256, options.preflight,
+        options.matrixRequired, options.matrix, options.inspection ?? 'active'
+    ], () => captureQualityValidationPhases(options));
 }
