@@ -103,6 +103,25 @@ test('Windows supplied legacy real roots retain containment for extended-length 
     }
 });
 
+test('Windows symlink scope keeps legacy relative target containment across root aliases', {
+    skip: process.platform !== 'win32'
+}, t => {
+    const root = fixture(t), target = path.join(root, 'Target.txt'), link = path.join(root, 'link.txt');
+    fs.writeFileSync(target, 'observed target bytes');
+    try { fs.symlinkSync(target, link, 'file'); }
+    catch { t.skip('File symlink creation is unavailable'); return; }
+    const legacyRealRoot = fs.realpathSync(path.toNamespacedPath(root));
+    assert.equal(fs.realpathSync.native(legacyRealRoot), fs.realpathSync.native(root));
+    assert.equal(getSafeWorktreePathState(root, 'link.txt').target_path, 'Target.txt');
+    for (const includeContentHashes of [true, false]) {
+        const options = { repoRealPath: legacyRealRoot, includeContentHashes };
+        assert.deepEqual(getSafeWorktreePathState(root, 'link.txt', options), { status: 'outside_repo' });
+        assert.deepEqual(withInvocationReadObservation(
+            () => getSafeWorktreePathState(root, 'link.txt', options)
+        ), { status: 'outside_repo' });
+    }
+});
+
 test('retains option-specific projections without duplicate content hashes', t => {
     const root = fixture(t), file = path.join(root, 'source.txt');
     fs.mkdirSync(path.join(root, 'other'));

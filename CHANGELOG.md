@@ -42,7 +42,7 @@
 
 ### Faster everyday work
 
-- Windows regular-file observations avoid repeated JavaScript path-component walks while retaining identity, containment, read and final freshness checks. Symlink evidence keeps its existing path spelling, and containment handles extended-length and short-name roots consistently.
+- Windows regular-file observations avoid repeated JavaScript path-component walks while retaining identity, containment, read and final freshness checks. Symlink evidence keeps its existing path spelling, and containment handles extended-length and short-name roots consistently. Symlinks whose legacy target cannot be represented inside the repository retain their prior rejection.
 
 - Navigation defers unused report calculations and reuses authenticated terminal reports while preserving audit blockers, current evidence checks and final report output.
 

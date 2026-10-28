@@ -179,7 +179,9 @@ function captureSafeWorktreePathState(
             try {
                 const worktreeRealPath = scopeRealPath(resolvedPath);
                 const containmentPath = process.platform === 'win32' ? readNativeRealpath(resolvedPath) : worktreeRealPath;
-                if (!isPathInsideRoot(containmentPath, containmentRoot)) {
+                // Persisted target_path keeps legacy spelling and must remain repository-relative.
+                if (!isPathInsideRoot(containmentPath, containmentRoot)
+                    || !isPathInsideRoot(worktreeRealPath, repoRealPath)) {
                     return { status: 'outside_repo' };
                 }
                 const targetStat = scopeTargetStat(resolvedPath);
