@@ -5,6 +5,7 @@ import type { ValidationEvidenceInspection } from '../project-validation/attempt
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
     DEFAULT_OPTIONAL_QUALITY_CHECKS_REVIEW_FAILURE_CADENCE_INTERVAL,
@@ -1236,15 +1237,19 @@ export function readQualityChecklistReadiness(options: {
                     preflightPath: options.preflightPath,
                     answersPath
                 });
-                const candidateStatus = assessment.status === 'current' && assessment.template
-                    ? String(buildQualityChecklistArtifact({
+                const candidate = assessment.status === 'current' && assessment.template
+                    ? buildQualityChecklistArtifact({
                         repoRoot: options.repoRoot,
                         taskId: options.taskId,
                         preflightPath: options.preflightPath,
                         answers: assessment.template
-                    }).status || '').trim().toUpperCase()
-                    : '';
-                if (candidateStatus === 'PASS' || candidateStatus === 'WARN' || candidateStatus === 'PENDING_VALIDATION') {
+                    })
+                    : null;
+                const candidateStatus = candidate?.status;
+                const updatedBlockingAnswers = candidate?.status === 'ACTION_REQUIRED'
+                    && !isDeepStrictEqual(candidate.answers, artifact.answers);
+                if (candidateStatus === 'PASS' || candidateStatus === 'WARN' || candidateStatus === 'PENDING_VALIDATION'
+                    || updatedBlockingAnswers) {
                     return buildReadiness({
                         enabled,
                         required,
@@ -1253,7 +1258,8 @@ export function readQualityChecklistReadiness(options: {
                         evidenceStatus: 'stale',
                         effect: 'stale',
                         reason:
-                            `Quality checklist answers were updated after ${status} remediation and now produce a non-blocking candidate. ` +
+                            `Quality checklist answers were updated after ${status} remediation` +
+                            (updatedBlockingAnswers ? ' and retain unresolved action items. ' : ' and now produce a non-blocking candidate. ') +
                             'Rerun the quality checklist to replace the blocking artifact before compile, review, full-suite, or completion gates.',
                         artifactPath,
                         artifact,

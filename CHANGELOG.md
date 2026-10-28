@@ -13,6 +13,8 @@
 
 ### Clearer interface and task guidance
 
+- Navigation offers a native checklist refresh when valid answers resolve only some required actions. The remaining actions continue to block the task after publication; unchanged or invalid answers do not trigger a refresh.
+
 - Init, reinit and update refresh Garda-owned rules from the current templates. Mixed command, structure and operating rules retain project sections and command bytes; uncertain legacy structures remain intact with update-report and doctor warnings. Replaced live copies are saved beside update reports, and rollback restores the prior rules.
 
 - Completed closeout navigation clears obsolete review-launch suggestions from text and JSON while retaining accepted review evidence.

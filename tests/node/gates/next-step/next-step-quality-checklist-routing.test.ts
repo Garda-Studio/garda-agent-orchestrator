@@ -1979,6 +1979,78 @@ describe('gates/next-step quality checklist routing', () => {
         assert.match(rerun.reason, /updated after ACTION_REQUIRED remediation/u);
     });
 
+    it('refreshes partially resolved ACTION_REQUIRED answers through the native checklist gate', () => {
+        const repoRoot = makeTempRepo();
+        writeWorkflowConfig(repoRoot);
+        seedStartedTask(repoRoot, TASK_ID);
+        const preflightPath = writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true });
+        resolveNextStep({ taskId: TASK_ID, repoRoot });
+        const answersPath = qualityChecklistAnswersPath(repoRoot);
+        const template = JSON.parse(fs.readFileSync(answersPath, 'utf8')) as {
+            preflight_sha256: string;
+            answers: Array<Record<string, unknown>>;
+        };
+        const resolvedAction = 'Repair the schema migration.';
+        const remainingAction = 'Resolve the API compatibility decision.';
+        template.answers = template.answers.map((answer, index) => ({
+            ...answer,
+            status: index === 0 ? 'ACTION_REQUIRED' : 'PASS',
+            answer: `Checked ${String(answer.rule_id)} against the current scope.`,
+            actions_required: index === 0 ? [resolvedAction, remainingAction] : [],
+            actions_taken: []
+        }));
+        const writeAnswers = () => fs.writeFileSync(answersPath, JSON.stringify(template, null, 2) + '\n', 'utf8');
+        const publish = () => runQualityChecklistCommand({
+            repoRoot, taskId: TASK_ID, preflightPath, answersPath, emitMetrics: false
+        });
+        const inspect = () => resolveNextStep({ taskId: TASK_ID, repoRoot });
+        const artifactPath = path.join(reviewsRoot(repoRoot), `${TASK_ID}-quality-checklist.json`);
+        writeAnswers();
+        assert.equal(publish().exitCode, 3);
+        const originalArtifact = fs.readFileSync(artifactPath);
+        const blocked = inspect();
+        assert.equal(blocked.next_gate, 'implementation', blocked.reason);
+        assert.equal(blocked.quality_checklist?.actions_required_count, 2);
+        assert.equal(blocked.commands.length, 0);
+
+        template.answers[0].actions_required = [remainingAction];
+        template.answers[0].actions_taken = ['Verified the repaired schema migration.'];
+        writeAnswers();
+        const currentAnswers = fs.readFileSync(answersPath);
+        const rerun = inspect();
+        assert.equal(rerun.next_gate, 'quality-checklist', rerun.reason);
+        assert.equal(rerun.commands.length, 1);
+        assert.match(rerun.commands[0].command, /gate quality-checklist/u);
+        assert.match(rerun.commands[0].command, /quality-checklist-answers\.json/u);
+        assert.deepEqual(fs.readFileSync(artifactPath), originalArtifact);
+        assert.deepEqual(fs.readFileSync(answersPath), currentAnswers);
+
+        assert.equal(publish().exitCode, 3);
+        const refreshedArtifact = fs.readFileSync(artifactPath);
+        const refreshed = JSON.parse(refreshedArtifact.toString('utf8')) as { actions_required: string[] };
+        assert.deepEqual(refreshed.actions_required, [remainingAction]);
+        const stillBlocked = inspect();
+        assert.equal(stillBlocked.next_gate, 'implementation', stillBlocked.reason);
+        assert.equal(stillBlocked.quality_checklist?.actions_required_count, 1);
+        assert.equal(stillBlocked.commands.length, 0);
+        assert.ok(stillBlocked.reason.includes(remainingAction));
+        assert.ok(!stillBlocked.reason.includes(resolvedAction));
+
+        fs.writeFileSync(answersPath, JSON.stringify(template) + '\n', 'utf8');
+        assert.equal(inspect().next_gate, 'implementation', 'Formatting-only changes must not request another publication.');
+        template.answers[0].answer = 'Updated evidence for the remaining API compatibility decision.';
+        writeAnswers();
+        assert.equal(inspect().next_gate, 'quality-checklist', 'Valid changed blocking answers need native publication.');
+        template.answers[0].status = 'INVALID';
+        writeAnswers();
+        assert.equal(inspect().commands.length, 0, 'Invalid changed answers must not authorize a checklist refresh.');
+        template.answers[0].status = 'ACTION_REQUIRED';
+        template.preflight_sha256 = '0'.repeat(64);
+        writeAnswers();
+        assert.equal(inspect().commands.length, 0, 'Foreign preflight binding must not authorize a checklist refresh.');
+        assert.deepEqual(fs.readFileSync(artifactPath), refreshedArtifact);
+    });
+
     it('keeps T-839-derived ACTION_REQUIRED checklist findings ahead of full-suite and review routing', () => {
         const repoRoot = makeTempRepo();
         writeWorkflowConfig(repoRoot, {
