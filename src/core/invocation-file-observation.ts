@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { lstatFileIdentitySync, statFileIdentitySync } from './file-stat';
+import { canonicalFilePathSync, lstatFileIdentitySync, statFileIdentitySync } from './file-stat';
 import { countNextStepWork } from './next-step-measurement';
 import { observeDerivationInput, fingerprintObservationData, markDerivationNonCacheable } from './derivation-observation-recorder';
 import {
@@ -78,8 +78,9 @@ function capturePath(filePath: string): InvocationPathObservation {
         return Object.freeze(lstatFileIdentitySync(filePath, { bigint: true }));
     });
     const realPath = attempt(() => {
-        observedInvocationValue(stat);
-        return fs.realpathSync(filePath);
+        const entry = observedInvocationValue(stat);
+        // Directory and symlink spelling is persisted by scope fingerprints.
+        return entry.isFile() ? canonicalFilePathSync(filePath) : fs.realpathSync(filePath);
     });
     const linkTarget = attempt(() => observedInvocationValue(stat).isSymbolicLink() ? fs.readlinkSync(filePath) : null);
     const targetStat = attempt(() => {

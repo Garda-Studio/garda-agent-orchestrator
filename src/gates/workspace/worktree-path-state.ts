@@ -1,5 +1,7 @@
 import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead, registerInvocationDependency } from '../../core/invocation-read-observation';
 import { observedInvocationValue, readInvocationPathObservation } from '../../core/invocation-file-observation';
+import { canonicalFilePathSync } from '../../core/file-stat';
+import { readNativeRealpath } from '../../core/paths';
 
 import { countNextStepWork } from '../../core/next-step-measurement';
 import * as fs from 'node:fs';
@@ -99,9 +101,10 @@ function scopeTargetStat(filePath: string): fs.Stats {
     return observation ? observedInvocationValue(observation.targetStat) : fs.statSync(filePath);
 }
 
-function scopeRealPath(filePath: string): string {
+function scopeRealPath(filePath: string, regularFile = false): string {
     const observation = readInvocationPathObservation(filePath);
-    return observation ? observedInvocationValue(observation.realPath) : fs.realpathSync(filePath);
+    return observation ? observedInvocationValue(observation.realPath)
+        : regularFile ? canonicalFilePathSync(filePath) : fs.realpathSync(filePath);
 }
 
 function scopeLinkTarget(filePath: string): string {
@@ -162,6 +165,8 @@ function captureSafeWorktreePathState(
     try {
         const stat = scopePathStat(resolvedPath);
         const repoRealPath = options.repoRealPath || scopeRealPath(repoRoot);
+        // Supplied JS realpaths may retain 8.3 or extended-length spelling on Windows.
+        const containmentRoot = process.platform === 'win32' ? readNativeRealpath(repoRealPath) : repoRealPath;
         const includeContentHashes = options.includeContentHashes !== false;
         if (stat.isSymbolicLink()) {
             const linkTarget = scopeLinkTarget(resolvedPath);
@@ -173,7 +178,8 @@ function captureSafeWorktreePathState(
             };
             try {
                 const worktreeRealPath = scopeRealPath(resolvedPath);
-                if (!isPathInsideRoot(worktreeRealPath, repoRealPath)) {
+                const containmentPath = process.platform === 'win32' ? readNativeRealpath(resolvedPath) : worktreeRealPath;
+                if (!isPathInsideRoot(containmentPath, containmentRoot)) {
                     return { status: 'outside_repo' };
                 }
                 const targetStat = scopeTargetStat(resolvedPath);
@@ -230,8 +236,10 @@ function captureSafeWorktreePathState(
                 };
             }
         }
-        const worktreeRealPath = scopeRealPath(resolvedPath);
-        if (!isPathInsideRoot(worktreeRealPath, repoRealPath)) {
+        const worktreeRealPath = scopeRealPath(resolvedPath, stat.isFile());
+        const containmentPath = process.platform === 'win32' && !stat.isFile()
+            ? readNativeRealpath(resolvedPath) : worktreeRealPath;
+        if (!isPathInsideRoot(containmentPath, containmentRoot)) {
             return { status: 'outside_repo' };
         }
         const base = {

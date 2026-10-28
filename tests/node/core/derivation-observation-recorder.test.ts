@@ -47,6 +47,12 @@ test('test-mode guard rejects a direct unlisted synchronous read', () => tempora
     assert.equal(captured.cacheable, false);
 }));
 
+test('test-mode guard rejects native realpath outside an observation adapter', () => temporary(root => {
+    const captured = captureDerivationObservations(() => fs.realpathSync.native(root), { assertRecorded: true });
+    assert.throws(() => unwrapObservationCapture(captured), UnrecordedDerivationIoError);
+    assert.ok(captured.trace.nonCacheableReasons.includes('unrecorded:fs.realpathSync.native'));
+}));
+
 test('an fs alias captured before recorder installation remains technically non-publishable', () => temporary(root => {
     const target = path.join(root, 'data.txt');
     fs.writeFileSync(target, 'value');

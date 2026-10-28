@@ -343,11 +343,19 @@ describe('gates/workspace-snapshot-cache', () => {
                 linkTargetReads += 1;
                 return linkTargetReads === 1 ? 'target-a.ts' : 'target-b.ts';
             }) as typeof originalReadlinkSync;
-            fsModule.realpathSync = ((filePath: fs.PathLike, options?: unknown) => (
+            const mockedRealpathSync = ((filePath: fs.PathLike, options?: unknown) => (
                 path.resolve(String(filePath)) === path.resolve(linkPath)
                     ? targetPath
                     : originalRealpathSync(filePath, options as never)
             )) as typeof originalRealpathSync;
+            Object.defineProperty(mockedRealpathSync, 'native', {
+                ...Object.getOwnPropertyDescriptor(originalRealpathSync, 'native'),
+                value: ((filePath: fs.PathLike, options?: unknown) => originalRealpathSync.native(
+                    path.resolve(String(filePath)) === path.resolve(linkPath) ? targetPath : filePath,
+                    options as never
+                )) as typeof originalRealpathSync.native
+            });
+            fsModule.realpathSync = mockedRealpathSync;
             Reflect.set(fsModule, 'statSync', ((filePath: fs.PathLike, options?: unknown) => (
                 path.resolve(String(filePath)) === path.resolve(linkPath)
                     ? originalStatSync(targetPath, options as never)
@@ -837,12 +845,14 @@ describe('gates/workspace-snapshot-cache', () => {
             const fsModule = require('node:fs') as typeof import('node:fs');
             const originalRealpathSync = fsModule.realpathSync;
             let repoRealpathCalls = 0;
-            fsModule.realpathSync = ((targetPath: fs.PathLike, options?: BufferEncoding | null) => {
+            const countedRealpathSync = ((targetPath: fs.PathLike, options?: BufferEncoding | null) => {
                 if (path.resolve(String(targetPath)) === path.resolve(repoRoot)) {
                     repoRealpathCalls += 1;
                 }
                 return originalRealpathSync(targetPath, options as never);
             }) as typeof fsModule.realpathSync;
+            Object.defineProperty(countedRealpathSync, 'native', Object.getOwnPropertyDescriptor(originalRealpathSync, 'native')!);
+            fsModule.realpathSync = countedRealpathSync;
             try {
                 computeSnapshotFingerprint(repoRoot, 'explicit_changed_files', true, ['file.ts', 'extra.ts']);
 

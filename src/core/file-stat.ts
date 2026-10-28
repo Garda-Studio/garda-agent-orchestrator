@@ -2,6 +2,11 @@ import * as fs from 'node:fs';
 
 type FileStat = fs.Stats | fs.BigIntStats;
 
+/** Avoid the Windows JS component walk for regular-file observations. */
+export function canonicalFilePathSync(filePath: string): string {
+    return process.platform === 'win32' ? fs.realpathSync.native(filePath) : fs.realpathSync(filePath);
+}
+
 export class FileIdentityChangedError extends Error {
     constructor(filePath: fs.PathLike) {
         super(`File identity changed while inspecting: ${String(filePath)}`);

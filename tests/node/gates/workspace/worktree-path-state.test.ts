@@ -156,12 +156,23 @@ describe('worktree path state', () => {
                 ? relativePath
                 : originalReadlinkSync(filePath, options as never)
         )) as typeof originalReadlinkSync;
-        fsModule.realpathSync = ((filePath: fs.PathLike, options?: unknown) => {
+        const denyBlockedTarget = (filePath: fs.PathLike): void => {
             if (path.resolve(String(filePath)) === path.resolve(linkPath)) {
                 throw Object.assign(new Error('target access denied'), { code: 'EACCES' });
             }
+        };
+        const mockedRealpathSync = ((filePath: fs.PathLike, options?: unknown) => {
+            denyBlockedTarget(filePath);
             return originalRealpathSync(filePath, options as never);
         }) as typeof originalRealpathSync;
+        Object.defineProperty(mockedRealpathSync, 'native', {
+            ...Object.getOwnPropertyDescriptor(originalRealpathSync, 'native'),
+            value: ((filePath: fs.PathLike, options?: unknown) => {
+                denyBlockedTarget(filePath);
+                return originalRealpathSync.native(filePath, options as never);
+            }) as typeof originalRealpathSync.native
+        });
+        fsModule.realpathSync = mockedRealpathSync;
 
         try {
             const defaultState = getSafeWorktreePathState(repoRoot, relativePath);

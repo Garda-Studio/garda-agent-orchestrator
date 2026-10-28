@@ -12,6 +12,7 @@ import {
     assertInvocationDependenciesCurrent, createInvocationReadMemoKey, memoizeInvocationRead, withInvocationReadObservation
 } from '../../../src/core/invocation-read-observation';
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../src/core/next-step-measurement';
+import { observedInvocationValue, readInvocationPathObservation } from '../../../src/core/invocation-file-observation';
 
 function fixture(t: TestContext): string {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-scope-observation-'));
@@ -53,6 +54,52 @@ test('scope paths and all hash entrypoints share exactly 64 observations at one 
         });
         assert.deepEqual(counts(measurement, 'scope_path_state:'), Array<number>(64).fill(1));
         assert.deepEqual(counts(measurement, 'file_hash:'), Array<number>(64).fill(1));
+    }
+});
+
+test('retains Windows native path errors and rejects recovery before final validation', {
+    skip: process.platform !== 'win32'
+}, t => {
+    const root = fixture(t), file = path.join(root, 'native path \u0444\u0430\u0439\u043b.txt');
+    fs.writeFileSync(file, 'observed bytes');
+    const nativeFs = require('node:fs') as typeof fs;
+    const originalNative = nativeFs.realpathSync.native;
+    const denied = Object.assign(new Error('Native path lookup denied'), { code: 'EACCES' });
+    let fail = true;
+    nativeFs.realpathSync.native = function (this: unknown, ...args: unknown[]) {
+        if (args[0] === file && fail) throw denied;
+        return Reflect.apply(originalNative, this, args);
+    } as typeof fs.realpathSync.native;
+    try {
+        const readFailure = () => assert.throws(() => observedInvocationValue(
+            readInvocationPathObservation(file)!.realPath
+        ), error => error === denied);
+        withInvocationReadObservation(readFailure);
+        assert.throws(() => withInvocationReadObservation(() => {
+            readFailure();
+            fail = false;
+        }), /Invocation file observation changed/u);
+    } finally { nativeFs.realpathSync.native = originalNative; }
+});
+
+test('Windows supplied legacy real roots retain containment for extended-length paths', {
+    skip: process.platform !== 'win32'
+}, t => {
+    const root = fixture(t), relativePath = 'source.txt';
+    fs.writeFileSync(path.join(root, relativePath), 'observed bytes');
+    const extendedRoot = path.toNamespacedPath(root);
+    const legacyRealRoot = fs.realpathSync(extendedRoot);
+    assert.notEqual(legacyRealRoot, fs.realpathSync.native(root));
+    for (const includeContentHashes of [true, false]) {
+        const expected = getSafeWorktreePathState(root, relativePath, { includeContentHashes });
+        assert.equal(expected.status, 'file');
+        for (const repoRoot of [root, extendedRoot]) {
+            const options = { repoRealPath: legacyRealRoot, includeContentHashes };
+            assert.deepEqual(getSafeWorktreePathState(repoRoot, relativePath, options), expected);
+            assert.deepEqual(withInvocationReadObservation(
+                () => getSafeWorktreePathState(repoRoot, relativePath, options)
+            ), expected);
+        }
     }
 });
 
@@ -179,6 +226,36 @@ test('shares symlink target content while retaining the link alias and its conta
     }), /Invocation file observation changed/);
     const outsideMeasurement = measured(() => assert.deepEqual(getSafeWorktreePathState(root, 'link.txt'), { status: 'outside_repo' }));
     assert.deepEqual(counts(outsideMeasurement, 'file_hash:'), []);
+});
+
+test('Windows case-aliased symlink targets keep observed and uncached results equivalent', {
+    skip: process.platform !== 'win32'
+}, t => {
+    const container = fixture(t), root = path.join(container, 'CaseRepo');
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'Target.txt'), 'same target bytes');
+    const outside = path.join(container, 'Outside.txt');
+    fs.writeFileSync(outside, 'same target bytes');
+    const link = path.join(root, 'Link.txt');
+    try { fs.symlinkSync('target.txt', link, 'file'); }
+    catch { t.skip('File symlink creation is unavailable'); return; }
+    for (const includeContentHashes of [true, false]) {
+        for (const [repoRoot, relativePath] of [[root, 'Link.txt'], [root.toUpperCase(), 'LINK.TXT']]) {
+            const options = { includeContentHashes };
+            const expected = getSafeWorktreePathState(repoRoot, relativePath, options);
+            assert.equal(expected.status, 'symbolic_link');
+            assert.equal(expected.target_status, 'file');
+            assert.equal(expected.target_path, 'target.txt', 'Persisted symlink evidence keeps legacy target spelling.');
+            const observed = withInvocationReadObservation(() => getSafeWorktreePathState(repoRoot, relativePath, options));
+            assert.deepEqual(observed, expected);
+        }
+    }
+    assert.throws(() => withInvocationReadObservation(() => {
+        assert.equal(getSafeWorktreePathState(root.toUpperCase(), 'LINK.TXT').status, 'symbolic_link');
+        fs.unlinkSync(link);
+        fs.symlinkSync(outside, link, 'file');
+    }), /Invocation file observation changed/u);
+    assert.equal(withInvocationReadObservation(() => getSafeWorktreePathState(root, 'Link.txt')).status, 'outside_repo');
 });
 
 test('retains validation bounds and strict path rules after another hash consumer populated the observation', t => {

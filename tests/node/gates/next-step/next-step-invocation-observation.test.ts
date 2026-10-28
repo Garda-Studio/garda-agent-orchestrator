@@ -16,7 +16,31 @@ test('Q2 real next-step shares scope bytes and rejects input replacements after 
     const options = { repoRoot, taskId };
     let measurement: NextStepMeasurement | undefined;
     const stable = (result: ReturnType<typeof resolveNextStep>) => ({ ...result, generated_utc: '<time>' });
-    const before = stable(withNextStepMeasurement(() => resolveNextStep(options), value => { measurement = value; }));
+    const nativeFs = require('node:fs') as typeof fs;
+    const originalRealpath = nativeFs.realpathSync;
+    let compatibilityWalks = 0, nativeResolutions = 0;
+    const isScopeFile = (value: unknown) => typeof value === 'string'
+        && /^src\/file-\d+\.ts$/u.test(path.relative(repoRoot, value).replaceAll('\\', '/'));
+    const countedRealpath = function (this: unknown, ...args: unknown[]) {
+        if (isScopeFile(args[0])) compatibilityWalks++;
+        return Reflect.apply(originalRealpath, this, args);
+    } as typeof fs.realpathSync;
+    Object.defineProperty(countedRealpath, 'native', {
+        ...Object.getOwnPropertyDescriptor(originalRealpath, 'native'),
+        value: function (this: unknown, ...args: unknown[]) {
+            if (isScopeFile(args[0])) nativeResolutions++;
+            return Reflect.apply(originalRealpath.native, this, args);
+        }
+    });
+    const before = (() => {
+        nativeFs.realpathSync = countedRealpath;
+        try { return stable(withNextStepMeasurement(() => resolveNextStep(options), value => { measurement = value; })); }
+        finally { nativeFs.realpathSync = originalRealpath; }
+    })();
+    if (process.platform === 'win32') {
+        assert.equal(compatibilityWalks, 0, 'Windows scope observations must avoid repeated JS component walking.');
+        assert.ok(nativeResolutions >= 64, 'Canonical path resolution must still inspect the real scope files.');
+    }
     const hashes = Object.entries(measurement!.work).filter(([key]) => key.startsWith('file_hash:') && /[\\/]src[\\/]file-\d+\.ts$/u.test(key));
     assert.equal(measurement!.work['timeline_revalidate:' + path.join(eventsRoot(repoRoot), taskId + '.jsonl')], 1,
         'Q6 validates this task timeline once at invocation exit; other task inputs retain separate checks.');
