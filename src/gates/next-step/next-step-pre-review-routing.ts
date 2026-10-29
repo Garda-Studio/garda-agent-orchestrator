@@ -188,7 +188,8 @@ export function resolveNextStepPreGuardRoute(
                 'that would refresh preflight after REVIEW_PHASE_STARTED and only later be rejected by coherent-cycle ordering. ' +
                 'The current cycle has not crossed a closed review boundary, so this command is directly executable.',
             commands: [
-                buildCommand('Restart failed-review remediation cycle', remediation.restartReviewCycleCommand)
+                buildCommand('Restart failed-review remediation cycle: replace all eight <analysis> fields with task-specific details '
+                    + '(at least 120 characters total; name an affected file)', remediation.restartReviewCycleCommand)
             ]
         };
     }

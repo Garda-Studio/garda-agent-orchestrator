@@ -396,7 +396,16 @@ export function buildRestartReviewCycleCommand(
         `--task-id "${taskId}"`,
         `--task-intent ${quoteCommandValue(taskIntent)}`,
         `--preflight-path ${quoteCommandValue(preflightCommandPath)}`,
-        `--impact-analysis ${quoteCommandValue('<replace with main-agent remediation impact analysis>')}`,
+        `--impact-analysis ${quoteCommandValue([
+            'Reviewer finding: <analysis>',
+            'Intended fix: <analysis>',
+            'Affected files and contracts: <analysis>',
+            'API/runtime/artifact/test impact: <analysis>',
+            'Possible side effects: <analysis>',
+            'Required targeted checks: <analysis>',
+            'Scope or review-type changes: <analysis>',
+            'Related blocker or follow-up decision: <analysis>'
+        ].join('; '))}`,
         ...(options.reviewType ? [`--review-type ${quoteCommandValue(options.reviewType)}`] : []),
         ...(options.reviewEvidenceOnly ? ['--review-evidence-only'] : []),
         ...changedFiles.map((changedFile) => `--changed-file ${quoteCommandValue(changedFile)}`),

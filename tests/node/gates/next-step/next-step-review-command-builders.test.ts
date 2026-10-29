@@ -11,6 +11,8 @@ import {
     buildRestartReviewCycleCommand
 } from '../../../../src/gates/next-step/next-step-review-command-builders';
 import { quoteCommandValue } from '../../../../src/core/command-quoting';
+import { REMEDIATION_IMPACT_ANALYSIS_TOPICS, resolveReviewRemediationImpactAnalysis }
+    from '../../../../src/cli/commands/gate-flows/recovery/recovery-flow-remediation-impact-analysis';
 
 function writeTaskMode(repoRoot: string, taskId: string, payload: Record<string, unknown> = {}): string {
     const taskModePath = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'reviews', `${taskId}-task-mode.json`);
@@ -27,6 +29,32 @@ function writeTaskMode(repoRoot: string, taskId: string, payload: Record<string,
 }
 
 describe('gates/next-step review command builders', () => {
+    it('shows every required impact topic and rejects untouched or partially filled guidance', () => {
+        const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-impact-guidance-'));
+        try {
+            const command = buildRestartReviewCycleCommand(repoRoot, 'node bin/garda.js', 'T-IMPACT',
+                'Repair review finding', 'missing-preflight.json', null, [], { includeChangedFileScope: false });
+            const analysis = /--impact-analysis "([^"]+)"/u.exec(command)?.[1];
+            assert.ok(analysis, command);
+            for (const topic of REMEDIATION_IMPACT_ANALYSIS_TOPICS) assert.ok(analysis.toLowerCase().includes(topic), topic);
+            assert.equal(analysis.match(/<analysis>/gu)?.length, 8);
+            const details = [
+                'missing empty-input assertions in src/app.ts', 'add explicit empty-input rejection and assertions',
+                'src/app.ts and its existing input contract', 'only empty inputs are rejected; stored outputs remain unchanged',
+                'older callers might rely on accepting empty input', 'execute the empty-input and normal-input regression cases',
+                'the existing code and test review lanes remain required', 'resolve the original finding in this task without a separate child'
+            ];
+            for (let filled = 0; filled < 8; filled++) {
+                let index = 0;
+                const partial = analysis.replace(/<analysis>/gu, () => index < filled ? details[index++] : '<analysis>');
+                assert.throws(() => resolveReviewRemediationImpactAnalysis(repoRoot, { impactAnalysis: partial }, ['src/app.ts']),
+                    /replace help\/command placeholders/u);
+            }
+            let index = 0;
+            const complete = analysis.replace(/<analysis>/gu, () => details[index++]);
+            assert.equal(resolveReviewRemediationImpactAnalysis(repoRoot, { impactAnalysis: complete }, ['src/app.ts']).status, 'RECORDED');
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
     it('carries source-checkout workflow-config scope in restart-review-cycle commands', () => {
         const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-restart-command-scope-'));
         try {
