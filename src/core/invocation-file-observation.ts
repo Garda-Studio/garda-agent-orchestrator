@@ -217,8 +217,19 @@ function captureContent(observation: InvocationPathObservation): InvocationFileC
     });
 }
 
+export interface InvocationFileContentRead {
+    readonly content: InvocationFileContent;
+    readonly alias: InvocationPathObservation;
+    /** True only when this call ran the descriptor read and its post-read path validation; retained content is false. */
+    readonly capturedNow: boolean;
+}
+
 /** The content observation is shared across every hash entrypoint and lexical alias. */
 export function readInvocationFileContent(filePath: string, maximumBytes = Infinity): InvocationFileContent | null {
+    return readInvocationFileContentWithObservation(filePath, maximumBytes)?.content ?? null;
+}
+
+export function readInvocationFileContentWithObservation(filePath: string, maximumBytes = Infinity): InvocationFileContentRead | null {
     const alias = readInvocationPathObservation(filePath);
     if (!alias) return null;
     const identity = observedInvocationValue(alias.targetIdentity);
@@ -231,11 +242,15 @@ export function readInvocationFileContent(filePath: string, maximumBytes = Infin
         throw new Error('Invocation alias does not match observed target: ' + alias.path);
     }
     const memoId = process.platform === 'win32' ? realPath.toLowerCase() : realPath;
-    const content = memoizeInvocationRead(FILE_CONTENTS, memoId, () => observeDerivationInput('file-bytes', 1,
-        { path: canonical.path }, () => captureContent(canonical),
-        value => fingerprintObservationData({ sha256: value.sha256, size: value.size }))).value;
+    let capturedNow = false;
+    const content = memoizeInvocationRead(FILE_CONTENTS, memoId, () => {
+        capturedNow = true;
+        return observeDerivationInput('file-bytes', 1,
+            { path: canonical.path }, () => captureContent(canonical),
+            value => fingerprintObservationData({ sha256: value.sha256, size: value.size }));
+    }).value;
     if (!sameStat(identity, content.identity)) {
         throw new Error('Invocation alias does not match retained content: ' + alias.path);
     }
-    return content;
+    return Object.freeze({ content, alias, capturedNow });
 }

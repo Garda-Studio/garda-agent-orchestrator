@@ -12,7 +12,9 @@ function child(scenario: string, root?: string, preload = true) {
     assert.equal(result.status, 0, scenario + ': ' + result.stdout + result.stderr);
 }
 for (const scenario of ['diagnostics', 'loaded-json-replaced', 'native-json-error', 'loaded-dependency-replaced', 'final-source-replaced', 'module-instance-replaced', 'same-byte-file-replaced',
-    'real-reducer-replaced', 'real-renderer-replaced']) {
+    'real-reducer-replaced', 'real-renderer-replaced', 'observed-identity-equivalence', 'observed-same-size-mtime-replaced',
+    'observed-read-race', 'observed-retained-content', 'observed-link-and-case', 'observed-stale-path-observation',
+    'observed-graph-changed', 'observed-sequential-invocations']) {
     test('shared loaded code authority: ' + scenario, { timeout: 130000 }, () => child(scenario));
 }
 for (const scenario of ['no-bootstrap', 'late-bootstrap', 'custom-loader']) {

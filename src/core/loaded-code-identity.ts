@@ -2,7 +2,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { lstatFileIdentitySync } from './file-stat';
-import { readInvocationFileContent } from './invocation-file-observation';
+import {
+    readInvocationFileContent, readInvocationFileContentWithObservation, readInvocationPathObservation,
+    type InvocationPathObservation
+} from './invocation-file-observation';
 import { registerInvocationDependency } from './invocation-read-observation';
 import { countNextStepWork, measureNextStepPhase } from './next-step-measurement';
 interface SourceReceipt { readonly file: string; readonly sha256: string }
@@ -27,12 +30,23 @@ function currentIssuer(): SourceIssuer {
     }
     return value;
 }
+function identityText(realpath: string, stat: fs.BigIntStats): string {
+    return JSON.stringify([realpath, String(stat.dev), String(stat.ino), String(stat.mode),
+        String(stat.nlink), String(stat.size), String(stat.birthtimeNs), String(stat.mtimeNs), String(stat.ctimeNs)]);
+}
 function identity(file: string): string {
     countNextStepWork('loaded_code_identity_probe');
     const stat = measureNextStepPhase('code.identity_stat', () => lstatFileIdentitySync(file, { bigint: true }));
     const realpath = measureNextStepPhase('code.identity_realpath', () => fs.realpathSync.native(file));
-    return JSON.stringify([realpath, String(stat.dev), String(stat.ino), String(stat.mode),
-        String(stat.nlink), String(stat.size), String(stat.birthtimeNs), String(stat.mtimeNs), String(stat.ctimeNs)]);
+    return identityText(realpath, stat);
+}
+/** Win32 Q2 regular-file observations of this exact path already hold identity()'s lstat and native realpath. */
+function observedIdentity(file: string, observation: InvocationPathObservation | null): string | null {
+    if (!observation || observation.path !== file) return null;
+    const { stat, identity: lstat, realPath } = observation;
+    if (!('value' in stat) || !stat.value.isFile() || !('value' in lstat) || !lstat.value.isFile() || !('value' in realPath)
+        || realPath.value !== file) return null;
+    return identityText(realPath.value, lstat.value);
 }
 function nativeHash(file: string): string {
     const before = identity(file), bytes = measureNextStepPhase('code.native_read', () => fs.readFileSync(file));
@@ -80,12 +94,26 @@ export function captureLoadedCodeClosure(domain: string, resolvedRoots: readonly
         measureNextStepPhase('code.initial_files', () => {
             for (const [file, sha256] of files) {
                 countNextStepWork('visit:loaded_code_initial_file');
-                const before = identity(file);
-                const observed = measureNextStepPhase('code.file_content', () => readInvocationFileContent(file));
-                const actual = observed ? observed.sha256 : nativeHash(file);
-                if (actual !== sha256) throw new Error('Loaded code differs from current executable bytes: ' + file);
-                if (identity(file) !== before) throw new Error('Loaded-code file identity changed during capture: ' + file);
-                identities.set(file, before);
+                const observedBefore = process.platform === 'win32' ? observedIdentity(file, readInvocationPathObservation(file)) : null;
+                if (observedBefore === null) {
+                    const before = identity(file);
+                    const observed = measureNextStepPhase('code.file_content', () => readInvocationFileContent(file));
+                    const actual = observed ? observed.sha256 : nativeHash(file);
+                    if (actual !== sha256) throw new Error('Loaded code differs from current executable bytes: ' + file);
+                    if (identity(file) !== before) throw new Error('Loaded-code file identity changed during capture: ' + file);
+                    identities.set(file, before);
+                    continue;
+                }
+                // The alias is the canonical observation. A read made now validated it before and after the bytes.
+                const read = measureNextStepPhase('code.file_content', () => readInvocationFileContentWithObservation(file));
+                if (!read || read.alias.path !== file) throw new Error('Loaded-code file observation changed during capture: ' + file);
+                if (read.content.sha256 !== sha256) throw new Error('Loaded code differs from current executable bytes: ' + file);
+                // Retained bytes had no post-read validation in this call; keep one fresh native identity check.
+                if (!read.capturedNow) {
+                    countNextStepWork('loaded_code_retained_content_identity_check');
+                    if (identity(file) !== observedBefore) throw new Error('Loaded-code file identity changed during capture: ' + file);
+                }
+                identities.set(file, observedBefore);
             }
         });
         const assertGraphCurrent = () => measureNextStepPhase('code.final_graph', () => {
