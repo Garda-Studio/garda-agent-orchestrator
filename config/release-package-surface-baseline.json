@@ -4,10 +4,10 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "bab58f5284eb1eb4fcf8e56ffcf7dede0d7f4c5067565562399fff8723e57d33",
-  "tarballSha256": "79312567bb3651c22988e63740557bf0d208cf5aa879c24ef367ac2dbeeca4e1",
+  "packedFileManifestSha256": "4a5e8ddc52d3755dd926afea6ad55bcefb1d747fba522bd7d96aa283007ff6aa",
+  "tarballSha256": "c4169361c2a727ed34c8072ba8981b9ac14b4d5d448bb01bad26c49ba79b71c6",
   "tarballSha256ByPlatform": {
-    "win32": "79312567bb3651c22988e63740557bf0d208cf5aa879c24ef367ac2dbeeca4e1"
+    "win32": "c4169361c2a727ed34c8072ba8981b9ac14b4d5d448bb01bad26c49ba79b71c6"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
@@ -608,7 +608,7 @@
     "dist/src/gates/next-step/next-step-post-review-routes.js": "4f214fcf99c90e2cf308d92648588385a9aa0d82db7103d477acd6718705e6a6",
     "dist/src/gates/next-step/next-step-post-review-source-mutation-guard.js": "c2ab4c21ad45c4a1ea91b71553ce88ab5751afb5e32333d037514c3031205ea4",
     "dist/src/gates/next-step/next-step-pre-implementation-routing.js": "177126092d32387dda3c587854f293e9d735169c9db6d17f4de122cf9dcc7482",
-    "dist/src/gates/next-step/next-step-pre-review-routing.js": "127b9c9ca14aa6d1eafb5d06e9fdbb210ee6b9ca3e33923fa4b729687ce5b99c",
+    "dist/src/gates/next-step/next-step-pre-review-routing.js": "1f978f62f00924c34d9a6e3f5892ce52bdbff62414dd8f7437255c8db44a5877",
     "dist/src/gates/next-step/next-step-preflight-recovery.js": "c037f4ae1b27c51560f26f59fa41f74ec04a0fb61c583c3753ce2caaf1878fe3",
     "dist/src/gates/next-step/next-step-preflight-workspace-readiness.js": "6f51fa8682c9c699572c443c2f11badef8d91765c09362baec8236996472cf1d",
     "dist/src/gates/next-step/next-step-protected-scope.js": "8ce2d79944c61967ee32428161c26424364d6a98d47a1755e6bd99c032dfefec",
@@ -620,7 +620,7 @@
     "dist/src/gates/next-step/next-step-retained-quality-inputs.js": "d420880f78cd366f901be77a67c19adc7a2567883d7d0d3230a8ae0e2c4ae5a4",
     "dist/src/gates/next-step/next-step-review-artifact-failure-detection.js": "1c1dba5c372a46ad6f94db70429a1d0c2aa31e9004ccd07935d97d81bac58671",
     "dist/src/gates/next-step/next-step-review-artifact-readers.js": "af616b6f3ca452a87b2179adf65e16611174326fca26b014640b47035957152d",
-    "dist/src/gates/next-step/next-step-review-command-builders.js": "2bc2bd638cec9bd13528333af27d81ad0dd5c7d7b12983455426bf8f4211b1db",
+    "dist/src/gates/next-step/next-step-review-command-builders.js": "7d3839c663e823188e465fcb939004ac82abe14d359365dc7c7c52b499b3681f",
     "dist/src/gates/next-step/next-step-review-correction-supersession.js": "32b4f581074c9d691c039cafd417f3acc0b8f37ba772e0d663c1bc2d00ffc4e1",
     "dist/src/gates/next-step/next-step-review-cycle-guard-attempts.js": "6e3b0a8db8269a8b15679133d3c7d20afedcf239f558b83e75aafc3e70a75d3d",
     "dist/src/gates/next-step/next-step-review-cycle-guard-config.js": "30948dd83734ee153df91eb66f065fe52d8558ef576b4bd3606da497ae0868dc",
@@ -1660,8 +1660,8 @@
   },
   "metrics": {
     "fileCount": 1647,
-    "unpackedSizeBytes": 29226225,
-    "installedSizeBytes": 29231821,
+    "unpackedSizeBytes": 29226757,
+    "installedSizeBytes": 29232353,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1756,5 +1756,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "1.4.4 performance candidate: preserve loaded-code freshness while reusing current Win32 file observations, and reuse verified review history without redundant scans. Developer diagnostic session scripts are excluded from shipping."
+  "rationale": "Clarify all eight required remediation impact-analysis topics; task command diagnostics remain developer-only and excluded from the shipped package."
 }
