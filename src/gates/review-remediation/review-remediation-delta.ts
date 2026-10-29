@@ -392,16 +392,22 @@ function classifyFromBaseline(options: {
         }
     }
     const categories = [...new Set(fileDeltas.map((entry) => entry.category))].sort();
-    const category: ReviewRemediationDeltaCategory = fileDeltas.length === 0 || categories.length !== 1
-        ? 'ambiguous'
-        : categories[0];
+    const compatibleTestCategories = categories.length > 0 && categories.every(category =>
+        category === 'leaf_test' || category === 'structural_test' || category === 'shared_test_helper_or_harness');
+    const category: ReviewRemediationDeltaCategory = compatibleTestCategories
+        ? categories.includes('shared_test_helper_or_harness')
+            ? 'shared_test_helper_or_harness'
+            : categories.includes('structural_test') ? 'structural_test' : 'leaf_test'
+        : categories.length === 1 ? categories[0] : 'ambiguous';
     const baseReason = fileDeltas.length === 0
         ? 'no post-baseline file content changes were detected'
         : category === 'ambiguous' && categories.length === 1
             ? `ambiguous remediation delta: ${fileDeltas.map((entry) => `${entry.path}: ${entry.reason}`).join('; ')}`
         : categories.length === 1
             ? `all changed files classify as ${categories[0]}`
-            : `mixed remediation delta classes: ${categories.join(', ')}`;
+            : compatibleTestCategories
+                ? `compatible test remediation classes: ${categories.join(', ')}; classified as ${category}`
+                : `mixed remediation delta classes: ${categories.join(', ')}`;
     const findingScope = buildReviewRemediationFindingScope(
         options.baseline, fileDeltas.map((entry) => entry.path), allFiles
     );

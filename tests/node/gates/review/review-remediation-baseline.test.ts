@@ -960,6 +960,29 @@ describe('review remediation delta classification', () => {
         }
     });
 
+    it('combines existing leaf corrections and added coverage as structural tests', () => {
+        const fixture = buildFixture(createTempRoot());
+        const added = 'tests/node/customer-integration.test.ts';
+        fs.appendFileSync(path.join(fixture.root, 'tests/node/example.test.ts'), 'assert.equal(fixed, true);\n');
+        fs.writeFileSync(path.join(fixture.root, added), 'it("persists", () => {});\n');
+        const result = classifyFixture(fixture, [...fixture.deltaBaseFiles, added]);
+        assert.deepEqual(result.file_deltas.map(entry => entry.category).sort(), ['leaf_test', 'structural_test']);
+        assert.equal(result.category, 'structural_test');
+        assert.equal(result.full_review_required, true, 'scope expansion still requires a complete affected-lane review');
+        assert.equal(result.scope.membership_unchanged, false);
+        assert.deepEqual(getReviewRemediationDeltaClassificationViolations(result), []);
+    });
+
+    it('retains shared-harness impact when combined with leaf corrections', () => {
+        const fixture = buildFixture(createTempRoot());
+        fs.appendFileSync(path.join(fixture.root, 'tests/node/example.test.ts'), 'assert.equal(fixed, true);\n');
+        fs.appendFileSync(path.join(fixture.root, 'tests/node/helpers/shared.ts'), 'export const extra = true;\n');
+        const result = classifyFixture(fixture);
+        assert.deepEqual(result.file_deltas.map(entry => entry.category).sort(), ['leaf_test', 'shared_test_helper_or_harness']);
+        assert.equal(result.category, 'shared_test_helper_or_harness');
+        assert.deepEqual(getReviewRemediationDeltaClassificationViolations(result), []);
+    });
+
     it('fails closed with an exact reason for mixed delta classes', () => {
         const fixture = buildFixture(createTempRoot());
         fs.appendFileSync(path.join(fixture.root, 'src', 'example.ts'), 'export const fixed = true;\n', 'utf8');

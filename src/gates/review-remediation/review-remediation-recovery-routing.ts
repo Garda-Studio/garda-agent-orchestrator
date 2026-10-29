@@ -601,6 +601,9 @@ export function resolveAuthoritativeReviewRemediationDecision(
                 const selection = resolveReviewRemediationRerunLanes({
                     policy: policyResolution.policy,
                     category: delta.category,
+                    constituentCategories: delta.file_deltas.every(entry => entry.category === 'leaf_test'
+                        || entry.category === 'structural_test' || entry.category === 'shared_test_helper_or_harness')
+                        ? delta.file_deltas.map(entry => entry.category) : undefined,
                     currentReviewType,
                     requiredReviews: options.requiredReviews,
                     reviewExecutionPolicyMode: options.reviewExecutionPolicyMode,

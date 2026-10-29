@@ -294,6 +294,7 @@ function normalizeRequiredReviewTypes(
 export function resolveReviewRemediationRerunLanes(options: {
     policy: ReviewRemediationRerunPolicy;
     category: ReviewRemediationDeltaCategory;
+    constituentCategories?: readonly ReviewRemediationDeltaCategory[];
     currentReviewType: string;
     requiredReviews: Record<string, boolean>;
     reviewExecutionPolicyMode: EffectiveReviewExecutionPolicyMode;
@@ -336,6 +337,16 @@ export function resolveReviewRemediationRerunLanes(options: {
             fallbackToAllRequired = true;
         }
     }
+    const constituentSelections = [...new Set(options.constituentCategories || [])]
+        .filter(category => category !== options.category)
+        .map(category => resolveReviewRemediationRerunLanes({ ...options, category, constituentCategories: undefined }));
+    if (constituentSelections.length > 0) {
+        const selected = new Set([...orderedRerunLanes, ...constituentSelections.flatMap(entry => entry.ordered_rerun_lanes)]);
+        orderedRerunLanes = requiredReviewTypes.filter(reviewType => selected.has(reviewType));
+        omittedConfiguredLanes = [...new Set([...omittedConfiguredLanes,
+            ...constituentSelections.flatMap(entry => entry.omitted_configured_lanes)])].sort();
+        fallbackToAllRequired ||= constituentSelections.some(entry => entry.fallback_to_all_required);
+    }
     if (options.reviewDependencyGraph && orderedRerunLanes.length < requiredReviewTypes.length) {
         const requiredSet = new Set(requiredReviewTypes);
         orderedRerunLanes = resolveReviewDependencyDownstreamReachability(
@@ -357,13 +368,16 @@ export function resolveReviewRemediationRerunLanes(options: {
     }));
     return {
         category: options.category,
-        strategy: rule.strategy,
+        strategy: constituentSelections.some(entry => entry.strategy === 'affected_dependent_reviews')
+            ? 'affected_dependent_reviews' : rule.strategy,
         current_review_type: currentReviewType,
         ordered_rerun_lanes: orderedRerunLanes,
         dependency_edges: dependencyEdges,
         omitted_configured_lanes: omittedConfiguredLanes,
         fallback_to_all_required: fallbackToAllRequired,
-        reason: fallbackToAllRequired
+        reason: constituentSelections.length > 0
+            ? 'combined every applicable frozen test remediation rule and its dependency requirements'
+            : fallbackToAllRequired
             ? `configured ${rule.strategy} lanes were unavailable; expanded to every currently required review lane`
             : omittedConfiguredLanes.length > 0
                 ? `selected configured affected lanes; omitted non-required lanes: ${omittedConfiguredLanes.join(', ')}`

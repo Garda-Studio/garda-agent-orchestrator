@@ -91,6 +91,21 @@ test('maps every remediation delta category to the snapshotted minimal affected-
     }
 });
 
+test('combines stricter frozen rules from every compatible test category', () => {
+    for (const [aggregate, constituent] of [
+        ['structural_test', 'leaf_test'],
+        ['shared_test_helper_or_harness', 'structural_test']
+    ] as const) {
+        const policy = buildDefaultReviewRemediationRerunPolicy();
+        policy.rules[aggregate] = { strategy: 'affected_dependent_reviews', ordered_rerun_lanes: ['test'] };
+        policy.rules[constituent] = { strategy: 'affected_dependent_reviews', ordered_rerun_lanes: 'all_required' };
+        const selected = resolveReviewRemediationRerunLanes({ policy, category: aggregate,
+            constituentCategories: [constituent, aggregate, constituent], currentReviewType: 'test',
+            requiredReviews: allRequiredReviews, reviewExecutionPolicyMode: 'strict_sequential' });
+        assert.deepEqual(selected.ordered_rerun_lanes, canonicalReviewOrder);
+    }
+});
+
 test('allows every configured lane to use bounded DELTA while preserving per-lane disable fallback', () => {
     const policy = buildDefaultReviewRemediationModePolicy();
     const localCode = evaluateReviewRemediationMode({
