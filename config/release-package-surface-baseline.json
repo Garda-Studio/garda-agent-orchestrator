@@ -4,10 +4,10 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "271dbbbee15a9498eaae16a6114e602463194ce9ac5fc6ae5c33ea32c0e8df79",
-  "tarballSha256": "3ec4df1d983aed83b67c0a99efc21ab3e238f0e05007a1bde0e219556021ecdc",
+  "packedFileManifestSha256": "814157d605a2f8d216ca1c2315256bfaefec3edb9926b6d7b04a66ee452a500a",
+  "tarballSha256": "f1cc740541f0fbca78bea311dbc189b91203cf2d72bb1374e430ee22e061fb89",
   "tarballSha256ByPlatform": {
-    "win32": "3ec4df1d983aed83b67c0a99efc21ab3e238f0e05007a1bde0e219556021ecdc"
+    "win32": "f1cc740541f0fbca78bea311dbc189b91203cf2d72bb1374e430ee22e061fb89"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
@@ -760,11 +760,11 @@
     "dist/src/gates/review-remediation/review-remediation-baseline.js": "ec60d5da0969c7f32980836cf05b3664d95deabf982b8f10e745d24b99f0400d",
     "dist/src/gates/review-remediation/review-remediation-classification-evidence.js": "9aa65742c768dc20b1a805161d94593626d986b9e4c700e2a6c028bdd1d09a40",
     "dist/src/gates/review-remediation/review-remediation-delta-contract.js": "ff9bf65d41499bbc656b99dad6b52e4d6cd380c5070147d2a61f15b3963edf02",
-    "dist/src/gates/review-remediation/review-remediation-delta.js": "2c08d55a64cdc7ba36bf6d24f05b304e150d2925ff18086c611748eb5f47d553",
+    "dist/src/gates/review-remediation/review-remediation-delta.js": "a63e45c9c430168ff24bdb9d2ba0f00516cccdd4d6a6665754f37453dcb37465",
     "dist/src/gates/review-remediation/review-remediation-execution-authority.js": "5baf178ce8f735350601c10c978dd0346c4c91f1e3c96168bfac17286b0776e2",
     "dist/src/gates/review-remediation/review-remediation-finding-scope.js": "a8f4ec7c0dbb7c7c53a6d25153bc358f2d905c86569b84df66ec324308414c7c",
     "dist/src/gates/review-remediation/review-remediation-readable-diff.js": "09851ddcca8eb391a47a446402853875365bbc7dcf732def676d66df644d801c",
-    "dist/src/gates/review-remediation/review-remediation-recovery-routing.js": "bba83dad738a42e0d9c71f7808e72ec9d4c47bd989410e2d8f93edd20f5b01dc",
+    "dist/src/gates/review-remediation/review-remediation-recovery-routing.js": "297a7276181be045ab6b5881b95c43832dd7cc666bc84ab85bb7417910924cde",
     "dist/src/gates/review-remediation/review-remediation-review-contract.js": "f445f0d42a1538cfb25fc8fa7181bb6f57eed65350983a82999cb29ffe4ea653",
     "dist/src/gates/review-remediation/review-remediation-scope-boundary.js": "a9d223fb7e4f07d12c9851a456644336033ea8098f54d9a3a5565d769b6ea7c9",
     "dist/src/gates/review-remediation/review-remediation-validation-evidence.js": "edce81a6cb44cebc668d2b334b1f15b1170b60d6f931f75321e63ca9d82625f3",
@@ -1080,7 +1080,7 @@
     "dist/src/policy/profile-resolver.js": "41f684beb30b0154b10c90cb21a1168f945faff4de4d8e74c6b863b949d1d07c",
     "dist/src/policy/profile-review-catalog-policy.js": "23d8677c04bd36dbd0059a1f8c3208892aef668da60ffe079dd02522f624c092",
     "dist/src/policy/review-remediation-mode-policy.js": "8c3d97808a4316fc918b349082bc9c0a72ddaa873a50c46aa444957b50828df4",
-    "dist/src/policy/review-remediation-rerun-policy.js": "121b68d771ca1efc4c4c0f009f6f90c70be811fa3a6f60c1817328a10208e8f1",
+    "dist/src/policy/review-remediation-rerun-policy.js": "6cfa43222c525eab88218bff4c135f78f1b21b44f800a5c9196bb45b2742bef7",
     "dist/src/policy/review-trigger-policy.js": "e8786fcba0b6ddeba211e3091eab375e75c2409da363d19cf3a7f3cbc06cef48",
     "dist/src/policy/task-profile-policy-snapshot.js": "8c0d214a1cd66ae117f178648fecc726faaa4523906a4e68dc3b21d9e2c95c8b",
     "dist/src/policy/task-profile-selection.js": "91b0565fe8b4784ac1a84d429a6828ca2cdbbd2785ce24c37b1fad0ad1b0176e",
@@ -1660,8 +1660,8 @@
   },
   "metrics": {
     "fileCount": 1647,
-    "unpackedSizeBytes": 29244145,
-    "installedSizeBytes": 29249741,
+    "unpackedSizeBytes": 29246141,
+    "installedSizeBytes": 29251737,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1756,5 +1756,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "Preserve authenticated unaffected review lanes during test remediation and carry verified FULL evidence across evidence-only restarts with a new bound attestation."
+  "rationale": "P12: operator-approved offline scratch collector after the reviewed mixed-test remediation classifier and frozen-rule union fix; CLI command surface is unchanged."
 }
