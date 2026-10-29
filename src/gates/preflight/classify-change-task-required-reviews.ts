@@ -1,5 +1,6 @@
 import {
     REVIEW_CAPABILITY_KEYS,
+    getDefaultReviewCapabilities,
     type ReviewCapabilities,
     type ReviewCapabilityKey
 } from '../../core/review-capabilities';
@@ -18,9 +19,38 @@ export interface ResolveTaskRequiredReviewDeclarationOptions {
     reviewCapabilities: Partial<ReviewCapabilities>;
 }
 
-const REQUIRED_REVIEWS_SENTENCE_START = /(^|[.!?]\s+)(required\s+reviews\b)/gi;
-const REQUIRED_REVIEWS_DECLARATION = /^required\s+reviews\s*:\s*([^.!?]*)(?:[.!?]|$)/i;
+const REQUIRED_REVIEWS_SENTENCE_START = /(^|[.!?]\s+|;\s*|\r?\n[ \t]*)(required\s+reviews\b|reviews(?=\s*:))/gi;
+const REQUIRED_REVIEWS_DECLARATION = /^(?:required\s+reviews|reviews)\s*:\s*([^.!?;\r\n]*)(?:[.!?;\r\n]|$)/i;
 const REVIEW_LANE_TOKEN = /^[a-z][a-z0-9_-]*$/i;
+
+export class TaskRequiredReviewUnavailableError extends Error {
+    constructor(taskId: string, lane: string) {
+        super(`Task '${taskId}' required-review declaration cannot be honored: review lane '${lane}' `
+            + `is unavailable because review-capabilities.${lane} is not enabled. `
+            + 'Do not remove or narrow task review requirements to bypass this refusal. '
+            + 'Resolve the capability conflict with the operator before continuing.');
+        this.name = 'TaskRequiredReviewUnavailableError';
+    }
+}
+
+export class TaskRequiredReviewSelectionError extends Error {
+    constructor(taskId: string, lanes: readonly string[]) {
+        super(`Task '${taskId}' preflight omits currently declared required reviews: ${lanes.join(', ')}. `
+            + 'Refresh the preflight and affected review cycle through native recovery while preserving all task requirements. '
+            + 'Do not edit preflight or receipt evidence to claim these reviews passed.');
+        this.name = 'TaskRequiredReviewSelectionError';
+    }
+}
+
+/** Pure comparison: existing preflights must not silently omit task-owned lanes added or previously unrecognized. */
+export function assertTaskRequiredReviewSelection(taskId: string, notes: string | null | undefined,
+    requiredReviews: unknown): void {
+    const declaration = resolveTaskRequiredReviewDeclaration({ taskId, notes, reviewCapabilities: getDefaultReviewCapabilities() });
+    const selected = requiredReviews && typeof requiredReviews === 'object' && !Array.isArray(requiredReviews)
+        ? requiredReviews as Readonly<Record<string, unknown>> : {};
+    const missing = (declaration?.applied_reviews || []).filter(lane => selected[lane] !== true);
+    if (missing.length) throw new TaskRequiredReviewSelectionError(taskId, missing);
+}
 
 function formatAllowedReviewLanes(): string {
     return REVIEW_CAPABILITY_KEYS.join(', ');
@@ -45,38 +75,41 @@ export function resolveTaskRequiredReviewDeclaration(
     if (sentenceStarts.length === 0) {
         return null;
     }
-    if (sentenceStarts.length > 1) {
-        throw invalidDeclaration(options.taskId, 'multiple "Required reviews" declarations were found.');
+    const markers = new Set<string>();
+    const combinedReviews = new Set<string>();
+    for (const sentenceStart of sentenceStarts) {
+        const marker = /^required/iu.test(sentenceStart[2]) ? 'Required reviews' : 'Reviews';
+        if (markers.has(marker)) throw invalidDeclaration(options.taskId, `multiple "${marker}" declarations were found.`);
+        markers.add(marker);
+        const boundary = sentenceStart[1] || '';
+        const markerOffset = (sentenceStart.index || 0) + boundary.length;
+        const declarationMatch = REQUIRED_REVIEWS_DECLARATION.exec(notes.slice(markerOffset));
+        if (!declarationMatch) {
+            throw invalidDeclaration(
+                options.taskId,
+                'expected the exact form "Required reviews: lane, lane.".'
+            );
+        }
+
+        const rawLaneList = declarationMatch[1].trim();
+        if (!rawLaneList) {
+            throw invalidDeclaration(options.taskId, 'the lane list is empty.');
+        }
+
+        const rawLanes = rawLaneList.split(',').map((lane) => lane.trim());
+        if (rawLanes.some((lane) => !lane || !REVIEW_LANE_TOKEN.test(lane))) {
+            throw invalidDeclaration(options.taskId, 'lanes must be non-empty comma-separated identifiers.');
+        }
+
+        const declaredReviews = rawLanes.map((lane) => lane.toLowerCase());
+        const duplicateLane = declaredReviews.find((lane, index) => declaredReviews.indexOf(lane) !== index);
+        if (duplicateLane) {
+            throw invalidDeclaration(options.taskId, `lane '${duplicateLane}' is declared more than once.`);
+        }
+        for (const lane of declaredReviews) combinedReviews.add(lane);
     }
 
-    const sentenceStart = sentenceStarts[0];
-    const boundary = sentenceStart[1] || '';
-    const markerOffset = (sentenceStart.index || 0) + boundary.length;
-    const declarationMatch = REQUIRED_REVIEWS_DECLARATION.exec(notes.slice(markerOffset));
-    if (!declarationMatch) {
-        throw invalidDeclaration(
-            options.taskId,
-            'expected the exact form "Required reviews: lane, lane.".'
-        );
-    }
-
-    const rawLaneList = declarationMatch[1].trim();
-    if (!rawLaneList) {
-        throw invalidDeclaration(options.taskId, 'the lane list is empty.');
-    }
-
-    const rawLanes = rawLaneList.split(',').map((lane) => lane.trim());
-    if (rawLanes.some((lane) => !lane || !REVIEW_LANE_TOKEN.test(lane))) {
-        throw invalidDeclaration(options.taskId, 'lanes must be non-empty comma-separated identifiers.');
-    }
-
-    const declaredReviews = rawLanes.map((lane) => lane.toLowerCase());
-    const duplicateLane = declaredReviews.find((lane, index) => declaredReviews.indexOf(lane) !== index);
-    if (duplicateLane) {
-        throw invalidDeclaration(options.taskId, `lane '${duplicateLane}' is declared more than once.`);
-    }
-
-    return buildDeclaration(options.taskId, declaredReviews, options.reviewCapabilities, 'task_queue_notes',
+    return buildDeclaration(options.taskId, [...combinedReviews], options.reviewCapabilities, 'task_queue_notes',
         (reason) => invalidDeclaration(options.taskId, reason));
 }
 
@@ -95,10 +128,7 @@ function buildDeclaration(
     const typedReviews = declaredReviews as ReviewCapabilityKey[];
     const unavailableLane = typedReviews.find((lane) => reviewCapabilities[lane] !== true);
     if (unavailableLane) {
-        throw new Error(
-            `Task '${taskId}' required-review declaration cannot be honored: review lane '${unavailableLane}' `
-            + `is unavailable because review-capabilities.${unavailableLane} is not enabled.`
-        );
+        throw new TaskRequiredReviewUnavailableError(taskId, unavailableLane);
     }
 
     return {

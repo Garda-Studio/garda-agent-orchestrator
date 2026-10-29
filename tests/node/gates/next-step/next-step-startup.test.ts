@@ -682,6 +682,36 @@ describe('gates/next-step startup routing', () => {
         assert.equal(result.commands.length, 0);
     });
 
+    it('does not suggest rewriting declarations to bypass an unavailable legacy review lane', () => {
+        const repoRoot = makeTempRepo();
+        const taskPath = path.join(repoRoot, 'TASK.md');
+        fs.writeFileSync(taskPath, fs.readFileSync(taskPath, 'utf8').replace('Test queue entry.',
+            'Reviews: security, api; Required reviews: code, security, test.'), 'utf8');
+        assert.match(fs.readFileSync(taskPath, 'utf8'), /Reviews: security, api/u);
+        writeJson(path.join(repoRoot, 'garda-agent-orchestrator', 'live', 'config', 'review-capabilities.json'), {
+            code: true, security: true, test: true, api: false
+        });
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(result.next_gate, 'task-metadata-validation');
+        assert.match(result.title, /unavailable required review capability/u);
+        assert.match(result.reason, /Do not remove or narrow/u);
+        assert.doesNotMatch(result.reason, /Correct the task notes/u);
+        assert.deepEqual(result.commands, []);
+    });
+
+    it('blocks a retained preflight which omitted legacy task requirements', () => {
+        const repoRoot = makeTempRepo();
+        const taskPath = path.join(repoRoot, 'TASK.md');
+        fs.writeFileSync(taskPath, fs.readFileSync(taskPath, 'utf8').replace('Test queue entry.',
+            'Reviews: api; Required reviews: code.'));
+        writePreflight(repoRoot, TASK_ID, { code: true, api: false }, { seedPostPreflight: false });
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(result.next_gate, 'task-metadata-validation');
+        assert.match(result.reason, /preflight omits currently declared required reviews: api/u);
+        assert.match(result.reason, /native recovery/u);
+        assert.doesNotMatch(result.reason, /Correct the task notes/u);
+    });
+
     it('uses task profile depth for fresh task-mode command defaults', () => {
         const repoRoot = makeTempRepo();
         fs.writeFileSync(path.join(repoRoot, 'TASK.md'), [

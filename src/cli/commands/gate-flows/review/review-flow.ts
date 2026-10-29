@@ -65,6 +65,8 @@ import {
 } from '../support/gate-flow-runtime';
 import { resolveBudgetTokensFromForecast, resolveOutputFiltersPath } from '../compile/output-budget-filter';
 import { readTaskQueueStatus, syncTaskQueueStatus } from '../task/task-queue-sync';
+import { readTaskQueueEntries } from '../../../../core/task-queue-read';
+import { assertTaskRequiredReviewSelection } from '../../../../gates/preflight/classify-change-task-required-reviews';
 import {
     getCompileGateEvidence,
     formatReviewArtifactRootEscapeViolation,
@@ -285,6 +287,10 @@ export function runRequiredReviewsCheckCommand(options: RequiredReviewsCheckComm
     const reviewBudgetTokens = resolveBudgetTokensFromForecast(preflight.budget_forecast);
 
     const resolvedTaskId = validatedPreflight.resolved_task_id;
+    if (resolvedTaskId) {
+        assertTaskRequiredReviewSelection(resolvedTaskId, readTaskQueueEntries(repoRoot).get(resolvedTaskId)?.notes,
+            preflight.required_reviews || {});
+    }
     const metricsPath = options.metricsPath
         ? requireResolvedPath(resolvePathForWrite(options.metricsPath, repoRoot), 'MetricsPath')
         : resolveDefaultMetricsPath(repoRoot);

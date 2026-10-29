@@ -155,6 +155,8 @@ Start a new plan from `<bundle>/template/templates/task-plan.json`, edit it in a
 
 `required_reviews` (optional) lists review lanes that must run in addition to the lanes classification selects, using lane IDs from `review-capabilities` (for example `code`, `security`, `api`, `test`). When the plan is approved and attached at task entry, `classify-change` applies these lanes exactly like the TASK.md Notes marker `Required reviews: code, security, api, test.`; lanes from both sources are combined. An unknown lane, or a lane disabled in `live/config/review-capabilities.json`, blocks preflight instead of being skipped. Lanes written only in a Markdown working plan or a draft plan are not binding. Omit the field when the classified lanes are enough.
 
+Legacy Notes fields such as `Depends on: T-1; Reviews: security, api; Lane: B:application.` also declare required lanes. Their lanes are combined with the canonical `Required reviews:` field and the approved plan. Each marker may appear once; duplicate lanes within one declaration, unknown lanes, and empty declarations are rejected. A narrower declaration cannot remove a lane from another source. Resolve an unavailable capability with the operator instead of deleting the requirement to pass preflight.
+
 ### Complete Ready JSON Example
 
 ```json

@@ -143,6 +143,8 @@ export function buildReviewerFindingsPromptContractMarkdown(options: ReviewerFin
             : 'FULL mode uses empty covered_delta_targets and inspected_prior_finding_ids unless the authenticated contract explicitly provides prior findings.',
         'Complete the entire assigned review scope before returning. Finding an issue does not end the review.',
         'Continue through every in-scope file, behavior boundary, test, and applicable checklist or rule category, then return every distinct evidence-supported issue in the same JSON object.',
+        'A truncated context or diff excerpt is not the end of the assigned review: open the original files or retained full scoped diff to finish the required inspection. Do not claim tests or contract documents were reviewed unless you actually inspected the relevant content.',
+        'If required inspection cannot be completed, tell the controller that the review is incomplete instead of submitting a completed findings report. Your final handback, including any Not done section, must agree with the JSON coverage claims; an empty findings list does not establish complete coverage.',
         'Deduplicate issues that share one root cause. Do not invent, pad, or split findings to reach a count.',
         ...(emptyReviewScope
             ? [

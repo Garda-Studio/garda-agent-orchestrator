@@ -187,7 +187,10 @@ import {
     getReviewCapabilities
 } from '../preflight/classify-change-config';
 import {
-    resolveTaskRequiredReviewDeclaration
+    resolveTaskRequiredReviewDeclaration,
+    TaskRequiredReviewUnavailableError,
+    TaskRequiredReviewSelectionError,
+    assertTaskRequiredReviewSelection
 } from '../preflight/classify-change-task-required-reviews';
 import {
     assessReviewRemediationScopeBoundary,
@@ -2739,15 +2742,20 @@ export function resolveNextStepDecisionRoute(
     const taskEntry = taskEntries.get(taskId) || null;
     const taskIdCaseMismatch = taskEntry ? null : resolveTaskQueueCaseMismatch(taskEntries, taskId);
     let taskRequiredReviewDeclarationError: string | null = null;
-    if (taskEntry && !preflight) {
+    let taskRequiredReviewUnavailable = false;
+    let taskRequiredReviewSelectionStale = false;
+    if (taskEntry) {
         try {
-            resolveTaskRequiredReviewDeclaration({
+            if (preflight) assertTaskRequiredReviewSelection(taskId, taskEntry.notes, preflight.required_reviews || {});
+            else resolveTaskRequiredReviewDeclaration({
                 taskId,
                 notes: taskEntry.notes,
                 reviewCapabilities: getReviewCapabilities(repoRoot)
             });
         } catch (error: unknown) {
             taskRequiredReviewDeclarationError = error instanceof Error ? error.message : String(error);
+            taskRequiredReviewUnavailable = error instanceof TaskRequiredReviewUnavailableError;
+            taskRequiredReviewSelectionStale = error instanceof TaskRequiredReviewSelectionError;
         }
     }
     const defaultExecutionProvider = resolveProviderFromEnvironment();
@@ -3224,10 +3232,13 @@ export function resolveNextStepDecisionRoute(
         ? {
             status: 'BLOCKED',
             nextGate: 'task-metadata-validation',
-            title: 'Correct the TASK.md required-review declaration.',
-            reason:
+            title: taskRequiredReviewUnavailable
+                ? 'Resolve the unavailable required review capability.'
+                : taskRequiredReviewSelectionStale ? 'Recover the omitted required review lanes.'
+                : 'Correct the TASK.md required-review declaration.',
+            reason: taskRequiredReviewUnavailable || taskRequiredReviewSelectionStale ? taskRequiredReviewDeclarationError :
                 `${taskRequiredReviewDeclarationError} Correct the task notes to the exact form ` +
-                '`Required reviews: lane, lane.` and rerun the navigator before classify-change.',
+                '`Required reviews: lane, lane.` while preserving every required lane, then rerun the navigator before classify-change.',
             commands: []
         }
         : null;

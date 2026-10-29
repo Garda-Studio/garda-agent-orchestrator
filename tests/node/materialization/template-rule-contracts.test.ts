@@ -70,6 +70,11 @@ describe('shipped rule contracts', () => {
             assert.ok(text.includes('garda-agent-orchestrator/template/templates/task-plan.json'), relativePath);
             assert.ok(text.includes('garda-agent-orchestrator/runtime/reviews/<task-id>-task-plan.json'), relativePath);
             assert.match(text, /`required_reviews`/u, relativePath);
+            assert.ok(text.includes('`Reviews: security, api;`'), relativePath);
+            assert.match(text, /narrower|narrow requirements/u, relativePath);
+            assert.match(text, /operator/u, relativePath);
+            assert.ok(text.includes('`Not done`'), relativePath);
+            assert.match(text, /never rewrite|do not rewrite/u, relativePath);
         }
     });
 });

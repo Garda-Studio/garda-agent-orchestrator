@@ -6,6 +6,7 @@ import { createReportProjectionValue, bindNavigationAuditCycle } from './task-au
 import { countNextStepArrayCopy, measureNextStepPhase, countNextStepWork } from '../../core/next-step-measurement';
 import { getReviewHistoryIntegrityViolations } from '../review-attempts/review-history-integrity';
 import { TASK_QUEUE_FILENAME } from '../../core/orchestration-constants';
+import { assertTaskRequiredReviewSelection } from '../preflight/classify-change-task-required-reviews';
 import { isTaskQueueDecomposedStatus } from '../../core/active-task-state';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -600,6 +601,12 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
     const pathMode = preflightSummary.pathMode;
     const preflightPath = preflightSummary.path;
     const preflight = preflightSummary.raw;
+    if (preflight && taskMetadata) {
+        try { assertTaskRequiredReviewSelection(safeTaskId, taskMetadata.notes, requiredReviews); }
+        catch (error: unknown) {
+            blockers.push({ gate: 'required-reviews-check', reason: error instanceof Error ? error.message : String(error) });
+        }
+    }
     const fullSuiteValidation = safeReadJson(path.join(reviewsRoot, `${safeTaskId}-full-suite-validation.json`));
     const docImpactPath = path.join(reviewsRoot, `${safeTaskId}-doc-impact.json`);
     const docImpact = safeReadJson(docImpactPath);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { runClassifyChangeCommand } from '../../../../../../src/cli/commands/gates';
+import { runClassifyChangeCommand, runRequiredReviewsCheckCommand } from '../../../../../../src/cli/commands/gates';
 import { serializeTaskPlan } from '../../../../../../src/schemas/task-plan';
 import {
     captureExpectedError,
@@ -112,6 +112,46 @@ function prepareTask(
 }
 
 describe('classify-change task required-review metadata', () => {
+    it('native required-reviews gate refuses an old preflight that omitted a current legacy requirement', { concurrency: false }, () => {
+        const repoRoot = createTempRepo(), taskId = 'T-old-preflight-api';
+        try {
+            prepareTask(repoRoot, taskId, 'Required reviews: code, test.', true);
+            const payload = classify(repoRoot, taskId);
+            assert.notEqual(payload.required_reviews.api, true);
+            const taskPath = path.join(repoRoot, 'TASK.md');
+            fs.writeFileSync(taskPath, fs.readFileSync(taskPath, 'utf8').replace('Required reviews: code, test.',
+                'Reviews: api; Required reviews: code, test.'));
+            const error = captureExpectedError(() => runRequiredReviewsCheckCommand({ repoRoot, taskId,
+                preflightPath: path.join(getReviewsRoot(repoRoot), `${taskId}-preflight.json`), emitMetrics: false }));
+            assert.match(error.message, /preflight omits currently declared required reviews: api/u);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
+    it('keeps legacy API requirements when a narrower canonical declaration is added', { concurrency: false }, () => {
+        const repoRoot = createTempRepo(), taskId = 'T-legacy-api';
+        try {
+            prepareTask(repoRoot, taskId,
+                'Depends on: T-previous; Reviews: security, api; Lane: B:application. Required reviews: code, security, test.', true, 'fast');
+            const payload = classify(repoRoot, taskId);
+            assert.deepEqual(payload.task_required_review_declaration.applied_reviews, ['security', 'api', 'code', 'test']);
+            assert.equal(payload.required_reviews.api, true);
+            assert.ok(payload.budget_forecast.required_reviews.includes('api'));
+            assert.equal(payload.effective_review_snapshot.lanes.find((lane: Record<string, unknown>) => lane.id === 'api').selection, 'required');
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
+    it('refuses the OnlineSample legacy/canonical conflict without publishing a successful preflight', { concurrency: false }, () => {
+        const repoRoot = createTempRepo(), taskId = 'T-legacy-api-disabled';
+        try {
+            prepareTask(repoRoot, taskId,
+                'Depends on: T-previous; Reviews: security, api; Lane: B:application. Required reviews: code, security, test.', false);
+            const error = captureExpectedError(() => classify(repoRoot, taskId));
+            assert.match(error.message, /review-capabilities.api is not enabled/u);
+            assert.match(error.message, /Do not remove or narrow/u);
+            assert.equal(fs.existsSync(path.join(getReviewsRoot(repoRoot), `${taskId}-preflight.json`)), false);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
     it('keeps an explicit API lane even when fast profile defaults disable it', { concurrency: false }, () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-required-api-fast';

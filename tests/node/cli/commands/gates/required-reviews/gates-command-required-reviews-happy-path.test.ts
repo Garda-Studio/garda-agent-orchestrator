@@ -13,6 +13,7 @@ import {
     runCliMainWithHandling
 } from '../../../../../../src/cli/main';
 import { runCompletionGate } from '../../../../../../src/gates/completion';
+import { buildTaskAuditSummary } from '../../../../../../src/gates/task-audit/task-audit-summary';
 import { buildReviewTreeState } from '../../../../../../src/gates/review/review-tree-state';
 import {
     buildReviewerLaunchBindingSha256
@@ -814,6 +815,20 @@ describe('gates command required reviews', () => {
             process.exitCode = previousCompletionExitCode;
         }
         assert.equal(readTaskQueueStatusFromTaskFile(repoRoot, taskId), 'DONE');
+
+        // Keep accepted evidence intact: a newly recognized task requirement must not be grandfathered by DONE.
+        const receiptPath = path.join(getReviewsRoot(repoRoot), `${taskId}-test-receipt.json`);
+        const retainedReceiptSha256 = fileSha256(receiptPath);
+        const beforeDeclaration = buildTaskAuditSummary({ repoRoot, taskId });
+        assert.equal(beforeDeclaration.blockers.some(b => b.reason.includes('preflight omits currently declared')), false);
+        const taskPath = path.join(repoRoot, 'TASK.md');
+        fs.writeFileSync(taskPath, fs.readFileSync(taskPath, 'utf8').split('\n').map(line =>
+            line.startsWith(`| ${taskId} |`) ? line.trimEnd().slice(0, -1) + '. Reviews: api; |' : line).join('\n'));
+        const afterDeclaration = buildTaskAuditSummary({ repoRoot, taskId });
+        assert.ok(afterDeclaration.blockers.some(b => b.gate === 'required-reviews-check'
+            && b.reason.includes('preflight omits currently declared required reviews: api')));
+        assert.notEqual(afterDeclaration.status, 'PASS');
+        assert.equal(fileSha256(receiptPath), retainedReceiptSha256);
 
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });

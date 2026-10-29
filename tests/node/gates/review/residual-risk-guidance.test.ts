@@ -21,4 +21,7 @@ test('generated residual-risk example matches the strict accepted element schema
     risk.severity = 'low';
     assert.ok(validate().violations.some(item => item.includes('residual_risks') && item.includes('severity')));
     assert.match(prompt, /Use \[\] when no risk remains/);
+    assert.match(prompt, /truncated context or diff excerpt is not the end/u);
+    assert.match(prompt, /review is incomplete instead of submitting a completed findings report/u);
+    assert.match(prompt, /Not done section, must agree with the JSON coverage claims/u);
 });
