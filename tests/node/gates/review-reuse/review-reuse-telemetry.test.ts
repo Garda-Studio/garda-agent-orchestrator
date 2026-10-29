@@ -4,6 +4,8 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { beginVerifiedEventIndexPass } from '../../../../src/gate-runtime/timeline/task-verified-event-index';
+import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
 
 import {
     validateStrictReusedReviewEvidence,
@@ -595,5 +597,118 @@ describe('gates/review-reuse-telemetry', () => {
 
         assert.equal(result.matched, false);
         assert.equal(result.reason, 'provenance_mismatch');
+    });
+});
+
+function freezeIndexRecord(record: Record<string, unknown>): Readonly<Record<string, unknown>> {
+    for (const value of Object.values(record)) {
+        if (value && typeof value === 'object') freezeIndexRecord(value as Record<string, unknown>);
+    }
+    return Object.freeze(record);
+}
+
+function buildStrictSelectionIndex(events: readonly ReviewReuseTelemetryEventLike[], reverseTimestamps = false) {
+    // Exercise selection with the fixture's synthetic evidence; canonical authentication has separate integration coverage.
+    const pass = beginVerifiedEventIndexPass();
+    events.forEach((event, position) => {
+        const record = structuredClone({ ...event,
+            timestamp_utc: new Date((reverseTimestamps ? events.length - position : position) * 1000).toISOString() });
+        pass.accept(freezeIndexRecord(record), position);
+    });
+    const indexed = pass.finish(true);
+    assert.ok(indexed);
+    return indexed;
+}
+
+describe('strict reuse verified event selection', () => {
+    const cases: Array<{
+        name: string;
+        mutate: (fixture: ReturnType<typeof buildStrictReuseFixture>) => void;
+        valid: boolean;
+        reason?: RegExp;
+    }> = [
+        { name: 'normalized types and raw event sequences', valid: true, mutate: ({ events }) => {
+            events[0].event_type = [' reviewer_invocation_attested '];
+            events[1].event_type = ' review_recorded ';
+            events[2].event_type = 'review_recorded';
+        } },
+        { name: 'newer unrelated review does not hide matching evidence', valid: true, mutate: ({ events, currentReviewRecordedEvent }) => {
+            events.push({ ...currentReviewRecordedEvent, sequence: 12,
+                integrity: { ...currentReviewRecordedEvent.integrity, task_sequence: 12 },
+                details: { ...currentReviewRecordedEvent.details, review_type: 'test' } });
+        } },
+        { name: 'missing current reuse', valid: false, reason: /current-cycle REVIEW_RECORDED reuse telemetry is missing/,
+            mutate: ({ events }) => { events.pop(); } },
+        { name: 'missing historical source', valid: false, reason: /historical REVIEW_RECORDED telemetry source is missing/,
+            mutate: ({ events }) => { events.splice(1, 1); } },
+        { name: 'missing historical invocation', valid: false, reason: /historical REVIEWER_INVOCATION_ATTESTED telemetry is missing/,
+            mutate: ({ events }) => { events.shift(); } },
+        { name: 'historical non-pass diagnostic', valid: false, reason: /historical REVIEW_RECORDED.*non_pass_outcome/,
+            mutate: ({ historicalReviewRecordedEvent }) => { historicalReviewRecordedEvent.outcome = 'FAIL'; } },
+        { name: 'current snapshot diagnostic', valid: false, reason: /current-cycle REVIEW_RECORDED.*snapshot/,
+            mutate: ({ currentReviewRecordedEvent }) => { currentReviewRecordedEvent.details.receipt_snapshot_path = ''; } },
+        { name: 'invocation identity mismatch', valid: false, reason: /historical REVIEWER_INVOCATION_ATTESTED telemetry is missing/,
+            mutate: ({ invocationEvent }) => { invocationEvent.details.reviewer_identity = 'agent:other'; } },
+        { name: 'raw event sequence compile bound', valid: false, reason: /current-cycle REVIEW_RECORDED reuse telemetry is missing/,
+            mutate: ({ currentReviewRecordedEvent }) => { currentReviewRecordedEvent.sequence = 10; } },
+        { name: 'newest matching snapshot failure remains authoritative', valid: false, reason: /current-cycle REVIEW_RECORDED.*snapshot/,
+            mutate: ({ events, currentReviewRecordedEvent }) => {
+                events.push({ ...currentReviewRecordedEvent, sequence: 12,
+                    integrity: { ...currentReviewRecordedEvent.integrity, task_sequence: 12 },
+                    details: { ...currentReviewRecordedEvent.details, receipt_snapshot_path: '' } });
+            } }
+    ];
+    for (const scenario of cases) it(`matches native result for ${scenario.name}`, t => {
+        const fixture = buildStrictReuseFixture();
+        t.after(() => fs.rmSync(fixture.input.repoRoot, { recursive: true, force: true }));
+        scenario.mutate(fixture);
+        const events = fixture.events.flatMap(event => [event, { event_type: 'UNRELATED', sequence: 1000 }]);
+        const indexed = buildStrictSelectionIndex(events);
+        const native = validateStrictReusedReviewEvidence({ ...fixture.input, events });
+        const selected = validateStrictReusedReviewEvidence({ ...fixture.input, events: indexed.events });
+        assert.equal(native.valid, scenario.valid, native.valid ? scenario.name : native.reason);
+        if (!native.valid && scenario.reason) assert.match(native.reason, scenario.reason);
+        assert.deepEqual(selected, native);
+    });
+
+    it('retains timestamp-ordered input semantics instead of substituting native order', t => {
+        const fixture = buildStrictReuseFixture();
+        t.after(() => fs.rmSync(fixture.input.repoRoot, { recursive: true, force: true }));
+        const indexed = buildStrictSelectionIndex(fixture.events, true);
+        assert.notEqual(indexed.ordered, indexed.events);
+        assert.equal(validateStrictReusedReviewEvidence({ ...fixture.input, events: indexed.events }).valid, true);
+        const native = validateStrictReusedReviewEvidence({ ...fixture.input, events: [...indexed.ordered] });
+        const ordered = validateStrictReusedReviewEvidence({ ...fixture.input, events: indexed.ordered });
+        assert.equal(native.valid, false);
+        assert.deepEqual(ordered, native);
+    });
+
+    it('revalidates mutable caller arrays after an earlier indexed validation', t => {
+        const fixture = buildStrictReuseFixture();
+        t.after(() => fs.rmSync(fixture.input.repoRoot, { recursive: true, force: true }));
+        const indexed = buildStrictSelectionIndex(fixture.events);
+        assert.equal(validateStrictReusedReviewEvidence({ ...fixture.input, events: indexed.events }).valid, true);
+        assert.equal(validateStrictReusedReviewEvidence(fixture.input).valid, true);
+        fixture.events.shift();
+        const result = validateStrictReusedReviewEvidence(fixture.input);
+        assert.equal(result.valid, false);
+        if (!result.valid) assert.match(result.reason, /historical REVIEWER_INVOCATION_ATTESTED telemetry is missing/);
+    });
+
+    it('does not revisit unrelated history in any of the three strict searches', t => {
+        const fixture = buildStrictReuseFixture();
+        t.after(() => fs.rmSync(fixture.input.repoRoot, { recursive: true, force: true }));
+        const samples: number[][] = [];
+        for (const unrelatedCount of [2, 128]) {
+            const events = fixture.events.flatMap(event => [event, ...Array.from({ length: unrelatedCount }, () => ({ event_type: 'UNRELATED' }))]);
+            const indexed = buildStrictSelectionIndex(events);
+            let measured: NextStepMeasurement | undefined;
+            const result = withNextStepMeasurement(() => validateStrictReusedReviewEvidence({ ...fixture.input, events: indexed.events }),
+                value => { measured = value; });
+            assert.equal(result.valid, true);
+            samples.push(['238', '317', '442'].map(line => measured!.work[`visit:review-reuse-telemetry-strict:event:${line}`] || 0));
+        }
+        assert.deepEqual(samples[0], [1, 2, 1]);
+        assert.deepEqual(samples[1], samples[0]);
     });
 });

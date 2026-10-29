@@ -1,5 +1,5 @@
 import { readStartupCycleReadiness } from '../../../src/gates/next-step/next-step-startup-readiness';
-import { getHiddenReviewTimingTrustRemediation } from '../../../src/gates/next-step/next-step-review-evidence';
+import { getHiddenReviewTimingTrustRemediation, readCompleteReviewTimelineEvidence } from '../../../src/gates/next-step/next-step-review-evidence';
 import type { ReviewArtifactState } from '../../../src/gates/next-step/next-step-review-artifact-readers';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,6 +25,71 @@ function fixture(t: TestContext) {
     };
     return { root, taskId, eventsRoot, file, append };
 }
+
+test('complete review history keeps old proof while repeated consumers avoid full-history copies', t => {
+    const f = fixture(t);
+    f.append('TASK_MODE_ENTERED'); f.append('COMPILE_GATE_PASSED'); f.append('REVIEW_RECORDED');
+    // The old proof and compile are outside the ordinary navigation tail.
+    f.append('UNRELATED', { padding: 'x'.repeat(2 * 1024 * 1024) });
+    f.append('REVIEW_RECORDED');
+    const native = readCompleteReviewTimelineEvidence(f.eventsRoot, f.taskId);
+    assert.equal(native!.events.length, 5);
+    assert.equal(native!.latestCompileSequence, 2);
+    assert.equal(readTaskTimelineEventWindow(f.eventsRoot, f.taskId).truncated, true);
+    let measured: NextStepMeasurement | undefined;
+    withNextStepMeasurement(() => withInvocationReadObservation(() => {
+        const indexed = readInvocationVerifiedEventIndex(f.file, f.taskId)!;
+        for (let consumer = 0; consumer < 8; consumer++) {
+            const actual = readCompleteReviewTimelineEvidence(f.eventsRoot, f.taskId)!;
+            assert.deepEqual(actual, native);
+            assert.equal(actual.events, indexed.events);
+        }
+    }), value => { measured = value; });
+    assert.equal(measured!.work.timeline_verify, 1);
+    assert.equal(measured!.work.timeline_parse, 1);
+    assert.equal(measured!.work['visit:next-step-review-evidence:63'] || 0, 0);
+    assert.equal(measured!.work['visit:review_evidence_compile_candidate'], 8);
+});
+
+test('complete review history retains strict legacy compile boundaries and raw sequence values', t => {
+    const f = fixture(t);
+    fs.mkdirSync(f.eventsRoot, { recursive: true });
+    fs.writeFileSync(f.file, [
+        { task_id: f.taskId, event_type: 'COMPILE_GATE_PASSED', sequence: 90 },
+        { task_id: f.taskId, event_type: ['COMPILE_GATE_PASSED'], sequence: 900 },
+        { task_id: f.taskId, event_type: ' compile_gate_passed ', sequence: 901 },
+        { task_id: f.taskId, event_type: 'COMPILE_GATE_PASSED', sequence: 12 }
+    ].map(event => JSON.stringify(event)).join('\n') + '\n', { mode: 0o600 });
+    f.append('TASK_MODE_ENTERED'); f.append('COMPILE_GATE_PASSED');
+    const native = readCompleteReviewTimelineEvidence(f.eventsRoot, f.taskId);
+    withInvocationReadObservation(() => {
+        assert.ok(readInvocationVerifiedEventIndex(f.file, f.taskId));
+        assert.deepEqual(readCompleteReviewTimelineEvidence(f.eventsRoot, f.taskId), native);
+        assert.equal(readCompleteReviewTimelineEvidence(f.eventsRoot, f.taskId)!.events[0].sequence, 90);
+    });
+});
+
+test('complete review history preserves fallback and invalidates changed observations', t => {
+    const f = fixture(t); f.append('TASK_MODE_ENTERED');
+    withInvocationReadObservation(() => {
+        assert.equal(readCompleteReviewTimelineEvidence(f.eventsRoot, f.taskId)!.latestCompileSequence, null);
+    });
+    assert.throws(() => withInvocationReadObservation(() => {
+        readCompleteReviewTimelineEvidence(f.eventsRoot, f.taskId);
+        fs.appendFileSync(f.file, ' ');
+    }), /changed|unavailable/i);
+    f.append('COMPILE_GATE_PASSED');
+    withInvocationReadObservation(() => {
+        assert.equal(readCompleteReviewTimelineEvidence(f.eventsRoot, f.taskId)!.latestCompileSequence, 2);
+    });
+    fs.appendFileSync(f.file, '{invalid}\n');
+    const native = readCompleteReviewTimelineEvidence(f.eventsRoot, f.taskId);
+    assert.equal(native, null);
+    withInvocationReadObservation(() => {
+        assert.equal(readInvocationVerifiedEventIndex(f.file, f.taskId), null);
+        assert.equal(readCompleteReviewTimelineEvidence(f.eventsRoot, f.taskId), native);
+    });
+});
 
 test('real audit, quality-window and normalized navigation consumers share one frozen verified index', t => {
     const f = fixture(t);

@@ -1,4 +1,4 @@
-import { readTaskTimelineRouteQuery } from '../../gate-runtime/timeline/task-events-integrity';
+import { readInvocationVerifiedEventIndex, readTaskTimelineRouteQuery } from '../../gate-runtime/timeline/task-events-integrity';
 import { routePreparedAfter, routeLatestLane, routeLatestReuse, routeHasBoundedEvents, type TaskRouteQuery } from '../../gate-runtime/timeline/task-route-query';
 import { countNextStepWork } from '../../core/next-step-measurement';
 import * as path from 'node:path';
@@ -55,15 +55,28 @@ export function timelineHasReviewReuseRecordedAfterCompile(
     );
 }
 
-function readCompleteReviewTimelineEvidence(eventsRoot: string, taskId: string): {
-    events: ReviewReuseTelemetryEventLike[];
+export function readCompleteReviewTimelineEvidence(eventsRoot: string, taskId: string): {
+    events: readonly ReviewReuseTelemetryEventLike[];
     latestCompileSequence: number | null;
 } | null {
     // Reuse references historical proof and invocation timing outside the recent tail.
     // The authenticated snapshot reader bounds bytes and parsed structure for the full history.
+    const file = path.join(eventsRoot, `${taskId}.jsonl`);
+    const indexed = readInvocationVerifiedEventIndex(file, taskId);
+    if (indexed) {
+        let latestCompileSequence: number | null = null;
+        for (const event of indexed.byType.COMPILE_GATE_PASSED ?? []) {
+            countNextStepWork('visit:review_evidence_compile_candidate');
+            // The index coerces legacy event types; the original boundary requires a string.
+            if (event.event_type !== 'COMPILE_GATE_PASSED') continue;
+            const sequence = getTimelineEventTaskSequence(event);
+            if (sequence != null) latestCompileSequence = Math.max(latestCompileSequence ?? 0, sequence);
+        }
+        return { events: indexed.events, latestCompileSequence };
+    }
     const events: ReviewReuseTelemetryEventLike[] = [];
     let latestCompileSequence: number | null = null;
-    for (const entry of readTaskTimelineJsonlEntries(path.join(eventsRoot, `${taskId}.jsonl`))) {
+    for (const entry of readTaskTimelineJsonlEntries(file)) {
         countNextStepWork('visit:next-step-review-evidence:63');
         if (!entry.record) return null;
         events.push(entry.record);
