@@ -4,10 +4,10 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "73df93c425331bf6421f673e840e5e9469bbf1373d586c112ca752bc3861747b",
-  "tarballSha256": "2116a4821c190fa1520456bd24411042bb05c22abb972c7ab6fdb88d2663f344",
+  "packedFileManifestSha256": "bab58f5284eb1eb4fcf8e56ffcf7dede0d7f4c5067565562399fff8723e57d33",
+  "tarballSha256": "79312567bb3651c22988e63740557bf0d208cf5aa879c24ef367ac2dbeeca4e1",
   "tarballSha256ByPlatform": {
-    "win32": "2116a4821c190fa1520456bd24411042bb05c22abb972c7ab6fdb88d2663f344"
+    "win32": "79312567bb3651c22988e63740557bf0d208cf5aa879c24ef367ac2dbeeca4e1"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
@@ -317,12 +317,12 @@
     "dist/src/core/immutable-json.js": "6e3a7c5f99a8ce6d11ec78a51dfea5354e8030c5b745ee1221d7b82488a5a5d8",
     "dist/src/core/intermediate-selected-cases.js": "0a572fa5d327cfbc387757956c68febc4f9b823423965878bd07017256dce919",
     "dist/src/core/invocation-enumeration-observation.js": "33b5e0c73c1fa7653a58069005513d83c73f9da206058fc9bf49837096c36018",
-    "dist/src/core/invocation-file-observation.js": "140f9084c6ce507b0f57f59f592a3a522c0e071774724a686ed7e28921830824",
+    "dist/src/core/invocation-file-observation.js": "3ef54ee65741e584c13b286300557cc0eb88005eebadc218535f64f21f4295c4",
     "dist/src/core/invocation-git-observation.js": "9765edadea1cc04d804b5122f3d01cd7247df171e8d659b5b24a1168e76f27f3",
     "dist/src/core/invocation-read-observation.js": "a064c4f4cb91aee14242c612f700e526e0ed338596c00158ebf9a365016bc1d9",
     "dist/src/core/json.js": "7997f6c240ce0987c92383149d079dc34ae4ae7f15547db247595026690f3831",
     "dist/src/core/line-endings.js": "a5d17e4ec683d154cf62503a5ca2e5ae785dec45ade54b9c1e703638cff88650",
-    "dist/src/core/loaded-code-identity.js": "9ae18f94da89b66bed9b8d6f2e2de437b6fec067a4505d751cd76dee398b2554",
+    "dist/src/core/loaded-code-identity.js": "28b8c829edf17bc5e4c201886f3ab0aa0d809dea92fb367a1f1e0732efc995a2",
     "dist/src/core/loaded-code-lazy-edges.js": "0fe4eafbe6a8e3cb451030f96541c5bc7011d7c36ed982bc39245c975ed6a6d0",
     "dist/src/core/managed-blocks.js": "fbfac1750ffdced8a459dfdf793f94d39ce57b5ca71caeb24b491af26a99abec",
     "dist/src/core/next-step-measurement.js": "cb205322e927e25630b2a9cd9f7b5c2d4d53a59d04f6e327a80954d9d7c673ea",
@@ -525,7 +525,7 @@
     "dist/src/gate-runtime/timeline/timeline-completeness-cache.js": "95c96867b5de2096fbe0b674571bf99010ed59cc02b1aa83ec883ed94b26969e",
     "dist/src/gate-runtime/timeline/timeline-summary.js": "7e27f1b42de289132255898f0450600026b7f38b839b244ba3cb95372ee765b1",
     "dist/src/gate-runtime/timeline/validation-timeline-query.js": "a87895a65361ae5f51b9a331535b03d7a23c503d3f6468d51bdc4219ee8100b1",
-    "dist/src/gate-runtime/timeline/windows-acl-authority.js": "2b872810ab8308a6cecb5395aa8fc0941e6a915521aa2eef9fbefc54dbfb9378",
+    "dist/src/gate-runtime/timeline/windows-acl-authority.js": "07ec31a9b755d352a358bc331dcc5e2a4b9afa581d6e1785e2558651bb8fae7b",
     "dist/src/gate-runtime/timeline/windows-acl-batch.js": "ad3a9a66c4269daf51f9f5126a861b3925fce531225d4a2b65cb2c897974a524",
     "dist/src/gate-runtime/token-telemetry.js": "b87b517985ff8dfea6ba1bd7416efe954e7a3874e5a0f8c8eff3c1c134e20e65",
     "dist/src/gates/compile/compile-gate.js": "766f2ba452e181e78fa720539d61671ce836d7ec80476094976e7763889f7d57",
@@ -631,7 +631,7 @@
     "dist/src/gates/next-step/next-step-review-cycle-guard.js": "a05ba8222109ee2aaf5efabc024341aad4447b4c041d30b90b3cd64a9145c758",
     "dist/src/gates/next-step/next-step-review-cycle-routing.js": "8e8c5420b1f470790238bd77ba3f7e42cac5f98b3e06d7ecad1c90086918512a",
     "dist/src/gates/next-step/next-step-review-cycle-scope.js": "c81d3ba3e70b7976af8e21aeb2460eaa10a986281b49f883b1feff2e220f9186",
-    "dist/src/gates/next-step/next-step-review-evidence.js": "de1a645989a17f9193c6b2b0ece0e34075d9ebadcf1c322e8f0da3364738e37d",
+    "dist/src/gates/next-step/next-step-review-evidence.js": "a2426840c578679f079d82aca36e8651e0eb8c6a859889b3f60512ab118e0aa9",
     "dist/src/gates/next-step/next-step-review-invocation-evidence.js": "6f3c95f53691c6e72fe38744c2b22588372fb26078f52206baa46144a2ed7093",
     "dist/src/gates/next-step/next-step-review-launch-planner.js": "703141c3c0cf82d7073b066d71de5d69ea03054946f98807f4e655a5fa09cc73",
     "dist/src/gates/next-step/next-step-review-lifecycle-routes.js": "12cd6341a66bf28d5c3d74857186438f2e0e3dcd3f325af586bb2451f1bbb81f",
@@ -774,7 +774,7 @@
     "dist/src/gates/review-reuse/review-reuse-telemetry-diagnostics.js": "61ce9c04d57b69fbd3b3df2e2018ac33413d2b6ab671eeb12f8e2a53832a2945",
     "dist/src/gates/review-reuse/review-reuse-telemetry-events.js": "574d08d41747959bd0b208fb13828a0d336d167384fd7087d1b9b8abf05c16ca",
     "dist/src/gates/review-reuse/review-reuse-telemetry-normalization.js": "3e37e7cc9866ad8549e61163d810323d2ad049f98aa5bdeef9f186701b935d9a",
-    "dist/src/gates/review-reuse/review-reuse-telemetry-strict.js": "181431030cae11c2a1192e07fc4b45ae26abd713a4b6d649d765025fc14af4da",
+    "dist/src/gates/review-reuse/review-reuse-telemetry-strict.js": "850b92ad59cfe0e32861d7185c658af447c8f547a674f8d594a3e8138f5a6eae",
     "dist/src/gates/review-reuse/review-reuse-telemetry-types.js": "d43aa81f5bc89faa359e0f97c814ba25155591ff078fbb9bfd40f8c7c9683230",
     "dist/src/gates/review-reuse/review-reuse-telemetry.js": "f716a865db385bd0673e14f3180c26be02c914f1a294cd0c588d8afbce47e601",
     "dist/src/gates/review-reuse/review-reuse-validation.js": "7e00b6adf682f17ea3c3a67137fc0048ed6a717b61e988abf2ff0bf8ab18c434",
@@ -1660,8 +1660,8 @@
   },
   "metrics": {
     "fileCount": 1647,
-    "unpackedSizeBytes": 29222185,
-    "installedSizeBytes": 29227781,
+    "unpackedSizeBytes": 29226225,
+    "installedSizeBytes": 29231821,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1756,5 +1756,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "Archive launcher parity fix: compare exact bytes before reporting timestamp staleness; only compiled workspace-layout changes, checks remain enabled."
+  "rationale": "1.4.4 performance candidate: preserve loaded-code freshness while reusing current Win32 file observations, and reuse verified review history without redundant scans. Developer diagnostic session scripts are excluded from shipping."
 }
