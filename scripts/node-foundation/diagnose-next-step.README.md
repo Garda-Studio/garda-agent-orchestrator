@@ -24,7 +24,29 @@ For a selected slow call, add `--cpu-profile`. This records Node's CPU profile i
 
 The session can record several tasks. Each invocation gets a unique run directory, and every sample retains task, caller label, actual route/review lane, result hash, exact argv, timestamps, native exit/signal/timeout, stdout/stderr, full timing JSON and runtime descriptors. Direct use supports `--repeat 1..100` and `--timeout-ms`; normal live-task use records one invocation at a time. Every repetition starts a fresh Node process; the first is not guaranteed to have cold OS caches.
 
-## Inspect after completion
+## Record gates and other task commands too
+
+For a full task investigation, add the command recorder to an existing external session (no project changes):
+
+```powershell
+node scripts/node-foundation/build-scripts.cjs diagnose-task-command.js install-session "<session>"
+```
+
+It adds `commands.cjs` and one unified `run.cjs` without overwriting the original recorder or logs:
+
+```powershell
+node "<session>/run.cjs" T-006-3 next-step
+node "<session>/run.cjs" T-006-3 -- node garda-agent-orchestrator/bin/garda.js gate <gate-name> <exact-gate-arguments>
+node "<session>/run.cjs" T-006-3 -- <executable> <literal-arguments>
+```
+
+The navigator uses the existing session settings and records a CPU profile for each call. Other commands stream stdout/stderr to the agent while retaining exact bytes in `commands/command-*/`. `started.json` and `result.json` retain exact requested/executed argv, cwd, UTC timestamps, child wall time, exit/signal/error/timeout and output hashes. Failed commands remain evidence; the native nonzero exit is preserved. No suggested gate is executed automatically. A started record without a result is incomplete, not PASS.
+
+Commands using the recorder's verified Node binary automatically receive a CPU profile in that external run directory. Other executables retain wall/output evidence and an explicit reason why no profile was collected; PATH resolution is never replaced with a different Node installation. CPU profiles cover the Node process itself, not Maven, Git or other subprocess internals. Stdin is inherited. The normal command timeout is one hour; timeout or a handled interrupt attempts to terminate the recorder's child process tree and records failure/incomplete profiling. An uncatchable termination can leave only an incomplete started record. For Windows `.cmd` tools, invoke an explicit shell or their native executable; the recorder never silently enables shell interpretation. Preserve raw logs privately because command arguments/output may contain project data.
+
+Use this full recorder for every task command whose duration/failure must be investigated. Direct commands are not intercepted and cannot be reconstructed later. Next-step logs remain separate from gate/build/test logs, so a long gate can never be counted as navigator time. CPU profiling adds overhead: do not pool these samples with the earlier unprofiled baseline. Keep both series. This instrumentation is developer-only and remains outside the shipped package.
+
+## Summarize navigator samples
 
 ```powershell
 node "<session>/recorder.cjs" summarize --input "<session>"
