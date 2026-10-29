@@ -4,10 +4,10 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "1225c7d315c2100713972661adfd16c02d9e1dabfce2140e425776ff2e375417",
-  "tarballSha256": "f0b6ec7c7deb7add94d705a18aa837eb19babe9aeedcd7a9db6242678ae30531",
+  "packedFileManifestSha256": "271dbbbee15a9498eaae16a6114e602463194ce9ac5fc6ae5c33ea32c0e8df79",
+  "tarballSha256": "3ec4df1d983aed83b67c0a99efc21ab3e238f0e05007a1bde0e219556021ecdc",
   "tarballSha256ByPlatform": {
-    "win32": "f0b6ec7c7deb7add94d705a18aa837eb19babe9aeedcd7a9db6242678ae30531"
+    "win32": "3ec4df1d983aed83b67c0a99efc21ab3e238f0e05007a1bde0e219556021ecdc"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
@@ -109,17 +109,17 @@
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-rendering.js": "527ee1bf3b58cde44f202e52840c02e9c2f6eb5f89af135bd84414f65c827da5",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-replay-scope.js": "9e0e322708b9128c0324d5408cee77790674060817289b30c6ee7a02eb52414d",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-restart-evidence.js": "5e286dc5807cff4554f952ca0a63cac352228447c4647ed52d9f3a635807cfcc",
-    "dist/src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle.js": "dc812f94f9352e1efb9e0c5de9836fb74a23c4677225fc4859f0fca80b0c67a4",
+    "dist/src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle.js": "93cc16ced923cc84007d8c79f4d2d1782e91ef3007120df78b41df417243b192",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-shared.js": "51f44484a579491c741b75e7e1a2ff57bd23aca2df74a7a90cd5df3195237df2",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-types.js": "d43aa81f5bc89faa359e0f97c814ba25155591ff078fbb9bfd40f8c7c9683230",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow.js": "deb7b28166030c8e1ef5fd6da1408ebe256457c9ca6eb1d8b49a3bd3ae1ba062",
     "dist/src/cli/commands/gate-flows/review-context/index.js": "9d72b0237598ac03473ee13e56a81f1e71834d5d790716e7a5bb7395a2b34723",
     "dist/src/cli/commands/gate-flows/review-context/review-context-command-binding.js": "a061bff10c1551565edad7decedcf4f66d53d95f6a6dc2b1906827e7f194164b",
-    "dist/src/cli/commands/gate-flows/review-context/review-context-flow-current-pass-reuse.js": "5aa147f3580bd4198774605a006e273ce5a5bfad85cc94aefd7daab0836812ff",
+    "dist/src/cli/commands/gate-flows/review-context/review-context-flow-current-pass-reuse.js": "fe0833157069f12aea6b2eb84d749970cea7f10f54c1f00ea7457b09713ccbbd",
     "dist/src/cli/commands/gate-flows/review-context/review-context-flow-historical-reuse.js": "c10747ccd190e25ce74b117d3131fa3a53d21d77277bf4831e7e7392b3ee51be",
     "dist/src/cli/commands/gate-flows/review-context/review-context-flow-json.js": "e08db429d4c29ee09baedcb49582152e02003eccc3b29f57e1a07cf883e3b14c",
-    "dist/src/cli/commands/gate-flows/review-context/review-context-flow.js": "4f58a84d64c7447f2c09b845e56af4ec438b7d2194311c13dade3a5a117147a3",
-    "dist/src/cli/commands/gate-flows/review-context/review-context-telemetry.js": "5e142b57a7d57b11f40aa85ee079f63846cd7bcd04d4541845c9c493636227cb",
+    "dist/src/cli/commands/gate-flows/review-context/review-context-flow.js": "24692a1212708fd24d6c98f27c40fc1b3e9eab220a11e13d87cd38f62a35e139",
+    "dist/src/cli/commands/gate-flows/review-context/review-context-telemetry.js": "7c5c9defec6631317bc790ade4398493f7c1c8e9705dd87cc5ec1993be2c9c81",
     "dist/src/cli/commands/gate-flows/review/index.js": "1f3ad9e08f642bedb32109c07e37961bb2c826e48ea48faf4203623e76113d39",
     "dist/src/cli/commands/gate-flows/review/review-flow-preflight-pipeline.js": "0119dc121a4b71fda9d18465dd0d69a9b881c9468554d14c53f317aea6bc7d69",
     "dist/src/cli/commands/gate-flows/review/review-flow-support.js": "ab855bd711a28c947a3b8b9f5b5529a5d7d205e35481e147f0fbeb90ac82e397",
@@ -761,7 +761,7 @@
     "dist/src/gates/review-remediation/review-remediation-classification-evidence.js": "9aa65742c768dc20b1a805161d94593626d986b9e4c700e2a6c028bdd1d09a40",
     "dist/src/gates/review-remediation/review-remediation-delta-contract.js": "ff9bf65d41499bbc656b99dad6b52e4d6cd380c5070147d2a61f15b3963edf02",
     "dist/src/gates/review-remediation/review-remediation-delta.js": "2c08d55a64cdc7ba36bf6d24f05b304e150d2925ff18086c611748eb5f47d553",
-    "dist/src/gates/review-remediation/review-remediation-execution-authority.js": "72f471eccad84659fa65c754fe56219ada18b0fabe7492bf1a22789230df19ab",
+    "dist/src/gates/review-remediation/review-remediation-execution-authority.js": "5baf178ce8f735350601c10c978dd0346c4c91f1e3c96168bfac17286b0776e2",
     "dist/src/gates/review-remediation/review-remediation-finding-scope.js": "a8f4ec7c0dbb7c7c53a6d25153bc358f2d905c86569b84df66ec324308414c7c",
     "dist/src/gates/review-remediation/review-remediation-readable-diff.js": "09851ddcca8eb391a47a446402853875365bbc7dcf732def676d66df644d801c",
     "dist/src/gates/review-remediation/review-remediation-recovery-routing.js": "bba83dad738a42e0d9c71f7808e72ec9d4c47bd989410e2d8f93edd20f5b01dc",
@@ -1660,8 +1660,8 @@
   },
   "metrics": {
     "fileCount": 1647,
-    "unpackedSizeBytes": 29234205,
-    "installedSizeBytes": 29239801,
+    "unpackedSizeBytes": 29244145,
+    "installedSizeBytes": 29249741,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1756,5 +1756,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "Preserve legacy and canonical task review requirements together; reject retained preflight omissions at navigation, review gate and final audit; clarify complete and consistent reviewer handback requirements."
+  "rationale": "Preserve authenticated unaffected review lanes during test remediation and carry verified FULL evidence across evidence-only restarts with a new bound attestation."
 }
