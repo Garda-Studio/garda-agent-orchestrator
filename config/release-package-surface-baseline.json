@@ -4,10 +4,10 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "4a5e8ddc52d3755dd926afea6ad55bcefb1d747fba522bd7d96aa283007ff6aa",
-  "tarballSha256": "c4169361c2a727ed34c8072ba8981b9ac14b4d5d448bb01bad26c49ba79b71c6",
+  "packedFileManifestSha256": "1225c7d315c2100713972661adfd16c02d9e1dabfce2140e425776ff2e375417",
+  "tarballSha256": "f0b6ec7c7deb7add94d705a18aa837eb19babe9aeedcd7a9db6242678ae30531",
   "tarballSha256ByPlatform": {
-    "win32": "c4169361c2a727ed34c8072ba8981b9ac14b4d5d448bb01bad26c49ba79b71c6"
+    "win32": "f0b6ec7c7deb7add94d705a18aa837eb19babe9aeedcd7a9db6242678ae30531"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
@@ -123,7 +123,7 @@
     "dist/src/cli/commands/gate-flows/review/index.js": "1f3ad9e08f642bedb32109c07e37961bb2c826e48ea48faf4203623e76113d39",
     "dist/src/cli/commands/gate-flows/review/review-flow-preflight-pipeline.js": "0119dc121a4b71fda9d18465dd0d69a9b881c9468554d14c53f317aea6bc7d69",
     "dist/src/cli/commands/gate-flows/review/review-flow-support.js": "ab855bd711a28c947a3b8b9f5b5529a5d7d205e35481e147f0fbeb90ac82e397",
-    "dist/src/cli/commands/gate-flows/review/review-flow.js": "8fb79aa2146d6f8ccdedff8c88abcbd16cc546e79383bbb34b6edd4b338e5c54",
+    "dist/src/cli/commands/gate-flows/review/review-flow.js": "a1aaead49b278556594dce56d52145919d8de0d61aa1ad2c038f9e11d1e37645",
     "dist/src/cli/commands/gate-flows/review/review-follow-up-task-flow.js": "a10a88d4bf612b398860b630cc8c63bb7c26108438a4eb4099ea6a57bf762197",
     "dist/src/cli/commands/gate-flows/support/gate-flow-preflight-pipeline.js": "3c836329769342694828b92f716bdfc8e198f784630d9dd0b19e950547be7d5f",
     "dist/src/cli/commands/gate-flows/support/gate-flow-runtime.js": "dc63c8389aca4c6e7c5ffd70e7f64851c056771dc7de43b3bfcc721e1f0800f7",
@@ -658,7 +658,7 @@
     "dist/src/gates/next-step/next-step-test-first-routing.js": "36c2659c75ee7d56e37c160168198ecb3eeb12f85b9d75c3e92ddbd330334941",
     "dist/src/gates/next-step/next-step-timeline-readers.js": "657e63407181850923bea4400e576ef7fdf16096eaf6e4eaaced92f9df1a684c",
     "dist/src/gates/next-step/next-step-validation-routes.js": "09aa46e60f82a1320ca2dccb693f254c758f46f7257e576bf603a197aa6a8d10",
-    "dist/src/gates/next-step/next-step.js": "b1730198cc1c9667ecb14974a5ca123482bc75882d13b8e9004c21e17577b2fb",
+    "dist/src/gates/next-step/next-step.js": "d95d3616a40513e2ed14f173c34c5ad769f7445604717baa504e5039c6fe86b5",
     "dist/src/gates/parent-audit/parent-audit-auth.js": "2c7dac97c058ee965f2e40c774ca5d38bc50a9bc67f1ae58560dcbd5a356fb1f",
     "dist/src/gates/parent-audit/parent-audit-contract.js": "1b2f81fbab1f4c8be00c8e7b50bf19960048bb07a95dc85f37d549affaf10b5c",
     "dist/src/gates/parent-audit/parent-audit-evidence.js": "c4c4895e2d20d89861c971eae50fb96f7fb07846486adcad3d25bf28b061959e",
@@ -680,7 +680,7 @@
     "dist/src/gates/preflight/classify-change-path-detection.js": "53ad869178c49da561e526fe54d4c7896ae9acd03cc1f5abb12b06af609a2775",
     "dist/src/gates/preflight/classify-change-required-reviews.js": "d2865195eb76d9b64aa4ce0ac568a89f86428e3837d9227d25ca14f919ce9fe1",
     "dist/src/gates/preflight/classify-change-scope-category.js": "160d52ae586932be84997c06cdecd66dae835850d87ea3cec4cfc136408b4aef",
-    "dist/src/gates/preflight/classify-change-task-required-reviews.js": "500c62722d24657a7b737dcf02cba8e0b28f23e4b1da958b301e32703d2f5d51",
+    "dist/src/gates/preflight/classify-change-task-required-reviews.js": "7802cfa0736cdf60b82e6ff309a15026f62333b96a7e2b1c228c46464f774718",
     "dist/src/gates/preflight/classify-change.js": "33d112f029f312856a96fe0e87bf8cf7e72977ec29fb57583f88cd35e4325c0e",
     "dist/src/gates/preflight/index.js": "8dee7a25b94eb68bd30bd0eaf21e76f6b414a66ddc6c8a672b4bfb80ed7370fe",
     "dist/src/gates/preflight/pre-preflight-cycle-anchor.js": "8e28211759ae357e0db9a718a225e548c752130d6aaedcb1bbfb83a211b01936",
@@ -806,7 +806,7 @@
     "dist/src/gates/review/review-trust-policy.js": "f5e567a007d2c50ece3e6339636e06760294a8a578a6ae74c5fc8772858b876c",
     "dist/src/gates/review/review-trust-summary.js": "4050f16fb74953d3bb86caa4bfe86c008ace877c1a58352e75efb2ab92e136aa",
     "dist/src/gates/review/reviewer-execution-contract.js": "cddc38d02ca2593ef38c437812a5bb2cd264d2809b581792686524630bc05692",
-    "dist/src/gates/review/reviewer-findings-prompt-contract.js": "c060873ee2b501da0404197362d227241f1fe44164c888d63e1f3d672c91a382",
+    "dist/src/gates/review/reviewer-findings-prompt-contract.js": "0652f66c09dc37cffb37f95a6b3ff1576cc1cefd3d1bda24141e9903c5d4cd5b",
     "dist/src/gates/review/reviewer-focused-validation-policy.js": "52a12170104a15704a5e7a4d1b2fd02666b491ad7c66be959b38dfa6b96ac62e",
     "dist/src/gates/review/reviewer-routing.js": "f6f9cca727e02d6ff282291decbbf568a84b55ca3c1aaca8c8199280ff1e80d0",
     "dist/src/gates/review/security/reviewer-result-recovery-identity.js": "7d16331eaae47f35be5c1ceea96ac1a22007a061c5b843ff3eb489a57daa4da6",
@@ -882,7 +882,7 @@
     "dist/src/gates/task-audit/task-audit-summary-review-timing-audit.js": "853e26630f307a6101f49b467933895acd38f50c4f869452a9df7b7d3cdffc29",
     "dist/src/gates/task-audit/task-audit-summary-review-trust.js": "f83039bf55e7fc31a91188c475ca86f5163354f5f5ca3d337335187cd9833014",
     "dist/src/gates/task-audit/task-audit-summary-types.js": "d43aa81f5bc89faa359e0f97c814ba25155591ff078fbb9bfd40f8c7c9683230",
-    "dist/src/gates/task-audit/task-audit-summary.js": "016b7a80b57e56725631b61c22de8ae722950da0cabeeed6fec2a0e6d5a0f81a",
+    "dist/src/gates/task-audit/task-audit-summary.js": "3c0c4117ceb87be2e2fc1b778012122235a488d9b3e135ec82b7e74c23064d87",
     "dist/src/gates/task-events-summary/index.js": "6329c11af95695532f03442ebe8011fce190143ce969f2479b659ed26b9119d9",
     "dist/src/gates/task-events-summary/task-events-summary-aggregation.js": "ebcfd482d74041c7b5ccc00376f0849a9cea1eaa29a4376b7c431ffd3505f7da",
     "dist/src/gates/task-events-summary/task-events-summary-artifacts.js": "9da80ab10ea6c40a7af940efcc9bb333b641795ecf9392552acc4dca3129303a",
@@ -1443,7 +1443,7 @@
     "docs/run-methods.md": "f9e6bef24ffe2131a9856a2b016354a528ab7f9dbe5260890e2fc6f474a69fbf",
     "docs/sbom.md": "ec0c4630ddabedbc5ecfaa1d1f1ee744eed2c62446c646db866cd85b8e2947af",
     "docs/secret-scanning.md": "b52472d00a6f35885852ba96143d7a04fa34e5bbf3f2e1bce8db123e148b5c46",
-    "docs/task-plan-workflow.md": "0b2ec98529a121290074db07950c4effb0b97b35a1d836b91d09a63dad513fca",
+    "docs/task-plan-workflow.md": "b4b06047d62f6e54cbcfa3b5ea34828d9aa1d2040aae6e2e16fcee9325aa3396",
     "docs/threat-model.md": "632cae1d4ff4cfe521b80edce95503ccb0d22a2380f886358c00e3e57fa59c34",
     "docs/work-example.md": "3bb30b17d0de87e2f579a6e0c9c2232d5f0f0f4c462f9f48694d2f36507621e8",
     "package.json": "0fda651760cd797e723669a52f435a4f98ad432f4424805b6a78adbc9ac1a770",
@@ -1479,7 +1479,7 @@
     "template/docs/agent-rules/50-structure-and-docs.md": "8a0a64052d958697cdd45df370bc3e33fb84193a581771cfda9fe4aecfd4e4c8",
     "template/docs/agent-rules/60-operating-rules.md": "69ac51e3cf081adf5b62cfd0647e255c7f8569385af616ea855343ffe6767f25",
     "template/docs/agent-rules/70-security.md": "a64b1f19a274b0167f0502fd36451134a9c26c7d02520d3aa2e1877daab07eb1",
-    "template/docs/agent-rules/80-task-workflow.md": "ef29c76cdab1091c586ea3e6b62f865679a81b6f7a233b5f81581107a9a1ecd0",
+    "template/docs/agent-rules/80-task-workflow.md": "0faa5343cf7b7deda6e661793b83a3e8fdf362ed6566b170d39d72618d8aa53a",
     "template/docs/agent-rules/90-skill-catalog.md": "f6a620a385e4542931101625b05a0bccb895a54036884c7da7883e24ecd2a5c0",
     "template/docs/changes/CHANGELOG.md": "55836a396be18d112a8dc217e874f126b5e80e68cfd913e09efca99cd93461d9",
     "template/docs/project-memory/README.md": "cfa4bd16d39164dfd1e8a682d824e31641584d08acd1b15e024857faa0f9093e",
@@ -1632,7 +1632,7 @@
     "template/skills/dependency-review/skill.json": "539af5233a966c9d2c5afa1a84751c468493439e03e6b16e004157d75512745d",
     "template/skills/orchestration-depth1/SKILL.md": "7dedbfa5d238c195d5c6df2fe4b2ca6768304bb19fcdc0ebd399d9ac49576759",
     "template/skills/orchestration-depth1/skill.json": "fbaba79e25aa41b1db9beb9e7aab61c8af3129918c2053d74673b88802f0cd8c",
-    "template/skills/orchestration/SKILL.md": "83d33fcca85b54b93b241620b5ab9a242d071fd7b29579ddb6697964ea5efe0e",
+    "template/skills/orchestration/SKILL.md": "b77b4cd233d7a14f6efed6a6e891f1edf10a6289e57df2cfc6d71b0a0cf057e2",
     "template/skills/orchestration/references/review-trigger-matrix.md": "74c0f1a84af5c8fba796f9e0d18524c83a8f1da860742317d1f5eb30bfb4aab9",
     "template/skills/orchestration/references/stage-gates.md": "c9f72824465a44fe1f0bdba360271ed4f7c305a4230c2339bd309a9fa67c09fc",
     "template/skills/orchestration/skill.json": "b07fbf55adb87c593a66335afb1a71f64d19026af159664bb4b84aeac4d2f325",
@@ -1660,8 +1660,8 @@
   },
   "metrics": {
     "fileCount": 1647,
-    "unpackedSizeBytes": 29226757,
-    "installedSizeBytes": 29232353,
+    "unpackedSizeBytes": 29234205,
+    "installedSizeBytes": 29239801,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1756,5 +1756,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "Clarify all eight required remediation impact-analysis topics; task command diagnostics remain developer-only and excluded from the shipped package."
+  "rationale": "Preserve legacy and canonical task review requirements together; reject retained preflight omissions at navigation, review gate and final audit; clarify complete and consistent reviewer handback requirements."
 }
