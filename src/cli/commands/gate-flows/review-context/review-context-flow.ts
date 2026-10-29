@@ -503,7 +503,19 @@ export async function runBuildReviewContextCommand(
             + explicitReviewExecutionViolations.join(' ')
         );
     }
-    const explicitLaneDecision = reviewExecutionValidationAuthority?.authoritativeDecision?.lane_decisions
+    const reuseAuthority = options.reviewReuseAuthority;
+    if (reuseAuthority) {
+        const violations = getReviewRemediationReviewContractViolations(reuseAuthority.contract, reuseAuthority.validationAuthority);
+        const canonicalScope = (values: readonly unknown[]): string => JSON.stringify(values.map(value => String(value).replace(/\\/gu, '/')).sort());
+        if (violations.length > 0 || reuseAuthority.validationAuthority.taskId !== taskId
+            || reuseAuthority.validationAuthority.reviewType !== reviewType
+            || reuseAuthority.validationAuthority.preflightSha256 !== fileSha256(preflightPath)
+            || canonicalScope(reuseAuthority.validationAuthority.fullReviewScope)
+                !== canonicalScope(Array.isArray(preflightPayload.changed_files) ? preflightPayload.changed_files : [])) {
+            throw new Error('Explicit review reuse authority is invalid: ' + violations.join(' '));
+        }
+    }
+    const explicitLaneDecision = (reuseAuthority?.validationAuthority || reviewExecutionValidationAuthority)?.authoritativeDecision?.lane_decisions
         .find((entry) => entry.review_type === reviewType) || null;
     let persistedRemediationReusePolicy = emptyPersistedRemediationReusePolicy();
     let currentPassReviewEvidence = null as ReturnType<typeof tryAcceptCurrentPassReviewEvidence> | null;

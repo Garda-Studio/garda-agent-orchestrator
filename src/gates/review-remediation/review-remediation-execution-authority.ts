@@ -15,7 +15,8 @@ import type {
     ReviewRemediationReviewContractValidationAuthority
 } from './review-remediation-review-contract';
 import { reviewEvidenceRequiresFindingsValidation } from './review-remediation-review-contract';
-import type { ReviewRemediationDecisionClassification } from './review-remediation-recovery-routing';
+import { getAuthoritativeReviewRemediationDecisionViolations, type ReviewRemediationDecisionClassification } from './review-remediation-recovery-routing';
+import { sha256RedactedJsonPayload } from '../../core/redaction';
 import { pathsEqual } from '../review-reuse/review-reuse-telemetry-normalization';
 import { fileSha256 } from '../shared/helpers';
 import { readRestartReviewClassification } from './review-remediation-classification-evidence';
@@ -36,6 +37,8 @@ interface PersistedRemediationReviewExecutionAuthorityOptions {
      * restart. Only the subsequent reuse-accepted telemetry may be absent at this step.
      */
     acceptPreservedPendingReuse?: boolean;
+    /** Materialization-only: validate an unchanged FULL origin before writing new-cycle reuse telemetry. */
+    acceptPreservedOriginReuse?: boolean;
 }
 
 function normalizeSha256(value: unknown): string {
@@ -75,6 +78,7 @@ function hasAuthenticatedFreshCurrentPassReplacement(options: {
     restartSequence: number;
     authorityOptions: PersistedRemediationReviewExecutionAuthorityOptions;
     acceptRecordedOnly?: boolean;
+    preservedOriginVerified?: boolean;
 }): boolean {
     const authorityOptions = options.authorityOptions;
     const reviewContextPath = authorityOptions.reviewContextPath || '';
@@ -172,6 +176,9 @@ function hasAuthenticatedFreshCurrentPassReplacement(options: {
                 && !recordedFindingsValidationSha256
                 && !recordedFindingsDispositionPath
                 && !recordedFindingsDispositionSha256;
+        const preservedCarryForward = options.preservedOriginVerified === true
+            && details?.preserved_current_pass_origin === true
+            && reviewRecordedSequence <= options.restartSequence;
         if (
             event.event_type !== 'REVIEW_CONTEXT_REUSE_ACCEPTED'
             || event.actor !== 'gate'
@@ -179,7 +186,7 @@ function hasAuthenticatedFreshCurrentPassReplacement(options: {
             || !details
             || acceptedSequence <= options.restartSequence
             || !Number.isInteger(reviewRecordedSequence)
-            || reviewRecordedSequence <= options.restartSequence
+            || (reviewRecordedSequence <= options.restartSequence && !preservedCarryForward)
             || reviewRecordedSequence >= acceptedSequence
             || !reviewRecordedEventSha256
             || details.current_pass_review_evidence !== true
@@ -203,7 +210,9 @@ function hasAuthenticatedFreshCurrentPassReplacement(options: {
         ) {
             continue;
         }
-        const reviewRecordedEvent = reviewRecordedEventsBySequence.get(reviewRecordedSequence);
+        const reviewRecordedEvent = reviewRecordedEventsBySequence.get(reviewRecordedSequence)
+            || (preservedCarryForward
+                ? options.events.find(entry => taskEventSequence(entry.event) === reviewRecordedSequence)?.event : undefined);
         const reviewRecordedIntegrity = isPlainRecord(reviewRecordedEvent?.integrity) ? reviewRecordedEvent.integrity : null;
         if (normalizeSha256(reviewRecordedIntegrity?.event_sha256) === reviewRecordedEventSha256
             && matchesRecordedEvidence(reviewRecordedEvent)) {
@@ -233,6 +242,88 @@ function buildAuthority(
         authoritativeClassification: classification,
         acceptedCurrentPassReplacement
     };
+}
+
+function resolvePreservedFullOrigin(
+    options: PersistedRemediationReviewExecutionAuthorityOptions,
+    events: readonly { readonly event: Readonly<Record<string, unknown>> }[]
+): ReviewRemediationReviewContractValidationAuthority | null {
+    if (options.acceptPreservedOriginReuse !== true || options.reviewExecution.mode !== 'FULL') return null;
+    let compilePath = '';
+    let compileSha256 = '';
+    let policyGraphSha256 = '';
+    let latestRecordedSequence: number | null = null;
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+        countNextStepWork('visit:remediation_query_event');
+        const event = events[index].event;
+        const details = isPlainRecord(event.details) ? event.details : null;
+        if (['TASK_MODE_ENTERED', 'TASK_RESET', 'PREFLIGHT_CLASSIFIED', 'COMPILE_GATE_PASSED', 'COMPILE_GATE_FAILED'].includes(String(event.event_type))) return null;
+        if (details?.review_type === options.reviewType) {
+            if (event.event_type === 'REVIEW_RECORDED' && latestRecordedSequence === null) {
+                if (event.actor !== 'gate' || event.outcome !== 'PASS') return null;
+                latestRecordedSequence = taskEventSequence(event);
+            }
+            if (latestRecordedSequence === null && ['REVIEWER_DELEGATION_STARTED', 'REVIEWER_LAUNCH_FAILED'].includes(String(event.event_type))) return null;
+        }
+        if (event.event_type !== 'REVIEW_CYCLE_RESTARTED') continue;
+        if (!details || details.task_id !== options.taskId || details.event_type !== 'REVIEW_CYCLE_RESTARTED'
+            || details.status !== 'PASSED' || event.outcome !== 'PASS'
+            || normalizeSha256(details.preflight_sha256) !== normalizeSha256(options.preflightSha256)) return null;
+        const decision = isPlainRecord(details.authoritative_review_decision) ? details.authoritative_review_decision : null;
+        if (!decision || getAuthoritativeReviewRemediationDecisionViolations(decision, { expectedTaskId: options.taskId }).length > 0
+            || decision.preflight_sha256 !== normalizeSha256(options.preflightSha256)) return null;
+        const currentPolicyGraphSha256 = sha256RedactedJsonPayload({
+            profile_policy_snapshot_sha256: decision.profile_policy_snapshot_sha256,
+            policy_id: decision.policy_id,
+            policy_legacy_fallback: decision.policy_legacy_fallback,
+            dependency_edges: decision.dependency_edges
+        });
+        if (!policyGraphSha256) policyGraphSha256 = currentPolicyGraphSha256;
+        else if (policyGraphSha256 !== currentPolicyGraphSha256) return null;
+        const currentCompilePath = String(details.compile_evidence_path || '');
+        const currentCompileSha256 = normalizeSha256(details.compile_evidence_sha256);
+        if (!currentCompilePath || !currentCompileSha256) return null;
+        if (!compilePath) {
+            compilePath = currentCompilePath;
+            compileSha256 = currentCompileSha256;
+            if (fileSha256(compilePath) !== compileSha256) return null;
+        } else if (!pathsEqual(compilePath, currentCompilePath) || compileSha256 !== currentCompileSha256) return null;
+        let classification: unknown;
+        try { classification = readRestartReviewClassification({ reviewsRoot: options.reviewsRoot, taskId: options.taskId, details }); }
+        catch { return null; }
+        if (!isPlainRecord(classification)) return null;
+        const classificationSha256 = classification.source === 'runtime_fix' && isPlainRecord(classification.classification)
+            ? sha256RedactedJsonPayload(classification.classification)
+            : classification.source === 'delta' && isPlainRecord(classification.delta)
+                ? normalizeSha256(classification.delta.classification_sha256) : '';
+        if (!classificationSha256 || normalizeSha256(decision.classification_sha256) !== classificationSha256) return null;
+        const lane = Array.isArray(decision.lane_decisions)
+            ? decision.lane_decisions.find(value => isPlainRecord(value) && value.review_type === options.reviewType) : null;
+        if (!isPlainRecord(lane) || lane.mode !== 'FULL') return null;
+        if (normalizeSha256(decision.decision_sha256) === normalizeSha256(options.reviewExecution.authoritative_decision_sha256)
+            && normalizeSha256(decision.classification_sha256) === normalizeSha256(options.reviewExecution.classification_sha256)) {
+            if (latestRecordedSequence === null || latestRecordedSequence <= taskEventSequence(event)) return null;
+            if (!hasAuthenticatedFreshCurrentPassReplacement({
+                events, restartIndex: index, restartSequence: latestRecordedSequence - 1,
+                authorityOptions: options, acceptRecordedOnly: true
+            })) return null;
+            return buildAuthority(options, decision, classification as unknown as ReviewRemediationDecisionClassification);
+        }
+        const runtime = isPlainRecord(classification.classification) ? classification.classification : null;
+        if (classification.source !== 'runtime_fix' || runtime?.category !== 'review_evidence_only'
+            || runtime.blocked_before_reuse === true || !Array.isArray(runtime.invalidated_review_types)
+            || lane.reuse_eligible !== true || lane.invalidated !== false || lane.satisfied !== false
+            || lane.reason_code !== 'authoritative_reuse_pending') return null;
+        const invalidated = new Set(runtime.invalidated_review_types);
+        const edges = decision.dependency_edges as Array<{ review_type: string; depends_on: string[] }>;
+        for (let pass = 0; pass < edges.length; pass += 1) {
+            for (const edge of edges) {
+                if (edge.depends_on.some(upstream => invalidated.has(upstream))) invalidated.add(edge.review_type);
+            }
+        }
+        if (invalidated.has(options.reviewType)) return null;
+    }
+    return null;
 }
 
 const AUTHORITY_OBSERVATIONS = createInvocationReadMemoKey<ReviewRemediationReviewContractValidationAuthority | null>(
@@ -338,15 +429,18 @@ function derivePersistedRemediationReviewExecutionAuthority(
             && lane.invalidated === false
             && lane.satisfied === false
             && lane.reason_code === 'authoritative_reuse_pending';
+        const preservedOrigin = preservedPending
+            ? resolvePreservedFullOrigin({ ...options, acceptPreservedOriginReuse: true }, events) : null;
         const acceptedAfterRestart = preservedPending && hasAuthenticatedFreshCurrentPassReplacement({
             events,
             restartIndex: index,
             restartSequence: taskEventSequence(event),
             authorityOptions: options,
-            acceptRecordedOnly: options.acceptPreservedPendingReuse
+            acceptRecordedOnly: options.acceptPreservedPendingReuse,
+            preservedOriginVerified: Boolean(preservedOrigin)
         });
         if (!acceptedAfterRestart) {
-            return null;
+            return options.acceptPreservedOriginReuse === true ? preservedOrigin : null;
         }
 
         for (let priorIndex = index - 1; priorIndex >= 0; priorIndex -= 1) {

@@ -71,6 +71,13 @@ test('reconstructs remediation review execution authority only from an integrity
     const reviewsRoot = path.join(bundleRoot, 'runtime', 'reviews');
     const taskId = 'T-992-remediation-authority';
     const preflightSha256 = createHash('sha256').update('preflight').digest('hex');
+    fs.mkdirSync(reviewsRoot, { recursive: true });
+    const compilePath = path.join(reviewsRoot, `${taskId}-compile-gate.json`);
+    fs.writeFileSync(compilePath, '{"status":"PASSED"}\n');
+    const compileBinding = {
+        compile_evidence_path: compilePath,
+        compile_evidence_sha256: createHash('sha256').update(fs.readFileSync(compilePath)).digest('hex')
+    };
     const classification = {
         source: 'runtime_fix' as const,
         classification: {
@@ -84,7 +91,7 @@ test('reconstructs remediation review execution authority only from an integrity
         taskId,
         currentReviewType: 'code',
         classification,
-        requiredReviews: { code: true },
+        requiredReviews: { code: true, test: true },
         reviewExecutionPolicyMode: 'strict_sequential'
     });
     const decisionWithoutHash = {
@@ -97,6 +104,7 @@ test('reconstructs remediation review execution authority only from an integrity
         decision_sha256: sha256RedactedJsonPayload(decisionWithoutHash)
     };
     appendTaskEvent(bundleRoot, taskId, 'REVIEW_CYCLE_RESTARTED', 'PASS', 'Review cycle restarted.', {
+        ...compileBinding,
         task_id: taskId,
         event_type: 'REVIEW_CYCLE_RESTARTED',
         status: 'PASSED',
@@ -168,6 +176,7 @@ test('reconstructs remediation review execution authority only from an integrity
     };
     appendTaskEvent(bundleRoot, taskId, 'REVIEW_RECORDED', 'PASS', 'Review recorded before restart.', recordedDetails);
     appendTaskEvent(bundleRoot, taskId, 'REVIEW_CYCLE_RESTARTED', 'PASS', 'Downstream review cycle restarted.', {
+        ...compileBinding,
         task_id: taskId,
         event_type: 'REVIEW_CYCLE_RESTARTED',
         status: 'PASSED',
@@ -192,6 +201,22 @@ test('reconstructs remediation review execution authority only from an integrity
         acceptPreservedPendingReuse: true
     });
     assert.equal(reuseStepAuthority, null, 'reuse cannot grant authority to evidence recorded before the newest restart');
+    const originOptions = { ...preservedOptions, acceptPreservedOriginReuse: true };
+    assert.equal(resolvePersistedRemediationReviewExecutionAuthority(originOptions)?.authoritativeDecisionSha256,
+        boundDecision.decision_sha256, 'materialization may verify the unchanged FULL origin across an evidence-only restart');
+    appendTaskEvent(bundleRoot, taskId, 'REVIEW_CYCLE_RESTARTED', 'PASS', 'Repeated evidence-only preservation.', {
+        ...compileBinding, task_id: taskId, event_type: 'REVIEW_CYCLE_RESTARTED', status: 'PASSED',
+        preflight_sha256: preflightSha256, authoritative_review_decision: boundPreservedDecision,
+        authoritative_review_classification: preservedClassification
+    });
+    assert.equal(resolvePersistedRemediationReviewExecutionAuthority(originOptions)?.authoritativeDecisionSha256,
+        boundDecision.decision_sha256, 'repeated evidence-only boundaries retain the same verified origin');
+    fs.appendFileSync(compilePath, '\n');
+    assert.equal(resolvePersistedRemediationReviewExecutionAuthority(originOptions), null, 'changed compile bytes block origin reuse');
+    fs.writeFileSync(compilePath, '{"status":"PASSED"}\n');
+    fs.appendFileSync(receiptPath, '\n');
+    assert.equal(resolvePersistedRemediationReviewExecutionAuthority(originOptions), null, 'changed receipt bytes block origin reuse');
+    fs.writeFileSync(receiptPath, '{"review_output_format":"verdict_token"}\n');
     assert.equal(resolvePersistedRemediationReviewExecutionAuthority({
         ...preservedOptions,
         acceptPreservedPendingReuse: true,
@@ -331,6 +356,8 @@ test('reconstructs remediation review execution authority only from an integrity
         ...preservedOptions,
         acceptPreservedPendingReuse: true
     }), null, 'an invalidated lane never inherits earlier authority');
+    assert.equal(resolvePersistedRemediationReviewExecutionAuthority(originOptions), null,
+        'origin materialization never crosses an invalidated lane');
 
     appendTaskEvent(bundleRoot, taskId, 'REVIEW_CYCLE_RESTARTED', 'PASS', 'Downstream review cycle restarted.', {
         task_id: taskId,

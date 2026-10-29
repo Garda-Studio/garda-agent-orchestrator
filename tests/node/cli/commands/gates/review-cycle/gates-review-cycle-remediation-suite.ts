@@ -9,6 +9,7 @@ import {
     findLastTimelineEventIndex,
     fs,
     getReviewsRoot,
+    getOrchestratorRoot,
     initializeGitRepo,
     it,
     loadPostPreflightRulePack,
@@ -82,6 +83,7 @@ import {
 import { compileReviewDependencyGraph } from '../../../../../../src/core/review-dependency-graph';
 import { writeReviewClassificationSnapshot } from '../../../../../../src/gates/review-remediation/review-remediation-classification-evidence';
 import { resolvePersistedRemediationReviewExecutionAuthority } from '../../../../../../src/gates/review-remediation/review-remediation-execution-authority';
+import { tryAcceptCurrentPassReviewEvidence } from '../../../../../../src/cli/commands/gate-flows/review-context/review-context-flow-current-pass-reuse';
 
 const IGNORED_CHANGELOG_PATH = 'garda-agent-orchestrator/live/docs/changes/CHANGELOG.md';
 const ROOT_IGNORED_CHANGELOG_PATH = 'CHANGELOG.md';
@@ -2444,6 +2446,162 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
         );
 
         fs.rmSync(repoRoot, { recursive: true, force: true });
+    });
+
+    it('materializes preserved modern FULL authority before admitting a dependent reviewer', { concurrency: false }, async () => {
+        const repoRoot = createTempRepo();
+        const taskId = 'T-911-preserved-full-native';
+        try {
+            seedRemediationRepoBase(repoRoot);
+            writeReviewCapabilitiesConfig(repoRoot);
+            const pathsPath = path.join(getOrchestratorRoot(repoRoot), 'live', 'config', 'paths.json');
+            const pathsConfig = JSON.parse(fs.readFileSync(pathsPath, 'utf8')) as { triggers: Record<string, string[]> };
+            pathsConfig.triggers.security = [];
+            pathsConfig.triggers.refactor = [];
+            fs.writeFileSync(pathsPath, JSON.stringify(pathsConfig) + '\n');
+            writeWorkflowConfig(repoRoot, 'strict_sequential');
+            const { commandsPath, outputFiltersPath } = writeSimpleCompileCommandsFile(repoRoot, 'preserved-full-native');
+            initializeGitRepo(repoRoot);
+            seedTaskQueue(repoRoot, taskId, 'TODO', 'balanced');
+            seedInitAnswers(repoRoot, 'Codex');
+            runEnterTaskMode({ repoRoot, taskId, taskSummary: 'Update displayed total' });
+            loadTaskEntryRulePack(repoRoot, taskId);
+            runHandshakeForTask(repoRoot, taskId);
+            runShellSmokeForTask(repoRoot, taskId);
+            const changedFiles = ['src/app.ts', 'tests/app.test.ts'];
+            fs.writeFileSync(path.join(repoRoot, changedFiles[0]), 'export const value = 2;\n');
+            fs.mkdirSync(path.dirname(path.join(repoRoot, changedFiles[1])), { recursive: true });
+            fs.writeFileSync(path.join(repoRoot, changedFiles[1]), 'it("covers value", () => {});\n');
+            const preflightPath = runExplicitPreflight(repoRoot, taskId, 'Update displayed total', changedFiles);
+            seedQualityChecklistIfRequired(repoRoot, taskId);
+            loadPostPreflightRulePack(repoRoot, taskId, preflightPath);
+            const compiled = await seedBaselineCompileGatePass({ repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath, emitMetrics: false });
+            assert.equal(compiled.exitCode, 0, compiled.outputLines.join('\n'));
+            const preflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as { required_reviews: Record<string, boolean> };
+            const classification = { source: 'runtime_fix' as const, classification: {
+                category: 'production', reason: 'Original runtime fix needs a complete code inspection.',
+                blocked_before_reuse: false, invalidated_review_types: ['code']
+            } };
+            const preflightSha256 = fileSha256(preflightPath)!;
+            const originDecision = bindAuthoritativeRemediationDecisionToPreflight(resolveAuthoritativeReviewRemediationDecision({
+                taskId, currentReviewType: 'code', classification,
+                requiredReviews: preflight.required_reviews, reviewExecutionPolicyMode: 'strict_sequential'
+            }), preflightSha256);
+            const compilePath = path.join(getReviewsRoot(repoRoot), `${taskId}-compile-gate.json`);
+            appendTaskEvent(getOrchestratorRoot(repoRoot), taskId, 'REVIEW_CYCLE_RESTARTED', 'PASS', 'Authenticated FULL origin fixture.', {
+                task_id: taskId, event_type: 'REVIEW_CYCLE_RESTARTED', status: 'PASSED', preflight_sha256: preflightSha256,
+                compile_evidence_path: compilePath, compile_evidence_sha256: fileSha256(compilePath),
+                authoritative_review_decision: originDecision, authoritative_review_classification: classification
+            });
+            const execution = buildAuthenticatedRemediationReviewExecution({
+                taskId, reviewType: 'code', preflightSha256, fullReviewScope: changedFiles,
+                authoritativeDecision: originDecision, authoritativeClassification: classification,
+                persistedDecisionSha256: originDecision.decision_sha256
+            });
+            writeReceiptBackedReviewArtifact(repoRoot, taskId, 'code', 'REVIEW PASSED', undefined, {
+                reviewExecutionContract: execution.contract, reviewExecutionValidationAuthority: execution.validationAuthority,
+                caseResolutions: {}
+            });
+            const reviewContextPath = path.join(getReviewsRoot(repoRoot), `${taskId}-code-review-context.json`);
+            const receiptPath = path.join(getReviewsRoot(repoRoot), `${taskId}-code-receipt.json`);
+            const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8')) as Record<string, unknown>;
+            assert.equal(receipt.review_output_format, 'findings_json');
+            const contextSha256 = fileSha256(reviewContextPath);
+            const receiptSha256 = fileSha256(receiptPath);
+            const authorityOptions = { reviewsRoot: getReviewsRoot(repoRoot), taskId, reviewType: 'code', preflightPath,
+                preflightSha256, fullReviewScope: changedFiles, reviewExecution: execution.contract, reviewContextPath, receiptPath };
+            for (let cycle = 0; cycle < 2; cycle += 1) {
+                const restarted = await runRestartReviewCycleCommand({ repoRoot, taskId, preflightPath,
+                    commandsPath, outputFiltersPath, reviewEvidenceOnly: true, reviewType: 'test', emitMetrics: false });
+                assert.equal(restarted.exitCode, 0, restarted.outputLines.join('\n'));
+                assert.equal(resolvePersistedRemediationReviewExecutionAuthority(authorityOptions), null,
+                    'a new restart must not inherit an earlier carry-forward attestation');
+                const prepared = await runBuildReviewContextCommand({ repoRoot, reviewType: 'code', depth: 2, preflightPath, outputPath: reviewContextPath });
+                assert.ok(prepared.acceptedReviewEvidenceKind, prepared.outputLines.join('\n'));
+                assert.ok(resolvePersistedRemediationReviewExecutionAuthority(authorityOptions),
+                    'default readers must accept the newly materialized carry-forward attestation');
+                assert.equal(fileSha256(reviewContextPath), contextSha256);
+                assert.equal(fileSha256(receiptPath), receiptSha256);
+                const dependent = await runBuildReviewContextCommand({ repoRoot, reviewType: 'test', depth: 2, preflightPath });
+                assert.ok(dependent.outputPath, dependent.outputLines.join('\n'));
+            }
+            const validation = receipt.review_findings_validation as { artifact_path: string };
+            const validationBytes = fs.readFileSync(validation.artifact_path);
+            fs.unlinkSync(validation.artifact_path);
+            assert.equal(resolvePersistedRemediationReviewExecutionAuthority(authorityOptions), null);
+            assert.equal(tryAcceptCurrentPassReviewEvidence({ repoRoot, taskId, reviewType: 'code', preflightPath,
+                preflightPayload: preflight, reviewContextPath }).accepted, false);
+            fs.writeFileSync(validation.artifact_path, validationBytes);
+            const disposition = receipt.review_findings_disposition_artifact as { artifact_path: string };
+            const dispositionBytes = fs.readFileSync(disposition.artifact_path);
+            fs.unlinkSync(disposition.artifact_path);
+            assert.equal(resolvePersistedRemediationReviewExecutionAuthority(authorityOptions), null);
+            fs.writeFileSync(disposition.artifact_path, dispositionBytes);
+            appendTaskEvent(getOrchestratorRoot(repoRoot), taskId, 'REVIEW_RECORDED', 'FAIL', 'Conflicting newer review fixture.', { review_type: 'code' }, { actor: 'gate' });
+            assert.equal(resolvePersistedRemediationReviewExecutionAuthority({ ...authorityOptions, acceptPreservedOriginReuse: true }), null);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
+    it('reuses a scoped DB PASS after an unrelated existing test edit', { concurrency: false }, async () => {
+        const repoRoot = createTempRepo();
+        const taskId = 'T-912-scoped-db-leaf';
+        try {
+            seedRemediationRepoBase(repoRoot);
+            writeReviewCapabilitiesConfig(repoRoot);
+            const configRoot = path.join(getOrchestratorRoot(repoRoot), 'live', 'config');
+            const pathsPath = path.join(configRoot, 'paths.json');
+            const config = JSON.parse(fs.readFileSync(pathsPath, 'utf8')) as { triggers: Record<string, string[]> };
+            config.triggers.security = [];
+            config.triggers.refactor = [];
+            fs.writeFileSync(pathsPath, JSON.stringify(config) + '\n');
+            fs.writeFileSync(path.join(configRoot, 'token-economy.json'), JSON.stringify({
+                enabled: true, enabled_depths: [1, 2, 3], scoped_diffs: true,
+                strip_examples: true, strip_code_blocks: true, compact_reviewer_output: true
+            }) + '\n');
+            writeWorkflowConfig(repoRoot, 'strict_sequential');
+            const { commandsPath, outputFiltersPath } = writeSimpleCompileCommandsFile(repoRoot, 'scoped-db-leaf');
+            initializeGitRepo(repoRoot);
+            seedTaskQueue(repoRoot, taskId, 'TODO', 'balanced');
+            seedInitAnswers(repoRoot, 'Codex');
+            runEnterTaskMode({ repoRoot, taskId, taskSummary: 'Update order totals' });
+            loadTaskEntryRulePack(repoRoot, taskId);
+            runHandshakeForTask(repoRoot, taskId);
+            runShellSmokeForTask(repoRoot, taskId);
+            const files = ['src/total.ts', 'db/totals.sql', 'tests/FlywayMigrationTest.java', 'tests/total.test.ts'];
+            for (const file of files) {
+                fs.mkdirSync(path.dirname(path.join(repoRoot, file)), { recursive: true });
+                fs.writeFileSync(path.join(repoRoot, file), file.endsWith('.sql')
+                    ? 'create table totals(id integer primary key);\n' : '// original task content\n');
+            }
+            const preflightPath = runExplicitPreflight(repoRoot, taskId, 'Update order totals', files);
+            loadPostPreflightRulePack(repoRoot, taskId, preflightPath);
+            const compiled = await seedBaselineCompileGatePass({ repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath, emitMetrics: false });
+            assert.equal(compiled.exitCode, 0, compiled.outputLines.join('\n'));
+            const preflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as { required_reviews: Record<string, boolean> };
+            assert.equal(preflight.required_reviews.db, true);
+            assert.equal(preflight.required_reviews.security, false);
+            for (const [lane, verdict] of [['code', 'REVIEW PASSED'], ['db', 'DB REVIEW PASSED']]) {
+                seedReusableReviewEvidence(repoRoot, taskId, lane, verdict, preflightPath,
+                    path.join(getReviewsRoot(repoRoot), `${taskId}-${lane}-review-context.json`), `agent:${lane}-original`);
+            }
+            const scoped = JSON.parse(fs.readFileSync(path.join(getReviewsRoot(repoRoot), `${taskId}-db-scoped.json`), 'utf8')) as Record<string, unknown>;
+            assert.equal(scoped.fallback_to_full_diff, false);
+            fs.appendFileSync(path.join(repoRoot, 'tests/total.test.ts'), '// one corrected assertion\n');
+            const restarted = await runRestartReviewCycleCommand({ repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath,
+                changedFiles: files, emitMetrics: false,
+                impactAnalysis: 'Reviewer finding: missing test assertion in tests/total.test.ts; Intended fix: add one assertion only; Affected files and contracts: tests/total.test.ts only, existing database and runtime bytes stay identical; API/runtime/artifact/test impact: test-only correction; Possible side effects: none outside the leaf test; Required targeted checks: unchanged scoped database receipt must remain reusable; Scope or review-type changes: no file expansion; Related blocker or follow-up decision: repeat test review only.' });
+            assert.equal(restarted.exitCode, 0, restarted.outputLines.join('\n'));
+            const artifact = JSON.parse(fs.readFileSync(path.join(getReviewsRoot(repoRoot), `${taskId}-review-remediation-cycle.json`), 'utf8')) as {
+                review_reuse: { reused_review_types: string[]; launch_required_review_types: string[] }
+            };
+            assert.ok(artifact.review_reuse.reused_review_types.includes('db'), restarted.outputLines.join('\n'));
+            assert.ok(!artifact.review_reuse.launch_required_review_types.includes('db'));
+            const events = readTaskTimelineEvents(repoRoot, taskId);
+            const lastCompile = events.reduce((last, event, index) => event.event_type === 'COMPILE_GATE_PASSED' ? index : last, -1);
+            assert.ok(events.some((event, index) => index > lastCompile && event.event_type === 'REVIEW_RECORDED'
+                && (event.details as Record<string, unknown>)?.review_type === 'db'
+                && (event.details as Record<string, unknown>)?.reused_existing_review === true));
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
     });
 
     it('restart-review-cycle preserves every supported code-dependent review lane after test-only remediation', { concurrency: false }, async () => {

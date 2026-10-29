@@ -1063,6 +1063,15 @@ export async function runRestartReviewCycleCommand(
                             useStaged: replayScope.useStaged
                         });
                     }
+                    const preliminaryExecution = buildAuthenticatedRemediationReviewExecution({
+                        taskId: resolvedTaskId,
+                        reviewType,
+                        preflightSha256: refreshedPreflightSha256,
+                        fullReviewScope: refreshedFullReviewScope,
+                        authoritativeDecision: preliminaryAuthoritativeDecision,
+                        authoritativeClassification: authoritativeDecisionInputs.classification,
+                        persistedDecisionSha256: preliminaryAuthoritativeDecision.decision_sha256
+                    });
                     const prepared = await runBuildReviewContextCommand({
                         repoRoot,
                         reviewType,
@@ -1076,6 +1085,7 @@ export async function runRestartReviewCycleCommand(
                         tokenEconomyConfigData: sharedTokenEconomyConfigData,
                         scopedDiffMetadataPath,
                         timelineEventsSummary: batchTimelineSummary,
+                        reviewReuseAuthority: preliminaryExecution,
                         ruleContextSectionsCache: sharedRuleContextSectionsCache,
                         ruleFileContentCache: sharedRuleFileContentCache
                     });
@@ -1120,7 +1130,9 @@ export async function runRestartReviewCycleCommand(
                         review_type: result.reviewType,
                         reuse_status: 'REJECTED',
                         findings_satisfied: false,
-                        reason: 'build-review-context did not accept authenticated satisfied reuse evidence'
+                        reason: result.prepared.outputLines.find((line) => line.startsWith('ReviewReuseReason:'))
+                            ?.slice('ReviewReuseReason:'.length).trim()
+                            || 'build-review-context did not accept authenticated satisfied reuse evidence'
                     });
                     launchRequiredReviewTypes.push(result.reviewType);
                 }

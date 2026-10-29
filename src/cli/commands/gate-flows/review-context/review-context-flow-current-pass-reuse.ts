@@ -94,6 +94,7 @@ export interface CurrentPassReviewEvidenceResult {
     remediationAuthoritativeDecisionSha256: string | null;
     remediationClassificationSha256: string | null;
     remediationAuthorityEligible: boolean;
+    requiresCurrentCycleMaterialization?: boolean;
 }
 
 export interface CompileEvidenceSummary {
@@ -366,7 +367,7 @@ export function tryAcceptCurrentPassReviewEvidence(options: {
         options.preflightPayload,
         options.reviewType
     );
-    const reviewExecutionValidationAuthority = reviewExecution && currentPreflightHash
+    const currentReviewExecutionAuthority = reviewExecution && currentPreflightHash
         ? resolvePersistedRemediationReviewExecutionAuthority({
             reviewsRoot,
             taskId: options.taskId,
@@ -380,6 +381,15 @@ export function tryAcceptCurrentPassReviewEvidence(options: {
             acceptPreservedPendingReuse: true
         })
         : null;
+    const reviewExecutionValidationAuthority = currentReviewExecutionAuthority || (reviewExecution && currentPreflightHash
+        ? resolvePersistedRemediationReviewExecutionAuthority({
+            reviewsRoot, taskId: options.taskId, reviewType: options.reviewType,
+            preflightSha256: currentPreflightHash, preflightPath: options.preflightPath,
+            fullReviewScope: preflightDiffExpectations.expectedChangedFiles,
+            reviewExecution: reviewExecution as unknown as ReviewRemediationReviewContract,
+            reviewContextPath: options.reviewContextPath, receiptPath, acceptPreservedOriginReuse: true
+        }) : null);
+    const requiresCurrentCycleMaterialization = !currentReviewExecutionAuthority && Boolean(reviewExecutionValidationAuthority);
     const reviewContextContractViolations = getReviewContextContractViolations({
         contextPath: options.reviewContextPath,
         reviewContext,
@@ -707,6 +717,7 @@ export function tryAcceptCurrentPassReviewEvidence(options: {
         reusedExistingReview: receipt.reused_existing_review === true,
         reviewRecordedSequence,
         reviewRecordedEventSha256,
+        requiresCurrentCycleMaterialization,
         remediationMode: String(reviewExecution?.mode || '').trim().toUpperCase() || null,
         remediationAuthoritativeDecisionSha256: normalizeOptionalSha256(
             reviewExecution?.authoritative_decision_sha256

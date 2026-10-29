@@ -106,6 +106,7 @@ export async function emitCurrentPassReviewContextReuseAccepted(options: {
         remediationAuthoritativeDecisionSha256: string | null;
         remediationClassificationSha256: string | null;
         remediationAuthorityEligible: boolean;
+        requiresCurrentCycleMaterialization?: boolean;
     };
     telemetryLockTimeoutMs?: unknown;
     telemetryLockRetryMs?: unknown;
@@ -231,6 +232,7 @@ export async function emitCurrentPassReviewContextReuseAccepted(options: {
                         ? gateHelpers.normalizePath(options.ruleContextArtifactPath)
                         : null,
                     current_pass_review_evidence: true,
+                    ...(evidence.requiresCurrentCycleMaterialization ? { preserved_current_pass_origin: true } : {}),
                     review_reuse_evidence: options.currentPassReviewEvidence.reusedExistingReview ? 'REUSED' : 'FRESH',
                     reused_existing_review: options.currentPassReviewEvidence.reusedExistingReview,
                     receipt_path: gateHelpers.normalizePath(options.currentPassReviewEvidence.receiptPath),

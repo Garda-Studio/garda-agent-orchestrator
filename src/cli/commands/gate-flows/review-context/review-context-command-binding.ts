@@ -124,6 +124,10 @@ export interface BuildReviewContextCommandOptions {
     remediationPreservedScopeMismatchReason?: unknown;
     reviewExecutionContract?: ReviewRemediationReviewContract | null;
     reviewExecutionValidationAuthority?: ReviewRemediationReviewContractValidationAuthority | null;
+    reviewReuseAuthority?: {
+        contract: ReviewRemediationReviewContract;
+        validationAuthority: ReviewRemediationReviewContractValidationAuthority;
+    } | null;
     persistedRemediationReuseRequired?: boolean;
     ruleContextSectionsCache?: Map<string, ReviewContextSectionsResult> | null;
     ruleFileContentCache?: Map<string, string> | null;
