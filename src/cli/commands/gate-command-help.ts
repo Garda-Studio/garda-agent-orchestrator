@@ -7,6 +7,7 @@ import {
     resolveBundleNameForTarget
 } from '../../core/constants';
 import { isOrchestratorSourceCheckout } from '../../gates/shared/helpers';
+import { REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE } from '../../gates/review-remediation/review-remediation-impact-template';
 import { bold, cyan, dim, green, styleHelpCommandLine } from './cli-format-output';
 
 interface GateHelpEntry {
@@ -316,7 +317,7 @@ function buildPreflightGateHelpEntries(
         'restart-review-cycle': {
             ...createSingleUsageEntry(
                 'Refresh failed-review remediation evidence after a small blocker fix, requiring main-agent impact analysis and preserving review reuse boundaries.',
-                `${cliPrefix} gate restart-review-cycle --task-id "${TASK_ID_PLACEHOLDER}" --task-intent "<task summary>" --changed-file "src/<file>" --impact-analysis "<replace with main-agent remediation impact analysis>" [--allow-plan-drift --allow-plan-drift-reason "<approved reason>"] --repo-root "."`,
+                `${cliPrefix} gate restart-review-cycle --task-id "${TASK_ID_PLACEHOLDER}" --task-intent "<task summary>" --changed-file "src/<file>" --impact-analysis "${REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE}" [--allow-plan-drift --allow-plan-drift-reason "<approved reason>"] --repo-root "."`,
                 true
             )
         },

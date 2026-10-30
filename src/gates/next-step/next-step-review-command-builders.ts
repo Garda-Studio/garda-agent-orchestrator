@@ -18,6 +18,7 @@ import {
 import {
     isOrchestratorSourceCheckout
 } from '../protected-control-plane/protected-control-plane';
+import { REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE } from '../review-remediation/review-remediation-impact-template';
 const PROVIDER_INVOCATION_ID_PLACEHOLDER = '<provider-owned invocation id from delegated reviewer launch result>';
 const PROVIDER_ATTESTATION_SOURCE_PLACEHOLDER = '<provider-owned attestation source from delegated reviewer launch result>';
 
@@ -396,16 +397,7 @@ export function buildRestartReviewCycleCommand(
         `--task-id "${taskId}"`,
         `--task-intent ${quoteCommandValue(taskIntent)}`,
         `--preflight-path ${quoteCommandValue(preflightCommandPath)}`,
-        `--impact-analysis ${quoteCommandValue([
-            'Reviewer finding: <analysis>',
-            'Intended fix: <analysis>',
-            'Affected files and contracts: <analysis>',
-            'API/runtime/artifact/test impact: <analysis>',
-            'Possible side effects: <analysis>',
-            'Required targeted checks: <analysis>',
-            'Scope or review-type changes: <analysis>',
-            'Related blocker or follow-up decision: <analysis>'
-        ].join('; '))}`,
+        `--impact-analysis ${quoteCommandValue(REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE)}`,
         ...(options.reviewType ? [`--review-type ${quoteCommandValue(options.reviewType)}`] : []),
         ...(options.reviewEvidenceOnly ? ['--review-evidence-only'] : []),
         ...changedFiles.map((changedFile) => `--changed-file ${quoteCommandValue(changedFile)}`),

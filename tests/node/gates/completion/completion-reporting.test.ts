@@ -209,7 +209,7 @@ describe('gates/completion-reporting', () => {
 
         assert.match(command, /gate restart-review-cycle/);
         assert.match(command, /--impact-analysis/);
-        assert.match(command, /<replace with main-agent remediation impact analysis>/);
+        assert.equal(command.match(/<analysis>/gu)?.length, 8);
         assert.doesNotMatch(command, /reviewer finding; intended fix; affected files\/contracts/);
     });
 

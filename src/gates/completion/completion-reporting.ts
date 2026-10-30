@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import { getBundleCliCommand, getSourceCliCommand, resolveBundleName } from '../../core/constants';
 import { isOrchestratorSourceCheckout } from '../shared/helpers';
 import { buildReviewTrustSummaryFromCompatibilityArtifacts } from '../review/review-trust-summary';
+import { REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE } from '../review-remediation/review-remediation-impact-template';
 import {
     isRestartWorkflowConfigScopeAuthorized,
     omitWorkflowConfigChangedFiles,
@@ -84,7 +85,7 @@ export function buildReviewCycleRestartCommand(
         `--repo-root ${quotePowerShellCliValue(path.resolve(repoRoot))}`,
         `--task-id ${quotePowerShellCliValue(taskId)}`,
         `--preflight-path ${quotePowerShellCliValue(preflightPath)}`,
-        `--impact-analysis ${quotePowerShellCliValue('<replace with main-agent remediation impact analysis>')}`
+        `--impact-analysis ${quotePowerShellCliValue(REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE)}`
     ];
     if (taskModePath) {
         parts.push(`--task-mode-path ${quotePowerShellCliValue(taskModePath)}`);
