@@ -95,6 +95,7 @@
 - Restarting an active task's cycle after a review fix reuses consent only while the receiver remains IN_PROGRESS/IN_REVIEW, no ending event followed entry, and the other owners are unchanged. Explicit `--allow-active-task` lists and newly claimed preserved dirty-baseline files require fresh confirmation; overlapping owner scopes remain forbidden.
 - Secret masking no longer merges neighbouring lines, so a small test fix near a `token=` string is no longer treated as an unmeasurable change that restarts every review.
 - After a failed review, the choice between a full and a delta-only re-review looks only at the files changed by the fix. An unchanged `package.json`, route, `TASK.md` or policy file elsewhere in the task, or a required security, API, database, infrastructure or dependency review on its own, no longer forces a full re-review. A fix that itself touches such files, or changes task criteria or review policy, still requires a full review.
+- pytest `conftest.py`, Go `testdata/` and Ruby files under `spec/` (such as `spec_helper.rb`, `spec/support/` and `spec/factories/`) now count as tests. A test-review fix may add such a helper, and test-only work keeps its test-only reviews. Other `spec/` files, such as `spec/openapi.yaml`, keep their domain reviews. Workspaces with an uncustomized test path list get the new list on update.
 
 ### Safer execution, updates and cleanup
 

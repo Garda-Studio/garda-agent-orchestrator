@@ -17,6 +17,7 @@ import {
     LEGACY_MANAGED_PATH_REGEX_DEFAULTS,
     migrateLegacyManagedPathRegexes
 } from '../../../src/policy/default-path-regexes';
+import { assessReviewRemediationScopeBoundary } from '../../../src/gates/review-remediation/review-remediation-scope-boundary';
 
 const matches = (file: string, regexes: readonly string[]): boolean => matchAnyRegex(file, [...regexes], {
     skipInvalidRegex: false,
@@ -44,6 +45,38 @@ test('default test patterns do not downgrade production code that merely contain
     ]) {
         assert.equal(matches(file, DEFAULT_TEST_PATH_REGEXES), false, file);
     }
+});
+
+test('default test patterns recognize RSpec support files, pytest conftest and Go testdata', () => {
+    for (const file of [
+        'spec/spec_helper.rb', 'spec/rails_helper.rb', 'spec/support/auth_helpers.rb', 'spec/factories/users.rb',
+        'engines/billing/spec/support/money.rb', 'conftest.py', 'src/billing/conftest.py',
+        'internal/invoice/testdata/case1.json', 'testdata/golden.txt'
+    ]) {
+        assert.equal(matches(file, DEFAULT_TEST_PATH_REGEXES), true, file);
+    }
+});
+
+test('RSpec, pytest and Go test patterns keep contracts and production code under their domain reviews', () => {
+    for (const file of [
+        'spec/openapi.yaml', 'spec/schema.json', 'spec/README.md', 'lib/spec_parser.rb', 'app/models/spec.rb',
+        'src/testdata.go', 'src/conftest_utils.py', 'lib/conftest.rb'
+    ]) {
+        assert.equal(matches(file, DEFAULT_TEST_PATH_REGEXES), false, file);
+    }
+    assert.equal(matches('spec/openapi.yaml', DEFAULT_API_TRIGGER_REGEXES), true);
+});
+
+test('a failed test review may add an RSpec support file, conftest or Go testdata during remediation', () => {
+    const boundary = assessReviewRemediationScopeBoundary(
+        ['spec/models/invoice_spec.rb'],
+        ['spec/models/invoice_spec.rb', 'spec/support/money_helpers.rb', 'tests/conftest.py', 'conftest.py',
+            'internal/invoice/testdata/rounding.json'],
+        [],
+        DEFAULT_TEST_PATH_REGEXES
+    );
+    assert.equal(boundary.status, 'OK', JSON.stringify(boundary.expandedNonTestFiles));
+    assert.deepEqual(boundary.expandedNonTestFiles, []);
 });
 
 test('default dependency patterns cover manifests and lockfiles of common ecosystems', () => {
@@ -124,4 +157,34 @@ test('update upgrades the uncustomized 1.4.3 infra trigger list and keeps config
     assert.ok(!migrated.includes('trigger_name_tokens'));
     assert.deepEqual(merged.triggers.infra, template.triggers.infra);
     assert.equal(merged.trigger_name_tokens, customTokens);
+});
+
+test('update upgrades uncustomized 1.4.3 and 1.4.4 candidate test trigger lists to the current defaults', () => {
+    const template = JSON.parse(fs.readFileSync(path.join(getRepoRoot(), 'template', 'config', 'paths.json'), 'utf8'));
+    const codeExtensions = 'java|kt|kts|groovy|scala|sc|clj|cljs|cljc|ts|tsx|js|jsx|cjs|mjs|vue|svelte'
+        + '|cs|fs|vb|go|py|rb|php|rs|swift|m|mm|c|cc|cpp|cxx|h|hh|hpp|hxx|ex|exs|erl|hrl|dart|lua|hs|ml|mli'
+        + '|jl|r|nim|zig|cr|pl|pm|sh|bash|ps1|psm1';
+    const candidateList = [
+        '/src/test/',
+        '(^|/)(__tests__|tests?)/',
+        '(^|/)src/(?:common|jvm|js|native|android|androidUnit|androidInstrumented|ios|desktop|wasmJs|wasmWasi|integration|functional|unit)Test/',
+        '(^|/)[^/]+\\.(?:unit|integration|functional|acceptance|component|e2e)?tests?/',
+        '(^|/)e2e/',
+        `\\.(spec|test)\\.(?:${codeExtensions})$`,
+        '_test\\.(?:go|py|exs|dart|cc|cpp|cxx|c|lua|cr|nim|zig|jl)$',
+        '_unittest\\.(?:cc|cpp|cxx|c)$',
+        '_spec\\.(?:rb|lua|cr|exs|js|ts)$',
+        '(^|/)test_[^/]+\\.py$',
+        '(^|/)t/[^/]+\\.t$',
+        '\\.tests\\.ps1$',
+        '_SUITE\\.erl$'
+    ];
+    for (const previous of [[...LEGACY_MANAGED_PATH_REGEX_DEFAULTS['triggers.test'][0]], candidateList]) {
+        const merged = { triggers: { test: previous } };
+        assert.ok(migrateLegacyManagedPathRegexes(merged, template).includes('triggers.test'));
+        assert.deepEqual(merged.triggers.test, DEFAULT_TEST_PATH_REGEXES);
+    }
+    const customized = { triggers: { test: [...candidateList, '(^|/)quality/'] } };
+    assert.ok(!migrateLegacyManagedPathRegexes(customized, template).includes('triggers.test'));
+    assert.equal(customized.triggers.test.at(-1), '(^|/)quality/');
 });

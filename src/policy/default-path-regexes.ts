@@ -40,8 +40,16 @@ export const DEFAULT_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
     '(^|/)test_[^/]+\\.py$',
     '(^|/)t/[^/]+\\.t$',
     '\\.tests\\.ps1$',
-    '_SUITE\\.erl$'
+    '_SUITE\\.erl$',
+    // pytest fixtures, Go test data and RSpec support files. Ruby sources only under `spec/`:
+    // `spec/openapi.yaml` and other contracts keep their domain reviews.
+    '(^|/)conftest\\.py$',
+    '(^|/)testdata/',
+    '(^|/)spec/(?:[^/]+/)*[^/]+\\.rb$'
 ]);
+
+/** Test patterns shipped by 1.4.4 release candidates before pytest, Go testdata and RSpec support coverage. */
+const CANDIDATE_1_4_4_TEST_PATH_REGEXES: readonly string[] = Object.freeze(DEFAULT_TEST_PATH_REGEXES.slice(0, -3));
 
 export const DEFAULT_REFACTOR_PATH_REGEXES: readonly string[] = Object.freeze([
     `(Config|Settings|Options|Schema|Contract|Dto|DTO)[^/]*\\.(?:${CODE_EXTENSION_GROUP.slice(3, -1)}|json|ya?ml|toml|xml)$`,
@@ -173,7 +181,7 @@ export const LEGACY_MANAGED_PATH_REGEX_DEFAULTS: Readonly<Record<string, readonl
         '/src/test/',
         '(^|/)(__tests__|tests?)/',
         '\\.(spec|test)\\.(ts|tsx|js|jsx|java|kt|go|py|rb|php)$'
-    ]],
+    ], CANDIDATE_1_4_4_TEST_PATH_REGEXES],
     'triggers.refactor': [[
         '(Config|Settings|Options|Schema|Contract|Dto|DTO)[^/]*\\.(java|kt|ts|tsx|js|jsx|py|go|cs|rb|php|json|ya?ml|toml|xml)$',
         '(^|/)(config|configs?|schemas?|contracts?)(/|$)',

@@ -664,6 +664,23 @@ Path regexes catch folders such as `security/` or `auth/`, but a security-releva
 
 The default `infra` triggers cover Docker, GitHub Actions, GitLab CI, Jenkins, Azure Pipelines, Bitbucket Pipelines, CircleCI, Buildkite, Woodpecker and Drone files, Terraform/HCL files and Helm/Kustomize manifests. Workspaces that still use the previous default list get the new list on update; customized lists are kept.
 
+### Test paths
+
+`triggers.test` decides which files count as tests: test-only scopes, test-review remediation and the test lane all use it. The defaults cover common conventions across ecosystems, including pytest `conftest.py`, Go `testdata/` and Ruby files under `spec/` such as `spec_helper.rb`, `spec/support/` and `spec/factories/`. Other files under `spec/`, such as `spec/openapi.yaml`, keep their domain reviews. Workspaces that still use a previous default list get the new list on update; customized lists are kept.
+
+Some conventions cannot be recognized by path and are not defaults:
+
+- Rust unit tests inside a production file (`#[cfg(test)] mod tests`) belong to that file, so editing them is a production change.
+- Shared test utilities in folders such as `test-utils/` or `src/testing/` are production code in some libraries.
+
+When such files are test code in your project, declare them by exact repository-relative path in `file_roles`:
+
+```json
+"file_roles": {
+  "src/testing/render.ts": "test"
+}
+```
+
 ## Compact Command Hints
 
 Agent rules in `live/docs/agent-rules/40-commands.md` include a **Compact Command Hints** section that teaches agents to use efficient CLI flags. This reduces token consumption on everyday shell commands without any infrastructure changes.
