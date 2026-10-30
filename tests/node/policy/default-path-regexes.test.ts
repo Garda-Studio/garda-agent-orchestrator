@@ -14,6 +14,7 @@ import {
     DEFAULT_REFACTOR_PATH_REGEXES,
     DEFAULT_RUNTIME_ROOTS,
     DEFAULT_TEST_PATH_REGEXES,
+    DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES,
     LEGACY_MANAGED_PATH_REGEX_DEFAULTS,
     migrateLegacyManagedPathRegexes
 } from '../../../src/policy/default-path-regexes';
@@ -51,7 +52,7 @@ test('default test patterns recognize RSpec support files, pytest conftest and G
     for (const file of [
         'spec/spec_helper.rb', 'spec/rails_helper.rb', 'spec/support/auth_helpers.rb', 'spec/factories/users.rb',
         'engines/billing/spec/support/money.rb', 'conftest.py', 'src/billing/conftest.py',
-        'internal/invoice/testdata/case1.json', 'testdata/golden.txt'
+        'internal/invoice/testdata/case1.json', 'testdata/golden.txt', 'spec/fixtures/invoices.yml'
     ]) {
         assert.equal(matches(file, DEFAULT_TEST_PATH_REGEXES), true, file);
     }
@@ -65,6 +66,15 @@ test('RSpec, pytest and Go test patterns keep contracts and production code unde
         assert.equal(matches(file, DEFAULT_TEST_PATH_REGEXES), false, file);
     }
     assert.equal(matches('spec/openapi.yaml', DEFAULT_API_TRIGGER_REGEXES), true);
+});
+
+test('pytest conftest, Go testdata and shared Rust integration test modules are shared test helpers', () => {
+    for (const file of ['conftest.py', 'tests/api/conftest.py', 'internal/invoice/testdata/rounding.json', 'tests/common/mod.rs']) {
+        assert.equal(matches(file, DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES), true, file);
+    }
+    for (const file of ['src/common/mod.rs', 'lib/testdata.go', 'src/conftest_utils.py', 'tests/invoice_test.go']) {
+        assert.equal(matches(file, DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES), false, file);
+    }
 });
 
 test('a failed test review may add an RSpec support file, conftest or Go testdata during remediation', () => {
@@ -115,6 +125,7 @@ test('materialized paths template matches the shared stack-neutral defaults', ()
     assert.deepEqual(template.runtime_roots, DEFAULT_RUNTIME_ROOTS);
     assert.deepEqual(template.code_like_regexes, DEFAULT_CODE_LIKE_REGEXES);
     assert.deepEqual(template.triggers.test, DEFAULT_TEST_PATH_REGEXES);
+    assert.deepEqual(template.triggers.test_refactor_structural, DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES);
     assert.deepEqual(template.triggers.refactor, DEFAULT_REFACTOR_PATH_REGEXES);
     assert.deepEqual(template.triggers.db, DEFAULT_DB_TRIGGER_REGEXES);
     assert.deepEqual(template.triggers.api, DEFAULT_API_TRIGGER_REGEXES);
@@ -157,6 +168,17 @@ test('update upgrades the uncustomized 1.4.3 infra trigger list and keeps config
     assert.ok(!migrated.includes('trigger_name_tokens'));
     assert.deepEqual(merged.triggers.infra, template.triggers.infra);
     assert.equal(merged.trigger_name_tokens, customTokens);
+});
+
+test('update upgrades the uncustomized 1.4.3 shared test helper list and keeps a customized one', () => {
+    const template = JSON.parse(fs.readFileSync(path.join(getRepoRoot(), 'template', 'config', 'paths.json'), 'utf8'));
+    const previous = [...LEGACY_MANAGED_PATH_REGEX_DEFAULTS['triggers.test_refactor_structural'][0]];
+    const merged = { triggers: { test_refactor_structural: previous } };
+    assert.ok(migrateLegacyManagedPathRegexes(merged, template).includes('triggers.test_refactor_structural'));
+    assert.deepEqual(merged.triggers.test_refactor_structural, DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES);
+    const customized = { triggers: { test_refactor_structural: [...previous, '(^|/)quality/'] } };
+    assert.ok(!migrateLegacyManagedPathRegexes(customized, template).includes('triggers.test_refactor_structural'));
+    assert.equal(customized.triggers.test_refactor_structural.at(-1), '(^|/)quality/');
 });
 
 test('update upgrades uncustomized 1.4.3 and 1.4.4 candidate test trigger lists to the current defaults', () => {

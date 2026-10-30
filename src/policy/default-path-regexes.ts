@@ -45,11 +45,23 @@ export const DEFAULT_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
     // `spec/openapi.yaml` and other contracts keep their domain reviews.
     '(^|/)conftest\\.py$',
     '(^|/)testdata/',
-    '(^|/)spec/(?:[^/]+/)*[^/]+\\.rb$'
+    '(^|/)spec/(?:[^/]+/)*[^/]+\\.rb$',
+    '(^|/)spec/fixtures/'
 ]);
 
 /** Test patterns shipped by 1.4.4 release candidates before pytest, Go testdata and RSpec support coverage. */
-const CANDIDATE_1_4_4_TEST_PATH_REGEXES: readonly string[] = Object.freeze(DEFAULT_TEST_PATH_REGEXES.slice(0, -3));
+const CANDIDATE_1_4_4_TEST_PATH_REGEXES: readonly string[] = Object.freeze(DEFAULT_TEST_PATH_REGEXES.slice(0, -4));
+
+/** Shared test helpers, harnesses and fixtures: changing one re-opens the code, refactor and test reviews. */
+export const DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES: readonly string[] = Object.freeze([
+    '(^|/)(?:__fixtures__|fixtures?|__mocks__|mocks?|helpers?|harness|support|setup|factories|factory|snapshots?)(?:/|\\.|-|_|$)',
+    '(?:test|spec)[-_]?(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)',
+    '(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)[-_]?(?:test|spec)',
+    // pytest fixtures, Go test data and shared modules of Rust integration tests.
+    '(^|/)conftest\\.py$',
+    '(^|/)testdata/',
+    '(^|/)tests?/common/'
+]);
 
 export const DEFAULT_REFACTOR_PATH_REGEXES: readonly string[] = Object.freeze([
     `(Config|Settings|Options|Schema|Contract|Dto|DTO)[^/]*\\.(?:${CODE_EXTENSION_GROUP.slice(3, -1)}|json|ya?ml|toml|xml)$`,
@@ -182,6 +194,11 @@ export const LEGACY_MANAGED_PATH_REGEX_DEFAULTS: Readonly<Record<string, readonl
         '(^|/)(__tests__|tests?)/',
         '\\.(spec|test)\\.(ts|tsx|js|jsx|java|kt|go|py|rb|php)$'
     ], CANDIDATE_1_4_4_TEST_PATH_REGEXES],
+    'triggers.test_refactor_structural': [[
+        '(^|/)(?:__fixtures__|fixtures?|__mocks__|mocks?|helpers?|harness|support|setup|factories|factory|snapshots?)(?:/|\\.|-|_|$)',
+        '(?:test|spec)[-_]?(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)',
+        '(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)[-_]?(?:test|spec)'
+    ]],
     'triggers.refactor': [[
         '(Config|Settings|Options|Schema|Contract|Dto|DTO)[^/]*\\.(java|kt|ts|tsx|js|jsx|py|go|cs|rb|php|json|ya?ml|toml|xml)$',
         '(^|/)(config|configs?|schemas?|contracts?)(/|$)',

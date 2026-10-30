@@ -1,6 +1,10 @@
 import * as fs from 'node:fs';
 import { normalizeFileRoleBindings, type FileRoleBindings } from '../core/file-role-bindings';
-import { DEFAULT_REFACTOR_PATH_REGEXES, DEFAULT_TEST_PATH_REGEXES } from './default-path-regexes';
+import {
+    DEFAULT_REFACTOR_PATH_REGEXES,
+    DEFAULT_TEST_PATH_REGEXES,
+    DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES
+} from './default-path-regexes';
 
 export const REVIEW_TRIGGER_POLICY_SCHEMA_VERSION = 1 as const;
 export const DEFAULT_TEST_REFACTOR_CHANGED_LINES_THRESHOLD = 50;
@@ -13,12 +17,6 @@ export interface ReviewTriggerPolicy {
     test_refactor_changed_lines_threshold: number;
     file_roles?: FileRoleBindings;
 }
-
-const DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES = Object.freeze([
-    '(^|/)(?:__fixtures__|fixtures?|__mocks__|mocks?|helpers?|harness|support|setup|factories|factory|snapshots?)(?:/|\\.|-|_|$)',
-    '(?:test|spec)[-_]?(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)',
-    '(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)[-_]?(?:test|spec)'
-]);
 
 export const DEFAULT_REVIEW_TRIGGER_POLICY: Readonly<ReviewTriggerPolicy> = Object.freeze({
     schema_version: REVIEW_TRIGGER_POLICY_SCHEMA_VERSION,

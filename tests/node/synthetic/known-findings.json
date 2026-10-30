@@ -55,10 +55,6 @@
       "note": "A (open): code outside src/, bin/ or scripts/ is an ambiguous remediation delta, so any fix re-opens every required review in FULL mode."
     },
     {
-      "id": "path:go:TEST_FIXTURE:internal/invoice/testdata/rounding.json:modified-10:rerun-current_lane",
-      "note": "B (open): shared test helper or fixture not in the structural test patterns, so a change re-opens only the current review."
-    },
-    {
       "id": "path:java-maven:CONFIG:src/main/resources/application.yml:modified-10:rerun-current_lane",
       "note": "C (open): configuration or manifest under src/ is classified as production source, so a change re-opens only the current review."
     },
@@ -95,10 +91,6 @@
       "note": "A (open): code outside src/, bin/ or scripts/ is an ambiguous remediation delta, so any fix re-opens every required review in FULL mode."
     },
     {
-      "id": "path:python:TEST_HELPER:conftest.py:modified-10:rerun-current_lane",
-      "note": "B (open): shared test helper or fixture not in the structural test patterns, so a change re-opens only the current review."
-    },
-    {
       "id": "path:ruby:API:app/controllers/invoices_controller.rb:modified-10:rerun-all_required",
       "note": "A (open): code outside src/, bin/ or scripts/ is an ambiguous remediation delta, so any fix re-opens every required review in FULL mode."
     },
@@ -119,20 +111,12 @@
       "note": "A (open): code outside src/, bin/ or scripts/ is an ambiguous remediation delta, so any fix re-opens every required review in FULL mode."
     },
     {
-      "id": "path:ruby:TEST_FIXTURE:spec/fixtures/invoices.yml:modified-10:test-role",
-      "note": "D (open): Ruby spec/fixtures data files are not test paths; only Ruby sources under spec/ are."
-    },
-    {
       "id": "path:rust:DB_MIGRATION:migrations/2024-01-01-000000_init/up.sql:modified-10:rerun-all_required",
       "note": "A (open): code outside src/, bin/ or scripts/ is an ambiguous remediation delta, so any fix re-opens every required review in FULL mode."
     },
     {
       "id": "path:rust:PROD:crates/orders/src/invoice.rs:modified-10:rerun-all_required",
       "note": "A (open): code outside src/, bin/ or scripts/ is an ambiguous remediation delta, so any fix re-opens every required review in FULL mode."
-    },
-    {
-      "id": "path:rust:TEST_HELPER:tests/common/mod.rs:modified-10:rerun-current_lane",
-      "note": "B (open): shared test helper or fixture not in the structural test patterns, so a change re-opens only the current review."
     },
     {
       "id": "path:swift:API:Sources/Orders/Routes/InvoiceRoutes.swift:modified-10:rerun-all_required",
