@@ -91,7 +91,9 @@ export function runStand(options: { mode: 'sample' | 'exhaustive'; seed?: number
     const knownIds = new Set(known.map((entry) => entry.id));
     const foundIds = new Set(findings.map((finding) => finding.id));
     // Sampled policy layers may legitimately miss a known policy finding; only full runs prove a policy entry stale.
-    const staleCandidates = known.filter((entry) => options.mode === 'exhaustive' || entry.id.startsWith('path:'));
+    // Engine entries are proven by the remediation engine's fixed reproductions, not by these layers.
+    const staleCandidates = known.filter((entry) => !entry.id.startsWith('engine:')
+        && (options.mode === 'exhaustive' || entry.id.startsWith('path:')));
     return {
         schema_version: 1,
         mode: options.mode,

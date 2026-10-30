@@ -1,0 +1,64 @@
+[
+  {
+    "finding_id": "engine:mode:DELTA->FULL:failed-lane-outside-rerun-rule",
+    "note": "E: failed infra review, fix edits one shared test fixture.",
+    "scenario": {
+      "id": "known-e-failed-infra-shared-fixture",
+      "stack": "python",
+      "failedLane": "infra",
+      "requiredLanes": [
+        "code",
+        "infra",
+        "test"
+      ],
+      "scope": [
+        {
+          "role": "INFRA",
+          "path": "Dockerfile",
+          "lines": 7
+        },
+        {
+          "role": "TEST_FIXTURE",
+          "path": "tests/fixtures/invoice.json",
+          "lines": 48
+        }
+      ],
+      "fix": [
+        {
+          "role": "TEST_FIXTURE",
+          "path": "tests/fixtures/invoice.json",
+          "operation": "modified",
+          "changedLines": 49
+        }
+      ]
+    }
+  },
+  {
+    "finding_id": "engine:mode:DELTA->FULL:failed-lane-outside-rerun-rule",
+    "note": "E: failed code review, fix grows one unit test past the test-refactor threshold.",
+    "scenario": {
+      "id": "known-e-failed-code-structural-test",
+      "stack": "php",
+      "failedLane": "code",
+      "requiredLanes": [
+        "code",
+        "test"
+      ],
+      "scope": [
+        {
+          "role": "UNIT_TEST",
+          "path": "tests/Orders/InvoiceTest.php",
+          "lines": 60
+        }
+      ],
+      "fix": [
+        {
+          "role": "UNIT_TEST",
+          "path": "tests/Orders/InvoiceTest.php",
+          "operation": "modified",
+          "changedLines": 120
+        }
+      ]
+    }
+  }
+]

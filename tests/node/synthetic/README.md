@@ -11,12 +11,17 @@ Code lives in `scripts/node-foundation/synthetic/`:
 - `policy-layer.ts`: every combination of the FULL/DELTA remediation mode inputs and every rerun case of the remediation rerun policy.
 - `stand.ts`: runs the layers, replays the corpus and compares the findings with `known-findings.json`.
 
+The remediation engine lives in `engine/remediation-engine.ts` because it reuses the review-cycle test fixtures. A scenario is one failed review and its fix on one stack: scope files by role, the failed lane, and fix edits sized around the thresholds. The engine builds the authenticated review baseline in a disposable repository and runs the real restart-cycle decision path in-process (delta classification, FULL/DELTA guards, rerun and reuse decision), then compares it with the oracle. A failed verdict is never reusable, so the failed lane always counts as reviewed again.
+
 ## Runs
 
 | Run | Command | When |
 |---|---|---|
-| Sample | part of the normal test suite (`tests/node/policy/synthetic-review-stand.test.ts`) | every test run |
+| Sample | part of the normal test suite (`tests/node/policy/synthetic-review-stand.test.ts`, `tests/node/cli/commands/gates/review-cycle/gates-review-cycle-synthetic-remediation.test.ts`) | every test run |
 | Exhaustive | `node scripts/node-foundation/build-scripts.cjs test.js tests/node/synthetic/synthetic-stand-exhaustive.test.ts` | before each release |
+| Random | `GARDA_SYNTHETIC_SCENARIOS=500 GARDA_SYNTHETIC_SEED=<n> node scripts/node-foundation/build-scripts.cjs test.js tests/node/synthetic/synthetic-remediation-random.test.ts` | before each release and whenever review logic changes; about 0.4 s per scenario |
+
+Random runs pick a new first seed unless `GARDA_SYNTHETIC_SEED` is set; the report names it, so any run can be replayed. Unexplained findings are minimized and written to the report as corpus candidates.
 
 The exhaustive run writes a JSON and Markdown report to `GARDA_SYNTHETIC_STAND_REPORT` (or a temporary folder) and prints its path. It is not an npm script on purpose: `scripts/manual-ci-evidence.cjs` seals the complete npm script set as the reviewed CI contract.
 
@@ -27,8 +32,8 @@ Each finding has a stable id and a kind:
 - `safety`: Garda does less review work than the contract requires.
 - `economy`: Garda spends review work the contract does not require.
 
-`known-findings.json` lists open findings with a note. A run fails on any finding missing from the list and on any listed finding that no longer reproduces, so fixes must remove their entries.
+`known-findings.json` lists open findings with a note. A run fails on any finding missing from the list and on any listed finding that no longer reproduces, so fixes must remove their entries. Engine findings are identified by root cause; `known-engine-scenarios.json` holds a minimized reproduction for each, and an engine finding is also explained when one of its changed files has an open path finding.
 
 ## Corpus
 
-`corpus/*.json` holds minimized cases of past defects. Every entry is replayed on every run and must stay green. Add an entry when a stand finding is fixed.
+`corpus/*.json` (path and policy cases) and `corpus-engine/*.json` (engine scenarios) hold minimized cases of past defects. Every entry is replayed on every run and must stay green. Add an entry when a stand finding is fixed.

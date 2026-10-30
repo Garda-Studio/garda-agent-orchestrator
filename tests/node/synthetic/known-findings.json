@@ -3,6 +3,10 @@
   "description": "Open findings of the synthetic review stand. A finding must stay listed while it reproduces; a listed finding that no longer reproduces fails the stand until removed.",
   "findings": [
     {
+      "id": "engine:mode:DELTA->FULL:failed-lane-outside-rerun-rule",
+      "note": "E (open): when the rerun rule of the fix category does not name the failed lane (for example a failed infra review fixed by a test helper, or a failed code review fixed by a large test change), the failed lane is left to reuse validation, which cannot accept a failed verdict, so it is reviewed again in FULL mode even when the fix qualifies for DELTA."
+    },
+    {
       "id": "path:cpp-cmake:DB_MIGRATION:db/migrations/001_init.sql:modified-10:rerun-all_required",
       "note": "A (open): code outside src/, bin/ or scripts/ is an ambiguous remediation delta, so any fix re-opens every required review in FULL mode."
     },

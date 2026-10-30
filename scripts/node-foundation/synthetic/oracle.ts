@@ -79,6 +79,41 @@ export function expectedForRole(role: FileRole, operation: 'modified' | 'added',
     }
 }
 
+/** Roles whose change crosses a protected boundary (API, database, authentication, dependencies, infrastructure). */
+export const PROTECTED_ROLES: readonly FileRole[] = Object.freeze(['API', 'DB_MIGRATION', 'AUTH', 'DEP_MANIFEST', 'INFRA']);
+
+const TEST_CATEGORY_ORDER: readonly RemediationCategory[] = ['leaf_test', 'structural_test', 'shared_test_helper_or_harness'];
+
+/** Remediation category the contract assigns to one changed file of a role. */
+export function expectedFileCategory(role: FileRole, operation: 'modified' | 'added', changedLines: number): RemediationCategory {
+    switch (expectedForRole(role, operation, changedLines).effect) {
+        case 'current_lane':
+            return role === 'UNIT_TEST' ? 'leaf_test' : 'production';
+        case 'refactor_test':
+            return 'structural_test';
+        case 'code_refactor_test':
+            return 'shared_test_helper_or_harness';
+        case 'all_required':
+            return 'global';
+    }
+}
+
+/**
+ * Category of a whole remediation delta: compatible test classes combine into the
+ * most structural one and keep their constituents; any other mix is ambiguous.
+ */
+export function aggregateCategories(fileCategories: readonly RemediationCategory[]): {
+    category: RemediationCategory;
+    constituents: RemediationCategory[];
+} {
+    const unique = [...new Set(fileCategories)];
+    if (unique.length > 0 && unique.every((category) => TEST_CATEGORY_ORDER.includes(category))) {
+        const category = [...TEST_CATEGORY_ORDER].reverse().find((entry) => unique.includes(entry)) as RemediationCategory;
+        return { category, constituents: TEST_CATEGORY_ORDER.filter((entry) => unique.includes(entry)) };
+    }
+    return { category: unique.length === 1 ? unique[0] : 'ambiguous', constituents: [] };
+}
+
 export interface ModeCase {
     lane: ReviewLane;
     category: RemediationCategory;
