@@ -17,7 +17,7 @@ export function classifyHistoryRemediation(state: AuthenticatedHistoryFixture, b
     assert.equal(profile.status, 'PASS', profile.violations.join(' '));
     assert.ok(profile.snapshot);
     assert.equal(profile.snapshot.snapshot_hash, preflight.profile_policy_snapshot.snapshot_hash);
-    const guards = resolveRuntimeReviewRemediationModeGuards({ currentChangedFiles: state.files, preflightPayload: preflight,
+    const guards = resolveRuntimeReviewRemediationModeGuards({ remediationDeltaFiles: state.files, remediationDeltaTriggers: preflight,
         authenticatedTaskCriteria: mode.task_summary, currentTaskCriteria: mode.task_summary });
     assert.equal(assessTrustBoundaryAnalysisApplicability(preflight).required, true);
     assert.deepEqual(guards.protectedBoundarySignals, []);

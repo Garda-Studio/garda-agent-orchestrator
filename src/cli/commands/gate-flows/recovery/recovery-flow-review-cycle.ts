@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { FileRoleBindings } from '../../../../core/file-role-bindings';
-import { getClassificationConfig } from '../../../../gates/preflight/classify-change';
+import { classifyChange, getClassificationConfig } from '../../../../gates/preflight/classify-change';
 import { EXIT_GATE_FAILURE } from '../../../exit-codes';
 import { getReviewExecutionPreparationBatches, resolveReviewExecutionPolicyModeFromPreflight } from '../../../../core/review-execution-policy';
 import { resolveCompiledReviewDependencyGraphFromPreflight } from '../../../../core/review-dependency-graph';
@@ -10,7 +10,8 @@ import { resolveTaskProfileReviewTriggerPolicy } from '../../../../policy/task-p
 import {
     collectReviewRemediationProtectedBoundarySignals,
     hasReviewRemediationPolicySourceChange,
-    resolveReviewRemediationModePolicyFromSnapshot
+    resolveReviewRemediationModePolicyFromSnapshot,
+    type ReviewRemediationProtectedBoundarySignal
 } from '../../../../policy/review-remediation-mode-policy';
 import { buildScopedDiff, resolveMetadataPath as resolveScopedDiffMetadataPath, resolveOutputPath as resolveScopedDiffOutputPath } from '../../../../gates/preflight/build-scoped-diff';
 import { getPreflightContext, getWorkspaceSnapshot } from '../../../../gates/compile/compile-gate';
@@ -115,15 +116,59 @@ function getDependencyBlockReason(error: unknown, reviewType: string): string | 
     return message.trim();
 }
 
-export function resolveRuntimeReviewRemediationModeGuards(options: {
-    currentChangedFiles: readonly string[];
+export interface RuntimeReviewRemediationModeGuards {
+    protectedBoundarySignals: ReviewRemediationProtectedBoundarySignal[];
+    taskCriteriaChanged: boolean;
+    policyChanged: boolean;
+}
+
+/**
+ * Review-domain triggers raised by the remediation delta files alone, using the
+ * same classifier and frozen trigger policy as preflight. Task-wide triggers and
+ * required review lanes describe the whole task, not what changed after the
+ * authenticated review baseline. If the delta cannot be classified, the
+ * task-wide preflight triggers are kept (fail closed to FULL).
+ */
+export function resolveRemediationDeltaReviewTriggers(options: {
+    repoRoot: string;
+    remediationDeltaFiles: readonly string[];
+    profilePolicySnapshot?: unknown;
     preflightPayload?: unknown;
+}): unknown {
+    if (options.remediationDeltaFiles.length === 0) {
+        return {};
+    }
+    try {
+        const snapshot = options.profilePolicySnapshot as { review_trigger_policy?: unknown } | null | undefined;
+        const reviewTriggerPolicy = snapshot && typeof snapshot === 'object' && snapshot.review_trigger_policy !== undefined
+            ? resolveTaskProfileReviewTriggerPolicy(snapshot as Parameters<typeof resolveTaskProfileReviewTriggerPolicy>[0])
+            : undefined;
+        const classification = classifyChange({
+            normalizedFiles: [...options.remediationDeltaFiles],
+            repoRoot: options.repoRoot,
+            isSourceCheckout: gateHelpers.isOrchestratorSourceCheckout(options.repoRoot),
+            classificationConfig: getClassificationConfig(options.repoRoot, reviewTriggerPolicy ? { reviewTriggerPolicy } : {})
+        });
+        return { triggers: classification.triggers };
+    } catch {
+        return options.preflightPayload;
+    }
+}
+
+/**
+ * FULL/DELTA guards for a remediation review. Every input is scoped to the files
+ * changed after the authenticated review baseline: an unchanged protected file
+ * elsewhere in the task scope, or a lane merely being required, does not force FULL.
+ */
+export function resolveRuntimeReviewRemediationModeGuards(options: {
+    remediationDeltaFiles: readonly string[];
+    remediationDeltaTriggers?: unknown;
     authenticatedTaskCriteria?: string | null;
     currentTaskCriteria?: string | null;
-}) {
+}): RuntimeReviewRemediationModeGuards {
     const protectedBoundarySignals = collectReviewRemediationProtectedBoundarySignals({
-        changedFiles: options.currentChangedFiles,
-        preflight: options.preflightPayload
+        changedFiles: options.remediationDeltaFiles,
+        preflight: options.remediationDeltaTriggers
     });
     const criteriaComparisonRequested = options.authenticatedTaskCriteria !== undefined
         || options.currentTaskCriteria !== undefined;
@@ -139,7 +184,7 @@ export function resolveRuntimeReviewRemediationModeGuards(options: {
         protectedBoundarySignals,
         taskCriteriaChanged:
             protectedBoundarySignals.includes('task_criteria_or_policy') || criteriaBindingChanged,
-        policyChanged: hasReviewRemediationPolicySourceChange(options.currentChangedFiles)
+        policyChanged: hasReviewRemediationPolicySourceChange(options.remediationDeltaFiles)
     };
 }
 
@@ -285,7 +330,20 @@ export function resolveRuntimeDecisionInputs(options: {
             const modePolicyResolution = resolveReviewRemediationModePolicyFromSnapshot(
                 options.profilePolicySnapshot
             );
-            const modeGuards = resolveRuntimeReviewRemediationModeGuards(options);
+            let deltaModeGuards: RuntimeReviewRemediationModeGuards | null = null;
+            const resolveDeltaModeGuards = (remediationDeltaFiles: readonly string[]) => (
+                deltaModeGuards = resolveRuntimeReviewRemediationModeGuards({
+                    remediationDeltaFiles,
+                    remediationDeltaTriggers: resolveRemediationDeltaReviewTriggers({
+                        repoRoot: options.repoRoot,
+                        remediationDeltaFiles,
+                        profilePolicySnapshot: options.profilePolicySnapshot,
+                        preflightPayload: options.preflightPayload
+                    }),
+                    authenticatedTaskCriteria: options.authenticatedTaskCriteria,
+                    currentTaskCriteria: options.currentTaskCriteria
+                })
+            );
             const delta = classifyReviewRemediationDelta({
                 repoRoot: options.repoRoot,
                 taskId: options.taskId,
@@ -301,12 +359,12 @@ export function resolveRuntimeDecisionInputs(options: {
                 modePolicy: modePolicyResolution.policy,
                 modePolicyLegacyFallback: modePolicyResolution.legacy_fallback,
                 consecutiveDeltaReviews,
-                protectedBoundarySignals: modeGuards.protectedBoundarySignals,
-                taskCriteriaChanged: modeGuards.taskCriteriaChanged,
-                policyChanged: modeGuards.policyChanged,
+                resolveModeGuards: resolveDeltaModeGuards,
                 uncertainCrossFileImpact:
                     options.remediationFixClassification.category === 'unknown'
             });
+            const modeGuards: RuntimeReviewRemediationModeGuards = deltaModeGuards
+                ?? resolveDeltaModeGuards(delta.changed_files);
             const baseline = JSON.parse(fs.readFileSync(baselineSnapshotPath, 'utf8')) as Record<string, unknown>;
             const bindings = baseline.bindings as Record<string, unknown> | undefined;
             const policy = bindings?.policy as Record<string, unknown> | undefined;

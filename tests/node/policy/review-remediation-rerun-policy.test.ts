@@ -267,36 +267,36 @@ test('detects review policy implementation and frozen configuration sources', ()
 
 test('recovery mode guards force the policyChanged input for policy-source remediation', () => {
     const policySource = resolveRuntimeReviewRemediationModeGuards({
-        currentChangedFiles: ['src/policy/review-remediation-mode-policy.ts'],
-        preflightPayload: { triggers: {}, required_reviews: { code: true } }
+        remediationDeltaFiles: ['src/policy/review-remediation-mode-policy.ts'],
+        remediationDeltaTriggers: { triggers: {}, required_reviews: { code: true } }
     });
     assert.equal(policySource.policyChanged, true);
     assert.equal(policySource.taskCriteriaChanged, false);
 
     const ordinarySource = resolveRuntimeReviewRemediationModeGuards({
-        currentChangedFiles: ['src/services/review-summary.ts'],
-        preflightPayload: { triggers: {}, required_reviews: { code: true } }
+        remediationDeltaFiles: ['src/services/review-summary.ts'],
+        remediationDeltaTriggers: { triggers: {}, required_reviews: { code: true } }
     });
     assert.equal(ordinarySource.policyChanged, false);
 });
 
 test('recovery mode guards force taskCriteriaChanged for authenticated criteria drift or missing values', () => {
     const unchanged = resolveRuntimeReviewRemediationModeGuards({
-        currentChangedFiles: ['src/app.ts'],
+        remediationDeltaFiles: ['src/app.ts'],
         authenticatedTaskCriteria: 'Keep the authenticated task criteria.',
         currentTaskCriteria: 'Keep the authenticated task criteria.'
     });
     assert.equal(unchanged.taskCriteriaChanged, false);
 
     const changed = resolveRuntimeReviewRemediationModeGuards({
-        currentChangedFiles: ['src/app.ts'],
+        remediationDeltaFiles: ['src/app.ts'],
         authenticatedTaskCriteria: 'Keep the authenticated task criteria.',
         currentTaskCriteria: 'Expand the task criteria.'
     });
     assert.equal(changed.taskCriteriaChanged, true);
 
     const missing = resolveRuntimeReviewRemediationModeGuards({
-        currentChangedFiles: ['src/app.ts'],
+        remediationDeltaFiles: ['src/app.ts'],
         authenticatedTaskCriteria: 'Keep the authenticated task criteria.',
         currentTaskCriteria: null
     });
