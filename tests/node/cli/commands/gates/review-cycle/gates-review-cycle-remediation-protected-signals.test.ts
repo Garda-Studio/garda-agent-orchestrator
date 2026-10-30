@@ -45,6 +45,7 @@ function runRemediationScenario(options: {
     unchangedScopeFiles?: Readonly<Record<string, string>>;
     requiredReviews: Record<string, boolean>;
     preflightTriggers: Record<string, unknown>;
+    corruptClassificationConfig?: boolean;
 }): ScenarioResult {
     const repoRoot = createTempRepo();
     // The shared review-cycle fixture treats every file as a security trigger; use the shipped triggers instead.
@@ -94,6 +95,9 @@ function runRemediationScenario(options: {
         remediation_baseline_snapshot_path: immutableBaselinePath,
         remediation_baseline_snapshot_sha256: baselineSha256
     });
+    if (options.corruptClassificationConfig) {
+        fs.writeFileSync(path.join(getOrchestratorRoot(repoRoot), 'live', 'config', 'paths.json'), '{invalid');
+    }
     const decision = resolveRuntimeDecisionInputs({
         repoRoot,
         taskId: options.taskId,
@@ -251,6 +255,35 @@ test('the delta-scoped assessment validates on authoritative remediation routing
         });
         assert.equal(decision.status, 'READY', JSON.stringify(decision));
         assert.equal(decision.lane_decisions.find((entry) => entry.review_type === 'code')?.mode, 'DELTA',
+            JSON.stringify(decision.lane_decisions));
+    } finally {
+        cleanup(result);
+    }
+});
+
+
+test('classification failure cannot silently authorize DELTA from empty task-wide triggers', () => {
+    const result = runRemediationScenario({
+        taskId: 'T-R7-1-classification-failure',
+        reviewType: 'code',
+        remediatedFile: 'src/custom-boundary.ts',
+        requiredReviews: { code: true, test: true },
+        preflightTriggers: {},
+        corruptClassificationConfig: true
+    });
+    try {
+        assert.equal(result.decision.classification.source, 'runtime_fix');
+        assert.equal(result.decision.modePolicyValidationInputs, null);
+        const decision = resolveAuthoritativeReviewRemediationDecision({
+            taskId: result.taskId,
+            currentReviewType: result.decision.currentReviewType,
+            classification: result.decision.classification,
+            modePolicyValidationInputs: result.decision.modePolicyValidationInputs,
+            requiredReviews: result.requiredReviews,
+            reviewExecutionPolicyMode: 'strict_sequential'
+        });
+        assert.equal(decision.status, 'READY', JSON.stringify(decision));
+        assert.equal(decision.lane_decisions.find(entry => entry.review_type === 'code')?.mode, 'FULL',
             JSON.stringify(decision.lane_decisions));
     } finally {
         cleanup(result);

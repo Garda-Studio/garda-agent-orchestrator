@@ -126,8 +126,8 @@ export interface RuntimeReviewRemediationModeGuards {
  * Review-domain triggers raised by the remediation delta files alone, using the
  * same classifier and frozen trigger policy as preflight. Task-wide triggers and
  * required review lanes describe the whole task, not what changed after the
- * authenticated review baseline. If the delta cannot be classified, the
- * task-wide preflight triggers are kept (fail closed to FULL).
+ * authenticated review baseline. Classification errors propagate to the caller,
+ * which requires FULL instead of treating missing signals as a safe DELTA.
  */
 export function resolveRemediationDeltaReviewTriggers(options: {
     repoRoot: string;
@@ -150,8 +150,9 @@ export function resolveRemediationDeltaReviewTriggers(options: {
             classificationConfig: getClassificationConfig(options.repoRoot, reviewTriggerPolicy ? { reviewTriggerPolicy } : {})
         });
         return { triggers: classification.triggers };
-    } catch {
-        return options.preflightPayload;
+    } catch (error: unknown) {
+        throw new Error('Remediation delta classification failed: '
+            + (error instanceof Error ? error.message : String(error)));
     }
 }
 
