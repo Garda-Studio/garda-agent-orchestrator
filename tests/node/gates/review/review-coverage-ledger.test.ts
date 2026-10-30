@@ -940,3 +940,14 @@ test('coverage evidence accepts technical terms full scope and all files in conc
         assert.ok(result.violations.some((entry) => entry.includes('generic evidence')), observation);
     }
 });
+
+
+test('acceptance criteria cannot be omitted from an otherwise complete reviewer ledger', () => {
+    const contract = buildReviewCoverageContract({ reviewType: 'code', changedFiles: ['src/example.ts'],
+        acceptanceCriteria: [{ text: 'Persist postal addresses in the organization scope', source: 'docs/tasks.md', section_sha256: 'a'.repeat(64) }] });
+    const lines = contract.obligations.filter(item => item.kind !== 'criterion').map(item => ledgerLine(item.id,
+        'src/example.ts:10', 'Inspected scoped lookup implementation and negative foreign-organization handling'));
+    const result = validateReviewCoverageLedger(buildReviewOutput(lines), contract);
+    assert.equal(result.status, 'FAIL');
+    assert.ok(result.omitted_obligation_ids.includes('ACCEPTANCE-001'));
+});

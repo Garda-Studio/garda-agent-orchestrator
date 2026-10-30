@@ -13,6 +13,8 @@
 
 ### Clearer interface and task guidance
 
+- Immediately before task tests, navigation asks agents to reconcile the implemented scope with the linked task card and select current tests. Explicit stale selectors that exclude changed tests are rejected by validation and retained-evidence checks. Linked acceptance criteria are included in reviewer handoffs and mandatory coverage ledgers; a generic follow-up title no longer hides the detailed deliverable.
+
 - Navigation offers a native checklist refresh when valid answers resolve only some required actions. The remaining actions continue to block the task after publication; unchanged or invalid answers do not trigger a refresh.
 
 - Init, reinit and update refresh Garda-owned rules from the current templates. Mixed command, structure and operating rules retain project sections and command bytes; uncertain legacy structures remain intact with update-report and doctor warnings. Replaced live copies are saved beside update reports, and rollback restores the prior rules.

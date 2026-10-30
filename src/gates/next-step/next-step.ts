@@ -1,3 +1,4 @@
+import { getFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
 import { withInvocationGitReadObservation } from '../../core/invocation-git-observation';
 import { withInvocationReadObservation } from '../../core/invocation-read-observation';
 import { countNextStepWork, countNextStepArrayCopy, measureNextStepPhase, withNextStepMeasurement } from '../../core/next-step-measurement';
@@ -4406,6 +4407,9 @@ export function resolveNextStepDecisionRoute(
             targetedDiagnosticRetryReason: fullSuiteTargetedDiagnosticEvidence.reason,
             configPath: fullSuiteSummary.config_path,
             commandText: fullSuiteConfig.command,
+            testSelectionViolations: fullSuiteConfig.enabled && !fullSuiteNotRequiredForCurrentScope
+                ? getFullSuiteTestSelectionViolations(repoRoot, fullSuiteConfig.command,
+                    Array.isArray(preflight?.changed_files) ? preflight.changed_files.map(String) : []) : [],
             timeoutForecastLine: fullSuiteTimeoutForecastLine,
             command: fullSuiteCommand,
             runMarkerRecoveryCommand: fullSuiteRunMarkerRecoveryCommand,

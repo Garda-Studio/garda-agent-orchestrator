@@ -72,6 +72,30 @@ describe('gates/full-suite-validation', () => {
             process.exitCode = undefined;
         });
 
+        it('rejects a previous-task test selector before executing or accepting a suite', async context => {
+            const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-fsv-selection-'));
+            context.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+            const configDir = path.join(tempDir, 'garda-agent-orchestrator/live/config');
+            const reviewsDir = path.join(tempDir, 'garda-agent-orchestrator/runtime/reviews');
+            fs.mkdirSync(configDir, { recursive: true }); fs.mkdirSync(reviewsDir, { recursive: true });
+            fs.writeFileSync(path.join(configDir, 'workflow-config.json'), JSON.stringify({ full_suite_validation: {
+                enabled: true, command: 'backend/mvnw.cmd -f backend/pom.xml -pl partners-module -am test -Dtest=PartnerWebConfigTest'
+            } }));
+            for (const file of ['backend/partners-module/src/test/java/PartnerCustomerCrmServiceTest.java', 'backend/application/src/test/java/PartnerCustomerCrmPostgresIntegrationTest.java']) {
+                fs.mkdirSync(path.dirname(path.join(tempDir, file)), { recursive: true }); fs.writeFileSync(path.join(tempDir, file), '// test');
+            }
+            const taskId = 'T-SELECTION'; const preflightPath = path.join(reviewsDir, taskId + '-preflight.json');
+            writeFullSuitePreflight(tempDir, preflightPath, { task_id: taskId,
+                changed_files: ['backend/partners-module/src/test/java/PartnerCustomerCrmServiceTest.java',
+                    'backend/application/src/test/java/PartnerCustomerCrmPostgresIntegrationTest.java'] });
+            const result = await runCliWithCapturedOutput(['gate', 'full-suite-validation', '--task-id', taskId,
+                '--preflight-path', preflightPath, '--repo-root', tempDir], { cwd: path.resolve(process.cwd()) });
+            assert.notEqual(result.exitCode, 0);
+            const artifact = JSON.parse(fs.readFileSync(path.join(reviewsDir, taskId + '-full-suite-validation.json'), 'utf8'));
+            assert.equal(artifact.status, 'FAILED'); assert.equal(artifact.exit_code, null);
+            assert.match(artifact.violations.join(' '), /explicitly excludes.*PartnerCustomerCrmServiceTest.*PartnerCustomerCrmPostgresIntegrationTest/);
+        });
+
         it('rejects invalid configuration before emitting disabled full-suite evidence', async (context) => {
             const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-fsv-cli-invalid-'));
             context.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));

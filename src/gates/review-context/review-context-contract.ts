@@ -1,3 +1,4 @@
+import { resolveTaskAcceptanceCriteria } from './review-context-coverage';
 import { countNextStepWork, describeProcessInputs } from '../../core/next-step-measurement';
 import type { ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
 import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead } from '../../core/invocation-read-observation';
@@ -1042,6 +1043,7 @@ function deriveReviewContextContractViolations(
         violations.push(...getReviewCoverageContractViolations(reviewContext.coverage_contract, {
             reviewType: expectedReviewType,
             changedFiles: expectedCoverageChangedFiles,
+            acceptanceCriteria: options.repoRoot ? resolveTaskAcceptanceCriteria(options.repoRoot, expectedTaskId || '') : undefined,
             categoryIds: expectedLaneBinding && !expectedLaneBinding.built_in
                 ? expectedLaneBinding.coverage_category_ids
                 : undefined,

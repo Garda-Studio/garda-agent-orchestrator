@@ -1,3 +1,4 @@
+import { TASK_TEST_SELECTION_GUIDANCE } from './next-step-full-suite-routing';
 import {
     getActiveTaskLifecycleGateIds,
     resolveFirstActiveTaskLifecycleGate
@@ -135,7 +136,7 @@ export function resolvePostReviewCloseoutRouteFromState(
             notRequiredForDocsOnly: state.fullSuiteNotRequiredForDocsOnly,
             placement: state.fullSuitePlacement,
             configPath: state.fullSuiteConfigPath,
-            commandText: state.fullSuiteCommandText,
+            commandText: state.fullSuiteCommandText + ". " + TASK_TEST_SELECTION_GUIDANCE,
             timeoutForecastLine: state.fullSuiteTimeoutForecastLine,
             command: closeoutCommand(
                 state.fullSuiteNotRequiredForDocsOnly ? 'Record full-suite not required' : 'Run full-suite validation',

@@ -131,7 +131,7 @@ export function getReusedReviewCoverageContractViolations(options: {
         const authoritativeCoverage = buildDeclaredReviewCoverageContract(options);
         return getReviewCoverageContractViolations(options.coverageContract, {
             reviewType: options.reviewType, changedFiles: authoritativeCoverage.changedFiles,
-            categoryIds: authoritativeCoverage.categoryIds, validationObligations: authoritativeCoverage.validationObligations
+            acceptanceCriteria: authoritativeCoverage.acceptanceCriteria, categoryIds: authoritativeCoverage.categoryIds, validationObligations: authoritativeCoverage.validationObligations
         });
     } catch (error) {
         return [`Declared reused review coverage rejected: ${error instanceof Error ? error.message : String(error)}`];

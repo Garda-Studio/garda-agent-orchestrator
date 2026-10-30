@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { getFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
 import * as path from 'node:path';
 import { inspectFullSuiteReports, type FullSuiteReportAttempt } from '../full-suite/full-suite-report-evidence';
 import { readBoundedTaskPlanFile } from '../../core/task-plan-read';
@@ -561,6 +562,12 @@ export function buildFullSuiteValidationEvidence(options: FullSuiteValidationEvi
             mismatchReason = 'Full-suite validation artifact is missing cycle_binding.';
         }
 
+        if (cycleBindingValid && !docsOnlyExemption) {
+            const preflight = asPlainRecord(JSON.parse(fs.readFileSync(options.preflightPath, 'utf8')));
+            const tests = Array.isArray(preflight?.changed_files) ? preflight.changed_files.map(String) : [];
+            const exclusions = getFullSuiteTestSelectionViolations(options.repoRoot, fullSuiteValidationConfig.command, tests);
+            if (exclusions.length) { cycleBindingValid = false; mismatchReason = exclusions.join(' '); }
+        }
         const reports = ['PASSED', 'WARNED'].includes(String(raw.status))
             ? inspectFullSuiteReports({ repoRoot: options.repoRoot, taskId: String(options.taskId),
                 reviewsRoot: path.dirname(artifactPath), artifact: raw, declarations: fullSuiteValidationConfig.report_files })
@@ -677,7 +684,7 @@ export function buildFullSuiteValidationEvidenceMarkdown(evidence: ReviewContext
         && evidence.cycle_binding_valid === true
     ) {
         lines.push(
-            '- Reviewer instruction: current review-ready full-suite evidence already covers this review; do not rerun full tests. ' +
+            '- Reviewer instruction: The configured test command passed for this cycle; this does not prove it covers the task. Compare its selectors and executed cases with every changed test and acceptance criterion. Report exclusions or missing deliverables; do not equate test source or Mockito verification statements with execution evidence. Do not duplicate a relevant current test run. ' +
             REVIEWER_FOCUSED_VALIDATION_REMINDER
         );
     }

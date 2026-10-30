@@ -1,3 +1,5 @@
+import { readReviewTaskCard } from './review-context-task-card';
+import type { TaskAcceptanceCriterion } from '../review/review-coverage-ledger';
 import { countNextStepWork } from '../../core/next-step-measurement';
 import {
     buildReviewCoverageContract,
@@ -24,10 +26,16 @@ import { readReviewValidationNode } from './review-validation-invocation';
 export interface AuthoritativeReviewCoverageScope {
     changedFiles: string[];
     categoryIds: readonly string[] | undefined;
+    acceptanceCriteria: readonly TaskAcceptanceCriterion[];
 }
 
 export interface AuthoritativeReviewCoverageContract extends AuthoritativeReviewCoverageScope {
     contract: ReviewCoverageContract;
+}
+
+export function resolveTaskAcceptanceCriteria(repoRoot: string, taskId: string): TaskAcceptanceCriterion[] {
+    const card = readReviewTaskCard(repoRoot, taskId);
+    return card ? card.acceptance_criteria.map(text => ({ text, source: card.path, section_sha256: card.sha256 })) : [];
 }
 
 const COVERAGE_SCOPE = createInvocationReadMemoKey<AuthoritativeReviewCoverageScope>('authoritative-review-coverage-scope');
@@ -39,6 +47,7 @@ export function resolveAuthoritativeReviewCoverageScope(options: {
     repoRoot: string;
 }): AuthoritativeReviewCoverageScope {
     return readReviewValidationNode(COVERAGE_SCOPE, () => options, () => ({
+        acceptanceCriteria: resolveTaskAcceptanceCriteria(options.repoRoot, String(options.preflight.task_id || '')),
         changedFiles: resolveReviewCoverageChangedFiles(options),
         categoryIds: resolveReviewCoverageCategoryIdsFromPreflight(options.preflight, options.reviewType)
     }));
@@ -53,7 +62,7 @@ export function buildAuthoritativeReviewCoverageContract(options: {
     return readReviewValidationNode(COVERAGE_CONTRACT, () => [options, scope], () => {
         countNextStepWork('derive:authoritative_coverage_scope');
         return { ...scope, contract: buildReviewCoverageContract({ reviewType: options.reviewType,
-            changedFiles: scope.changedFiles, categoryIds: scope.categoryIds }) };
+            changedFiles: scope.changedFiles, acceptanceCriteria: scope.acceptanceCriteria, categoryIds: scope.categoryIds }) };
     });
 }
 
@@ -156,7 +165,7 @@ export function buildDeclaredReviewCoverageContract(options: Parameters<typeof r
     return readReviewValidationNode(DECLARED_COVERAGE_CONTRACT, () => [options, scope, validationObligations], () => {
         countNextStepWork('derive:coverage_contract');
         return { ...scope, validationObligations, contract: buildReviewCoverageContract({
-            reviewType: options.reviewType, changedFiles: scope.changedFiles, categoryIds: scope.categoryIds, validationObligations
+            reviewType: options.reviewType, changedFiles: scope.changedFiles, acceptanceCriteria: scope.acceptanceCriteria, categoryIds: scope.categoryIds, validationObligations
         }) };
     });
 }
@@ -176,6 +185,6 @@ export function buildNativeCaseReviewCoverageContract(options: {
     const validationObligations = readNativeCaseObligations({ ...options, taskId: String(options.preflight.task_id),
         scopeContentSha256: String((options.preflight.metrics as Record<string, unknown>)?.scope_content_sha256) });
     return { ...scope, validationObligations, contract: buildReviewCoverageContract({
-        reviewType: options.reviewType, changedFiles: scope.changedFiles, categoryIds: scope.categoryIds, validationObligations
+        reviewType: options.reviewType, changedFiles: scope.changedFiles, acceptanceCriteria: scope.acceptanceCriteria, categoryIds: scope.categoryIds, validationObligations
     }) };
 }

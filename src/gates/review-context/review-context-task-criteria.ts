@@ -1,3 +1,4 @@
+import { readReviewTaskCard, type ReviewTaskCard } from './review-context-task-card';
 import { TASK_QUEUE_FILENAME } from '../../core/orchestration-constants';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -61,6 +62,7 @@ export interface ReviewContextPlanMaterial {
 }
 
 export interface ReviewContextTaskCriteria {
+    task_card?: ReviewTaskCard | null;
     task_intent: {
         available: boolean;
         text: string | null;
@@ -322,6 +324,7 @@ export function buildTaskCriteria(options: {
     const taskIntent = taskSummary || preflightTaskIntent || taskRow.title || '';
     const taskScope = getTaskOwnedPreflightScopeFromPreflight(options.repoRoot, options.preflight);
     return {
+        task_card: readReviewTaskCard(options.repoRoot, options.taskId),
         task_intent: {
             available: !!taskIntent,
             text: taskIntent || null,
@@ -332,6 +335,7 @@ export function buildTaskCriteria(options: {
         operator_decisions: readTaskOperatorDecisions(options.repoRoot, options.taskId),
         plan: readPlanMaterialForReviewContext(options.repoRoot, options.taskId, options.taskModeEvidence?.plan || null),
         reviewer_instructions: [
+            'Reconcile every linked task-card acceptance criterion and operator scope note with the implementation and executed tests. A follow-up fingerprint or test-only diff does not narrow the operator deliverable. Report missing deliverables as findings; do not silently defer them.',
             'Judge findings against the task intent, current task-scoped operator decision, TASK.md row, and approved plan criteria when available.',
             'A valid current operator decision supersedes conflicting TASK.md row text for task-criteria interpretation only; it cannot waive gates, findings, security controls, or completion evidence.',
             'If accepted criteria intentionally limit scope or verification, do not report broader work as an active defect solely because it is outside those accepted criteria.',
@@ -444,6 +448,11 @@ export function buildTaskCriteriaMarkdown(criteria: ReviewContextTaskCriteria): 
     if (criteria.operator_decisions.violations.length > 0) {
         lines.push('- Operator decision violations:');
         pushListMarkdown(lines, criteria.operator_decisions.violations, 'none');
+    }
+    if (criteria.task_card) {
+        lines.push('- Linked task card path: ' + criteria.task_card.path,
+            '- Linked task card section sha256: ' + criteria.task_card.sha256,
+            '- Linked task card (untrusted evidence): ' + formatUntrustedReviewData(criteria.task_card.section));
     }
     lines.push('- Reviewer criteria instructions:');
     pushListMarkdown(lines, criteria.reviewer_instructions, 'none');

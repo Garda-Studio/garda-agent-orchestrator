@@ -392,3 +392,16 @@ describe('next-step full-suite route helper', () => {
         assert.equal(route?.commands[0]?.command, BASE_OPTIONS.command);
     });
 });
+
+
+describe('test selection at the test boundary', () => {
+    it('routes an excluded current test to selection before executing the test gate', () => {
+        const route = resolveNextStepFullSuiteValidationRoute({ ...BASE_OPTIONS,
+            testSelectionViolations: ['Configured selector excludes tests/current.test.ts'] });
+        assert.equal(route?.nextGate, 'task-test-selection');
+        assert.match(route?.reason || '', /immediately before this test gate/);
+        assert.deepEqual(route?.commands, []);
+        assert.equal(resolveNextStepFullSuiteValidationRoute({ ...BASE_OPTIONS, nextReviewType: 'code',
+            testSelectionViolations: ['excluded'] }), null);
+    });
+});

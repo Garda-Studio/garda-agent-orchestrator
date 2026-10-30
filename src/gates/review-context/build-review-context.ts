@@ -48,6 +48,7 @@ import {
     writeReviewContextArtifactFiles
 } from './review-context-artifacts';
 import { resolveCatalogReviewSkillBinding } from './review-context-skill-binding';
+import { resolveTaskAcceptanceCriteria } from './review-context-coverage';
 import { buildTaskCriteria } from './review-context-task-criteria';
 import { buildTaskScopeMarkdown } from './review-context-task-scope-markdown';
 import {
@@ -333,6 +334,7 @@ export function buildReviewContext(options: BuildReviewContextOptions) {
     const coverageContract = buildReviewCoverageContract({
         reviewType,
         changedFiles: coverageChangedFiles,
+        acceptanceCriteria: resolveTaskAcceptanceCriteria(repoRoot, taskId || ''),
         categoryIds: customReviewLaneBinding?.coverage_category_ids,
         validationObligations: resolveAuthoritativeReviewValidationObligations({ reviewType, preflight, repoRoot, preflightPath,
             taskModePath: options.taskModePath || taskModeEvidence?.evidence_path || undefined })

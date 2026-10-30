@@ -363,6 +363,7 @@ function getOriginCoverageContractViolations(
         reviewType,
         changedFiles: obligations.filter((entry) => entry.kind === 'file').map((entry) => entry.target),
         categoryIds: obligations.filter((entry) => entry.kind === 'category').map((entry) => entry.target),
+        acceptanceCriteria: obligations.filter((entry) => entry.kind === 'criterion').map((entry) => entry.task_criterion!),
         validationObligations: validationObligations.map((entry) => entry.validation_binding!)
     });
     if (!normalizeHash(expectedSha256) || value.contract_sha256 !== normalizeHash(expectedSha256)) {

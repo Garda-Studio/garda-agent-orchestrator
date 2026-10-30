@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import { getFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
 import { loadFullSuiteValidationConfig } from '../../core/full-suite-validation-config';
 import { inspectFullSuiteReports } from '../full-suite/full-suite-report-evidence';
 
@@ -76,6 +77,11 @@ export function collectFullSuiteValidationEvidence(input: {
 
     const artifactStatus = String(fullSuiteArtifact.status || '').trim().toUpperCase();
     if (['PASSED', 'WARNED'].includes(artifactStatus)) {
+        const preflight = readJsonArtifact(input.expectedPreflightPath, 'Full suite current preflight', input.errors);
+        if (preflight && Array.isArray(preflight.changed_files)) {
+            const mismatches = getFullSuiteTestSelectionViolations(input.repoRoot, input.expectedCommand, preflight.changed_files.map(String));
+            input.errors.push(...mismatches); evidence.violations.push(...mismatches);
+        }
         try {
             inspectFullSuiteReports({ repoRoot: input.repoRoot, taskId: input.taskId, reviewsRoot: input.reviewsRoot,
                 artifact: fullSuiteArtifact as unknown as Record<string, unknown>,

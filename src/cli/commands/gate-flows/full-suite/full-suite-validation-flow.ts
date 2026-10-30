@@ -50,6 +50,7 @@ import {
     cleanupGeneratedLocksAfterTimedOutFullSuite,
     formatGeneratedLockCleanupObservation
 } from './full-suite-validation-lock-cleanup';
+import { getFullSuiteTestSelectionViolations } from '../../../../gates/full-suite/full-suite-test-selection';
 import { validateFullSuiteCommandContract } from './full-suite-command-contract';
 import { buildWorkflowConfigWorkBlockedResult } from './full-suite-validation-workflow-config';
 import {
@@ -256,6 +257,14 @@ export async function runFullSuiteValidationCommand(
     const commandContract = commandIsUnconfigured
         ? null
         : validateFullSuiteCommandContract(config.command);
+    if (commandContract?.supported) {
+        const selectionViolations = getFullSuiteTestSelectionViolations(repoRoot, config.command, changedFiles);
+        if (selectionViolations.length) {
+            commandContract.supported = false;
+            commandContract.violation = selectionViolations.join(' ');
+            commandContract.provenance.validation_status = 'REJECTED';
+        }
+    }
     const reboundResult = commandContract?.supported === true
         && timelineReadiness.compileEvidenceCurrent
         ? tryReadRebindableFullSuiteValidationArtifact({

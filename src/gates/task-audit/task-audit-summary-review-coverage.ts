@@ -339,6 +339,7 @@ export function buildReviewCoverageAuditSummary(options: {
                 reviewType,
                 changedFiles: coverageChangedFiles,
                 categoryIds: authoritativeCoverage?.categoryIds,
+                acceptanceCriteria: authoritativeCoverage?.acceptanceCriteria,
                 validationObligations
             }));
         }

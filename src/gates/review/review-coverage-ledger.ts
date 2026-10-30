@@ -17,7 +17,7 @@ import {
     normalizeReviewEvidenceDomainPaths
 } from './review-evidence-domain';
 
-export type ReviewCoverageObligationKind = 'file' | 'boundary' | 'category' | 'validation';
+export type ReviewCoverageObligationKind = 'file' | 'boundary' | 'category' | 'validation' | 'criterion';
 
 export interface ReviewCoverageObligation {
     id: string;
@@ -26,7 +26,10 @@ export interface ReviewCoverageObligation {
     source?: string;
     validation_binding?: QualityValidationObligation;
     expected_finding_ids?: string[];
+    task_criterion?: TaskAcceptanceCriterion;
 }
+
+export interface TaskAcceptanceCriterion { text: string; source: string; section_sha256: string; }
 
 export interface ReviewCoverageContract {
     schema_version: 1;
@@ -157,6 +160,7 @@ export function buildReviewCoverageContract(options: {
     changedFiles: readonly string[];
     categoryIds?: readonly string[];
     validationObligations?: readonly QualityValidationObligation[];
+    acceptanceCriteria?: readonly TaskAcceptanceCriterion[];
 }): ReviewCoverageContract {
     const reviewType = String(options.reviewType || '').trim().toLowerCase();
     const changedFiles = normalizeChangedFiles(options.changedFiles);
@@ -198,10 +202,14 @@ export function buildReviewCoverageContract(options: {
                 ...(binding.case_execution ? { case_execution: { ...binding.case_execution } } : {})
             }
         }));
-    const obligations = [...fileObligations, ...boundaryObligations, ...categoryObligations, ...validationObligations];
+    const criteria = (options.acceptanceCriteria || []).map((criterion, index): ReviewCoverageObligation => ({
+        id: 'ACCEPTANCE-' + String(index + 1).padStart(3, '0'), kind: 'criterion',
+        target: criterion.text, source: criterion.source, task_criterion: { ...criterion }
+    }));
+    const obligations = [...fileObligations, ...boundaryObligations, ...categoryObligations, ...validationObligations, ...criteria];
     const payload = contractPayload({
         reviewType,
-        required: changedFiles.length > 0 || validationObligations.length > 0,
+        required: changedFiles.length > 0 || validationObligations.length > 0 || criteria.length > 0,
         obligations
     });
     return {
@@ -217,6 +225,7 @@ export function getReviewCoverageContractViolations(
         changedFiles: readonly string[];
         categoryIds?: readonly string[];
         validationObligations?: readonly QualityValidationObligation[];
+        acceptanceCriteria?: readonly TaskAcceptanceCriterion[];
     }
 ): string[] {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
