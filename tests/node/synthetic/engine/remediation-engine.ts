@@ -255,10 +255,7 @@ export function observeScenario(scenario: EngineScenario): EngineObservation {
                 ? `BLOCKED: ${decision.blocked_reasons.join(' ')}`
                 : failedLaneDecision?.satisfied ? 'SATISFIED' : failedLaneDecision?.mode ?? 'MISSING',
             failedLaneReason: failedLaneDecision ? `${failedLaneDecision.reason_code}: ${failedLaneDecision.reason}` : '',
-            // The failed lane is reviewed again even when the decision leaves it to reuse validation;
-            // a satisfied failed lane is reported through its mode instead.
-            invalidatedLanes: REVIEW_LANES.filter((lane) => lane === scenario.failedLane
-                || decision.invalidated_review_types.includes(lane)),
+            invalidatedLanes: REVIEW_LANES.filter((lane) => decision.invalidated_review_types.includes(lane)),
             fullReviewReasons: classification.delta?.full_review_reasons
                 ?? (classification.classification ? [classification.classification.reason] : [])
         };
