@@ -98,6 +98,7 @@
 - pytest `conftest.py`, Go `testdata/`, Ruby files under `spec/` (such as `spec_helper.rb`, `spec/support/` and `spec/factories/`) and fixture data under `spec/fixtures/` now count as tests. A test-review fix may add such a helper, and test-only work keeps its test-only reviews. Other `spec/` files, such as `spec/openapi.yaml`, keep their domain reviews. Workspaces with an uncustomized test path list get the new list on update.
 - A review fix that changes pytest `conftest.py`, Go `testdata/` or the shared `tests/common/` module of Rust integration tests now re-opens the code, refactor and test reviews, like other shared test helpers. Before, only the failed review was repeated. Workspaces with an uncustomized shared test helper list get the new list on update.
 - After a failed review, a fix in source code outside `src/`, `bin/` or `scripts/`, such as Rails `app/`, Go `internal/`, Elixir `lib/`, Swift `Sources/` or a Python package, now repeats only the failed review instead of every required review in full. Configuration and dependency manifests, including `appsettings.json`, `application.yml` or a `.csproj` under `src/`, now re-open every required review.
+- Production code in folders named like test helpers, such as Rails `app/helpers/` or `src/helpers/`, is no longer treated as a shared test helper. A review fix there now repeats only the failed review instead of also re-opening the code, refactor and test reviews.
 
 ### Safer execution, updates and cleanup
 

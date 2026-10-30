@@ -670,7 +670,7 @@ The default `infra` triggers cover Docker, GitHub Actions, GitLab CI, Jenkins, A
 
 `triggers.test` decides which files count as tests: test-only scopes, test-review remediation and the test lane all use it. The defaults cover common conventions across ecosystems, including pytest `conftest.py`, Go `testdata/`, Ruby files under `spec/` such as `spec_helper.rb`, `spec/support/` and `spec/factories/`, and fixture data under `spec/fixtures/`. Other files under `spec/`, such as `spec/openapi.yaml`, keep their domain reviews.
 
-`triggers.test_refactor_structural` lists shared test helpers, harnesses and fixtures. When a review fix changes one, Garda re-opens the code, refactor and test reviews, not only the failed one. The defaults include folders such as `helpers/`, `fixtures/` and `support/`, pytest `conftest.py`, Go `testdata/` and `tests/common/` of Rust integration tests.
+`triggers.test_refactor_structural` lists shared test helpers, harnesses and fixtures. When a review fix changes one, Garda re-opens the code, refactor and test reviews, not only the failed one. The defaults include folders such as `helpers/`, `fixtures/` and `support/`, pytest `conftest.py`, Go `testdata/` and `tests/common/` of Rust integration tests. Outside test paths, a source file in such a folder, for example Rails `app/helpers/`, stays production code unless its path names tests, specs, mocks or fixtures.
 
 Workspaces that still use a previous default list get the new list on update; customized lists are kept.
 

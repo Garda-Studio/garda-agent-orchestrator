@@ -130,5 +130,29 @@
       "operation": "modified",
       "changedLines": 10
     }
+  },
+  {
+    "id": "r7-7-f-rails-view-helper",
+    "layer": "path",
+    "note": "R7-7 F: Rails app/helpers/ production code matched the shared test helper names.",
+    "stack": "ruby",
+    "role": "PROD",
+    "file": "app/helpers/invoices_helper.rb",
+    "variant": {
+      "operation": "modified",
+      "changedLines": 10
+    }
+  },
+  {
+    "id": "r7-7-f-source-helpers-folder",
+    "layer": "path",
+    "note": "R7-7 F: a production src/helpers/ module matched the shared test helper names.",
+    "stack": "node-ts",
+    "role": "PROD",
+    "file": "src/helpers/format.ts",
+    "variant": {
+      "operation": "modified",
+      "changedLines": 10
+    }
   }
 ]

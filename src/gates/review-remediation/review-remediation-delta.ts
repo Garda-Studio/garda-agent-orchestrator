@@ -140,6 +140,7 @@ const GENERATED_PATH_PATTERN = /(?:^|\/)(?:\.node-build|\.scripts-build|coverage
 const PRODUCTION_PATH_PATTERN = /^(?:src|bin|scripts)\/|^garda-agent-orchestrator\/(?:src|bin|scripts)\//iu;
 // Source files of any common stack are production code wherever the project keeps them.
 const SOURCE_FILE_PATTERN = new RegExp(`\\.(?:${CODE_EXTENSION_GROUP.slice(3, -1)}|sql|html?|css|scss|sass|less)$`, 'iu');
+const TEST_CONTEXT_PATTERN = /test|spec|mock|fixture/iu;
 // Runtime and tool configuration, including configuration kept under source roots.
 const CONFIGURATION_PATH_PATTERN = new RegExp([
     '^configs?/',
@@ -256,7 +257,12 @@ function categorizeFile(options: {
     if (!testLike && DEPENDENCY_MANIFEST_PATTERNS.some((pattern) => pattern.test(options.filePath))) {
         return { category: 'global', reason: 'path is a dependency manifest' };
     }
-    if (options.structuralPatterns.some((pattern) => pattern.test(options.filePath))) {
+    if (
+        options.structuralPatterns.some((pattern) => pattern.test(options.filePath))
+        // Helper folder names also name production code (Rails `app/helpers/`): outside test paths
+        // a source file is a shared test helper only when its path names tests, specs, mocks or fixtures.
+        && (testLike || !SOURCE_FILE_PATTERN.test(options.filePath) || TEST_CONTEXT_PATTERN.test(options.filePath))
+    ) {
         return {
             category: 'shared_test_helper_or_harness',
             reason: 'path matches the frozen shared test helper or harness policy'

@@ -53,3 +53,15 @@ test('non-configuration files under src, bin and scripts stay production and unk
     assert.equal(categoryOf('docs/examples/invoice.ts'), 'global');
     assert.equal(categoryOf('tests/fixtures/workspace/package.json'), 'shared_test_helper_or_harness');
 });
+
+test('helper-named production folders stay production while test helpers keep re-opening code, refactor and test', () => {
+    for (const file of ['app/helpers/invoices_helper.rb', 'src/helpers/format.ts', 'lib/support/retry.ex', 'src/setup.ts']) {
+        assert.equal(categoryOf(file), 'production', file);
+    }
+    for (const file of [
+        'tests/helpers/render.ts', 'spec/support/money_helpers.rb', 'src/__mocks__/fs.js', 'src/setupTests.ts',
+        'fixtures/seed.ts', 'fixtures/invoice.json'
+    ]) {
+        assert.equal(categoryOf(file), 'shared_test_helper_or_harness', file);
+    }
+});

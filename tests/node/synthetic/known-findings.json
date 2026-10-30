@@ -5,14 +5,6 @@
     {
       "id": "engine:mode:DELTA->FULL:failed-lane-outside-rerun-rule",
       "note": "E (open): when the rerun rule of the fix category does not name the failed lane (for example a failed infra review fixed by a test helper, or a failed code review fixed by a large test change), the failed lane is left to reuse validation, which cannot accept a failed verdict, so it is reviewed again in FULL mode even when the fix qualifies for DELTA."
-    },
-    {
-      "id": "path:node-ts:PROD:src/helpers/format.ts:modified-10:rerun-code_refactor_test",
-      "note": "F (open): production code in a folder named helpers, support, setup or factories matches the shared test helper names, so a fix re-opens the code, refactor and test reviews instead of only the failed one."
-    },
-    {
-      "id": "path:ruby:PROD:app/helpers/invoices_helper.rb:modified-10:rerun-code_refactor_test",
-      "note": "F (open): production code in a folder named helpers, support, setup or factories matches the shared test helper names, so a fix re-opens the code, refactor and test reviews instead of only the failed one."
     }
   ]
 }
