@@ -74,7 +74,8 @@ test('RSpec, pytest and Go test patterns keep contracts and production code unde
 test('pytest conftest, Go testdata and shared Rust integration test modules are shared test helpers', () => {
     for (const file of [
         'conftest.py', 'tests/api/conftest.py', 'internal/invoice/testdata/rounding.json', 'tests/common/mod.rs',
-        'spec/rails_helper.rb', 'spec/shared_examples/payable.rb', 'spec/shared_contexts/logged_in.rb', 'jest.setup.ts'
+        'spec/rails_helper.rb', 'spec/shared_examples/payable.rb', 'spec/shared_contexts/logged_in.rb', 'jest.setup.ts',
+        'features/step_definitions/invoice_steps.rb', 'cypress/plugins/index.js'
     ]) {
         assert.equal(matches(file, DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES), true, file);
     }

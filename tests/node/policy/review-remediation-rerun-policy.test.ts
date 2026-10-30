@@ -108,6 +108,16 @@ test('always re-opens the failed review even when the category rule names other 
         reviewExecutionPolicyMode: 'strict_sequential'
     });
     assert.deepEqual(notRequired.ordered_rerun_lanes, ['refactor', 'test']);
+
+    const noConfiguredLaneRequired = resolveReviewRemediationRerunLanes({
+        policy: buildDefaultReviewRemediationRerunPolicy(),
+        category: 'structural_test',
+        currentReviewType: 'code',
+        requiredReviews: { code: true, security: true, refactor: false, test: false },
+        reviewExecutionPolicyMode: 'strict_sequential'
+    });
+    assert.deepEqual(noConfiguredLaneRequired.ordered_rerun_lanes, ['code']);
+    assert.equal(noConfiguredLaneRequired.fallback_to_all_required, false);
 });
 
 test('combines stricter frozen rules from every compatible test category', () => {

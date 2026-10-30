@@ -332,7 +332,8 @@ export function resolveReviewRemediationRerunLanes(options: {
         const configuredLanes = rule.ordered_rerun_lanes || [];
         orderedRerunLanes = configuredLanes.filter((reviewType) => requiredReviewTypes.includes(reviewType));
         omittedConfiguredLanes = configuredLanes.filter((reviewType) => !requiredReviewTypes.includes(reviewType));
-        if (orderedRerunLanes.length === 0) {
+        // With no configured lane left, the failed review added below is the whole rerun set.
+        if (orderedRerunLanes.length === 0 && !requiredReviewTypes.includes(currentReviewType)) {
             orderedRerunLanes = requiredReviewTypes;
             fallbackToAllRequired = true;
         }

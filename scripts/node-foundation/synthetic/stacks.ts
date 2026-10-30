@@ -15,7 +15,7 @@ export interface StackAdapter {
 
 const SHARED = {
     INFRA: ['Dockerfile', '.github/workflows/ci.yml'],
-    DOCS: ['docs/orders.md', 'docs/setup.md', 'src/README.md']
+    DOCS: ['docs/orders.md', 'docs/setup.md', 'docs/test-setup.md', 'src/README.md', 'src/docs/index.html', 'packages/ui/docs/example.ts']
 } as const;
 
 export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
@@ -26,11 +26,12 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
             UNIT_TEST: ['tests/test_invoice.py', 'orders/invoice_test.py'],
             TEST_HELPER: ['tests/helpers/factories.py', 'conftest.py'],
             TEST_FIXTURE: ['tests/fixtures/invoice.json'],
-            CONFIG: ['config/settings.yaml', 'orders/settings.py'],
+            CONFIG: ['config/settings.yaml', 'orders/settings.py', 'project/settings/production.py'],
             DEP_MANIFEST: ['pyproject.toml', 'requirements.txt', 'setup.py'],
             API: ['orders/routes/invoices.py'],
             DB_MIGRATION: ['migrations/0001_initial.sql'],
             AUTH: ['orders/auth/session.py'],
+            GENERATED: ['orders/gen/invoice_pb2.py'],
             ...SHARED
         },
         unexpressible: []
@@ -47,6 +48,7 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
             API: ['internal/api/invoice_handler.go'],
             DB_MIGRATION: ['migrations/0001_init.sql'],
             AUTH: ['internal/auth/session.go'],
+            GENERATED: ['internal/gen/invoice.pb.go'],
             ...SHARED
         },
         unexpressible: []
@@ -63,6 +65,7 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
             API: ['src/routes/invoices.rs'],
             DB_MIGRATION: ['migrations/2024-01-01-000000_init/up.sql'],
             AUTH: ['src/auth/session.rs'],
+            GENERATED: ['target/debug/build/orders/out/invoice.rs'],
             ...SHARED
         },
         unexpressible: [{
@@ -74,18 +77,19 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
     {
         id: 'ruby',
         paths: {
-            PROD: ['lib/orders/invoice.rb', 'app/models/invoice.rb', 'app/helpers/invoices_helper.rb', 'app/helpers/special_offers_helper.rb'],
+            PROD: ['lib/orders/invoice.rb', 'app/models/invoice.rb', 'app/helpers/invoices_helper.rb', 'app/helpers/special_offers_helper.rb', 'engines/shop/app/helpers/format_helper.rb'],
             UNIT_TEST: ['spec/orders/invoice_spec.rb'],
             TEST_HELPER: [
                 'spec/support/money_helpers.rb', 'spec/spec_helper.rb', 'spec/rails_helper.rb',
-                'spec/shared_examples/payable.rb', 'features/support/env.rb'
+                'spec/shared_examples/payable.rb', 'features/support/env.rb', 'features/step_definitions/invoice_steps.rb'
             ],
             TEST_FIXTURE: ['spec/fixtures/invoices.yml'],
-            CONFIG: ['config/orders.yml', 'config/setup.yml'],
+            CONFIG: ['config/orders.yml', 'config/setup.yml', 'apps/shop/config/environments/production.rb'],
             DEP_MANIFEST: ['Gemfile'],
             API: ['app/controllers/invoices_controller.rb'],
             DB_MIGRATION: ['db/migrate/20240101000000_create_invoices.rb'],
             AUTH: ['app/auth/session.rb'],
+            GENERATED: ['vendor/bundle/ruby/orders/invoice.rb'],
             ...SHARED
         },
         unexpressible: []
@@ -102,6 +106,7 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
             API: ['src/Orders/Controllers/InvoicesController.cs'],
             DB_MIGRATION: ['src/Orders/Migrations/20240101000000_Init.cs'],
             AUTH: ['src/Orders/Auth/SessionService.cs'],
+            GENERATED: ['src/Orders/obj/Debug/App.g.cs', 'src/Orders/Invoice.Designer.cs'],
             ...SHARED
         },
         unexpressible: []
@@ -118,6 +123,7 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
             API: ['src/main/java/orders/web/InvoiceController.java'],
             DB_MIGRATION: ['src/main/resources/db/migration/V1__init.sql'],
             AUTH: ['src/main/java/orders/auth/SessionService.java'],
+            GENERATED: ['target/generated-sources/orders/Invoice.java'],
             ...SHARED
         },
         unexpressible: []
@@ -134,6 +140,7 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
             API: ['src/main/kotlin/orders/routes/InvoiceRoutes.kt'],
             DB_MIGRATION: ['src/main/resources/db/migration/V1__init.sql'],
             AUTH: ['src/main/kotlin/orders/auth/Session.kt'],
+            GENERATED: ['build/generated/orders/Invoice.kt'],
             ...SHARED
         },
         unexpressible: []
@@ -150,6 +157,7 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
             API: ['Sources/Orders/Routes/InvoiceRoutes.swift'],
             DB_MIGRATION: ['Sources/Orders/Migrations/CreateInvoice.swift'],
             AUTH: ['Sources/Orders/Auth/Session.swift'],
+            GENERATED: ['Pods/Orders/Invoice.swift'],
             ...SHARED
         },
         unexpressible: []
@@ -166,6 +174,7 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
             API: ['lib/orders_web/controllers/invoice_controller.ex'],
             DB_MIGRATION: ['priv/repo/migrations/20240101000000_create_invoices.exs'],
             AUTH: ['lib/orders/auth/session.ex'],
+            GENERATED: ['_build/dev/lib/orders/invoice.ex'],
             ...SHARED
         },
         unexpressible: []
@@ -182,6 +191,7 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
             API: ['src/api/invoice_handler.cpp'],
             DB_MIGRATION: ['db/migrations/001_init.sql'],
             AUTH: ['src/auth/session.cpp'],
+            GENERATED: ['build/gen/invoice.pb.cc'],
             ...SHARED
         },
         unexpressible: []
@@ -198,6 +208,7 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
             API: ['src/routes/invoices.nim'],
             DB_MIGRATION: ['migrations/001_init.sql'],
             AUTH: ['src/auth/session.nim'],
+            GENERATED: ['src/generated/orders.nim'],
             ...SHARED
         },
         unexpressible: []
@@ -207,13 +218,14 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
         paths: {
             PROD: ['src/invoice.ts', 'src/helpers/format.ts'],
             UNIT_TEST: ['src/invoice.test.ts', 'tests/invoice.test.ts', 'cypress/e2e/invoice.cy.ts'],
-            TEST_HELPER: ['tests/helpers/render.ts', 'cypress/support/commands.ts', 'jest.setup.ts'],
+            TEST_HELPER: ['tests/helpers/render.ts', 'cypress/support/commands.ts', 'cypress/plugins/index.js', 'jest.setup.ts'],
             TEST_FIXTURE: ['tests/fixtures/invoice.json'],
             CONFIG: ['config/default.json', 'vite.config.ts', 'karma.conf.js'],
             DEP_MANIFEST: ['package.json'],
             API: ['src/routes/invoices.ts'],
             DB_MIGRATION: ['migrations/001_init.sql'],
             AUTH: ['src/auth/session.ts'],
+            GENERATED: ['src/generated/client.ts'],
             ...SHARED
         },
         unexpressible: []
@@ -230,6 +242,7 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
             API: ['src/Http/Controllers/InvoiceController.php'],
             DB_MIGRATION: ['database/migrations/2024_01_01_000000_create_invoices.php'],
             AUTH: ['src/Auth/SessionGuard.php'],
+            GENERATED: ['vendor/acme/orders/Invoice.php'],
             ...SHARED
         },
         unexpressible: []

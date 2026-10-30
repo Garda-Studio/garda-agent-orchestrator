@@ -70,7 +70,10 @@ export const DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES: readonly string[] = 
     // RSpec shared setup, examples and contexts; Jest and Vitest setup files.
     '(^|/)rails_helper\\.rb$',
     '(^|/)shared_(?:examples|contexts)(?:/|_|\\.)',
-    '(^|/)(?:jest|vitest)\\.setup\\.[^/]+$'
+    '(^|/)(?:jest|vitest)\\.setup\\.[^/]+$',
+    // Cucumber step definitions and Cypress plugins are shared by every scenario.
+    '(^|/)features/step_definitions/',
+    '(^|/)cypress/plugins/'
 ]);
 
 export const DEFAULT_REFACTOR_PATH_REGEXES: readonly string[] = Object.freeze([

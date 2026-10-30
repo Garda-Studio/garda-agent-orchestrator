@@ -165,7 +165,9 @@
       "(^|/)tests?/common/",
       "(^|/)rails_helper\\.rb$",
       "(^|/)shared_(?:examples|contexts)(?:/|_|\\.)",
-      "(^|/)(?:jest|vitest)\\.setup\\.[^/]+$"
+      "(^|/)(?:jest|vitest)\\.setup\\.[^/]+$",
+      "(^|/)features/step_definitions/",
+      "(^|/)cypress/plugins/"
     ],
     "performance": [
       "(Cache|Redis|Elasticsearch|Search|Query|Benchmark|Profiling)[^/]*\\.(?:java|kt|kts|groovy|scala|sc|clj|cljs|cljc|ts|tsx|js|jsx|cjs|mjs|vue|svelte|cs|fs|vb|go|py|rb|php|rs|swift|m|mm|c|cc|cpp|cxx|h|hh|hpp|hxx|ex|exs|erl|hrl|dart|lua|hs|ml|mli|jl|r|nim|zig|cr|pl|pm|sh|bash|ps1|psm1)$",

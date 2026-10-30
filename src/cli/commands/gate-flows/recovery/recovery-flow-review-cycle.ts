@@ -120,23 +120,25 @@ export interface RuntimeReviewRemediationModeGuards {
     protectedBoundarySignals: ReviewRemediationProtectedBoundarySignal[];
     taskCriteriaChanged: boolean;
     policyChanged: boolean;
+    uncertainCrossFileImpact: boolean;
 }
 
 /**
  * Review-domain triggers raised by the remediation delta files alone, using the
  * same classifier and frozen trigger policy as preflight. Task-wide triggers and
  * required review lanes describe the whole task, not what changed after the
- * authenticated review baseline. If the delta cannot be classified, the
- * task-wide preflight triggers are kept (fail closed to FULL).
+ * authenticated review baseline. If the delta cannot be classified, the task-wide
+ * preflight triggers are kept and the result is marked unclassified, which forces
+ * FULL even when the preflight raised no protected signal.
  */
 export function resolveRemediationDeltaReviewTriggers(options: {
     repoRoot: string;
     remediationDeltaFiles: readonly string[];
     profilePolicySnapshot?: unknown;
     preflightPayload?: unknown;
-}): unknown {
+}): { triggersPayload: unknown; classified: boolean } {
     if (options.remediationDeltaFiles.length === 0) {
-        return {};
+        return { triggersPayload: {}, classified: true };
     }
     try {
         // With a frozen trigger policy the classifier tolerates an unreadable paths.json and drops the
@@ -152,9 +154,9 @@ export function resolveRemediationDeltaReviewTriggers(options: {
             isSourceCheckout: gateHelpers.isOrchestratorSourceCheckout(options.repoRoot),
             classificationConfig: getClassificationConfig(options.repoRoot, reviewTriggerPolicy ? { reviewTriggerPolicy } : {})
         });
-        return { triggers: classification.triggers };
+        return { triggersPayload: { triggers: classification.triggers }, classified: true };
     } catch {
-        return options.preflightPayload;
+        return { triggersPayload: options.preflightPayload, classified: false };
     }
 }
 
@@ -166,6 +168,7 @@ export function resolveRemediationDeltaReviewTriggers(options: {
 export function resolveRuntimeReviewRemediationModeGuards(options: {
     remediationDeltaFiles: readonly string[];
     remediationDeltaTriggers?: unknown;
+    remediationDeltaClassified?: boolean;
     authenticatedTaskCriteria?: string | null;
     currentTaskCriteria?: string | null;
 }): RuntimeReviewRemediationModeGuards {
@@ -187,7 +190,8 @@ export function resolveRuntimeReviewRemediationModeGuards(options: {
         protectedBoundarySignals,
         taskCriteriaChanged:
             protectedBoundarySignals.includes('task_criteria_or_policy') || criteriaBindingChanged,
-        policyChanged: hasReviewRemediationPolicySourceChange(options.remediationDeltaFiles)
+        policyChanged: hasReviewRemediationPolicySourceChange(options.remediationDeltaFiles),
+        uncertainCrossFileImpact: options.remediationDeltaClassified === false
     };
 }
 
@@ -334,19 +338,22 @@ export function resolveRuntimeDecisionInputs(options: {
                 options.profilePolicySnapshot
             );
             let deltaModeGuards: RuntimeReviewRemediationModeGuards | null = null;
-            const resolveDeltaModeGuards = (remediationDeltaFiles: readonly string[]) => (
+            const resolveDeltaModeGuards = (remediationDeltaFiles: readonly string[]) => {
+                const deltaTriggers = resolveRemediationDeltaReviewTriggers({
+                    repoRoot: options.repoRoot,
+                    remediationDeltaFiles,
+                    profilePolicySnapshot: options.profilePolicySnapshot,
+                    preflightPayload: options.preflightPayload
+                });
                 deltaModeGuards = resolveRuntimeReviewRemediationModeGuards({
                     remediationDeltaFiles,
-                    remediationDeltaTriggers: resolveRemediationDeltaReviewTriggers({
-                        repoRoot: options.repoRoot,
-                        remediationDeltaFiles,
-                        profilePolicySnapshot: options.profilePolicySnapshot,
-                        preflightPayload: options.preflightPayload
-                    }),
+                    remediationDeltaTriggers: deltaTriggers.triggersPayload,
+                    remediationDeltaClassified: deltaTriggers.classified,
                     authenticatedTaskCriteria: options.authenticatedTaskCriteria,
                     currentTaskCriteria: options.currentTaskCriteria
-                })
-            );
+                });
+                return deltaModeGuards;
+            };
             const delta = classifyReviewRemediationDelta({
                 repoRoot: options.repoRoot,
                 taskId: options.taskId,
@@ -378,8 +385,8 @@ export function resolveRuntimeDecisionInputs(options: {
                     protectedBoundarySignals: modeGuards.protectedBoundarySignals,
                     taskCriteriaChanged: modeGuards.taskCriteriaChanged,
                     policyChanged: modeGuards.policyChanged,
-                    uncertainCrossFileImpact:
-                        options.remediationFixClassification.category === 'unknown'
+                    uncertainCrossFileImpact: modeGuards.uncertainCrossFileImpact
+                        || options.remediationFixClassification.category === 'unknown'
                 },
                 classification: {
                     source: 'delta',

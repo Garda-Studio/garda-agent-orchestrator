@@ -138,12 +138,19 @@ export interface ClassifyReviewRemediationDeltaOptions {
         protectedBoundarySignals: readonly ReviewRemediationProtectedBoundarySignal[];
         taskCriteriaChanged: boolean;
         policyChanged: boolean;
+        uncertainCrossFileImpact?: boolean;
     };
     uncertainCrossFileImpact?: boolean;
 }
 
-const GENERATED_PATH_PATTERN = /(?:^|\/)(?:\.node-build|\.scripts-build|coverage|dist|generated|snapshots?)(?:\/|$)|\.snap$|\.generated\.[^/]+$/iu;
+const GENERATED_PATH_PATTERN = /(?:^|\/)(?:\.node-build|\.scripts-build|coverage|dist|generated|__generated__|snapshots?)(?:\/|$)|\.snap$|\.generated\.[^/]+$|\.(?:pb|pb\.gw|g|designer|freezed|min)\.[^/]+$|_pb2(?:_grpc)?\.pyi?$|_pb\.(?:js|d\.ts)$|(?:^|\/)zz_generated[^/]*$|[._]gen\.[^/]+$/iu;
+// Build output and vendored code; test fixtures may legitimately use these folder names.
+const BUILD_OUTPUT_PATH_PATTERN = /(?:^|\/)(?:gen|obj|target|build|_build|out|vendor|node_modules|Pods|DerivedData|__pycache__|\.gradle|\.next|\.nuxt)\//iu;
 const PRODUCTION_PATH_PATTERN = /^(?:src|bin|scripts)\/|^garda-agent-orchestrator\/(?:src|bin|scripts)\//iu;
+// Folders that hold production code on common stacks, at any depth (`engines/shop/app/`, `packages/ui/src/`).
+const SOURCE_ROOT_PATTERN = new RegExp(
+    `(?:^|/)(?:${[...DEFAULT_RUNTIME_ROOTS.map((root) => root.replace(/\/$/u, '')), 'bin', 'scripts'].join('|')})/`, 'iu'
+);
 // Source files of any common stack are production code wherever the project keeps them.
 const SOURCE_FILE_PATTERN = new RegExp(`\\.(?:${CODE_EXTENSION_GROUP.slice(3, -1)}|sql|html?|css|scss|sass|less)$`, 'iu');
 // A path names test code by a whole token (`tests/`, `__mocks__/`, `test-utils`) or a camel-case part
@@ -155,15 +162,18 @@ const DEFAULT_STRUCTURAL_PATTERN_SOURCES = new Set(
 );
 // Runtime and tool configuration, including configuration kept under source roots.
 const CONFIGURATION_PATH_PATTERN = new RegExp([
-    '^configs?/',
+    '(?:^|/)configs?/',
     '\\.(?:ya?ml|toml|ini|cfg|conf|properties|config|plist)$',
     '(?:^|/)\\.env(?:\\.[^/]+)?$',
     '(?:^|/)\\.[^/]+rc(?:\\.[^/]+)?$',
     '(?:^|/)[^/]+\\.config\\.[^/]+$',
     '(?:^|/)[^/]+\\.conf\\.[^/]+$',
     '(?:^|/)[^/]*(?:config|settings)[^/]*\\.(?:jsonc?|xml)$',
-    '(?:^|/)settings\\.py$'
+    '(?:^|/)settings(?:\\.py|/[^/]+\\.py)$'
 ].join('|'), 'iu');
+const DOCUMENTATION_FOLDER_PATTERN = /(?:^|\/)docs?\//iu;
+// Data for tests: manifests and documents here are inputs of a test, not project files.
+const FIXTURE_DATA_PATTERN = /(?:^|\/)(?:__fixtures__|fixtures?|testdata)\//iu;
 const GLOBAL_PATH_PATTERN = /^(?:docs|docs_local|template|live|\.github)\/|^garda-agent-orchestrator\/(?:template|live)\/|^(?:package(?:-lock)?\.json|tsconfig[^/]*\.json|AGENTS\.md|TASK\.md|README\.md)$/iu;
 
 function sha256Text(value: string): string {
@@ -265,22 +275,34 @@ function categorizeFile(options: {
     if (role !== 'test' && GENERATED_PATH_PATTERN.test(options.filePath)) {
         return { category: 'generated_churn', reason: 'path is a generated or snapshot artifact' };
     }
+    if (role !== 'test' && GLOBAL_PATH_PATTERN.test(options.filePath)) {
+        return { category: 'global', reason: 'path changes a global config, template, workflow, or documentation contract' };
+    }
     const testLike = isTestLikeRemediationPath(options.filePath, options.testPathRegexes, options.fileRoles);
-    const testContext = testLike || namesTestCode(options.filePath);
-    // Helper-like names (`setup.py`, `docs/setup.md`, `config/setup.yml`) must not hide global files;
-    // manifests and configuration inside test folders stay test fixtures.
-    if (!testLike && DEPENDENCY_MANIFEST_PATTERNS.some((pattern) => pattern.test(options.filePath))) {
+    if (!testLike && BUILD_OUTPUT_PATH_PATTERN.test(options.filePath)) {
+        return { category: 'generated_churn', reason: 'path is build output or vendored code' };
+    }
+    const fixtureData = FIXTURE_DATA_PATTERN.test(options.filePath);
+    // Helper-like names (`setup.py`) and test folders (`cypress/package.json`) must not hide a real manifest.
+    if (role !== 'test' && !fixtureData && DEPENDENCY_MANIFEST_PATTERNS.some((pattern) => pattern.test(options.filePath))) {
         return { category: 'global', reason: 'path is a dependency manifest' };
     }
-    const globalFile = categorizeGlobalFile(options.filePath);
-    if (globalFile && !testContext) {
-        return globalFile;
+    if (!testLike && !fixtureData && isDocumentation(options.filePath)) {
+        return { category: 'global', reason: 'path is documentation' };
+    }
+    const configuration = CONFIGURATION_PATH_PATTERN.test(options.filePath);
+    const testContext = testLike || namesTestCode(options.filePath);
+    if (configuration && !testContext) {
+        return { category: 'global', reason: 'path is runtime or tool configuration' };
     }
     if (isSharedTestHelper(options.filePath, options.structuralPatterns, testContext)) {
         return {
             category: 'shared_test_helper_or_harness',
             reason: 'path matches the frozen shared test helper or harness policy'
         };
+    }
+    if (testLike && configuration) {
+        return { category: 'shared_test_helper_or_harness', reason: 'path configures the test harness' };
     }
     if (testLike) {
         if (options.operation === 'added' || options.operation === 'deleted' || options.operation === 'type_changed') {
@@ -300,8 +322,8 @@ function categorizeFile(options: {
             reason: `existing leaf test delta ${options.changedLines} is within frozen threshold ${options.structuralThreshold}`
         };
     }
-    if (globalFile) {
-        return globalFile;
+    if (configuration) {
+        return { category: 'global', reason: 'path is runtime or tool configuration' };
     }
     if (SOURCE_FILE_PATTERN.test(options.filePath) || PRODUCTION_PATH_PATTERN.test(options.filePath)) {
         return { category: 'production', reason: 'path is production runtime source' };
@@ -313,10 +335,8 @@ function namesTestCode(filePath: string): boolean {
     return TEST_CODE_TOKEN_PATTERN.test(filePath) || TEST_CODE_CAMEL_PATTERN.test(filePath);
 }
 
-function isUnderSourceRoot(filePath: string): boolean {
-    const lowerPath = filePath.toLowerCase();
-    return PRODUCTION_PATH_PATTERN.test(filePath)
-        || DEFAULT_RUNTIME_ROOTS.some((root) => lowerPath.startsWith(root.toLowerCase()));
+function isDocumentation(filePath: string): boolean {
+    return DOCUMENTATION_FOLDER_PATTERN.test(filePath) || isDocumentationLikePath(filePath);
 }
 
 function isSharedTestHelper(filePath: string, structuralPatterns: readonly RegExp[], testContext: boolean): boolean {
@@ -330,20 +350,7 @@ function isSharedTestHelper(filePath: string, structuralPatterns: readonly RegEx
     return testContext
         || matched.some((pattern) => !DEFAULT_STRUCTURAL_PATTERN_SOURCES.has(pattern.source))
         || !SOURCE_FILE_PATTERN.test(filePath)
-        || !isUnderSourceRoot(filePath);
-}
-
-function categorizeGlobalFile(filePath: string): { category: ReviewRemediationDeltaCategory; reason: string } | null {
-    if (GLOBAL_PATH_PATTERN.test(filePath)) {
-        return { category: 'global', reason: 'path changes a global config, template, workflow, or documentation contract' };
-    }
-    if (CONFIGURATION_PATH_PATTERN.test(filePath)) {
-        return { category: 'global', reason: 'path is runtime or tool configuration' };
-    }
-    if (isDocumentationLikePath(filePath)) {
-        return { category: 'global', reason: 'path is documentation' };
-    }
-    return null;
+        || !SOURCE_ROOT_PATTERN.test(filePath);
 }
 
 function classifyFromBaseline(options: {
@@ -612,7 +619,7 @@ export function classifyReviewRemediationDelta(
         taskCriteriaChanged: modeGuards.taskCriteriaChanged,
         policyChanged: modeGuards.policyChanged,
         scopeMembershipChanged: !delta.scope.membership_unchanged,
-        uncertainCrossFileImpact: options.uncertainCrossFileImpact,
+        uncertainCrossFileImpact: options.uncertainCrossFileImpact === true || modeGuards.uncertainCrossFileImpact === true,
         existingFullReviewReasons: delta.full_review_reasons
     });
     const deltaWithoutHash = { ...delta } as Omit<ReviewRemediationDeltaClassification, 'classification_sha256'>

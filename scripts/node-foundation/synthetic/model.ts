@@ -22,7 +22,8 @@ export const FILE_ROLES = Object.freeze([
     'DB_MIGRATION',
     'AUTH',
     'INFRA',
-    'DOCS'
+    'DOCS',
+    'GENERATED'
 ] as const);
 
 export type FileRole = typeof FILE_ROLES[number];

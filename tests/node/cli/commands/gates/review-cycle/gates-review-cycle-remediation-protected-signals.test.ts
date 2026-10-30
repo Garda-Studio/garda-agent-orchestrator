@@ -49,6 +49,7 @@ function runRemediationScenario(options: {
     unchangedScopeFiles?: Readonly<Record<string, string>>;
     requiredReviews: Record<string, boolean>;
     preflightTriggers: Record<string, unknown>;
+    corruptPathsConfig?: boolean;
 }): ScenarioResult {
     const repoRoot = createTempRepo();
     // The shared review-cycle fixture treats every file as a security trigger; use the shipped triggers instead.
@@ -84,6 +85,9 @@ function runRemediationScenario(options: {
         profilePolicySnapshot,
         unchangedScopeFiles: options.unchangedScopeFiles
     });
+    if (options.corruptPathsConfig) {
+        fs.writeFileSync(path.join(getOrchestratorRoot(repoRoot), 'live', 'config', 'paths.json'), '{ "triggers": ', 'utf8');
+    }
     const mutableBaselinePath = path.join(reviewsRoot, `${options.taskId}-${options.reviewType}-remediation-baseline.json`);
     const baselineSha256 = fileSha256(mutableBaselinePath);
     assert.ok(baselineSha256);
@@ -241,15 +245,43 @@ test('an unreadable paths.json keeps the task-wide preflight triggers instead of
         fs.mkdirSync(path.dirname(pathsConfig), { recursive: true });
         fs.writeFileSync(pathsConfig, '{ "triggers": ', 'utf8');
         const preflightPayload = { changed_files: ['src/invoice.ts'], triggers: { security: true }, required_reviews: { code: true } };
-        const triggers = resolveRemediationDeltaReviewTriggers({
+        const resolved = resolveRemediationDeltaReviewTriggers({
             repoRoot,
             remediationDeltaFiles: ['src/invoice.ts'],
             profilePolicySnapshot: { review_trigger_policy: DEFAULT_REVIEW_TRIGGER_POLICY },
             preflightPayload
         });
-        assert.equal(triggers, preflightPayload);
+        assert.equal(resolved.triggersPayload, preflightPayload);
+        assert.equal(resolved.classified, false);
     } finally {
         fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+});
+
+test('remediation falls back to FULL when the delta cannot be classified, even with no protected preflight signal', () => {
+    const result = runRemediationScenario({
+        taskId: 'T-R7-1-unclassified-delta',
+        reviewType: 'code',
+        remediatedFile: 'src/invoice.ts',
+        requiredReviews: { code: true, test: true },
+        preflightTriggers: {},
+        corruptPathsConfig: true
+    });
+    try {
+        assertFull(result, /cross-file remediation impact is uncertain/u);
+        assert.equal(result.decision.modePolicyValidationInputs?.uncertainCrossFileImpact, true);
+        const decision = resolveAuthoritativeReviewRemediationDecision({
+            taskId: result.taskId,
+            currentReviewType: result.decision.currentReviewType,
+            classification: result.decision.classification,
+            modePolicyValidationInputs: result.decision.modePolicyValidationInputs,
+            requiredReviews: result.requiredReviews,
+            reviewExecutionPolicyMode: 'strict_sequential'
+        });
+        assert.equal(decision.lane_decisions.find((entry) => entry.review_type === 'code')?.mode, 'FULL',
+            JSON.stringify(decision.lane_decisions));
+    } finally {
+        cleanup(result);
     }
 });
 

@@ -48,7 +48,9 @@ export interface RoleExpectation {
     effect: RerunEffect;
 }
 
-export function expectedForRole(role: FileRole, operation: 'modified' | 'added', changedLines: number): RoleExpectation {
+export type FileOperation = 'modified' | 'added' | 'deleted';
+
+export function expectedForRole(role: FileRole, operation: FileOperation, changedLines: number): RoleExpectation {
     switch (role) {
         case 'PROD':
             return { isTest: false, domainLane: null, effect: 'current_lane' };
@@ -56,7 +58,7 @@ export function expectedForRole(role: FileRole, operation: 'modified' | 'added',
             return {
                 isTest: true,
                 domainLane: null,
-                effect: operation === 'added' || changedLines > CONTRACT.testRefactorChangedLinesThreshold
+                effect: operation !== 'modified' || changedLines > CONTRACT.testRefactorChangedLinesThreshold
                     ? 'refactor_test'
                     : 'current_lane'
             };
@@ -65,6 +67,7 @@ export function expectedForRole(role: FileRole, operation: 'modified' | 'added',
             return { isTest: true, domainLane: null, effect: 'code_refactor_test' };
         case 'CONFIG':
         case 'DOCS':
+        case 'GENERATED':
             return { isTest: false, domainLane: null, effect: 'all_required' };
         case 'DEP_MANIFEST':
             return { isTest: false, domainLane: 'dependency', effect: 'all_required' };
@@ -85,7 +88,8 @@ export const PROTECTED_ROLES: readonly FileRole[] = Object.freeze(['API', 'DB_MI
 const TEST_CATEGORY_ORDER: readonly RemediationCategory[] = ['leaf_test', 'structural_test', 'shared_test_helper_or_harness'];
 
 /** Remediation category the contract assigns to one changed file of a role. */
-export function expectedFileCategory(role: FileRole, operation: 'modified' | 'added', changedLines: number): RemediationCategory {
+export function expectedFileCategory(role: FileRole, operation: FileOperation, changedLines: number): RemediationCategory {
+    if (role === 'GENERATED') return 'generated_churn';
     switch (expectedForRole(role, operation, changedLines).effect) {
         case 'current_lane':
             return role === 'UNIT_TEST' ? 'leaf_test' : 'production';
@@ -154,9 +158,10 @@ export interface RerunCase {
 }
 
 function lanesForCategory(category: RemediationCategory, failedLane: ReviewLane, required: readonly ReviewLane[]): ReviewLane[] {
+    // Only a failed lane that is no longer required falls back to every required lane.
     const keepOrFallBack = (lanes: readonly ReviewLane[]): ReviewLane[] => {
         const selected = required.filter((lane) => lanes.includes(lane));
-        return selected.length > 0 ? selected : [...required];
+        return selected.length > 0 || required.includes(failedLane) ? selected : [...required];
     };
     switch (CATEGORY_EFFECT[category]) {
         case 'current_lane':
