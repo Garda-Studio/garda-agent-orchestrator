@@ -5,8 +5,8 @@ import * as path from 'node:path';
 
 import { readKnownFindings } from '../../../../../../scripts/node-foundation/synthetic/stand';
 import {
+    compareScenario,
     generateScenario,
-    isExplainedByKnownPathFinding,
     runScenario,
     type EngineScenario
 } from '../../../../synthetic/engine/remediation-engine';
@@ -42,13 +42,48 @@ test('known engine findings still reproduce, so their entries are not stale', { 
     }
 });
 
+test('the engine reports wrong decisions of lanes other than the failed one', () => {
+    const scenario: EngineScenario = {
+        id: 'wrong-lane-decisions', stack: 'python', failedLane: 'infra', requiredLanes: ['code', 'infra', 'test'],
+        scope: [{ role: 'TEST_FIXTURE', path: 'tests/fixtures/invoice.json', lines: 10 }],
+        fix: [{ role: 'TEST_FIXTURE', path: 'tests/fixtures/invoice.json', operation: 'modified', changedLines: 10 }]
+    };
+    const expected = {
+        category: 'shared_test_helper_or_harness', failedLaneMode: 'DELTA' as const,
+        invalidatedLanes: scenario.requiredLanes, ruleCoversFailedLane: false
+    };
+    const rerunLane = (lane: string, mode: string) => ({ lane, mode, invalidated: true, reuseEligible: false, satisfied: false });
+    const observed = {
+        category: expected.category, failedLaneMode: 'DELTA', failedLaneReason: '', fullReviewReasons: [],
+        invalidatedLanes: ['code', 'infra', 'test'],
+        laneDecisions: [rerunLane('code', 'FULL'), rerunLane('infra', 'DELTA'), rerunLane('test', 'FULL')]
+    };
+    assert.deepEqual(compareScenario(scenario, expected, observed), []);
+    const idsWith = (lane: ReturnType<typeof rerunLane>) => compareScenario(scenario, expected,
+        { ...observed, laneDecisions: [lane, ...observed.laneDecisions.slice(1)] }).map((finding) => finding.id);
+    assert.deepEqual(idsWith({ lane: 'code', mode: 'REUSE', invalidated: true, reuseEligible: false, satisfied: true }),
+        ['engine:lane-state:pending->satisfied:lane-code', 'engine:lane-mode:FULL->REUSE:lane-code']);
+    assert.deepEqual(idsWith({ lane: 'code', mode: 'FULL', invalidated: false, reuseEligible: true, satisfied: false }),
+        ['engine:lane-state:rerun->reuse-pending:lane-code']);
+    assert.deepEqual(idsWith(rerunLane('code', 'DELTA')), ['engine:lane-mode:FULL->DELTA:lane-code']);
+});
+
+test('generated scenarios reach deletions, five-file fixes and every failed lane class', () => {
+    const scenarios = Array.from({ length: 2000 }, (_, seed) => generateScenario(seed));
+    const operations = new Set(scenarios.flatMap((scenario) => scenario.fix.map((edit) => edit.operation)));
+    assert.deepEqual([...operations].sort(), ['added', 'deleted', 'modified']);
+    assert.ok(scenarios.some((scenario) => scenario.fix.length === 5));
+    assert.ok(scenarios.some((scenario) => scenario.fix.some((edit) => edit.role === 'GENERATED')));
+    const failedLanes = new Set(scenarios.map((scenario) => scenario.failedLane));
+    for (const lane of ['code', 'db', 'security', 'refactor', 'api', 'performance', 'infra', 'dependency', 'test']) {
+        assert.ok(failedLanes.has(lane as EngineScenario['failedLane']), lane);
+    }
+});
+
 test('sampled engine scenarios report only known findings', { timeout: 300_000 }, () => {
     const knownIds = readKnownFindings(DATA_ROOT).map((entry) => entry.id);
-    const unexplained = SAMPLE_SEEDS.flatMap((seed) => {
-        const scenario = generateScenario(seed);
-        return runScenario(scenario).findings
-            .filter((finding) => !knownIds.includes(finding.id) && !isExplainedByKnownPathFinding(scenario, knownIds))
-            .map((finding) => `seed ${seed}: ${finding.kind} ${finding.id}: ${finding.summary}`);
-    });
+    const unexplained = SAMPLE_SEEDS.flatMap((seed) => runScenario(generateScenario(seed)).findings
+        .filter((finding) => !knownIds.includes(finding.id))
+        .map((finding) => `seed ${seed}: ${finding.kind} ${finding.id}: ${finding.summary}`));
     assert.deepEqual(unexplained, []);
 });

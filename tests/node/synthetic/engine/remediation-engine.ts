@@ -49,7 +49,7 @@ export interface ScopeFile {
 export interface FixEdit {
     role: FileRole;
     path: string;
-    operation: 'modified' | 'added';
+    operation: 'modified' | 'added' | 'deleted';
     changedLines: number;
 }
 
@@ -67,6 +67,7 @@ export interface EngineObservation {
     failedLaneMode: string;
     failedLaneReason: string;
     invalidatedLanes: string[];
+    laneDecisions: Array<{ lane: string; mode: string; invalidated: boolean; reuseEligible: boolean; satisfied: boolean }>;
     fullReviewReasons: string[];
 }
 
@@ -106,14 +107,14 @@ export function generateScenario(seed: number): EngineScenario {
     const random = createRandom(seed);
     const stack = pick(random, STACK_ADAPTERS);
     const scope: ScopeFile[] = [];
-    const scopeSize = 2 + Math.floor(random() * 5);
+    const scopeSize = 2 + Math.floor(random() * 7);
     for (let attempt = 0; attempt < 20 && scope.length < scopeSize; attempt += 1) {
         const role = pick(random, FILE_ROLES);
         const file = pick(random, stack.paths[role]);
         if (!scope.some((entry) => entry.path === file)) scope.push({ role, path: file, lines: 5 + Math.floor(random() * 60) });
     }
     const fix: FixEdit[] = [];
-    const fixSize = 1 + Math.floor(random() * 3);
+    const fixSize = 1 + Math.floor(random() * 5);
     for (let attempt = 0; attempt < 20 && fix.length < fixSize; attempt += 1) {
         if (random() < 0.15) {
             const role = pick(random, FILE_ROLES);
@@ -124,10 +125,19 @@ export function generateScenario(seed: number): EngineScenario {
         }
         const target = pick(random, scope);
         if (!fix.some((entry) => entry.path === target.path)) {
-            fix.push({ role: target.role, path: target.path, operation: 'modified', changedLines: pick(random, LINE_STEPS) });
+            const deleted = random() < 0.1;
+            fix.push({
+                role: target.role,
+                path: target.path,
+                operation: deleted ? 'deleted' : 'modified',
+                changedLines: deleted ? target.lines : pick(random, LINE_STEPS)
+            });
         }
     }
-    const requiredLanes = requiredLanesForScope(scope);
+    const lanes = new Set<ReviewLane>(requiredLanesForScope(scope));
+    if (random() < 0.3) lanes.add('refactor');
+    if (random() < 0.2) lanes.add('performance');
+    const requiredLanes = REVIEW_LANES.filter((lane) => lanes.has(lane));
     return { id: `seed-${seed}`, stack: stack.id, failedLane: pick(random, requiredLanes), requiredLanes, scope, fix };
 }
 
@@ -201,6 +211,8 @@ export function observeScenario(scenario: EngineScenario): EngineObservation {
             fs.mkdirSync(path.dirname(target), { recursive: true });
             if (edit.operation === 'added') {
                 fs.writeFileSync(target, fileContent(edit.path, edit.changedLines), 'utf8');
+            } else if (edit.operation === 'deleted') {
+                fs.rmSync(target);
             } else {
                 const lines = scenario.scope.find((entry) => entry.path === edit.path)?.lines ?? 0;
                 fs.appendFileSync(target, fileContent(edit.path, edit.changedLines, lines), 'utf8');
@@ -256,6 +268,13 @@ export function observeScenario(scenario: EngineScenario): EngineObservation {
                 : failedLaneDecision?.satisfied ? 'SATISFIED' : failedLaneDecision?.mode ?? 'MISSING',
             failedLaneReason: failedLaneDecision ? `${failedLaneDecision.reason_code}: ${failedLaneDecision.reason}` : '',
             invalidatedLanes: REVIEW_LANES.filter((lane) => decision.invalidated_review_types.includes(lane)),
+            laneDecisions: decision.lane_decisions.map((entry) => ({
+                lane: entry.review_type,
+                mode: entry.mode,
+                invalidated: entry.invalidated,
+                reuseEligible: entry.reuse_eligible,
+                satisfied: entry.satisfied
+            })),
             fullReviewReasons: classification.delta?.full_review_reasons
                 ?? (classification.classification ? [classification.classification.reason] : [])
         };
@@ -299,12 +318,39 @@ export function compareScenario(scenario: EngineScenario, expected: EngineExpect
             summary: `reviews re-opened without need: ${extra.join(', ')}`, detail
         });
     }
+    findings.push(...compareLaneDecisions(scenario, expected, observed));
     return findings;
 }
 
-/** An engine finding is explained when a changed file already has an open path-layer finding. */
-export function isExplainedByKnownPathFinding(scenario: EngineScenario, knownIds: readonly string[]): boolean {
-    return scenario.fix.some((edit) => knownIds.some((id) => id.startsWith(`path:${scenario.stack}:${edit.role}:${edit.path}:`)));
+/** Every required lane, not only the failed one: no receipts exist yet, so nothing may count as reused or satisfied. */
+function compareLaneDecisions(scenario: EngineScenario, expected: EngineExpectation, observed: EngineObservation): StandFinding[] {
+    const detail = { scenario, expected, observed };
+    const findings: StandFinding[] = [];
+    for (const lane of observed.laneDecisions) {
+        const rerun = (expected.invalidatedLanes as string[]).includes(lane.lane);
+        if (lane.satisfied || lane.mode === 'REUSE') {
+            findings.push({
+                id: signature('lane-state', 'pending', lane.satisfied ? 'satisfied' : 'reuse', `lane-${lane.lane}`),
+                layer: 'engine', kind: 'safety',
+                summary: `${lane.lane} review counts as done before any evidence exists`, detail
+            });
+        }
+        if (lane.invalidated !== rerun || lane.reuseEligible === rerun) {
+            findings.push({
+                id: signature('lane-state', rerun ? 'rerun' : 'reuse-pending', rerun ? 'reuse-pending' : 'rerun', `lane-${lane.lane}`),
+                layer: 'engine', kind: rerun ? 'safety' : 'economy',
+                summary: `${lane.lane} review decision disagrees with the rerun set`, detail
+            });
+        }
+        if (rerun && lane.lane !== scenario.failedLane && lane.mode !== 'FULL') {
+            findings.push({
+                id: signature('lane-mode', 'FULL', lane.mode, `lane-${lane.lane}`),
+                layer: 'engine', kind: 'safety',
+                summary: `re-opened ${lane.lane} review runs ${lane.mode}; only the failed review may run DELTA`, detail
+            });
+        }
+    }
+    return findings;
 }
 
 export function runScenario(scenario: EngineScenario): { expected: EngineExpectation; observed: EngineObservation; findings: StandFinding[] } {

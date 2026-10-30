@@ -8,7 +8,6 @@ import { readKnownFindings } from '../../../scripts/node-foundation/synthetic/st
 import type { StandFinding } from '../../../scripts/node-foundation/synthetic/model';
 import {
     generateScenario,
-    isExplainedByKnownPathFinding,
     minimizeScenario,
     runScenario,
     type EngineScenario
@@ -31,7 +30,7 @@ test('random remediation scenarios match the review contract', { timeout: 3_600_
     for (let offset = 0; offset < count; offset += 1) {
         const scenario = generateScenario(firstSeed + offset);
         for (const finding of runScenario(scenario).findings) {
-            if (knownIds.includes(finding.id) || isExplainedByKnownPathFinding(scenario, knownIds)) {
+            if (knownIds.includes(finding.id)) {
                 explained.push(finding);
             } else if (!seenUnexplained.has(finding.id)) {
                 seenUnexplained.add(finding.id);
