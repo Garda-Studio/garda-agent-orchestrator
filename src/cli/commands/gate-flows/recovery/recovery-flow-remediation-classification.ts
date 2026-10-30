@@ -1,6 +1,7 @@
 import { DEFAULT_REVIEW_TRIGGER_POLICY } from '../../../../policy/review-trigger-policy';
 import {
     resolveReviewDependencyDownstreamReachability,
+    reviewDependenciesInvalidateDownstream,
     type CompiledReviewDependencyGraph
 } from '../../../../core/review-dependency-graph';
 import { normalizeChangedFiles } from './recovery-flow-shared';
@@ -148,6 +149,9 @@ function expandInvalidatedReviewTypes(
     )];
     if (!dependencyGraph || normalizedSeeds.length === 0) {
         return normalizedSeeds.sort();
+    }
+    if (!reviewDependenciesInvalidateDownstream(dependencyGraph)) {
+        return dependencyGraph.preparation_order.filter((reviewType) => normalizedSeeds.includes(reviewType));
     }
     return resolveReviewDependencyDownstreamReachability(
         dependencyGraph,

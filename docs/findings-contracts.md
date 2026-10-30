@@ -392,7 +392,10 @@ inspect each resolvable prior finding.
 
 The actual content diff still determines remediation category and affected
 review lanes. Mandatory reinspection does not invalidate independent lanes;
-the frozen dependency graph still controls downstream invalidation. When an
+the frozen dependency graph still controls downstream invalidation, except for
+`strict_sequential` without a graph declared by the profile: there the order only
+says when a review may start, so lanes between re-opened ones keep their results
+and are reused in order. When an
 original file mapping cannot be resolved safely, including legacy baselines
 without that mapping, Garda selects FULL before rerun setup rather than failing
 while building a DELTA context.

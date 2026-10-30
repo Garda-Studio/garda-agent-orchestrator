@@ -32,6 +32,8 @@ Each finding has a stable id and a kind:
 - `safety`: Garda does less review work than the contract requires.
 - `economy`: Garda spends review work the contract does not require.
 
+The engine runs with the review dependency graph every task gets by default (`strict_sequential` without a declared graph). Graphs a profile declares are covered by `review-remediation-rerun-policy.test.ts`.
+
 `known-findings.json` lists open findings with a note. A run fails on any finding missing from the list and on any listed finding that no longer reproduces, so fixes must remove their entries. Engine findings are identified by root cause and need their own entry; `known-engine-scenarios.json` holds a minimized reproduction for each, and the normal suite checks that they still reproduce. An open path finding does not explain an engine finding on the same file.
 
 ## Corpus

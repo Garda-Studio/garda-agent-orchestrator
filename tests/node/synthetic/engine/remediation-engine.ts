@@ -9,6 +9,7 @@ import {
 } from '../../cli/commands/gates/review-cycle/gates-review-cycle-fixtures';
 import { buildLeafTestDeltaClassification } from '../../gates/next-step/next-step-benchmark-remediation-fixture';
 import { resolveRuntimeDecisionInputs } from '../../../../src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle';
+import { compileReviewDependencyGraph } from '../../../../src/core/review-dependency-graph';
 import { resolveAuthoritativeReviewRemediationDecision } from '../../../../src/gates/review-remediation/review-remediation-recovery-routing';
 import { buildDefaultReviewRemediationModePolicy } from '../../../../src/policy/review-remediation-mode-policy';
 import { buildDefaultReviewRemediationRerunPolicy } from '../../../../src/policy/review-remediation-rerun-policy';
@@ -257,7 +258,14 @@ export function observeScenario(scenario: EngineScenario): EngineObservation {
             classification: inputs.classification,
             modePolicyValidationInputs: inputs.modePolicyValidationInputs,
             requiredReviews,
-            reviewExecutionPolicyMode: 'strict_sequential'
+            reviewExecutionPolicyMode: 'strict_sequential',
+            // Every task carries this graph unless its profile declares one.
+            reviewDependencyGraph: compileReviewDependencyGraph({
+                catalogLaneIds: [...REVIEW_LANES],
+                activeLaneIds: [...REVIEW_LANES],
+                requiredReviewIds: scenario.requiredLanes,
+                mode: 'strict_sequential'
+            })
         });
         const classification = inputs.classification as { source: string; delta?: { full_review_reasons: string[] };
             classification?: { reason: string } };

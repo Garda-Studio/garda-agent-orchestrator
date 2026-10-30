@@ -96,6 +96,14 @@ export function bindFullSuiteValidationBarrier<
 }
 
 /**
+ * `strict_sequential` without a declared graph puts every review after all earlier ones. That order
+ * says when a review may start, not what it depends on, so re-running a review re-opens nothing else.
+ */
+export function reviewDependenciesInvalidateDownstream(dependencyGraph: CompiledReviewDependencyGraph): boolean {
+    return dependencyGraph.source === 'profile' || dependencyGraph.mode !== 'strict_sequential';
+}
+
+/**
  * Expands changed review lanes through the immutable dependency DAG.
  * Dependencies point from a downstream lane to its direct upstream lanes, so
  * invalidation walks the reverse edge direction and returns graph-order output.

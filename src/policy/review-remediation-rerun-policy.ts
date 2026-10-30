@@ -5,6 +5,7 @@ import {
 } from '../core/review-execution-policy';
 import {
     resolveReviewDependencyDownstreamReachability,
+    reviewDependenciesInvalidateDownstream,
     type CompiledReviewDependencyGraph
 } from '../core/review-dependency-graph';
 import { REVIEW_CAPABILITY_KEYS, type ReviewCapabilityKey } from '../core/review-capabilities';
@@ -354,7 +355,9 @@ export function resolveReviewRemediationRerunLanes(options: {
         const selected = new Set([...orderedRerunLanes, currentReviewType]);
         orderedRerunLanes = requiredReviewTypes.filter(reviewType => selected.has(reviewType));
     }
-    if (options.reviewDependencyGraph && orderedRerunLanes.length < requiredReviewTypes.length) {
+    if (options.reviewDependencyGraph
+        && reviewDependenciesInvalidateDownstream(options.reviewDependencyGraph)
+        && orderedRerunLanes.length < requiredReviewTypes.length) {
         const requiredSet = new Set(requiredReviewTypes);
         orderedRerunLanes = resolveReviewDependencyDownstreamReachability(
             options.reviewDependencyGraph,

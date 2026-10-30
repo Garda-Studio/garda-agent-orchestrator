@@ -527,6 +527,42 @@ test('expands remediation seeds through a frozen custom graph while preserving i
     assert.match(selection.reason, /expands through affected downstream graph lanes/u);
 });
 
+test('the launch order of strict_sequential re-opens nothing; dependencies of other modes still do', () => {
+    const lanes = ['code', 'security', 'refactor', 'test'];
+    const requiredReviews = Object.fromEntries(lanes.map((lane) => [lane, true]));
+    const resolve = (mode: 'strict_sequential' | 'test_after_code', category: 'leaf_test' | 'shared_test_helper_or_harness', currentReviewType: string): string[] =>
+        resolveReviewRemediationRerunLanes({
+            policy: buildDefaultReviewRemediationRerunPolicy(),
+            category,
+            currentReviewType,
+            requiredReviews,
+            reviewExecutionPolicyMode: mode,
+            reviewDependencyGraph: compileReviewDependencyGraph({
+                catalogLaneIds: lanes, activeLaneIds: lanes, requiredReviewIds: lanes, mode
+            })
+        }).ordered_rerun_lanes;
+
+    assert.deepEqual(resolve('strict_sequential', 'leaf_test', 'code'), ['code']);
+    assert.deepEqual(resolve('strict_sequential', 'shared_test_helper_or_harness', 'test'), ['code', 'refactor', 'test']);
+    assert.deepEqual(resolve('test_after_code', 'leaf_test', 'code'), ['code', 'test']);
+});
+
+test('a declared graph expands remediation even in strict_sequential mode', () => {
+    const lanes = ['code', 'security', 'test'];
+    const selection = resolveReviewRemediationRerunLanes({
+        policy: buildDefaultReviewRemediationRerunPolicy(),
+        category: 'leaf_test',
+        currentReviewType: 'code',
+        requiredReviews: Object.fromEntries(lanes.map((lane) => [lane, true])),
+        reviewExecutionPolicyMode: 'strict_sequential',
+        reviewDependencyGraph: compileReviewDependencyGraph({
+            catalogLaneIds: lanes, activeLaneIds: lanes, requiredReviewIds: lanes, mode: 'strict_sequential',
+            declaration: { preparation_order: lanes, dependencies: { test: ['code'] } }
+        })
+    });
+    assert.deepEqual(selection.ordered_rerun_lanes, ['code', 'test']);
+});
+
 test('resolves legacy snapshots conservatively to all required lanes for every category', () => {
     const resolution = resolveReviewRemediationRerunPolicyFromSnapshot({ schema_version: 1 });
     assert.equal(resolution.legacy_fallback, true);
