@@ -15,7 +15,7 @@ export interface StackAdapter {
 
 const SHARED = {
     INFRA: ['Dockerfile', '.github/workflows/ci.yml'],
-    DOCS: ['docs/orders.md', 'docs/setup.md', 'docs/test-setup.md', 'src/README.md', 'src/docs/index.html', 'packages/ui/docs/example.ts']
+    DOCS: ['docs/orders.md', 'docs/setup.md', 'docs/test-setup.md', 'src/README.md', 'src/docs/index.html', 'packages/ui/docs/example.ts', 'src/docs/jest.setup.md']
 } as const;
 
 export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
@@ -24,14 +24,14 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
         paths: {
             PROD: ['orders/invoice.py', 'src/orders/invoice.py'],
             UNIT_TEST: ['tests/test_invoice.py', 'orders/invoice_test.py'],
-            TEST_HELPER: ['tests/helpers/factories.py', 'conftest.py'],
+            TEST_HELPER: ['tests/helpers/factories.py', 'conftest.py', 'tests/utils.py', 'features/steps/invoice_steps.py', 'features/environment.py'],
             TEST_FIXTURE: ['tests/fixtures/invoice.json'],
-            CONFIG: ['config/settings.yaml', 'orders/settings.py', 'project/settings/production.py'],
+            CONFIG: ['config/settings.yaml', 'orders/settings.py', 'project/settings/production.py', 'project/settings_prod.py', 'project/local_settings.py'],
             DEP_MANIFEST: ['pyproject.toml', 'requirements.txt', 'setup.py'],
             API: ['orders/routes/invoices.py'],
             DB_MIGRATION: ['migrations/0001_initial.sql'],
             AUTH: ['orders/auth/session.py'],
-            GENERATED: ['orders/gen/invoice_pb2.py'],
+            GENERATED: ['orders/gen/invoice_pb2.py', 'third_party/orders/invoice.py'],
             ...SHARED
         },
         unexpressible: []
@@ -39,16 +39,16 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
     {
         id: 'go',
         paths: {
-            PROD: ['internal/invoice/invoice.go', 'cmd/orders/main.go'],
+            PROD: ['internal/invoice/invoice.go', 'cmd/orders/main.go', 'internal/build/version.go'],
             UNIT_TEST: ['internal/invoice/invoice_test.go'],
-            TEST_HELPER: ['internal/invoice/helpers_test.go'],
+            TEST_HELPER: ['internal/invoice/helpers_test.go', 'internal/testutil/server.go'],
             TEST_FIXTURE: ['internal/invoice/testdata/rounding.json'],
             CONFIG: ['config/orders.yaml'],
             DEP_MANIFEST: ['go.mod'],
             API: ['internal/api/invoice_handler.go'],
             DB_MIGRATION: ['migrations/0001_init.sql'],
             AUTH: ['internal/auth/session.go'],
-            GENERATED: ['internal/gen/invoice.pb.go'],
+            GENERATED: ['internal/gen/invoice.pb.go', 'vendor/github.com/acme/orders/invoice.go', 'internal/invoice/wire_gen.go'],
             ...SHARED
         },
         unexpressible: []
@@ -56,9 +56,9 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
     {
         id: 'rust',
         paths: {
-            PROD: ['src/lib.rs', 'crates/orders/src/invoice.rs'],
+            PROD: ['src/lib.rs', 'crates/orders/src/invoice.rs', 'crates/gen/src/lib.rs'],
             UNIT_TEST: ['tests/total.rs'],
-            TEST_HELPER: ['tests/common/mod.rs'],
+            TEST_HELPER: ['tests/common/mod.rs', 'crates/orders/tests/common.rs'],
             TEST_FIXTURE: ['tests/fixtures/invoice.json'],
             CONFIG: ['config/default.toml'],
             DEP_MANIFEST: ['Cargo.toml'],
@@ -99,7 +99,7 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
         paths: {
             PROD: ['src/Orders/Invoice.cs'],
             UNIT_TEST: ['tests/Orders.Tests/InvoiceTests.cs'],
-            TEST_HELPER: ['tests/Orders.Tests/Helpers/InvoiceBuilder.cs'],
+            TEST_HELPER: ['tests/Orders.Tests/Helpers/InvoiceBuilder.cs', 'tests/Orders.Tests/TestBase.cs', 'Orders.Specs/Steps/InvoiceSteps.cs'],
             TEST_FIXTURE: ['tests/Orders.Tests/Fixtures/invoice.json'],
             CONFIG: ['src/Orders/appsettings.json', 'src/Orders/web.config'],
             DEP_MANIFEST: ['src/Orders/Orders.csproj'],
@@ -115,8 +115,8 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
         id: 'java-maven',
         paths: {
             PROD: ['src/main/java/orders/Invoice.java'],
-            UNIT_TEST: ['src/test/java/orders/InvoiceTest.java'],
-            TEST_HELPER: ['src/test/java/orders/support/InvoiceFixtures.java'],
+            UNIT_TEST: ['src/test/java/orders/InvoiceTest.java', 'src/test/java/orders/config/InvoiceTest.java'],
+            TEST_HELPER: ['src/test/java/orders/support/InvoiceFixtures.java', 'src/test/java/orders/TestUtils.java', 'src/test/java/orders/AbstractIntegrationTest.java'],
             TEST_FIXTURE: ['src/test/resources/fixtures/invoice.json'],
             CONFIG: ['src/main/resources/application.yml'],
             DEP_MANIFEST: ['pom.xml'],
@@ -135,7 +135,7 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
             UNIT_TEST: ['src/test/kotlin/orders/InvoiceTest.kt'],
             TEST_HELPER: ['src/test/kotlin/orders/helpers/InvoiceBuilders.kt'],
             TEST_FIXTURE: ['src/test/resources/fixtures/invoice.json'],
-            CONFIG: ['src/main/resources/application.conf'],
+            CONFIG: ['src/main/resources/application.conf', 'buildSrc/src/main/kotlin/java-conventions.gradle.kts'],
             DEP_MANIFEST: ['build.gradle.kts', 'settings.gradle.kts'],
             API: ['src/main/kotlin/orders/routes/InvoiceRoutes.kt'],
             DB_MIGRATION: ['src/main/resources/db/migration/V1__init.sql'],
@@ -216,16 +216,16 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
     {
         id: 'node-ts',
         paths: {
-            PROD: ['src/invoice.ts', 'src/helpers/format.ts'],
-            UNIT_TEST: ['src/invoice.test.ts', 'tests/invoice.test.ts', 'cypress/e2e/invoice.cy.ts'],
-            TEST_HELPER: ['tests/helpers/render.ts', 'cypress/support/commands.ts', 'cypress/plugins/index.js', 'jest.setup.ts'],
+            PROD: ['src/invoice.ts', 'src/helpers/format.ts', 'src/build/compiler.ts', 'packages/build/src/index.ts', 'apps/web/src/app/docs/page.tsx'],
+            UNIT_TEST: ['src/invoice.test.ts', 'tests/invoice.test.ts', 'cypress/e2e/invoice.cy.ts', 'docs/components/Invoice.test.tsx'],
+            TEST_HELPER: ['tests/helpers/render.ts', 'cypress/support/commands.ts', 'cypress/plugins/index.js', 'jest.setup.ts', 'src/test-utils.tsx', 'packages/test-utils/src/render.tsx', 'features/step-definitions/invoice.steps.ts'],
             TEST_FIXTURE: ['tests/fixtures/invoice.json'],
             CONFIG: ['config/default.json', 'vite.config.ts', 'karma.conf.js'],
             DEP_MANIFEST: ['package.json'],
             API: ['src/routes/invoices.ts'],
             DB_MIGRATION: ['migrations/001_init.sql'],
             AUTH: ['src/auth/session.ts'],
-            GENERATED: ['src/generated/client.ts'],
+            GENERATED: ['src/generated/client.ts', 'node_modules/acme/index.js', 'packages/ui/build/index.js', 'src/invoice_generated.ts'],
             ...SHARED
         },
         unexpressible: []
@@ -235,7 +235,7 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
         paths: {
             PROD: ['src/Orders/Invoice.php'],
             UNIT_TEST: ['tests/Orders/InvoiceTest.php'],
-            TEST_HELPER: ['tests/Support/InvoiceFactory.php'],
+            TEST_HELPER: ['tests/Support/InvoiceFactory.php', 'tests/TestCase.php', 'tests/bootstrap.php'],
             TEST_FIXTURE: ['tests/Fixtures/invoice.json'],
             CONFIG: ['config/orders.php'],
             DEP_MANIFEST: ['composer.json'],

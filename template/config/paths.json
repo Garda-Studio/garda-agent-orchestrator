@@ -153,8 +153,11 @@
       "(^|/)spec/(?:[^/]+/)*[^/]+\\.rb$",
       "(^|/)spec/fixtures/",
       "(^|/)cypress/",
-      "(^|/)features/(?:support|step_definitions)/",
-      "(^|/)(?:jest|vitest)\\.setup\\.[^/]+$"
+      "(^|/)features/(?:support|steps?|step[-_]definitions)/",
+      "(^|/)features/environment\\.py$",
+      "(^|/)(?:jest|vitest)\\.setup\\.[cm]?[jt]sx?$",
+      "(^|/)[^/]+\\.specs?/",
+      "(^|/)test[-_]?(?:utils?|helpers?|support|kit)(?:/|\\.[^/]+$)"
     ],
     "test_refactor_structural": [
       "(^|/)(?:__fixtures__|fixtures?|__mocks__|mocks?|helpers?|harness|support|setup|factories|factory|snapshots?)(?:/|\\.|-|_|$)",
@@ -162,11 +165,16 @@
       "(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)[-_]?(?:test|spec)",
       "(^|/)conftest\\.py$",
       "(^|/)testdata/",
-      "(^|/)tests?/common/",
+      "(^|/)tests?/(?:utils?|common)(?:/|\\.[^/]+$)",
+      "(^|/)test[-_]?(?:utils?|kit)(?:/|\\.[^/]+$)",
+      "(^|/)tests?/(?:bootstrap|Pest)\\.php$",
+      "(^|/)(?:Test(?:Base|Case)|(?:Abstract|Base)[^/]*Tests?)\\.[^/]+$",
       "(^|/)rails_helper\\.rb$",
       "(^|/)shared_(?:examples|contexts)(?:/|_|\\.)",
-      "(^|/)(?:jest|vitest)\\.setup\\.[^/]+$",
-      "(^|/)features/step_definitions/",
+      "(^|/)(?:jest|vitest)\\.setup\\.[cm]?[jt]sx?$",
+      "(^|/)features/(?:steps?|step[-_]definitions)/",
+      "(^|/)features/environment\\.py$",
+      "(^|/)[^/]+\\.specs?/(?:[^/]+/)*steps/",
       "(^|/)cypress/plugins/"
     ],
     "performance": [

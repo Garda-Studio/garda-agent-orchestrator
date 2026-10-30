@@ -107,6 +107,93 @@ test('helper-named production folders stay production while test helpers keep re
     }
 });
 
+test('third-party code and build output stay generated even when a path inside them looks like a test', () => {
+    for (const file of [
+        'vendor/github.com/acme/orders/invoice_test.go', 'node_modules/acme/__tests__/parser.test.ts',
+        'vendor/acme/lib/tests/FooTest.php', 'Pods/Foo/Tests/x.swift', 'build/tests/a.js', 'third_party/foo/bar.go',
+        'packages/ui/build/index.js', 'packages/ui/dist/index.js', 'coverage/lcov.info', 'src/invoice_generated.ts',
+        'internal/mocks/wire_gen.go'
+    ]) {
+        assert.equal(categoryOf(file), 'generated_churn', file);
+    }
+    for (const file of ['tests/fixtures/vendor/a.go', 'testdata/vendor/x.go']) {
+        assert.equal(categoryOf(file), 'shared_test_helper_or_harness', file);
+    }
+    assert.equal(categoryOf('src/test/resources/target/x.json'), 'leaf_test');
+});
+
+test('folders named like build output are ordinary folders inside source folders', () => {
+    for (const file of [
+        'src/build/compiler.ts', 'packages/build/src/index.ts', 'crates/gen/src/lib.rs', 'scripts/build/release.ts',
+        'internal/out/writer.go', 'src/main/java/orders/target/TargetService.java', 'src/coverage/calc.ts', 'src/id_gen.ts'
+    ]) {
+        assert.equal(categoryOf(file), 'production', file);
+    }
+    assert.equal(categoryOf('internal/build/build_test.go'), 'leaf_test');
+    assert.equal(categoryOf('tests/test_id_gen.py'), 'leaf_test');
+});
+
+test('code under a source folder that serves documentation pages stays code, and tests inside a documentation site stay tests', () => {
+    for (const file of ['apps/web/src/app/docs/page.tsx', 'app/controllers/docs/pages_controller.rb']) {
+        assert.equal(categoryOf(file), 'production', file);
+    }
+    for (const file of [
+        'docs/components/Search.test.tsx', 'docs/examples/foo.test.ts', 'packages/docs/components/Search.test.tsx',
+        'template/tests/test_x.py'
+    ]) {
+        assert.equal(categoryOf(file), 'leaf_test', file);
+    }
+    assert.equal(categoryOf('.github/scripts/test_release.py'), 'global');
+});
+
+test('documents below a docs folder stay documentation whatever their own path says about tests', () => {
+    for (const file of [
+        'src/docs/test/strategy.md', 'services/foo/docs/e2e/setup.md', 'src/docs/jest.setup.md', 'docs/tests/x.md'
+    ]) {
+        assert.equal(categoryOf(file), 'global', file);
+    }
+    assert.equal(categoryOf('tests/docs/guide.md'), 'leaf_test');
+});
+
+test('the folder decides whether configuration belongs to the application or to tests', () => {
+    for (const file of [
+        'config/test-setup.yml', 'config/mock-server.yml', 'myproject/settings_prod.py', 'myproject/local_settings.py',
+        'project/settings/base/common.py', 'buildSrc/src/main/kotlin/java-conventions.gradle.kts'
+    ]) {
+        assert.equal(categoryOf(file), 'global', file);
+    }
+    for (const file of ['tests/config/app.yml', 'tests/config/settings.py', 'tests/config/env.ts', '__mocks__/config.json']) {
+        assert.equal(categoryOf(file), 'shared_test_helper_or_harness', file);
+    }
+    for (const file of ['src/test/java/com/acme/config/InvoiceTest.java', 'tests/config/test_parser.py']) {
+        assert.equal(categoryOf(file), 'leaf_test', file);
+    }
+});
+
+test('test data manifests stay test data while real test packages keep their manifests', () => {
+    for (const file of ['src/test/resources/projects/basic/pom.xml', 'tests/data/package.json']) {
+        assert.equal(categoryOf(file), 'leaf_test', file);
+    }
+    assert.equal(categoryOf('tests/package.json'), 'global');
+});
+
+test('shared test support of every stack re-opens code, refactor and test, wherever it lives', () => {
+    for (const file of [
+        'internal/testutil/server.go', 'internal/testhelper/db.go', 'src/testhelpers/db.ts', 'src/test-utils.tsx',
+        'packages/test-utils/src/render.tsx', 'qa/src/helpers/login.ts', 'integration/lib/support/driver.rb',
+        'crates/api/tests/common.rs', 'tests/common/mod.rs', 'tests/utils/render.tsx', 'tests/utils.py',
+        'src/test/java/com/acme/TestUtils.java', 'src/test/java/com/acme/AbstractIntegrationTest.java',
+        'tests/TestBase.cs', 'tests/TestCase.php', 'tests/bootstrap.php', 'tests/Pest.php',
+        'features/steps/login_steps.py', 'features/environment.py', 'features/step-definitions/login.steps.ts',
+        'Billing.Specs/Steps/FooSteps.cs'
+    ]) {
+        assert.equal(categoryOf(file), 'shared_test_helper_or_harness', file);
+    }
+    assert.equal(categoryOf('public/bootstrap.php'), 'production');
+    assert.equal(categoryOf('src/jest.setup.md'), 'global');
+    assert.equal(categoryOf('src/invoice.test.ts'), 'leaf_test');
+});
+
 test('shared test helper patterns a project adds itself apply to source files under source roots too', () => {
     const custom = reviewRemediationDeltaInternals.compilePatterns(
         [...DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_structural_path_regexes, '(^|/)src/qa/'], 'structural test path regexes'

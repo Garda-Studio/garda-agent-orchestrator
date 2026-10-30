@@ -52,10 +52,14 @@ export const DEFAULT_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
     '(^|/)testdata/',
     '(^|/)spec/(?:[^/]+/)*[^/]+\\.rb$',
     '(^|/)spec/fixtures/',
-    // Cypress, Cucumber support and step definitions, Jest and Vitest setup files.
+    // Cypress, Cucumber and behave support and steps, Jest and Vitest setup files, SpecFlow projects.
     '(^|/)cypress/',
-    '(^|/)features/(?:support|step_definitions)/',
-    '(^|/)(?:jest|vitest)\\.setup\\.[^/]+$'
+    '(^|/)features/(?:support|steps?|step[-_]definitions)/',
+    '(^|/)features/environment\\.py$',
+    '(^|/)(?:jest|vitest)\\.setup\\.[cm]?[jt]sx?$',
+    '(^|/)[^/]+\\.specs?/',
+    // Test support kept beside production code: Go `testutil/`, `test-utils.tsx`, Java `TestUtils`.
+    '(^|/)test[-_]?(?:utils?|helpers?|support|kit)(?:/|\\.[^/]+$)'
 ]);
 
 /** Shared test helpers, harnesses and fixtures: changing one re-opens the code, refactor and test reviews. */
@@ -66,13 +70,19 @@ export const DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES: readonly string[] = 
     // pytest fixtures, Go test data and shared modules of Rust integration tests.
     '(^|/)conftest\\.py$',
     '(^|/)testdata/',
-    '(^|/)tests?/common/',
+    '(^|/)tests?/(?:utils?|common)(?:/|\\.[^/]+$)',
+    '(^|/)test[-_]?(?:utils?|kit)(?:/|\\.[^/]+$)',
+    // PHPUnit and Pest bootstrap, base test classes of JVM, .NET and PHP suites.
+    '(^|/)tests?/(?:bootstrap|Pest)\\.php$',
+    '(^|/)(?:Test(?:Base|Case)|(?:Abstract|Base)[^/]*Tests?)\\.[^/]+$',
     // RSpec shared setup, examples and contexts; Jest and Vitest setup files.
     '(^|/)rails_helper\\.rb$',
     '(^|/)shared_(?:examples|contexts)(?:/|_|\\.)',
-    '(^|/)(?:jest|vitest)\\.setup\\.[^/]+$',
-    // Cucumber step definitions and Cypress plugins are shared by every scenario.
-    '(^|/)features/step_definitions/',
+    '(^|/)(?:jest|vitest)\\.setup\\.[cm]?[jt]sx?$',
+    // Step definitions and Cypress plugins are shared by every scenario.
+    '(^|/)features/(?:steps?|step[-_]definitions)/',
+    '(^|/)features/environment\\.py$',
+    '(^|/)[^/]+\\.specs?/(?:[^/]+/)*steps/',
     '(^|/)cypress/plugins/'
 ]);
 
