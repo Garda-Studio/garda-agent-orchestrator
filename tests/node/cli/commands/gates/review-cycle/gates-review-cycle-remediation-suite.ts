@@ -774,7 +774,7 @@ describe('cli/commands/gates – authenticated remediation execution persistence
         }
     });
 
-    it('forces a lane-local FULL fallback for unsupported authenticated review execution telemetry', () => {
+    it('forces FULL and re-opens every required review for unsupported authenticated review execution telemetry', () => {
         const repoRoot = createTempRepo();
         const bundleRoot = path.join(repoRoot, 'garda-agent-orchestrator');
         const reviewsRoot = getReviewsRoot(repoRoot);
@@ -847,7 +847,7 @@ describe('cli/commands/gates – authenticated remediation execution persistence
                 classification: { reason: string; invalidated_review_types: string[] };
             };
             assert.equal(classification.source, 'runtime_fix');
-            assert.deepEqual(classification.classification.invalidated_review_types, [reviewType]);
+            assert.deepEqual(classification.classification.invalidated_review_types, ['code', reviewType]);
             assert.match(classification.classification.reason, /unsupported review execution mode.*FULL/iu);
         } finally {
             fs.rmSync(repoRoot, { recursive: true, force: true });

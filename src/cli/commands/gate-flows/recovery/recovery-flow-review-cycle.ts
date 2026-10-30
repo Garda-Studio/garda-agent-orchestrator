@@ -143,7 +143,7 @@ export function resolveRemediationDeltaReviewTriggers(options: {
     try {
         // With a frozen trigger policy the classifier tolerates an unreadable paths.json and drops the
         // project's domain triggers; load it once without the policy so a broken file fails closed.
-        getClassificationConfig(options.repoRoot);
+        assertProtectedTriggerRegexesCompile(getClassificationConfig(options.repoRoot));
         const snapshot = options.profilePolicySnapshot as { review_trigger_policy?: unknown } | null | undefined;
         const reviewTriggerPolicy = snapshot && typeof snapshot === 'object' && snapshot.review_trigger_policy !== undefined
             ? resolveTaskProfileReviewTriggerPolicy(snapshot as Parameters<typeof resolveTaskProfileReviewTriggerPolicy>[0])
@@ -157,6 +157,14 @@ export function resolveRemediationDeltaReviewTriggers(options: {
         return { triggersPayload: { triggers: classification.triggers }, classified: true };
     } catch {
         return { triggersPayload: options.preflightPayload, classified: false };
+    }
+}
+
+// Classification skips an invalid pattern with a warning, which would silently drop a protected signal.
+function assertProtectedTriggerRegexesCompile(config: ReturnType<typeof getClassificationConfig>): void {
+    for (const patterns of [config.db_trigger_regexes, config.security_trigger_regexes, config.api_trigger_regexes,
+        config.dependency_trigger_regexes, config.infra_trigger_regexes]) {
+        patterns.forEach((pattern) => new RegExp(pattern, 'i'));
     }
 }
 
@@ -235,10 +243,9 @@ export function resolveRuntimeDecisionInputs(options: {
         classification: ReviewRemediationDecisionClassification;
         modePolicyValidationInputs: null;
     } => {
-        const invalidatedReviewTypes = [...new Set([
-            ...options.remediationFixClassification.invalidated_review_types,
-            currentReviewType
-        ])];
+        // Without an authenticated delta nothing proves which reviews the fix left unaffected:
+        // the runtime classification rests on the agent's own impact analysis.
+        const invalidatedReviewTypes = [...new Set([...options.requiredReviewTypes, currentReviewType])];
         return {
             currentReviewType,
             modePolicyValidationInputs: null,

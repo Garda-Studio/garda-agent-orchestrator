@@ -50,6 +50,7 @@ function runRemediationScenario(options: {
     requiredReviews: Record<string, boolean>;
     preflightTriggers: Record<string, unknown>;
     corruptPathsConfig?: boolean;
+    invalidSecurityRegex?: boolean;
 }): ScenarioResult {
     const repoRoot = createTempRepo();
     // The shared review-cycle fixture treats every file as a security trigger; use the shipped triggers instead.
@@ -87,6 +88,12 @@ function runRemediationScenario(options: {
     });
     if (options.corruptPathsConfig) {
         fs.writeFileSync(path.join(getOrchestratorRoot(repoRoot), 'live', 'config', 'paths.json'), '{ "triggers": ', 'utf8');
+    }
+    if (options.invalidSecurityRegex) {
+        const pathsPath = path.join(getOrchestratorRoot(repoRoot), 'live', 'config', 'paths.json');
+        const pathsConfig = JSON.parse(fs.readFileSync(pathsPath, 'utf8')) as { triggers: Record<string, string[]> };
+        pathsConfig.triggers.security = ['(unclosed'];
+        fs.writeFileSync(pathsPath, JSON.stringify(pathsConfig), 'utf8');
     }
     const mutableBaselinePath = path.join(reviewsRoot, `${options.taskId}-${options.reviewType}-remediation-baseline.json`);
     const baselineSha256 = fileSha256(mutableBaselinePath);
@@ -282,6 +289,49 @@ test('remediation falls back to FULL when the delta cannot be classified, even w
             JSON.stringify(decision.lane_decisions));
     } finally {
         cleanup(result);
+    }
+});
+
+test('remediation falls back to FULL when a protected trigger regex is invalid', () => {
+    const result = runRemediationScenario({
+        taskId: 'T-R7-10-invalid-trigger-regex',
+        reviewType: 'code',
+        remediatedFile: 'src/invoice.ts',
+        requiredReviews: { code: true, test: true },
+        preflightTriggers: {},
+        invalidSecurityRegex: true
+    });
+    try {
+        assertFull(result, /cross-file remediation impact is uncertain/u);
+    } finally {
+        cleanup(result);
+    }
+});
+
+test('without an authenticated baseline every required review re-opens, whatever the impact analysis claims', () => {
+    const repoRoot = createTempRepo();
+    try {
+        const inputs = resolveRuntimeDecisionInputs({
+            repoRoot,
+            taskId: 'T-R7-10-missing-baseline',
+            remediationReviewType: 'test',
+            requiredReviewTypes: ['code', 'refactor', 'test'],
+            remediationFixClassification: {
+                category: 'test_coverage_only',
+                reason: 'the agent reports a test-only fix',
+                blocked_before_reuse: false,
+                invalidated_review_types: ['refactor', 'test']
+            },
+            profilePolicySnapshot: {},
+            currentChangedFiles: ['tests/helpers/render.ts'],
+            reviewTriggerPolicy: DEFAULT_REVIEW_TRIGGER_POLICY,
+            allowAuthenticatedDelta: true
+        });
+        const classification = inputs.classification as { classification: { reason: string; invalidated_review_types: string[] } };
+        assert.match(classification.classification.reason, /baseline is unavailable/u);
+        assert.deepEqual(classification.classification.invalidated_review_types, ['code', 'refactor', 'test']);
+    } finally {
+        fs.rmSync(repoRoot, { recursive: true, force: true });
     }
 });
 
