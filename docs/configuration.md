@@ -506,6 +506,8 @@ profile: it is preserved as a visible legacy `FULL`-only state. To migrate,
 create a current profile or add the exact schema-valid policy explicitly before
 starting the next task. Existing task snapshots never change retroactively.
 
+After a failed review, Garda sorts every file the fix changed. A source file of any common language is production code wherever the project keeps it (`app/`, `lib/`, `internal/`, `Sources/`, a Python package) and re-opens only the failed review. Dependency manifests (including `mix.exs`, `Package.swift` and `build.gradle.kts`), configuration (`.yml`, `.toml`, `.conf`, `appsettings.json`, `vite.config.ts`, `settings.py`, the root `config/` folder) and documentation re-open every required review in `FULL` mode, also under `src/`. Other files outside `src/`, `bin/` and `scripts/` are ambiguous and re-open every review as well; declare such a file with the `source` role in `file_roles` when it is production code.
+
 Profiles also control how non-blocking `create_follow_up` items become backlog work:
 
 ```json

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { declaredFileRole, type FileRoleBindings } from '../../core/file-role-bindings';
 
 import { sha256RedactedJsonPayload } from '../../core/redaction';
+import { CODE_EXTENSION_GROUP, DEFAULT_DEPENDENCY_TRIGGER_REGEXES } from '../../policy/default-path-regexes';
 import { DEFAULT_REVIEW_TRIGGER_POLICY } from '../../policy/review-trigger-policy';
 import type { ReviewRemediationDeltaCategory } from '../../policy/review-remediation-rerun-policy';
 import {
@@ -137,6 +138,18 @@ export interface ClassifyReviewRemediationDeltaOptions {
 
 const GENERATED_PATH_PATTERN = /(?:^|\/)(?:\.node-build|\.scripts-build|coverage|dist|generated|snapshots?)(?:\/|$)|\.snap$|\.generated\.[^/]+$/iu;
 const PRODUCTION_PATH_PATTERN = /^(?:src|bin|scripts)\/|^garda-agent-orchestrator\/(?:src|bin|scripts)\//iu;
+// Source files of any common stack are production code wherever the project keeps them.
+const SOURCE_FILE_PATTERN = new RegExp(`\\.(?:${CODE_EXTENSION_GROUP.slice(3, -1)}|sql|html?|css|scss|sass|less)$`, 'iu');
+// Runtime and tool configuration, including configuration kept under source roots.
+const CONFIGURATION_PATH_PATTERN = new RegExp([
+    '^configs?/',
+    '\\.(?:ya?ml|toml|ini|cfg|conf|properties|config|plist)$',
+    '(?:^|/)\\.env(?:\\.[^/]+)?$',
+    '(?:^|/)\\.[^/]+rc(?:\\.[^/]+)?$',
+    '(?:^|/)[^/]+\\.config\\.[^/]+$',
+    '(?:^|/)[^/]*(?:config|settings)[^/]*\\.(?:jsonc?|xml)$',
+    '(?:^|/)settings\\.py$'
+].join('|'), 'iu');
 const GLOBAL_PATH_PATTERN = /^(?:docs|docs_local|template|live|\.github)\/|^garda-agent-orchestrator\/(?:template|live)\/|^(?:package(?:-lock)?\.json|tsconfig[^/]*\.json|AGENTS\.md|TASK\.md|README\.md)$/iu;
 
 function sha256Text(value: string): string {
@@ -155,6 +168,9 @@ function compilePatterns(patterns: readonly string[], subject: string): RegExp[]
         }
     });
 }
+
+// Manifests such as `mix.exs`, `Package.swift` or `build.gradle.kts` have source extensions but change dependencies.
+const DEPENDENCY_MANIFEST_PATTERNS = compilePatterns(DEFAULT_DEPENDENCY_TRIGGER_REGEXES, 'dependency manifest defaults');
 
 function normalizeChangedFiles(files: readonly string[]): string[] {
     return [...new Set(files.map((file) => normalizePath(file)).filter(Boolean))].sort();
@@ -235,13 +251,18 @@ function categorizeFile(options: {
     if (role !== 'test' && GENERATED_PATH_PATTERN.test(options.filePath)) {
         return { category: 'generated_churn', reason: 'path is a generated or snapshot artifact' };
     }
+    const testLike = isTestLikeRemediationPath(options.filePath, options.testPathRegexes, options.fileRoles);
+    // `setup.py` also matches the shared helper names; manifests inside test folders stay test fixtures.
+    if (!testLike && DEPENDENCY_MANIFEST_PATTERNS.some((pattern) => pattern.test(options.filePath))) {
+        return { category: 'global', reason: 'path is a dependency manifest' };
+    }
     if (options.structuralPatterns.some((pattern) => pattern.test(options.filePath))) {
         return {
             category: 'shared_test_helper_or_harness',
             reason: 'path matches the frozen shared test helper or harness policy'
         };
     }
-    if (isTestLikeRemediationPath(options.filePath, options.testPathRegexes, options.fileRoles)) {
+    if (testLike) {
         if (options.operation === 'added' || options.operation === 'deleted' || options.operation === 'type_changed') {
             return {
                 category: 'structural_test',
@@ -259,11 +280,14 @@ function categorizeFile(options: {
             reason: `existing leaf test delta ${options.changedLines} is within frozen threshold ${options.structuralThreshold}`
         };
     }
-    if (PRODUCTION_PATH_PATTERN.test(options.filePath)) {
-        return { category: 'production', reason: 'path is production runtime source' };
-    }
     if (GLOBAL_PATH_PATTERN.test(options.filePath)) {
         return { category: 'global', reason: 'path changes a global config, template, workflow, or documentation contract' };
+    }
+    if (CONFIGURATION_PATH_PATTERN.test(options.filePath)) {
+        return { category: 'global', reason: 'path is runtime or tool configuration' };
+    }
+    if (SOURCE_FILE_PATTERN.test(options.filePath) || PRODUCTION_PATH_PATTERN.test(options.filePath)) {
+        return { category: 'production', reason: 'path is production runtime source' };
     }
     return { category: 'ambiguous', reason: 'path does not match a frozen remediation delta class' };
 }
