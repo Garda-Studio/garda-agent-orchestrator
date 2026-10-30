@@ -123,6 +123,15 @@ export interface ClassifyReviewRemediationDeltaOptions {
     protectedBoundarySignals?: readonly ReviewRemediationProtectedBoundarySignal[];
     taskCriteriaChanged?: boolean;
     policyChanged?: boolean;
+    /**
+     * Derives the protected-boundary, task-criteria and policy guards from the
+     * classified delta files. When present it replaces the three static inputs above.
+     */
+    resolveModeGuards?: (deltaChangedFiles: readonly string[]) => {
+        protectedBoundarySignals: readonly ReviewRemediationProtectedBoundarySignal[];
+        taskCriteriaChanged: boolean;
+        policyChanged: boolean;
+    };
     uncertainCrossFileImpact?: boolean;
 }
 
@@ -510,6 +519,9 @@ export function classifyReviewRemediationDelta(
     if (!options.modePolicy) {
         return delta;
     }
+    const modeGuards = options.resolveModeGuards
+        ? options.resolveModeGuards(delta.changed_files)
+        : options;
     const assessment = evaluateReviewRemediationMode({
         policy: options.modePolicy,
         legacyFallback: options.modePolicyLegacyFallback,
@@ -518,9 +530,9 @@ export function classifyReviewRemediationDelta(
         changedFilesCount: delta.changed_files.length,
         changedLinesTotal: delta.changed_lines_total,
         consecutiveDeltaReviews: options.consecutiveDeltaReviews ?? 0,
-        protectedBoundarySignals: options.protectedBoundarySignals,
-        taskCriteriaChanged: options.taskCriteriaChanged,
-        policyChanged: options.policyChanged,
+        protectedBoundarySignals: modeGuards.protectedBoundarySignals,
+        taskCriteriaChanged: modeGuards.taskCriteriaChanged,
+        policyChanged: modeGuards.policyChanged,
         scopeMembershipChanged: !delta.scope.membership_unchanged,
         uncertainCrossFileImpact: options.uncertainCrossFileImpact,
         existingFullReviewReasons: delta.full_review_reasons

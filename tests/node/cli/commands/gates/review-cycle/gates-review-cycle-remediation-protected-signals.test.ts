@@ -1,0 +1,258 @@
+import {
+    appendTaskEvent,
+    assert,
+    createTempRepo,
+    fileSha256,
+    fs,
+    getOrchestratorRoot,
+    getReviewsRoot,
+    path
+} from './gates-review-cycle-fixtures';
+import test from 'node:test';
+import { resolveRuntimeDecisionInputs } from '../../../../../../src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle';
+import { resolveAuthoritativeReviewRemediationDecision } from '../../../../../../src/gates/review-remediation/review-remediation-recovery-routing';
+import type { ReviewRemediationDeltaClassification } from '../../../../../../src/gates/review-remediation/review-remediation-delta';
+import { buildDefaultReviewRemediationModePolicy } from '../../../../../../src/policy/review-remediation-mode-policy';
+import { buildDefaultReviewRemediationRerunPolicy } from '../../../../../../src/policy/review-remediation-rerun-policy';
+import { buildLeafTestDeltaClassification } from '../../../../gates/next-step/next-step-benchmark-remediation-fixture';
+
+// Reviewed task-scope files that stay byte-identical after the failed review.
+const UNCHANGED_PROTECTED_SCOPE: Readonly<Record<string, string>> = {
+    'package.json': '{ "name": "billing", "version": "1.0.0" }\n',
+    'src/routes/invoice-routes.ts': 'export const routes = ["/invoices"];\n',
+    'src/policy/review-remediation-mode-policy.ts': 'export const policy = "frozen";\n',
+    'TASK.md': '# TASK.md\n'
+};
+
+const TRIGGER_POLICY = {
+    test_path_regexes: ['(^|/)tests?/'],
+    test_refactor_structural_path_regexes: ['(^|/)tests?/helpers?/'],
+    test_refactor_changed_lines_threshold: 50
+};
+
+interface ScenarioResult {
+    repoRoot: string;
+    taskId: string;
+    reviewType: string;
+    requiredReviews: Record<string, boolean>;
+    decision: ReturnType<typeof resolveRuntimeDecisionInputs>;
+}
+
+function runRemediationScenario(options: {
+    taskId: string;
+    reviewType: string;
+    remediatedFile: string;
+    unchangedScopeFiles?: Readonly<Record<string, string>>;
+    requiredReviews: Record<string, boolean>;
+    preflightTriggers: Record<string, unknown>;
+}): ScenarioResult {
+    const repoRoot = createTempRepo();
+    // The shared review-cycle fixture treats every file as a security trigger; use the shipped triggers instead.
+    fs.copyFileSync(
+        path.resolve('template/config/paths.json'),
+        path.join(getOrchestratorRoot(repoRoot), 'live', 'config', 'paths.json')
+    );
+    const reviewsRoot = getReviewsRoot(repoRoot);
+    const profilePolicySnapshot = {
+        review_remediation_rerun_policy: buildDefaultReviewRemediationRerunPolicy(),
+        review_remediation_rerun_policy_diagnostics: ['protected-signal fixture rerun policy'],
+        review_remediation_mode_policy: buildDefaultReviewRemediationModePolicy(),
+        review_remediation_mode_policy_diagnostics: ['protected-signal fixture mode policy']
+    };
+    const scopeFiles = [options.remediatedFile, ...Object.keys(options.unchangedScopeFiles ?? {})].sort();
+    const preflightPayload = {
+        changed_files: scopeFiles,
+        triggers: options.preflightTriggers,
+        required_reviews: options.requiredReviews
+    };
+    const preflightPath = path.join(reviewsRoot, `${options.taskId}-preflight.json`);
+    fs.mkdirSync(reviewsRoot, { recursive: true });
+    fs.writeFileSync(preflightPath, `${JSON.stringify(preflightPayload)}\n`, 'utf8');
+    const preflightSha256 = fileSha256(preflightPath);
+    assert.ok(preflightSha256);
+    buildLeafTestDeltaClassification({
+        repoRoot,
+        taskId: options.taskId,
+        reviewType: options.reviewType,
+        changedFile: options.remediatedFile,
+        preflightPath,
+        preflightSha256,
+        profilePolicySnapshot,
+        unchangedScopeFiles: options.unchangedScopeFiles
+    });
+    const mutableBaselinePath = path.join(reviewsRoot, `${options.taskId}-${options.reviewType}-remediation-baseline.json`);
+    const baselineSha256 = fileSha256(mutableBaselinePath);
+    assert.ok(baselineSha256);
+    const immutableBaselinePath = path.join(
+        reviewsRoot,
+        `${options.taskId}-${options.reviewType}-remediation-baseline-${baselineSha256}.json`
+    );
+    fs.copyFileSync(mutableBaselinePath, immutableBaselinePath);
+    appendTaskEvent(getOrchestratorRoot(repoRoot), options.taskId, 'REVIEW_RECORDED', 'PASS', 'Failed FULL review recorded.', {
+        review_type: options.reviewType,
+        review_execution_mode: 'FULL',
+        remediation_baseline_snapshot_path: immutableBaselinePath,
+        remediation_baseline_snapshot_sha256: baselineSha256
+    });
+    const decision = resolveRuntimeDecisionInputs({
+        repoRoot,
+        taskId: options.taskId,
+        remediationReviewType: options.reviewType,
+        requiredReviewTypes: Object.keys(options.requiredReviews).filter((lane) => options.requiredReviews[lane]),
+        remediationFixClassification: {
+            category: 'production',
+            reason: 'fixture remediation of the failed lane finding',
+            blocked_before_reuse: false,
+            invalidated_review_types: [options.reviewType]
+        },
+        profilePolicySnapshot,
+        currentChangedFiles: scopeFiles,
+        reviewTriggerPolicy: TRIGGER_POLICY,
+        allowAuthenticatedDelta: true,
+        preflightPayload,
+        authenticatedTaskCriteria: 'Fix the invoice rounding defect.',
+        currentTaskCriteria: 'Fix the invoice rounding defect.'
+    });
+    return { repoRoot, taskId: options.taskId, reviewType: options.reviewType, requiredReviews: options.requiredReviews, decision };
+}
+
+function deltaOf(result: ScenarioResult): ReviewRemediationDeltaClassification {
+    const classification = result.decision.classification as { source: string; delta?: ReviewRemediationDeltaClassification };
+    assert.equal(classification.source, 'delta', JSON.stringify(result.decision.classification));
+    assert.ok(classification.delta);
+    return classification.delta;
+}
+
+function assertDelta(result: ScenarioResult): void {
+    const delta = deltaOf(result);
+    assert.equal(delta.full_review_required, false, JSON.stringify(delta.full_review_reasons));
+    assert.equal(delta.mode_policy_assessment?.mode, 'DELTA');
+    assert.deepEqual(delta.mode_policy_assessment?.protected_boundary_signals, []);
+}
+
+function assertFull(result: ScenarioResult, reason: RegExp): void {
+    const delta = deltaOf(result);
+    assert.equal(delta.full_review_required, true);
+    assert.equal(delta.mode_policy_assessment?.mode, 'FULL');
+    assert.match(delta.full_review_reasons.join('\n'), reason);
+}
+
+function cleanup(result: ScenarioResult): void {
+    fs.rmSync(result.repoRoot, { recursive: true, force: true });
+}
+
+test('code remediation of one production file stays DELTA when protected files elsewhere in the task scope are unchanged', () => {
+    const result = runRemediationScenario({
+        taskId: 'T-R7-1-code-unchanged-protected-scope',
+        reviewType: 'code',
+        remediatedFile: 'src/invoice.ts',
+        unchangedScopeFiles: UNCHANGED_PROTECTED_SCOPE,
+        requiredReviews: { code: true, api: true, dependency: true, test: true },
+        preflightTriggers: { api: true, dependency: true, api_path_changed_files: ['src/routes/invoice-routes.ts'] }
+    });
+    try {
+        assertDelta(result);
+        assert.deepEqual(deltaOf(result).changed_files, ['src/invoice.ts']);
+        assert.equal(result.decision.modePolicyValidationInputs?.policyChanged, false);
+        assert.equal(result.decision.modePolicyValidationInputs?.taskCriteriaChanged, false);
+        assert.deepEqual(result.decision.modePolicyValidationInputs?.protectedBoundarySignals, []);
+    } finally {
+        cleanup(result);
+    }
+});
+
+test('security remediation in a task that requires security review stays DELTA for an ordinary source fix', () => {
+    const result = runRemediationScenario({
+        taskId: 'T-R7-1-security-ordinary-fix',
+        reviewType: 'security',
+        remediatedFile: 'src/format.ts',
+        requiredReviews: { code: true, security: true, test: true },
+        preflightTriggers: { security: true, security_intent: true }
+    });
+    try {
+        assertDelta(result);
+    } finally {
+        cleanup(result);
+    }
+});
+
+test('remediation that edits an authentication file still requires FULL review', () => {
+    const result = runRemediationScenario({
+        taskId: 'T-R7-1-auth-fix',
+        reviewType: 'code',
+        remediatedFile: 'src/auth/session.ts',
+        requiredReviews: { code: true, security: true, test: true },
+        preflightTriggers: { security: true }
+    });
+    try {
+        assertFull(result, /protected boundary signal 'auth_or_permission'/u);
+    } finally {
+        cleanup(result);
+    }
+});
+
+test('remediation that edits a dependency manifest still requires FULL review', () => {
+    const result = runRemediationScenario({
+        taskId: 'T-R7-1-dependency-fix',
+        reviewType: 'code',
+        remediatedFile: 'package.json',
+        requiredReviews: { code: true, dependency: true, test: true },
+        preflightTriggers: { dependency: true }
+    });
+    try {
+        assertFull(result, /protected boundary signal 'dependency'/u);
+    } finally {
+        cleanup(result);
+    }
+});
+
+test('remediation that edits task criteria or review policy sources still requires FULL review', () => {
+    const taskFile = runRemediationScenario({
+        taskId: 'T-R7-1-task-criteria-fix',
+        reviewType: 'code',
+        remediatedFile: 'TASK.md',
+        requiredReviews: { code: true, test: true },
+        preflightTriggers: {}
+    });
+    const policySource = runRemediationScenario({
+        taskId: 'T-R7-1-policy-source-fix',
+        reviewType: 'code',
+        remediatedFile: 'src/policy/review-remediation-mode-policy.ts',
+        requiredReviews: { code: true, test: true },
+        preflightTriggers: {}
+    });
+    try {
+        assertFull(taskFile, /task criteria changed after the authenticated review baseline/u);
+        assertFull(policySource, /review policy changed after the authenticated review baseline/u);
+    } finally {
+        cleanup(taskFile);
+        cleanup(policySource);
+    }
+});
+
+test('the delta-scoped assessment validates on authoritative remediation routing', () => {
+    const result = runRemediationScenario({
+        taskId: 'T-R7-1-routing-validation',
+        reviewType: 'code',
+        remediatedFile: 'src/invoice.ts',
+        unchangedScopeFiles: UNCHANGED_PROTECTED_SCOPE,
+        requiredReviews: { code: true, api: true, dependency: true, test: true },
+        preflightTriggers: { api: true, dependency: true }
+    });
+    try {
+        assertDelta(result);
+        const decision = resolveAuthoritativeReviewRemediationDecision({
+            taskId: result.taskId,
+            currentReviewType: result.decision.currentReviewType,
+            classification: result.decision.classification,
+            modePolicyValidationInputs: result.decision.modePolicyValidationInputs,
+            requiredReviews: result.requiredReviews,
+            reviewExecutionPolicyMode: 'strict_sequential'
+        });
+        assert.equal(decision.status, 'READY', JSON.stringify(decision));
+        assert.equal(decision.lane_decisions.find((entry) => entry.review_type === 'code')?.mode, 'DELTA',
+            JSON.stringify(decision.lane_decisions));
+    } finally {
+        cleanup(result);
+    }
+});

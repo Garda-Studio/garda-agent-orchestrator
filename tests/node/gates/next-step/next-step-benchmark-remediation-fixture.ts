@@ -19,8 +19,14 @@ export function buildLeafTestDeltaClassification(options: {
     preflightSha256: string;
     profilePolicySnapshot: unknown;
     modePolicy?: ReturnType<typeof buildDefaultReviewRemediationModePolicy>;
+    /** Reviewed task-scope files that stay unchanged after the baseline, keyed by path. */
+    unchangedScopeFiles?: Readonly<Record<string, string>>;
 }): ReviewRemediationDeltaClassification {
     const reviewsRoot = getReviewsRoot(options.repoRoot);
+    const unchangedScopeFiles = Object.keys(options.unchangedScopeFiles ?? {});
+    for (const [relativePath, content] of Object.entries(options.unchangedScopeFiles ?? {})) {
+        writeRepoFile(options.repoRoot, relativePath, content);
+    }
     writeRepoFile(options.repoRoot, options.changedFile, 'assert.equal(actual, expected);\n');
     const reviewArtifactPath = path.join(reviewsRoot, `${options.taskId}-${options.reviewType}.md`);
     const receiptPath = path.join(reviewsRoot, `${options.taskId}-${options.reviewType}-receipt.json`);
@@ -199,7 +205,7 @@ export function buildLeafTestDeltaClassification(options: {
         taskId: options.taskId,
         reviewType: options.reviewType,
         reviewTreeStateSha256: treeSha256,
-        changedFiles: [options.changedFile]
+        changedFiles: [options.changedFile, ...unchangedScopeFiles]
     });
     const baseline = buildReviewRemediationBaselineArtifact({
         taskId: options.taskId,
@@ -236,7 +242,7 @@ export function buildLeafTestDeltaClassification(options: {
         reviewType: options.reviewType,
         baselineArtifactPath: baselinePath,
         baselineArtifactSha256: baselineSha256,
-        currentChangedFiles: [options.changedFile],
+        currentChangedFiles: [options.changedFile, ...unchangedScopeFiles],
         structuralTestChangedLinesThreshold: 20,
         modePolicy: options.modePolicy
     });
