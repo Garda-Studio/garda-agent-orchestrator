@@ -560,6 +560,8 @@ export function classifyReviewRemediationDelta(
 }
 
 export const reviewRemediationDeltaInternals = {
+    categorizeFile,
+    compilePatterns,
     getLcsLength,
     sha256Text
 };

@@ -1,0 +1,234 @@
+import type { FileRole } from './model';
+
+/**
+ * Conventional project layouts per technology stack. Each role lists the paths a
+ * typical project of that stack uses; the stand expects Garda to treat the same
+ * role the same way on every stack. The project domain is "orders" on purpose:
+ * words such as billing or payment are security triggers by design.
+ */
+export interface StackAdapter {
+    id: string;
+    paths: Readonly<Record<FileRole, readonly string[]>>;
+    /** Conventions of the stack that a path cannot express; reported, never faked. */
+    unexpressible: ReadonlyArray<{ role: FileRole; convention: string; reason: string }>;
+}
+
+const SHARED = {
+    INFRA: ['Dockerfile', '.github/workflows/ci.yml'],
+    DOCS: ['docs/orders.md']
+} as const;
+
+export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
+    {
+        id: 'python',
+        paths: {
+            PROD: ['orders/invoice.py', 'src/orders/invoice.py'],
+            UNIT_TEST: ['tests/test_invoice.py', 'orders/invoice_test.py'],
+            TEST_HELPER: ['tests/helpers/factories.py', 'conftest.py'],
+            TEST_FIXTURE: ['tests/fixtures/invoice.json'],
+            CONFIG: ['config/settings.yaml'],
+            DEP_MANIFEST: ['pyproject.toml', 'requirements.txt'],
+            API: ['orders/routes/invoices.py'],
+            DB_MIGRATION: ['migrations/0001_initial.sql'],
+            AUTH: ['orders/auth/session.py'],
+            ...SHARED
+        },
+        unexpressible: []
+    },
+    {
+        id: 'go',
+        paths: {
+            PROD: ['internal/invoice/invoice.go', 'cmd/orders/main.go'],
+            UNIT_TEST: ['internal/invoice/invoice_test.go'],
+            TEST_HELPER: ['internal/invoice/helpers_test.go'],
+            TEST_FIXTURE: ['internal/invoice/testdata/rounding.json'],
+            CONFIG: ['config/orders.yaml'],
+            DEP_MANIFEST: ['go.mod'],
+            API: ['internal/api/invoice_handler.go'],
+            DB_MIGRATION: ['migrations/0001_init.sql'],
+            AUTH: ['internal/auth/session.go'],
+            ...SHARED
+        },
+        unexpressible: []
+    },
+    {
+        id: 'rust',
+        paths: {
+            PROD: ['src/lib.rs', 'crates/orders/src/invoice.rs'],
+            UNIT_TEST: ['tests/total.rs'],
+            TEST_HELPER: ['tests/common/mod.rs'],
+            TEST_FIXTURE: ['tests/fixtures/invoice.json'],
+            CONFIG: ['config/default.toml'],
+            DEP_MANIFEST: ['Cargo.toml'],
+            API: ['src/routes/invoices.rs'],
+            DB_MIGRATION: ['migrations/2024-01-01-000000_init/up.sql'],
+            AUTH: ['src/auth/session.rs'],
+            ...SHARED
+        },
+        unexpressible: [{
+            role: 'UNIT_TEST',
+            convention: '#[cfg(test)] mod tests inside a production file',
+            reason: 'the test lives in the production file, so its path cannot mark it as a test'
+        }]
+    },
+    {
+        id: 'ruby',
+        paths: {
+            PROD: ['lib/orders/invoice.rb', 'app/models/invoice.rb'],
+            UNIT_TEST: ['spec/orders/invoice_spec.rb'],
+            TEST_HELPER: ['spec/support/money_helpers.rb', 'spec/spec_helper.rb'],
+            TEST_FIXTURE: ['spec/fixtures/invoices.yml'],
+            CONFIG: ['config/orders.yml'],
+            DEP_MANIFEST: ['Gemfile'],
+            API: ['app/controllers/invoices_controller.rb'],
+            DB_MIGRATION: ['db/migrate/20240101000000_create_invoices.rb'],
+            AUTH: ['app/auth/session.rb'],
+            ...SHARED
+        },
+        unexpressible: []
+    },
+    {
+        id: 'dotnet',
+        paths: {
+            PROD: ['src/Orders/Invoice.cs'],
+            UNIT_TEST: ['tests/Orders.Tests/InvoiceTests.cs'],
+            TEST_HELPER: ['tests/Orders.Tests/Helpers/InvoiceBuilder.cs'],
+            TEST_FIXTURE: ['tests/Orders.Tests/Fixtures/invoice.json'],
+            CONFIG: ['src/Orders/appsettings.json'],
+            DEP_MANIFEST: ['src/Orders/Orders.csproj'],
+            API: ['src/Orders/Controllers/InvoicesController.cs'],
+            DB_MIGRATION: ['src/Orders/Migrations/20240101000000_Init.cs'],
+            AUTH: ['src/Orders/Auth/SessionService.cs'],
+            ...SHARED
+        },
+        unexpressible: []
+    },
+    {
+        id: 'java-maven',
+        paths: {
+            PROD: ['src/main/java/orders/Invoice.java'],
+            UNIT_TEST: ['src/test/java/orders/InvoiceTest.java'],
+            TEST_HELPER: ['src/test/java/orders/support/InvoiceFixtures.java'],
+            TEST_FIXTURE: ['src/test/resources/fixtures/invoice.json'],
+            CONFIG: ['src/main/resources/application.yml'],
+            DEP_MANIFEST: ['pom.xml'],
+            API: ['src/main/java/orders/web/InvoiceController.java'],
+            DB_MIGRATION: ['src/main/resources/db/migration/V1__init.sql'],
+            AUTH: ['src/main/java/orders/auth/SessionService.java'],
+            ...SHARED
+        },
+        unexpressible: []
+    },
+    {
+        id: 'kotlin-gradle',
+        paths: {
+            PROD: ['src/main/kotlin/orders/Invoice.kt'],
+            UNIT_TEST: ['src/test/kotlin/orders/InvoiceTest.kt'],
+            TEST_HELPER: ['src/test/kotlin/orders/helpers/InvoiceBuilders.kt'],
+            TEST_FIXTURE: ['src/test/resources/fixtures/invoice.json'],
+            CONFIG: ['src/main/resources/application.conf'],
+            DEP_MANIFEST: ['build.gradle.kts'],
+            API: ['src/main/kotlin/orders/routes/InvoiceRoutes.kt'],
+            DB_MIGRATION: ['src/main/resources/db/migration/V1__init.sql'],
+            AUTH: ['src/main/kotlin/orders/auth/Session.kt'],
+            ...SHARED
+        },
+        unexpressible: []
+    },
+    {
+        id: 'swift',
+        paths: {
+            PROD: ['Sources/Orders/Invoice.swift'],
+            UNIT_TEST: ['Tests/OrdersTests/InvoiceTests.swift'],
+            TEST_HELPER: ['Tests/OrdersTests/Helpers/InvoiceFactory.swift'],
+            TEST_FIXTURE: ['Tests/OrdersTests/Fixtures/invoice.json'],
+            CONFIG: ['config/orders.json'],
+            DEP_MANIFEST: ['Package.swift'],
+            API: ['Sources/Orders/Routes/InvoiceRoutes.swift'],
+            DB_MIGRATION: ['Sources/Orders/Migrations/CreateInvoice.swift'],
+            AUTH: ['Sources/Orders/Auth/Session.swift'],
+            ...SHARED
+        },
+        unexpressible: []
+    },
+    {
+        id: 'elixir',
+        paths: {
+            PROD: ['lib/orders/invoice.ex'],
+            UNIT_TEST: ['test/orders/invoice_test.exs'],
+            TEST_HELPER: ['test/support/fixtures.ex'],
+            TEST_FIXTURE: ['test/fixtures/invoice.json'],
+            CONFIG: ['config/config.exs'],
+            DEP_MANIFEST: ['mix.exs'],
+            API: ['lib/orders_web/controllers/invoice_controller.ex'],
+            DB_MIGRATION: ['priv/repo/migrations/20240101000000_create_invoices.exs'],
+            AUTH: ['lib/orders/auth/session.ex'],
+            ...SHARED
+        },
+        unexpressible: []
+    },
+    {
+        id: 'cpp-cmake',
+        paths: {
+            PROD: ['src/invoice.cpp'],
+            UNIT_TEST: ['test/invoice_test.cpp'],
+            TEST_HELPER: ['test/helpers/invoice_builder.h'],
+            TEST_FIXTURE: ['test/fixtures/invoice.json'],
+            CONFIG: ['config/orders.json'],
+            DEP_MANIFEST: ['CMakeLists.txt'],
+            API: ['src/api/invoice_handler.cpp'],
+            DB_MIGRATION: ['db/migrations/001_init.sql'],
+            AUTH: ['src/auth/session.cpp'],
+            ...SHARED
+        },
+        unexpressible: []
+    },
+    {
+        id: 'nim',
+        paths: {
+            PROD: ['src/orders.nim'],
+            UNIT_TEST: ['tests/test_total.nim'],
+            TEST_HELPER: ['tests/helpers.nim'],
+            TEST_FIXTURE: ['tests/fixtures/invoice.json'],
+            CONFIG: ['config/orders.json'],
+            DEP_MANIFEST: ['orders.nimble'],
+            API: ['src/routes/invoices.nim'],
+            DB_MIGRATION: ['migrations/001_init.sql'],
+            AUTH: ['src/auth/session.nim'],
+            ...SHARED
+        },
+        unexpressible: []
+    },
+    {
+        id: 'node-ts',
+        paths: {
+            PROD: ['src/invoice.ts'],
+            UNIT_TEST: ['src/invoice.test.ts', 'tests/invoice.test.ts'],
+            TEST_HELPER: ['tests/helpers/render.ts'],
+            TEST_FIXTURE: ['tests/fixtures/invoice.json'],
+            CONFIG: ['config/default.json'],
+            DEP_MANIFEST: ['package.json'],
+            API: ['src/routes/invoices.ts'],
+            DB_MIGRATION: ['migrations/001_init.sql'],
+            AUTH: ['src/auth/session.ts'],
+            ...SHARED
+        },
+        unexpressible: []
+    },
+    {
+        id: 'php',
+        paths: {
+            PROD: ['src/Orders/Invoice.php'],
+            UNIT_TEST: ['tests/Orders/InvoiceTest.php'],
+            TEST_HELPER: ['tests/Support/InvoiceFactory.php'],
+            TEST_FIXTURE: ['tests/Fixtures/invoice.json'],
+            CONFIG: ['config/orders.php'],
+            DEP_MANIFEST: ['composer.json'],
+            API: ['src/Http/Controllers/InvoiceController.php'],
+            DB_MIGRATION: ['database/migrations/2024_01_01_000000_create_invoices.php'],
+            AUTH: ['src/Auth/SessionGuard.php'],
+            ...SHARED
+        },
+        unexpressible: []
+    }
+]);
