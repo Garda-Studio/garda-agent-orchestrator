@@ -4,15 +4,15 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "814157d605a2f8d216ca1c2315256bfaefec3edb9926b6d7b04a66ee452a500a",
-  "tarballSha256": "f1cc740541f0fbca78bea311dbc189b91203cf2d72bb1374e430ee22e061fb89",
+  "packedFileManifestSha256": "5ba82810023e2c439021a9419fed107ef43814e5326831217e5dec43c530c70f",
+  "tarballSha256": "c82f1efca0ec684faabbc36c4da567f34c89e4a67bc3670c736ca7c33a1ecf3e",
   "tarballSha256ByPlatform": {
-    "win32": "f1cc740541f0fbca78bea311dbc189b91203cf2d72bb1374e430ee22e061fb89"
+    "win32": "c82f1efca0ec684faabbc36c4da567f34c89e4a67bc3670c736ca7c33a1ecf3e"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
     "AGENT_INIT_PROMPT.md": "7bad23533c69447c07627cd53bafdb3c4597715e171904c392c0602fcfd8cbc6",
-    "CHANGELOG.md": "2ffb17c26efc25df497a2c6752b1e914d8e4ed4a68b74e1683dbaf2cf652c37b",
+    "CHANGELOG.md": "e592eefbb1907c12f37717db6998a31bdb79ea9feb96a103568fe4c701bd0eb0",
     "CONTRIBUTING.md": "940e1e5d62fc8c700bc0c67d61db074038b9b9d7225c39b740d181b831036bab",
     "HOW_TO.md": "8c595058ab19d43e88d14a579c996e251b6d5436b2ae1a2f989fa69e975cb893",
     "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
@@ -109,7 +109,7 @@
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-rendering.js": "527ee1bf3b58cde44f202e52840c02e9c2f6eb5f89af135bd84414f65c827da5",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-replay-scope.js": "9e0e322708b9128c0324d5408cee77790674060817289b30c6ee7a02eb52414d",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-restart-evidence.js": "5e286dc5807cff4554f952ca0a63cac352228447c4647ed52d9f3a635807cfcc",
-    "dist/src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle.js": "93cc16ced923cc84007d8c79f4d2d1782e91ef3007120df78b41df417243b192",
+    "dist/src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle.js": "216f3d1688805c9192b5c85fdaf4621db6b89040193bf215e1a6ad804b681f71",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-shared.js": "51f44484a579491c741b75e7e1a2ff57bd23aca2df74a7a90cd5df3195237df2",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-types.js": "d43aa81f5bc89faa359e0f97c814ba25155591ff078fbb9bfd40f8c7c9683230",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow.js": "deb7b28166030c8e1ef5fd6da1408ebe256457c9ca6eb1d8b49a3bd3ae1ba062",
@@ -760,7 +760,7 @@
     "dist/src/gates/review-remediation/review-remediation-baseline.js": "ec60d5da0969c7f32980836cf05b3664d95deabf982b8f10e745d24b99f0400d",
     "dist/src/gates/review-remediation/review-remediation-classification-evidence.js": "9aa65742c768dc20b1a805161d94593626d986b9e4c700e2a6c028bdd1d09a40",
     "dist/src/gates/review-remediation/review-remediation-delta-contract.js": "ff9bf65d41499bbc656b99dad6b52e4d6cd380c5070147d2a61f15b3963edf02",
-    "dist/src/gates/review-remediation/review-remediation-delta.js": "a63e45c9c430168ff24bdb9d2ba0f00516cccdd4d6a6665754f37453dcb37465",
+    "dist/src/gates/review-remediation/review-remediation-delta.js": "fc4611fdccd16359208a9ba827db99b133ec0227b73fdad72ffe84d77c0650e1",
     "dist/src/gates/review-remediation/review-remediation-execution-authority.js": "5baf178ce8f735350601c10c978dd0346c4c91f1e3c96168bfac17286b0776e2",
     "dist/src/gates/review-remediation/review-remediation-finding-scope.js": "a8f4ec7c0dbb7c7c53a6d25153bc358f2d905c86569b84df66ec324308414c7c",
     "dist/src/gates/review-remediation/review-remediation-readable-diff.js": "09851ddcca8eb391a47a446402853875365bbc7dcf732def676d66df644d801c",
@@ -1073,7 +1073,7 @@
     "dist/src/materialization/rule-support-files.js": "74336f197153bb975ac78a4a01a9eef5db676578952a80adb5ef67cec8c6fc49",
     "dist/src/materialization/staged-side-effects.js": "1d56cf967c4a1b3a67d9217309654c031e082bc377b1932c7e19fe437da702f2",
     "dist/src/materialization/switch-mode.js": "f99ac1b1bf95a723edd7df33ee60347def50ec8d0044b8b45d42d6eea0b4e0e4",
-    "dist/src/policy/default-path-regexes.js": "4790d1cd46d1db72fd1081e96dfbcd69335725686c75260ac19e04970419f15f",
+    "dist/src/policy/default-path-regexes.js": "c29c207790dec1cc09eae66058421c32d7e09462ccfcfd1da20a0348e8024db3",
     "dist/src/policy/effective-review-lane-set.js": "16f1bcfc7f5f0a1b612d73a0fd569b6d8f3fb53be5b07fbcae2c9367fdd81fdc",
     "dist/src/policy/effective-review-snapshot.js": "82dcf8267d831feb93ba4d9b54db9b70bfa3bc3103cf7d28d553a7ad72b4e190",
     "dist/src/policy/offline-mode.js": "aa7ade05115005bad0616cd0d285154cf37795b617e0500d681df7fa67198d4c",
@@ -1425,7 +1425,7 @@
     "docs/branch-protection.md": "7ec0253b2d14ce2903ab0df706d866a373aa47da434af7ecc9394320f7a5984e",
     "docs/cli-reference.md": "ffe664085d14a3afb0ca3d7947876a0d0d025f40bccb0e3fd45b72977fa5c83d",
     "docs/compatibility-matrix.md": "9629a5c313290ef1f4af53844f92329d1df37f79ac10c59ab883fb48197a31c9",
-    "docs/configuration.md": "89f14535733aea0302b5943208596530a98b40ed1db3de8704533e848dc4fd80",
+    "docs/configuration.md": "6cbc549df833376c040287ac92322a5763b1247b8dd45f935289fc6685ff9b7e",
     "docs/contributor-workflow.md": "b1011e5e0c46839d02026504545f2528f9fcfbd605f3fd62a7208c90ba815c7d",
     "docs/control-plane-isolation.md": "e523bcfd9e2999cf91d4c8a92f189664759df28702ecb847a835775b4c8cd93a",
     "docs/database/sqlite-persistence.md": "cf596408011a05c199e8a2292045cd92cdc71513c36dbc8803ca9f37cc29dbc0",
@@ -1459,7 +1459,7 @@
     "template/config/isolation-mode.json": "7bbcee7132a0b96a5bb3194224c040d368a09483e8fa32102228f30cc81b6604",
     "template/config/optional-skill-selection-policy.json": "bed27b9936095c1d53a95e60354f25f83be0f9877dbbc84d26cb177099165e67",
     "template/config/output-filters.json": "14876e3c90598d06d3ba4d0358ea39b84b9eaa320d09b72ba292858386175d77",
-    "template/config/paths.json": "a78637eaffcb0859f8ef3a3c29a27a10baa65f53b211b10232505bf57ccc4835",
+    "template/config/paths.json": "d134ed2c001988a6abcfafdb90628ad537391168c593ad12aa4715c51b861894",
     "template/config/profiles.json": "5cb114fecb5adf1cd3d67c8228c610581ae0bb2d3b45ce95b3ed325258688d93",
     "template/config/review-artifact-storage.json": "f51c7ee664e40a4fa27b3548bcce59af78cd0821684395aeeb276744c54cd5ec",
     "template/config/review-capabilities.json": "0518229b88a781b96a41437d29f455b40030da4fe5bc705ef41799930fc98a2d",
@@ -1660,8 +1660,8 @@
   },
   "metrics": {
     "fileCount": 1647,
-    "unpackedSizeBytes": 29246141,
-    "installedSizeBytes": 29251737,
+    "unpackedSizeBytes": 29251099,
+    "installedSizeBytes": 29256695,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1756,5 +1756,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "P12: operator-approved offline scratch collector after the reviewed mixed-test remediation classifier and frozen-rule union fix; CLI command surface is unchanged."
+  "rationale": "1.4.4 Round 7 fixes 52de530f, 6a398615 and 69ed1ed9: approve delta-scoped remediation review guards, pytest conftest, Go testdata and RSpec support test paths with their configuration guide, and the internals export used by the synthetic review stand. Audit: six changed packed files, no added or removed paths, unpacked size +4958 bytes, no new URL hosts, executables or risk signals, metadata and lifecycle scripts unchanged. Native offline installation measures the exact archive only in a temporary scratch prefix. Keep growth and risk allowances unchanged."
 }
