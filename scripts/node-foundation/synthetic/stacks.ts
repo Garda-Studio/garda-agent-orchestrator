@@ -15,7 +15,7 @@ export interface StackAdapter {
 
 const SHARED = {
     INFRA: ['Dockerfile', '.github/workflows/ci.yml'],
-    DOCS: ['docs/orders.md']
+    DOCS: ['docs/orders.md', 'docs/setup.md', 'src/README.md']
 } as const;
 
 export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
@@ -74,11 +74,14 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
     {
         id: 'ruby',
         paths: {
-            PROD: ['lib/orders/invoice.rb', 'app/models/invoice.rb', 'app/helpers/invoices_helper.rb'],
+            PROD: ['lib/orders/invoice.rb', 'app/models/invoice.rb', 'app/helpers/invoices_helper.rb', 'app/helpers/special_offers_helper.rb'],
             UNIT_TEST: ['spec/orders/invoice_spec.rb'],
-            TEST_HELPER: ['spec/support/money_helpers.rb', 'spec/spec_helper.rb'],
+            TEST_HELPER: [
+                'spec/support/money_helpers.rb', 'spec/spec_helper.rb', 'spec/rails_helper.rb',
+                'spec/shared_examples/payable.rb', 'features/support/env.rb'
+            ],
             TEST_FIXTURE: ['spec/fixtures/invoices.yml'],
-            CONFIG: ['config/orders.yml'],
+            CONFIG: ['config/orders.yml', 'config/setup.yml'],
             DEP_MANIFEST: ['Gemfile'],
             API: ['app/controllers/invoices_controller.rb'],
             DB_MIGRATION: ['db/migrate/20240101000000_create_invoices.rb'],
@@ -203,10 +206,10 @@ export const STACK_ADAPTERS: readonly StackAdapter[] = Object.freeze([
         id: 'node-ts',
         paths: {
             PROD: ['src/invoice.ts', 'src/helpers/format.ts'],
-            UNIT_TEST: ['src/invoice.test.ts', 'tests/invoice.test.ts'],
-            TEST_HELPER: ['tests/helpers/render.ts'],
+            UNIT_TEST: ['src/invoice.test.ts', 'tests/invoice.test.ts', 'cypress/e2e/invoice.cy.ts'],
+            TEST_HELPER: ['tests/helpers/render.ts', 'cypress/support/commands.ts', 'jest.setup.ts'],
             TEST_FIXTURE: ['tests/fixtures/invoice.json'],
-            CONFIG: ['config/default.json', 'vite.config.ts'],
+            CONFIG: ['config/default.json', 'vite.config.ts', 'karma.conf.js'],
             DEP_MANIFEST: ['package.json'],
             API: ['src/routes/invoices.ts'],
             DB_MIGRATION: ['migrations/001_init.sql'],

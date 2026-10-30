@@ -3,7 +3,13 @@ import { createHash } from 'node:crypto';
 import { declaredFileRole, type FileRoleBindings } from '../../core/file-role-bindings';
 
 import { sha256RedactedJsonPayload } from '../../core/redaction';
-import { CODE_EXTENSION_GROUP, DEFAULT_DEPENDENCY_TRIGGER_REGEXES } from '../../policy/default-path-regexes';
+import {
+    CODE_EXTENSION_GROUP,
+    DEFAULT_DEPENDENCY_TRIGGER_REGEXES,
+    DEFAULT_RUNTIME_ROOTS,
+    DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES
+} from '../../policy/default-path-regexes';
+import { isDocumentationLikePath } from '../preflight/classify-change-doc-safety';
 import { DEFAULT_REVIEW_TRIGGER_POLICY } from '../../policy/review-trigger-policy';
 import type { ReviewRemediationDeltaCategory } from '../../policy/review-remediation-rerun-policy';
 import {
@@ -140,7 +146,13 @@ const GENERATED_PATH_PATTERN = /(?:^|\/)(?:\.node-build|\.scripts-build|coverage
 const PRODUCTION_PATH_PATTERN = /^(?:src|bin|scripts)\/|^garda-agent-orchestrator\/(?:src|bin|scripts)\//iu;
 // Source files of any common stack are production code wherever the project keeps them.
 const SOURCE_FILE_PATTERN = new RegExp(`\\.(?:${CODE_EXTENSION_GROUP.slice(3, -1)}|sql|html?|css|scss|sass|less)$`, 'iu');
-const TEST_CONTEXT_PATTERN = /test|spec|mock|fixture/iu;
+// A path names test code by a whole token (`tests/`, `__mocks__/`, `test-utils`) or a camel-case part
+// (`setupTests`, `InvoiceFixtures`); `special` or `latest` do not.
+const TEST_CODE_TOKEN_PATTERN = /(?:^|[/._-])(?:__)?(?:tests?|specs?|mocks?|fixtures?)(?:__)?(?=[/._-]|$)/iu;
+const TEST_CODE_CAMEL_PATTERN = /[a-z0-9](?:Tests?|Specs?|Mocks?|Fixtures?)(?=[/._A-Z-]|$)|(?:^|[/._-])(?:[Tt]ests?|[Ss]pecs?|[Mm]ocks?|[Ff]ixtures?)(?=[A-Z])/u;
+const DEFAULT_STRUCTURAL_PATTERN_SOURCES = new Set(
+    DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES.map((pattern) => new RegExp(pattern, 'iu').source)
+);
 // Runtime and tool configuration, including configuration kept under source roots.
 const CONFIGURATION_PATH_PATTERN = new RegExp([
     '^configs?/',
@@ -148,6 +160,7 @@ const CONFIGURATION_PATH_PATTERN = new RegExp([
     '(?:^|/)\\.env(?:\\.[^/]+)?$',
     '(?:^|/)\\.[^/]+rc(?:\\.[^/]+)?$',
     '(?:^|/)[^/]+\\.config\\.[^/]+$',
+    '(?:^|/)[^/]+\\.conf\\.[^/]+$',
     '(?:^|/)[^/]*(?:config|settings)[^/]*\\.(?:jsonc?|xml)$',
     '(?:^|/)settings\\.py$'
 ].join('|'), 'iu');
@@ -253,16 +266,17 @@ function categorizeFile(options: {
         return { category: 'generated_churn', reason: 'path is a generated or snapshot artifact' };
     }
     const testLike = isTestLikeRemediationPath(options.filePath, options.testPathRegexes, options.fileRoles);
-    // `setup.py` also matches the shared helper names; manifests inside test folders stay test fixtures.
+    const testContext = testLike || namesTestCode(options.filePath);
+    // Helper-like names (`setup.py`, `docs/setup.md`, `config/setup.yml`) must not hide global files;
+    // manifests and configuration inside test folders stay test fixtures.
     if (!testLike && DEPENDENCY_MANIFEST_PATTERNS.some((pattern) => pattern.test(options.filePath))) {
         return { category: 'global', reason: 'path is a dependency manifest' };
     }
-    if (
-        options.structuralPatterns.some((pattern) => pattern.test(options.filePath))
-        // Helper folder names also name production code (Rails `app/helpers/`): outside test paths
-        // a source file is a shared test helper only when its path names tests, specs, mocks or fixtures.
-        && (testLike || !SOURCE_FILE_PATTERN.test(options.filePath) || TEST_CONTEXT_PATTERN.test(options.filePath))
-    ) {
+    const globalFile = categorizeGlobalFile(options.filePath);
+    if (globalFile && !testContext) {
+        return globalFile;
+    }
+    if (isSharedTestHelper(options.filePath, options.structuralPatterns, testContext)) {
         return {
             category: 'shared_test_helper_or_harness',
             reason: 'path matches the frozen shared test helper or harness policy'
@@ -286,16 +300,50 @@ function categorizeFile(options: {
             reason: `existing leaf test delta ${options.changedLines} is within frozen threshold ${options.structuralThreshold}`
         };
     }
-    if (GLOBAL_PATH_PATTERN.test(options.filePath)) {
-        return { category: 'global', reason: 'path changes a global config, template, workflow, or documentation contract' };
-    }
-    if (CONFIGURATION_PATH_PATTERN.test(options.filePath)) {
-        return { category: 'global', reason: 'path is runtime or tool configuration' };
+    if (globalFile) {
+        return globalFile;
     }
     if (SOURCE_FILE_PATTERN.test(options.filePath) || PRODUCTION_PATH_PATTERN.test(options.filePath)) {
         return { category: 'production', reason: 'path is production runtime source' };
     }
     return { category: 'ambiguous', reason: 'path does not match a frozen remediation delta class' };
+}
+
+function namesTestCode(filePath: string): boolean {
+    return TEST_CODE_TOKEN_PATTERN.test(filePath) || TEST_CODE_CAMEL_PATTERN.test(filePath);
+}
+
+function isUnderSourceRoot(filePath: string): boolean {
+    const lowerPath = filePath.toLowerCase();
+    return PRODUCTION_PATH_PATTERN.test(filePath)
+        || DEFAULT_RUNTIME_ROOTS.some((root) => lowerPath.startsWith(root.toLowerCase()));
+}
+
+function isSharedTestHelper(filePath: string, structuralPatterns: readonly RegExp[], testContext: boolean): boolean {
+    const matched = structuralPatterns.filter((pattern) => pattern.test(filePath));
+    if (matched.length === 0) {
+        return false;
+    }
+    // Default helper folder names also name production code (Rails `app/helpers/`, `lib/support/`):
+    // a source file under a source root counts only when its path names test code. Patterns a project
+    // adds itself always apply.
+    return testContext
+        || matched.some((pattern) => !DEFAULT_STRUCTURAL_PATTERN_SOURCES.has(pattern.source))
+        || !SOURCE_FILE_PATTERN.test(filePath)
+        || !isUnderSourceRoot(filePath);
+}
+
+function categorizeGlobalFile(filePath: string): { category: ReviewRemediationDeltaCategory; reason: string } | null {
+    if (GLOBAL_PATH_PATTERN.test(filePath)) {
+        return { category: 'global', reason: 'path changes a global config, template, workflow, or documentation contract' };
+    }
+    if (CONFIGURATION_PATH_PATTERN.test(filePath)) {
+        return { category: 'global', reason: 'path is runtime or tool configuration' };
+    }
+    if (isDocumentationLikePath(filePath)) {
+        return { category: 'global', reason: 'path is documentation' };
+    }
+    return null;
 }
 
 function classifyFromBaseline(options: {

@@ -37,17 +37,25 @@ test('configuration and dependency manifests re-open every review even under sou
         'src/Orders/appsettings.json', 'src/Orders/Orders.csproj', 'src/Orders/web.config',
         'src/main/resources/application.yml', 'src/main/resources/application.conf', 'config/config.exs',
         'config/orders.php', 'orders/settings.py', 'vite.config.ts', '.eslintrc.js', '.env.production',
-        'mix.exs', 'Package.swift', 'build.gradle.kts', 'setup.py', 'Cargo.toml'
+        'mix.exs', 'Package.swift', 'build.gradle.kts', 'setup.py', 'Cargo.toml', 'karma.conf.js', 'jest.config.js',
+        'config/setup.yml', '.github/workflows/setup.yml', 'packages/test-helpers/package.json'
     ]) {
         assert.equal(categoryOf(file), 'global', file);
     }
+});
+
+test('documentation re-opens every review wherever it lives, including under source roots', () => {
+    for (const file of ['src/README.md', 'src/docs/guide.md', 'CONTRIBUTING.md', 'docs/setup.md', 'docs/support/faq.md', 'LICENSE']) {
+        assert.equal(categoryOf(file), 'global', file);
+    }
+    assert.equal(categoryOf('tests/README.md'), 'leaf_test');
 });
 
 test('non-configuration files under src, bin and scripts stay production and unknown files elsewhere stay ambiguous', () => {
     for (const file of ['src/reports/ui/lang-packs/en.json', 'src/assets/logo.svg', 'bin/garda']) {
         assert.equal(categoryOf(file), 'production', file);
     }
-    for (const file of ['Dockerfile', 'assets/logo.svg', 'CONTRIBUTING.md']) {
+    for (const file of ['Dockerfile', 'assets/logo.svg']) {
         assert.equal(categoryOf(file), 'ambiguous', file);
     }
     assert.equal(categoryOf('docs/examples/invoice.ts'), 'global');
@@ -55,13 +63,37 @@ test('non-configuration files under src, bin and scripts stay production and unk
 });
 
 test('helper-named production folders stay production while test helpers keep re-opening code, refactor and test', () => {
-    for (const file of ['app/helpers/invoices_helper.rb', 'src/helpers/format.ts', 'lib/support/retry.ex', 'src/setup.ts']) {
+    for (const file of [
+        'app/helpers/invoices_helper.rb', 'src/helpers/format.ts', 'lib/support/retry.ex', 'src/setup.ts',
+        'app/helpers/special_offers_helper.rb', 'app/helpers/latest_posts_helper.rb', 'app/helpers/inspection_helper.rb'
+    ]) {
         assert.equal(categoryOf(file), 'production', file);
     }
     for (const file of [
         'tests/helpers/render.ts', 'spec/support/money_helpers.rb', 'src/__mocks__/fs.js', 'src/setupTests.ts',
-        'fixtures/seed.ts', 'fixtures/invoice.json'
+        'fixtures/seed.ts', 'fixtures/invoice.json', 'cypress/support/commands.js', 'features/support/env.rb',
+        'jest.setup.js', 'src/jest.setup.ts', 'vitest.setup.ts', 'spec/rails_helper.rb', 'spec/shared_examples/payable.rb',
+        'spec/shared_contexts/logged_in.rb', 'orders/helpers/format.py'
     ]) {
         assert.equal(categoryOf(file), 'shared_test_helper_or_harness', file);
     }
+});
+
+test('shared test helper patterns a project adds itself apply to source files under source roots too', () => {
+    const custom = reviewRemediationDeltaInternals.compilePatterns(
+        [...DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_structural_path_regexes, '(^|/)src/qa/'], 'structural test path regexes'
+    );
+    const categoryWith = (filePath: string): string => reviewRemediationDeltaInternals.categorizeFile({
+        filePath,
+        operation: 'modified',
+        changedLines: 10,
+        lineDeltaUnavailableReason: null,
+        baselineStatus: 'text',
+        currentStatus: 'text',
+        testPathRegexes: DEFAULT_REVIEW_TRIGGER_POLICY.test_path_regexes,
+        structuralPatterns: custom,
+        structuralThreshold: DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_changed_lines_threshold
+    }).category;
+    assert.equal(categoryWith('src/qa/driver.ts'), 'shared_test_helper_or_harness');
+    assert.equal(categoryWith('src/helpers/format.ts'), 'production');
 });

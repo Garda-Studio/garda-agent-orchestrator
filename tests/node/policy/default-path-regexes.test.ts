@@ -52,7 +52,9 @@ test('default test patterns recognize RSpec support files, pytest conftest and G
     for (const file of [
         'spec/spec_helper.rb', 'spec/rails_helper.rb', 'spec/support/auth_helpers.rb', 'spec/factories/users.rb',
         'engines/billing/spec/support/money.rb', 'conftest.py', 'src/billing/conftest.py',
-        'internal/invoice/testdata/case1.json', 'testdata/golden.txt', 'spec/fixtures/invoices.yml'
+        'internal/invoice/testdata/case1.json', 'testdata/golden.txt', 'spec/fixtures/invoices.yml',
+        'cypress/e2e/login.cy.ts', 'cypress/support/commands.js', 'features/support/env.rb',
+        'features/step_definitions/invoice_steps.rb', 'jest.setup.js', 'web/vitest.setup.ts'
     ]) {
         assert.equal(matches(file, DEFAULT_TEST_PATH_REGEXES), true, file);
     }
@@ -61,7 +63,8 @@ test('default test patterns recognize RSpec support files, pytest conftest and G
 test('RSpec, pytest and Go test patterns keep contracts and production code under their domain reviews', () => {
     for (const file of [
         'spec/openapi.yaml', 'spec/schema.json', 'spec/README.md', 'lib/spec_parser.rb', 'app/models/spec.rb',
-        'src/testdata.go', 'src/conftest_utils.py', 'lib/conftest.rb'
+        'src/testdata.go', 'src/conftest_utils.py', 'lib/conftest.rb', 'src/features/cart/cart.ts',
+        'features/invoices.feature.md', 'jest.config.js'
     ]) {
         assert.equal(matches(file, DEFAULT_TEST_PATH_REGEXES), false, file);
     }
@@ -69,7 +72,10 @@ test('RSpec, pytest and Go test patterns keep contracts and production code unde
 });
 
 test('pytest conftest, Go testdata and shared Rust integration test modules are shared test helpers', () => {
-    for (const file of ['conftest.py', 'tests/api/conftest.py', 'internal/invoice/testdata/rounding.json', 'tests/common/mod.rs']) {
+    for (const file of [
+        'conftest.py', 'tests/api/conftest.py', 'internal/invoice/testdata/rounding.json', 'tests/common/mod.rs',
+        'spec/rails_helper.rb', 'spec/shared_examples/payable.rb', 'spec/shared_contexts/logged_in.rb', 'jest.setup.ts'
+    ]) {
         assert.equal(matches(file, DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES), true, file);
     }
     for (const file of ['src/common/mod.rs', 'lib/testdata.go', 'src/conftest_utils.py', 'tests/invoice_test.go']) {

@@ -24,7 +24,8 @@ export const DEFAULT_CODE_LIKE_REGEXES: readonly string[] = Object.freeze([
     `\\.${CODE_EXTENSION_GROUP}$`
 ]);
 
-export const DEFAULT_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
+/** Test patterns shipped by 1.4.4 release candidates, before the stack test-support conventions below. */
+const CANDIDATE_1_4_4_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
     '/src/test/',
     '(^|/)(__tests__|tests?)/',
     // Kotlin multiplatform, Android and Gradle source sets.
@@ -40,17 +41,22 @@ export const DEFAULT_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
     '(^|/)test_[^/]+\\.py$',
     '(^|/)t/[^/]+\\.t$',
     '\\.tests\\.ps1$',
-    '_SUITE\\.erl$',
+    '_SUITE\\.erl$'
+]);
+
+export const DEFAULT_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
+    ...CANDIDATE_1_4_4_TEST_PATH_REGEXES,
     // pytest fixtures, Go test data and RSpec support files. Ruby sources only under `spec/`:
     // `spec/openapi.yaml` and other contracts keep their domain reviews.
     '(^|/)conftest\\.py$',
     '(^|/)testdata/',
     '(^|/)spec/(?:[^/]+/)*[^/]+\\.rb$',
-    '(^|/)spec/fixtures/'
+    '(^|/)spec/fixtures/',
+    // Cypress, Cucumber support and step definitions, Jest and Vitest setup files.
+    '(^|/)cypress/',
+    '(^|/)features/(?:support|step_definitions)/',
+    '(^|/)(?:jest|vitest)\\.setup\\.[^/]+$'
 ]);
-
-/** Test patterns shipped by 1.4.4 release candidates before pytest, Go testdata and RSpec support coverage. */
-const CANDIDATE_1_4_4_TEST_PATH_REGEXES: readonly string[] = Object.freeze(DEFAULT_TEST_PATH_REGEXES.slice(0, -4));
 
 /** Shared test helpers, harnesses and fixtures: changing one re-opens the code, refactor and test reviews. */
 export const DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES: readonly string[] = Object.freeze([
@@ -60,7 +66,11 @@ export const DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES: readonly string[] = 
     // pytest fixtures, Go test data and shared modules of Rust integration tests.
     '(^|/)conftest\\.py$',
     '(^|/)testdata/',
-    '(^|/)tests?/common/'
+    '(^|/)tests?/common/',
+    // RSpec shared setup, examples and contexts; Jest and Vitest setup files.
+    '(^|/)rails_helper\\.rb$',
+    '(^|/)shared_(?:examples|contexts)(?:/|_|\\.)',
+    '(^|/)(?:jest|vitest)\\.setup\\.[^/]+$'
 ]);
 
 export const DEFAULT_REFACTOR_PATH_REGEXES: readonly string[] = Object.freeze([
