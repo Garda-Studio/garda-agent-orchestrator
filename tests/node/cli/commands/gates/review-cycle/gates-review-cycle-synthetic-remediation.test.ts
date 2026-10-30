@@ -66,6 +66,8 @@ test('the engine reports wrong decisions of lanes other than the failed one', ()
     assert.deepEqual(idsWith({ lane: 'code', mode: 'FULL', invalidated: false, reuseEligible: true, satisfied: false }),
         ['engine:lane-state:rerun->reuse-pending:lane-code']);
     assert.deepEqual(idsWith(rerunLane('code', 'DELTA')), ['engine:lane-mode:FULL->DELTA:lane-code']);
+    assert.deepEqual(compareScenario(scenario, expected, { ...observed, laneDecisions: observed.laneDecisions.slice(1) })
+        .map((finding) => finding.id), ['engine:lane-state:decided->missing:lane-code']);
 });
 
 test('generated scenarios reach deletions, five-file fixes and every failed lane class', () => {
@@ -73,6 +75,7 @@ test('generated scenarios reach deletions, five-file fixes and every failed lane
     const operations = new Set(scenarios.flatMap((scenario) => scenario.fix.map((edit) => edit.operation)));
     assert.deepEqual([...operations].sort(), ['added', 'deleted', 'modified']);
     assert.ok(scenarios.some((scenario) => scenario.fix.length === 5));
+    assert.ok(scenarios.some((scenario) => scenario.leftScope !== undefined));
     assert.ok(scenarios.some((scenario) => scenario.fix.some((edit) => edit.role === 'GENERATED')));
     const failedLanes = new Set(scenarios.map((scenario) => scenario.failedLane));
     for (const lane of ['code', 'db', 'security', 'refactor', 'api', 'performance', 'infra', 'dependency', 'test']) {

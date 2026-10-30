@@ -34,7 +34,7 @@ Each finding has a stable id and a kind:
 
 The engine runs with the review dependency graph every task gets by default (`strict_sequential` without a declared graph). Graphs a profile declares are covered by `review-remediation-rerun-policy.test.ts`.
 
-`known-findings.json` lists open findings with a note. A run fails on any finding missing from the list and on any listed finding that no longer reproduces, so fixes must remove their entries. Engine findings are identified by root cause and need their own entry; `known-engine-scenarios.json` holds a minimized reproduction for each, and the normal suite checks that they still reproduce. An open path finding does not explain an engine finding on the same file.
+`known-findings.json` lists open findings with a note. The exhaustive run fails on any finding missing from the list and on any listed finding that no longer reproduces, so fixes must remove their entries. The sample run does the same for path findings only, because a sample may legitimately miss a policy case, and the random run only reports findings missing from the list. Engine findings are identified by root cause and need their own entry; `known-engine-scenarios.json` holds a minimized reproduction for each, and the normal suite checks that they still reproduce. An open path finding does not explain an engine finding on the same file.
 
 ## Corpus
 

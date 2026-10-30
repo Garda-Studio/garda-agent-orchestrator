@@ -61,6 +61,8 @@ export interface EngineScenario {
     requiredLanes: ReviewLane[];
     scope: ScopeFile[];
     fix: FixEdit[];
+    /** A reviewed scope file that left the task diff, such as an edit restored to Git HEAD. */
+    leftScope?: string;
 }
 
 export interface EngineObservation {
@@ -139,7 +141,9 @@ export function generateScenario(seed: number): EngineScenario {
     if (random() < 0.3) lanes.add('refactor');
     if (random() < 0.2) lanes.add('performance');
     const requiredLanes = REVIEW_LANES.filter((lane) => lanes.has(lane));
-    return { id: `seed-${seed}`, stack: stack.id, failedLane: pick(random, requiredLanes), requiredLanes, scope, fix };
+    const untouched = scope.filter((entry) => !fix.some((edit) => edit.path === entry.path));
+    const scenario = { id: `seed-${seed}`, stack: stack.id, failedLane: pick(random, requiredLanes), requiredLanes, scope, fix };
+    return untouched.length > 0 && random() < 0.1 ? { ...scenario, leftScope: pick(random, untouched).path } : scenario;
 }
 
 export function expectScenario(scenario: EngineScenario): EngineExpectation {
@@ -157,8 +161,9 @@ export function expectScenario(scenario: EngineScenario): EngineExpectation {
         initialReview: false,
         taskCriteriaChanged: false,
         policyChanged: false,
-        // A delta review reads changed text, so added and deleted paths need a FULL review.
-        scopeMembershipChanged: scenario.fix.some((edit) => edit.operation !== 'modified'),
+        // A delta review reads changed text, so added and deleted paths need a FULL review,
+        // and so does a reviewed path that left the task diff.
+        scopeMembershipChanged: scenario.leftScope !== undefined || scenario.fix.some((edit) => edit.operation !== 'modified'),
         uncertainCrossFileImpact: false
     });
     const rerunCase = {
@@ -231,7 +236,8 @@ export function observeScenario(scenario: EngineScenario): EngineObservation {
             remediation_baseline_snapshot_path: immutableBaselinePath,
             remediation_baseline_snapshot_sha256: baselineSha256
         });
-        const currentChangedFiles = [...new Set([...scopeFiles, ...scenario.fix.map((edit) => edit.path)])].sort();
+        const currentChangedFiles = [...new Set([...scopeFiles, ...scenario.fix.map((edit) => edit.path)])]
+            .filter((file) => file !== scenario.leftScope).sort();
         const requiredReviews = Object.fromEntries(scenario.requiredLanes.map((lane) => [lane, true]));
         const inputs = resolveRuntimeDecisionInputs({
             repoRoot,
@@ -335,6 +341,13 @@ export function compareScenario(scenario: EngineScenario, expected: EngineExpect
 function compareLaneDecisions(scenario: EngineScenario, expected: EngineExpectation, observed: EngineObservation): StandFinding[] {
     const detail = { scenario, expected, observed };
     const findings: StandFinding[] = [];
+    for (const lane of scenario.requiredLanes.filter((required) => !observed.laneDecisions.some((entry) => entry.lane === required))) {
+        findings.push({
+            id: signature('lane-state', 'decided', 'missing', `lane-${lane}`),
+            layer: 'engine', kind: 'safety',
+            summary: `required ${lane} review has no decision`, detail
+        });
+    }
     for (const lane of observed.laneDecisions) {
         const rerun = (expected.invalidatedLanes as string[]).includes(lane.lane);
         if (lane.satisfied || lane.mode === 'REUSE') {
@@ -374,7 +387,7 @@ export function minimizeScenario(scenario: EngineScenario, findingId: string): E
         && runScenario(candidate).findings.some((finding) => finding.id === findingId);
     let current = scenario;
     const fixedPaths = new Set(current.fix.map((edit) => edit.path));
-    for (const file of current.scope.filter((entry) => !fixedPaths.has(entry.path))) {
+    for (const file of current.scope.filter((entry) => !fixedPaths.has(entry.path) && entry.path !== current.leftScope)) {
         const candidate = { ...current, scope: current.scope.filter((entry) => entry !== file) };
         candidate.requiredLanes = requiredLanesForScope(candidate.scope);
         if (candidate.requiredLanes.includes(candidate.failedLane) && reproduces(candidate)) current = candidate;
