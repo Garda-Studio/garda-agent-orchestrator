@@ -4,15 +4,15 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "3f464ae904660c81c32cb3e7ef7301cac400a8b594d560682464d9b954cdce42",
-  "tarballSha256": "24880ee249b0e5faf90e43b06968f116dd07c9f99e2461fd717c5c6fd1eb2199",
+  "packedFileManifestSha256": "430a1544ba6dc1710b1bb269c52fe1b2b5213f485a7e0ca81a5a905264ca4f46",
+  "tarballSha256": "040d5ad331701371fc53bdbe07d659d1e23a9bd8c6b131f4b86b5cb58a76a92e",
   "tarballSha256ByPlatform": {
-    "win32": "24880ee249b0e5faf90e43b06968f116dd07c9f99e2461fd717c5c6fd1eb2199"
+    "win32": "040d5ad331701371fc53bdbe07d659d1e23a9bd8c6b131f4b86b5cb58a76a92e"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
     "AGENT_INIT_PROMPT.md": "7bad23533c69447c07627cd53bafdb3c4597715e171904c392c0602fcfd8cbc6",
-    "CHANGELOG.md": "bbb30b88ee28d7414f74330529948642e852e257128ee1aa3176ef61c844ab54",
+    "CHANGELOG.md": "adba8b8a7793c84abb3f9ab37c1b5c0b9a9307423033dcc55de72115828e439c",
     "CONTRIBUTING.md": "940e1e5d62fc8c700bc0c67d61db074038b9b9d7225c39b740d181b831036bab",
     "HOW_TO.md": "8c595058ab19d43e88d14a579c996e251b6d5436b2ae1a2f989fa69e975cb893",
     "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
@@ -109,7 +109,7 @@
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-rendering.js": "527ee1bf3b58cde44f202e52840c02e9c2f6eb5f89af135bd84414f65c827da5",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-replay-scope.js": "9e0e322708b9128c0324d5408cee77790674060817289b30c6ee7a02eb52414d",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-restart-evidence.js": "5e286dc5807cff4554f952ca0a63cac352228447c4647ed52d9f3a635807cfcc",
-    "dist/src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle.js": "216f3d1688805c9192b5c85fdaf4621db6b89040193bf215e1a6ad804b681f71",
+    "dist/src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle.js": "c5c20a7132181180a5847d16a2e125fbf80535cdfd91997291f80421b8384044",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-shared.js": "51f44484a579491c741b75e7e1a2ff57bd23aca2df74a7a90cd5df3195237df2",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow-types.js": "d43aa81f5bc89faa359e0f97c814ba25155591ff078fbb9bfd40f8c7c9683230",
     "dist/src/cli/commands/gate-flows/recovery/recovery-flow.js": "deb7b28166030c8e1ef5fd6da1408ebe256457c9ca6eb1d8b49a3bd3ae1ba062",
@@ -760,7 +760,7 @@
     "dist/src/gates/review-remediation/review-remediation-baseline.js": "ec60d5da0969c7f32980836cf05b3664d95deabf982b8f10e745d24b99f0400d",
     "dist/src/gates/review-remediation/review-remediation-classification-evidence.js": "9aa65742c768dc20b1a805161d94593626d986b9e4c700e2a6c028bdd1d09a40",
     "dist/src/gates/review-remediation/review-remediation-delta-contract.js": "ff9bf65d41499bbc656b99dad6b52e4d6cd380c5070147d2a61f15b3963edf02",
-    "dist/src/gates/review-remediation/review-remediation-delta.js": "5f1d09f82cb606f2c70971e8d024e1f12013c532c0d7477e44a1efee7aa4f375",
+    "dist/src/gates/review-remediation/review-remediation-delta.js": "3d25108b612f2b9210a3677286637db9b72cbceb951deb49c42a605c852ef303",
     "dist/src/gates/review-remediation/review-remediation-execution-authority.js": "5baf178ce8f735350601c10c978dd0346c4c91f1e3c96168bfac17286b0776e2",
     "dist/src/gates/review-remediation/review-remediation-finding-scope.js": "a8f4ec7c0dbb7c7c53a6d25153bc358f2d905c86569b84df66ec324308414c7c",
     "dist/src/gates/review-remediation/review-remediation-readable-diff.js": "09851ddcca8eb391a47a446402853875365bbc7dcf732def676d66df644d801c",
@@ -1073,7 +1073,7 @@
     "dist/src/materialization/rule-support-files.js": "74336f197153bb975ac78a4a01a9eef5db676578952a80adb5ef67cec8c6fc49",
     "dist/src/materialization/staged-side-effects.js": "1d56cf967c4a1b3a67d9217309654c031e082bc377b1932c7e19fe437da702f2",
     "dist/src/materialization/switch-mode.js": "f99ac1b1bf95a723edd7df33ee60347def50ec8d0044b8b45d42d6eea0b4e0e4",
-    "dist/src/policy/default-path-regexes.js": "dc4164305f9e9062d3b56d94c945b67129a4a327d812c8db609901e52927bcfe",
+    "dist/src/policy/default-path-regexes.js": "bb589d38383e025a65640a529f0c47c5ca4dd25a8c142c5742ff882372911890",
     "dist/src/policy/effective-review-lane-set.js": "16f1bcfc7f5f0a1b612d73a0fd569b6d8f3fb53be5b07fbcae2c9367fdd81fdc",
     "dist/src/policy/effective-review-snapshot.js": "82dcf8267d831feb93ba4d9b54db9b70bfa3bc3103cf7d28d553a7ad72b4e190",
     "dist/src/policy/offline-mode.js": "aa7ade05115005bad0616cd0d285154cf37795b617e0500d681df7fa67198d4c",
@@ -1425,7 +1425,7 @@
     "docs/branch-protection.md": "7ec0253b2d14ce2903ab0df706d866a373aa47da434af7ecc9394320f7a5984e",
     "docs/cli-reference.md": "ffe664085d14a3afb0ca3d7947876a0d0d025f40bccb0e3fd45b72977fa5c83d",
     "docs/compatibility-matrix.md": "9629a5c313290ef1f4af53844f92329d1df37f79ac10c59ab883fb48197a31c9",
-    "docs/configuration.md": "60b4252d16902784ae757a70429e53ab3b7a89e69a65886f6b6846e3a60eddea",
+    "docs/configuration.md": "4e2946d8dcf94683b7cf25468dba96daf438e709cc23c53de9f846b0143cb159",
     "docs/contributor-workflow.md": "b1011e5e0c46839d02026504545f2528f9fcfbd605f3fd62a7208c90ba815c7d",
     "docs/control-plane-isolation.md": "e523bcfd9e2999cf91d4c8a92f189664759df28702ecb847a835775b4c8cd93a",
     "docs/database/sqlite-persistence.md": "cf596408011a05c199e8a2292045cd92cdc71513c36dbc8803ca9f37cc29dbc0",
@@ -1459,7 +1459,7 @@
     "template/config/isolation-mode.json": "7bbcee7132a0b96a5bb3194224c040d368a09483e8fa32102228f30cc81b6604",
     "template/config/optional-skill-selection-policy.json": "bed27b9936095c1d53a95e60354f25f83be0f9877dbbc84d26cb177099165e67",
     "template/config/output-filters.json": "14876e3c90598d06d3ba4d0358ea39b84b9eaa320d09b72ba292858386175d77",
-    "template/config/paths.json": "67bebfbf140d7ba07bea5e3a19500be525d57a8587a775fe712bcc940bcc7ece",
+    "template/config/paths.json": "cc7b94a733af77af44a54a26caea1f75510e306b12379b4c67cf3d1c7ecbdb00",
     "template/config/profiles.json": "5cb114fecb5adf1cd3d67c8228c610581ae0bb2d3b45ce95b3ed325258688d93",
     "template/config/review-artifact-storage.json": "f51c7ee664e40a4fa27b3548bcce59af78cd0821684395aeeb276744c54cd5ec",
     "template/config/review-capabilities.json": "0518229b88a781b96a41437d29f455b40030da4fe5bc705ef41799930fc98a2d",
@@ -1660,8 +1660,8 @@
   },
   "metrics": {
     "fileCount": 1647,
-    "unpackedSizeBytes": 29256942,
-    "installedSizeBytes": 29262538,
+    "unpackedSizeBytes": 29260973,
+    "installedSizeBytes": 29266569,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1756,5 +1756,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "Round 7 R7-7: synthetic stand findings A-F fixed in remediation file classification, shared test helper and test path defaults, and the remediation rerun set; audited 7 changed packed files (CHANGELOG, configuration docs, paths template, 4 compiled policy and remediation modules), no new paths, hosts, executables or risk signals"
+  "rationale": "Round 7 independent review fixes: test harness, documentation and custom helper classification in remediation, Cypress/Cucumber/Jest/RSpec defaults, fail-closed remediation triggers on an unreadable paths.json; audited 6 changed packed files (CHANGELOG, configuration docs, paths template, 3 compiled modules), no new paths, hosts, executables or risk signals"
 }
