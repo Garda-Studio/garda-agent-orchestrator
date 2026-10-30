@@ -139,6 +139,9 @@ export function resolveRemediationDeltaReviewTriggers(options: {
         return {};
     }
     try {
+        // With a frozen trigger policy the classifier tolerates an unreadable paths.json and drops the
+        // project's domain triggers; load it once without the policy so a broken file fails closed.
+        getClassificationConfig(options.repoRoot);
         const snapshot = options.profilePolicySnapshot as { review_trigger_policy?: unknown } | null | undefined;
         const reviewTriggerPolicy = snapshot && typeof snapshot === 'object' && snapshot.review_trigger_policy !== undefined
             ? resolveTaskProfileReviewTriggerPolicy(snapshot as Parameters<typeof resolveTaskProfileReviewTriggerPolicy>[0])

@@ -9,11 +9,15 @@ import {
     path
 } from './gates-review-cycle-fixtures';
 import test from 'node:test';
-import { resolveRuntimeDecisionInputs } from '../../../../../../src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle';
+import {
+    resolveRemediationDeltaReviewTriggers,
+    resolveRuntimeDecisionInputs
+} from '../../../../../../src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle';
 import { resolveAuthoritativeReviewRemediationDecision } from '../../../../../../src/gates/review-remediation/review-remediation-recovery-routing';
 import type { ReviewRemediationDeltaClassification } from '../../../../../../src/gates/review-remediation/review-remediation-delta';
 import { buildDefaultReviewRemediationModePolicy } from '../../../../../../src/policy/review-remediation-mode-policy';
 import { buildDefaultReviewRemediationRerunPolicy } from '../../../../../../src/policy/review-remediation-rerun-policy';
+import { DEFAULT_REVIEW_TRIGGER_POLICY } from '../../../../../../src/policy/review-trigger-policy';
 import { buildLeafTestDeltaClassification } from '../../../../gates/next-step/next-step-benchmark-remediation-fixture';
 
 // Reviewed task-scope files that stay byte-identical after the failed review.
@@ -227,6 +231,25 @@ test('remediation that edits task criteria or review policy sources still requir
     } finally {
         cleanup(taskFile);
         cleanup(policySource);
+    }
+});
+
+test('an unreadable paths.json keeps the task-wide preflight triggers instead of default domain triggers', () => {
+    const repoRoot = createTempRepo();
+    try {
+        const pathsConfig = path.join(getOrchestratorRoot(repoRoot), 'live', 'config', 'paths.json');
+        fs.mkdirSync(path.dirname(pathsConfig), { recursive: true });
+        fs.writeFileSync(pathsConfig, '{ "triggers": ', 'utf8');
+        const preflightPayload = { changed_files: ['src/invoice.ts'], triggers: { security: true }, required_reviews: { code: true } };
+        const triggers = resolveRemediationDeltaReviewTriggers({
+            repoRoot,
+            remediationDeltaFiles: ['src/invoice.ts'],
+            profilePolicySnapshot: { review_trigger_policy: DEFAULT_REVIEW_TRIGGER_POLICY },
+            preflightPayload
+        });
+        assert.equal(triggers, preflightPayload);
+    } finally {
+        fs.rmSync(repoRoot, { recursive: true, force: true });
     }
 });
 
