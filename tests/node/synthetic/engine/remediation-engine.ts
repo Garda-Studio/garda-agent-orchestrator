@@ -156,7 +156,8 @@ export function expectScenario(scenario: EngineScenario): EngineExpectation {
         initialReview: false,
         taskCriteriaChanged: false,
         policyChanged: false,
-        scopeMembershipChanged: scenario.fix.some((edit) => edit.operation === 'added'),
+        // A delta review reads changed text, so added and deleted paths need a FULL review.
+        scopeMembershipChanged: scenario.fix.some((edit) => edit.operation !== 'modified'),
         uncertainCrossFileImpact: false
     });
     const rerunCase = {
