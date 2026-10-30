@@ -25,6 +25,7 @@ import {
 import {
     PROTECTED_ROLES,
     aggregateCategories,
+    categoryRerunLanes,
     expectedFileCategory,
     expectedForRole,
     expectedMode,
@@ -148,19 +149,17 @@ export function expectScenario(scenario: EngineScenario): EngineExpectation {
         scopeMembershipChanged: scenario.fix.some((edit) => edit.operation === 'added'),
         uncertainCrossFileImpact: false
     });
-    const ruleLanes = expectedRerunLanes({
+    const rerunCase = {
         failedLane: scenario.failedLane,
         category,
         requiredLanes: scenario.requiredLanes,
         constituentCategories: constituents
-    });
-    // A failed verdict is never reusable, so the failed lane is always reviewed again.
-    const rerun = new Set<ReviewLane>([scenario.failedLane, ...ruleLanes]);
+    };
     return {
         category,
         failedLaneMode,
-        invalidatedLanes: REVIEW_LANES.filter((lane) => rerun.has(lane)),
-        ruleCoversFailedLane: ruleLanes.includes(scenario.failedLane)
+        invalidatedLanes: expectedRerunLanes(rerunCase),
+        ruleCoversFailedLane: categoryRerunLanes(rerunCase).includes(scenario.failedLane)
     };
 }
 

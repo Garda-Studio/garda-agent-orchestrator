@@ -91,6 +91,25 @@ test('maps every remediation delta category to the snapshotted minimal affected-
     }
 });
 
+test('always re-opens the failed review even when the category rule names other lanes', () => {
+    const shared = resolve('shared_test_helper_or_harness', 'infra');
+    assert.deepEqual(shared.ordered_rerun_lanes, ['code', 'refactor', 'infra', 'test']);
+    assert.deepEqual(shared.dependency_edges.find((edge) => edge.review_type === 'infra'),
+        { review_type: 'infra', depends_on: ['code', 'refactor'] });
+
+    const structural = resolve('structural_test', 'code');
+    assert.deepEqual(structural.ordered_rerun_lanes, ['code', 'refactor', 'test']);
+
+    const notRequired = resolveReviewRemediationRerunLanes({
+        policy: buildDefaultReviewRemediationRerunPolicy(),
+        category: 'structural_test',
+        currentReviewType: 'code',
+        requiredReviews: { code: false, refactor: true, test: true },
+        reviewExecutionPolicyMode: 'strict_sequential'
+    });
+    assert.deepEqual(notRequired.ordered_rerun_lanes, ['refactor', 'test']);
+});
+
 test('combines stricter frozen rules from every compatible test category', () => {
     for (const [aggregate, constituent] of [
         ['structural_test', 'leaf_test'],

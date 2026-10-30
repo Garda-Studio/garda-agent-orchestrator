@@ -347,6 +347,12 @@ export function resolveReviewRemediationRerunLanes(options: {
             ...constituentSelections.flatMap(entry => entry.omitted_configured_lanes)])].sort();
         fallbackToAllRequired ||= constituentSelections.some(entry => entry.fallback_to_all_required);
     }
+    // A failed verdict is never reusable, so the failed review always runs again even when the
+    // category rule names other lanes; its FULL or DELTA mode is decided like any rerun lane.
+    if (requiredReviewTypes.includes(currentReviewType) && !orderedRerunLanes.includes(currentReviewType)) {
+        const selected = new Set([...orderedRerunLanes, currentReviewType]);
+        orderedRerunLanes = requiredReviewTypes.filter(reviewType => selected.has(reviewType));
+    }
     if (options.reviewDependencyGraph && orderedRerunLanes.length < requiredReviewTypes.length) {
         const requiredSet = new Set(requiredReviewTypes);
         orderedRerunLanes = resolveReviewDependencyDownstreamReachability(

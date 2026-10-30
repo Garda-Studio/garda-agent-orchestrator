@@ -170,12 +170,18 @@ function lanesForCategory(category: RemediationCategory, failedLane: ReviewLane,
     }
 }
 
-/** Lanes re-opened after the remediation, in strict sequential order. */
-export function expectedRerunLanes(input: RerunCase): ReviewLane[] {
+/** Lanes the category rules of the fix re-open, in strict sequential order. */
+export function categoryRerunLanes(input: RerunCase): ReviewLane[] {
     const required = REVIEW_LANES.filter((lane) => input.requiredLanes.includes(lane));
     const selected = new Set<ReviewLane>();
     for (const category of new Set([input.category, ...input.constituentCategories])) {
         for (const lane of lanesForCategory(category, input.failedLane, required)) selected.add(lane);
     }
     return required.filter((lane) => selected.has(lane));
+}
+
+/** Lanes re-opened after the remediation: the category lanes plus the failed lane, whose verdict is never reusable. */
+export function expectedRerunLanes(input: RerunCase): ReviewLane[] {
+    const selected = new Set<ReviewLane>([...categoryRerunLanes(input), input.failedLane]);
+    return REVIEW_LANES.filter((lane) => input.requiredLanes.includes(lane) && selected.has(lane));
 }

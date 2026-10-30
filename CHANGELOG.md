@@ -99,6 +99,7 @@
 - A review fix that changes pytest `conftest.py`, Go `testdata/` or the shared `tests/common/` module of Rust integration tests now re-opens the code, refactor and test reviews, like other shared test helpers. Before, only the failed review was repeated. Workspaces with an uncustomized shared test helper list get the new list on update.
 - After a failed review, a fix in source code outside `src/`, `bin/` or `scripts/`, such as Rails `app/`, Go `internal/`, Elixir `lib/`, Swift `Sources/` or a Python package, now repeats only the failed review instead of every required review in full. Configuration and dependency manifests, including `appsettings.json`, `application.yml` or a `.csproj` under `src/`, now re-open every required review.
 - Production code in folders named like test helpers, such as Rails `app/helpers/` or `src/helpers/`, is no longer treated as a shared test helper. A review fix there now repeats only the failed review instead of also re-opening the code, refactor and test reviews.
+- A failed review whose lane is not among the reviews the fix re-opens, for example a failed infrastructure review fixed in a shared test helper, now repeats as a delta-only review when the fix is small enough. Before, it always repeated in full.
 
 ### Safer execution, updates and cleanup
 
