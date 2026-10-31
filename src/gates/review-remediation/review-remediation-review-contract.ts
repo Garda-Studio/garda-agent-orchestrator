@@ -169,10 +169,10 @@ export function resolveFixPreservedTreeStateSha256s(
             || details.review_tree_state_sha256 !== tree
             || getAuthoritativeReviewRemediationDecisionViolations(previousDecision, { expectedTaskId: authority.taskId }).length
             || !isPlainRecord(previousDecision) || previousDecision.status !== 'READY'
-            || previousDecision.preflight_sha256 !== details.preflight_sha256) return [baselineTree];
+            || previousDecision.preflight_sha256 !== details.preflight_sha256) break;
         try {
             const previous = readRestartReviewClassification({ reviewsRoot, taskId: authority.taskId, details }) as ReviewRemediationDecisionClassification;
-            if (previous?.source !== 'delta') return [baselineTree];
+            if (previous?.source !== 'delta') break;
             const typedDecision = previousDecision as unknown as ReviewRemediationAuthoritativeDecisionBinding;
             buildReviewRemediationReviewContract({ taskId: authority.taskId, reviewType: typedDecision.current_review_type,
                 preflightSha256: typedDecision.preflight_sha256, fullReviewScope: previous.delta.scope.full_review_scope,
@@ -184,7 +184,7 @@ export function resolveFixPreservedTreeStateSha256s(
             tree = normalizeHash(readAuthenticatedBaseline(previous.delta).bindings.tree.review_tree_state_sha256);
             trees.push(tree);
         } catch {
-            return [baselineTree];
+            break;
         }
     }
     return [...new Set(trees)];

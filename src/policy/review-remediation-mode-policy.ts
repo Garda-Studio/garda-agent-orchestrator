@@ -155,7 +155,7 @@ const DENY_ONLY_PATH_SIGNALS: ReadonlyArray<{
     { signal: 'api_contract', pattern: /(?:^|[._/-])(?:openapi|swagger|contracts?|api|routes?|controllers?|endpoints?|graphql|grpc)(?:[._/-]|$)/iu },
     { signal: 'database', pattern: /(?:^|[._/-])(?:db|databases?|persistence|repositories?|dao)(?:[._/-]|$)/iu },
     { signal: 'dependency', pattern: /(?:^|[._/-])(?:dependencies?|vendors?|third[-_]?party)(?:[._/-]|$)|(?:^|\/)package\.json$/iu },
-    { signal: 'secret', pattern: /(?:^|\/)(?:\.env(?:\.|$)|secrets?|credentials?)(?:[./_-]|$)/iu },
+    { signal: 'secret', pattern: /(?:^|\/)(?:\.env|secrets?|credentials?)(?:[./_-]|$)/iu },
     { signal: 'security', pattern: /(?:^|[._/-])(?:security|crypto(?:graphy)?|encryption|signing|certificates?|tls)(?:[._/-]|$)/iu },
     { signal: 'infrastructure', pattern: /(?:^|\/)(?:\.github\/workflows|k8s|kubernetes|terraform|helm|docker)(?:\/|[._-]|$)/iu },
     { signal: 'task_criteria_or_policy', pattern: /(?:^|\/)(?:TASK\.md|profiles\.json|paths\.json|review-capabilities\.json|workflow-config\.json)$/iu }

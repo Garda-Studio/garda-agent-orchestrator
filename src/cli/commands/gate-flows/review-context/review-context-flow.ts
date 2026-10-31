@@ -91,6 +91,7 @@ export interface PersistedRemediationReusePolicy {
     preservedScopeMismatchReason: string;
     reviewExecutionContract?: ReviewRemediationReviewContract | null;
     reviewExecutionValidationAuthority?: ReviewRemediationReviewContractValidationAuthority | null;
+    remediationFixBaseTreeStateSha256s?: readonly string[];
     persistedRemediationReuseRequired?: boolean;
     acceptsPreservedCurrentPassContract?: boolean;
     failClosed?: boolean;
@@ -264,6 +265,7 @@ export function resolvePersistedRemediationReusePolicy(options: {
                     failClosed: true
                 });
             }
+            let authenticatedAuthority: ReviewRemediationReviewContractValidationAuthority | null = null;
             if (authoritativeClassification !== undefined) {
                 if (!isPlainRecord(authoritativeClassification) || !preflightPayload) {
                     return emptyPersistedRemediationReusePolicy({
@@ -313,7 +315,7 @@ export function resolvePersistedRemediationReusePolicy(options: {
                     });
                 }
                 try {
-                    buildAuthenticatedRemediationReviewExecution({
+                    authenticatedAuthority = buildAuthenticatedRemediationReviewExecution({
                         taskId: options.taskId,
                         reviewType: authorityLane.review_type,
                         preflightSha256,
@@ -321,7 +323,7 @@ export function resolvePersistedRemediationReusePolicy(options: {
                         authoritativeDecision: typedDecision,
                         authoritativeClassification: typedClassification,
                         persistedDecisionSha256: typedDecision.decision_sha256
-                    });
+                    }).validationAuthority;
                 } catch (error: unknown) {
                     return emptyPersistedRemediationReusePolicy({
                             blockedReason:
@@ -367,6 +369,8 @@ export function resolvePersistedRemediationReusePolicy(options: {
             if (authoritativeClassification !== undefined && laneDecision.mode === 'REUSE') {
                 return emptyPersistedRemediationReusePolicy({
                     preservedScopeMismatchReason: String(laneDecision.reason || '').trim(),
+                    remediationFixBaseTreeStateSha256s: resolveFixPreservedTreeStateSha256s(authenticatedAuthority
+                        ? { ...authenticatedAuthority, reviewType: options.reviewType } : null),
                     persistedRemediationReuseRequired: true
                 });
             }
@@ -675,6 +679,7 @@ export async function runBuildReviewContextCommand(
             telemetryLockRetryMs: options.telemetryLockRetryMs
         });
 
+        const preservationAuthority = reuseAuthority?.validationAuthority || effectiveReviewExecutionValidationAuthority;
         try {
             reviewReuseResult = effectiveReviewReuseBlockedReason
                 ? {
@@ -695,11 +700,9 @@ export async function runBuildReviewContextCommand(
                     timelineEventsSummary: timelineSummary,
                     remediationPreservedScopeMismatchReason:
                         effectiveRemediationPreservedScopeMismatchReason || null,
-                    remediationFixBaseTreeStateSha256s: resolveFixPreservedTreeStateSha256s(
-                        reuseAuthority?.validationAuthority
-                            || effectiveReviewExecutionValidationAuthority
-                            || null
-                    )
+                    remediationFixBaseTreeStateSha256s: preservationAuthority
+                        ? resolveFixPreservedTreeStateSha256s(preservationAuthority)
+                        : persistedRemediationReusePolicy.remediationFixBaseTreeStateSha256s ?? []
                 });
         } catch (error: unknown) {
             reviewReuseResult = {

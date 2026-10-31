@@ -178,9 +178,16 @@ function assertProtectedTriggerRegexesCompile(config: ReturnType<typeof getClass
  * changed after the authenticated review baseline: an unchanged protected file
  * elsewhere in the task scope, or a lane merely being required, does not force FULL.
  */
-function resolveOrdinaryDocumentTest(repoRoot: string): (filePath: string) => boolean {
-    const config = getClassificationConfig(repoRoot);
-    return (filePath) => isSafeOrdinaryDocumentationPath(filePath, config);
+function resolveOrdinaryDocumentTest(repoRoot: string, profilePolicySnapshot: unknown): (filePath: string) => boolean {
+    try {
+        assertProtectedTriggerRegexesCompile(getClassificationConfig(repoRoot));
+        const reviewTriggerPolicy = resolveTaskProfileReviewTriggerPolicy(
+            profilePolicySnapshot as Parameters<typeof resolveTaskProfileReviewTriggerPolicy>[0]);
+        const config = getClassificationConfig(repoRoot, { reviewTriggerPolicy });
+        return (filePath) => isSafeOrdinaryDocumentationPath(filePath, config);
+    } catch {
+        return () => false;
+    }
 }
 
 export function resolveRuntimeReviewRemediationModeGuards(options: {
@@ -199,10 +206,6 @@ export function resolveRuntimeReviewRemediationModeGuards(options: {
         changedFiles: options.remediationDeltaFiles,
         preflight: options.remediationDeltaTriggers
     });
-    if (options.remediationDeltaSecurityWord && !protectedBoundarySignals.includes('security')) {
-        protectedBoundarySignals.push('security');
-        protectedBoundarySignals.sort();
-    }
     if (options.remediationDeltaSecretChanged && !protectedBoundarySignals.includes('secret')) {
         protectedBoundarySignals.push('secret');
         protectedBoundarySignals.sort();
@@ -359,6 +362,7 @@ export function resolveRuntimeDecisionInputs(options: {
             );
         }
         try {
+            assertProtectedTriggerRegexesCompile(getClassificationConfig(options.repoRoot));
             const modePolicyResolution = resolveReviewRemediationModePolicyFromSnapshot(
                 options.profilePolicySnapshot
             );
@@ -403,7 +407,7 @@ export function resolveRuntimeDecisionInputs(options: {
                 structuralTestPathRegexes: options.reviewTriggerPolicy.test_refactor_structural_path_regexes,
                 structuralTestChangedLinesThreshold:
                     options.reviewTriggerPolicy.test_refactor_changed_lines_threshold,
-                isOrdinaryDocument: resolveOrdinaryDocumentTest(options.repoRoot),
+                isOrdinaryDocument: resolveOrdinaryDocumentTest(options.repoRoot, options.profilePolicySnapshot),
                 modePolicy: modePolicyResolution.policy,
                 modePolicyLegacyFallback: modePolicyResolution.legacy_fallback,
                 consecutiveDeltaReviews,
@@ -552,7 +556,7 @@ export async function runRestartReviewCycleCommand(
         baseAllowedBoundaryFiles,
         reviewTriggerPolicy.test_path_regexes,
         reviewTriggerPolicy.file_roles,
-        resolveOrdinaryDocumentTest(repoRoot)
+        resolveOrdinaryDocumentTest(repoRoot, previousTaskMode.profile_policy_snapshot)
     );
     let remediationFixClassification = classifyReviewRemediationFix(
         scopeBoundary,
@@ -705,7 +709,7 @@ export async function runRestartReviewCycleCommand(
             ],
             reviewTriggerPolicy.test_path_regexes,
             reviewTriggerPolicy.file_roles,
-            resolveOrdinaryDocumentTest(repoRoot)
+            resolveOrdinaryDocumentTest(repoRoot, previousTaskMode.profile_policy_snapshot)
         );
         remediationImpactAnalysis = {
             ...remediationImpactAnalysis,

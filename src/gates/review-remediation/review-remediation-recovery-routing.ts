@@ -5,7 +5,8 @@ import {
     getReviewExecutionPreparationOrder,
     type EffectiveReviewExecutionPolicyMode
 } from '../../core/review-execution-policy';
-import type { CompiledReviewDependencyGraph } from '../../core/review-dependency-graph';
+import { reviewDependenciesInvalidateDownstream, resolveReviewDependencyDownstreamReachability,
+    type CompiledReviewDependencyGraph } from '../../core/review-dependency-graph';
 import { isPlainRecord } from '../../core/records';
 import { validateTaskProfilePolicySnapshot } from '../../policy/task-profile-policy-snapshot';
 import {
@@ -619,6 +620,10 @@ export function resolveAuthoritativeReviewRemediationDecision(
                 invalidatedReviewTypes = requiredReviewTypes.filter((reviewType) => (
                     selection.ordered_rerun_lanes.includes(reviewType) || scopeReviewTypes.includes(reviewType)
                 ));
+                if (options.reviewDependencyGraph && reviewDependenciesInvalidateDownstream(options.reviewDependencyGraph)) {
+                    const reached = resolveReviewDependencyDownstreamReachability(options.reviewDependencyGraph, invalidatedReviewTypes);
+                    invalidatedReviewTypes = requiredReviewTypes.filter((reviewType) => reached.affected_review_ids.includes(reviewType));
+                }
                 const validationInputs = options.modePolicyValidationInputs;
                 if (modePolicyResolution.policy.force_full_categories.includes(delta.category)
                     || delta.mode_policy_assessment?.scope_review_types === null

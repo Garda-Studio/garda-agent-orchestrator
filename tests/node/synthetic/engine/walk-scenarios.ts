@@ -67,17 +67,37 @@ export const WALK_SCENARIOS: readonly WalkScenario[] = [
     {
         id: 'security-word-adds-owner', edits: BASE_EDITS, failures: { test: 1 },
         fix: [{ path: 'src/app.ts', append: '// permission boundary fixed\n' }],
-        expectedReviews: { code: 2, security: 1, test: 2 },
-        expectedModes: ['code:FULL', 'test:FULL', 'code:DELTA', 'security:FULL', 'test:DELTA']
+        expectedReviews: { code: 2, test: 2 },
+        expectedModes: ['code:FULL', 'test:FULL', 'code:DELTA', 'test:DELTA']
     },
     ...[
         { id: 'security-word-across-diff-pages', append: '// ' + 'x'.repeat(16377) + ' permission boundary fixed\n' },
         { id: 'redacted-secret-adds-owner', append: 'export const apiKey = "password_abcdefghijklmnop";\n' }
     ].map((fix): WalkScenario => ({
         id: fix.id, edits: BASE_EDITS, failures: { test: 1 }, fix: [{ path: 'src/app.ts', append: fix.append }],
-        expectedReviews: { code: 2, security: 1, test: 2 },
-        expectedModes: ['code:FULL', 'test:FULL', 'code:DELTA', 'security:FULL', 'test:DELTA']
+        expectedReviews: { code: 2, ...(fix.id === 'redacted-secret-adds-owner' ? { security: 1 } : {}), test: 2 },
+        expectedModes: ['code:FULL', 'test:FULL', 'code:DELTA',
+            ...(fix.id === 'redacted-secret-adds-owner' ? ['security:FULL'] : []), 'test:DELTA']
     })),
+    ...(['code_first_optional', 'test_after_code'] as const).map((mode): WalkScenario => ({
+        id: mode + '-source-fix-keeps-performance', mode, edits: BASE_EDITS, requiredLanes: ['performance'],
+        failures: { test: 1 }, fix: [SOURCE_FIX], expectedReviews: { code: 2, performance: 1, test: 2 },
+        expectedModes: ['code:FULL', 'performance:FULL', 'test:FULL', 'code:DELTA', 'test:DELTA']
+    })),
+    {
+        id: 'security-word-repeats-passed-security', edits: BASE_EDITS, requiredLanes: ['security'],
+        failures: { test: 1 }, fix: [{ path: 'src/app.ts', append: '// permission boundary fixed\n' }],
+        expectedReviews: { code: 2, security: 2, test: 2 },
+        expectedModes: ['code:FULL', 'security:FULL', 'test:FULL', 'code:DELTA', 'security:DELTA', 'test:DELTA']
+    },
+    {
+        id: 'parallel-infra-fix-keeps-test', mode: 'parallel_all', requiredLanes: ['infra'],
+        reviewOrder: ['code', 'test', 'db', 'security', 'refactor', 'api', 'performance', 'infra', 'dependency'],
+        edits: [...BASE_EDITS, { path: 'Dockerfile', append: '# initial edit\n' }],
+        failures: { infra: 1 }, fix: [{ path: 'Dockerfile', append: '# fixed\n' }],
+        expectedReviews: { code: 1, test: 1, infra: 2 },
+        expectedModes: ['code:FULL', 'test:FULL', 'infra:FULL', 'infra:FULL']
+    },
     {
         id: 'second-failure-keeps-unaffected-lanes', edits: FOUR_LANE_EDITS,
         failures: { performance: 2 }, fix: [SOURCE_FIX],

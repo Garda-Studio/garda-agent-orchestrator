@@ -6,14 +6,15 @@ import { sha256RedactedJsonPayload } from '../../core/redaction';
 import {
     CODE_EXTENSION_GROUP,
     DEFAULT_INFRA_TRIGGER_REGEXES,
-    DEFAULT_RUNTIME_ROOTS,
     DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES
 } from '../../policy/default-path-regexes';
-import { isDocumentationLikePath } from '../preflight/classify-change-doc-safety';
+import { isDocumentationLikePath, isProjectInstructionPath } from '../preflight/classify-change-doc-safety';
 import { DEFAULT_REVIEW_TRIGGER_POLICY } from '../../policy/review-trigger-policy';
 import type { ReviewRemediationDeltaCategory } from '../../policy/review-remediation-rerun-policy';
 import {
     evaluateReviewRemediationMode,
+    collectReviewRemediationProtectedBoundarySignals,
+    PROTECTED_BOUNDARY_SIGNAL_OWNERS,
     type ReviewRemediationModeAssessment,
     type ReviewRemediationModePolicy,
     type ReviewRemediationProtectedBoundarySignal
@@ -160,10 +161,6 @@ const SOURCE_FOLDER_NAMES = 'src|lib|app|internal|pkg|cmd|Sources|scripts|bin';
 const INSIDE_SOURCE_FOLDER_PATTERN = new RegExp(`(?:^|/)(?:${SOURCE_FOLDER_NAMES})/`, 'iu');
 const STARTS_SOURCE_FOLDER_PATTERN = new RegExp(`^(?:${SOURCE_FOLDER_NAMES})/`, 'iu');
 const PRODUCTION_PATH_PATTERN = /^(?:src|bin|scripts)\/|^garda-agent-orchestrator\/(?:src|bin|scripts)\//iu;
-// Folders that hold production code on common stacks, at any depth (`engines/shop/app/`, `packages/ui/src/`).
-const SOURCE_ROOT_PATTERN = new RegExp(
-    `(?:^|/)(?:${[...DEFAULT_RUNTIME_ROOTS.map((root) => root.replace(/\/$/u, '')), 'bin', 'scripts'].join('|')})/`, 'iu'
-);
 // Source files of any common stack are production code wherever the project keeps them.
 const SOURCE_FILE_PATTERN = new RegExp(`\\.(?:${CODE_EXTENSION_GROUP.slice(3, -1)}|sql|html?|css|scss|sass|less)$`, 'iu');
 const CODE_FILE_PATTERN = new RegExp(`\\.${CODE_EXTENSION_GROUP}$`, 'iu');
@@ -308,6 +305,14 @@ function categorizeFile(options: {
         return { category: 'production', reason: 'path is infrastructure configuration' };
     }
     const documentationFolder = DOCUMENTATION_FOLDER_PATTERN.exec(options.filePath);
+    if (isProjectInstructionPath(options.filePath)) {
+        return { category: 'production', reason: 'path contains project instructions' };
+    }
+    if (CONFIGURATION_FILE_PATTERN.test(options.filePath)
+        && collectReviewRemediationProtectedBoundarySignals({ changedFiles: [options.filePath] })
+            .some((signal) => signal in PROTECTED_BOUNDARY_SIGNAL_OWNERS)) {
+        return { category: 'production', reason: 'path is owned configuration' };
+    }
     const testDocument = documentationFolder ? insideTests(options.filePath.slice(0, documentationFolder.index + 1)) : testLike;
     if (!testCode && !testDocument && !fixtureData && isDocumentation(options.filePath, documentationFolder)) {
         return { category: 'global', reason: 'path is documentation' };
@@ -393,13 +398,10 @@ function isSharedTestHelper(filePath: string, structuralPatterns: readonly RegEx
     if (matched.length === 0) {
         return false;
     }
-    // Default helper folder names also name production code (Rails `app/helpers/`, `lib/support/`):
-    // a source file under a source root counts only when its path names test code. Patterns a project
-    // adds itself always apply.
+    // Default helper folder names also name production code (Rails `app/helpers/`, `bin/setup`):
+    // a file counts only when its path names test code. Patterns a project adds itself always apply.
     return testContext
-        || matched.some((pattern) => !DEFAULT_STRUCTURAL_PATTERN_SOURCES.has(pattern.source))
-        || !SOURCE_FILE_PATTERN.test(filePath)
-        || !SOURCE_ROOT_PATTERN.test(filePath);
+        || matched.some((pattern) => !DEFAULT_STRUCTURAL_PATTERN_SOURCES.has(pattern.source));
 }
 
 function classifyFromBaseline(options: {
@@ -457,7 +459,8 @@ function classifyFromBaseline(options: {
         taskId: options.taskId,
         reviewType: options.reviewType,
         reviewTreeStateSha256: deltaBase.review_tree_state_sha256,
-        changedFiles: allFiles
+        changedFiles: allFiles,
+        deferSnapshotPath: isDocument
     });
     const baselineEntries = new Map(deltaBase.entries.map((entry) => (countNextStepWork('visit:review-remediation-delta:event:312'), [entry.path, entry])));
     const currentEntries = new Map(currentSnapshot.entries.map((entry) => (countNextStepWork('visit:review-remediation-delta:event:313'), [entry.path, entry])));

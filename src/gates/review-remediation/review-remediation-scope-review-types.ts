@@ -65,8 +65,9 @@ export function collectReviewRemediationScopeReviewTypes(options: {
         }
     }
     const productionChanged = fileDeltas.some((entry) => entry.category === 'production'
-        && entry.reason !== 'path is a dependency manifest' && entry.reason !== 'path is infrastructure configuration');
-    if (productionChanged || options.productionChanged || triggers.runtime_code_changed === true) lanes.push('code', 'test');
+        && entry.reason !== 'path is a dependency manifest' && entry.reason !== 'path is infrastructure configuration'
+        && entry.reason !== 'path is owned configuration');
+    if (fileDeltas.length ? productionChanged : options.productionChanged || triggers.runtime_code_changed === true) lanes.push('code', 'test');
     if (fileDeltas.some((entry) => entry.category === 'structural_test' || entry.category === 'shared_test_helper_or_harness')) {
         lanes.push('refactor', 'test');
     }
@@ -114,7 +115,6 @@ export function getReviewRemediationScopeReviewTypesViolations(options: {
             rawConfig.security_trigger_name_tokens ?? []
         );
         const signals = collectReviewRemediationProtectedBoundarySignals({ changedFiles: files, preflight: { triggers } });
-        if (securityWord) signals.push('security');
         if (changedLineEvidence.redactedChangedLine) signals.push('secret');
         const structuralPatterns = reviewRemediationDeltaInternals.compilePatterns(
             config.test_refactor_structural_trigger_regexes, 'structural test paths');

@@ -40,9 +40,9 @@ test('unowned configuration requires FULL while protected manifests and infrastr
         'mix.exs', 'Package.swift', 'build.gradle.kts', 'setup.py', 'Cargo.toml', 'karma.conf.js', 'jest.config.js',
         'config/setup.yml', '.github/workflows/setup.yml', 'packages/test-helpers/package.json',
         'apps/shop/config/environments/production.rb', 'src/config/database.ts', 'project/settings/production.py',
-        'cypress/package.json', 'tests/package.json', '.github/workflows/test.yml'
+        'cypress/package.json', 'tests/package.json', '.github/workflows/test.yml', 'api/openapi.yaml', '.env.example'
     ]) {
-        const protectedFile = /(?:csproj|mix\.exs|Package\.swift|build\.gradle\.kts|setup\.py|Cargo\.toml|package\.json|\.github\/workflows)/u.test(file);
+        const protectedFile = /(?:csproj|mix\.exs|Package\.swift|build\.gradle\.kts|setup\.py|Cargo\.toml|package\.json|\.github\/workflows|\.env\.|api\/openapi\.yaml)/u.test(file);
         assert.equal(categoryOf(file), protectedFile ? 'production' : 'global', file);
     }
 });
@@ -94,15 +94,19 @@ test('helper-named production folders stay production while test helpers keep th
     for (const file of [
         'app/helpers/invoices_helper.rb', 'src/helpers/format.ts', 'lib/support/retry.ex', 'src/setup.ts',
         'app/helpers/special_offers_helper.rb', 'app/helpers/latest_posts_helper.rb', 'app/helpers/inspection_helper.rb',
-        'engines/shop/app/helpers/format_helper.rb', 'packages/ui/src/support/format.ts'
+        'engines/shop/app/helpers/format_helper.rb', 'packages/ui/src/support/format.ts',
+        'orders/helpers/format.py', 'orders/helpers/money.py', 'orders/support/retry.ex'
     ]) {
         assert.equal(categoryOf(file), 'production', file);
+    }
+    for (const file of ['bin/setup', 'app/views/support/new.html.erb', 'orders/support/template.txt']) {
+        assert.notEqual(categoryOf(file), 'shared_test_helper_or_harness', file);
     }
     for (const file of [
         'tests/helpers/render.ts', 'spec/support/money_helpers.rb', 'src/__mocks__/fs.js', 'src/setupTests.ts',
         'fixtures/seed.ts', 'fixtures/invoice.json', 'cypress/support/commands.js', 'features/support/env.rb',
         'jest.setup.js', 'src/jest.setup.ts', 'vitest.setup.ts', 'spec/rails_helper.rb', 'spec/shared_examples/payable.rb',
-        'spec/shared_contexts/logged_in.rb', 'orders/helpers/format.py', 'features/step_definitions/invoice_steps.rb',
+        'spec/shared_contexts/logged_in.rb', 'features/step_definitions/invoice_steps.rb',
         'cypress/plugins/index.js'
     ]) {
         assert.equal(categoryOf(file), 'shared_test_helper_or_harness', file);
@@ -213,4 +217,10 @@ test('shared test helper patterns a project adds itself apply to source files un
     }).category;
     assert.equal(categoryWith('src/qa/driver.ts'), 'shared_test_helper_or_harness');
     assert.equal(categoryWith('src/helpers/format.ts'), 'production');
+});
+
+test('project instructions are ordinary production files', () => {
+    for (const file of ['AGENTS.md', 'CLAUDE.md', 'docs/agent-rules/reviews.md']) {
+        assert.equal(categoryOf(file), 'production', file);
+    }
 });

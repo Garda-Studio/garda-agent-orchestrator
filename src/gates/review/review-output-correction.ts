@@ -1173,7 +1173,7 @@ export function persistReviewOutputCorrection(options: {
         ? previousArtifact.binding.original_output_sha256
         : rawOutputSha256;
     const findingsSemanticFingerprint = preservesPreviousAttempt && previousArtifact
-        ? previousArtifact.binding.findings_semantic_fingerprint
+        ? previousArtifact.binding.findings_semantic_fingerprint ?? computeReviewFindingsSemanticFingerprint(options.rawOutput)
         : computeReviewFindingsSemanticFingerprint(options.rawOutput);
     writeFileAtomically(rejectedOutputPath, options.rawOutput, { encoding: 'utf8' });
     artifactWithoutHash.binding = {

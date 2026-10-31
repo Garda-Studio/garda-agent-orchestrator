@@ -699,6 +699,7 @@ export function validateHistoricalReviewReuseCandidate(options: {
         && options.hasCurrentReviewScope
         && (!expectedReviewScopeSha256
             || expectedReviewScopeSha256 !== String(options.reviewScopeFingerprint.review_scope_sha256 || '').trim().toLowerCase())
+        && !scopeChangedOnlyByPreservingFix
     ) {
         return {
             accepted: false,
@@ -865,9 +866,8 @@ export function validateHistoricalReviewReuseCandidate(options: {
     const remediationPreservedScopeMismatch = !contextHashMatches
         && !contextReuseHashMatches
         && !!remediationPreservedScopeMismatchReason
-        && options.nonTestReviewScope
-        && options.hasCurrentCodeScope
-        && (codeScopeStillMatches || scopeChangedOnlyByPreservingFix);
+        && ((options.nonTestReviewScope && options.hasCurrentCodeScope && codeScopeStillMatches)
+            || scopeChangedOnlyByPreservingFix);
     if (!contextHashMatches && !receiptContextReuseHashMatches) {
         const contractBindingMismatch = getReviewContextReuseContractBindingMismatch(
             resolveReviewReceiptReuseContractBindings(receipt as unknown as Record<string, unknown>),

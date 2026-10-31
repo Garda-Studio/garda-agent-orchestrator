@@ -12,7 +12,11 @@ import {
     emitMandatoryPreflightFailedEvent,
     emitMandatoryPreflightStartedEvent
 } from '../../../../gate-runtime/lifecycle-events';
-import { appendMandatoryTaskEvent, assertValidTaskId } from '../../../../gate-runtime/task-events';
+import { appendMandatoryTaskEvent, assertValidTaskId, inspectTaskEventFile } from '../../../../gate-runtime/task-events';
+import { readRestartReviewClassification } from '../../../../gates/review-remediation/review-remediation-classification-evidence';
+import { getReviewRemediationDeltaClassificationViolations } from '../../../../gates/review-remediation/review-remediation-validation-evidence';
+import type { ReviewRemediationDeltaClassification } from '../../../../gates/review-remediation/review-remediation-delta';
+import { getAuthoritativeReviewRemediationDecisionViolations } from '../../../../gates/review-remediation/review-remediation-recovery-routing';
 import { acquireFilesystemLock, releaseFilesystemLock } from '../../../../gate-runtime/task-events-locking';
 import { buildBudgetForecast, resolveDepthEscalation, resolveRiskAwareDepth } from '../../../../gate-runtime/budget-preflight';
 import {
@@ -356,6 +360,46 @@ interface PreflightFailureDiagnostics {
     explicit_changed_files_provided?: boolean;
     use_staged?: boolean;
     include_untracked?: boolean;
+}
+
+/**
+ * Owner reviews that earlier fixes of this task entry made required. A restart without authenticated
+ * owners adds none: a task from an older version or a moved repository must not stop preflight.
+ */
+export function collectRestartRequiredReviewTypes(orchestratorRoot: string, taskId: string): string[] {
+    const restarts: Record<string, unknown>[] = [];
+    const integrity = inspectTaskEventFile(path.join(orchestratorRoot, 'runtime/task-events', taskId + '.jsonl'), taskId, {
+        onIntegrityEvent: (event) => {
+            if (['TASK_MODE_ENTERED', 'TASK_RESET', 'TASK_DISCARDED'].includes(String(event.event_type))) restarts.length = 0;
+            if (event.event_type === 'REVIEW_CYCLE_RESTARTED' && event.outcome === 'PASS' && isPlainRecord(event.details)) {
+                restarts.push(event.details);
+            }
+        }
+    });
+    if (!integrity.status.startsWith('PASS')) return [];
+    const owners = new Set<string>();
+    for (const details of restarts) {
+        try {
+            const classification = readRestartReviewClassification({
+                reviewsRoot: path.join(orchestratorRoot, 'runtime/reviews'), taskId, details
+            });
+            if (!isPlainRecord(classification) || classification.source !== 'delta') continue;
+            const delta = classification.delta;
+            const decision = details.authoritative_review_decision;
+            if (details.task_id !== taskId || details.status !== 'PASSED'
+                || details.event_type !== 'REVIEW_CYCLE_RESTARTED'
+                || !isPlainRecord(delta) || delta.task_id !== taskId
+                || getReviewRemediationDeltaClassificationViolations(delta as unknown as ReviewRemediationDeltaClassification).length
+                || getAuthoritativeReviewRemediationDecisionViolations(decision, { expectedTaskId: taskId }).length
+                || !isPlainRecord(decision) || decision.status !== 'READY'
+                || decision.preflight_sha256 !== details.preflight_sha256
+                || decision.classification_sha256 !== delta.classification_sha256) continue;
+            if (isPlainRecord(delta.mode_policy_assessment) && Array.isArray(delta.mode_policy_assessment.full_review_types)) {
+                for (const owner of delta.mode_policy_assessment.full_review_types) owners.add(String(owner));
+            }
+        } catch { /* An unreadable older restart has no authenticated owners. */ }
+    }
+    return [...owners];
 }
 
 export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions): { outputText: string } {
@@ -1147,7 +1191,9 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 codeReviewSafetyFloor: requiresCodeReviewSafetyFloor(result, effectiveTaskPolicy),
                 taskRequiredReviewIds: [...new Set([
                     ...result.task_required_review_declaration?.applied_reviews ?? [],
-                    ...options.remediationRequiredReviewTypes ?? []
+                    ...[...options.remediationRequiredReviewTypes ?? [],
+                        ...collectRestartRequiredReviewTypes(orchestratorRoot, resolvedTaskId)]
+                        .filter((id) => profileCatalogPolicy.lanes.some((lane) => lane.id === id && lane.capability_enabled))
                 ])],
                 scopeCategory: result.scope_category,
                 taskIntent: resolveEffectiveReviewTaskIntent(options.taskIntent, currentTaskSummary),

@@ -96,11 +96,11 @@ export function bindFullSuiteValidationBarrier<
 }
 
 /**
- * `strict_sequential` without a declared graph puts every review after all earlier ones. That order
- * says when a review may start, not what it depends on, so re-running a review re-opens nothing else.
+ * Implied graphs say when reviews may start. Only a declared profile graph also
+ * says which reviews depend on a re-opened review.
  */
 export function reviewDependenciesInvalidateDownstream(dependencyGraph: CompiledReviewDependencyGraph): boolean {
-    return dependencyGraph.source === 'profile' || dependencyGraph.mode !== 'strict_sequential';
+    return dependencyGraph.source === 'profile';
 }
 
 /**

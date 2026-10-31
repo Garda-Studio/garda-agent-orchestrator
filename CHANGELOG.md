@@ -72,6 +72,11 @@
 
 ### More reliable reviews and recovery
 
+- Remediation keeps passed reviews outside the fix in all four execution modes, including the test review. Only a declared profile dependency graph re-opens downstream reviews, including dependencies of lanes reached by scope. A kept review retains its preservation proof through a full-suite context refresh, and validated links survive an unusable older restart.
+- Protected owners stay required through later classifications in the same task entry; disabled owner capabilities stay disabled. Owned configuration asks FULL of its owner, while project instruction files repeat code and test in DELTA for a small fix. Default helper folders no longer hide production source outside common source roots, and source-root test helpers no longer repeat code review.
+- Security words in changed lines reach an already required security review without admitting it or forcing FULL. Real secrets and protected paths retain their owner checks. Requirements manifests and source MDX stay out of ordinary documents; large documents cannot consume the source snapshot budget. Unreadable path configuration and invalid protected regexes use the all-FULL fallback, including document-only fixes.
+- Corrections lock the first parseable findings after an unparsable report. Audit accepts a correction without a findings fingerprint only through the same reviewer's live or API continuation; correction-only producers still need a fingerprint.
+
 - Reviewer diagnostics deduplicate repeated violations, name evidence-quote length limits, and identify quotes that are not contiguous retained-output excerpts. Intermediate-command rejection now reports why a supplied preflight failed and how to refresh it. All evidence requirements remain enforced.
 
 - Review instructions and findings are more consistent across review lanes. A built-in test-review skill is available on every stack.

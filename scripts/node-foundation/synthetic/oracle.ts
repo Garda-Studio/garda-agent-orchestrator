@@ -203,12 +203,5 @@ export function categoryRerunLanes(input: RerunCase): ReviewLane[] {
 /** Lanes re-opened after the remediation: the category lanes plus the failed lane, whose verdict is never reusable. */
 export function expectedRerunLanes(input: RerunCase): ReviewLane[] {
     const selected = new Set<ReviewLane>([...categoryRerunLanes(input), input.failedLane]);
-    if (input.executionMode === 'test_after_code' && selected.has('code') && input.requiredLanes.includes('test')) selected.add('test');
-    if (input.executionMode === 'code_first_optional') {
-        if (selected.has('code')) for (const lane of ['api', 'performance', 'infra', 'dependency'] as const) {
-            if (input.requiredLanes.includes(lane)) selected.add(lane);
-        }
-        if ([...selected].some((lane) => lane !== 'test') && input.requiredLanes.includes('test')) selected.add('test');
-    }
     return REVIEW_LANES.filter((lane) => input.requiredLanes.includes(lane) && selected.has(lane));
 }

@@ -156,7 +156,11 @@ export function isSafeOrdinaryDocumentationPath(
     config: SafeOrdinaryDocumentationPathConfig
 ): boolean {
     const normalizedPath = normalizePath(filePath);
-    if (declaredFileRole(normalizedPath, config.file_roles)
+    if (isProjectInstructionPath(normalizedPath)
+        || /(?:^|\/)requirements[^/]*\.txt$|(?:^|\/)requirements\/.*\.txt$/iu.test(normalizedPath)
+        || (/\.mdx$/iu.test(normalizedPath)
+            && matchesConfiguredRoot(normalizedPath, config.runtime_roots, { allowNestedRoot: true }))
+        || declaredFileRole(normalizedPath, config.file_roles)
         || isRuntimeCodeLikePath(normalizedPath, config.code_like_regexes, config.runtime_roots)
         || isAuditOnlyPath(normalizedPath)
         || testPathPrefix(normalizedPath, config.protected_control_plane_roots)
@@ -166,6 +170,10 @@ export function isSafeOrdinaryDocumentationPath(
         return false;
     }
     return isDocumentationLikePath(normalizedPath, config.ordinary_doc_paths);
+}
+
+export function isProjectInstructionPath(filePath: string): boolean {
+    return /(?:^|\/)(?:AGENTS|CLAUDE)\.md$|(?:^|\/)docs\/agent-rules\//iu.test(normalizePath(filePath));
 }
 
 export function getSafeOrdinaryDocPathMatches(

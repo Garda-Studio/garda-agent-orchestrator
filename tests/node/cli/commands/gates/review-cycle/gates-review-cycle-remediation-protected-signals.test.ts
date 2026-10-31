@@ -305,7 +305,11 @@ test('remediation falls back to FULL when a protected trigger regex is invalid',
         invalidSecurityRegex: true
     });
     try {
-        assertFull(result, /cross-file remediation impact is uncertain/u);
+        assert.equal(result.decision.classification.source, 'runtime_fix');
+        const decision = resolveAuthoritativeReviewRemediationDecision({ taskId: result.taskId,
+            currentReviewType: result.decision.currentReviewType, classification: result.decision.classification,
+            requiredReviews: result.requiredReviews, reviewExecutionPolicyMode: 'strict_sequential' });
+        assert.ok(decision.lane_decisions.every((lane) => lane.invalidated && lane.mode === 'FULL'));
     } finally {
         cleanup(result);
     }
@@ -363,4 +367,17 @@ test('the delta-scoped assessment validates on authoritative remediation routing
     } finally {
         cleanup(result);
     }
+});
+
+for (const broken of ['unreadable', 'invalid-regex'] as const) test('documents-only fix falls back to all FULL with ' + broken + ' paths config', () => {
+    const result = runRemediationScenario({ taskId: 'T-DOC-FALLBACK-' + broken, reviewType: 'code',
+        remediatedFile: 'docs/guide.md', requiredReviews: { code: true, security: true, test: true }, preflightTriggers: {},
+        corruptPathsConfig: broken === 'unreadable', invalidSecurityRegex: broken === 'invalid-regex' });
+    try {
+        assert.equal(result.decision.classification.source, 'runtime_fix');
+        const decision = resolveAuthoritativeReviewRemediationDecision({ taskId: result.taskId,
+            currentReviewType: result.decision.currentReviewType, classification: result.decision.classification,
+            requiredReviews: result.requiredReviews, reviewExecutionPolicyMode: 'strict_sequential' });
+        assert.ok(decision.lane_decisions.every((lane) => lane.invalidated && lane.mode === 'FULL'));
+    } finally { cleanup(result); }
 });

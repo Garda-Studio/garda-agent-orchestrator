@@ -277,6 +277,12 @@ test('detects protected implementation paths without relying on preflight review
     assert.equal(assessment.protected_boundary_signals.length, 4);
 });
 
+test('environment configuration carries its secret owner signal without requiring a second separator', () => {
+    for (const file of ['.env', '.env.example', '.env.production', 'app/.env.local']) {
+        assert.deepEqual(collectReviewRemediationProtectedBoundarySignals({ changedFiles: [file] }), ['secret'], file);
+    }
+});
+
 test('detects review policy implementation and frozen configuration sources', () => {
     assert.equal(hasReviewRemediationPolicySourceChange([
         'src/policy/review-remediation-mode-policy.ts'
@@ -530,10 +536,10 @@ test('expands remediation seeds through a frozen custom graph while preserving i
     assert.match(selection.reason, /expands through affected downstream graph lanes/u);
 });
 
-test('the launch order of strict_sequential re-opens nothing; dependencies of other modes still do', () => {
+test('implied launch orders re-open no downstream lanes in any mode', () => {
     const lanes = ['code', 'security', 'refactor', 'test'];
     const requiredReviews = Object.fromEntries(lanes.map((lane) => [lane, true]));
-    const resolve = (mode: 'strict_sequential' | 'test_after_code', category: 'leaf_test' | 'shared_test_helper_or_harness', currentReviewType: string): string[] =>
+    const resolve = (mode: 'strict_sequential' | 'parallel_all' | 'code_first_optional' | 'test_after_code', category: 'leaf_test' | 'shared_test_helper_or_harness', currentReviewType: string): string[] =>
         resolveReviewRemediationRerunLanes({
             policy: buildDefaultReviewRemediationRerunPolicy(),
             category,
@@ -547,7 +553,10 @@ test('the launch order of strict_sequential re-opens nothing; dependencies of ot
 
     assert.deepEqual(resolve('strict_sequential', 'leaf_test', 'code'), ['code']);
     assert.deepEqual(resolve('strict_sequential', 'shared_test_helper_or_harness', 'test'), ['refactor', 'test']);
-    assert.deepEqual(resolve('test_after_code', 'leaf_test', 'code'), ['code', 'test']);
+    for (const mode of ['parallel_all', 'test_after_code', 'code_first_optional'] as const) {
+        assert.deepEqual(resolve(mode, 'leaf_test', 'code'), ['code']);
+        assert.deepEqual(resolve(mode, 'shared_test_helper_or_harness', 'test'), ['refactor', 'test']);
+    }
 });
 
 test('a declared graph expands remediation even in strict_sequential mode', () => {
