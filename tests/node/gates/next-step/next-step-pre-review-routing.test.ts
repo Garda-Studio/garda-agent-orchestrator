@@ -142,6 +142,24 @@ test('resolveNextStepPreGuardRoute uses coherent restart after a closed review b
     assert.doesNotMatch(route.commands[0]?.command || '', /gate restart-review-cycle/u);
 });
 
+test('resolveNextStepPreGuardRoute keeps expanded remediation on the all-FULL review restart', () => {
+    const route = resolveNextStepPreGuardRoute(basePreGuardOptions({
+        workspaceReadiness: { ready: false, reason: 'workspace scope changed' },
+        failedReviewRemediation: {
+            reviewType: 'test',
+            verdictToken: 'TEST REVIEW FAILED',
+            restartReviewCycleCommand: 'node bin/garda.js gate restart-review-cycle --task-id "T-1"',
+            expandedNonTestFiles: ['tests/package.json']
+        }
+    }));
+
+    assert.ok(route);
+    assert.equal(route.nextGate, 'restart-review-cycle');
+    assert.match(route.reason, /requires every review in FULL/u);
+    assert.match(route.reason, /tests\/package\.json/u);
+    assert.match(route.commands[0]?.command || '', /gate restart-review-cycle/u);
+});
+
 test('resolveNextStepPreGuardRoute repairs an incoherent diagnostic prefix before stale workspace reclassification', () => {
     const command = 'node bin/garda.js gate restart-coherent-cycle --task-id "T-1"';
     const route = resolveNextStepPreGuardRoute(basePreGuardOptions({

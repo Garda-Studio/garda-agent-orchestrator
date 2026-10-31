@@ -23,6 +23,7 @@ import {
 import {
     buildReviewRemediationReviewContract,
     getReviewRemediationReviewContractViolations,
+    resolveFixPreservedTreeStateSha256s,
     type ReviewRemediationAuthoritativeDecisionBinding,
     type ReviewRemediationReviewContract,
     type ReviewRemediationReviewContractValidationAuthority
@@ -693,7 +694,12 @@ export async function runBuildReviewContextCommand(
                     previousReviewContextReuseSha256,
                     timelineEventsSummary: timelineSummary,
                     remediationPreservedScopeMismatchReason:
-                        effectiveRemediationPreservedScopeMismatchReason || null
+                        effectiveRemediationPreservedScopeMismatchReason || null,
+                    remediationFixBaseTreeStateSha256s: resolveFixPreservedTreeStateSha256s(
+                        reuseAuthority?.validationAuthority
+                            || effectiveReviewExecutionValidationAuthority
+                            || null
+                    )
                 });
         } catch (error: unknown) {
             reviewReuseResult = {

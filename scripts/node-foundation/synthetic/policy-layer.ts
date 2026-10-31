@@ -6,6 +6,7 @@ import {
     buildDefaultReviewRemediationRerunPolicy,
     resolveReviewRemediationRerunLanes
 } from '../../../src/policy/review-remediation-rerun-policy';
+import { compileReviewDependencyGraph } from '../../../src/core/review-dependency-graph';
 import { REVIEW_LANES, createRandom, type LayerResult, type ReviewLane, type StandFinding } from './model';
 import {
     REMEDIATION_CATEGORIES,
@@ -56,15 +57,15 @@ function* rerunCases(): Generator<RerunCase> {
         const others = REVIEW_LANES.filter((lane) => lane !== failedLane);
         for (let mask = 0; mask < 1 << others.length; mask += 1) {
             const requiredLanes: ReviewLane[] = [failedLane, ...others.filter((_, index) => (mask & (1 << index)) !== 0)];
-            for (const shape of categoryShapes()) {
-                yield { failedLane, category: shape.category, requiredLanes, constituentCategories: shape.constituents };
+            for (const shape of categoryShapes()) for (const executionMode of ['strict_sequential', 'parallel_all', 'test_after_code', 'code_first_optional'] as const) {
+                yield { failedLane, category: shape.category, requiredLanes, constituentCategories: shape.constituents, executionMode };
             }
         }
     }
 }
 
 export function observeMode(input: ModeCase): 'FULL' | 'DELTA' {
-    return evaluateReviewRemediationMode({
+    const assessment = evaluateReviewRemediationMode({
         policy: buildDefaultReviewRemediationModePolicy(),
         reviewType: input.lane,
         category: input.category,
@@ -77,7 +78,8 @@ export function observeMode(input: ModeCase): 'FULL' | 'DELTA' {
         policyChanged: input.policyChanged,
         scopeMembershipChanged: input.scopeMembershipChanged,
         uncertainCrossFileImpact: input.uncertainCrossFileImpact
-    }).mode;
+    });
+    return assessment.full_review_types?.includes(input.lane) ? 'FULL' : assessment.mode;
 }
 
 export function observeRerunLanes(input: RerunCase): string[] {
@@ -87,7 +89,9 @@ export function observeRerunLanes(input: RerunCase): string[] {
         constituentCategories: input.constituentCategories,
         currentReviewType: input.failedLane,
         requiredReviews: Object.fromEntries(input.requiredLanes.map((lane) => [lane, true])),
-        reviewExecutionPolicyMode: 'strict_sequential'
+        reviewExecutionPolicyMode: input.executionMode ?? 'strict_sequential',
+        reviewDependencyGraph: compileReviewDependencyGraph({ catalogLaneIds: REVIEW_LANES, activeLaneIds: input.requiredLanes,
+            requiredReviewIds: input.requiredLanes, mode: input.executionMode ?? 'strict_sequential' })
     }).ordered_rerun_lanes;
 }
 

@@ -339,6 +339,7 @@ export interface ClassifyChangeCommandOptions {
     rulePackPath?: string;
     forceAllDomainReviews?: unknown;
     forceCodeReview?: unknown;
+    remediationRequiredReviewTypes?: readonly string[];
     outputPath?: string;
     metricsPath?: string;
     emitMetrics?: unknown;
@@ -1144,7 +1145,10 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                     || legacyCompatibilityBinding!.profile_snapshot_sha256,
                 legacyRequiredReviews: result.required_reviews,
                 codeReviewSafetyFloor: requiresCodeReviewSafetyFloor(result, effectiveTaskPolicy),
-                taskRequiredReviewIds: result.task_required_review_declaration?.applied_reviews,
+                taskRequiredReviewIds: [...new Set([
+                    ...result.task_required_review_declaration?.applied_reviews ?? [],
+                    ...options.remediationRequiredReviewTypes ?? []
+                ])],
                 scopeCategory: result.scope_category,
                 taskIntent: resolveEffectiveReviewTaskIntent(options.taskIntent, currentTaskSummary),
                 changedFiles: result.changed_files,

@@ -24,13 +24,13 @@ import {
     type StandFinding
 } from '../../../../scripts/node-foundation/synthetic/model';
 import {
-    PROTECTED_ROLES,
     aggregateCategories,
     categoryRerunLanes,
     expectedFileCategory,
     expectedForRole,
     expectedMode,
-    expectedRerunLanes
+    expectedRerunLanes,
+    expectedRefactorPathScope
 } from '../../../../scripts/node-foundation/synthetic/oracle';
 import { STACK_ADAPTERS } from '../../../../scripts/node-foundation/synthetic/stacks';
 
@@ -147,23 +147,31 @@ export function generateScenario(seed: number): EngineScenario {
 }
 
 export function expectScenario(scenario: EngineScenario): EngineExpectation {
+    const ordinaryDocument = (file: { role: FileRole; path: string }): boolean => file.role === 'DOCS'
+        && expectedForRole(file.role, 'modified', 1, file.path).effect === 'current_lane';
+    const edits = scenario.fix.filter((edit) => !ordinaryDocument(edit));
+    const documentsOnly = edits.length === 0;
     const { category, constituents } = aggregateCategories(
-        scenario.fix.map((edit) => expectedFileCategory(edit.role, edit.operation, edit.changedLines))
+        (documentsOnly ? scenario.fix : edits).map((edit) => expectedFileCategory(edit.role, edit.operation, edit.changedLines, edit.path))
     );
-    const changedLines = scenario.fix.reduce((total, edit) => total + edit.changedLines, 0);
-    const failedLaneMode = expectedMode({
+    const changedLines = edits.reduce((total, edit) => total + edit.changedLines, 0);
+    const owners = edits.map((edit) => expectedForRole(edit.role, edit.operation, edit.changedLines).domainLane);
+    const scopeMembershipChanged = (scenario.leftScope !== undefined
+        && !scenario.scope.some((file) => file.path === scenario.leftScope && (ordinaryDocument(file) || expectedForRole(file.role, 'modified', 1).isTest)))
+        || edits.some((edit) => edit.operation === 'added' && !expectedForRole(edit.role, edit.operation, edit.changedLines).isTest);
+    const nonEditRequiresFull = edits.some((edit) => edit.operation !== 'modified'
+        && !(edit.operation === 'added' && expectedForRole(edit.role, edit.operation, edit.changedLines).isTest));
+    const failedLaneMode = documentsOnly || nonEditRequiresFull || owners.includes(scenario.failedLane as typeof owners[number]) ? 'FULL' : expectedMode({
         lane: scenario.failedLane,
         category,
-        changedFiles: scenario.fix.length,
+        changedFiles: edits.length,
         changedLines,
         consecutiveDeltaReviews: 0,
-        protectedSignal: scenario.fix.some((edit) => PROTECTED_ROLES.includes(edit.role)),
+        protectedSignal: false,
         initialReview: false,
         taskCriteriaChanged: false,
         policyChanged: false,
-        // A delta review reads changed text, so added and deleted paths need a FULL review,
-        // and so does a reviewed path that left the task diff.
-        scopeMembershipChanged: scenario.leftScope !== undefined || scenario.fix.some((edit) => edit.operation !== 'modified'),
+        scopeMembershipChanged,
         uncertainCrossFileImpact: false
     });
     const rerunCase = {
@@ -172,10 +180,23 @@ export function expectScenario(scenario: EngineScenario): EngineExpectation {
         requiredLanes: scenario.requiredLanes,
         constituentCategories: constituents
     };
+    const scopeLanes = new Set<ReviewLane>();
+    for (const edit of edits) {
+        const role = expectedForRole(edit.role, edit.operation, edit.changedLines);
+        if (role.domainLane) scopeLanes.add(role.domainLane);
+        if (!role.isTest && expectedRefactorPathScope(edit.path)) scopeLanes.add('refactor');
+        if (role.isTest) scopeLanes.add('test');
+        else if (['PROD', 'API', 'AUTH', 'DB_MIGRATION'].includes(edit.role)) {
+            scopeLanes.add('code');
+            scopeLanes.add('test');
+        }
+    }
+    const invalidatedLanes = scenario.requiredLanes.filter((lane) => scopeMembershipChanged
+        || (documentsOnly ? lane === scenario.failedLane : expectedRerunLanes(rerunCase).includes(lane) || scopeLanes.has(lane)));
     return {
         category,
         failedLaneMode,
-        invalidatedLanes: expectedRerunLanes(rerunCase),
+        invalidatedLanes: REVIEW_LANES.filter((lane) => invalidatedLanes.includes(lane)),
         ruleCoversFailedLane: categoryRerunLanes(rerunCase).includes(scenario.failedLane)
     };
 }
@@ -368,7 +389,7 @@ function compareLaneDecisions(scenario: EngineScenario, expected: EngineExpectat
             findings.push({
                 id: signature('lane-mode', 'FULL', lane.mode, `lane-${lane.lane}`),
                 layer: 'engine', kind: 'safety',
-                summary: `re-opened ${lane.lane} review runs ${lane.mode}; only the failed review may run DELTA`, detail
+                summary: `unreviewed ${lane.lane} review runs ${lane.mode}; initial reviews require FULL`, detail
             });
         }
     }

@@ -236,7 +236,8 @@ export function deriveReviewPackageHints(changedFiles: readonly string[]): strin
     return [...hints].sort();
 }
 
-function matchConfiguredSignal(signalId: string, options: BuildEffectiveReviewSnapshotOptions): string | null {
+export function matchConfiguredReviewSignal(signalId: string, options: Pick<BuildEffectiveReviewSnapshotOptions,
+    'scopeCategory' | 'taskIntent' | 'changedFiles' | 'taskTriggers' | 'packageHints' | 'optionalSkillIds'>): string | null {
     const separatorIndexes = [signalId.indexOf(':'), signalId.indexOf('.')]
         .filter((index) => index > 0);
     const separatorIndex = separatorIndexes.length > 0 ? Math.min(...separatorIndexes) : -1;
@@ -335,7 +336,7 @@ function selectCustomLane(
         };
     }
     const matchedReasons = definition.trigger.signal_ids
-        .map((signalId) => matchConfiguredSignal(signalId, options))
+        .map((signalId) => matchConfiguredReviewSignal(signalId, options))
         .filter((reason): reason is string => Boolean(reason));
     return matchedReasons.length > 0
         ? { selection: 'required', trigger_reasons: matchedReasons, inactive_reasons: [] }

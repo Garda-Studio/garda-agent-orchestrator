@@ -81,7 +81,7 @@ const DEFAULT_POLICY: ReviewRemediationRerunPolicy = {
         },
         shared_test_helper_or_harness: {
             strategy: 'affected_dependent_reviews',
-            ordered_rerun_lanes: ['code', 'refactor', 'test']
+            ordered_rerun_lanes: ['refactor', 'test']
         },
         production: { strategy: 'current_review_only' },
         global: {

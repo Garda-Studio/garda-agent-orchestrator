@@ -4,6 +4,7 @@ import * as path from 'node:path';
 
 import { isTestScopePath } from '../../../src/core/file-role-bindings';
 import { classifyChange, getClassificationConfig } from '../../../src/gates/preflight/classify-change';
+import { isSafeOrdinaryDocumentationPath } from '../../../src/gates/preflight/classify-change-doc-safety';
 import { reviewRemediationDeltaInternals } from '../../../src/gates/review-remediation/review-remediation-delta';
 import { DEFAULT_REVIEW_TRIGGER_POLICY } from '../../../src/policy/review-trigger-policy';
 import { FILE_ROLES, type FileRole, type LayerResult, type StandFinding } from './model';
@@ -64,7 +65,8 @@ export function createPathObserver(): { observe(file: string, variant: PathVaria
                 isTest: isTestScopePath(file, testPathRegexes),
                 domainLanes: DOMAIN_LANES.filter((lane) => triggers[lane] === true),
                 category,
-                effect: CATEGORY_EFFECT[category]
+                effect: isSafeOrdinaryDocumentationPath(file, config) && !isTestScopePath(file, testPathRegexes)
+                    ? 'current_lane' : CATEGORY_EFFECT[category]
             };
         },
         dispose() {
@@ -78,7 +80,7 @@ export function comparePathObservation(
     context: { stack: string; role: FileRole; file: string; variant: PathVariant },
     observation: PathObservation
 ): StandFinding[] {
-    const expected = expectedForRole(context.role, context.variant.operation, context.variant.changedLines);
+    const expected = expectedForRole(context.role, context.variant.operation, context.variant.changedLines, context.file);
     const idBase = `path:${context.stack}:${context.role}:${context.file}:${context.variant.operation}-${context.variant.changedLines}`;
     const detail = { ...context, expected, observed: observation };
     const findings: StandFinding[] = [];

@@ -465,6 +465,8 @@ export function validateHistoricalReviewReuseCandidate(options: {
     currentReviewContextContractBindings: ReviewContextReuseContractBindings;
     allowTestOnlyDeltaContextMismatch?: boolean;
     remediationPreservedScopeMismatchReason?: string | null;
+    /** Receipt trees preserved by the authenticated chain of fixes outside this lane's scope. */
+    remediationFixBaseTreeStateSha256s?: readonly string[] | null;
 }): { accepted: true; evidence: AcceptedReviewReuseCandidateEvidence } | { accepted: false; reason: string } {
     const sourceEventResolution = options.candidate.sourceKind === 'latest_receipt'
         ? findHistoricalReviewRecordedEventForLatestReceiptCandidate({
@@ -674,10 +676,16 @@ export function validateHistoricalReviewReuseCandidate(options: {
     if (String(receipt.review_artifact_sha256 || '').trim().toLowerCase() !== historicalReviewArtifactSha256) {
         return { accepted: false, reason: 'prior review artifact hash no longer matches the receipt' };
     }
+    const remediationFixBaseTreeStateSha256s = options.remediationFixBaseTreeStateSha256s ?? [];
+    const scopeChangedOnlyByPreservingFix = !!remediationPreservedScopeMismatchReason
+        && remediationFixBaseTreeStateSha256s.some((tree) => /^[0-9a-f]{64}$/u.test(tree)
+            && (expectedReviewTreeStateSha256 === tree
+                || (receipt.reused_existing_review === true && sourceReceiptReviewTreeStateSha256 === tree)));
     if (
         options.nonTestReviewScope
         && options.hasCurrentCodeScope
         && (!expectedCodeScopeSha256 || expectedCodeScopeSha256 !== options.currentCodeScopeSha256)
+        && !scopeChangedOnlyByPreservingFix
     ) {
         return {
             accepted: false,
@@ -859,7 +867,7 @@ export function validateHistoricalReviewReuseCandidate(options: {
         && !!remediationPreservedScopeMismatchReason
         && options.nonTestReviewScope
         && options.hasCurrentCodeScope
-        && codeScopeStillMatches;
+        && (codeScopeStillMatches || scopeChangedOnlyByPreservingFix);
     if (!contextHashMatches && !receiptContextReuseHashMatches) {
         const contractBindingMismatch = getReviewContextReuseContractBindingMismatch(
             resolveReviewReceiptReuseContractBindings(receipt as unknown as Record<string, unknown>),

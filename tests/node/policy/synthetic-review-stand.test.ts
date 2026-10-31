@@ -59,7 +59,7 @@ test('the oracle detects deliberately wrong observations', () => {
     };
     assert.equal(compareMode(modeCase, 'DELTA'), null);
     assert.equal(compareMode(modeCase, 'FULL')?.kind, 'economy');
-    assert.equal(compareMode({ ...modeCase, protectedSignal: true }, 'DELTA')?.kind, 'safety');
+    assert.equal(compareMode({ ...modeCase, lane: 'security', protectedSignal: true }, 'DELTA')?.kind, 'safety');
 
     const rerunCase = { failedLane: 'test' as const, category: 'structural_test' as const,
         requiredLanes: ['code', 'refactor', 'test'] as const, constituentCategories: ['structural_test'] as const };

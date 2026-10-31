@@ -182,7 +182,7 @@ function assessTestRefactorInvalidation(options: {
         .filter((file) => semanticChangedFiles.some((semanticFile) => pathsReferToSameRelativeFile(file, semanticFile)));
     if (expandedTestFiles.length > 0) {
         return {
-            invalidatesRefactor: true,
+            invalidatesRefactor: false,
             reason: 'new_test_file',
             triggerFiles: expandedTestFiles,
             changedLinesThreshold,

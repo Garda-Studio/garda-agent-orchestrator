@@ -117,6 +117,10 @@ export interface ResolveAuthoritativeReviewRemediationDecisionOptions {
 export interface ReviewRemediationModePolicyValidationInputs {
     consecutiveDeltaReviews: number;
     protectedBoundarySignals: readonly ReviewRemediationProtectedBoundarySignal[];
+    /** Reviews whose scope the fix reached; null when the fix could not be classified. */
+    scopeReviewTypes?: readonly string[] | null;
+    /** Other reviews that passed on the tree the failed review saw, within the DELTA chain limit. */
+    deltaReadyReviewTypes?: readonly string[];
     taskCriteriaChanged: boolean;
     policyChanged: boolean;
     uncertainCrossFileImpact: boolean;
@@ -295,7 +299,7 @@ function normalizeSha256(value: unknown, label: string): string {
     return normalized;
 }
 
-function resolveProfilePolicySnapshotSha256(snapshot: unknown): string {
+export function resolveProfilePolicySnapshotSha256(snapshot: unknown): string {
     if (isPlainRecord(snapshot) && snapshot.snapshot_hash !== undefined) {
         const validation = validateTaskProfilePolicySnapshot(snapshot);
         if (validation.status !== 'PASS' || !validation.snapshot) {
@@ -558,7 +562,8 @@ export function resolveAuthoritativeReviewRemediationDecision(
                     policy: modePolicyResolution.policy,
                     legacyFallback: modePolicyResolution.legacy_fallback,
                     expectedProtectedBoundarySignals: collectReviewRemediationProtectedBoundarySignals({
-                        changedFiles: delta.changed_files,
+                        changedFiles: delta.documents_only || delta.file_deltas.every((entry) =>
+                            entry.operation === 'added' && entry.category === 'leaf_test') ? [] : delta.changed_files,
                         preflight: {}
                     }),
                     reviewType: delta.review_type,
@@ -581,6 +586,7 @@ export function resolveAuthoritativeReviewRemediationDecision(
                         changedLinesTotal: delta.changed_lines_total,
                         consecutiveDeltaReviews: validationInputs.consecutiveDeltaReviews,
                         protectedBoundarySignals: validationInputs.protectedBoundarySignals,
+                        scopeReviewTypes: validationInputs.scopeReviewTypes,
                         taskCriteriaChanged: validationInputs.taskCriteriaChanged,
                         policyChanged: validationInputs.policyChanged,
                         scopeMembershipChanged: !delta.scope.membership_unchanged,
@@ -609,17 +615,27 @@ export function resolveAuthoritativeReviewRemediationDecision(
                     reviewExecutionPolicyMode: options.reviewExecutionPolicyMode,
                     reviewDependencyGraph: options.reviewDependencyGraph
                 });
-                invalidatedReviewTypes = selection.ordered_rerun_lanes;
+                const scopeReviewTypes = delta.mode_policy_assessment?.scope_review_types ?? [];
+                invalidatedReviewTypes = requiredReviewTypes.filter((reviewType) => (
+                    selection.ordered_rerun_lanes.includes(reviewType) || scopeReviewTypes.includes(reviewType)
+                ));
+                const validationInputs = options.modePolicyValidationInputs;
+                if (modePolicyResolution.policy.force_full_categories.includes(delta.category)
+                    || delta.mode_policy_assessment?.scope_review_types === null
+                    || !delta.scope.membership_unchanged || validationInputs?.taskCriteriaChanged
+                    || validationInputs?.policyChanged || validationInputs?.uncertainCrossFileImpact) {
+                    invalidatedReviewTypes = [...requiredReviewTypes];
+                }
                 if (delta.full_review_required || fullFallbackFromDelta) {
                     fullFallbackFromDelta = true;
                     fullFallbackReason = fullFallbackReason || delta.full_review_reasons.join('; ')
                         || 'authenticated remediation snapshot requires FULL review';
                 } else {
+                    const deltaReadyReviewTypes = options.modePolicyValidationInputs?.deltaReadyReviewTypes ?? [];
                     authenticatedDeltaEligibleReviewTypes = new Set(
-                        selection.ordered_rerun_lanes.filter((reviewType) => (
-                            reviewType === currentReviewType
-                            &&
-                            delta.mode_policy_assessment?.delta_eligible_review_types.includes(reviewType)
+                        invalidatedReviewTypes.filter((reviewType) => (
+                            (reviewType === currentReviewType || deltaReadyReviewTypes.includes(reviewType))
+                            && delta.mode_policy_assessment?.delta_eligible_review_types.includes(reviewType)
                         ))
                     );
                     authenticatedDelta = authenticatedDeltaEligibleReviewTypes.size > 0;

@@ -3747,7 +3747,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.ok(!command.includes("--task-intent 'Seeded next-step task'"), command);
     });
 
-    it('restarts coherently before reclassification when failed-review remediation expands non-test scope', () => {
+    it('routes expanded non-test remediation through the all-FULL review restart', () => {
         const repoRoot = makeTempRepo();
         initGitRepo(repoRoot);
         seedStartedTask(repoRoot, TASK_ID);
@@ -3769,14 +3769,14 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         const command = result.commands[0]?.command || '';
 
         assert.equal(result.status, 'BLOCKED');
-        assert.equal(result.next_gate, 'restart-coherent-cycle', result.reason);
+        assert.equal(result.next_gate, 'restart-review-cycle', result.reason);
         assert.equal(result.review.next_review_type, 'code');
-        assert.match(result.title, /expanded 'code' remediation scope/);
-        assert.match(result.reason, /restart-review-cycle would fail its scope-boundary guard/);
-        assert.ok(command.includes('gate restart-coherent-cycle'), command);
+        assert.match(result.title, /Restart failed 'code' review remediation cycle/);
+        assert.match(result.reason, /requires every review in FULL/);
+        assert.ok(command.includes('gate restart-review-cycle'), command);
         assert.match(command, /--changed-file ['"]src\/app\.ts['"]/u);
         assert.match(command, /--changed-file ['"]src\/extra\.ts['"]/u);
-        assert.ok(!command.includes('gate restart-review-cycle'));
+        assert.ok(!command.includes('gate restart-coherent-cycle'));
         assert.ok(!command.includes('gate build-review-context'));
         assert.ok(!command.includes('gate prepare-reviewer-launch'));
         assert.ok(!command.includes('gate record-review-routing'));
@@ -3811,8 +3811,8 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         const command = result.commands[0]?.command || '';
 
         assert.equal(result.status, 'BLOCKED');
-        assert.equal(result.next_gate, 'restart-coherent-cycle', result.reason);
-        assert.match(result.title, /expanded 'code' remediation scope/);
+        assert.equal(result.next_gate, 'restart-review-cycle', result.reason);
+        assert.match(result.title, /Restart failed 'code' review remediation cycle/);
         assert.match(command, /--changed-file ['"]src\/app\.ts['"]/u);
         assert.match(command, /--changed-file ['"]docs\/cli-reference\.md['"]/u);
     });

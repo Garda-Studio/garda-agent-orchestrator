@@ -35,6 +35,8 @@ import {
 import {
     getReviewRemediationDeltaClassificationViolations
 } from '../../../../src/gates/review-remediation/review-remediation-validation-evidence';
+import { assessReviewRemediationScopeBoundary } from '../../../../src/gates/review-remediation/review-remediation-scope-boundary';
+import { buildDefaultReviewRemediationModePolicy } from '../../../../src/policy/review-remediation-mode-policy';
 
 const temporaryRoots: string[] = [];
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
@@ -806,6 +808,62 @@ describe('review remediation delta classification', () => {
         )));
     });
 
+    it('treats a real manifest added under tests as production scope expansion', () => {
+        const fixture = buildFixture(createTempRoot());
+        const manifest = 'tests/package.json';
+        fs.writeFileSync(path.join(fixture.root, manifest), '{"private":true}\n');
+        const files = [...fixture.deltaBaseFiles, manifest];
+        const boundary = assessReviewRemediationScopeBoundary(fixture.deltaBaseFiles, files, [], ['(^|/)tests?/']);
+        assert.deepEqual(boundary.expandedNonTestFiles, [manifest]);
+        const delta = classifyFixture(fixture, files);
+        assert.equal(delta.scope.membership_unchanged, false);
+        assert.equal(delta.file_deltas.find((entry) => entry.path === manifest)?.category, 'production');
+        assert.equal(delta.full_review_required, true);
+        assert.match(delta.full_review_reasons.join(' '), /added paths require FULL/u);
+        const dataManifest = 'tests/fixtures/package.json';
+        assert.deepEqual(assessReviewRemediationScopeBoundary(fixture.deltaBaseFiles,
+            [...fixture.deltaBaseFiles, dataManifest], [], ['(^|/)tests?/']).allowedTestOnlyExpansionFiles, [dataManifest]);
+    });
+
+    it('keeps redacted data in added tests inside the test lane', () => {
+        const fixture = buildFixture(createTempRoot());
+        const added = 'tests/credentials.test.ts';
+        fs.writeFileSync(path.join(fixture.root, added), 'const apiKey = "password_abcdefghijklmnop";\n');
+        const delta = classifyReviewRemediationDelta({ repoRoot: fixture.root, taskId: fixture.taskId,
+            reviewType: fixture.reviewType, baselineArtifactPath: fixture.baselinePath,
+            baselineArtifactSha256: fixture.baselineSha256, currentChangedFiles: [...fixture.deltaBaseFiles, added],
+            modePolicy: buildDefaultReviewRemediationModePolicy(), scopeReviewTypes: ['test'] });
+        assert.deepEqual(delta.mode_policy_assessment?.full_review_types, []);
+        assert.deepEqual(delta.mode_policy_assessment?.scope_review_types, ['test']);
+    });
+
+    for (const document of ['docs/guide.md', 'tests/README.md']) it('ignores safe text documents beside source without hiding unreadable changes: ' + document, () => {
+        const fixture = buildFixture(createTempRoot());
+        const documentPath = path.join(fixture.root, document);
+        fs.mkdirSync(path.dirname(documentPath), { recursive: true });
+        fs.writeFileSync(documentPath, 'Original wording.\n'.repeat(800));
+        fixture.deltaBaseFiles.push(document);
+        fixture.baseline.delta_base = buildReviewRemediationDeltaBase({ repoRoot: fixture.root, taskId: fixture.taskId,
+            reviewType: fixture.reviewType, reviewTreeStateSha256: fixture.treeSha256, changedFiles: fixture.deltaBaseFiles });
+        fixture.baselineSha256 = writeJson(fixture.baselinePath, fixture.baseline);
+        fs.appendFileSync(path.join(fixture.root, 'src/example.ts'), 'export const fixed = true;\n');
+        fs.writeFileSync(documentPath, 'Updated wording.\n'.repeat(800));
+        const classify = () => classifyReviewRemediationDelta({ repoRoot: fixture.root, taskId: fixture.taskId,
+            reviewType: fixture.reviewType, baselineArtifactPath: fixture.baselinePath,
+            baselineArtifactSha256: fixture.baselineSha256, currentChangedFiles: fixture.deltaBaseFiles,
+            isOrdinaryDocument: (file) => file === document, modePolicy: buildDefaultReviewRemediationModePolicy() });
+        const small = classify();
+        assert.deepEqual(small.changed_files, ['src/example.ts']);
+        assert.equal(small.changed_lines_total, 1);
+        assert.equal(small.mode_policy_assessment?.mode, 'DELTA');
+        assert.equal(small.full_review_required, false);
+        fs.writeFileSync(documentPath, Buffer.from([0x00, 0x01, 0x02, 0x03]));
+        const unreadable = classify();
+        assert.deepEqual(unreadable.changed_files, [document, 'src/example.ts'].sort());
+        assert.equal(unreadable.category, 'ambiguous');
+        assert.equal(unreadable.full_review_required, true);
+    });
+
     it('forces FULL when non-text content snapshot budget or path identity is invalid', () => {
         const binaryFixture = buildFixture(createTempRoot());
         fs.writeFileSync(
@@ -960,16 +1018,16 @@ describe('review remediation delta classification', () => {
         }
     });
 
-    it('combines existing leaf corrections and added coverage as structural tests', () => {
+    it('combines existing leaf corrections and added coverage without expanding production scope', () => {
         const fixture = buildFixture(createTempRoot());
         const added = 'tests/node/customer-integration.test.ts';
         fs.appendFileSync(path.join(fixture.root, 'tests/node/example.test.ts'), 'assert.equal(fixed, true);\n');
         fs.writeFileSync(path.join(fixture.root, added), 'it("persists", () => {});\n');
         const result = classifyFixture(fixture, [...fixture.deltaBaseFiles, added]);
-        assert.deepEqual(result.file_deltas.map(entry => entry.category).sort(), ['leaf_test', 'structural_test']);
-        assert.equal(result.category, 'structural_test');
-        assert.equal(result.full_review_required, true, 'scope expansion still requires a complete affected-lane review');
-        assert.equal(result.scope.membership_unchanged, false);
+        assert.deepEqual(result.file_deltas.map(entry => entry.category).sort(), ['leaf_test', 'leaf_test']);
+        assert.equal(result.category, 'leaf_test');
+        assert.equal(result.full_review_required, false, 'new tests alone do not expand production scope');
+        assert.equal(result.scope.membership_unchanged, true);
         assert.deepEqual(getReviewRemediationDeltaClassificationViolations(result), []);
     });
 
@@ -983,14 +1041,15 @@ describe('review remediation delta classification', () => {
         assert.deepEqual(getReviewRemediationDeltaClassificationViolations(result), []);
     });
 
-    it('fails closed with an exact reason for mixed delta classes', () => {
+    it('classifies a bounded source and test fix without treating known classes as uncertain', () => {
         const fixture = buildFixture(createTempRoot());
         fs.appendFileSync(path.join(fixture.root, 'src', 'example.ts'), 'export const fixed = true;\n', 'utf8');
         fs.appendFileSync(path.join(fixture.root, 'tests', 'node', 'example.test.ts'), 'assert.equal(fixed, true);\n', 'utf8');
 
         const result = classifyFixture(fixture);
 
-        assert.equal(result.category, 'ambiguous');
+        assert.equal(result.category, 'production');
+        assert.equal(result.full_review_required, false);
         assert.equal(result.reason, 'mixed remediation delta classes: leaf_test, production');
         assert.deepEqual(result.changed_files, ['src/example.ts', 'tests/node/example.test.ts']);
     });

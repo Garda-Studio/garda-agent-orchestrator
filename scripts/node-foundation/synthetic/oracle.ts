@@ -21,7 +21,7 @@ export const CATEGORY_EFFECT: Readonly<Record<RemediationCategory, RerunEffect>>
     leaf_test: 'current_lane',
     production: 'current_lane',
     structural_test: 'refactor_test',
-    shared_test_helper_or_harness: 'code_refactor_test',
+    shared_test_helper_or_harness: 'refactor_test',
     global: 'all_required',
     generated_churn: 'all_required',
     ambiguous: 'all_required'
@@ -41,6 +41,15 @@ export const CONTRACT = Object.freeze({
     maxConsecutiveDeltaReviews: 3
 });
 
+export function expectedRefactorPathScope(filePath: string): boolean {
+    const normalized = filePath.replace(/\\/gu, '/');
+    const filename = normalized.split('/').at(-1) || '';
+    const sourceOrConfig = /\.(?:java|kt|kts|groovy|scala|sc|clj|cljs|cljc|ts|tsx|js|jsx|cjs|mjs|vue|svelte|cs|fs|vb|go|py|rb|php|rs|swift|m|mm|c|cc|cpp|cxx|h|hh|hpp|hxx|ex|exs|erl|hrl|dart|lua|hs|ml|mli|jl|r|nim|zig|cr|pl|pm|sh|bash|ps1|psm1|json|ya?ml|toml|xml)$/iu.test(filename);
+    return sourceOrConfig && /config|settings|options|schema|contract|dto/iu.test(filename)
+        || /(?:^|\/)(?:configs?|schemas?|contracts?)(?:\/|$)/iu.test(normalized)
+        || /(?:config|settings|paths)[^/]*\.(?:json|ya?ml|toml|xml)$/iu.test(filename);
+}
+
 export interface RoleExpectation {
     isTest: boolean;
     /** Domain review the file must raise; null when it must raise none. */
@@ -50,7 +59,7 @@ export interface RoleExpectation {
 
 export type FileOperation = 'modified' | 'added' | 'deleted';
 
-export function expectedForRole(role: FileRole, operation: FileOperation, changedLines: number): RoleExpectation {
+export function expectedForRole(role: FileRole, operation: FileOperation, changedLines: number, filePath = ''): RoleExpectation {
     switch (role) {
         case 'PROD':
             return { isTest: false, domainLane: null, effect: 'current_lane' };
@@ -58,21 +67,22 @@ export function expectedForRole(role: FileRole, operation: FileOperation, change
             return {
                 isTest: true,
                 domainLane: null,
-                effect: operation !== 'modified' || changedLines > CONTRACT.testRefactorChangedLinesThreshold
+                effect: operation !== 'added' && (operation === 'deleted' || changedLines > CONTRACT.testRefactorChangedLinesThreshold)
                     ? 'refactor_test'
                     : 'current_lane'
             };
         case 'TEST_HELPER':
         case 'TEST_FIXTURE':
-            return { isTest: true, domainLane: null, effect: 'code_refactor_test' };
-        case 'CONFIG':
+            return { isTest: true, domainLane: null, effect: operation === 'added' ? 'current_lane' : 'refactor_test' };
         case 'DOCS':
+            return { isTest: false, domainLane: null, effect: /\.(?:ts|html)$/iu.test(filePath) ? 'all_required' : 'current_lane' };
+        case 'CONFIG':
         case 'GENERATED':
             return { isTest: false, domainLane: null, effect: 'all_required' };
         case 'DEP_MANIFEST':
-            return { isTest: false, domainLane: 'dependency', effect: 'all_required' };
+            return { isTest: false, domainLane: 'dependency', effect: 'current_lane' };
         case 'INFRA':
-            return { isTest: false, domainLane: 'infra', effect: 'all_required' };
+            return { isTest: false, domainLane: 'infra', effect: 'current_lane' };
         case 'API':
             return { isTest: false, domainLane: 'api', effect: 'current_lane' };
         case 'DB_MIGRATION':
@@ -88,11 +98,12 @@ export const PROTECTED_ROLES: readonly FileRole[] = Object.freeze(['API', 'DB_MI
 const TEST_CATEGORY_ORDER: readonly RemediationCategory[] = ['leaf_test', 'structural_test', 'shared_test_helper_or_harness'];
 
 /** Remediation category the contract assigns to one changed file of a role. */
-export function expectedFileCategory(role: FileRole, operation: FileOperation, changedLines: number): RemediationCategory {
+export function expectedFileCategory(role: FileRole, operation: FileOperation, changedLines: number, filePath = ''): RemediationCategory {
     if (role === 'GENERATED') return 'generated_churn';
-    switch (expectedForRole(role, operation, changedLines).effect) {
+    if (role === 'TEST_HELPER' || role === 'TEST_FIXTURE') return operation === 'added' ? 'leaf_test' : 'shared_test_helper_or_harness';
+    switch (expectedForRole(role, operation, changedLines, filePath).effect) {
         case 'current_lane':
-            return role === 'UNIT_TEST' ? 'leaf_test' : 'production';
+            return expectedForRole(role, operation, changedLines).isTest ? 'leaf_test' : 'production';
         case 'refactor_test':
             return 'structural_test';
         case 'code_refactor_test':
@@ -114,6 +125,9 @@ export function aggregateCategories(fileCategories: readonly RemediationCategory
     if (unique.length > 0 && unique.every((category) => TEST_CATEGORY_ORDER.includes(category))) {
         const category = [...TEST_CATEGORY_ORDER].reverse().find((entry) => unique.includes(entry)) as RemediationCategory;
         return { category, constituents: TEST_CATEGORY_ORDER.filter((entry) => unique.includes(entry)) };
+    }
+    if (unique.includes('production') && unique.every((entry) => entry === 'production' || TEST_CATEGORY_ORDER.includes(entry))) {
+        return { category: 'production', constituents: unique.filter((entry) => TEST_CATEGORY_ORDER.includes(entry)) };
     }
     return { category: unique.length === 1 ? unique[0] : 'ambiguous', constituents: [] };
 }
@@ -141,7 +155,7 @@ export function expectedMode(input: ModeCase): 'FULL' | 'DELTA' {
         && input.changedLines !== null
         && input.changedLines <= CONTRACT.maxDeltaChangedLines
         && input.consecutiveDeltaReviews < CONTRACT.maxConsecutiveDeltaReviews
-        && !input.protectedSignal
+        && !(input.protectedSignal && input.lane === 'security')
         && !input.taskCriteriaChanged
         && !input.policyChanged
         && !input.scopeMembershipChanged
@@ -150,6 +164,7 @@ export function expectedMode(input: ModeCase): 'FULL' | 'DELTA' {
 }
 
 export interface RerunCase {
+    executionMode?: 'strict_sequential' | 'parallel_all' | 'test_after_code' | 'code_first_optional';
     failedLane: ReviewLane;
     category: RemediationCategory;
     requiredLanes: readonly ReviewLane[];
@@ -169,7 +184,7 @@ function lanesForCategory(category: RemediationCategory, failedLane: ReviewLane,
         case 'refactor_test':
             return keepOrFallBack(['refactor', 'test']);
         case 'code_refactor_test':
-            return keepOrFallBack(['code', 'refactor', 'test']);
+            return keepOrFallBack(['refactor', 'test']);
         case 'all_required':
             return [...required];
     }
@@ -188,5 +203,12 @@ export function categoryRerunLanes(input: RerunCase): ReviewLane[] {
 /** Lanes re-opened after the remediation: the category lanes plus the failed lane, whose verdict is never reusable. */
 export function expectedRerunLanes(input: RerunCase): ReviewLane[] {
     const selected = new Set<ReviewLane>([...categoryRerunLanes(input), input.failedLane]);
+    if (input.executionMode === 'test_after_code' && selected.has('code') && input.requiredLanes.includes('test')) selected.add('test');
+    if (input.executionMode === 'code_first_optional') {
+        if (selected.has('code')) for (const lane of ['api', 'performance', 'infra', 'dependency'] as const) {
+            if (input.requiredLanes.includes(lane)) selected.add(lane);
+        }
+        if ([...selected].some((lane) => lane !== 'test') && input.requiredLanes.includes('test')) selected.add('test');
+    }
     return REVIEW_LANES.filter((lane) => input.requiredLanes.includes(lane) && selected.has(lane));
 }

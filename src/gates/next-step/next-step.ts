@@ -186,6 +186,7 @@ import {
 import {
     getReviewCapabilities
 } from '../preflight/classify-change-config';
+import { isSafeOrdinaryDocumentationPath } from '../preflight/classify-change-doc-safety';
 import {
     resolveTaskRequiredReviewDeclaration,
     TaskRequiredReviewUnavailableError,
@@ -1601,7 +1602,8 @@ function getExpandedNonTestReviewRemediationFiles(params: {
             ...getTaskManualValidationBoundaryFiles(params.taskId, params.currentChangedFiles)
         ],
         classificationConfig.test_trigger_regexes,
-        classificationConfig.file_roles
+        classificationConfig.file_roles,
+        (filePath) => isSafeOrdinaryDocumentationPath(filePath, classificationConfig)
     );
     return scopeBoundary.expandedNonTestFiles;
 }
@@ -4023,7 +4025,6 @@ export function resolveNextStepDecisionRoute(
                     || failedCurrentReviewStateForPreflight.failToken
                     || 'FAILED',
                 expandedNonTestFiles: failedReviewRemediationExpandedNonTestFiles,
-                expandedScopeRestartCommand: scopeCoherentRestartCommand,
                 closedCycleRestart: reviewGateAlreadyPassed
                     ? {
                         boundary: 'REVIEW_GATE_PASSED',
@@ -4037,7 +4038,16 @@ export function resolveNextStepDecisionRoute(
                     taskEntry?.title || getStringField(taskMode, 'task_summary', taskId),
                     preflightCommandPath,
                     taskModePath,
-                    failedReviewIgnoredRemediationChangedFiles,
+                    [
+                        ...failedReviewIgnoredRemediationChangedFiles,
+                        ...(getPreflightRefreshCommandChangedFiles({
+                            repoRoot, preflight, taskMode,
+                            includeFullFailedReviewRemediationScope: true,
+                            workspaceSnapshotRequest,
+                            fallbackChangedFiles: preGuardWorkspaceReadiness.currentChangedFiles
+                                ?? getPreflightRefreshChangedFiles(repoRoot, taskMode, preflight)
+                        }) ?? []).filter((changedFile) => getTaskManualValidationBoundaryFiles(taskId, [changedFile]).length === 0)
+                    ],
                     {
                         reviewType: failedCurrentReviewStateForPreflight.reviewType
                     }

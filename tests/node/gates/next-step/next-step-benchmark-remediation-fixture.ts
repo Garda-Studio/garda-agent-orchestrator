@@ -19,6 +19,7 @@ export function buildLeafTestDeltaClassification(options: {
     preflightSha256: string;
     profilePolicySnapshot: unknown;
     modePolicy?: ReturnType<typeof buildDefaultReviewRemediationModePolicy>;
+    baselineTreeStateSha256?: string;
     /** Reviewed task-scope files that stay unchanged after the baseline, keyed by path. */
     unchangedScopeFiles?: Readonly<Record<string, string>>;
 }): ReviewRemediationDeltaClassification {
@@ -42,7 +43,7 @@ export function buildLeafTestDeltaClassification(options: {
         reviewsRoot,
         `${options.taskId}-${options.reviewType}-remediation-baseline.json`
     );
-    const treeSha256 = sha256RedactedJsonPayload({ task_id: options.taskId, tree: 'baseline' });
+    const treeSha256 = options.baselineTreeStateSha256 ?? sha256RedactedJsonPayload({ task_id: options.taskId, tree: 'baseline' });
     const scopeSha256 = sha256RedactedJsonPayload({ changed_files: [options.changedFile] });
     const reviewScopeSha256 = sha256RedactedJsonPayload({ review_scope: [options.changedFile] });
     const contextSha256 = sha256RedactedJsonPayload({ review_type: options.reviewType });

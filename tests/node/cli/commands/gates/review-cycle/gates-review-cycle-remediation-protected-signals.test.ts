@@ -191,7 +191,7 @@ test('security remediation in a task that requires security review stays DELTA f
     }
 });
 
-test('remediation that edits an authentication file still requires FULL review', () => {
+test('an authentication fix requires FULL only for its security owner', () => {
     const result = runRemediationScenario({
         taskId: 'T-R7-1-auth-fix',
         reviewType: 'code',
@@ -200,13 +200,15 @@ test('remediation that edits an authentication file still requires FULL review',
         preflightTriggers: { security: true }
     });
     try {
-        assertFull(result, /protected boundary signal 'auth_or_permission'/u);
+        assert.equal(deltaOf(result).full_review_required, false);
+        assert.deepEqual(deltaOf(result).mode_policy_assessment?.full_review_types, ['security']);
+        assert.ok(deltaOf(result).mode_policy_assessment?.delta_eligible_review_types.includes('code'));
     } finally {
         cleanup(result);
     }
 });
 
-test('remediation that edits a dependency manifest still requires FULL review', () => {
+test('a dependency manifest fix requires FULL only for its dependency owner', () => {
     const result = runRemediationScenario({
         taskId: 'T-R7-1-dependency-fix',
         reviewType: 'code',
@@ -215,7 +217,9 @@ test('remediation that edits a dependency manifest still requires FULL review', 
         preflightTriggers: { dependency: true }
     });
     try {
-        assertFull(result, /protected boundary signal 'dependency'/u);
+        assert.equal(deltaOf(result).full_review_required, false);
+        assert.deepEqual(deltaOf(result).mode_policy_assessment?.full_review_types, ['dependency']);
+        assert.ok(deltaOf(result).mode_policy_assessment?.delta_eligible_review_types.includes('code'));
     } finally {
         cleanup(result);
     }
@@ -275,8 +279,7 @@ test('remediation falls back to FULL when the delta cannot be classified, even w
         corruptPathsConfig: true
     });
     try {
-        assertFull(result, /cross-file remediation impact is uncertain/u);
-        assert.equal(result.decision.modePolicyValidationInputs?.uncertainCrossFileImpact, true);
+        assert.equal(result.decision.classification.source, 'runtime_fix');
         const decision = resolveAuthoritativeReviewRemediationDecision({
             taskId: result.taskId,
             currentReviewType: result.decision.currentReviewType,
@@ -285,7 +288,7 @@ test('remediation falls back to FULL when the delta cannot be classified, even w
             requiredReviews: result.requiredReviews,
             reviewExecutionPolicyMode: 'strict_sequential'
         });
-        assert.equal(decision.lane_decisions.find((entry) => entry.review_type === 'code')?.mode, 'FULL',
+        assert.ok(decision.lane_decisions.every((entry) => entry.mode === 'FULL' && entry.invalidated),
             JSON.stringify(decision.lane_decisions));
     } finally {
         cleanup(result);

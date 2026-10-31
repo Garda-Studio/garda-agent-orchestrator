@@ -74,11 +74,10 @@ test('maps every remediation delta category to the snapshotted minimal affected-
     ]);
 
     const shared = resolve('shared_test_helper_or_harness');
-    assert.deepEqual(shared.ordered_rerun_lanes, ['code', 'refactor', 'test']);
+    assert.deepEqual(shared.ordered_rerun_lanes, ['refactor', 'test']);
     assert.deepEqual(shared.dependency_edges, [
-        { review_type: 'code', depends_on: [] },
-        { review_type: 'refactor', depends_on: ['code'] },
-        { review_type: 'test', depends_on: ['code', 'refactor'] }
+        { review_type: 'refactor', depends_on: [] },
+        { review_type: 'test', depends_on: ['refactor'] }
     ]);
 
     const production = resolve('production', 'code');
@@ -93,9 +92,9 @@ test('maps every remediation delta category to the snapshotted minimal affected-
 
 test('always re-opens the failed review even when the category rule names other lanes', () => {
     const shared = resolve('shared_test_helper_or_harness', 'infra');
-    assert.deepEqual(shared.ordered_rerun_lanes, ['code', 'refactor', 'infra', 'test']);
+    assert.deepEqual(shared.ordered_rerun_lanes, ['refactor', 'infra', 'test']);
     assert.deepEqual(shared.dependency_edges.find((edge) => edge.review_type === 'infra'),
-        { review_type: 'infra', depends_on: ['code', 'refactor'] });
+        { review_type: 'infra', depends_on: ['refactor'] });
 
     const structural = resolve('structural_test', 'code');
     assert.deepEqual(structural.ordered_rerun_lanes, ['code', 'refactor', 'test']);
@@ -216,7 +215,7 @@ test('allows every configured lane to use bounded DELTA while preserving per-lan
     assert.match(periodicFull.full_review_reasons.join(' '), /periodic FULL/iu);
 });
 
-test('rejects protected scope evidence into FULL and never treats path keywords as allow evidence', () => {
+test('assigns protected scope FULL to its owning reviews while keeping other lanes DELTA', () => {
     const policy = buildDefaultReviewRemediationModePolicy();
     const signals = collectReviewRemediationProtectedBoundarySignals({
         changedFiles: ['src/auth/permission-contract.ts', 'package-lock.json'],
@@ -241,8 +240,10 @@ test('rejects protected scope evidence into FULL and never treats path keywords 
         consecutiveDeltaReviews: 0,
         protectedBoundarySignals: signals
     });
-    assert.equal(assessment.mode, 'FULL');
-    assert.match(assessment.full_review_reasons.join(' '), /protected boundary signal/iu);
+    assert.equal(assessment.mode, 'DELTA');
+    assert.deepEqual(assessment.full_review_types, ['api', 'dependency', 'security']);
+    assert.ok(assessment.delta_eligible_review_types.includes('code'));
+    assert.ok(!assessment.delta_eligible_review_types.includes('security'));
 });
 
 test('detects protected implementation paths without relying on preflight review flags', () => {
@@ -271,7 +272,8 @@ test('detects protected implementation paths without relying on preflight review
         consecutiveDeltaReviews: 0,
         protectedBoundarySignals: signals
     });
-    assert.equal(assessment.mode, 'FULL');
+    assert.equal(assessment.mode, 'DELTA');
+    assert.deepEqual(assessment.full_review_types, ['api', 'db', 'dependency', 'security']);
     assert.equal(assessment.protected_boundary_signals.length, 4);
 });
 
@@ -290,6 +292,7 @@ test('detects review policy implementation and frozen configuration sources', ()
     ]), true);
     assert.equal(hasReviewRemediationPolicySourceChange([
         'src/services/review-summary.ts',
+        'src/policy/offline-mode.ts',
         'tests/node/policy/review-remediation-rerun-policy.test.ts'
     ]), false);
 });
@@ -543,7 +546,7 @@ test('the launch order of strict_sequential re-opens nothing; dependencies of ot
         }).ordered_rerun_lanes;
 
     assert.deepEqual(resolve('strict_sequential', 'leaf_test', 'code'), ['code']);
-    assert.deepEqual(resolve('strict_sequential', 'shared_test_helper_or_harness', 'test'), ['code', 'refactor', 'test']);
+    assert.deepEqual(resolve('strict_sequential', 'shared_test_helper_or_harness', 'test'), ['refactor', 'test']);
     assert.deepEqual(resolve('test_after_code', 'leaf_test', 'code'), ['code', 'test']);
 });
 

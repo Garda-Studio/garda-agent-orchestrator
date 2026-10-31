@@ -77,7 +77,6 @@ export interface NextStepPreGuardRoutingOptions {
         reviewType: string;
         verdictToken: string;
         restartReviewCycleCommand: string;
-        expandedScopeRestartCommand?: string;
         closedCycleRestart?: {
             boundary: string;
             command: string;
@@ -158,23 +157,6 @@ export function resolveNextStepPreGuardRoute(
                 ]
             };
         }
-        if ((remediation.expandedNonTestFiles || []).length > 0) {
-            return {
-                status: 'BLOCKED',
-                nextGate: 'restart-coherent-cycle',
-                title: `Restart the coherent cycle for expanded '${remediation.reviewType}' remediation scope.`,
-                reason:
-                    `${options.workspaceReadiness.reason} ` +
-                    `The stale scope follows a recorded failed '${remediation.reviewType}' review verdict '${remediation.verdictToken}', ` +
-                    `but the current remediation added non-test files outside the failed-review scope: ${remediation.expandedNonTestFiles?.join(', ')}. ` +
-                    'restart-review-cycle would fail its scope-boundary guard for that expanded scope. ' +
-                    'Use the coherent restart to bind the expanded scope and run handshake and shell-smoke before reclassification; ' +
-                    'a standalone classify-change would leave the refreshed preflight outside the required diagnostic sequence.',
-                commands: remediation.expandedScopeRestartCommand
-                    ? [buildCommand('Restart coherent cycle', remediation.expandedScopeRestartCommand)]
-                    : []
-            };
-        }
         return {
             status: 'BLOCKED',
             nextGate: 'restart-review-cycle',
@@ -182,6 +164,10 @@ export function resolveNextStepPreGuardRoute(
             reason:
                 `${options.workspaceReadiness.reason} ` +
                 `The stale scope follows a recorded failed '${remediation.reviewType}' review verdict '${remediation.verdictToken}'. ` +
+                ((remediation.expandedNonTestFiles || []).length > 0
+                    ? `The fix expands non-test scope: ${remediation.expandedNonTestFiles?.join(', ')}. ` +
+                        'restart-review-cycle binds the expanded scope and requires every review in FULL. '
+                    : '') +
                 'Use restart-review-cycle as the cheapest valid recovery path: it preserves the current task-mode authorization, ' +
                 'runs any missing startup diagnostics before refreshing preflight, reloads POST_PREFLIGHT rules, reruns compile, ' +
                 'and rebuilds the affected review context before downstream reviewers. This avoids a standalone classify-change ' +

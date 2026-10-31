@@ -32,7 +32,7 @@ test('source files outside src, bin and scripts are production code on every sta
     }
 });
 
-test('configuration and dependency manifests re-open every review even under source roots or with source extensions', () => {
+test('unowned configuration requires FULL while protected manifests and infrastructure have owners', () => {
     for (const file of [
         'src/Orders/appsettings.json', 'src/Orders/Orders.csproj', 'src/Orders/web.config',
         'src/main/resources/application.yml', 'src/main/resources/application.conf', 'config/config.exs',
@@ -42,7 +42,8 @@ test('configuration and dependency manifests re-open every review even under sou
         'apps/shop/config/environments/production.rb', 'src/config/database.ts', 'project/settings/production.py',
         'cypress/package.json', 'tests/package.json', '.github/workflows/test.yml'
     ]) {
-        assert.equal(categoryOf(file), 'global', file);
+        const protectedFile = /(?:csproj|mix\.exs|Package\.swift|build\.gradle\.kts|setup\.py|Cargo\.toml|package\.json|\.github\/workflows)/u.test(file);
+        assert.equal(categoryOf(file), protectedFile ? 'production' : 'global', file);
     }
 });
 
@@ -81,14 +82,15 @@ test('non-configuration files under src, bin and scripts stay production and unk
     for (const file of ['src/reports/ui/lang-packs/en.json', 'src/assets/logo.svg', 'bin/garda']) {
         assert.equal(categoryOf(file), 'production', file);
     }
-    for (const file of ['Dockerfile', 'assets/logo.svg']) {
+    for (const file of ['assets/logo.svg']) {
         assert.equal(categoryOf(file), 'ambiguous', file);
     }
+    assert.equal(categoryOf('Dockerfile'), 'production');
     assert.equal(categoryOf('docs/examples/invoice.ts'), 'global');
     assert.equal(categoryOf('tests/fixtures/workspace/package.json'), 'shared_test_helper_or_harness');
 });
 
-test('helper-named production folders stay production while test helpers keep re-opening code, refactor and test', () => {
+test('helper-named production folders stay production while test helpers keep their structural category', () => {
     for (const file of [
         'app/helpers/invoices_helper.rb', 'src/helpers/format.ts', 'lib/support/retry.ex', 'src/setup.ts',
         'app/helpers/special_offers_helper.rb', 'app/helpers/latest_posts_helper.rb', 'app/helpers/inspection_helper.rb',
@@ -143,7 +145,7 @@ test('code under a source folder that serves documentation pages stays code, and
     ]) {
         assert.equal(categoryOf(file), 'leaf_test', file);
     }
-    assert.equal(categoryOf('.github/scripts/test_release.py'), 'global');
+    assert.equal(categoryOf('.github/scripts/test_release.py'), 'leaf_test');
 });
 
 test('documents below a docs folder stay documentation whatever their own path says about tests', () => {
@@ -174,10 +176,10 @@ test('test data manifests stay test data while real test packages keep their man
     for (const file of ['src/test/resources/projects/basic/pom.xml', 'tests/data/package.json']) {
         assert.equal(categoryOf(file), 'leaf_test', file);
     }
-    assert.equal(categoryOf('tests/package.json'), 'global');
+    assert.equal(categoryOf('tests/package.json'), 'production');
 });
 
-test('shared test support of every stack re-opens code, refactor and test, wherever it lives', () => {
+test('shared test support of every stack keeps its structural category wherever it lives', () => {
     for (const file of [
         'internal/testutil/server.go', 'internal/testhelper/db.go', 'src/testhelpers/db.ts', 'src/test-utils.tsx',
         'packages/test-utils/src/render.tsx', 'qa/src/helpers/login.ts', 'integration/lib/support/driver.rb',

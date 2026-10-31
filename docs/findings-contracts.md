@@ -391,7 +391,10 @@ source changed. The reviewer must cover every assigned target and explicitly
 inspect each resolvable prior finding.
 
 The actual content diff still determines remediation category and affected
-review lanes. Mandatory reinspection does not invalidate independent lanes;
+review lanes: a lane repeats when the fix reached its scope, also in DELTA when
+it had passed on the reviewed tree, and its execution contract names the failed
+review as `origin_review_type`. Such a lane owes no findings of the failed
+review. Mandatory reinspection does not invalidate independent lanes;
 the frozen dependency graph still controls downstream invalidation, except for
 `strict_sequential` without a graph declared by the profile: there the order only
 says when a review may start, so lanes between re-opened ones keep their results
@@ -518,3 +521,16 @@ garda next-step T-001
 Use only its single command. Do not recover by adding a verdict to findings
 JSON, copying an older receipt, inventing a provider action, or launching an
 extra reviewer outside the current dependency graph.
+
+Malformed reviewer output stays in the bounded correction flow. When the rejected
+output has no findings object, correction requires the same reviewer through
+`live_reviewer_continuation` or `api_conversation_continuation`. Without either
+transport, recovery requires FULL review with the missing-findings-fingerprint
+reason; a new correction-only reviewer cannot supply the report. A report with
+a findings fingerprint retains every supported correction transport. The corrected report still requires the original context, tree and
+provider-owned producer/response bindings, and must pass normal report
+validation. Existing findings fingerprints remain immutable. Keep the reviewer
+session open until the result is accepted and its receipt is persisted; use the
+same open reviewer when authenticated continuation is available. The correction
+limit remains two attempts, with the existing transport fallback on exhaustion
+or unavailable continuation evidence.

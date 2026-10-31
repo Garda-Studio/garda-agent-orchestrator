@@ -254,6 +254,7 @@ export async function tryReuseReviewEvidence(options: {
     previousReviewContextReuseSha256?: string | null;
     timelineEventsSummary?: TimelineEventsSummaryResult | null;
     remediationPreservedScopeMismatchReason?: string | null;
+    remediationFixBaseTreeStateSha256s?: readonly string[] | null;
 }): Promise<ReviewReuseResult> {
     const reject = (reason: string): ReviewReuseResult => ({
         reused: false,
@@ -405,7 +406,8 @@ export async function tryReuseReviewEvidence(options: {
             currentSchema3ContextReuseSha256,
             currentReviewContextContractBindings,
             allowTestOnlyDeltaContextMismatch: testOnlyDeltaReuseEligibility.allowed,
-            remediationPreservedScopeMismatchReason: options.remediationPreservedScopeMismatchReason || null
+            remediationPreservedScopeMismatchReason: options.remediationPreservedScopeMismatchReason || null,
+            remediationFixBaseTreeStateSha256s: options.remediationFixBaseTreeStateSha256s || null
         });
         if (!validation.accepted) {
             candidateRejections.push(`${candidate.sourceDescription}: ${validation.reason}`);

@@ -47,7 +47,7 @@ export function pick<T>(random: () => number, values: readonly T[]): T {
 /** Every finding the stand reports carries a stable id so known findings can be tracked. */
 export interface StandFinding {
     id: string;
-    layer: 'path' | 'policy-mode' | 'policy-rerun' | 'corpus' | 'engine';
+    layer: 'path' | 'policy-mode' | 'policy-rerun' | 'corpus' | 'engine' | 'walk';
     kind: 'safety' | 'economy' | 'contract';
     summary: string;
     detail: Record<string, unknown>;
