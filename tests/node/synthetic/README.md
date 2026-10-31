@@ -54,7 +54,7 @@ Every walk scenario declares its expected review modes from the operator rule ta
 
 `GARDA_SYNTHETIC_WALK_ONLY=id1,id2` selects scenarios. Reports are rewritten after each scenario, so a stopped run retains its completed traces. `known-walk-findings.json` must be empty for a clean walk.
 
-For a full release check, select small groups (for example 6–12 scenarios per run), use a separate report directory for each group, and cover every scenario id. An unfiltered walk can exceed the existing shard or one-hour test timeout on Windows. Run the native diagnostic long scenario separately from other tests to avoid competing process load.
+For a full release check, set `GARDA_SYNTHETIC_WALK_JOBS=<n>`: the scenarios split across `n` processes, each with its own `job-<i>` report directory, and all 53 take about 20 minutes with 8 processes. A scenario shifts the global clock, so scenarios cannot share a process.
 
 Set `GARDA_SYNTHETIC_WALK_DIAGNOSTICS=<outside-journal-dir>` to replace every in-process navigator call with `runDiagnostics`: the actual installed Node launcher runs in a fresh process, with the same raw records and wall/core/outside-core fields as a real session. This is slower and deliberately opt-in. The walk report adds growth by task-event count and route; raw timings and runtime descriptors stay in the recorder journals. Without the switch, timings are in-process only and do not measure startup/shutdown. Inclusive phases overlap and must not be summed. No runtime performance implementation is changed.
 
