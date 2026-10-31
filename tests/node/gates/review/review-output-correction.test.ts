@@ -246,7 +246,8 @@ describe('review output correction contract', () => {
         }), baselineFingerprint);
     });
 
-    it('requires a full review when rejected output has no semantic findings fingerprint', () => {
+    for (const transport of ['live_reviewer_continuation', 'api_conversation_continuation', 'correction_only_invocation'] as const)
+        it('authenticates a malformed report without findings through ' + transport, () => {
         const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-review-correction-no-findings-'));
         try {
             const reviewsRoot = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'reviews');
@@ -271,12 +272,13 @@ describe('review output correction contract', () => {
                 validationArtifactPath: validationPath,
                 validationArtifactSha256: fileSha256(validationPath)!,
                 violations: ['review output must be a JSON object.'],
-                capabilities: { live_reviewer_continuation: true }
+                capabilities: { [transport]: true }
             });
 
             assert.equal(artifact.binding.findings_semantic_fingerprint, null);
-            assert.equal(artifact.state, 'FULL_REVIEW_REQUIRED');
-            assert.equal(artifact.recovery.selected_transport, 'full_reviewer_relaunch');
+            const continuation = transport !== 'correction_only_invocation';
+            assert.equal(artifact.state, continuation ? 'REVIEW_OUTPUT_CORRECTION_REQUIRED' : 'FULL_REVIEW_REQUIRED');
+            assert.equal(artifact.recovery.selected_transport, continuation ? transport : 'full_reviewer_relaunch');
             const verification = verifyCorrectedReviewOutput({
                 artifact,
                 correctedOutput: findingsOutput(),
@@ -310,10 +312,27 @@ describe('review output correction contract', () => {
                 }
             });
             assert.equal(verification.requires_full_review, true);
-            assert.match(verification.violations.join(' '), /cannot prove findings preservation/iu);
+            if (continuation) {
+                assert.match(verification.violations.join(' '), /original reviewer identity/iu);
+                assert.doesNotMatch(verification.violations.join(' '), /semantic findings fingerprint/iu);
+            } else {
+                assert.match(artifact.recovery.reason, /Rejected review output has no semantic findings fingerprint/iu);
+                assert.match(verification.violations.join(' '), /semantic findings fingerprint/iu);
+            }
         } finally {
             fs.rmSync(repoRoot, { recursive: true, force: true });
         }
+    });
+
+    it('keeps correction-only transport for reports with a findings fingerprint', () => {
+        const input = { diagnostics: classifyReviewOutputCorrectionDiagnostics(['review output must be a JSON object.']),
+            capabilities: { gate_normalization: false, live_reviewer_continuation: false,
+                api_conversation_continuation: false, correction_only_invocation: true }, correctionAttempt: 1 };
+        assert.equal(resolveReviewOutputCorrectionTransport({ ...input, findingsSemanticFingerprint: SHA_A }).transport,
+            'correction_only_invocation');
+        const missing = resolveReviewOutputCorrectionTransport({ ...input, findingsSemanticFingerprint: null });
+        assert.equal(missing.transport, 'full_reviewer_relaunch');
+        assert.equal(missing.reason, 'Rejected review output has no semantic findings fingerprint; correction-only recovery cannot prove findings preservation.');
     });
 
     it('selects live, API, bounded correction-only, and full-review fallback deterministically', () => {
@@ -596,7 +615,7 @@ describe('review output correction contract', () => {
         }
     });
 
-    it('requires a provider-bound response receipt for API-only stateless correction packages', () => {
+    for (const missingFindings of [false, true]) it('requires a provider-bound API response with missing findings = ' + missingFindings, () => {
         const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-review-correction-api-only-'));
         try {
             const reviewsRoot = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'reviews');
@@ -605,7 +624,7 @@ describe('review output correction contract', () => {
             const rejectedOutputPath = path.join(reviewsRoot, 'placeholder.md');
             const contextPath = path.join(reviewsRoot, 'T-1-code-review-context.json');
             const validationPath = path.join(reviewsRoot, 'T-1-code-findings-validation.json');
-            const rawOutput = findingsOutput();
+            const rawOutput = missingFindings ? '{ malformed reviewer output\n' : findingsOutput();
             fs.writeFileSync(rejectedOutputPath, rawOutput, 'utf8');
             fs.writeFileSync(contextPath, '{}\n', 'utf8');
             fs.writeFileSync(validationPath, '{}\n', 'utf8');
