@@ -332,16 +332,16 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
     if (!contextSha256) {
         throw new Error(`Reviewer launch preparation requires a hashable review-context artifact: ${normalizePath(contextPath)}.`);
     }
+    const existingArtifact = readJsonObjectIfPresent(launchArtifactPath);
+    let supersededPreparedEvidence: Record<string, unknown> | undefined;
+    const existingAttemptSuperseded = existingArtifact
+        ? isReviewerLaunchAttemptSupersededByAuthenticatedRestart(
+            timelinePath, taskId, reviewType, launchArtifactPath, existingArtifact,
+            (evidence) => { supersededPreparedEvidence = evidence; }
+        ) : false;
     const laneReservationPath = getReviewerLaunchLaneReservationPath(canonicalLaunchArtifactPath);
     const laneReservationExists = fs.existsSync(laneReservationPath);
     const laneReservation = readJsonObjectIfPresent(laneReservationPath);
-    if (laneReservation) {
-        assertArtifactReviewLaneEvidence(
-            laneReservation,
-            reviewLaneContract,
-            'Reviewer launch lane reservation'
-        );
-    }
     if (laneReservationExists && !laneReservation) {
         throw new Error(
             `Reviewer launch lane reservation must contain valid JSON object metadata: ` +
@@ -413,12 +413,20 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
             );
         }
     }
-    const existingArtifact = readJsonObjectIfPresent(launchArtifactPath);
+    if (laneReservation) {
+        const reservationBelongsToSupersededAttempt = supersededPreparedEvidence
+            && reviewerLaunchPathsEqual(reservedLaunchArtifactPath, launchArtifactPath)
+            && ['reviewer_launch_attempt_id', 'review_context_sha256', 'routing_event_sha256', 'launch_binding_sha256']
+                .every((field) => laneReservation[field] === supersededPreparedEvidence![field]);
+        assertArtifactReviewLaneEvidence(laneReservation, reviewLaneContract, 'Reviewer launch lane reservation',
+            reservationBelongsToSupersededAttempt ? supersededPreparedEvidence : undefined);
+    }
     if (existingArtifact) {
         assertArtifactReviewLaneEvidence(
             existingArtifact,
             reviewLaneContract,
-            'Reviewer launch artifact'
+            'Reviewer launch artifact',
+            supersededPreparedEvidence
         );
     }
     if (fs.existsSync(launchArtifactPath) && !existingArtifact) {
@@ -432,15 +440,6 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
     const existingLaunchAttemptId = existingArtifact
         ? getStringField(existingArtifact, 'reviewer_launch_attempt_id', 'reviewerLaunchAttemptId')
         : '';
-    const existingAttemptSuperseded = existingArtifact
-        ? isReviewerLaunchAttemptSupersededByAuthenticatedRestart(
-            timelinePath,
-            taskId,
-            reviewType,
-            launchArtifactPath,
-            existingArtifact
-        )
-        : false;
     if (existingAttestationState === 'delegation_started' && !existingAttemptSuperseded) {
         throw new Error(
             `The immutable reviewer launch attempt is already delegation_started for '${reviewType}'. ` +

@@ -70,20 +70,24 @@ export function resolveAuthenticatedReviewLaneContract(options: {
     };
 }
 
+/** Historical evidence must come from authenticated launch supersession, never from caller-supplied metadata. */
 export function assertArtifactReviewLaneEvidence(
     artifact: Record<string, unknown>,
     contract: AuthenticatedReviewLaneContract,
-    label: string
+    label: string,
+    supersededPreparedEvidence?: Record<string, unknown>
 ): void {
     if (contract.builtIn) {
         return;
     }
     const violations: string[] = [];
-    for (const [field, expectedValue] of Object.entries(contract.artifactEvidence)) {
+    for (const [field, currentValue] of Object.entries(contract.artifactEvidence)) {
+        const expectedValue = supersededPreparedEvidence ? supersededPreparedEvidence[field] : currentValue;
         const actualValue = typeof artifact[field] === 'string'
             ? String(artifact[field])
             : '';
-        if (actualValue !== expectedValue) {
+        if (actualValue !== expectedValue || (supersededPreparedEvidence
+            && (typeof expectedValue !== 'string' || !/^[a-f0-9]{64}$/u.test(expectedValue)))) {
             violations.push(`${field} must match the immutable custom review lane binding`);
         }
     }

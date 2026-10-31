@@ -43,7 +43,8 @@ export function isReviewerLaunchAttemptSupersededByAuthenticatedRestart(
     taskId: string,
     reviewType: string,
     launchArtifactPath: string,
-    launchArtifact: Record<string, unknown>
+    launchArtifact: Record<string, unknown>,
+    onAuthenticatedSupersession?: (preparedEvidence: Record<string, unknown>) => void
 ): boolean {
     const normalizedTaskId = taskId.trim();
     const normalizedReviewType = reviewType.trim().toLowerCase();
@@ -191,7 +192,9 @@ export function isReviewerLaunchAttemptSupersededByAuthenticatedRestart(
             && String(details.review_type || '').trim().toLowerCase() === normalizedReviewType
             && Number(integrity.task_sequence) > latestRestartSequence;
     });
-    return !hasCurrentPreparedAttempt;
+    if (hasCurrentPreparedAttempt) return false;
+    onAuthenticatedSupersession?.(preparedEvent.details as Record<string, unknown>);
+    return true;
 }
 
 export function isCompletedReviewerLaunchAttemptConsumed(
