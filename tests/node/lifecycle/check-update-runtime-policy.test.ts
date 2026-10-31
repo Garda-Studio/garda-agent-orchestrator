@@ -168,7 +168,8 @@ function quoteWindowsArgument(argument: string): string {
 function spawnNpm(args: string[], cwd: string) {
     if (process.platform === 'win32') {
         const commandLine = ['npm.cmd', ...args].map(quoteWindowsArgument).join(' ');
-        return spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', commandLine], {
+        return spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${commandLine}"`], {
+            windowsVerbatimArguments: true,
             cwd,
             encoding: 'utf8',
             timeout: 120_000,
