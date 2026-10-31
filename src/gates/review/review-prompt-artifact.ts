@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { reviewerPromptRecovery } from './review-artifact-recovery';
 
 import { fileSha256, isPathInsideRoot, normalizePath, resolvePathInsideRepo, toPlainRecord } from '../shared/helpers';
 
@@ -61,7 +62,8 @@ function resolveReviewerPromptPath(options: {
     if (!resolvedPromptPath || !fs.existsSync(resolvedPromptPath) || !fs.statSync(resolvedPromptPath).isFile()) {
         throw new Error(
             `${options.gateName} requires a readable reviewer prompt artifact for '${normalizePath(options.contextPath)}'. ` +
-            `Resolved prompt path '${normalizePath(resolvedPromptPath || reviewerPromptPath)}' could not be read.`
+            `Resolved prompt path '${normalizePath(resolvedPromptPath || reviewerPromptPath)}' could not be read. ` +
+            reviewerPromptRecovery(options.gateName)
         );
     }
     assertReviewerPromptRealpathInsideRepo({
@@ -182,7 +184,8 @@ export function resolveReviewerPromptArtifactBinding(options: {
     if (!reviewerPromptSha256) {
         throw new Error(
             `${options.gateName} requires a hashable reviewer prompt artifact for '${normalizePath(options.contextPath)}'. ` +
-            `Resolved prompt path '${normalizePath(promptResolution.promptPath)}' could not be read.`
+            `Resolved prompt path '${normalizePath(promptResolution.promptPath)}' could not be read. ` +
+            reviewerPromptRecovery(options.gateName)
         );
     }
     const expectedPromptSha256 = getExpectedReviewerPromptSha256({
@@ -243,7 +246,8 @@ export function resolveReviewerHandoffArtifactBinding(options: {
     if (!resolvedArtifactPath || !fs.existsSync(resolvedArtifactPath) || !fs.statSync(resolvedArtifactPath).isFile()) {
         throw new Error(
             `${options.gateName} requires a readable ${options.artifactLabel} artifact for '${normalizePath(options.contextPath)}'. ` +
-            `Resolved path '${normalizePath(resolvedArtifactPath || artifactPathValue)}' could not be read.`
+            `Resolved path '${normalizePath(resolvedArtifactPath || artifactPathValue)}' could not be read. ` +
+            reviewerPromptRecovery(options.gateName)
         );
     }
     assertReviewerHandoffRealpathInsideRepo({
@@ -257,7 +261,8 @@ export function resolveReviewerHandoffArtifactBinding(options: {
     if (!artifactSha256) {
         throw new Error(
             `${options.gateName} requires a hashable ${options.artifactLabel} artifact for '${normalizePath(options.contextPath)}'. ` +
-            `Resolved path '${normalizePath(resolvedArtifactPath)}' could not be read.`
+            `Resolved path '${normalizePath(resolvedArtifactPath)}' could not be read. ` +
+            reviewerPromptRecovery(options.gateName)
         );
     }
     if (artifactSha256 !== expectedArtifactSha256) {

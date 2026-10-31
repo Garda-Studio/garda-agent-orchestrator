@@ -73,6 +73,8 @@ export interface NextStepPreGuardRoutingOptions {
     workspaceReadiness: NextStepWorkspaceReadinessState;
     workspaceRefreshCommand: string;
     workspaceRefreshRecovery?: { nextGate: string; reason: string; command: string } | null;
+    /** The workspace changed after REVIEW_GATE_PASSED without an authenticated remediation transition. */
+    writeAfterReviewGate?: { changedFiles: readonly string[]; detail: string; approvedRestartCommand: string } | null;
     failedReviewRemediation?: {
         reviewType: string;
         verdictToken: string;
@@ -151,7 +153,9 @@ export function resolveNextStepPreGuardRoute(
                     `The stale scope follows a recorded failed '${remediation.reviewType}' review verdict ` +
                     `'${remediation.verdictToken}', but the current cycle already crossed ` +
                     `${remediation.closedCycleRestart.boundary}. restart-review-cycle cannot reopen that closed boundary; ` +
-                    'restart the coherent cycle from task entry before rebuilding compile and review evidence.',
+                    'restart the coherent cycle from task entry before rebuilding compile and review evidence. '
+                    + 'That new review cycle runs only after the user approves it: tell the user, and fill in the approval '
+                    + 'time only after the user says yes.',
                 commands: [
                     buildCommand('Restart coherent cycle', remediation.closedCycleRestart.command)
                 ]
@@ -177,6 +181,25 @@ export function resolveNextStepPreGuardRoute(
                 buildCommand('Restart failed-review remediation cycle: replace all eight <analysis> fields with task-specific details '
                     + '(at least 120 characters total; name an affected file)', remediation.restartReviewCycleCommand)
             ]
+        };
+    }
+
+    if (!options.workspaceReadiness.ready && options.writeAfterReviewGate) {
+        // Operator decision: a write after the reviews passed does not start a new review cycle by itself.
+        // The task is almost finished; the agent reverts and keeps closing, or asks the user to approve a restart.
+        const write = options.writeAfterReviewGate;
+        return {
+            status: 'BLOCKED',
+            nextGate: 'restart-coherent-cycle',
+            title: 'Revert the change made after the reviews passed, then continue closing.',
+            reason:
+                'Files changed after the required reviews passed (REVIEW_GATE_PASSED)'
+                + (write.changedFiles.length ? `; files in the current diff: ${write.changedFiles.join(', ')}` : '')
+                + `. ${write.detail} The task is almost finished: revert that change and rerun next-step to continue closing. `
+                + 'Keeping it starts a new review cycle in which every required review runs again, which is very expensive. '
+                + 'If the change is truly necessary, tell the user and ask for approval; run the command below only after the user '
+                + 'approves, with the time of that approval. Do not fill in the approval yourself.',
+            commands: [buildCommand('Only after the user approves a new review cycle', write.approvedRestartCommand)]
         };
     }
 

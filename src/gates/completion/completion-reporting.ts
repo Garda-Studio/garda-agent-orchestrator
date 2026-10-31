@@ -22,6 +22,8 @@ export function buildCoherentCycleRestartCommand(
     outputFiltersPath: string | null,
     options: {
         requiresOperatorConfirmation?: boolean;
+        /** A write after REVIEW_GATE_PASSED: the new review cycle runs only after the user approves it. */
+        requiresReviewRestartApproval?: boolean;
         changedFiles?: readonly string[];
         taskIntent?: string | null;
     } = {}
@@ -65,6 +67,10 @@ export function buildCoherentCycleRestartCommand(
     if (options.requiresOperatorConfirmation === true) {
         parts.push('--operator-confirmed yes');
         parts.push(`--operator-confirmed-at-utc ${quotePowerShellCliValue('<ISO-8601 timestamp>')}`);
+    }
+    if (options.requiresReviewRestartApproval === true) {
+        parts.push('--review-restart-approved yes');
+        parts.push(`--review-restart-approved-at-utc ${quotePowerShellCliValue('<ISO-8601 timestamp of the user approval>')}`);
     }
     return parts.join(' ');
 }

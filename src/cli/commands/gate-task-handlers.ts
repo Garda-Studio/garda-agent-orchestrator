@@ -156,6 +156,8 @@ export async function handleRestartCoherentCycle(gateArgv: string[]): Promise<vo
         '--allow-plan-drift': { key: 'allowPlanDrift', type: 'boolean' },
         '--allow-plan-drift-reason': { key: 'allowPlanDriftReason', type: 'string' },
         '--operator-confirmed-at-utc': { key: 'operatorConfirmedAtUtc', type: 'string' },
+        '--review-restart-approved': { key: 'reviewRestartApproved', type: 'string' },
+        '--review-restart-approved-at-utc': { key: 'reviewRestartApprovedAtUtc', type: 'string' },
         '--emit-metrics': { key: 'emitMetrics', type: 'boolean' },
         '--repo-root': { key: 'repoRoot', type: 'string' }
     };

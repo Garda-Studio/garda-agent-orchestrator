@@ -1,3 +1,4 @@
+import { LOST_LAUNCH_CONTROL_RECOVERY } from '../../../../gates/review/review-artifact-recovery';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
@@ -172,7 +173,7 @@ async function handleRecordReviewRouting(gateArgv: string[]): Promise<void> {
         repoRoot
     });
     if (!fs.existsSync(contextPath) || !fs.statSync(contextPath).isFile()) {
-        throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}.`);
+        throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}. Run next-step to recover through fresh ordered reviews; do not reconstruct authenticated context by hand.`);
     }
 
     const reviewerIdentity = resolveReviewerIdentityOption(options, taskId, reviewType);
@@ -204,7 +205,7 @@ async function handleRecordReviewRouting(gateArgv: string[]): Promise<void> {
     if (laneReservationExists && !laneReservation) {
         throw new Error(
             `Reviewer launch lane reservation must contain valid JSON object metadata: ` +
-            `${normalizePath(laneReservationPath)}.`
+            `${normalizePath(laneReservationPath)}. ${LOST_LAUNCH_CONTROL_RECOVERY}`
         );
     }
     if (laneReservation) {

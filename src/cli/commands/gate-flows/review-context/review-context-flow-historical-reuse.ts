@@ -263,6 +263,9 @@ export async function tryReuseReviewEvidence(options: {
         reviewerIdentity: null,
         reason
     });
+    if (!options.previousReviewContextReuseSha256) {
+        return reject('prior authenticated review context is missing or corrupt; fresh ordered review is required, not reconstruction of historical bindings');
+    }
     const nonTestReviewScope = isNonTestReviewScope(options.reviewType);
     const classificationConfig = resolveReviewReuseClassificationConfig(
         options.preflightPayload,

@@ -1,0 +1,32 @@
+export type WalkLevel = 'sample' | 'full' | 'sweep';
+
+/** The scenarios a normal test run walks. Larger levels run only when GARDA_SYNTHETIC_WALK_LEVEL asks for them. */
+export const SAMPLE_WALK_SCENARIOS: readonly string[] = Object.freeze(['clean-pass', 'test-failed-fixed-in-source']);
+
+export interface WalkPlan {
+    level: WalkLevel;
+    jobs: number;
+    only: string[] | null;
+    scenarioIds: string[];
+    runSweep: boolean;
+    /** Node test timeout: a normal run must stay well inside a shard budget; explicit levels may take hours. */
+    timeoutMs: number;
+}
+
+/**
+ * Derives the run from the environment. A discovery run of the whole repository sets none of these variables,
+ * so it walks the sample only; `full` and `sweep` (or an explicit selection) need an explicit request.
+ */
+export function walkRunPlan(env: NodeJS.ProcessEnv, scenarioIds: readonly string[]): WalkPlan {
+    const level = (env.GARDA_SYNTHETIC_WALK_LEVEL || 'sample') as WalkLevel;
+    if (!['sample', 'full', 'sweep'].includes(level)) throw new Error('Invalid GARDA_SYNTHETIC_WALK_LEVEL: ' + level);
+    const jobs = Number(env.GARDA_SYNTHETIC_WALK_JOBS || 1);
+    if (!Number.isSafeInteger(jobs) || jobs < 1 || jobs > 24) throw new Error('GARDA_SYNTHETIC_WALK_JOBS must be 1..24');
+    const only = env.GARDA_SYNTHETIC_WALK_ONLY ? env.GARDA_SYNTHETIC_WALK_ONLY.split(',').map(id => id.trim()).filter(Boolean) : null;
+    const unknown = (only ?? []).filter(id => !id.startsWith('sweep-') && !scenarioIds.includes(id));
+    if (unknown.length) throw new Error('Unknown scenario selection: ' + unknown.join(', '));
+    const selected = scenarioIds.filter(id => only ? only.includes(id) : level !== 'sample' || SAMPLE_WALK_SCENARIOS.includes(id));
+    return { level, jobs, only, scenarioIds: selected,
+        runSweep: level === 'sweep' || !!only?.some(id => id.startsWith('sweep-')),
+        timeoutMs: level === 'sample' && !only ? 1_800_000 : 7_200_000 };
+}

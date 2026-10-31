@@ -39,6 +39,7 @@ import {
 } from './recovery-flow-restart-evidence';
 import { runRecoveryFlowPreflightPipeline } from './recovery-flow-preflight-pipeline';
 import { readInterruptedCoherentCycleReadiness } from './recovery-flow-interrupted-coherent-cycle';
+import { resolveReviewRestartApproval } from './recovery-flow-review-restart-approval';
 
 export async function runRestartCoherentCycleCommand(
     options: RestartCoherentCycleCommandOptions
@@ -52,6 +53,35 @@ export async function runRestartCoherentCycleCommand(
         resolvedPreflightPath,
         previousPreflight
     } = runRecoveryFlowPreflightPipeline(options);
+    // Refuse before any state change: a write after REVIEW_GATE_PASSED reopens reviews only with the user's approval.
+    let reviewRestartApproval: ReturnType<typeof resolveReviewRestartApproval>;
+    try {
+        reviewRestartApproval = resolveReviewRestartApproval({
+            repoRoot,
+            taskId: resolvedTaskId,
+            preflightPath: resolvedPreflightPath,
+            taskMode: previousTaskMode as unknown as Record<string, unknown>,
+            approved: options.reviewRestartApproved,
+            approvedAtUtc: options.reviewRestartApprovedAtUtc
+        });
+    } catch (error: unknown) {
+        return {
+            outputLines: [
+                'COHERENT_CYCLE_RESTART_REFUSED',
+                `TaskId: ${resolvedTaskId}`,
+                error instanceof Error ? error.message : String(error)
+            ],
+            exitCode: EXIT_GATE_FAILURE
+        };
+    }
+    const reviewRestartApprovalDetails: Record<string, unknown> = reviewRestartApproval.required
+        ? {
+            review_restart_approved: true,
+            review_restart_approved_at_utc: reviewRestartApproval.approvedAtUtc,
+            review_restart_after_event: reviewRestartApproval.blockingEvent,
+            review_restart_changed_files: reviewRestartApproval.changedFilesAfterReviewGate
+        }
+        : {};
     const replayScope = resolveReplayScope(options, previousPreflight);
     const taskSummary = String(options.taskIntent || previousTaskMode.task_summary || '').trim();
     if (!taskSummary) {
@@ -249,7 +279,10 @@ export async function runRestartCoherentCycleCommand(
             elapsedMs: Date.now() - startedAt,
             restartReason: 'coherent_cycle_restart_after_downstream_boundary_or_invalid_preflight_order',
             nextStepSummary,
-            extraDetails: buildOptionalSkillRebindDetails(optionalSkillActivationRebind, optionalSkillDeclineRebind)
+            extraDetails: {
+                ...buildOptionalSkillRebindDetails(optionalSkillActivationRebind, optionalSkillDeclineRebind),
+                ...reviewRestartApprovalDetails
+            }
         });
 
         return {

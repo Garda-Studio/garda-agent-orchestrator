@@ -926,7 +926,8 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 repoRoot,
                 taskId: resolvedTaskId,
                 taskModePath: options.taskModePath || '',
-                timelinePath
+                timelinePath,
+                stage: 'before-preflight'
             }));
         }
         const hasExplicitScopeIsolation = explicitChangedFilesProvided || options.useStaged === true;

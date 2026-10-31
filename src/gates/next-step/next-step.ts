@@ -177,7 +177,7 @@ import {
 import {
     selectTaskEntryRulePackFileNames
 } from '../rule-pack/rule-pack-selection';
-import { readFailedTaskModePublicationRecoveryRoute, readTaskModeProtectedManifestRecoveryRoute } from './next-step-startup-routing';
+import { readFailedTaskModePublicationRecoveryRoute, readLostTaskModePolicyRecoveryRoute, readTaskModeProtectedManifestRecoveryRoute } from './next-step-startup-routing';
 import { hasAuthenticatedZeroDiffAuditScope } from './next-step-preflight-workspace-readiness';
 import {
     readCompileReadiness,
@@ -400,6 +400,13 @@ import {
     buildTaskModePathCommandParts
 } from './next-step-review-command-builders';
 import { buildCoherentCycleRestartCommand } from '../completion/completion-reporting';
+import { getReviewLifecycleGuard } from '../review/review-lifecycle-guard';
+
+/** Review-phase gates the review lifecycle guard refuses once the current cycle passed its review gate. */
+const CLOSED_CYCLE_REVIEW_PHASE_GATES: ReadonlySet<string> = new Set([
+    'build-review-context', 'record-review-routing', 'prepare-reviewer-launch', 'record-reviewer-delegation-started',
+    'complete-reviewer-launch', 'record-reviewer-launch-failed', 'record-review-result', 'restart-review-cycle'
+]);
 export type { NextStepQualityChecklistSummary } from './next-step-quality-checklist-readiness';
 import {
     buildDocImpactCommandPlan,
@@ -3214,10 +3221,35 @@ export function resolveNextStepDecisionRoute(
         preflightSha256
     });
     const selectProjectedDecisionRoute = createNextStepDecisionRouteCoordinator(decisionProjectionBinding);
+    // After REVIEW_GATE_PASSED the review lifecycle guard refuses every review-phase write until a fresh cycle
+    // starts. Recovering lost review evidence there must not suggest a command that refuses: the existing way
+    // out is restart-coherent-cycle, which rebuilds ordered evidence and fresh reviews. Only evaluated when a
+    // review-phase route is about to be returned after the gate passed, so ordinary routing does no extra work.
+    const closedReviewCycleRoute = (route: NextStepDecisionRoutePayload): NextStepDecisionRoutePayload => {
+        if (!reviewGateAlreadyPassed || !route.nextGate || !CLOSED_CYCLE_REVIEW_PHASE_GATES.has(route.nextGate) || !preflight) return route;
+        const guard = getReviewLifecycleGuard(repoRoot, taskId, route.nextGate, 'review_phase');
+        if (guard.status !== 'BLOCK') return route;
+        return {
+            status: 'BLOCKED',
+            nextGate: 'restart-coherent-cycle',
+            title: 'Restart the coherent cycle: the review stage already passed.',
+            reason: `The task timeline already contains ${guard.blocking_event || 'REVIEW_GATE_PASSED'}, so '${route.nextGate}' `
+                + 'would refuse to append late review-phase evidence. '
+                + `It was needed because: ${route.reason} `
+                + 'Run restart-coherent-cycle to start a fresh ordered cycle; the required reviews then run again from current evidence.',
+            commands: [buildCommand('Restart coherent cycle', buildCoherentCycleRestartCommand(
+                repoRoot, taskId, preflightCommandPath, taskModePath, null, null, {
+                    requiresOperatorConfirmation: taskMode?.orchestrator_work === true || taskMode?.workflow_config_work === true,
+                    taskIntent: taskEntry?.title || getStringField(taskMode, 'task_summary', taskId)
+                }))]
+        };
+    };
     const buildDecisionRouteResult = (
-        route: NextStepDecisionRoutePayload,
+        candidate: NextStepDecisionRoutePayload,
         overrides: { qualityChecklist?: NextStepQualityChecklistSummary | null } = {}
-    ): NextStepResult => buildResult({
+    ): NextStepResult => {
+        const route = closedReviewCycleRoute(candidate);
+        return buildResult({
         ...resultBase,
         status: route.status,
         nextGate: route.nextGate,
@@ -3229,7 +3261,8 @@ export function resolveNextStepDecisionRoute(
         reviewCycleBlock: route.reviewCycleBlock ?? null,
         finalReport: route.finalReport ?? null,
         ...overrides
-    });
+        });
+    };
     const taskMetadataValidationRoute: NextStepDecisionRoutePayload | null = taskRequiredReviewDeclarationError
         ? {
             status: 'BLOCKED',
@@ -3717,6 +3750,7 @@ export function resolveNextStepDecisionRoute(
         unapprovedActiveTaskOwners,
         protectedManifestRecovery: readTaskModeProtectedManifestRecoveryRoute(repoRoot, eventsRoot, taskId, cliPrefix),
         failedPublicationRecovery: readFailedTaskModePublicationRecoveryRoute(repoRoot, eventsRoot, taskId, cliPrefix, reviewsRoot, taskModePath),
+        lostTaskModePolicyRecovery: () => readLostTaskModePolicyRecoveryRoute(repoRoot, eventsRoot, taskId, cliPrefix, reviewsRoot, taskModePath),
         defaultExecutionProvider,
         enterTaskModeCommand: buildEnterTaskModeCommand(
             repoRoot, cliPrefix, taskId, taskEntry, defaultExecutionProvider, taskMode, unapprovedActiveTaskOwners
@@ -3947,13 +3981,18 @@ export function resolveNextStepDecisionRoute(
         )
     });
 
-    const scopeCoherentRestartCommand = failedCurrentReviewStateForPreflight || pendingPreflightRefresh?.nextGate === 'restart-coherent-cycle'
+    const writeAfterReviewGate = Boolean(reviewGateAlreadyPassed && preflight && !preGuardWorkspaceReadiness.ready
+        && !failedCurrentReviewStateForPreflight);
+    const scopeCoherentRestartCommand = failedCurrentReviewStateForPreflight || writeAfterReviewGate
+        || pendingPreflightRefresh?.nextGate === 'restart-coherent-cycle'
         ? buildCoherentCycleRestartCommand(
             repoRoot, taskId, preflightCommandPath, taskModePath, null, null,
             {
                 requiresOperatorConfirmation: Boolean(
                     taskMode?.orchestrator_work === true || taskMode?.workflow_config_work === true
                 ),
+                // restart-coherent-cycle refuses a write after REVIEW_GATE_PASSED without the user's approval.
+                requiresReviewRestartApproval: reviewGateAlreadyPassed && !preGuardWorkspaceReadiness.ready,
                 taskIntent: taskEntry?.title || getStringField(taskMode, 'task_summary', taskId),
                 changedFiles: getPreflightRefreshCommandChangedFiles({
                     repoRoot, preflight, taskMode,
@@ -4013,6 +4052,16 @@ export function resolveNextStepDecisionRoute(
         postReviewSourceMutationGuard,
         workspaceReadiness: preGuardWorkspaceReadiness,
         workspaceRefreshCommand,
+        // Only a write without an authenticated remediation transition. Lost evidence with an unchanged
+        // workspace keeps its ordinary restart route (decision 2) and needs no user approval.
+        writeAfterReviewGate: writeAfterReviewGate
+            ? {
+                changedFiles: preGuardWorkspaceReadiness.currentChangedFiles ?? [],
+                detail: preGuardWorkspaceReadiness.reason.replace(/\s*Refresh classify-change for the current scope first\.\s*$/u, ''),
+                // Built once above with the user-approval placeholder (requiresReviewRestartApproval).
+                approvedRestartCommand: scopeCoherentRestartCommand
+            }
+            : null,
         workspaceRefreshRecovery: pendingPreflightRefresh ? {
             ...pendingPreflightRefresh,
             command: workspaceRefreshCommands[pendingPreflightRefresh.nextGate]
@@ -4662,6 +4711,11 @@ export function resolveNextStepDecisionRoute(
             });
         };
         const resolveCurrentCycleReuseDecisionRoute = (): NextStepDecisionRoutePayload | null => {
+            // Preparation already attempted authenticated reuse. Without accepted reuse or a current
+            // invocation, continue to delegation instead of retrying the same rejected reuse indefinitely.
+            if (currentReviewContextPrepared && !currentReviewContextInvocationAttested && !currentReviewReuseRecorded) {
+                return null;
+            }
             const currentCycleReuseCandidate = Boolean(
                 state
                 && state.ready
@@ -5047,6 +5101,22 @@ export function resolveNextStepDecisionRoute(
             });
         };
         const resolveContextPreparationRoute = (): NextStepDecisionRoutePayload | null => {
+            if (state?.receiptExists && currentReviewContextPrepared
+                && (!state.contextExists || state.violations.includes('review context artifact is invalid JSON'))) {
+                // A receipt outlived its authenticated context. Regenerating the same bytes must not turn
+                // that orphaned receipt into current evidence or reorder a downstream review already started.
+                return {
+                    status: 'BLOCKED',
+                    nextGate: 'restart-coherent-cycle',
+                    title: `Restart ordered reviews after losing '${reviewType}' review context.`,
+                    reason: `The authenticated '${reviewType}' review context is missing or corrupt while its receipt remains. `
+                        + 'Run restart-coherent-cycle for fresh ordered reviews; do not reconstruct the lost context to reuse its receipt.',
+                    commands: [buildCommand('Restart coherent cycle', buildCoherentCycleRestartCommand(
+                        repoRoot, taskId, preflightCommandPath, taskModePath, null, null,
+                        { requiresOperatorConfirmation: taskMode?.orchestrator_work === true || taskMode?.workflow_config_work === true }
+                    ))]
+                };
+            }
             const reviewContextChain = buildReviewGateChainStatusSummary({
                 repoRoot,
                 eventsRoot,
@@ -5397,11 +5467,13 @@ export function resolveNextStepDecisionRoute(
             resolveContextPreparationRoute,
             resolveDelegatedReadinessRoute: resolveDelegatedReadinessDecisionRoute
         });
-        const activeReviewDecision = selectProjectedDecisionRoute(
+        const selectedActiveReviewDecision = selectProjectedDecisionRoute(
             'active-review',
             state?.failed ? 'failed-review' : 'normal',
             activeReviewLifecycleDecisionRoute
         );
+        const activeReviewDecision = selectedActiveReviewDecision && closedReviewCycleRoute(selectedActiveReviewDecision);
+        if (activeReviewDecision && activeReviewDecision !== selectedActiveReviewDecision) return buildDecisionRouteResult(activeReviewDecision);
         if (activeReviewDecision) {
             const semanticResumePrefix = semanticResumeReusable
                 ? `${semanticCycleResume.reason} Accepted unchanged review lanes: ${

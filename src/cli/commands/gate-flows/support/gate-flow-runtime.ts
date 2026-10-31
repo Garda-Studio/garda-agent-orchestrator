@@ -122,6 +122,8 @@ export function evaluateGateFlowStartupDiagnostics(params: {
     taskId: string;
     taskModePath?: string;
     timelinePath: string;
+    /** Before classification fresh startup evidence can be recorded in order; afterwards the cycle is bound to it. */
+    stage?: 'before-preflight' | 'after-preflight';
 }): string[] {
     const handshakeEvidence = getHandshakeEvidence(params.repoRoot, params.taskId, {
         taskModePath: params.taskModePath || '',
@@ -130,10 +132,17 @@ export function evaluateGateFlowStartupDiagnostics(params: {
     const shellSmokeEvidence = getShellSmokeEvidence(params.repoRoot, params.taskId, {
         timelinePath: params.timelinePath
     });
-    return [
+    const violations = [
         ...getHandshakeEvidenceViolations(handshakeEvidence),
         ...getShellSmokeEvidenceViolations(shellSmokeEvidence)
     ];
+    if (violations.length === 0) return violations;
+    // Lost or corrupt startup evidence is never regenerated silently; name the one way out.
+    return [...violations, params.stage === 'after-preflight'
+        ? 'The current preflight was classified against this startup evidence, so it cannot be re-recorded inside the cycle. '
+            + 'Ask the operator to preserve the task evidence and source work, reset the task (garda gate task-reset), then enter it again.'
+        : 'Garda does not regenerate startup evidence silently. Run handshake-diagnostics, then shell-smoke-preflight, '
+            + 'to record fresh startup evidence before classify-change.'];
 }
 
 export function evaluateGateFlowOptionalSkillSelection(params: {

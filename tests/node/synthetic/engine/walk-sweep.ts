@@ -1,0 +1,256 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as os from 'node:os';
+import { createHash } from 'node:crypto';
+import type { WalkResult, WalkScenario, WalkStep } from './navigator-walk';
+import { GATE_COMMANDS } from '../../../../src/compat/shim-registry';
+import { BUILT_IN_REVIEW_TYPE_IDS } from '../../../../src/core/review-catalog';
+
+export type ArtifactKind = 'preflight' | 'context' | 'report' | 'receipt' | 'launch' | 'checklist';
+export interface ArtifactRead { path: string; kind: ArtifactKind }
+export type SweepDisturbance =
+    | { kind: 'edit-production' | 'edit-test' | 'edit-document' | 'repeat-last' | 'fail-gate' | 'stale-lock' | 'change-criteria' | 'reset-task' }
+    | { kind: 'delete-artifact' | 'corrupt-artifact' | 'stale-artifact'; artifact: ArtifactRead };
+export interface SweepInjection {
+    seed: number; baseline: string; step: number; gate: string | null;
+    disturbances: SweepDisturbance[];
+}
+
+export function artifactKind(file: string): ArtifactKind | null {
+    const name = path.basename(file);
+    if (/preflight.*\.json$/u.test(name)) return 'preflight';
+    if (/review-context.*\.(?:json|md)$/u.test(name)) return 'context';
+    if (/receipt.*\.json$/u.test(name)) return 'receipt';
+    if (/launch.*\.json$/u.test(name)) return 'launch';
+    if (/quality.*(?:answers|checklist).*\.json$/u.test(name)) return 'checklist';
+    if (/(?:review-output|review-report|review-result|report).*\.(?:json|md)$/u.test(name)) return 'report';
+    if (/-review\.json$/u.test(name)) return 'report';
+    if (/^T-WALK-(?:code|db|security|refactor|api|test|performance|infra|dependency|custom-quality)\.md$/u.test(name)) return 'report';
+    if (/^T-WALK-.+-artifact-[a-f0-9]{64}\.md$/u.test(name)) return 'report';
+    // Gate evidence such as compile-gate.json and doc-impact-gate.json is a report even without
+    // "report" in its filename. Do not silently omit those task-scoped workflow artifacts.
+    if (/(?:^|\/)runtime\/(?:reviews|reports)\/T-WALK[^/]*\.(?:json|md|txt|log)$/u.test(file.replace(/\\/gu, '/'))) return 'report';
+    return null;
+}
+
+/** Observe the real command's existing artifact inputs; outputs created by that command are excluded. */
+export async function captureArtifactReads<T>(root: string, action: () => Promise<T>): Promise<{ value: T; reads: ArtifactRead[] }> {
+    const native = require('node:fs') as typeof fs;
+    const original = native.readFileSync;
+    const open = native.openSync, read = native.readSync, close = native.closeSync, rename = native.renameSync;
+    const descriptors = new Map<number, string>();
+    const reads = new Map<string, ArtifactRead>();
+    const existing = new Set<string>();
+    const scan = (directory: string) => {
+        if (!fs.existsSync(directory)) return;
+        for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+            const file = path.join(directory, entry.name);
+            if (entry.isDirectory()) scan(file);
+            else if (entry.isFile() && artifactKind(file)) existing.add(path.resolve(file));
+        }
+    };
+    scan(path.join(root, 'garda-agent-orchestrator/runtime'));
+    // Track writes as well, so reading an output later in the command does not call it an input.
+    const write = native.writeFileSync, written = new Set<string>();
+    const observe = (file: string) => {
+        const absolute = path.resolve(file), relative = path.relative(root, absolute).replace(/\\/gu, '/');
+        const kind = artifactKind(relative);
+        if (kind && existing.has(absolute) && !relative.startsWith('../') && relative.includes('/runtime/') && !written.has(absolute)) reads.set(relative, { path: relative, kind });
+    };
+    const probes = (['existsSync', 'statSync', 'lstatSync'] as const).map(name => ({ name, original: native[name] }));
+    for (const probe of probes) Reflect.set(native, probe.name, (file: unknown, ...args: unknown[]) => {
+        if (typeof file === 'string') observe(file);
+        return Reflect.apply(probe.original, native, [file, ...args]);
+    });
+    native.openSync = ((file: fs.PathLike, ...args: unknown[]) => {
+        const descriptor = Reflect.apply(open, native, [file, ...args]) as number;
+        if (typeof file === 'string') descriptors.set(descriptor, file);
+        return descriptor;
+    }) as typeof open;
+    native.readSync = ((descriptor: number, ...args: unknown[]) => {
+        const file = descriptors.get(descriptor);
+        if (file) observe(file);
+        return Reflect.apply(read, native, [descriptor, ...args]);
+    }) as typeof read;
+    native.closeSync = ((descriptor: number) => {
+        descriptors.delete(descriptor);
+        return close(descriptor);
+    }) as typeof close;
+    native.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+        if (typeof to === 'string') written.add(path.resolve(to));
+        return rename(from, to);
+    }) as typeof rename;
+    native.writeFileSync = ((file: fs.PathOrFileDescriptor, ...args: unknown[]) => {
+        if (typeof file === 'string') written.add(path.resolve(file));
+        return Reflect.apply(write, native, [file, ...args]);
+    }) as typeof write;
+    native.readFileSync = ((file: fs.PathOrFileDescriptor, ...args: unknown[]) => {
+        const name = typeof file === 'string' ? file : typeof file === 'number' ? descriptors.get(file) : undefined;
+        if (name) observe(name);
+        return Reflect.apply(original, native, [file, ...args]);
+    }) as typeof original;
+    try { return { value: await action(), reads: [...reads.values()].sort((a, b) => a.path.localeCompare(b.path)) }; }
+    finally {
+        native.readFileSync = original; native.writeFileSync = write; native.openSync = open;
+        native.readSync = read; native.closeSync = close; native.renameSync = rename;
+        for (const probe of probes) Reflect.set(native, probe.name, probe.original);
+    }
+}
+
+export function applicableDisturbances(step: WalkStep, previous?: WalkStep): SweepDisturbance[] {
+    if (step.status === 'DONE') return [];
+    const disturbances: SweepDisturbance[] = [
+        { kind: 'edit-production' }, { kind: 'edit-test' }, { kind: 'edit-document' },
+        { kind: 'stale-lock' }, { kind: 'change-criteria' }, { kind: 'reset-task' }
+    ];
+    if (previous?.command && previous.exitCode !== null) disturbances.push({ kind: 'repeat-last' });
+    // The fixture has executable failure flags for these gates. Other gates have no generic safe failure injection;
+    // their real artifact rejection paths are enumerated independently below, never simulated with a fake result.
+    if (['compile-gate', 'full-suite-validation'].includes(step.gate ?? '')) disturbances.push({ kind: 'fail-gate' });
+    for (const artifact of step.reads ?? []) for (const kind of ['delete-artifact', 'corrupt-artifact', 'stale-artifact'] as const) disturbances.push({ kind, artifact });
+    return disturbances;
+}
+
+export function disturbanceId(disturbance: SweepDisturbance): string {
+    return disturbance.kind + ('artifact' in disturbance ? ':' + disturbance.artifact.path : '');
+}
+
+export function sweepApplicability(result: WalkResult): Array<{ step: number; gate: string | null; applicable: string[]; omitted: string[] }> {
+    return result.steps.map(step => {
+        const applicable = applicableDisturbances(step, result.steps[step.index - 1]).map(disturbanceId);
+        const omitted = (['preflight', 'context', 'report', 'receipt', 'launch', 'checklist'] as const)
+            .filter(kind => !step.reads?.some(read => read.kind === kind)).map(kind => kind + ': no existing input of this kind observed in the next action');
+        if (!applicable.includes('fail-gate')) omitted.push('fail-gate: no failing external-command fixture for this gate; artifact rejection variants are enumerated separately');
+        if (!applicable.includes('repeat-last')) omitted.push('repeat-last: no preceding executed command');
+        if (step.status === 'DONE') omitted.push('terminal: no next action');
+        return { step: step.index, gate: step.gate, applicable, omitted };
+    });
+}
+
+export function buildSweepScenarios(baselines: readonly { scenario: WalkScenario; result: WalkResult }[], seed: number): WalkScenario[] {
+    let state = seed >>> 0;
+    const random = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 0x100000000; };
+    const scenarios: WalkScenario[] = [];
+    for (const { scenario, result } of baselines) for (const step of result.steps) {
+        const applicable = applicableDisturbances(step, result.steps[step.index - 1]);
+        const variants = applicable.map(entry => [entry]);
+        if (applicable.length >= 2) {
+            const shuffled = [...applicable];
+            for (let index = shuffled.length - 1; index > 0; index--) {
+                const selected = Math.floor(random() * (index + 1));
+                [shuffled[index], shuffled[selected]] = [shuffled[selected], shuffled[index]];
+            }
+            const inputs = new Set<string>();
+            const compatible = shuffled.filter(entry => {
+                if (!('artifact' in entry)) return true;
+                if (inputs.has(entry.artifact.path)) return false;
+                inputs.add(entry.artifact.path); return true;
+            });
+            variants.push(compatible.slice(0, 2 + Math.floor(random() * Math.min(3, compatible.length - 1)))
+                .sort((a, b) => Number(a.kind === 'reset-task') - Number(b.kind === 'reset-task')));
+        }
+        variants.forEach(disturbances => scenarios.push({ ...scenario,
+            id: 'sweep-' + scenario.id + '-s' + step.index + '-d' + createHash('sha256')
+                .update(JSON.stringify(disturbances.map(disturbanceId).map(id => id.replace(/[a-f0-9]{16,64}/gu, '<digest>'))))
+                .digest('hex').slice(0, 12) + '-seed' + seed,
+            injection: { seed, baseline: scenario.id, step: step.index, gate: step.gate, disturbances },
+            // Sweep expectations are liveness or an explicit integrity/human handoff. Review-economy expectations
+            // belong to the baseline and scenario families: mutations can legitimately invalidate those counts.
+            expectedReviews: {}, expectedModes: []
+        }));
+    }
+    if (new Set(scenarios.map(scenario => scenario.id)).size !== scenarios.length) throw new Error('Sweep roles are ambiguous; refusing colliding replay IDs');
+    return scenarios;
+}
+
+export function mutateSweepFile(root: string, disturbance: SweepDisturbance): void {
+    if ('artifact' in disturbance) {
+        let file = path.resolve(root, disturbance.artifact.path);
+        const relative = path.relative(root, file);
+        if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Sweep artifact escapes fixture');
+        if (!fs.existsSync(file)) {
+            // Launch output nonces and receipt content hashes are intentionally fresh on each prefix replay.
+            // Resolve the same unique input role; never use another lane or an arbitrary artifact of that kind.
+            const shape = (name: string) => name.replace(/[a-f0-9]{16,64}/gu, '<digest>');
+            const directory = path.dirname(file);
+            const matches = fs.existsSync(directory) ? fs.readdirSync(directory).filter(name => shape(name) === shape(path.basename(file))) : [];
+            if (matches.length !== 1) throw new Error('Sweep input cannot be resolved uniquely: ' + disturbance.artifact.path);
+            file = path.join(directory, matches[0]);
+        }
+        if (disturbance.kind === 'delete-artifact') fs.unlinkSync(file);
+        else if (disturbance.kind === 'corrupt-artifact') fs.writeFileSync(file, '{broken synthetic artifact\n');
+        else {
+            if (!file.endsWith('.json')) {
+                fs.appendFileSync(file, '\n<!-- Stale evidence from 2000-01-01. -->\n');
+                fs.utimesSync(file, new Date(0), new Date(0));
+                return;
+            }
+            const artifact = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+            // Change content-bound identity as well as time. mtime alone is not Garda's freshness contract.
+            artifact.generated_utc = '2000-01-01T00:00:00.000Z';
+            const ageBindings = (value: unknown): void => {
+                if (!value || typeof value !== 'object') return;
+                for (const [key, child] of Object.entries(value)) {
+                    if (/^(?:preflight|review_context|scope|scope_content|review_scope|code_scope|routing_event)_sha256$/u.test(key)
+                        && typeof child === 'string' && /^[a-f0-9]{64}$/u.test(child)) {
+                        (value as Record<string, unknown>)[key] = '0'.repeat(64);
+                    } else ageBindings(child);
+                }
+            };
+            ageBindings(artifact);
+            fs.writeFileSync(file, JSON.stringify(artifact) + '\n');
+            fs.utimesSync(file, new Date(0), new Date(0));
+        }
+        return;
+    }
+    const files = { 'edit-production': 'src/app.ts', 'edit-test': 'tests/app.test.ts', 'edit-document': 'docs/guide.md' };
+    if (disturbance.kind in files) fs.appendFileSync(path.join(root, files[disturbance.kind as keyof typeof files]), '\n// synthetic disturbance\n');
+    else if (disturbance.kind === 'change-criteria') {
+        const file = path.join(root, 'TASK.md');
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('Change the status renderer', 'Change the status renderer and reject empty status'));
+    } else if (disturbance.kind === 'stale-lock') {
+        const lock = path.join(root, 'garda-agent-orchestrator/runtime/task-events/.T-WALK.lock');
+        fs.mkdirSync(lock, { recursive: true });
+        fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ lock_id: 'synthetic-stale-lock', pid: 2147483647,
+            hostname: os.hostname(), created_at_utc: '2000-01-01T00:00:00.000Z', heartbeat_at_utc: '2000-01-01T00:00:00.000Z', command: 'synthetic abandoned writer' }));
+        fs.utimesSync(lock, new Date(0), new Date(0));
+    }
+}
+
+/** A stop must be a specific repair/refusal, not ordinary BLOCKED gate work or vague reassurance. */
+export function hasHumanRecovery(reason: string, rejectedGate?: string): boolean {
+    const action = /(?:^|[.!?:]\s+)(?:ask|confirm|repair|restore|reset|stage|create(?: or update)?|update|set|reopen|isolate|preserve|enable|explicitly reopen)\s+/iu.test(reason);
+    const object = /(?:task|artifact|workspace|scope|provider|file|config|evidence|manifest|lock|criteria|plan)/iu.test(reason);
+    const command = [...reason.matchAll(/\b(?:garda|gao)(?:\.js)?["']?\s+(gate\s+([a-z][a-z-]+)|workflow|task|doctor|next-step)\b/giu)]
+        .some(match => !match[2] || GATE_COMMANDS.includes(match[2].toLowerCase()) && match[2].toLowerCase() !== rejectedGate)
+        || [...reason.matchAll(/\b(?:run|rerun|use|or)\s+(?:gate\s+)?([a-z][a-z-]+)\b/giu)]
+            .some(match => GATE_COMMANDS.includes(match[1].toLowerCase()) && match[1].toLowerCase() !== rejectedGate);
+    const upstream = /upstream reviews pass for the current cycle:\s*([a-z][a-z0-9_, -]*)\./iu.exec(reason)?.[1]
+        .split(',').map(lane => lane.trim().toLowerCase());
+    const reviewInstruction = /\bRun and record those reviews first\./iu.test(reason) && upstream?.length
+        && upstream.every(lane => BUILT_IN_REVIEW_TYPE_IDS.some(known => known === lane));
+    const directGate = [...reason.matchAll(/(?:^|[.!?:]\s+)([a-z][a-z-]+)\s+before\b/giu)]
+        .some(match => GATE_COMMANDS.includes(match[1].toLowerCase()) && match[1].toLowerCase() !== rejectedGate);
+    const contextRepair = /\bRebuild (?:the )?review context\b/iu.test(reason)
+        && GATE_COMMANDS.includes('build-review-context') && rejectedGate !== 'build-review-context';
+    const completedScopeIsolation = /\bCommit or isolate the already-completed task diff\b/iu.test(reason);
+    const preEntryIsolation = /Workspace already contained modified files before task-mode entry:/u.test(reason)
+        && /Clean\/stash unrelated changes, or rerun classify-change with --use-staged or explicit --changed-file scope after entering task mode\./u.test(reason);
+    // Same gate, different authenticated transport: the timing guard explicitly requires stdin after
+    // delegation. A generic suggestion to repeat the rejected gate still does not qualify.
+    const delegatedStdinRecovery = rejectedGate === 'record-review-result'
+        && /Review output path-mode timing is impossible/u.test(reason)
+        && /Safe recovery: rerun record-review-result by piping the same delegated reviewer output through stdin after\s+delegation evidence exists\./u.test(reason)
+        && /--review-output-stdin\b/u.test(reason);
+    return !!(action && object || command || reviewInstruction || directGate || contextRepair || completedScopeIsolation
+        || preEntryIsolation || delegatedStdinRecovery);
+}
+
+export function isActionableIntegrityRefusal(output: string, rejectedGate?: string): boolean {
+    const closedReviewStage = /Recovery after (?:REVIEW_GATE_PASSED(?:_WITH_OVERRIDE)?|COMPLETION_GATE_PASSED): run next-step to continue closing/u.test(output);
+    const closedCycleRestart = rejectedGate === 'restart-review-cycle'
+        && /restart-review-cycle cannot continue after the current task-mode cycle already reached '(?:REVIEW_GATE_PASSED(?:_WITH_OVERRIDE)?|COMPLETION_GATE_PASSED)'/u.test(output)
+        && /Run restart-coherent-cycle to begin a fresh coherent cycle from task entry before rebuilding review contexts\./u.test(output);
+    return (closedReviewStage || closedCycleRestart || /integrity|authentic|stale|immutable|corrupt|missing|mismatch|not found|ENOENT|unreadable|malformed|requires a readable|must contain valid/iu.test(output))
+        && hasHumanRecovery(output, rejectedGate);
+}

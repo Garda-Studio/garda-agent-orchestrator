@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { reviewArtifactReadRecovery } from '../../../../gates/review/review-artifact-recovery';
 import * as path from 'node:path';
 
 import * as gateHelpers from '../../../../gates/shared/helpers';
@@ -65,7 +66,7 @@ export function resolveCanonicalReviewPaths(
         repoRoot
     });
     if (!fs.existsSync(contextPath) || !fs.statSync(contextPath).isFile()) {
-        throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}.`);
+        throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}. Run next-step to recover through fresh ordered reviews; do not reconstruct authenticated context by hand.`);
     }
 
     return {
@@ -86,17 +87,19 @@ export function resolveCanonicalPreflightArtifactPath(repoRoot: string, taskId: 
 }
 
 export function readJsonFile(pathValue: string, label: string): Record<string, unknown> {
+    const recovery = reviewArtifactReadRecovery(label);
     let parsed: unknown;
     try {
         parsed = JSON.parse(fs.readFileSync(pathValue, 'utf8')) as unknown;
     } catch (error: unknown) {
         if (error instanceof SyntaxError) {
-            throw new Error(`${label} must contain valid JSON: ${error.message}`);
+            throw new Error(`${label} must contain valid JSON: ${error.message}` + (recovery ? ` Path: ${normalizePath(pathValue)}. ${recovery}` : ''));
         }
+        if (recovery) throw new Error(`${label} is unreadable at ${normalizePath(pathValue)}. ${recovery}`);
         throw error;
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error(`${label} must contain a JSON object.`);
+        throw new Error(`${label} must contain a JSON object.` + (recovery ? ` Path: ${normalizePath(pathValue)}. ${recovery}` : ''));
     }
     return parsed as Record<string, unknown>;
 }

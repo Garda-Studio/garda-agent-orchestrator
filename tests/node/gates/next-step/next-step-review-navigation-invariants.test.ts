@@ -245,10 +245,14 @@ describe('gates/next-step post-review navigation invariants', () => {
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
         const command = commandText(result);
 
+        // The skipped lane stays unsatisfied. build-review-context would be refused by the review lifecycle guard
+        // after REVIEW_GATE_PASSED_WITH_OVERRIDE, so the route is the coherent restart to fresh ordered reviews.
         assert.equal(result.review.next_review_type, 'code', result.reason);
-        assert.equal(result.next_gate, 'build-review-context', result.reason);
-        assert.ok(command.includes('--review-type "code"'), command);
-        assertNoUnexpectedReviewWork(result, { allowBuildReviewContext: true });
+        assert.equal(result.status, 'BLOCKED', result.reason);
+        assert.equal(result.next_gate, 'restart-coherent-cycle', result.reason);
+        assert.match(result.reason, /REVIEW_GATE_PASSED_WITH_OVERRIDE, so 'build-review-context' would refuse/u);
+        assert.match(result.reason, /Required review 'code'/u);
+        assert.ok(command.includes('gate restart-coherent-cycle'), command);
     });
 
     it('keeps expanded non-test scope on the authenticated all-FULL review restart', () => {

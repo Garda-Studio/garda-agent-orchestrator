@@ -6,6 +6,7 @@ import { resolveBundleRootForTarget } from '../../core/constants';
 import { isPlainRecord } from '../../core/records';
 import { inspectTaskEventFile, readTaskTimelineJsonlEntries } from '../../gate-runtime/task-events';
 import { evaluateProtectedControlPlaneManifest, normalizePath } from '../shared/helpers';
+import { getTaskModeEvidence, getTaskModeEvidenceViolations } from '../task-mode/task-mode-evidence';
 import type {
     NextStepCommand,
     NextStepStatus
@@ -183,6 +184,40 @@ export function readFailedTaskModePublicationRecoveryRoute(
     };
 }
 
+/**
+ * TASK_MODE_ENTERED pinned a profile policy snapshot, but its artifact is now missing, unreadable or no longer
+ * matches the recorded evidence. A frozen policy is never regenerated and enter-task-mode refuses to replace it,
+ * so recommending re-entry would recommend a command that refuses. The way out is an operator reset and re-entry.
+ */
+export function readLostTaskModePolicyRecoveryRoute(
+    repoRoot: string, eventsRoot: string, taskId: string, cliPrefix: string, reviewsRoot: string, taskModePath: string
+): { reason: string; command: string } | null {
+    const runtimeRoot = path.join(resolveBundleRootForTarget(repoRoot), 'runtime');
+    if (path.resolve(eventsRoot) !== path.resolve(runtimeRoot, 'task-events')
+        || path.resolve(reviewsRoot) !== path.resolve(runtimeRoot, 'reviews')
+        || path.resolve(taskModePath) !== path.resolve(runtimeRoot, 'reviews', `${taskId}-task-mode.json`)) return null;
+    const timelinePath = path.join(eventsRoot, `${taskId}.jsonl`);
+    const inspection = inspectTaskEventFile(timelinePath, taskId);
+    if (inspection.status !== 'PASS' && inspection.status !== 'PASS_WITH_LEGACY_PREFIX') return null;
+    const entry = readTaskTimelineJsonlEntries(timelinePath).map(item => item.record).reverse()
+        .find(event => event?.event_type === 'TASK_MODE_ENTERED' && event.outcome === 'PASS');
+    if (!entry || !isPlainRecord(entry.integrity) || !isPlainRecord(entry.details)
+        || path.resolve(String(entry.details.artifact_path || '')) !== path.resolve(taskModePath)) return null;
+    const evidence = getTaskModeEvidence(repoRoot, taskId, taskModePath);
+    if (!evidence.timeline_declares_profile_policy_snapshot
+        || evidence.evidence_status === 'PASS' && evidence.profile_policy_snapshot_status === 'PASS') return null;
+    const state = !fs.existsSync(taskModePath) ? 'missing'
+        : evidence.profile_policy_snapshot_status === 'PASS' ? 'no longer authentic' : 'unreadable or invalid';
+    const violations = [...new Set([...evidence.profile_policy_snapshot_violations, ...getTaskModeEvidenceViolations(evidence)])];
+    return {
+        reason: `The task-mode artifact that pins this task's profile policy is ${state}: ${normalizePath(taskModePath)}. `
+            + (violations.length ? `Evidence: ${violations.join(' ').slice(0, 600)} ` : '')
+            + 'Garda never regenerates a frozen task policy, and enter-task-mode refuses to replace it. '
+            + 'Ask the operator to preserve the task evidence and source work, reset the task, then enter it again.',
+        command: `${cliPrefix} gate task-reset --task-id ${quoteCommandValue(taskId)} --reopen --dry-run --repo-root "."`
+    };
+}
+
 export interface NextStepStartupCycleReadiness {
     ready: boolean;
     nextGate: string | null;
@@ -214,6 +249,8 @@ export interface NextStepStartupRouteOptions {
     shellSmokePreflightCommand: string;
     protectedManifestRecovery?: { recovered: boolean; reason: string; command: string } | null;
     failedPublicationRecovery?: { reason: string; command: string } | null;
+    /** Evaluated only where re-entry would otherwise be recommended, so ordinary routing does no extra work. */
+    lostTaskModePolicyRecovery?: () => { reason: string; command: string } | null;
 }
 
 function commandForStartupCycleGate(
@@ -265,6 +302,16 @@ export function resolveNextStepStartupRoute(
             title: 'Preview recovery of failed task-mode publication.',
             reason: options.failedPublicationRecovery.reason,
             commands: [buildCommand('Preview task reset after preserving evidence', options.failedPublicationRecovery.command)]
+        };
+    }
+    const lostTaskModePolicy = options.enterTaskModePassed ? null : options.lostTaskModePolicyRecovery?.() ?? null;
+    if (lostTaskModePolicy) {
+        return {
+            status: 'BLOCKED',
+            nextGate: 'task-reset',
+            title: 'Ask the operator to reset the task: its pinned task-mode policy is lost.',
+            reason: lostTaskModePolicy.reason,
+            commands: [buildCommand('Preview task reset after preserving evidence', lostTaskModePolicy.command)]
         };
     }
     if (!options.enterTaskModePassed) {

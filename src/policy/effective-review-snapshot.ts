@@ -364,7 +364,10 @@ function selectBuiltInLane(
     }
     if (definition.id === 'code' && options.codeReviewSafetyFloor === true) {
         if (!profile.active || !profile.capability_enabled) {
-            throw new Error('The code-review safety floor cannot be satisfied because the configured code-review lane is inactive.');
+            throw new Error('The code-review safety floor cannot be satisfied because the configured code-review lane is inactive. '
+                + 'The change touches code that requires a code review, and the task profile does not include one. '
+                + 'Revert the code edit so the task stays within its profile, or ask the operator to reset the task '
+                + '(garda gate task-reset) and enter it again with a profile whose review policy includes the code review.');
         }
         return { selection: 'required', trigger_reasons: ['code_review_safety_floor'], inactive_reasons: [] };
     }

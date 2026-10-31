@@ -98,7 +98,7 @@ export function createReviewInvocationHandlers(deps: ReviewInvocationHandlerDepe
             repoRoot
         });
         if (!fs.existsSync(contextPath) || !fs.statSync(contextPath).isFile()) {
-            throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}.`);
+            throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}. Run next-step to recover through fresh ordered reviews; do not reconstruct authenticated context by hand.`);
         }
         const { reviewerExecutionMode, reviewerIdentity, reviewerFallbackReason } = parseReviewerIdentity(
             options,

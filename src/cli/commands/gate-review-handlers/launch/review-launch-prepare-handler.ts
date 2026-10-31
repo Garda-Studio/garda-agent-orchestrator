@@ -1,3 +1,4 @@
+import { LOST_LAUNCH_CONTROL_RECOVERY } from '../../../../gates/review/review-artifact-recovery';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -227,7 +228,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         repoRoot
     });
     if (!fs.existsSync(contextPath) || !fs.statSync(contextPath).isFile()) {
-        throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}.`);
+        throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}. Run next-step to recover through fresh ordered reviews; do not reconstruct authenticated context by hand.`);
     }
     const reviewerIdentity = resolveReviewerIdentityOption(options, taskId, reviewType);
     const { reviewerExecutionMode, reviewerFallbackReason } = parseReviewerIdentity(
@@ -345,7 +346,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
     if (laneReservationExists && !laneReservation) {
         throw new Error(
             `Reviewer launch lane reservation must contain valid JSON object metadata: ` +
-            `${normalizePath(laneReservationPath)}.`
+            `${normalizePath(laneReservationPath)}. ${LOST_LAUNCH_CONTROL_RECOVERY}`
         );
     }
     let reservedLaunchArtifactPath = '';
@@ -431,7 +432,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
     }
     if (fs.existsSync(launchArtifactPath) && !existingArtifact) {
         throw new Error(
-            `Reviewer launch artifact must contain valid JSON object metadata: ${normalizePath(launchArtifactPath)}.`
+            `Reviewer launch artifact must contain valid JSON object metadata: ${normalizePath(launchArtifactPath)}. ${LOST_LAUNCH_CONTROL_RECOVERY}`
         );
     }
     const existingAttestationState = existingArtifact
@@ -452,9 +453,13 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         && !existingAttemptSuperseded
         && !isCompletedReviewerLaunchAttemptConsumed(timelineEvents, existingArtifact)
     ) {
+        if (getStringField(existingArtifact, 'review_context_sha256', 'reviewContextSha256') !== contextSha256) {
+            throw new Error(`The immutable reviewer launch attempt is already launched for '${reviewType}', but its control artifact has a stale context binding at `
+                + `${normalizePath(launchArtifactPath)}. ${LOST_LAUNCH_CONTROL_RECOVERY}`);
+        }
         throw new Error(
             `The immutable reviewer launch attempt is already launched for '${reviewType}'. ` +
-            'Record its invocation/result instead of preparing another attempt.'
+            'Run record-review-invocation, then record-review-result for this attempt instead of preparing another attempt.'
         );
     }
     const promptBinding = resolveReviewerPromptArtifactBinding({
@@ -523,7 +528,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         if (reservedArtifactExists && !reservedArtifact) {
             throw new Error(
                 `Reserved reviewer launch artifact must contain valid JSON object metadata: ` +
-                `${normalizePath(reservedLaunchArtifactPath)}.`
+                `${normalizePath(reservedLaunchArtifactPath)}. ${LOST_LAUNCH_CONTROL_RECOVERY}`
             );
         }
         const reservedActiveState = reservedArtifact

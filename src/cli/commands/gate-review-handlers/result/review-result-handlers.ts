@@ -2402,7 +2402,8 @@ async function recordReviewReceiptFromArtifacts(options: {
             : 'review output must be a JSON object.';
         throw new Error(
             `Verdict-free findings JSON report is invalid for '${options.reviewType}': ` +
-            validationMessage
+            validationMessage + ' Ask the delegated reviewer to correct the findings JSON report; do not fabricate review output. '
+            + 'Run next-step for the authenticated correction or fresh-review route.'
         );
     }
     if (findingsValidationEvidence?.payload.validation_result.accepted) {
@@ -3098,7 +3099,8 @@ async function handleRecordReviewResultUnlocked(
                     : 'review output must be a JSON object.';
                 throw new Error(
                     `Verdict-free findings JSON report is invalid for '${reviewType}': ` +
-                    validationMessage
+                    validationMessage + ' Ask the delegated reviewer to correct the findings JSON report; do not fabricate review output. '
+                    + 'Run next-step for the authenticated correction or fresh-review route.'
                 );
             }
         } else {

@@ -54,6 +54,12 @@ test('a small production fix reaches DONE with DELTA for both reached reviews', 
         const result = await walkTask(template, scenario);
         assert.deepEqual(compareWalk(scenario, result).map((finding) => `${finding.id}: ${finding.summary}`), []);
         assert.deepEqual(result.reviews.map((review) => `${review.lane}:${review.mode}`), ['code:FULL', 'test:FULL', 'code:DELTA', 'test:DELTA']);
+        const effects = result.steps.filter(step => step.gate === 'next-step-effect');
+        assert.ok(effects.length > 0, 'The sample must exercise effect execution');
+        for (const effect of effects) {
+            assert.ok(effect.reads?.some(input => input.kind === 'preflight'), 'Effect execution must discover its preflight input');
+            assert.ok(effect.effectResult?.routes.length, 'Effect execution must retain its selected source route');
+        }
     } finally {
         fs.rmSync(template, { recursive: true, force: true });
     }

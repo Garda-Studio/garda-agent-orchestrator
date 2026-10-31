@@ -299,6 +299,9 @@ export function runRequiredReviewsCheckCommand(options: RequiredReviewsCheckComm
         ? getReviewLifecycleGuard(repoRoot, resolvedTaskId, 'required-reviews-check', 'review_gate')
         : null;
     if (reviewLifecycleGuard?.status === 'BLOCK') {
+        const recoveryInstruction = reviewLifecycleGuard.blocking_event
+            ? `Recovery after ${reviewLifecycleGuard.blocking_event}: run next-step to continue closing or obtain the required fresh-cycle recovery. Do not repeat required-reviews-check in place.`
+            : 'Ask the operator to repair task timeline integrity before running next-step again.';
         const failureOutputLines = [
             'REVIEW_GATE_FAILED',
             `Mode: ${validatedPreflight.mode}`,
@@ -308,7 +311,7 @@ export function runRequiredReviewsCheckCommand(options: RequiredReviewsCheckComm
         const filteredFailureOutput = applyOutputFilterProfile(failureOutputLines, outputFiltersPath, 'review_gate_failure_console', {
             budgetTokens: reviewBudgetTokens
         });
-        const failureTelemetry = buildOutputTelemetry(failureOutputLines, filteredFailureOutput.lines, {
+        const failureTelemetry = buildOutputTelemetry([...failureOutputLines, recoveryInstruction], [...filteredFailureOutput.lines, recoveryInstruction], {
             filterMode: filteredFailureOutput.filter_mode,
             fallbackMode: filteredFailureOutput.fallback_mode,
             parserMode: filteredFailureOutput.parser_mode,
@@ -327,7 +330,9 @@ export function runRequiredReviewsCheckCommand(options: RequiredReviewsCheckComm
             violations: reviewLifecycleGuard.violations,
             ...failureTelemetry
         }, parseBooleanOption(options.emitMetrics, true));
-        const outputLines = [...filteredFailureOutput.lines];
+        // Recovery instructions are required output, not budgeted diagnostics. Even a very small console
+        // profile must not leave the caller with only a truncated refusal and no executable way forward.
+        const outputLines = [...filteredFailureOutput.lines, recoveryInstruction];
         if (failureVisibleSavingsLine) {
             outputLines.push(failureVisibleSavingsLine);
         }

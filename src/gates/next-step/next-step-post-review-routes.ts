@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import { buildCoherentCycleRestartCommand } from '../completion/completion-reporting';
 
 import type {
     EffectiveReviewExecutionPolicyMode
@@ -230,6 +231,19 @@ function resolveStaleUpstreamRecoveryDecisionRoute(
         });
     if (!recovery) {
         return null;
+    }
+    if (recovery.kind === 'dependency-order') {
+        return {
+            status: 'BLOCKED',
+            nextGate: 'restart-coherent-cycle',
+            title: 'Restart ordered reviews after lost upstream evidence.',
+            reason: `${recovery.violation} Rebuilding review context cannot repair the earlier launch order. `
+                + 'Run restart-coherent-cycle to start fresh ordered reviews from the current evidence.',
+            commands: [buildCommand('Restart coherent cycle', buildCoherentCycleRestartCommand(
+                options.repoRoot, options.taskId, options.preflightCommandPath, options.taskModePath, null, null,
+                { requiresOperatorConfirmation: options.taskMode?.orchestrator_work === true || options.taskMode?.workflow_config_work === true }
+            ))]
+        };
     }
     const reviewType = recovery.upstreamReviewType;
     const context = buildReviewRecoveryRouteContext(

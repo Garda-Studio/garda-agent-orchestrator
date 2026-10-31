@@ -1,4 +1,6 @@
 import type { WalkEdit, WalkScenario } from './navigator-walk';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 
 const SOURCE_EDIT: WalkEdit = { path: 'src/app.ts', append: 'export const changed = true;\n' };
 const TEST_EDIT: WalkEdit = { path: 'tests/app.test.ts', append: '// covered\n' };
@@ -22,6 +24,67 @@ const FOUR_LANE_EDITS: WalkEdit[] = [
 // a small fix without a protected signal repeats in DELTA, a larger one restarts from the first review in FULL,
 // reviews the fix did not reach stay accepted, and documents never trigger a review.
 export const WALK_SCENARIOS: readonly WalkScenario[] = [
+    // These are invalid operator inputs, not fabricated gate-owned lifecycle evidence. The routing
+    // contract requires an exact repair handoff before any lifecycle command may execute.
+    ...[
+        { id: 'task-id-case-mismatch', gate: 'task-id-casing', guidance: /Use the exact TASK.md task id/iu,
+            change: (text: string) => text.replace('T-WALK', 'T-Walk') },
+        { id: 'invalid-required-review-declaration', gate: 'task-metadata-validation', guidance: /Correct the task notes/iu,
+            change: (text: string) => text.replace('Synthetic navigator walk.', 'Required reviews: imaginary-lane.') },
+        { id: 'split-required-without-owned-latch', gate: 'split-required-latch', guidance: /operator repairs or resets the task/iu,
+            change: (text: string) => text.replace('🟦 TODO', 'SPLIT_REQUIRED') }
+    ].map((handoff): WalkScenario => ({
+        id: handoff.id, edits: BASE_EDITS, expectedReviews: {}, expectedModes: [],
+        expectedBlockedGate: handoff.gate, expectedGuidance: handoff.guidance,
+        setup: root => {
+            const file = path.join(root, 'TASK.md');
+            fs.writeFileSync(file, handoff.change(fs.readFileSync(file, 'utf8')));
+        }
+    })),
+    { id: 'quality-checklist-rework', edits: BASE_EDITS, qualityRework: true,
+        fix: [{ path: 'src/app.ts', append: '// The status change is intentionally isolated from other renderers.\n' }],
+        expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL'], expectedFailingGates: ['quality-checklist'] },
+    { id: 'post-done-document-drift', edits: BASE_EDITS, disturbances: [{ kind: 'after-done-edit', edit: DOCUMENT_FIX }],
+        expectedBlockedGate: 'post-done-drift', expectedGuidance: /reopen\/reset/iu,
+        expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL'] },
+    ...(['after_compile_before_reviews', 'before_test_review', 'before_completion'] as const).map((fullSuitePlacement): WalkScenario => ({
+        id: 'barrier-' + fullSuitePlacement, fullSuitePlacement, edits: BASE_EDITS,
+        expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL']
+    })),
+    ...(['fast', 'balanced'] as const).map((profile): WalkScenario => ({
+        id: 'profile-' + profile, profile, edits: BASE_EDITS,
+        expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL']
+    })),
+    { id: 'profile-strict-decomposition', profile: 'strict', edits: BASE_EDITS,
+        expectedBlockedGate: 'record-strict-decomposition-decision', expectedGuidance: /decomposition|decision/iu,
+        expectedReviews: {}, expectedModes: [] },
+    { id: 'document-only', profile: 'docs-only', edits: [DOCUMENT_FIX], expectedReviews: {}, expectedModes: [] },
+    { id: 'invalid-workflow-config', edits: BASE_EDITS,
+        setup: root => fs.writeFileSync(path.join(root, 'garda-agent-orchestrator/live/config/workflow-config.json'), '{broken\n'),
+        expectedBlockedGate: 'workflow-config-validation', expectedGuidance: /workflow validate/iu,
+        expectedReviews: {}, expectedModes: [] },
+    { id: 'foreign-active-task', edits: BASE_EDITS, foreignTask: true,
+        setup: root => fs.appendFileSync(path.join(root, 'TASK.md'), '| T-FOREIGN | 🟨 IN_PROGRESS | P1 | app | Other work | another-agent | 2026-10-30 | balanced | Preserve it. |\n'),
+        expectedBlockedGate: 'enter-task-mode', expectedGuidance: /Ask the operator to confirm/iu,
+        expectedReviews: {}, expectedModes: [] },
+    { id: 'dirty-workspace', edits: BASE_EDITS,
+        setup: root => fs.appendFileSync(path.join(root, 'src/app.ts'), '// existing work by operator\n'),
+        expectedBlockedGate: 'manual-scope-selection', expectedGuidance: /--changed-file/iu,
+        expectedReviews: {}, expectedModes: [], expectedFailingGates: ['classify-change'] },
+    ...(['strict_sequential', 'parallel_all', 'test_after_code', 'code_first_optional'] as const).flatMap(mode =>
+        ['independent', 'chain', 'fanout'].map((graph): WalkScenario => {
+            const order = ['code', 'db', 'security', 'refactor', 'api', 'performance', 'infra', 'dependency', 'test'];
+            return { id: 'graph-' + mode + '-' + graph, mode, edits: BASE_EDITS, requiredLanes: ['performance'],
+                dependencyGraph: { preparation_order: order, dependencies: Object.fromEntries(order.map(lane => {
+                    const required = ['code', 'performance', 'test'], index = required.indexOf(lane);
+                    return [lane, graph === 'chain' && index > 0 ? [required[index - 1]] : graph === 'fanout' && index > 0 ? ['code'] : []];
+                })) },
+                expectedReviews: { code: 1, performance: 1, test: 1 }, expectedModes: ['code:FULL', 'performance:FULL', 'test:FULL'] };
+        })),
+    ...[2, 2_000, 20_000].map((trackedFiles): WalkScenario => ({
+        id: 'project-size-' + trackedFiles, trackedFiles, edits: BASE_EDITS,
+        expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL']
+    })),
     ...(['parallel_all', 'test_after_code', 'code_first_optional'] as const).flatMap((mode): WalkScenario[] => [
         { id: mode + '-test-failed-fixed-in-test', mode, edits: BASE_EDITS, failures: { test: 1 }, fix: [TEST_FIX],
             expectedReviews: { code: 1, test: 2 }, expectedModes: ['code:FULL', 'test:FULL', 'test:DELTA'] },
@@ -209,7 +272,14 @@ export const WALK_SCENARIOS: readonly WalkScenario[] = [
         expectedModes: ['code:FULL', 'test:FULL', 'code:FULL', 'test:FULL'], expectedReviews: { code: 2, test: 2 }
     },
     {
+        // A write after REVIEW_GATE_PASSED: next-step asks the agent to revert it and keep closing (decision 3).
         id: 'source-edit-before-completion', edits: BASE_EDITS,
+        disturbances: [{ kind: 'late-edit', gate: 'completion-gate', edit: SOURCE_FIX }],
+        expectedModes: ['code:FULL', 'test:FULL'], expectedReviews: { code: 1, test: 1 }
+    },
+    {
+        // The same write, kept because the user approved the new review cycle.
+        id: 'source-edit-before-completion-user-approves', edits: BASE_EDITS, approveReviewRestart: true,
         disturbances: [{ kind: 'late-edit', gate: 'completion-gate', edit: SOURCE_FIX }],
         expectedModes: ['code:FULL', 'test:FULL', 'code:FULL', 'test:FULL'], expectedReviews: { code: 2, test: 2 }
     },
