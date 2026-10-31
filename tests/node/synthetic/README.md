@@ -1,6 +1,6 @@
 # Synthetic review stand
 
-The stand checks that Garda spends review work only where the review contract requires it, and never less. It runs without the CLI, real agents or network.
+The stand checks that Garda spends review work only where the review contract requires it, and never less. The path, policy and remediation layers run in-process without real agents or network. The navigator walk drives the real task and gate flows in disposable repositories with a synthetic agent.
 
 Code lives in `scripts/node-foundation/synthetic/`:
 
@@ -40,6 +40,28 @@ The engine runs with the review dependency graph every task gets by default (`st
 
 `corpus/*.json` (path and policy cases) and `corpus-engine/*.json` (engine scenarios) hold minimized cases of past defects and must stay green. The sample and exhaustive runs replay `corpus/`; the normal suite replays `corpus-engine/` (`gates-review-cycle-synthetic-remediation.test.ts`). The random run replays neither, so run it together with the normal suite. Add an entry when a stand finding is fixed.
 
+## Navigator walk
+
+`engine/navigator-walk.ts` starts with a TODO task in a disposable installed fixture and follows `resolveNextStep` until DONE. It executes the suggested real gates, supplies reviewer output through the normal launch and receipt flow, performs the scenario edits, and detects commands that repeat without changing state. It never enters task mode in the source checkout. `engine/walk-scenarios.ts` is an independent launch-count and FULL/DELTA contract: specialized failures, mixed source/documents, new tests, protected areas, repeated failures, execution modes, rejected reports and timing distrust.
+
+`gates-review-cycle-synthetic-walk.test.ts` is the focused walk sample. A discovery run of every `.test` file also includes the full navigator walk; select the sample path explicitly for a short run. Run every scenario with:
+
+```sh
+GARDA_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS=3000000 GARDA_SYNTHETIC_WALK_REPORT=<outside-report-dir> node scripts/node-foundation/build-scripts.cjs test.js tests/node/synthetic/synthetic-navigator-walk.test.ts
+```
+
+Every walk scenario declares its expected review modes from the operator rule table. The matrix includes test-only and documents-only fixes under all four execution modes, a custom catalog lane and consecutive failures that preserve an unaffected lane. The independent policy oracle also covers all four modes and their default downstream dependencies.
+
+`GARDA_SYNTHETIC_WALK_ONLY=id1,id2` selects scenarios. Reports are rewritten after each scenario, so a stopped run retains its completed traces. `known-walk-findings.json` must be empty for a clean walk.
+
+For a full release check, select small groups (for example 6–12 scenarios per run), use a separate report directory for each group, and cover every scenario id. An unfiltered walk can exceed the existing shard or one-hour test timeout on Windows. Run the native diagnostic long scenario separately from other tests to avoid competing process load.
+
+Set `GARDA_SYNTHETIC_WALK_DIAGNOSTICS=<outside-journal-dir>` to replace every in-process navigator call with `runDiagnostics`: the actual installed Node launcher runs in a fresh process, with the same raw records and wall/core/outside-core fields as a real session. This is slower and deliberately opt-in. The walk report adds growth by task-event count and route; raw timings and runtime descriptors stay in the recorder journals. Without the switch, timings are in-process only and do not measure startup/shutdown. Inclusive phases overlap and must not be summed. No runtime performance implementation is changed.
+
+Gates still run in-process. These journals measure each next-step child, not the wall time of the whole task or its other commands; use the existing `diagnose-task-command` session recorder for those commands in a real session. The walk report links each native record to its scenario and exact task-event count.
+
+`long-production-remediation` repeats six production fixes and exercises the per-lane periodic FULL bound over a growing event history. Compare the same route and review lane in the same scenario across event buckets, rather than comparing unrelated startup and completion routes.
+
 ## Not covered
 
-The engine starts every scenario after one failed FULL review, so the limit of consecutive DELTA reviews is checked by the policy layer only, not through task history. Fixes append, add or delete lines; they never replace lines. Navigator-level dead ends and loops over a whole task are not covered.
+The remediation engine starts every scenario after one failed FULL review. The policy layer checks the consecutive DELTA bound combinatorially; the long walk also checks it through task history. Fixes append, add or delete lines; they never replace lines. The navigator walk covers dead ends and loops over a whole task, but its reviewer is synthetic: it does not validate provider tools, model review quality, real parallel scheduling or network transports. Reviewer timing is simulated by advancing the fixture clock; the distrust checks themselves remain real. Real-process diagnostics are local Windows observations, not Linux/macOS acceptance or a general production capacity benchmark.
