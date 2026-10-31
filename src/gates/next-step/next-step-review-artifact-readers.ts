@@ -197,6 +197,7 @@ export interface ReviewArtifactState {
         review_context_sha256?: string;
         review_tree_state_sha256?: string | null;
         routing_event_sha256?: string;
+        reviewer_launch_artifact_sha256?: string | null;
         launch_prepared_at_utc?: string | null;
         launched_at_utc?: string | null;
         launch_completed_at_utc?: string | null;
@@ -2448,6 +2449,7 @@ export function readReviewArtifactState(
                 review_context_sha256: 'review_context_sha256' in evidenceFields.reviewerProvenance ? evidenceFields.reviewerProvenance.review_context_sha256 : undefined,
                 review_tree_state_sha256: 'review_tree_state_sha256' in evidenceFields.reviewerProvenance ? evidenceFields.reviewerProvenance.review_tree_state_sha256 : undefined,
                 routing_event_sha256: 'routing_event_sha256' in evidenceFields.reviewerProvenance ? evidenceFields.reviewerProvenance.routing_event_sha256 : undefined,
+                reviewer_launch_artifact_sha256: 'reviewer_launch_artifact_sha256' in evidenceFields.reviewerProvenance ? evidenceFields.reviewerProvenance.reviewer_launch_artifact_sha256 : undefined,
                 launch_prepared_at_utc: 'launch_prepared_at_utc' in evidenceFields.reviewerProvenance ? evidenceFields.reviewerProvenance.launch_prepared_at_utc : undefined,
                 launched_at_utc: 'launched_at_utc' in evidenceFields.reviewerProvenance ? evidenceFields.reviewerProvenance.launched_at_utc : undefined,
                 launch_completed_at_utc: 'launch_completed_at_utc' in evidenceFields.reviewerProvenance ? evidenceFields.reviewerProvenance.launch_completed_at_utc : undefined,

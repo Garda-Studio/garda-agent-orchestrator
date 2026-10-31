@@ -516,7 +516,7 @@ describe('gates/next-step review reuse stale context routing', () => {
         assert.equal(result.reason.includes("Required review 'code' evidence is not sufficiently trustworthy"), false);
     });
 
-    it('routes hidden timing distrust back to review result with generic remediation only', () => {
+    it('restarts the timing-untrusted lane with generic remediation only', () => {
         const repoRoot = makeTempRepo();
         seedStartedTask(repoRoot, TASK_ID);
         writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, test: true });
@@ -525,15 +525,20 @@ describe('gates/next-step review reuse stale context routing', () => {
         const receiptPath = path.join(reviewsRoot(repoRoot), `${TASK_ID}-code-receipt.json`);
         const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8')) as Record<string, unknown>;
         receipt.review_output_source_mtime_utc = '2026-04-27T23:59:59.000Z';
+        const provenance = receipt.reviewer_provenance as Record<string, unknown>;
+        provenance.reviewer_launch_artifact_sha256 = fileSha256(path.join(repoRoot,
+            'garda-agent-orchestrator/runtime/tmp/reviews', TASK_ID, 'code/reviewer-launch.json'));
+        assert.match(String(provenance.reviewer_launch_artifact_sha256), /^[a-f0-9]{64}$/u);
         writeJson(receiptPath, receipt);
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
 
-        assert.equal(result.next_gate, 'record-review-result', result.reason);
+        assert.equal(result.next_gate, 'restart-review-cycle', result.reason);
         assert.equal(result.review.next_review_type, 'code');
         assert.ok(result.reason.includes("Required review 'code' evidence is not sufficiently trustworthy"), result.reason);
         assert.ok(result.reason.includes('Launch a real subagent using built-in tools'), result.reason);
         assert.equal(/timing|threshold|elapsed|duration|seconds|impossible_ordering|missing_timing/i.test(result.reason), false);
         assert.ok(!result.commands[0].command.includes('--review-type "test"'));
+        assert.match(result.commands[0].command, /--review-type "code".*--review-evidence-only/u);
     });
 });

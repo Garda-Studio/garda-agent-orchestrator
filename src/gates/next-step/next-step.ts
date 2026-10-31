@@ -4658,11 +4658,12 @@ export function resolveNextStepDecisionRoute(
                 && state.contextExists
                 && state.domainScopeCurrent
                 && !state.failed
+                && !getHiddenReviewTimingTrustRemediation(eventsRoot, taskId, state)
                 && !currentReviewEvidenceSatisfied
             );
             return resolveCurrentCycleReviewReuseRoute({
                 reviewType,
-                stateReady: Boolean(state?.ready),
+                stateReady: Boolean(state?.ready && !getHiddenReviewTimingTrustRemediation(eventsRoot, taskId, state)),
                 contextExists: Boolean(state?.contextExists),
                 domainScopeCurrent: Boolean(state?.domainScopeCurrent),
                 reviewFailed: Boolean(state?.failed),
@@ -5202,6 +5203,8 @@ export function resolveNextStepDecisionRoute(
                 receiptExists: state.receiptExists,
                 reviewFailed: state.failed,
                 stateReady: state.ready,
+                recordedAttemptIsCurrent: state.reviewerProvenance?.attestation_type === 'reviewer_invocation_attestation'
+                    && state.reviewerProvenance.reviewer_launch_artifact_sha256 === currentReviewerLaunchArtifactEvidence?.sha256,
                 stateViolationsText: stateViolations,
                 launchArtifactOrphanedReason: launchArtifactEvidence.orphanedReason,
                 providerLaunchTargetSummary,

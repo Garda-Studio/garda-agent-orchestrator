@@ -340,7 +340,7 @@ async function handleRecordReviewRouting(gateArgv: string[]): Promise<void> {
         timelineEvents,
         taskModePath: String(options.taskModePath || '').trim()
     });
-    assertNoCurrentCycleReviewRecordedBeforeRouting(timelineEvents, reviewType);
+    assertNoCurrentCycleReviewRecordedBeforeRouting(timelineEvents, reviewType, taskId);
 
     const parsedReviewContext = JSON.parse(fs.readFileSync(contextPath, 'utf8')) as Record<string, unknown>;
     assertReviewContextContractOrThrow({

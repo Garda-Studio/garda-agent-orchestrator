@@ -29,6 +29,8 @@ export function readDependencyTimelineEvents(timelinePath: string): ReviewDepend
                     : String(prevEventSha256Raw).trim().toLowerCase() || null;
                 return [{
                     event_type: String(parsed.event_type || '').trim().toUpperCase(),
+                    task_id: String(parsed.task_id || '').trim(),
+                    actor: String(parsed.actor || '').trim(),
                     outcome: String(parsed.outcome || '').trim().toUpperCase(),
                     sequence,
                     details,
