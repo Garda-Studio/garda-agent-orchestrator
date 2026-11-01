@@ -66,8 +66,10 @@ function readonlyGitCommand(args: unknown[]): boolean {
 
 function cloneData(value: unknown): unknown {
     if (value === null || typeof value !== 'object') return value;
-    // Called only after descriptor-only inspection proves the whole graph plain and accessor-free.
-    const result: Record<string, unknown> | unknown[] = Array.isArray(value) ? [] : Object.create(Object.getPrototypeOf(value)) as Record<string, unknown>;
+    // Called only after descriptor-only inspection proves the graph accessor-free and admits every value.
+    // process.env is an explicitly admitted Node-owned object; snapshot its descriptors into plain data,
+    // so replay retains the exact input fingerprint without retaining a live environment reference.
+    const result: Record<string, unknown> | unknown[] = Array.isArray(value) ? [] : Object.create(value === process.env ? Object.prototype : Object.getPrototypeOf(value)) as Record<string, unknown>;
     for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(value))) {
         if (Array.isArray(value) && key === 'length') continue;
         Object.defineProperty(result, key, { ...descriptor, value: cloneData(descriptor.value) });

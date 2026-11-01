@@ -4953,6 +4953,21 @@ export function resolveNextStepDecisionRoute(
                     receivingGateCanResolveCurrentAttempt: false
                 })
                 : null;
+            if (state.failureKind === 'review-correction-full-review-required' && !state.reviewOutputCorrectionArtifactPath) {
+                // A review-only restart cannot supersede a rejection whose authenticated correction package is lost.
+                // A fresh coherent boundary creates ordered contexts without reconstructing that missing authority.
+                return {
+                    status: 'BLOCKED', nextGate: 'restart-coherent-cycle',
+                    title: `Restart ordered reviews after losing the '${reviewType}' correction package.`,
+                    reason: `${state.failureReason || 'The authenticated review-output correction package is missing.'} `
+                        + 'Preserve the rejected output and diagnostics. Run restart-coherent-cycle for fresh ordered reviews; '
+                        + 'do not reconstruct the missing correction package or repeat a review-only restart against the same rejected context.',
+                    commands: [buildCommand('Restart coherent cycle', buildCoherentCycleRestartCommand(
+                        repoRoot, taskId, preflightCommandPath, taskModePath, null, null,
+                        { requiresOperatorConfirmation: taskMode?.orchestrator_work === true || taskMode?.workflow_config_work === true }
+                    ))]
+                };
+            }
             return resolveFailedReviewRemediationRoute({
                 taskId,
                 reviewType,

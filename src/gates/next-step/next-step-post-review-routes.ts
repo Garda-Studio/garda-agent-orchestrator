@@ -232,13 +232,16 @@ function resolveStaleUpstreamRecoveryDecisionRoute(
     if (!recovery) {
         return null;
     }
-    if (recovery.kind === 'dependency-order') {
+    if (recovery.kind !== 'stale-upstream') {
         return {
             status: 'BLOCKED',
             nextGate: 'restart-coherent-cycle',
             title: 'Restart ordered reviews after lost upstream evidence.',
-            reason: `${recovery.violation} Rebuilding review context cannot repair the earlier launch order. `
-                + 'Run restart-coherent-cycle to start fresh ordered reviews from the current evidence.',
+            reason: recovery.kind === 'dependency-order'
+                ? `${recovery.violation} Rebuilding review context cannot repair the earlier launch order. `
+                    + 'Run restart-coherent-cycle to start fresh ordered reviews from the current evidence.'
+                : `${recovery.violation} Run restart-coherent-cycle for fresh ordered reviews; `
+                    + 'do not reconstruct lost receipt-bound evidence or repeat an unrelated upstream context rebind.',
             commands: [buildCommand('Restart coherent cycle', buildCoherentCycleRestartCommand(
                 options.repoRoot, options.taskId, options.preflightCommandPath, options.taskModePath, null, null,
                 { requiresOperatorConfirmation: options.taskMode?.orchestrator_work === true || options.taskMode?.workflow_config_work === true }

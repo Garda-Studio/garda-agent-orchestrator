@@ -1,1 +1,50 @@
-[]
+[
+  {
+    "id": "gate:startup-readiness",
+    "reason": "Dead fallback in next-step-startup-routing.ts:334. Its only production caller supplies readStartupCycleReadiness (next-step-startup-readiness.ts): every ready:false return names load-rule-pack, handshake-diagnostics or shell-smoke-preflight; every nextGate:null return has ready:true. The fallback therefore cannot be selected by a native navigator run. The containing BLOCKED source point is still required."
+  },
+  {
+    "id": "gate:reviewer-launch-retry",
+    "reason": "Legacy-protocol-only route: failureKind launch-package is assigned only by the legacy verdict-text branch in next-step-review-artifact-readers.ts:2135-2168, requiring a review context below schema 3. Current native classify-change.ts:404 requires coverage and build-review-context.ts:564 writes schema 4; review-context-contract.ts:958 refuses a downgrade. Reaching this branch requires retained authenticated pre-migration context/preflight/receipt evidence, which a fresh fixture cannot create with current gates. The current JSON evidence/launch wording scenarios retain fix_now and exercise ordered reviews; no historical trust evidence is fabricated."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:330:16",
+    "reason": "Legacy-protocol-only route: failureKind launch-package is assigned only by the legacy verdict-text branch in next-step-review-artifact-readers.ts:2135-2168, requiring a review context below schema 3. Current native classify-change.ts:404 requires coverage and build-review-context.ts:564 writes schema 4; review-context-contract.ts:958 refuses a downgrade. Reaching this branch requires retained authenticated pre-migration context/preflight/receipt evidence, which a fresh fixture cannot create with current gates. The current JSON evidence/launch wording scenarios retain fix_now and exercise ordered reviews; no historical trust evidence is fabricated."
+  },
+  {
+    "id": "gate:review-evidence-refresh",
+    "reason": "Legacy-protocol-only route: failureKind missing-validation-evidence is assigned only by the legacy verdict-text branch in next-step-review-artifact-readers.ts:2135-2168, requiring a review context below schema 3. Current native classify-change.ts:404 requires coverage and build-review-context.ts:564 writes schema 4; review-context-contract.ts:958 refuses a downgrade. Reaching this branch requires retained authenticated pre-migration context/preflight/receipt evidence, which a fresh fixture cannot create with current gates. The current JSON evidence/launch wording scenarios retain fix_now and exercise ordered reviews; no historical trust evidence is fabricated."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:364:16",
+    "reason": "Legacy-protocol-only route: failureKind missing-validation-evidence is assigned only by the legacy verdict-text branch in next-step-review-artifact-readers.ts:2135-2168, requiring a review context below schema 3. Current native classify-change.ts:404 requires coverage and build-review-context.ts:564 writes schema 4; review-context-contract.ts:958 refuses a downgrade. Reaching this branch requires retained authenticated pre-migration context/preflight/receipt evidence, which a fresh fixture cannot create with current gates. The current JSON evidence/launch wording scenarios retain fix_now and exercise ordered reviews; no historical trust evidence is fabricated."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:348:16",
+    "reason": "Legacy-protocol-only route: failureKind missing-focused-validation-evidence is assigned only by the legacy verdict-text branch in next-step-review-artifact-readers.ts:2135-2168, requiring a review context below schema 3. Current native classify-change.ts:404 requires coverage and build-review-context.ts:564 writes schema 4; review-context-contract.ts:958 refuses a downgrade. Reaching this branch requires retained authenticated pre-migration context/preflight/receipt evidence, which a fresh fixture cannot create with current gates. The current JSON evidence/launch wording scenarios retain fix_now and exercise ordered reviews; no historical trust evidence is fabricated."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:381:16",
+    "reason": "Legacy-protocol-only route: failureKind stale-validation-evidence is assigned only by the legacy verdict-text branch in next-step-review-artifact-readers.ts:2135-2168, requiring a review context below schema 3. Current native classify-change.ts:404 requires coverage and build-review-context.ts:564 writes schema 4; review-context-contract.ts:958 refuses a downgrade. Reaching this branch requires retained authenticated pre-migration context/preflight/receipt evidence, which a fresh fixture cannot create with current gates. The current JSON evidence/launch wording scenarios retain fix_now and exercise ordered reviews; no historical trust evidence is fabricated."
+  },
+  {
+    "id": "gate:await-project-validation",
+    "reason": "Requires a genuinely in-flight recipe attempt: resolveDeclaredValidationDecisionRoute selects this route only for PENDING evidence with an authenticated attempt_id. The executing owner has started but has not collected its result. This walk awaits each native command before its next inspection, so reaching this point requires real concurrent execution/inspection; it must not fabricate pending execution evidence."
+  },
+  {
+    "id": "src/gates/next-step/next-step-validation-routes.ts:48:36",
+    "reason": "Requires a genuinely in-flight recipe attempt: resolveDeclaredValidationDecisionRoute selects this route only for PENDING evidence with an authenticated attempt_id. The executing owner has started but has not collected its result. This walk awaits each native command before its next inspection, so reaching this point requires real concurrent execution/inspection; it must not fabricate pending execution evidence."
+  },
+  {
+    "id": "gate:record-review-output-correction-transport",
+    "reason": "Requires an interrupted native correction publication or provider-controller state between authenticated writes. review-result-handlers.ts:1265-1348 automatically selects the stateless API/correction-only transport after publishing the pending correction package and its event; rollback preserves pending evidence only if that second publication fails. Whole-command synthetic execution cannot inspect that boundary. The live-session alternative requires an actual provider response. Do not fabricate or delete authenticated transport bindings to simulate either state."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:259:16",
+    "reason": "Requires an interrupted native correction publication or provider-controller state between authenticated writes. review-result-handlers.ts:1265-1348 automatically selects the stateless API/correction-only transport after publishing the pending correction package and its event; rollback preserves pending evidence only if that second publication fails. Whole-command synthetic execution cannot inspect that boundary. The live-session alternative requires an actual provider response. Do not fabricate or delete authenticated transport bindings to simulate either state."
+  },
+  {
+    "id": "gate:task-status-sync",
+    "reason": "Requires native write-time task-queue failure: next-step-terminal-status-routing.ts:283-295 emits this DECOMPOSED route only after all children appeared DONE and atomic status synchronization failed. A successful single-writer fixture publishes the transition; reaching the failure needs a real competing queue writer, denied write, or OS file-sharing failure between inspection and publication. No successful sync result is replaced by a fabricated failure."
+  }
+]

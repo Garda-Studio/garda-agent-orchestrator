@@ -21,3 +21,9 @@ export function reviewArtifactReadRecovery(label: string): string {
     }
     return '';
 }
+
+/** These missing receipt-bound objects require fresh ordered reviews, not an unrelated upstream rebind. */
+export function findLostReviewGateEvidence(violations: readonly string[]): string | null {
+    return violations.find(violation => /^Review findings disposition (?:snapshot|artifact) '[^']+' is missing\.$/u.test(violation)
+        || /^required-reviews-check requires a readable reviewer prompt artifact for /u.test(violation)) ?? null;
+}

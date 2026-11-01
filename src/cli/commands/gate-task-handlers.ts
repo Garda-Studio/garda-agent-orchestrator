@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import { TaskModePolicyEvidenceError } from './gate-flows/task-mode/task-mode-flow';
 import { isRetryableCompletionFinalizationError } from '../../gates/completion/completion-finalization-retry';
 import { cleanupCompactAtTaskBoundary } from '../../core/compact/lifecycle';
 import {
@@ -85,7 +86,13 @@ export async function handleEnterTaskMode(gateArgv: string[]): Promise<void> {
         '--repo-root': { key: 'repoRoot', type: 'string' }
     };
     return runGateCliHandler(gateArgv, defs, async (options: Parameters<typeof runEnterTaskModeCommand>[0]) => {
-        const result = runEnterTaskModeCommand(options);
+        let result: ReturnType<typeof runEnterTaskModeCommand>;
+        try {
+            result = runEnterTaskModeCommand(options);
+        } catch (error: unknown) {
+            if (!(error instanceof TaskModePolicyEvidenceError)) throw error;
+            return { exitCode: EXIT_GATE_FAILURE, outputLines: ['TASK_MODE_ENTRY_REFUSED', error.message] };
+        }
         if (result.exitCode === 0) {
             const notes = await cleanupCompactAtTaskBoundary(path.resolve(String(options.repoRoot || '.')));
             result.outputLines.push(...notes.filter(note => note.startsWith('Compact housekeeping pending:')));

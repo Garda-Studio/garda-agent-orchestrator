@@ -172,3 +172,30 @@ test('Q2 config and symbolic-ref write forms remain live', t => {
     assert.equal(runGit(root, ['config', '--get', 'q2.test']).trim(), 'two');
     assert.equal(runGit(root, ['symbolic-ref', '--quiet', 'HEAD']).trim(), 'refs/heads/two');
 });
+
+
+test('native Git reads with an explicit process.env survive exact-input revalidation', t => {
+    const root = fixture(t);
+    observe(() => {
+        assert.equal(childProcess.execFileSync('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'],
+            { encoding: 'utf8', env: process.env }).trim(), 'true');
+        const run = childProcess.spawnSync('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'],
+            { encoding: 'utf8', env: process.env });
+        assert.equal(run.status, 0);
+        assert.equal(run.stdout.trim(), 'true');
+    });
+});
+
+test('explicit native environment snapshots still reject environment changes before exit', t => {
+    const root = fixture(t), key = 'GARDA_TEST_GIT_ENVIRONMENT_SNAPSHOT';
+    const previous = process.env[key];
+    try {
+        process.env[key] = 'before';
+        assert.throws(() => observe(() => {
+            childProcess.spawnSync('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { env: process.env });
+            process.env[key] = 'after';
+        }), /Invocation Git observation changed|Recorded Git command inputs changed/u);
+    } finally {
+        if (previous === undefined) delete process.env[key]; else process.env[key] = previous;
+    }
+});

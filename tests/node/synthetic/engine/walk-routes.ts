@@ -14,6 +14,9 @@ export interface SourceRoute {
 }
 export interface RouteInventory { gates: string[]; points: SourceRoute[] }
 
+// This route builder is invoked by next-step but lives with its parent-audit feature.
+export const EXTERNAL_NAVIGATION_SOURCES = ['src/gates/parent-audit/parent-audit-navigation.ts'] as const;
+
 function strings(node: ts.Node, bindings: ReadonlyMap<string, ts.Expression[]> = new Map(), seen = new Set<string>()): string[] {
     if (ts.isStringLiteralLike(node)) return [node.text];
     if (ts.isConditionalExpression(node)) return [...strings(node.whenTrue, bindings, seen), ...strings(node.whenFalse, bindings, seen)];
@@ -106,7 +109,8 @@ export function readRouteInventory(root: string): RouteInventory {
     });
     const files = collect(directory).sort();
     if (!files.length) throw new Error('No next-step source files found: ' + directory);
-    const points = files.flatMap(file => extractRoutes(fs.readFileSync(path.join(directory, file), 'utf8'), 'src/gates/next-step/' + file).points);
+    const sources = [...files.map(file => 'src/gates/next-step/' + file), ...EXTERNAL_NAVIGATION_SOURCES];
+    const points = sources.flatMap(file => extractRoutes(fs.readFileSync(path.join(root, file), 'utf8'), file).points);
     return { points, gates: [...new Set(points.flatMap(entry => entry.gates))].sort() };
 }
 
@@ -149,9 +153,9 @@ export function installRouteObserver(root: string): void {
     const original = extensions['.js'];
     extensions['.js'] = (module, filename) => {
         const normalized = filename.replace(/\\/gu, '/');
-        const suffix = /\/src\/gates\/next-step\/(.+)\.js$/u.exec(normalized);
+        const suffix = /\/src\/gates\/(next-step\/.+|parent-audit\/parent-audit-navigation)\.js$/u.exec(normalized);
         if (!suffix) { original(module, filename); return; }
-        const relative = 'src/gates/next-step/' + suffix[1] + '.ts';
+        const relative = 'src/gates/' + suffix[1] + '.ts';
         const sourceText = fs.readFileSync(path.join(root, relative), 'utf8');
         const transformed = ts.transpileModule(sourceText, {
             fileName: relative,

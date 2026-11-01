@@ -11,7 +11,7 @@ import { applicableDisturbances, artifactKind, buildSweepScenarios, captureArtif
 import type { WalkResult, WalkScenario, WalkStep } from '../synthetic/engine/navigator-walk';
 import { restoreWalkCheckpoint } from '../synthetic/engine/walk-checkpoint';
 import { walkWorkspaceFingerprint, WalkProgressGuard } from '../synthetic/engine/walk-progress';
-import { compareWalk, fillProviderValues, WALK_PROVIDER } from '../synthetic/engine/navigator-walk';
+import { admittedCounterState, compareWalk, fillProviderValues, inspectWalkTaskEvents, isWalkEffectReinspection, scenarioDisturbanceLabels, WALK_PROVIDER } from '../synthetic/engine/navigator-walk';
 import { quoteProviderForCommand, usesPowerShellEnvironmentSyntax } from '../../../src/gates/next-step/next-step-lifecycle-command-builders';
 import { SAMPLE_WALK_SCENARIOS, walkRunPlan } from '../synthetic/engine/walk-plan';
 import { WALK_SCENARIOS } from '../synthetic/engine/walk-scenarios';
@@ -45,13 +45,15 @@ test('route extraction handles executable assignments and conditional gates, ign
 
 test('the real route inventory cannot silently shrink to the paths the walker already knows', () => {
     const inventory = readRouteInventory(path.resolve('.'));
-    assert.ok(inventory.gates.length >= 67, 'Source inventory lost gates');
-    assert.ok(inventory.points.filter(entry => entry.blocked).length >= 137, 'Source inventory lost BLOCKED routes');
+    assert.ok(inventory.gates.length >= 69, 'Source inventory lost gates');
+    assert.ok(inventory.points.filter(entry => entry.blocked).length >= 148, 'Source inventory lost BLOCKED routes');
     for (const gate of ['source-runtime-remediation', 'test-first-expected-red-stale', 'recover-task-mode-protected-manifest',
-        'full-suite-repair-child-handoff', 'strict-decomposition-wip-capture', 'post-done-drift', 'review-evidence-refresh']) {
+        'full-suite-repair-child-handoff', 'strict-decomposition-wip-capture', 'post-done-drift', 'review-evidence-refresh', 'parent-audit', 'next-step']) {
         assert.ok(inventory.gates.includes(gate), gate);
     }
     assert.equal(new Set(inventory.points.map(entry => entry.id)).size, inventory.points.length);
+    assert.ok(inventory.points.some(entry => entry.file === 'src/gates/parent-audit/parent-audit-navigation.ts' && entry.blocked),
+        'The native parent-audit route builder outside next-step must be counted and observed');
     assert.deepEqual(inventory.points.flatMap(entry => entry.unresolvedGates ?? []), []);
     assert.deepEqual(inventory.points.flatMap(entry => entry.unresolvedStatuses ?? []), []);
 });
@@ -153,6 +155,32 @@ test('growth means the same inputs cost more with history; a new evidence file i
     const repeated = analyzeWalkMetrics([result([withHashes(0, 8, { 'TASK.md': 1 }), withHashes(1, 12, { 'TASK.md': 3 })])], budget, false);
     assert.ok(repeated.anomalies.some(entry => entry.kind === 'counter-growth' && entry.severity === 'failure'),
         'Hashing the same input more often as history grows remains a failure');
+});
+
+test('separately measured states leave ordinary budgets and constant-work growth checks intact', () => {
+    const route = 'BLOCKED/compile-gate';
+    const baseline: CounterBaseline = { ...BASELINE, states: { 'additional-evidence': {
+        provenance: 'Controlled unchanged-input probe, five extra events; constant work unchanged.',
+        routes: { [route]: { 'file_hash:file': { expected: 4, tolerance: 0, constantWithEvents: true, growthTolerance: 0 } } }
+    } } };
+    const measuredSteps = [step(0, 10, 4), step(1, 10, 4)].map(entry => ({ ...entry, counterState: 'additional-evidence' }));
+    const measured = result(measuredSteps);
+    assert.equal(analyzeWalkMetrics([measured], baseline, false).anomalies.length, 0);
+    assert.ok(analyzeWalkMetrics([{ ...result([step(0, 10, 4)]), counterState: 'additional-evidence' }], baseline, false).anomalies
+        .some(entry => entry.kind === 'counter-budget'), 'An ordinary state retains its smaller budget');
+    assert.ok(analyzeWalkMetrics([result([step(0, 10, 3), step(1, 10, 4)].map(entry => ({ ...entry, counterState: 'additional-evidence' })))], baseline, false).anomalies
+        .some(entry => entry.kind === 'counter-growth'), 'A measured state still fails growth below its absolute budget');
+    assert.ok(analyzeWalkMetrics([{ ...measured, steps: [{ ...step(0, 10, 4), route: 'BLOCKED/new-route' }] }], baseline, false).anomalies
+        .some(entry => entry.kind === 'missing-baseline'), 'A state does not exempt other uncalibrated routes');
+    assert.deepEqual(baseline.routes, BASELINE.routes);
+});
+
+test('a calibration family cannot raise budgets before its native state admission', () => {
+    assert.equal(admittedCounterState('test-first-recorded-red', []), undefined);
+    const red = [{ type: 'TEST_FIRST_EXPECTED_FAILURE_RECORDED', details: {} }];
+    assert.equal(admittedCounterState('test-first-recorded-red', red), 'test-first-recorded-red');
+    assert.equal(admittedCounterState('optional-skill-activation', red), undefined);
+    assert.equal(admittedCounterState('unmeasured-state', red), undefined);
 });
 
 test('counter budgets and growth judge undisturbed runs only; disturbed variants are reported without failing', () => {
@@ -426,4 +454,57 @@ test('provider placeholders are filled in both the PowerShell and the POSIX shel
         assert.equal(fillProviderValues(command(placeholder), 'walk-task-0', ['src/app.ts']), command('"' + WALK_PROVIDER + '"'), placeholder);
     }
     assert.equal(fillProviderValues(command('"Claude"'), 'walk-task-0', []), command('"Claude"'));
+});
+
+
+test('a consumed built-in disturbance stays reported outside ordinary work calibration', () => {
+    const scenario = WALK_SCENARIOS.find(entry => entry.id === 'post-done-document-drift')!;
+    assert.ok(scenario);
+    assert.match(scenarioDisturbanceLabels(scenario).join(' '), /after-done-edit/u);
+    assert.deepEqual(scenarioDisturbanceLabels({ ...scenario, disturbances: [], disturbanceReason: 'explicit injected loss' }), ['explicit injected loss']);
+    assert.deepEqual(scenarioDisturbanceLabels({ ...scenario, disturbances: [], disturbanceReason: undefined }), []);
+});
+
+test('unreadable event diagnostics preserve a native refusal but cannot admit calibration or certify DONE', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'walk-event-read-'));
+    try {
+        const file = path.join(root, 'garda-agent-orchestrator/runtime/task-events/T-WALK.jsonl');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify({ event_type: 'SKILL_SELECTED' }) + '\n{broken\n');
+        const inspected = inspectWalkTaskEvents(root);
+        assert.ok(inspected.error);
+        assert.deepEqual(inspected.events, []);
+        assert.equal(admittedCounterState('optional-skill-activation', inspected.events), undefined);
+        const scenario: WalkScenario = { id: 'event-read', edits: [], expectedReviews: {}, expectedModes: [],
+            expectedBlockedGate: 'task-events-summary', expectedGuidance: /repair original timeline/u };
+        const result: WalkResult = { scenarioId: scenario.id, outcome: 'blocked', detail: 'repair original timeline',
+            eventReadError: inspected.error, events: [], reviews: [], reviewsByLane: {}, steps: [{
+                index: 0, gate: 'task-events-summary', status: 'BLOCKED', command: null, reason: 'repair original timeline',
+                navigatorMs: 0, commandMs: 0, exitCode: null, output: '', taskEvents: 0, workspaceSha256: '', measurement: null,
+                eventReadError: inspected.error
+            }] };
+        assert.deepEqual(compareWalk(scenario, result), []);
+        assert.ok(compareWalk({ ...scenario, expectedBlockedGate: undefined }, { ...result, outcome: 'done' })
+            .some(finding => finding.id === 'walk:accepted-corrupt-events:event-read'));
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('effect reinspection requires the native typed refusal and still retains failed-step diagnostics', () => {
+    const { NextStepEffectPlanStaleError } = require('../../../src/gates/next-step/next-step-effects') as typeof import('../../../src/gates/next-step/next-step-effects');
+    assert.equal(isWalkEffectReinspection(new NextStepEffectPlanStaleError('Rerun next-step inspection.')), true);
+    assert.equal(isWalkEffectReinspection(new Error('Rerun next-step inspection.')), false);
+    assert.equal(isWalkEffectReinspection('NextStepEffectPlanStaleError'), false);
+});
+
+test('unchanged work in different children has distinct progress, while returning to a stalled child still fails', () => {
+    const guard = new WalkProgressGuard(1);
+    assert.equal(guard.observe('same', 'implementation', '', 'instruction', 'T-CHILD-1'), false);
+    assert.equal(guard.observe('same', 'implementation', '', 'instruction', 'T-CHILD-2'), false);
+    assert.equal(guard.observe('same', 'implementation', '', 'instruction', 'T-CHILD-1'), true);
+});
+
+test('invalid JSON is an integrity refusal only with a concrete different recovery action', () => {
+    assert.equal(isActionableIntegrityRefusal("Task-mode evidence is invalid JSON at 'T-1-task-mode.json'. Preserve the evidence and ask the operator to reset the task, then enter it again.", 'enter-task-mode'), true);
+    assert.equal(isActionableIntegrityRefusal("Task-mode evidence is invalid JSON at 'T-1-task-mode.json'.", 'enter-task-mode'), false);
+    assert.equal(isActionableIntegrityRefusal("Task-mode evidence is invalid JSON at 'T-1-task-mode.json'. Rerun enter-task-mode.", 'enter-task-mode'), false);
 });

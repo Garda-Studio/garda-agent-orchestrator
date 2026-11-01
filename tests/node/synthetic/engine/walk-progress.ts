@@ -18,8 +18,8 @@ export function walkWorkspaceFingerprint(root: string, status: string, diff: str
 export class WalkProgressGuard {
     private readonly visits = new Map<string, number>();
     constructor(private readonly limit = 3) {}
-    observe(workspace: string, gate: string | null, lane: string, action: string): boolean {
-        const key = JSON.stringify([workspace, gate, lane, action]);
+    observe(workspace: string, gate: string | null, lane: string, action: string, taskId = ''): boolean {
+        const key = JSON.stringify([taskId, workspace, gate, lane, action]);
         const count = (this.visits.get(key) ?? 0) + 1;
         this.visits.set(key, count);
         return count > this.limit;

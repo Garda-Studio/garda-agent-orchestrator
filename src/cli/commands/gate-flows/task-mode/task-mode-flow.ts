@@ -149,6 +149,13 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+export class TaskModePolicyEvidenceError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'TaskModePolicyEvidenceError';
+    }
+}
+
 function readReusableProfilePolicySnapshot(
     repoRoot: string,
     taskId: string,
@@ -158,7 +165,7 @@ function readReusableProfilePolicySnapshot(
     if (!fs.existsSync(artifactPath) || !fs.statSync(artifactPath).isFile()) {
         const evidence = getTaskModeEvidence(repoRoot, taskId, artifactPath);
         if (evidence.timeline_declares_profile_policy_snapshot) {
-            throw new Error(
+            throw new TaskModePolicyEvidenceError(
                 `Existing task-mode profile policy snapshot is not reusable (${evidence.profile_policy_snapshot_status}). ` +
                 `${getTaskModeEvidenceViolations(evidence).join(' ') || 'Snapshot evidence validation failed.'}`
             );
@@ -173,11 +180,13 @@ function readReusableProfilePolicySnapshot(
             declaresSnapshot = artifact.profile_policy_snapshot_required === true
                 || artifact.profile_policy_snapshot != null;
         }
-    } catch (error: unknown) {
+    } catch {
         if (options.requireSnapshot) {
-            throw new Error(
-                `Existing task-mode profile policy snapshot is not reusable (INVALID). ` +
-                `Task-mode artifact could not be parsed: ${getErrorMessage(error)}`
+            const evidence = getTaskModeEvidence(repoRoot, taskId, artifactPath);
+            throw new TaskModePolicyEvidenceError(
+                'Existing task-mode profile policy snapshot is not reusable (INVALID). '
+                + `Task-mode artifact '${artifactPath}' could not be parsed. `
+                + getTaskModeEvidenceViolations(evidence).join(' ')
             );
         }
         return null;
@@ -192,7 +201,7 @@ function readReusableProfilePolicySnapshot(
         return evidence.profile_policy_snapshot;
     }
     if (declaresSnapshot || evidence.timeline_declares_profile_policy_snapshot || options.requireSnapshot) {
-        throw new Error(
+        throw new TaskModePolicyEvidenceError(
             `Existing task-mode profile policy snapshot is not reusable (${evidence.profile_policy_snapshot_status}). ` +
             `${[
                 ...evidence.profile_policy_snapshot_violations,

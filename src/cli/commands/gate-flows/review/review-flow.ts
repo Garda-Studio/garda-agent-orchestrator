@@ -1,3 +1,4 @@
+import { findLostReviewGateEvidence, reviewerPromptRecovery } from '../../../../gates/review/review-artifact-recovery';
 import { TASK_QUEUE_FILENAME } from '../../../../core/orchestration-constants';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -702,7 +703,10 @@ export function runRequiredReviewsCheckCommand(options: RequiredReviewsCheckComm
         const filteredFailureOutput = applyOutputFilterProfile(failureOutputLines, outputFiltersPath, 'review_gate_failure_console', {
             budgetTokens: reviewBudgetTokens
         });
-        const failureTelemetry = buildOutputTelemetry(failureOutputLines, filteredFailureOutput.lines, {
+        const lostEvidence = findLostReviewGateEvidence(allViolations);
+        // Keep the complete object name and recovery outside console truncation, just like lifecycle refusals.
+        const recoveryLines = lostEvidence ? ['Recovery: ' + lostEvidence + ' ' + reviewerPromptRecovery('required-reviews-check')] : [];
+        const failureTelemetry = buildOutputTelemetry([...failureOutputLines, ...recoveryLines], [...filteredFailureOutput.lines, ...recoveryLines], {
             filterMode: filteredFailureOutput.filter_mode,
             fallbackMode: filteredFailureOutput.fallback_mode,
             parserMode: filteredFailureOutput.parser_mode,
@@ -753,7 +757,7 @@ export function runRequiredReviewsCheckCommand(options: RequiredReviewsCheckComm
             }
         }
 
-        const outputLines = [...filteredFailureOutput.lines];
+        const outputLines = [...filteredFailureOutput.lines, ...recoveryLines];
         if (failureVisibleSavingsLine) {
             outputLines.push(failureVisibleSavingsLine);
         }

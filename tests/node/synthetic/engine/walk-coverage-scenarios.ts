@@ -34,6 +34,16 @@ function handoff(id: string, gate: string | null, guidance: RegExp, options: Par
         expectedBlockedGate: gate, expectedGuidance: guidance, ...options };
 }
 
+function configureSuiteTimeout(root: string): void {
+    const file = path.join(root, BUNDLE, 'live/config/workflow-config.json');
+    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+    Object.assign(config.full_suite_validation, { timeout_ms: 1000, timeout_retry_count: 0 });
+    fs.writeFileSync(file, JSON.stringify(config));
+    write(root, 'scripts/full-suite-check.cjs', 'setTimeout(() => {}, 60000);\n');
+    runGit(root, ['add', 'scripts/full-suite-check.cjs']);
+    runGit(root, ['commit', '-qm', 'Seed timeout command in disposable stand fixture']);
+}
+
 /** Operator declarations and real gate admissions, grouped by route family. No lifecycle artifacts are seeded. */
 export const COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
     handoff('source-runtime', 'source-runtime-remediation', /forced rebuild command/iu, {
@@ -84,10 +94,12 @@ export const COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
         { id: 'json-evidence-finding', description: 'Missing attached manual-validation evidence; evidence-only failure.' },
         { id: 'json-launch-finding', description: 'Reviewer launch package failure: launch_binding_sha256 does not match.' }
     ].map((entry): WalkScenario => ({ id: 'coverage-' + entry.id, edits: EDITS,
+        ...(entry.id === 'json-evidence-finding' ? { counterState: 'failed-review-path-candidate' } : {}),
         failures: { code: 1 }, findingDescription: entry.description, fix: [{ path: 'src/app.ts', append: '// fixed\n' }],
         expectedReviews: { code: 2, test: 1 }, expectedModes: ['code:FULL', 'code:DELTA', 'test:FULL'] })),
     ...([false, true] as const).map(installed => handoff('optional-skill-' + (installed ? 'activation' : 'remediation'),
         installed ? 'activate-optional-skill' : 'optional-skill-remediation', installed ? /Activate|activation/iu : /skill|pack/iu, {
+            ...(installed ? { counterState: 'optional-skill-activation' } : {}),
             configure: root => {
                 write(root, BUNDLE + '/live/config/optional-skill-selection-policy.json', JSON.stringify({ version: 1, mode: 'mandatory' }));
                 if (installed) fs.cpSync(path.join(root, BUNDLE, 'template/skill-packs/node-backend/skills/node-backend'),
@@ -100,17 +112,28 @@ export const COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
         })),
     handoff('full-suite-timeout', 'full-suite-timeout-repair-task', /at least two meaningful independently scoped repair child tasks/iu, {
         expectedFailingGates: ['full-suite-validation'],
-        configure: root => {
-            const file = path.join(root, BUNDLE, 'live/config/workflow-config.json');
-            const config = JSON.parse(fs.readFileSync(file, 'utf8'));
-            Object.assign(config.full_suite_validation, { timeout_ms: 1000, timeout_retry_count: 0 });
-            fs.writeFileSync(file, JSON.stringify(config));
-            write(root, 'scripts/full-suite-check.cjs', 'setTimeout(() => {}, 60000);\n');
-            // This is the disposable fixture's baseline command, configured before task entry.
-            runGit(root, ['add', 'scripts/full-suite-check.cjs']);
-            runGit(root, ['commit', '-qm', 'Seed timeout command in disposable stand fixture']);
-        }
+        configure: configureSuiteTimeout
     }),
+    ...(['singular', 'unmaterialized', 'changed-scope'] as const).map(kind => handoff('repair-child-' + kind,
+        kind === 'changed-scope' ? 'full-suite-repair-child-scope' : 'full-suite-repair-child-handoff',
+        kind === 'changed-scope' ? /scope declarations changed/iu : /parent materializes the validated handoff/iu, {
+            configure: configureSuiteTimeout, expectedFailingGates: ['full-suite-validation'],
+            disturbanceReason: 'Inspect an unadmitted timeout repair child: ' + kind,
+            inspectTask: steps => steps.some(step => step.gate === 'full-suite-validation' && step.exitCode !== 0) ? TASK + '-F1' : TASK,
+            prepare: async (root, steps, run) => {
+                if (steps.at(-1)?.gate !== 'full-suite-validation' || steps.at(-1)?.exitCode === 0) return;
+                const children = kind === 'singular' ? [1] : [1, 2];
+                queue(root, text => text.replace('Synthetic navigator walk.',
+                    'Decomposition source: orchestrator (2026-11-01); child tasks: ' + children.map(id => '`' + TASK + '-F' + id + '`').join(', ') + '.')
+                    + children.map(id => `| ${TASK}-F${id} | TODO | P1 | workflow/timeout-${id} | ${id === 1 ? 'Diagnose' : 'Repair'} full suite timeout | synthetic | 2026-11-01 | strict | Child of \`${TASK}\`. Repair scope paths: \`src/repair-child-${id}.ts\`; |\n`).join(''));
+                if (kind === 'changed-scope') {
+                    await run(['materialize-full-suite-repair-task', '--task-id', TASK,
+                        '--preflight-path', BUNDLE + '/runtime/reviews/' + TASK + '-preflight.json',
+                        '--full-suite-artifact-path', BUNDLE + '/runtime/reviews/' + TASK + '-full-suite-validation.json', '--repo-root', '.']);
+                    queue(root, text => text.replace('src/repair-child-1.ts', 'src/unapproved.ts'));
+                }
+            }
+        })),
     handoff('planned-scope', 'materialize-planned-scope', /Implement or create the planned files/iu, {
         setup: plan, expectedBlockedGate: undefined, expectedGates: ['materialize-planned-scope'],
         expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL']
@@ -138,17 +161,23 @@ export const COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
             .replace('Synthetic navigator walk.', 'Decomposition source: orchestrator (2026-11-01); child tasks: `T-WALK-1`, `T-WALK-2`.')
             + [1, 2].map(id => `| T-WALK-${id} | TODO | P1 | app | Implement status part ${id} | synthetic | 2026-11-01 | balanced | Child of \`T-WALK\`. |\n`).join(''))
     }),
-    handoff('decomposed-missing-contract', null, /restore its native split evidence/iu, {
-        setup: root => queue(root, text => text.replace('🟦 TODO', 'DECOMPOSED')
+    ...([false, true] as const).map(corrupt => handoff(corrupt ? 'decomposed-corrupt-decision' : 'decomposed-missing-contract', null,
+        corrupt ? /Cannot read.*strict-decomposition-decision.*Restore its original authenticated bytes/iu : /restore its native split evidence/iu, {
+        ...(corrupt ? { disturbanceReason: 'Corrupt the retained parent strict-decomposition decision before native navigation.' } : {}),
+        setup: root => {
+            queue(root, text => text.replace('🟦 TODO', 'DECOMPOSED')
             .replace('Synthetic navigator walk.', 'Decomposition source: orchestrator (2026-11-01); child tasks: `T-WALK-1`, `T-WALK-2`.')
-            + [1, 2].map(id => `| T-WALK-${id} | DONE | P1 | app | Implement status part ${id} | synthetic | 2026-11-01 | balanced | Child of \`T-WALK\`. |\n`).join(''))
-    }),
+            + [1, 2].map(id => `| T-WALK-${id} | DONE | P1 | app | Implement status part ${id} | synthetic | 2026-11-01 | balanced | Child of \`T-WALK\`. |\n`).join(''));
+            if (corrupt) write(root, BUNDLE + '/runtime/reviews/' + TASK + '-strict-decomposition-decision.json', '{broken');
+        }
+    })),
     handoff('test-first-red', 'test-first-expected-failure', /actual project --command/iu, {
         edits: [{ path: 'tests/app.test.ts', append: '// expected red case\n' }],
         setup: root => queue(root, text => text.replace('Synthetic navigator walk.', 'Test-first: expected-red.'))
     }),
     ...([false, true] as const).map(stale => handoff(stale ? 'test-first-red-stale' : 'test-first-current-green',
         stale ? 'test-first-expected-red-stale' : 'test-first-current-green', stale ? /fresh RED|current test bytes/iu : /current passing focused tests/iu, {
+        counterState: 'test-first-recorded-red',
         edits: [{ path: 'tests/status.test.cjs', append: [
             'const test = require("node:test"), assert = require("node:assert/strict"), fs = require("node:fs");',
             'test("status implementation", () => assert.match(fs.readFileSync("src/app.ts", "utf8"), /improved/));', ''
@@ -170,7 +199,11 @@ export const COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
             return false;
         }
     })),
-    handoff('strict-split', 'strict-decomposition-split-routing', /Create and link parent-derived/iu, {
+    ...([false, true] as const).map(unsafeWip => handoff(unsafeWip ? 'strict-split-unsafe-wip' : 'strict-split',
+        unsafeWip ? 'strict-decomposition-wip-capture' : 'strict-decomposition-split-routing',
+        unsafeWip ? /unrelated untracked files.*repair the reported scope/iu : /Create and link parent-derived/iu, {
+        ...(unsafeWip ? { disturbanceReason: 'An unrelated untracked file appears after the native split decision, before WIP capture.' }
+            : { counterState: 'strict-split-decision' }),
         profile: 'strict',
         prepare: async (root, steps, run) => {
             // Submit an explicit agent decision after the implemented scope's rule pack is loaded.
@@ -190,6 +223,7 @@ export const COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
                 '--expected-review-type', 'performance', '--expected-review-type', 'test',
                 '--atomicity-constraint', 'none',
                 '--work-package-contract-path', contract, '--repo-root', '.']);
+            if (unsafeWip) write(root, 'unrelated.txt', 'Unrelated work must remain outside the parent capture.\n');
         }
-    })
+    }))
 ];

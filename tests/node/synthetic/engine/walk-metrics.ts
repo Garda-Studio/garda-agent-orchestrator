@@ -7,6 +7,13 @@ export interface CounterBaseline {
     schema: 1;
     provenance: string;
     routes: Record<string, Record<string, CounterBudget>>;
+    /** Independently measured fixture states; only named route/counter overrides apply. */
+    states?: Record<string, { provenance: string; routes: Record<string, Record<string, CounterBudget>> }>;
+}
+
+export function counterBudgets(baseline: CounterBaseline, route: string, state?: string): Record<string, CounterBudget> | undefined {
+    const ordinary = baseline.routes[route], measuredState = state ? baseline.states?.[state]?.routes[route] : undefined;
+    return ordinary || measuredState ? { ...ordinary, ...measuredState } : undefined;
 }
 export interface Distribution { median: number; p95: number; max: number; growthPer100Events: number }
 export interface RouteMetrics {
@@ -146,7 +153,7 @@ export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: Cou
         // Fit within a scenario and project size. Mixing different tasks creates spurious history slopes.
         const scenarioGroups = new Map<string, typeof entries>();
         for (const entry of entries) {
-            const key = entry.result.scenarioId + '|' + JSON.stringify(decision(entry.step));
+            const key = entry.result.scenarioId + '|' + JSON.stringify(decision(entry.step)) + '|' + (entry.step.counterState ?? '');
             const group = scenarioGroups.get(key) ?? []; group.push(entry); scenarioGroups.set(key, group);
         }
         for (const group of scenarioGroups.values()) {
@@ -162,7 +169,7 @@ export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: Cou
             if (group.length < 2 || eventSpan === 0) continue;
             const growth = fittedGrowth(group.map(entry => ({ events: entry.step.taskEvents, value: entry.step.navigatorMs })));
             if (group.length >= 3 && eventSpan >= 50 && growth > TIME_POLICY.growthMsPer100Events) add(group.at(-1)!, 'time-growth', 'wall_ms/100events', growth, TIME_POLICY.growthMsPer100Events);
-            for (const [key, budget] of Object.entries(baseline.routes[route] ?? {})) {
+            for (const [key, budget] of Object.entries(counterBudgets(baseline, route, group[0].step.counterState) ?? {})) {
                 if (!budget.constantWithEvents) continue;
                 // Growth with event history means the SAME inputs cost more as history grows. Calls that count a
                 // different input set are different evidence states (scope files exist, a binding was written);
@@ -199,11 +206,20 @@ export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: Cou
         row.outside_core_ms.growthPer100Events = Math.max(0, ...row.growthByScenario.map(entry => entry.outside_core_ms));
         for (const key of counters) row.counters[key].growthPer100Events = Math.max(0, ...row.growthByScenario.map(entry => entry.counters[key]));
         for (const key of phases) row.phases[key].growthPer100Events = Math.max(0, ...row.growthByScenario.map(entry => entry.phases[key]));
-        if (!baseline.routes[route]) add(entries[0], 'missing-baseline', 'route', 1, 0);
-        else for (const entry of entries) for (const [key, value] of Object.entries(workCounters(entry.step))) {
-            const budget = baseline.routes[route][key];
-            if (!budget) add(entry, 'missing-baseline', key, value, 0);
-            else if (value > budget.expected + budget.tolerance) add(entry, 'counter-budget', key, value, budget.expected + budget.tolerance);
+        const missingStates = new Set<string>();
+        for (const entry of entries) {
+            const budgets = counterBudgets(baseline, route, entry.step.counterState);
+            if (!budgets) {
+                const state = entry.step.counterState ?? '';
+                if (!missingStates.has(state)) add(entry, 'missing-baseline', 'route', 1, 0);
+                missingStates.add(state);
+                continue;
+            }
+            for (const [key, value] of Object.entries(workCounters(entry.step))) {
+                const budget = budgets[key];
+                if (!budget) add(entry, 'missing-baseline', key, value, 0);
+                else if (value > budget.expected + budget.tolerance) add(entry, 'counter-budget', key, value, budget.expected + budget.tolerance);
+            }
         }
     }
     return { routes: routes.sort((a, b) => a.route.localeCompare(b.route)), anomalies };

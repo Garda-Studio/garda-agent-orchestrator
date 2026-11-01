@@ -43,7 +43,16 @@ export function resolveParentAuditNavigation(options: {
     if (!contract) {
         const source = readDecomposedTaskProvenance(entry?.notes ?? null);
         const file = joinOrchestratorPath(root, `runtime/reviews/${taskId}-strict-decomposition-decision.json`);
-        const decision: unknown = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+        let decision: unknown = null;
+        try {
+            decision = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+        } catch {
+            return { ...route('Restore unreadable parent decomposition evidence.',
+                `Cannot read native parent decision '${path.relative(root, file)}': its JSON is corrupt or the file is unreadable. `
+                    + 'Restore its original authenticated bytes, or ask the operator to repair/reset the parent task. '
+                    + 'Do not regenerate decomposition evidence or qualify child SOURCE from unauthenticated data.', null),
+                status: 'BLOCKED' as const };
+        }
         if (source.source === 'manual-agent' || source.source === 'manual-operator' || hasBoundParentCompletionPolicy(root, taskId)) {
             if (!fs.existsSync(path.join(root, '.git'))) return { ...route('Restore native parent SOURCE prerequisites.',
                 'Parent acceptance requires a native Git workspace and authenticated child SOURCE; DONE rows cannot replace them.', null), status: 'BLOCKED' as const };

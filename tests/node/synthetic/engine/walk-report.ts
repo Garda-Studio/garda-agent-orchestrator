@@ -19,7 +19,7 @@ interface GrowthBucket {
 }
 
 export interface WalkReport {
-    scenarios: Array<{ id: string; outcome: string; steps: number; taskEvents: number; reviews: string[]; terminalRoute: string; detail: string; replay: string }>;
+    scenarios: Array<{ id: string; counterState?: string; outcome: string; steps: number; taskEvents: number; reviews: string[]; terminalRoute: string; detail: string; replay: string }>;
     measurement: string;
     journals: Array<{ path: string; scenario: string; taskEvents: number }>;
     growth: GrowthBucket[];
@@ -107,7 +107,7 @@ export function buildWalkReport(results: readonly WalkResult[], findings: StandF
             const replay = target ? (target.sweep ? 'GARDA_SYNTHETIC_SEED=' + target.sweep.seed + ' ' : '')
                 + 'GARDA_SYNTHETIC_WALK_ONLY=' + target.scenarioId : 'GARDA_SYNTHETIC_WALK_LEVEL=sweep';
             return {
-            id: result.scenarioId, outcome: result.outcome, steps: result.steps.length, taskEvents: result.events.length,
+            id: result.scenarioId, counterState: result.counterState, outcome: result.outcome, steps: result.steps.length, taskEvents: result.events.length,
             reviews: result.reviews.map((review) => review.lane + ':' + review.mode),
             terminalRoute: result.steps.at(-1)?.effectResult?.route ?? result.steps.at(-1)?.route ?? '(setup)', detail: result.detail, replay
         }; }),
@@ -142,9 +142,9 @@ export function renderWalkReport(report: WalkReport): string {
             + report.coverage.blocked.filter(entry => entry.steps).length + '/' + report.coverage.blocked.length + ' BLOCKED route points. '
             + report.coverage.unaccounted.length + ' unexplained gaps. ' + report.executedSteps + ' executed steps; '
             + report.effectResults.length + ' effect-command returns recorded.', '',
-        '| Scenario | Outcome | Steps | Task events | Reviews |',
-        '|---|---|---:|---:|---|',
-        ...report.scenarios.map((entry) => '| ' + [entry.id, entry.outcome, entry.steps, entry.taskEvents, entry.reviews.join(' ')].join(' | ') + ' |'),
+        '| Scenario | Counter state | Outcome | Steps | Task events | Reviews |',
+        '|---|---|---|---:|---:|---|',
+        ...report.scenarios.map((entry) => '| ' + [entry.id, entry.counterState ?? 'ordinary', entry.outcome, entry.steps, entry.taskEvents, entry.reviews.join(' ')].join(' | ') + ' |'),
         '', '## Growth by task events and route', '',
         'Raw process timings, output, state hashes and runtime identity remain in the recorder journals linked by navigator-walk.json. These buckets add the event counts the recorder does not know. Compare the same scenario and route; different routes and states are not interchangeable.', '',
         '| Scenario | Route/lane | Task events | Calls | Wall/core/outside core median, ms | Inclusive phases, average ms |',

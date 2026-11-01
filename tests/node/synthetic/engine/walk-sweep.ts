@@ -251,6 +251,6 @@ export function isActionableIntegrityRefusal(output: string, rejectedGate?: stri
     const closedCycleRestart = rejectedGate === 'restart-review-cycle'
         && /restart-review-cycle cannot continue after the current task-mode cycle already reached '(?:REVIEW_GATE_PASSED(?:_WITH_OVERRIDE)?|COMPLETION_GATE_PASSED)'/u.test(output)
         && /Run restart-coherent-cycle to begin a fresh coherent cycle from task entry before rebuilding review contexts\./u.test(output);
-    return (closedReviewStage || closedCycleRestart || /integrity|authentic|stale|immutable|corrupt|missing|mismatch|not found|ENOENT|unreadable|malformed|requires a readable|must contain valid/iu.test(output))
+    return (closedReviewStage || closedCycleRestart || /integrity|authentic|stale|immutable|corrupt|missing|mismatch|not found|ENOENT|unreadable|malformed|invalid JSON|requires a readable|must contain valid/iu.test(output))
         && hasHumanRecovery(output, rejectedGate);
 }

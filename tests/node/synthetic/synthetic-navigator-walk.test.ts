@@ -13,6 +13,7 @@ import { anomalyFindings } from './engine/walk-metrics';
 import { buildSweepScenarios, sweepApplicability, type SweepInjection } from './engine/walk-sweep';
 import { WALK_SCENARIOS } from './engine/walk-scenarios';
 import { walkRunPlan } from './engine/walk-plan';
+import { EXTERNAL_NAVIGATION_SOURCES } from './engine/walk-routes';
 
 const REPORT_ROOT = path.resolve(process.env.GARDA_SYNTHETIC_WALK_REPORT || fs.mkdtempSync(path.join(os.tmpdir(), 'garda-walk-report-')));
 // A discovery run sets none of the walk variables and therefore walks the sample only.
@@ -22,8 +23,10 @@ interface WorkItem { baseline: string; variants?: Array<{ id: string; injection:
 
 function retainRunInputs(): void {
     const files = ['tests/node/synthetic/README.md', 'tests/node/synthetic/synthetic-navigator-walk.test.ts',
-        'tests/node/synthetic/walk-counter-baseline.json', 'tests/node/synthetic/known-walk-findings.json',
+        'tests/node/synthetic/walk-counter-baseline.json', 'tests/node/synthetic/walk-counter-calibration-evidence.json',
+        'tests/node/synthetic/known-walk-findings.json',
         'tests/node/synthetic/known-uncovered-routes.json',
+        ...EXTERNAL_NAVIGATION_SOURCES,
         ...fs.readdirSync('tests/node/synthetic/engine').filter(file => file.endsWith('.ts')).map(file => 'tests/node/synthetic/engine/' + file),
         ...execFileSync('git', ['diff', '--name-only', '--', 'src'], { encoding: 'utf8', windowsHide: true }).trim().split(/\r?\n/u).filter(Boolean)];
     const digests: Record<string, string> = {};

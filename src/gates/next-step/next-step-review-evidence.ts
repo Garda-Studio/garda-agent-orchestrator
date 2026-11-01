@@ -1,3 +1,4 @@
+import { findLostReviewGateEvidence } from '../review/review-artifact-recovery';
 import { readInvocationVerifiedEventIndex, readTaskTimelineRouteQuery } from '../../gate-runtime/timeline/task-events-integrity';
 import { routePreparedAfter, routeLatestLane, routeLatestReuse, routeHasBoundedEvents, type TaskRouteQuery } from '../../gate-runtime/timeline/task-route-query';
 import { countNextStepWork } from '../../core/next-step-measurement';
@@ -486,7 +487,7 @@ export function findReviewGateStaleUpstreamRecovery(params: {
     requiredReviews: Record<string, boolean>;
     policyMode: EffectiveReviewExecutionPolicyMode;
     reviewStates: readonly ReviewArtifactState[];
-}): ({ kind: 'dependency-order'; violation: string } | {
+}): ({ kind: 'dependency-order' | 'lost-review-evidence'; violation: string } | {
     kind: 'stale-upstream'; downstreamReviewType: string; upstreamState: ReviewArtifactState; upstreamReviewType: string;
     latestReviewGateFailureSequence: number;
 }) | null {
@@ -523,6 +524,8 @@ export function findReviewGateStaleUpstreamRecovery(params: {
     const orderViolation = getStringArrayField(failureDetails.violations).find(violation =>
         /^Required review '[^']+' started before upstream review '[^']+' completed\. Downstream review dependency order is invalid\.$/u.test(violation));
     if (orderViolation) return { kind: 'dependency-order', violation: orderViolation };
+    const lostEvidence = findLostReviewGateEvidence(getStringArrayField(failureDetails.violations));
+    if (lostEvidence) return { kind: 'lost-review-evidence', violation: lostEvidence };
     if (latestReviewGateFailureIsAuthorshipAttestationOnly(
         params.eventsRoot,
         params.taskId,
