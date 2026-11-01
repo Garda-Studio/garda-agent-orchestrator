@@ -34,5 +34,5 @@ export function walkRunPlan(env: NodeJS.ProcessEnv, scenarioIds: readonly string
         : !disturbance && (level !== 'sample' || SAMPLE_WALK_SCENARIOS.includes(id)));
     return { level, jobs, only, disturbance, scenarioIds: selected,
         runSweep: level === 'sweep' || !!disturbance || !!only?.some(id => id.startsWith('sweep-')),
-        timeoutMs: level === 'sample' && !only && !disturbance ? 1_800_000 : 7_200_000 };
+        timeoutMs: level === 'sample' && !only && !disturbance ? 1_800_000 : level === 'sweep' ? 43_200_000 : 7_200_000 };
 }

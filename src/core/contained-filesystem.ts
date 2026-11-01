@@ -186,6 +186,11 @@ export function copyContainedFile(
         if (observed.dev !== source.dev || observed.ino !== source.ino || observed.nlink !== 1) {
             throw new Error(`Copy source identity changed: ${sourcePath}`);
         }
+        // Windows CopyFile keeps the source modification time; POSIX copies stamp the copy time.
+        // Keep the source time everywhere so reproducible archive times survive a bundle sync.
+        if (fs.lstatSync(tempPath).mtimeMs !== observed.mtimeMs) {
+            fs.utimesSync(tempPath, observed.atimeMs / 1000, observed.mtimeMs / 1000);
+        }
     }, false, onReplaced);
 }
 
