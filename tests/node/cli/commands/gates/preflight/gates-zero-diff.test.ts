@@ -16,7 +16,7 @@ import {
     runTaskAuditSummaryCommand
 } from '../../../../../../src/cli/commands/gates';
 import { runCompletionGate } from '../../../../../../src/gates/completion';
-import { appendTaskEvent } from '../../../../../../src/gate-runtime/task-events';
+import { acquireFilesystemLock, appendTaskEvent, releaseFilesystemLock } from '../../../../../../src/gate-runtime/task-events';
 import { buildDefaultWorkflowConfig } from '../../../../../../src/core/workflow-config';
 import {
     bindFixtureEffectiveReviewSnapshot,
@@ -696,6 +696,28 @@ describe('cli/commands/gates', () => {
         assert.ok(!auditResult.rendered.includes('[ ] compile-gate'));
 
         fs.rmSync(repoRoot, { recursive: true, force: true });
+    });
+
+    it('refuses to acknowledge a no-op whose native event append failed, then accepts an explicit retry', { concurrency: false }, async () => {
+        const taskId = 'T-no-op-publication';
+        const { repoRoot, preflightPath } = await setupZeroDiffReviewGateFixture(taskId);
+        const timelinePath = path.join(repoRoot, 'garda-agent-orchestrator/runtime/task-events', taskId + '.jsonl');
+        const before = fs.readFileSync(timelinePath);
+        const lock = acquireFilesystemLock(path.join(path.dirname(timelinePath), '.' + taskId + '.lock'), { projectRoot: repoRoot });
+        const options = { repoRoot, taskId, preflightPath, classification: 'ALREADY_DONE',
+            reason: 'The current baseline already satisfies this zero-diff closeout.', emitMetrics: false };
+        try {
+            const refused = runRecordNoOpCommand(options);
+            assert.equal(refused.exitCode, EXIT_GATE_FAILURE);
+            assert.match(refused.outputLines.join('\n'), /NO_OP_RECORDING_BLOCKED.*NO_OP_RECORDED could not be authenticated.*release its obstructing lock.*rerun record-no-op/su);
+            assert.ok(!refused.outputLines.includes('NO_OP_RECORDED'));
+            assert.deepEqual(fs.readFileSync(timelinePath), before);
+            assert.ok(fs.existsSync(path.join(getReviewsRoot(repoRoot), taskId + '-no-op.json')), 'Retain failed publication evidence');
+        } finally { releaseFilesystemLock(lock.handle); }
+        const retried = runRecordNoOpCommand(options);
+        assert.equal(retried.exitCode, 0);
+        const events = fs.readFileSync(timelinePath, 'utf8').trim().split('\n').map(line => JSON.parse(line) as { event_type: string });
+        assert.equal(events.filter(event => event.event_type === 'NO_OP_RECORDED').length, 1);
     });
 
     it('keeps suppressed zero-diff reviews inside the review gate until audited no-op is recorded', { concurrency: false }, async () => {

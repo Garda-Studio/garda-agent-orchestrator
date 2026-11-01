@@ -19349,6 +19349,316 @@
           }
         }
       }
+    },
+    "declared-recipe-docs-only": {
+      "provenance": "Separately measured native workflow-approved recipe state at 6a1b5a54; garda-green-sweep-final/full-job-6; independently checked with five additional authenticated events at unchanged route/input state in garda-last72-calibration-probes.json. Constant growth allowance remains zero.",
+      "routes": {
+        "BLOCKED/bind-rule-pack-to-preflight": {
+          "file_hash:file": {
+            "expected": 19,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:existsSync": {
+            "expected": 685,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 57,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 595,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync": {
+            "expected": 52,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 522,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/classify-change": {
+          "file_hash:file": {
+            "expected": 14.5,
+            "tolerance": 5,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 45.5,
+            "tolerance": 12,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 454.5,
+            "tolerance": 125,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 417.5,
+            "tolerance": 108,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/enter-task-mode": {
+          "file_probes:realpathSync.native": {
+            "expected": 280,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/load-rule-pack": {
+          "timeline_capture:file": {
+            "expected": 1.5,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 1.5,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 1.5,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 1.5,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        }
+      }
+    },
+    "declared-recipe-reviewed": {
+      "provenance": "Separately measured native workflow-approved recipe state at 6a1b5a54; garda-green-sweep-final/full-job-7; independently checked with five additional authenticated events at unchanged route/input state in garda-last72-calibration-probes.json. Constant growth allowance remains zero.",
+      "routes": {
+        "BLOCKED/classify-change": {
+          "file_hash:file": {
+            "expected": 15.5,
+            "tolerance": 5,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:existsSync": {
+            "expected": 554,
+            "tolerance": 175,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 47.5,
+            "tolerance": 12,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 461,
+            "tolerance": 125,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 427.5,
+            "tolerance": 108,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/compile-gate": {
+          "file_hash:file": {
+            "expected": 24,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 67,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 738,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/enter-task-mode": {
+          "file_probes:realpathSync.native": {
+            "expected": 280,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/handshake-diagnostics": {
+          "file_hash:file": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 30,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 306,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 146,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/load-rule-pack": {
+          "file_probes:lstatSync": {
+            "expected": 566,
+            "tolerance": 92,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 9,
+            "tolerance": 4,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 9,
+            "tolerance": 4,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "visit:timeline_cloned_event": {
+            "expected": 9,
+            "tolerance": 4,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 9,
+            "tolerance": 4,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/next-step-effect": {
+          "timeline_capture:file": {
+            "expected": 1.5,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 1.5,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 1.5,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 1.5,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/run-intermediate-command": {
+          "file_probes:lstatSync": {
+            "expected": 652,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 15,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 15,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "visit:timeline_cloned_event": {
+            "expected": 15,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 15,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/shell-smoke-preflight": {
+          "file_hash:file": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 32,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 313,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 147,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        }
+      }
     }
   }
 }

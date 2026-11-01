@@ -8,7 +8,7 @@ import { Session } from 'node:inspector';
 import { beginRouteObservation, reachedRoutePoints } from './walk-routes';
 import { captureArtifactReads, disturbanceId, hasHumanRecovery, isActionableIntegrityRefusal, mutateSweepFile, type ArtifactRead, type SweepInjection } from './walk-sweep';
 import { restoreWalkCheckpoint } from './walk-checkpoint';
-import { walkWorkspaceFingerprint, WalkProgressGuard } from './walk-progress';
+import { walkWorkspaceFingerprint, walkNonGitWorkspaceFingerprint, WalkProgressGuard } from './walk-progress';
 import { captureWalkOutput as hideConsole } from './walk-output';
 
 import { DEFAULT_BUNDLE_NAME } from '../../../../src/core/constants';
@@ -25,6 +25,7 @@ import type { StandFinding } from '../../../../scripts/node-foundation/synthetic
 import { runDiagnostics, type DiagnosticRecord } from '../../../../scripts/node-foundation/diagnose-next-step';
 import { initializeGitRepo, runGit } from '../../cli/commands/gate-test-helpers';
 import { validationDigest } from '../../../../src/core/project-validation-identity';
+import { readProjectValidationAuthority } from '../../../../src/core/project-validation-authority';
 import { retainedNativeCaseOutput } from '../../../../src/gates/review/native-case-semantics';
 import type { ReviewCoverageContract } from '../../../../src/gates/review/review-coverage-ledger';
 import {
@@ -57,6 +58,7 @@ export type WalkDisturbance =
     | { kind: 'late-edit'; gate: string; edit: WalkEdit }
     | { kind: 'broken-report'; lane: string }
     | { kind: 'invalid-report-shape'; lane: string }
+    | { kind: 'missing-report-semantics'; lane: string }
     | { kind: 'fast-reviewer'; lane: string }
     | { kind: 'after-done-edit'; edit: WalkEdit };
 
@@ -330,6 +332,7 @@ export async function createWalkTemplate(sourceRoot: string): Promise<string> {
 }
 
 function hashWorkspace(repoRoot: string): string {
+    if (!fs.existsSync(path.join(repoRoot, '.git'))) return walkNonGitWorkspaceFingerprint(repoRoot);
     return walkWorkspaceFingerprint(repoRoot,
         runGit(repoRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all']).stdout,
         runGit(repoRoot, ['diff']).stdout);
@@ -507,9 +510,11 @@ export function isWalkEffectReinspection(error: unknown): boolean {
     return error instanceof NextStepEffectPlanStaleError;
 }
 
-/** A fixture's calibration applies only after its real admission event, never to the earlier ordinary steps. */
+/** A fixture's calibration applies only after native admission, never from its scenario label alone. */
 export function admittedCounterState(state: string | undefined, events: WalkResult['events'], taskId = WALK_TASK_ID,
-    parentEvents: WalkResult['events'] = []): string | undefined {
+    parentEvents: WalkResult['events'] = [], declaredRecipeAdmitted = false): string | undefined {
+    // A recipe is admitted by workflow set before task entry, rather than by a task timeline event.
+    if (state === 'declared-recipe-reviewed' || state === 'declared-recipe-docs-only') return declaredRecipeAdmitted ? state : undefined;
     // Inspecting a not-yet-entered child already authenticates its admitted parent's evidence.
     // Its own TASK_MODE_ENTERED is later; it is not the boundary that introduces these inputs.
     const parentAdmission = state === 'native-child-tree' ? 'STRICT_DECOMPOSITION_DECISION_RECORDED'
@@ -542,11 +547,14 @@ function completeReviewer(context: WalkContext, command: string, lane: string): 
     if (!takeDisturbance(context, 'fast-reviewer', lane)) clockOffsetMs += REVIEWER_WORK_MS;
     writeReviewerReport(context.repoRoot, command, lane,
         takeDisturbance(context, 'broken-report', lane) ? 'broken' : failed ? 'failed' : 'clean', context.scenario);
-    if (takeDisturbance(context, 'invalid-report-shape', lane)) {
+    const invalidShape = takeDisturbance(context, 'invalid-report-shape', lane);
+    const missingSemantics = takeDisturbance(context, 'missing-report-semantics', lane);
+    if (invalidShape || missingSemantics) {
         const launchPath = path.resolve(context.repoRoot, argumentValue(command, '--reviewer-launch-artifact-path'));
         const launch = JSON.parse(fs.readFileSync(launchPath, 'utf8')) as { review_output_path: string };
         const report = JSON.parse(fs.readFileSync(launch.review_output_path, 'utf8')) as Record<string, unknown>;
-        report.unexpected = true;
+        if (missingSemantics) report.findings = null;
+        else report.unexpected = true;
         fs.writeFileSync(launch.review_output_path, JSON.stringify(report, null, 2) + '\n');
         const now = new Date(); fs.utimesSync(launch.review_output_path, now, now);
     }
@@ -714,7 +722,9 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
             exitCode: null, output: '', reason: result.reason || '', taskEvents, workspaceSha256, measurement,
             counterState: admittedCounterState(context.scenario.counterState, taskEventRecords, taskId,
                 taskId !== WALK_TASK_ID && context.scenario.counterState?.endsWith('child-tree')
-                    ? inspectWalkTaskEvents(repoRoot).events : []),
+                    ? inspectWalkTaskEvents(repoRoot).events : [],
+                context.scenario.counterState?.startsWith('declared-recipe-')
+                    ? readProjectValidationAuthority(repoRoot) !== null : false),
             ...(eventInspection.error ? { eventReadError: eventInspection.error } : {}),
             ...(preparation.length ? { preparation } : {}),
             ...(diagnostic ? { diagnostic } : {})

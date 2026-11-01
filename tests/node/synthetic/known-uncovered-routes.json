@@ -1,5 +1,41 @@
 [
   {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:509:16",
+    "reason": "Dormant duplicate in the current native command graph. findReviewGateStaleContextPrecheckRecovery (next-step-review-evidence.ts:585) selects only a required state for which reviewStateHasSatisfiedEvidence is false. The earlier active-review launch plan uses that same predicate and routes an unsatisfied lane before post-review routes. Its linkage/override satisfaction exceptions require reviewGateAlreadyPassed, but resolveStaleContextRecoveryDecisionRoute explicitly disables this helper when that flag is true. The other exception, semanticResumeReusable, requires a committed semantic-cycle manifest; its sole writer executeSemanticCycleRebindTransaction has no production callers anywhere under src (only its exported definition). No native command can publish that dormant transaction. Thus current native gate execution cannot reach either scoped-metadata variant of this post-review fallback; injecting a manifest would be fabricated coverage."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:522:12",
+    "reason": "Dormant duplicate in the current native command graph, with the same proof as :509:16. The helper requires a required review with unsatisfied ordinary evidence; the earlier active-review plan consumes it. Linkage/override exceptions require reviewGateAlreadyPassed, which disables this post-review helper. Semantic-cycle satisfaction requires a committed manifest, but executeSemanticCycleRebindTransaction has no production caller under src. Scoped metadata readiness selects :509 versus :522 only after this unreachable current-command predicate; no native gate is skipped or transaction evidence fabricated to cover it."
+  },
+  {
+    "id": "src/gates/next-step/next-step-pre-review-routing.ts:121:20",
+    "reason": "Unreachable from current native task-mode/preflight publications. preflightTouchesProtectedControlPlane reads changed_protected_files/protected_control_plane_changed. compile-flow-classify.ts:825-865 computes those fields and rejects nonempty protected scope unless the authenticated task-mode evidence has orchestrator_work=true; :988-989 throws before the preflight file/event publication. A subsequent native entry removing that authority is later than the retained preflight and is returned by the preceding preflightCycleReadiness branch (next-step-doc-closeout-readiness.ts:477-486). Thus the protected-preflight plus unauthorised-current-entry combination cannot reach this duplicate self-guard branch without substituting unauthenticated task-mode/preflight data or retained historical evidence. Current protected workspace drift is covered at the earlier live-workspace guard."
+  },
+  {
+    "id": "src/gates/next-step/next-step-pre-review-routing.ts:133:16",
+    "reason": "Unreachable from current native task-mode/preflight publications, for the same producer contradiction as :121:20. compile-flow-classify.ts:825-865 sets both protected trigger fields and refuses protected scope without task-mode orchestrator_work=true, then :988-989 throws before publishing. A native re-entry removing authority makes the preflight older than TASK_MODE_ENTERED and the preceding preflightCycleReadiness branch returns first. Changing the self-guard setting only chooses between these two duplicate branches; it cannot satisfy their unreachable shared predicate. No authenticated artifact is fabricated to manufacture the combination."
+  },
+  {
+    "id": "src/gates/next-step/next-step-pre-review-routing.ts:217:16",
+    "reason": "Dead duplicate for a current native timeline: this branch needs both stale workspace and failed coherent-cycle readiness, after the workspaceRefreshRecovery branch. next-step.ts:3732-3734 calls readPendingPreflightRefresh for a stale workspace; next-step-preflight-recovery.ts:836-881 returns a concrete recovery for every valid nonempty timeline containing a coherent-cycle boundary, so the earlier branch consumes it. If there is no boundary, readCoherentCycleReadiness only requires the preflight's earlier ordered handshake/shell-smoke, which current classify-change enforces at compile-flow-classify.ts:905-932 before publication. If the timeline is empty/unreadable or has no preflight, coherent readiness is true. Therefore neither boundary/no-boundary case can select this fallback from current native gate output."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:248:20",
+    "reason": "Requires the same interrupted native correction publication/provider-controller boundary as the existing :259:16 transport exemption, plus loss of the authenticated reviewer identity before inspection. The enclosing pending-transport predicate requires a retained correction handoff between authenticated writes; ordinary awaited record-review-result finishes that publication, so merely losing its launch artifact reaches the separately covered :274:20 restart route. This is an interrupted publication prerequisite, not dead code; no intermediate authenticated handoff or identity binding is forged."
+  },
+  {
+    "id": "src/gates/next-step/next-step-full-suite-routing.ts:315:16",
+    "reason": "Requires a native full-suite invocation still running while a second process inspects next-step (or an OS process-identity query that cannot verify that owner). The route requires a bound run marker and gateProcessAlive !== false. This stand awaits the whole native full-suite command before inspecting; normal return publishes a terminal artifact and removes its marker. Its timeout case also finishes native process-tree cleanup before inspection. An invented PID/run marker would not establish an authenticated live owner. This is the same real concurrent execution prerequisite as the exempt await-project-validation route, not dead code."
+  },
+  {
+    "id": "src/gates/next-step/next-step-full-suite-routing.ts:365:12",
+    "reason": "Requires external interruption of the actual full-suite gate owner after it durably writes a cycle-bound run marker and before terminal publication/cleanup, followed by a native process scan proving that owner dead. Graceful timeout/failure in the awaited stand command runs cleanup and is covered separately; deleting a terminal report does not recreate an interrupted owner. The surviving marker, child PID and descendant scan are OS-owned provenance and must not be fabricated. This is a process-crash/concurrent-inspector boundary, not dead code."
+  },
+  {
+    "id": "src/gates/next-step/next-step-pre-review-routing.ts:230:20",
+    "reason": "Legacy preflight format only; unreachable from the current native classifier. This object requires workspaceReadiness.awaitingMaterializedPlannedScope. The only producer (next-step-preflight-workspace-readiness.ts:696-706) requires !hasActualChangedFiles; :438 defines that as !Array.isArray(metrics.actual_changed_files). compile-flow-classify.ts:546 unconditionally sets metrics.actual_changed_files to the native workspace snapshot's changed_files array before publishing every current preflight, including an empty array for a clean planned scope. Thus the producer's condition is false for all current emitted artifacts. The native clean planned-scope scenario reaches the separate pre-implementation materialize-planned-scope route. Deleting the field would fabricate a historical preflight rather than cover this compatibility branch."
+  },
+  {
     "id": "src/gates/next-step/next-step-validation-routes.ts:39:26",
     "reason": "Dead native fallback. Its sole readiness producer supplies current, structurally BOUND, non-REJECTED phases. project-validation-recipes.ts rejects an empty recipe list. quality-checklist-validation-phases.ts derives declared execution as OBSERVED iff every nonempty execution is observed, REJECTED if any is rejected, and PENDING otherwise; its task-command variant emits exactly one execution with that same state. After this route excludes OBSERVED, at least one execution must therefore be PENDING, so the preceding selector cannot return undefined. No malformed phase object is fabricated to reach the fallback."
   },

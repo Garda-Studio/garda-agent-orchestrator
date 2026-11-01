@@ -37,6 +37,7 @@ function obstructQueuePublication(root: string): void {
 export const EVIDENCE_EDGE_WALK_SCENARIOS: readonly WalkScenario[] = [
     {
         id: 'coverage-docs-only-validation-conflict', profile: 'docs-only',
+        counterState: 'declared-recipe-docs-only',
         edits: [{ path: 'docs/guide.md', append: 'Clarify the documented contract.\n' }],
         expectedReviews: {}, expectedModes: [], expectedBlockedGate: 'project-validation-evidence',
         expectedGuidance: /Task\/validation contract conflict:.*docs-only.*Ask the operator to resolve the task scope or validation contract/u,
@@ -50,6 +51,7 @@ export const EVIDENCE_EDGE_WALK_SCENARIOS: readonly WalkScenario[] = [
     },
     {
         ...CLEAN, id: 'coverage-declared-recipe', configure: configureDeclaredRecipe,
+        counterState: 'declared-recipe-reviewed',
         expectedGates: ['run-intermediate-command'], expectedFailingGates: ['run-intermediate-command'],
         prepare: async (root, steps) => {
             if (!steps.length) handleSet({ targetRoot: root, projectValidationContract: 'recipes.json',

@@ -10,12 +10,30 @@ import { buildWalkReport } from '../synthetic/engine/walk-report';
 import { applicableDisturbances, artifactKind, buildSweepScenarios, captureArtifactReads, hasHumanRecovery, isActionableIntegrityRefusal, mutateSweepFile } from '../synthetic/engine/walk-sweep';
 import type { WalkResult, WalkScenario, WalkStep } from '../synthetic/engine/navigator-walk';
 import { restoreWalkCheckpoint } from '../synthetic/engine/walk-checkpoint';
-import { walkWorkspaceFingerprint, WalkProgressGuard } from '../synthetic/engine/walk-progress';
+import { walkWorkspaceFingerprint, walkNonGitWorkspaceFingerprint, WalkProgressGuard } from '../synthetic/engine/walk-progress';
 import { admittedCounterState, compareWalk, fillProviderValues, inspectWalkTaskEvents, isExpectedWalkRefusal, isWalkEffectReinspection, scenarioDisturbanceLabels, WALK_PROVIDER } from '../synthetic/engine/navigator-walk';
 import { quoteProviderForCommand, usesPowerShellEnvironmentSyntax } from '../../../src/gates/next-step/next-step-lifecycle-command-builders';
 import { SAMPLE_WALK_SCENARIOS, walkRunPlan } from '../synthetic/engine/walk-plan';
 import { WALK_SCENARIOS } from '../synthetic/engine/walk-scenarios';
 import { captureWalkOutput } from '../synthetic/engine/walk-output';
+
+test('non-Git refusal progress hashes source changes but not runtime bookkeeping', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-non-git-progress-'));
+    try {
+        fs.writeFileSync(path.join(root, 'source.ts'), 'original');
+        const runtime = path.join(root, 'garda-agent-orchestrator/runtime');
+        fs.mkdirSync(runtime, { recursive: true });
+        const first = walkNonGitWorkspaceFingerprint(root);
+        fs.writeFileSync(path.join(runtime, 'task-events.jsonl'), 'metadata');
+        assert.equal(walkNonGitWorkspaceFingerprint(root), first);
+        fs.writeFileSync(path.join(root, 'source.ts'), 'changed');
+        assert.notEqual(walkNonGitWorkspaceFingerprint(root), first);
+        fs.writeFileSync(path.join(root, 'source.ts'), 'original');
+        assert.equal(walkNonGitWorkspaceFingerprint(root), first);
+        fs.renameSync(path.join(root, 'source.ts'), path.join(root, 'renamed.ts'));
+        assert.notEqual(walkNonGitWorkspaceFingerprint(root), first);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
 
 test('route extraction handles executable assignments and conditional gates, ignoring comments, types and event labels', () => {
     const inventory = extractRoutes(`
@@ -224,6 +242,12 @@ test('separately measured states leave ordinary budgets and constant-work growth
 });
 
 test('a calibration family cannot raise budgets before its native state admission', () => {
+    for (const state of ['declared-recipe-reviewed', 'declared-recipe-docs-only']) {
+        assert.equal(admittedCounterState(state, []), undefined);
+        assert.equal(admittedCounterState(state, [{ type: 'TASK_MODE_ENTERED', details: {} }]), undefined);
+        assert.equal(admittedCounterState(state, [], 'T-WALK', [], true), state,
+            'Audited workflow admission precedes task entry; a scenario label or task entry alone is insufficient');
+    }
     assert.equal(admittedCounterState('test-first-recorded-red', []), undefined);
     const red = [{ type: 'TEST_FIRST_EXPECTED_FAILURE_RECORDED', details: {} }];
     assert.equal(admittedCounterState('test-first-recorded-red', red), 'test-first-recorded-red');
