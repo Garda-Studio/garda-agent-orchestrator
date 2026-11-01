@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "provenance": "Initial undisturbed Windows Node 24 calibration: garda-walk-full-initial, 78 scenarios / 3478 calls. Per-call median plus observed spread; constant boundary counters retain zero growth allowance. Only subprocess, file probes, hashes, payload reads and timeline work are budgeted; all raw instrumentation remains in traces. Not calibrated on disturbed runs. Added post-DONE drift from the independently expected new-path refusal; existing budgets unchanged. Added three previously absent one-step operator-input handoff routes from garda-handoff-precheck-results.json (Windows, Node 24.22.1); existing route budgets unchanged. Added the previously omitted quality-checklist-rework evidence state: garda-stage-b-calibration-before, HEAD 2d074b6f, Windows Node 24.22.1, 36 calls, DONE; only its 26 observed overruns on classify-change (9), bind-rule-pack-to-preflight (13), compile-gate (4). Independent history-only probe garda-rework-history-probe.json: 14 to 19 events, identical hash inputs, hashes 16, payload reads 292, Git 18 and ACL 7 unchanged. All other budgets and all constant/growth declarations unchanged. Stage C: added 11 previously uncalibrated routes and four separately measured fixture states. Existing route entries are unchanged. History-only evidence and the justified 20-vs-18 Git count are retained in walk-counter-calibration-evidence.json. Added three native coverage routes (separate code/test invocation and review-cycle attempt guard): five added events leave constant counters unchanged. Evidence in walk-counter-calibration-evidence.json; original budgets unchanged.",
+  "provenance": "Initial undisturbed Windows Node 24 calibration: garda-walk-full-initial, 78 scenarios / 3478 calls. Per-call median plus observed spread; constant boundary counters retain zero growth allowance. Only subprocess, file probes, hashes, payload reads and timeline work are budgeted; all raw instrumentation remains in traces. Not calibrated on disturbed runs. Added post-DONE drift from the independently expected new-path refusal; existing budgets unchanged. Added three previously absent one-step operator-input handoff routes from garda-handoff-precheck-results.json (Windows, Node 24.22.1); existing route budgets unchanged. Added the previously omitted quality-checklist-rework evidence state: garda-stage-b-calibration-before, HEAD 2d074b6f, Windows Node 24.22.1, 36 calls, DONE; only its 26 observed overruns on classify-change (9), bind-rule-pack-to-preflight (13), compile-gate (4). Independent history-only probe garda-rework-history-probe.json: 14 to 19 events, identical hash inputs, hashes 16, payload reads 292, Git 18 and ACL 7 unchanged. All other budgets and all constant/growth declarations unchanged. Stage C: added 11 previously uncalibrated routes and four separately measured fixture states. Existing route entries are unchanged. History-only evidence and the justified 20-vs-18 Git count are retained in walk-counter-calibration-evidence.json. Added three native coverage routes (separate code/test invocation and review-cycle attempt guard): five added events leave constant counters unchanged. Evidence in walk-counter-calibration-evidence.json; original budgets unchanged. Finish: explicit numeric-width and source-set allowances for six existing findings, authorized by the finish brief; derivation and exact previous limits in walk-counter-calibration-evidence.json.finishTolerance. No expected value or constant-work growth tolerance changed.",
   "routes": {
     "BLOCKED/bind-rule-pack-to-preflight": {
       "file_hash:file": {
@@ -71,7 +71,7 @@
       },
       "timeline_bytes": {
         "expected": 78939,
-        "tolerance": 27933,
+        "tolerance": 32029,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -205,7 +205,7 @@
       },
       "timeline_bytes": {
         "expected": 311129,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -345,7 +345,7 @@
       },
       "timeline_bytes": {
         "expected": 124379,
-        "tolerance": 820466,
+        "tolerance": 824562,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -485,7 +485,7 @@
       },
       "timeline_bytes": {
         "expected": 363268,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -625,7 +625,7 @@
       },
       "timeline_bytes": {
         "expected": 310963,
-        "tolerance": 259880,
+        "tolerance": 263976,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -765,7 +765,7 @@
       },
       "timeline_bytes": {
         "expected": 311890,
-        "tolerance": 582,
+        "tolerance": 4678,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -905,7 +905,7 @@
       },
       "timeline_bytes": {
         "expected": 311287,
-        "tolerance": 68066,
+        "tolerance": 72162,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -1045,7 +1045,7 @@
       },
       "timeline_bytes": {
         "expected": 174842,
-        "tolerance": 440953,
+        "tolerance": 445049,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -1185,7 +1185,7 @@
       },
       "timeline_bytes": {
         "expected": 311697,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -1325,7 +1325,7 @@
       },
       "timeline_bytes": {
         "expected": 311655,
-        "tolerance": 281563,
+        "tolerance": 285659,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -1465,7 +1465,7 @@
       },
       "timeline_bytes": {
         "expected": 228674,
-        "tolerance": 769456,
+        "tolerance": 773552,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -1605,7 +1605,7 @@
       },
       "timeline_bytes": {
         "expected": 177644,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -1745,7 +1745,7 @@
       },
       "timeline_bytes": {
         "expected": 173007,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -1885,7 +1885,7 @@
       },
       "timeline_bytes": {
         "expected": 173086,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2025,7 +2025,7 @@
       },
       "timeline_bytes": {
         "expected": 173085,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2159,7 +2159,7 @@
       },
       "timeline_bytes": {
         "expected": 32731,
-        "tolerance": 51020,
+        "tolerance": 55116,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2287,7 +2287,7 @@
       },
       "timeline_bytes": {
         "expected": 83645,
-        "tolerance": 32628,
+        "tolerance": 36724,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2427,7 +2427,7 @@
       },
       "timeline_bytes": {
         "expected": 346537,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2567,7 +2567,7 @@
       },
       "timeline_bytes": {
         "expected": 156928,
-        "tolerance": 823341,
+        "tolerance": 827437,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2707,7 +2707,7 @@
       },
       "timeline_bytes": {
         "expected": 400225,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2847,7 +2847,7 @@
       },
       "timeline_bytes": {
         "expected": 217549,
-        "tolerance": 128708,
+        "tolerance": 132804,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2987,7 +2987,7 @@
       },
       "timeline_bytes": {
         "expected": 347664,
-        "tolerance": 579,
+        "tolerance": 4675,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -3127,7 +3127,7 @@
       },
       "timeline_bytes": {
         "expected": 346749,
-        "tolerance": 68063,
+        "tolerance": 72159,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -3267,7 +3267,7 @@
       },
       "timeline_bytes": {
         "expected": 210649,
-        "tolerance": 440990,
+        "tolerance": 445086,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -3407,7 +3407,7 @@
       },
       "timeline_bytes": {
         "expected": 347351,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -3547,7 +3547,7 @@
       },
       "timeline_bytes": {
         "expected": 271029,
-        "tolerance": 113351,
+        "tolerance": 117447,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -3687,7 +3687,7 @@
       },
       "timeline_bytes": {
         "expected": 264049,
-        "tolerance": 769505,
+        "tolerance": 773601,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -3821,7 +3821,7 @@
       },
       "timeline_bytes": {
         "expected": 364404,
-        "tolerance": 697005,
+        "tolerance": 701101,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -3961,7 +3961,7 @@
       },
       "timeline_bytes": {
         "expected": 362779,
-        "tolerance": 696965,
+        "tolerance": 701061,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -4089,7 +4089,7 @@
       },
       "timeline_bytes": {
         "expected": 0,
-        "tolerance": 27643,
+        "tolerance": 31739,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -4217,7 +4217,7 @@
       },
       "timeline_bytes": {
         "expected": 123235,
-        "tolerance": 817851,
+        "tolerance": 821947,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -4345,7 +4345,7 @@
       },
       "timeline_bytes": {
         "expected": 30369,
-        "tolerance": 728,
+        "tolerance": 4824,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -4473,7 +4473,7 @@
       },
       "timeline_bytes": {
         "expected": 57191,
-        "tolerance": 857197,
+        "tolerance": 861293,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -4607,7 +4607,7 @@
       },
       "timeline_bytes": {
         "expected": 53937,
-        "tolerance": 29758,
+        "tolerance": 33854,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -4735,7 +4735,7 @@
       },
       "timeline_bytes": {
         "expected": 34553,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -4857,7 +4857,7 @@
       },
       "timeline_bytes": {
         "expected": 55468,
-        "tolerance": 858662,
+        "tolerance": 862758,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -4997,7 +4997,7 @@
       },
       "timeline_bytes": {
         "expected": 315537,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -5137,7 +5137,7 @@
       },
       "timeline_bytes": {
         "expected": 125885,
-        "tolerance": 823333,
+        "tolerance": 827429,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -5277,7 +5277,7 @@
       },
       "timeline_bytes": {
         "expected": 367718,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -5417,7 +5417,7 @@
       },
       "timeline_bytes": {
         "expected": 186598,
-        "tolerance": 128705,
+        "tolerance": 132801,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -5557,7 +5557,7 @@
       },
       "timeline_bytes": {
         "expected": 316342,
-        "tolerance": 582,
+        "tolerance": 4678,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -5697,7 +5697,7 @@
       },
       "timeline_bytes": {
         "expected": 315657,
-        "tolerance": 68066,
+        "tolerance": 72162,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -5837,7 +5837,7 @@
       },
       "timeline_bytes": {
         "expected": 179284,
-        "tolerance": 440982,
+        "tolerance": 445078,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -5977,7 +5977,7 @@
       },
       "timeline_bytes": {
         "expected": 316121,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -6117,7 +6117,7 @@
       },
       "timeline_bytes": {
         "expected": 239802,
-        "tolerance": 113351,
+        "tolerance": 117447,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -6257,7 +6257,7 @@
       },
       "timeline_bytes": {
         "expected": 233006,
-        "tolerance": 769497,
+        "tolerance": 773593,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -6397,7 +6397,7 @@
       },
       "timeline_bytes": {
         "expected": 360125,
-        "tolerance": 696980,
+        "tolerance": 701076,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -6531,7 +6531,7 @@
       },
       "timeline_bytes": {
         "expected": 319775,
-        "tolerance": 186910,
+        "tolerance": 191006,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -6671,7 +6671,7 @@
       },
       "timeline_bytes": {
         "expected": 81939,
-        "tolerance": 857208,
+        "tolerance": 861304,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -6811,7 +6811,7 @@
       },
       "timeline_bytes": {
         "expected": 354947,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -6951,7 +6951,7 @@
       },
       "timeline_bytes": {
         "expected": 166028,
-        "tolerance": 823369,
+        "tolerance": 827465,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -7091,7 +7091,7 @@
       },
       "timeline_bytes": {
         "expected": 407551,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -7231,7 +7231,7 @@
       },
       "timeline_bytes": {
         "expected": 227156,
-        "tolerance": 127498,
+        "tolerance": 131594,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -7371,7 +7371,7 @@
       },
       "timeline_bytes": {
         "expected": 356233,
-        "tolerance": 534,
+        "tolerance": 4630,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -7511,7 +7511,7 @@
       },
       "timeline_bytes": {
         "expected": 355191,
-        "tolerance": 68633,
+        "tolerance": 72729,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -7651,7 +7651,7 @@
       },
       "timeline_bytes": {
         "expected": 219118,
-        "tolerance": 441037,
+        "tolerance": 445133,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -7791,7 +7791,7 @@
       },
       "timeline_bytes": {
         "expected": 356208,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -7931,7 +7931,7 @@
       },
       "timeline_bytes": {
         "expected": 280760,
-        "tolerance": 112177,
+        "tolerance": 116273,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -8071,7 +8071,7 @@
       },
       "timeline_bytes": {
         "expected": 273094,
-        "tolerance": 768935,
+        "tolerance": 773031,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -8211,7 +8211,7 @@
       },
       "timeline_bytes": {
         "expected": 314757,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -8351,7 +8351,7 @@
       },
       "timeline_bytes": {
         "expected": 125102,
-        "tolerance": 823332,
+        "tolerance": 827428,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -8491,7 +8491,7 @@
       },
       "timeline_bytes": {
         "expected": 366904,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -8631,7 +8631,7 @@
       },
       "timeline_bytes": {
         "expected": 185821,
-        "tolerance": 128705,
+        "tolerance": 132801,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -8771,7 +8771,7 @@
       },
       "timeline_bytes": {
         "expected": 315541,
-        "tolerance": 582,
+        "tolerance": 4678,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -8911,7 +8911,7 @@
       },
       "timeline_bytes": {
         "expected": 314871,
-        "tolerance": 68066,
+        "tolerance": 72162,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -9051,7 +9051,7 @@
       },
       "timeline_bytes": {
         "expected": 178480,
-        "tolerance": 440981,
+        "tolerance": 445077,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -9191,7 +9191,7 @@
       },
       "timeline_bytes": {
         "expected": 315326,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -9331,7 +9331,7 @@
       },
       "timeline_bytes": {
         "expected": 239007,
-        "tolerance": 113351,
+        "tolerance": 117447,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -9471,7 +9471,7 @@
       },
       "timeline_bytes": {
         "expected": 232223,
-        "tolerance": 769496,
+        "tolerance": 773592,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -9611,7 +9611,7 @@
       },
       "timeline_bytes": {
         "expected": 343681,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -9751,7 +9751,7 @@
       },
       "timeline_bytes": {
         "expected": 154064,
-        "tolerance": 823339,
+        "tolerance": 827435,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -9891,7 +9891,7 @@
       },
       "timeline_bytes": {
         "expected": 397269,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -10031,7 +10031,7 @@
       },
       "timeline_bytes": {
         "expected": 214703,
-        "tolerance": 128707,
+        "tolerance": 132803,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -10171,7 +10171,7 @@
       },
       "timeline_bytes": {
         "expected": 344745,
-        "tolerance": 580,
+        "tolerance": 4676,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -10311,7 +10311,7 @@
       },
       "timeline_bytes": {
         "expected": 343875,
-        "tolerance": 68064,
+        "tolerance": 72160,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -10451,7 +10451,7 @@
       },
       "timeline_bytes": {
         "expected": 207722,
-        "tolerance": 440988,
+        "tolerance": 445084,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -10591,7 +10591,7 @@
       },
       "timeline_bytes": {
         "expected": 344450,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -10731,7 +10731,7 @@
       },
       "timeline_bytes": {
         "expected": 268129,
-        "tolerance": 113351,
+        "tolerance": 117447,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -10871,7 +10871,7 @@
       },
       "timeline_bytes": {
         "expected": 261185,
-        "tolerance": 769503,
+        "tolerance": 773599,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -11005,7 +11005,7 @@
       },
       "timeline_bytes": {
         "expected": 81942,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -11139,7 +11139,7 @@
       },
       "timeline_bytes": {
         "expected": 354269,
-        "tolerance": 697010,
+        "tolerance": 701106,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -11273,7 +11273,7 @@
       },
       "timeline_bytes": {
         "expected": 189099,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -11401,7 +11401,7 @@
       },
       "timeline_bytes": {
         "expected": 179675,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -11529,7 +11529,7 @@
       },
       "timeline_bytes": {
         "expected": 149994,
-        "tolerance": 168625,
+        "tolerance": 172721,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -11657,7 +11657,7 @@
       },
       "timeline_bytes": {
         "expected": 179534,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -11785,7 +11785,7 @@
       },
       "timeline_bytes": {
         "expected": 180264,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -11913,7 +11913,7 @@
       },
       "timeline_bytes": {
         "expected": 211405,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -12041,7 +12041,7 @@
       },
       "timeline_bytes": {
         "expected": 249234,
-        "tolerance": 186898,
+        "tolerance": 190994,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -12175,7 +12175,7 @@
       },
       "timeline_bytes": {
         "expected": 180117,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -12303,7 +12303,7 @@
       },
       "timeline_bytes": {
         "expected": 187368,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -12437,7 +12437,7 @@
       },
       "timeline_bytes": {
         "expected": 209909,
-        "tolerance": 657353,
+        "tolerance": 661449,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -12571,7 +12571,7 @@
       },
       "timeline_bytes": {
         "expected": 84711,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -12693,7 +12693,7 @@
       },
       "timeline_bytes": {
         "expected": 31214,
-        "tolerance": 728,
+        "tolerance": 4824,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -12835,7 +12835,7 @@
       },
       "file_probes:lstatSync": {
         "expected": 3211,
-        "tolerance": 714,
+        "tolerance": 793,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -12889,7 +12889,7 @@
       },
       "timeline_bytes": {
         "expected": 305277,
-        "tolerance": 686821,
+        "tolerance": 690917,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -13029,7 +13029,7 @@
       },
       "timeline_bytes": {
         "expected": 166910,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -13459,7 +13459,7 @@
       },
       "timeline_bytes": {
         "expected": 67409.5,
-        "tolerance": 13269,
+        "tolerance": 17365,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -13593,7 +13593,7 @@
       },
       "timeline_bytes": {
         "expected": 121868,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -13721,7 +13721,7 @@
       },
       "timeline_bytes": {
         "expected": 56904,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -13855,7 +13855,7 @@
       },
       "timeline_bytes": {
         "expected": 226135,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -13989,7 +13989,7 @@
       },
       "timeline_bytes": {
         "expected": 54127,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -14117,7 +14117,7 @@
       },
       "timeline_bytes": {
         "expected": 56307,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -14251,7 +14251,7 @@
       },
       "timeline_bytes": {
         "expected": 151881,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -14379,7 +14379,7 @@
       },
       "timeline_bytes": {
         "expected": 83413,
-        "tolerance": 0,
+        "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -14513,7 +14513,7 @@
       },
       "timeline_bytes": {
         "expected": 151881,
-        "tolerance": 9,
+        "tolerance": 4105,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -14673,7 +14673,7 @@
       },
       "timeline_bytes": {
         "expected": 161976,
-        "tolerance": 2980,
+        "tolerance": 7076,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -14807,7 +14807,7 @@
       },
       "timeline_bytes": {
         "expected": 218166,
-        "tolerance": 2980,
+        "tolerance": 7076,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -14947,7 +14947,7 @@
       },
       "timeline_bytes": {
         "expected": 173553,
-        "tolerance": 2980,
+        "tolerance": 7076,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -15068,7 +15068,7 @@
         "BLOCKED/load-rule-pack": {
           "timeline_bytes": {
             "expected": 111574,
-            "tolerance": 9,
+            "tolerance": 4105,
             "constantWithEvents": false,
             "growthTolerance": 0
           },
@@ -15106,7 +15106,7 @@
           },
           "timeline_bytes": {
             "expected": 88449,
-            "tolerance": 9,
+            "tolerance": 4105,
             "constantWithEvents": false,
             "growthTolerance": 0
           },
@@ -15225,6 +15225,4124 @@
         "BLOCKED/restart-review-cycle/code": {
           "subprocess:git": {
             "expected": 20,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        }
+      }
+    },
+    "native-child-tree": {
+      "provenance": "Native native-child-tree observations; independent unchanged-input five-event probes retained in calibration evidence.",
+      "routes": {
+        "BLOCKED/bind-rule-pack-to-preflight": {
+          "file_hash:file": {
+            "expected": 18,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:existsSync": {
+            "expected": 695,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 58,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 582,
+            "tolerance": 30,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 545.5,
+            "tolerance": 18,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 509,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 32,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 287.5,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 9.5,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 145958,
+            "tolerance": 4096,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 32,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 32,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/build-review-context/code": {
+          "subprocess:icacls.exe": {
+            "expected": 9,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/build-review-context/performance": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/build-review-context/security": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/build-review-context/test": {
+          "subprocess:icacls.exe": {
+            "expected": 22,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 6,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/classify-change": {
+          "file_probes:fstatSync": {
+            "expected": 48.5,
+            "tolerance": 8,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 422.5,
+            "tolerance": 148,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 350.5,
+            "tolerance": 186,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 25,
+            "tolerance": 4,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 9,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 96556,
+            "tolerance": 29949,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 25,
+            "tolerance": 4,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 25,
+            "tolerance": 4,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/compile-gate": {
+          "json_parse_verified_timeline_event": {
+            "expected": 34,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 9,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 150247,
+            "tolerance": 4096,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 34,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 34,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/complete-reviewer-launch/code": {
+          "subprocess:icacls.exe": {
+            "expected": 13,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 4,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/complete-reviewer-launch/performance": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/complete-reviewer-launch/security": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/complete-reviewer-launch/test": {
+          "subprocess:icacls.exe": {
+            "expected": 26,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 7,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/completion-gate": {
+          "subprocess:icacls.exe": {
+            "expected": 26,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 7,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/doc-impact-gate": {
+          "subprocess:icacls.exe": {
+            "expected": 26,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 7,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/enter-task-mode": {
+          "file_hash:file": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 264,
+            "tolerance": 6,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync": {
+            "expected": 34,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 245,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 19,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 145.5,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 64525,
+            "tolerance": 4096,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 19,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 19,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/full-suite-validation": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/handshake-diagnostics": {
+          "file_hash:file": {
+            "expected": 12,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 36,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 339,
+            "tolerance": 34,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync": {
+            "expected": 38,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 247,
+            "tolerance": 25,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 314,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 23,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 149,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 9,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 94918,
+            "tolerance": 4096,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 23,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 23,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/implementation": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/load-rule-pack": {
+          "json_parse_verified_timeline_event": {
+            "expected": 22,
+            "tolerance": 5,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 8,
+            "tolerance": 2,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 69150,
+            "tolerance": 53819,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 2,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 22,
+            "tolerance": 5,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 2,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 2,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 2,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:timeline_cloned_event": {
+            "expected": 8,
+            "tolerance": 6,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 22,
+            "tolerance": 5,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/materialize-planned-scope": {
+          "file_hash:file": {
+            "expected": 14,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:existsSync": {
+            "expected": 696,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 50,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 479,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 279,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 8,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 59383,
+            "tolerance": 4096,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "visit:timeline_cloned_event": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/next-step-effect": {
+          "file_probes:fstatSync": {
+            "expected": 34,
+            "tolerance": 384,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 434,
+            "tolerance": 3868,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 442,
+            "tolerance": 1164,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 148,
+            "tolerance": 262,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:git": {
+            "expected": 0,
+            "tolerance": 44,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 4,
+            "tolerance": 6,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 1,
+            "tolerance": 3,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 1,
+            "tolerance": 3,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 1,
+            "tolerance": 3,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 1,
+            "tolerance": 3,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 1,
+            "tolerance": 3,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 1,
+            "tolerance": 3,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/prepare-reviewer-launch/code": {
+          "subprocess:icacls.exe": {
+            "expected": 9,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/prepare-reviewer-launch/performance": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/prepare-reviewer-launch/security": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/prepare-reviewer-launch/test": {
+          "subprocess:icacls.exe": {
+            "expected": 22,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 6,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/project-memory-impact": {
+          "subprocess:icacls.exe": {
+            "expected": 26,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 7,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/quality-checklist": {
+          "subprocess:icacls.exe": {
+            "expected": 9,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-result/code": {
+          "subprocess:icacls.exe": {
+            "expected": 14,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-result/performance": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-result/security": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-result/test": {
+          "subprocess:icacls.exe": {
+            "expected": 27,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 8,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-routing/code": {
+          "subprocess:icacls.exe": {
+            "expected": 9,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-routing/performance": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-routing/security": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-routing/test": {
+          "subprocess:icacls.exe": {
+            "expected": 22,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 6,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-reviewer-delegation-started/code": {
+          "subprocess:icacls.exe": {
+            "expected": 12,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 4,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 4,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 4,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 4,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-reviewer-delegation-started/performance": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-reviewer-delegation-started/security": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-reviewer-delegation-started/test": {
+          "subprocess:icacls.exe": {
+            "expected": 25,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 7,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/required-reviews-check": {
+          "subprocess:icacls.exe": {
+            "expected": 26,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 7,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/shell-smoke-preflight": {
+          "file_hash:file": {
+            "expected": 12,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 38,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 344,
+            "tolerance": 36,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync": {
+            "expected": 38,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 257,
+            "tolerance": 27,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 319,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 24,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 150,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 9,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 95765,
+            "tolerance": 4096,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 24,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 24,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "DECOMPOSED/child-task": {
+          "file_hash:file": {
+            "expected": 4,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:existsSync": {
+            "expected": 203,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 32,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 308,
+            "tolerance": 7,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync": {
+            "expected": 34,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 162,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 210,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 19,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 103,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:git": {
+            "expected": 18,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 4,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 64525,
+            "tolerance": 4096,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 19,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 1,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 1,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:timeline_cloned_event": {
+            "expected": 19,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 19,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "DECOMPOSED/next-step": {
+          "file_hash:file": {
+            "expected": 6,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:existsSync": {
+            "expected": 599,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 265,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 2577,
+            "tolerance": 52,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync": {
+            "expected": 34,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 1100,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 279,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 163,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 269,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:git": {
+            "expected": 36,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 8,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 535508,
+            "tolerance": 4096,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 163,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:timeline_cloned_event": {
+            "expected": 25,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 163,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "DECOMPOSED/parent-audit": {
+          "file_hash:file": {
+            "expected": 6,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:existsSync": {
+            "expected": 476,
+            "tolerance": 3,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 150,
+            "tolerance": 4,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 1520,
+            "tolerance": 71,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync": {
+            "expected": 34,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 662,
+            "tolerance": 2,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 262,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 158,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 216,
+            "tolerance": 2,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:git": {
+            "expected": 28,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 8,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 530877.5,
+            "tolerance": 5028,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 158,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:timeline_cloned_event": {
+            "expected": 20,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 158,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "DONE/(done)": {
+          "file_probes:fstatSync": {
+            "expected": 501.5,
+            "tolerance": 44,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 5120,
+            "tolerance": 577,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 2047.5,
+            "tolerance": 40,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:git": {
+            "expected": 46,
+            "tolerance": 2,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 9,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3.5,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 3.5,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3.5,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3.5,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3.5,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 3.5,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        }
+      }
+    },
+    "full-suite-child-tree": {
+      "provenance": "Native full-suite-child-tree observations; independent unchanged-input five-event probes retained in calibration evidence.",
+      "routes": {
+        "BLOCKED/bind-rule-pack-to-preflight": {
+          "file_hash:file": {
+            "expected": 18,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:existsSync": {
+            "expected": 689,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 64,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 602,
+            "tolerance": 14,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 570,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 510,
+            "tolerance": 3,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 34,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 289,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 184565.5,
+            "tolerance": 4140,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 34,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 34,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/build-review-context/code": {
+          "subprocess:icacls.exe": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/build-review-context/performance": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/build-review-context/security": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/build-review-context/test": {
+          "subprocess:icacls.exe": {
+            "expected": 22,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 6,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/classify-change": {
+          "file_probes:fstatSync": {
+            "expected": 57.5,
+            "tolerance": 5,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 495.5,
+            "tolerance": 80,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 433.5,
+            "tolerance": 111,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 29,
+            "tolerance": 2,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 147961,
+            "tolerance": 17024,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 29,
+            "tolerance": 2,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 29,
+            "tolerance": 2,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/compile-gate": {
+          "json_parse_verified_timeline_event": {
+            "expected": 36,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 188861.5,
+            "tolerance": 4142,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 36,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 36,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/complete-reviewer-launch/code": {
+          "subprocess:icacls.exe": {
+            "expected": 14,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 4,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/complete-reviewer-launch/performance": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/complete-reviewer-launch/security": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/complete-reviewer-launch/test": {
+          "subprocess:icacls.exe": {
+            "expected": 26,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 7,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/completion-gate": {
+          "subprocess:icacls.exe": {
+            "expected": 26,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 7,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/doc-impact-gate": {
+          "subprocess:icacls.exe": {
+            "expected": 26,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 7,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/enter-task-mode": {
+          "file_hash:file": {
+            "expected": 6,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 22,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 324,
+            "tolerance": 7,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync": {
+            "expected": 38,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 265,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 20,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 150,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 101847,
+            "tolerance": 4096,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 20,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 20,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/full-suite-validation": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/handshake-diagnostics": {
+          "file_hash:file": {
+            "expected": 13,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:existsSync": {
+            "expected": 356,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 44,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 399,
+            "tolerance": 8,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync": {
+            "expected": 42,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 297,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 334,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 24,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 154,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 132225.5,
+            "tolerance": 4098,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 24,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 24,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/implementation": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/load-rule-pack": {
+          "file_probes:fstatSync": {
+            "expected": 44,
+            "tolerance": 16,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 26,
+            "tolerance": 3,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 8,
+            "tolerance": 2,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 131902.5,
+            "tolerance": 29541,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 2.5,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 26,
+            "tolerance": 3,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 2.5,
+            "tolerance": 1,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 2.5,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 2.5,
+            "tolerance": 1,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 26,
+            "tolerance": 3,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/next-step-effect": {
+          "file_probes:existsSync": {
+            "expected": 365,
+            "tolerance": 754,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 73,
+            "tolerance": 394,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 545,
+            "tolerance": 4479,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 585,
+            "tolerance": 819,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 176.5,
+            "tolerance": 376,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:git": {
+            "expected": 3,
+            "tolerance": 25,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 1,
+            "tolerance": 2,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 1,
+            "tolerance": 2,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 1,
+            "tolerance": 2,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 1,
+            "tolerance": 2,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 1,
+            "tolerance": 2,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 1,
+            "tolerance": 2,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/prepare-reviewer-launch/code": {
+          "subprocess:icacls.exe": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/prepare-reviewer-launch/performance": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/prepare-reviewer-launch/security": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/prepare-reviewer-launch/test": {
+          "subprocess:icacls.exe": {
+            "expected": 22,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 6,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/project-memory-impact": {
+          "subprocess:icacls.exe": {
+            "expected": 26,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 7,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/quality-checklist": {
+          "subprocess:icacls.exe": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-result/code": {
+          "subprocess:icacls.exe": {
+            "expected": 15,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 5,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-result/performance": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-result/security": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-result/test": {
+          "subprocess:icacls.exe": {
+            "expected": 27,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 8,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-routing/code": {
+          "subprocess:icacls.exe": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-routing/performance": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-routing/security": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-review-routing/test": {
+          "subprocess:icacls.exe": {
+            "expected": 22,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 6,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 9,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-reviewer-delegation-started/code": {
+          "subprocess:icacls.exe": {
+            "expected": 13,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 4,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 4,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 4,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 4,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-reviewer-delegation-started/performance": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-reviewer-delegation-started/security": {
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/record-reviewer-delegation-started/test": {
+          "subprocess:icacls.exe": {
+            "expected": 25,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 7,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/required-reviews-check": {
+          "subprocess:icacls.exe": {
+            "expected": 26,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 7,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 11,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/restore-full-suite-repair-wip": {
+          "file_hash:file": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:existsSync": {
+            "expected": 279,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 53,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 485,
+            "tolerance": 10,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync": {
+            "expected": 40,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 499,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 341,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 20,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 156,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 4,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 101847,
+            "tolerance": 4096,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 1,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 20,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 1,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 1,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 1,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 1,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 1,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:timeline_cloned_event": {
+            "expected": 20,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 20,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/shell-smoke-preflight": {
+          "file_hash:file": {
+            "expected": 13,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:existsSync": {
+            "expected": 356,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 46,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 404,
+            "tolerance": 9,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync": {
+            "expected": 42,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 307,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 339,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 25,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 155,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 10,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 133073.5,
+            "tolerance": 4098,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 25,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 2,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 25,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "DECOMPOSED/parent-audit": {
+          "file_hash:file": {
+            "expected": 20,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:existsSync": {
+            "expected": 999,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 334,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 3386,
+            "tolerance": 68,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync": {
+            "expected": 52,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync.native": {
+            "expected": 942,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 556,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 192,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 460,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:git": {
+            "expected": 28,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "subprocess:icacls.exe": {
+            "expected": 8,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 648884,
+            "tolerance": 4096,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 192,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "visit:timeline_cloned_event": {
+            "expected": 52,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 192,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_selected_event": {
+            "expected": 4,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "DONE/(done)": {
+          "file_probes:fstatSync": {
+            "expected": 512,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 5511,
+            "tolerance": 111,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "payload_reads": {
+            "expected": 615,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "subprocess:git": {
+            "expected": 28,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_capture:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_parse": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_payload_read:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_revalidate:file": {
+            "expected": 3,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_verify": {
+            "expected": 3,
             "tolerance": 0,
             "constantWithEvents": true,
             "growthTolerance": 0

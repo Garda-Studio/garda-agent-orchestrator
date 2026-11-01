@@ -129,7 +129,8 @@ function resolveAfterCompileBeforeReviewsRoute(
         );
     }
 
-    if (options.gateStatus === 'FAIL' && !timeoutBlockerResolvedByRepairTask) {
+    // A repair handoff resolves who repairs the timeout; it is not passing suite evidence.
+    if (options.gateStatus === 'FAIL') {
         if (options.timedOutRetryAvailable) {
             return buildRetryRoute(
                 options,
@@ -168,7 +169,7 @@ function resolveAfterCompileBeforeReviewsRoute(
         };
     }
 
-    if (!options.gatePassed && !timeoutBlockerResolvedByRepairTask) {
+    if (!options.gatePassed) {
         const interruptedRoute = buildInterruptedRunRecoveryRoute(
             options,
             'Recover interrupted full-suite validation run.',
@@ -210,7 +211,7 @@ function resolveBeforeTestReviewRoute(
         );
     }
 
-    if (options.gateStatus === 'FAIL' && !timeoutBlockerResolvedByRepairTask) {
+    if (options.gateStatus === 'FAIL') {
         if (options.timedOutRetryAvailable) {
             return buildRetryRoute(
                 options,
@@ -249,7 +250,7 @@ function resolveBeforeTestReviewRoute(
         };
     }
 
-    if (!options.gatePassed && !timeoutBlockerResolvedByRepairTask) {
+    if (!options.gatePassed) {
         const interruptedRoute = buildInterruptedRunRecoveryRoute(
             options,
             'Recover interrupted full-suite validation run.',

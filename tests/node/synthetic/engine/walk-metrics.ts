@@ -92,7 +92,15 @@ export function counterIdentities(step: WalkStep): Record<string, Record<string,
     for (const [key, count] of Object.entries(measurement.work)) {
         const aggregate = key.startsWith('process:') ? 'subprocess:' + key.split(':')[2] : key.startsWith('payload_read:') ? 'payload_reads'
             : key.startsWith('file_hash:') ? 'file_hash:file' : key.replace(/:[A-Z]:.*$/u, ':file');
-        const identities = result[aggregate] ??= {}, identity = normalizeCounterIdentity(key);
+        // These native scalar counters count a set of timelines, not a single file. Parent acceptance
+        // authenticates each child's timeline too. Retain the whole measured input set as one identity;
+        // do not invent a per-file attribution of the scalar total. A repeat over that same set still
+        // fails on any positive growth. Raw totals and the changed set remain in the report.
+        const timelineInputs = key === 'timeline_parse' || key === 'timeline_verify'
+            ? Object.keys(measurement.work).filter(input => input.startsWith('timeline_capture:') && input.endsWith('.jsonl'))
+                .map(normalizeCounterIdentity).sort() : [];
+        const identities = result[aggregate] ??= {}, identity = normalizeCounterIdentity(key)
+            + (timelineInputs.length ? ':' + JSON.stringify(timelineInputs) : '');
         identities[identity] = (identities[identity] ?? 0) + count;
     }
     identitySnapshots.set(measurement, result);
@@ -153,7 +161,7 @@ export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: Cou
         // Fit within a scenario and project size. Mixing different tasks creates spurious history slopes.
         const scenarioGroups = new Map<string, typeof entries>();
         for (const entry of entries) {
-            const key = entry.result.scenarioId + '|' + JSON.stringify(decision(entry.step)) + '|' + (entry.step.counterState ?? '');
+            const key = entry.result.scenarioId + '|' + (entry.step.taskId ?? '') + '|' + JSON.stringify(decision(entry.step)) + '|' + (entry.step.counterState ?? '');
             const group = scenarioGroups.get(key) ?? []; group.push(entry); scenarioGroups.set(key, group);
         }
         for (const group of scenarioGroups.values()) {

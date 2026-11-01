@@ -1,4 +1,4 @@
-import { afterEach, test } from 'node:test';
+import { after, before, afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -10,8 +10,31 @@ import { appendMandatoryTaskEvent } from '../../../../src/gate-runtime/task-even
 import { buildStrictDecompositionDecisionArtifact } from '../../../../src/gates/task-mode/strict-decomposition-decision';
 import { parentDigest, readParentEvents } from '../../../../src/gates/parent-audit/parent-audit-auth';
 import { cleanupParentFixtures, parentFixture, PARENT_ID } from './parent-audit-test-support';
+import { completeRestoredParentAcceptance, hasRestoredParentAcceptanceEvidence } from '../../../../src/gates/parent-audit/parent-audit-restored-completion';
 
 afterEach(cleanupParentFixtures);
+
+// These temporary repositories publish native SOURCE. Inherited caller Git overrides
+// must not redirect that publication; the production refusal remains enabled.
+const inheritedGit = new Map<string, string>();
+before(() => {
+    for (const name of Object.keys(process.env)) {
+        if (!/^(?:GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_INDEX_FILE|GIT_CONFIG(?:_|$))/iu.test(name)) continue;
+        inheritedGit.set(name, process.env[name]!);
+        delete process.env[name];
+    }
+});
+after(() => { for (const [name, value] of inheritedGit) process.env[name] = value; });
+
+test('a DONE row cannot impersonate restored full-suite parent acceptance', async () => {
+    const fixture = await parentFixture({ origin: 'manual', enabled: true });
+    registerParentCompletionContract(fixture.root, PARENT_ID);
+    const file = path.join(fixture.root, 'TASK.md');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(`| ${PARENT_ID} | DECOMPOSED |`, `| ${PARENT_ID} | DONE |`));
+    assert.throws(() => completeRestoredParentAcceptance(fixture.root, PARENT_ID), /requires accepted native parent SOURCE/u);
+    assert.equal(hasRestoredParentAcceptanceEvidence(fixture.root, PARENT_ID), false);
+    assert.equal(readParentEvents(fixture.root, PARENT_ID).some(event => event.event_type === 'DECOMPOSED_PARENT_COMPLETED'), false);
+});
 
 async function retainedNestedFixture() {
     const fixture = await parentFixture({ legacy: true, children: false });

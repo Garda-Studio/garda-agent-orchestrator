@@ -11,7 +11,7 @@ import { applicableDisturbances, artifactKind, buildSweepScenarios, captureArtif
 import type { WalkResult, WalkScenario, WalkStep } from '../synthetic/engine/navigator-walk';
 import { restoreWalkCheckpoint } from '../synthetic/engine/walk-checkpoint';
 import { walkWorkspaceFingerprint, WalkProgressGuard } from '../synthetic/engine/walk-progress';
-import { admittedCounterState, compareWalk, fillProviderValues, inspectWalkTaskEvents, isWalkEffectReinspection, scenarioDisturbanceLabels, WALK_PROVIDER } from '../synthetic/engine/navigator-walk';
+import { admittedCounterState, compareWalk, fillProviderValues, inspectWalkTaskEvents, isExpectedWalkRefusal, isWalkEffectReinspection, scenarioDisturbanceLabels, WALK_PROVIDER } from '../synthetic/engine/navigator-walk';
 import { quoteProviderForCommand, usesPowerShellEnvironmentSyntax } from '../../../src/gates/next-step/next-step-lifecycle-command-builders';
 import { SAMPLE_WALK_SCENARIOS, walkRunPlan } from '../synthetic/engine/walk-plan';
 import { WALK_SCENARIOS } from '../synthetic/engine/walk-scenarios';
@@ -141,6 +141,32 @@ test('counter spikes and event growth fail independently of noisy time; quiet mo
         'Different source decisions sharing a gate name must not create a spurious history slope');
 });
 
+test('numeric and source-set envelopes stay finite and never permit constant-work growth', () => {
+    const baseline = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-baseline.json', 'utf8')) as CounterBaseline;
+    const evidence = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-calibration-evidence.json', 'utf8')) as {
+        finishTolerance: { changes: Array<{ route: string; metric: string; previousLimit: number; additionalTolerance: number }> }
+    };
+    for (const change of evidence.finishTolerance.changes) {
+        const budget = baseline.routes[change.route][change.metric];
+        const limit = budget.expected + budget.tolerance;
+        assert.equal(limit, change.previousLimit + change.additionalTolerance);
+        const measurement: NonNullable<WalkStep['measurement']> = change.metric === 'timeline_bytes'
+            ? { phases_ms: {}, work: { timeline_bytes: limit + 1 } }
+            : { phases_ms: {}, work: {}, io: { lstatSync: { count: limit + 1, total_ms: 0, max_ms: 0, throws: 0 } } };
+        const over = { ...step(0), route: change.route, measurement };
+        assert.ok(analyzeWalkMetrics([result([over])], baseline, false).anomalies
+            .some(entry => entry.kind === 'counter-budget' && entry.metric === change.metric));
+    }
+    for (const routes of [baseline.routes, ...Object.values(baseline.states ?? {}).map(state => state.routes)]) {
+        for (const counters of Object.values(routes)) for (const budget of Object.values(counters)) {
+            if (budget.constantWithEvents) assert.equal(budget.growthTolerance ?? 0, 0);
+        }
+    }
+    const route = 'DONE/(done)', hash = baseline.routes[route]['file_hash:file'];
+    const growing = [0, 1].map(index => ({ ...step(index, 10, hash.expected + index), route }));
+    assert.ok(analyzeWalkMetrics([result(growing)], baseline, false).anomalies.some(entry => entry.kind === 'counter-growth'));
+});
+
 test('growth means the same inputs cost more with history; a new evidence file is a reported state difference', () => {
     const fixture = 'C:/Temp/garda-walk-AbC123/';
     const withHashes = (index: number, events: number, files: Record<string, number>): WalkStep => ({ ...step(index), taskEvents: events,
@@ -155,6 +181,28 @@ test('growth means the same inputs cost more with history; a new evidence file i
     const repeated = analyzeWalkMetrics([result([withHashes(0, 8, { 'TASK.md': 1 }), withHashes(1, 12, { 'TASK.md': 3 })])], budget, false);
     assert.ok(repeated.anomalies.some(entry => entry.kind === 'counter-growth' && entry.severity === 'failure'),
         'Hashing the same input more often as history grows remains a failure');
+});
+
+test('parent timeline sets and separate child histories do not create false scalar growth', () => {
+    const route = 'BLOCKED/compile-gate';
+    const baseline: CounterBaseline = { schema: 1, provenance: 'Independent timeline count contract', routes: {
+        [route]: { timeline_parse: { expected: 4, tolerance: 0, constantWithEvents: true },
+            timeline_verify: { expected: 4, tolerance: 0, constantWithEvents: true } }
+    } };
+    const timelines = (index: number, names: string[], count: number): WalkStep => ({ ...step(index), taskId: 'parent',
+        measurement: { phases_ms: {}, work: { timeline_parse: count, timeline_verify: count,
+            ...Object.fromEntries(names.map(name => ['timeline_capture:C:/Temp/garda-walk-AbC123/' + name + '.jsonl', 1])) } } });
+    const first = timelines(0, ['parent'], 1), accepted = timelines(1, ['parent', 'child1', 'child2'], 3);
+    const measured = analyzeWalkMetrics([result([first, accepted])], baseline, false);
+    assert.equal(measured.anomalies.some(entry => entry.kind === 'counter-growth'), false);
+    assert.deepEqual(measured.routes[0].evidenceCohorts.find(cohort => cohort.counter === 'timeline_parse')?.cohorts.map(cohort => cohort.values), [[1], [3]]);
+    const repeated = analyzeWalkMetrics([result([accepted, timelines(2, ['parent', 'child1', 'child2'], 4)])], baseline, false);
+    assert.equal(repeated.anomalies.filter(entry => entry.kind === 'counter-growth').length, 2,
+        'Both scalar counters retain zero tolerance over identical timeline inputs');
+    const children = [0, 1].map(index => ({ ...step(index, 10, 2 + index), taskId: 'child-' + index }));
+    assert.equal(analyzeWalkMetrics([result(children)], BASELINE, false).anomalies.some(entry => entry.kind === 'counter-growth'), false);
+    assert.ok(analyzeWalkMetrics([result(children.map(entry => ({ ...entry, taskId: 'same-child' })))], BASELINE, false)
+        .anomalies.some(entry => entry.kind === 'counter-growth'));
 });
 
 test('separately measured states leave ordinary budgets and constant-work growth checks intact', () => {
@@ -181,6 +229,14 @@ test('a calibration family cannot raise budgets before its native state admissio
     assert.equal(admittedCounterState('test-first-recorded-red', red), 'test-first-recorded-red');
     assert.equal(admittedCounterState('optional-skill-activation', red), undefined);
     assert.equal(admittedCounterState('unmeasured-state', red), undefined);
+    const entry = [{ type: 'TASK_MODE_ENTERED', details: {} }];
+    assert.equal(admittedCounterState('native-child-tree', entry), undefined, 'Parent entry precedes native decomposition');
+    assert.equal(admittedCounterState('native-child-tree', [], 'T-WALK-1'), undefined);
+    assert.equal(admittedCounterState('native-child-tree', [], 'T-WALK-1', entry), undefined);
+    assert.equal(admittedCounterState('native-child-tree', [], 'T-WALK-1', [{ type: 'STRICT_DECOMPOSITION_DECISION_RECORDED', details: {} }]), 'native-child-tree');
+    assert.equal(admittedCounterState('full-suite-child-tree', [], 'T-WALK-F1', [{ type: 'FULL_SUITE_REPAIR_TASK_MATERIALIZED', details: {} }]), 'full-suite-child-tree');
+    assert.equal(admittedCounterState('native-child-tree', entry, 'T-WALK-1'), 'native-child-tree');
+    assert.equal(admittedCounterState('native-child-tree', [{ type: 'STRICT_DECOMPOSITION_DECISION_RECORDED', details: {} }]), 'native-child-tree');
 });
 
 test('counter budgets and growth judge undisturbed runs only; disturbed variants are reported without failing', () => {
@@ -328,6 +384,21 @@ test('continuing past a valid refusal is a stand finding, and an uncaught except
     assert.equal(findings[0].detail.classification, 'stand');
     assert.equal(findings[0].detail.refusalOutput, refusal.output);
     assert.ok(compareWalk(scenario, { ...loop, outcome: 'exception' }).some(finding => finding.id === 'walk:outcome:exception:fixture'));
+});
+
+test('a declared artifact loss accepts only its named refusal with a concrete operator recovery', () => {
+    const scenario: WalkScenario = { id: 'fixture', edits: [], expectedReviews: {}, expectedModes: [],
+        disturbanceReason: 'Delete the startup artifact after its native gate passed.',
+        expectedBlockedGate: 'classify-change', expectedGuidance: /reset the task \(garda gate task-reset\), then enter it again/u };
+    const refusal = { ...step(0), gate: 'classify-change', status: 'BLOCKED', exitCode: 1,
+        output: 'Ask the operator to preserve the task evidence and source work, reset the task (garda gate task-reset), then enter it again.' };
+    assert.equal(isExpectedWalkRefusal(scenario, refusal), true);
+    for (const other of [
+        { ...refusal, exitCode: 0 }, { ...refusal, status: 'READY' }, { ...refusal, gate: 'compile-gate' },
+        { ...refusal, output: 'Invalid JSON. Run classify-change again.' }
+    ]) assert.equal(isExpectedWalkRefusal(scenario, other), false);
+    assert.equal(isExpectedWalkRefusal({ ...scenario, disturbanceReason: undefined }, refusal), false);
+    assert.equal(isExpectedWalkRefusal({ ...scenario, expectedGuidance: /invalid JSON/u }, refusal), false);
 });
 
 test('a stale effect plan may name read-only inspection, while repeating rejected execution stays a failure', () => {

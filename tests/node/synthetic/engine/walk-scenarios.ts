@@ -3,6 +3,11 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { COVERAGE_WALK_SCENARIOS } from './walk-coverage-scenarios';
 import { RECOVERY_COVERAGE_WALK_SCENARIOS } from './walk-recovery-coverage-scenarios';
+import { PARENT_COVERAGE_WALK_SCENARIOS } from './walk-parent-coverage-scenarios';
+import { LAUNCH_COVERAGE_WALK_SCENARIOS } from './walk-launch-coverage-scenarios';
+import { FULL_SUITE_CHILD_WALK_SCENARIOS } from './walk-full-suite-child-scenarios';
+import { EVIDENCE_EDGE_WALK_SCENARIOS } from './walk-evidence-edge-scenarios';
+import { REUSE_COVERAGE_WALK_SCENARIOS } from './walk-reuse-coverage-scenarios';
 
 const SOURCE_EDIT: WalkEdit = { path: 'src/app.ts', append: 'export const changed = true;\n' };
 const TEST_EDIT: WalkEdit = { path: 'tests/app.test.ts', append: '// covered\n' };
@@ -28,6 +33,11 @@ const FOUR_LANE_EDITS: WalkEdit[] = [
 export const WALK_SCENARIOS: readonly WalkScenario[] = [
     ...COVERAGE_WALK_SCENARIOS,
     ...RECOVERY_COVERAGE_WALK_SCENARIOS,
+    ...PARENT_COVERAGE_WALK_SCENARIOS,
+    ...LAUNCH_COVERAGE_WALK_SCENARIOS,
+    ...FULL_SUITE_CHILD_WALK_SCENARIOS,
+    ...EVIDENCE_EDGE_WALK_SCENARIOS,
+    ...REUSE_COVERAGE_WALK_SCENARIOS,
     // These are invalid operator inputs, not fabricated gate-owned lifecycle evidence. The routing
     // contract requires an exact repair handoff before any lifecycle command may execute.
     ...[

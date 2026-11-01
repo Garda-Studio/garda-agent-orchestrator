@@ -181,10 +181,7 @@ export function resolvePostReviewCloseoutRoute(
                     commands: [options.requiredReviews.command]
                 },
             'full-suite-validation': () => {
-                if (
-                    options.fullSuite.gatePassed
-                    || options.fullSuite.timeoutBlockerResolvedByRepairTask === true
-                ) {
+                if (options.fullSuite.gatePassed) {
                     return null;
                 }
                 if (options.fullSuite.notRequiredForDocsOnly) {
@@ -319,7 +316,8 @@ export function resolveCompletedCloseoutRoute(
             title: 'Final report integrity attestation is not ready.',
             reason:
                 `${options.finalReportContractBlocker || 'Final report contract is not ready.'} ` +
-                'Do not deliver a task-complete final report until review integrity is independently attested or the scope requires no review.',
+                'Do not deliver a task-complete final report or reconstruct lost review bindings from unauthenticated artifacts. ' +
+                'Ask the operator to preserve the task evidence and source work, reset the task (garda gate task-reset), then enter it again for fresh ordered reviews.',
             commands: [],
             finalReport: null
         };

@@ -46,5 +46,41 @@
   {
     "id": "gate:task-status-sync",
     "reason": "Requires native write-time task-queue failure: next-step-terminal-status-routing.ts:283-295 emits this DECOMPOSED route only after all children appeared DONE and atomic status synchronization failed. A successful single-writer fixture publishes the transition; reaching the failure needs a real competing queue writer, denied write, or OS file-sharing failure between inspection and publication. No successful sync result is replaced by a fabricated failure."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:235:20",
+    "reason": "Dead native navigator branch. resolveFailedReviewRemediationRoute has one production caller, next-step.ts:4971. That call unconditionally supplies commands.recordCorrectionTransport via buildCommand at :5076. The branch at :234 requires that same property to be absent. The command builder may refuse, but cannot return a successful call with the property omitted. Stand fixtures must not replace this required command with an impossible option object."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-lifecycle-routes.ts:205:12",
+    "reason": "Dead native navigator fallback. The only production caller is next-step.ts:5183. It passes contextReady = Boolean(state?.contextExists && state.contextCurrent) and preparationRoute from resolveReviewLaunchableLanePreparationRoute (:5153), with dependencies=[], stateExists=Boolean(state), and those same context booleans. That helper returns null only when stateExists && contextExists && contextCurrent (:52); in that case contextReady is true and the outer helper returns null at :201. Otherwise preparationRoute is non-null and returned at :203. The fallback cannot be selected."
+  },
+  {
+    "id": "src/gates/next-step/next-step-decision-route-groups.ts:342:12",
+    "reason": "Dead duplicate optional-skill fallback in the native navigator. next-step.ts:3959 computes one const pendingOptionalSkillActivation. Before calling resolvePendingOptionalSkillDecisionRoute at :4394, it passes the identical value into resolvePreGuardDecisionRoute at :4128 and immediately returns a selected pre-guard route at :4136. next-step-pre-review-routing.ts:249-265 returns a route whenever that value is non-null (earlier branches also return). Reaching :4394 therefore implies the value is null, which returns before this BLOCKED object. The reachable optional-skill branch at next-step-pre-review-routing.ts:250 remains required."
+  },
+  {
+    "id": "src/gates/next-step/next-step.ts:3445:20",
+    "reason": "Retained legacy full-suite handoff only. next-step.ts:3444 requires materialized=true with scoped_handoff=false or no child_scopes. full-suite-repair-materialization.ts:316-361 admits that combination only for the legacy schema with no scoped fields; the current schema returns materialized=false on missing/invalid scopes. The current native writer at :1107-1111 always writes REPAIR_ARTIFACT_SCHEMA_VERSION and validated child_scopes, as does its WIP manifest. A fresh current-gate fixture cannot produce retained pre-scope handoff evidence. Do not rewrite native materialization and manifest bindings into invented historical evidence."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:223:20",
+    "reason": "Dead native navigator branch. The sole caller passes correctionHandoff from the authenticated reader unchanged. next-step-review-artifact-readers.ts:2525 selects review-correction-transport-selection-required only with a nonempty original provider invocation; :2579 binds that same id to its authenticated invocation event. At :2623-2631 any invalid binding changes the failure kind to review-correction-full-review-required. At :2650 the handoff receives that authenticated id. Therefore transport-selection-required with a missing handoff originalProviderInvocationId cannot reach this branch. No provider identity is fabricated to cover it."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-readiness-routing.ts:181:20",
+    "reason": "Requires interruption between durable delegation-start artifact publication and its authenticated lifecycle append, or a real append failure followed by rollback failure. review-launch-delegation-started-handler.ts:57-120 writes the artifact, emits REVIEWER_DELEGATION_STARTED, and otherwise restores its original bytes. next-step-reviewer-launch-evidence.ts:804-823 selects recovery only for the durable started artifact without matching telemetry. This serialized stand inspects after the whole native command; deleting authenticated history to manufacture the intermediate state would not be a legitimate recovery fixture."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-readiness-routing.ts:208:20",
+    "reason": "Requires interruption between durable launched-artifact publication and REVIEWER_LAUNCH_COMPLETED, or a real append failure plus rollback failure. review-launch-complete-handler.ts:50-121 writes completed metadata, appends telemetry and restores original bytes on failure; next-step-reviewer-launch-evidence.ts:752-782 selects completion_recovery only when the matching completion event is absent. Whole-command execution cannot inspect that publication boundary; no authenticated completion event is deleted or forged."
+  },
+  {
+    "id": "src/gates/next-step/next-step-startup-routing.ts:357:16",
+    "reason": "Dead duplicate startup fallback for a native valid timeline. The sole caller next-step.ts:3738-3766 first supplies readStartupCycleReadiness; its ready:false route returns at startup-routing:333. Its ready:true current-cycle paths require an existing HANDSHAKE_DIAGNOSTICS_RECORDED (startup-readiness.ts:146-164 and :197-228). task-audit-summary-lifecycle.ts:68,260-268,562-606 counts that same event as handshake PASS, without a compile-cycle filter or fail-event alternative. The no-task-mode fallback is already caught by enterTaskModePassed. Artifact loss does not remove the authenticated event and is handled by the native gate refusal. Thus the later !handshakeDiagnosticsPassed condition contradicts reaching this point."
+  },
+  {
+    "id": "src/gates/next-step/next-step-startup-routing.ts:369:16",
+    "reason": "Dead duplicate startup fallback for a native valid timeline. Before this object, startup-routing:333 returns every ready:false startup result. Both ready:true current-cycle paths in startup-readiness.ts require SHELL_SMOKE_PREFLIGHT_RECORDED after task entry (the late-rule-pack compatibility path also requires it). task-audit-summary-lifecycle.ts:69,260-268,562-606 necessarily reports shell-smoke PASS from that same event: no compile-cycle filter and no fail-event alternative exists. No-task-mode state is caught before startup readiness. Lost artifact bytes cannot make this event absent; the command's evidence reader refuses them separately."
   }
 ]

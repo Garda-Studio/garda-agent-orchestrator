@@ -429,8 +429,11 @@ export function fillProviderValues(command: string, reviewer: string, fixedFiles
 /** A reviewer confirms the focused test run itself: the ledger entry cites the test and quotes its output. */
 function resolveValidationCases(repoRoot: string, report: Record<string, unknown>, taskId: string): void {
     if (!readTaskEvents(repoRoot, taskId).some((event) => event.type === 'INTERMEDIATE_COMMAND_RUN')) return;
-    const resolutions = buildCurrentReviewCycleCaseResolutions(repoRoot, taskId);
     const ledger = report.coverage_ledger as { entries: Array<{ obligation_id: string; evidence: Array<{ location: string }>; case_resolution?: unknown }> };
+    // An incidental targeted diagnostic does not declare the trust-boundary validation plan.
+    // When that plan is present, its real command output and binding are still mandatory.
+    if (!ledger.entries.some(entry => entry.obligation_id.startsWith('VALIDATION-'))) return;
+    const resolutions = buildCurrentReviewCycleCaseResolutions(repoRoot, taskId);
     for (const entry of ledger.entries) {
         if (!(entry.obligation_id in resolutions)) continue;
         entry.case_resolution = resolutions[entry.obligation_id];
@@ -494,12 +497,20 @@ export function isWalkEffectReinspection(error: unknown): boolean {
 }
 
 /** A fixture's calibration applies only after its real admission event, never to the earlier ordinary steps. */
-export function admittedCounterState(state: string | undefined, events: WalkResult['events']): string | undefined {
+export function admittedCounterState(state: string | undefined, events: WalkResult['events'], taskId = WALK_TASK_ID,
+    parentEvents: WalkResult['events'] = []): string | undefined {
+    // Inspecting a not-yet-entered child already authenticates its admitted parent's evidence.
+    // Its own TASK_MODE_ENTERED is later; it is not the boundary that introduces these inputs.
+    const parentAdmission = state === 'native-child-tree' ? 'STRICT_DECOMPOSITION_DECISION_RECORDED'
+        : state === 'full-suite-child-tree' ? 'FULL_SUITE_REPAIR_TASK_MATERIALIZED' : undefined;
+    if (taskId !== WALK_TASK_ID && parentAdmission && parentEvents.some(event => event.type === parentAdmission)) return state;
     const admission: Record<string, string> = {
         'test-first-recorded-red': 'TEST_FIRST_EXPECTED_FAILURE_RECORDED',
         'optional-skill-activation': 'SKILL_SELECTED',
         'strict-split-decision': 'STRICT_DECOMPOSITION_DECISION_RECORDED',
-        'failed-review-path-candidate': 'REVIEW_RECORDED'
+        'failed-review-path-candidate': 'REVIEW_RECORDED',
+        'native-child-tree': taskId === WALK_TASK_ID ? 'STRICT_DECOMPOSITION_DECISION_RECORDED' : 'TASK_MODE_ENTERED',
+        'full-suite-child-tree': taskId === WALK_TASK_ID ? 'FULL_SUITE_REPAIR_TASK_MATERIALIZED' : 'TASK_MODE_ENTERED'
     };
     return state && admission[state] && events.some(event => event.type === admission[state]) ? state : undefined;
 }
@@ -690,7 +701,9 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
         const step: WalkStep = {
             index, taskId, gate: result.next_gate, status: result.status, command, navigatorMs: ms, commandMs: 0,
             exitCode: null, output: '', reason: result.reason || '', taskEvents, workspaceSha256, measurement,
-            counterState: admittedCounterState(context.scenario.counterState, taskEventRecords),
+            counterState: admittedCounterState(context.scenario.counterState, taskEventRecords, taskId,
+                taskId !== WALK_TASK_ID && context.scenario.counterState?.endsWith('child-tree')
+                    ? inspectWalkTaskEvents(repoRoot).events : []),
             ...(eventInspection.error ? { eventReadError: eventInspection.error } : {}),
             ...(preparation.length ? { preparation } : {}),
             ...(diagnostic ? { diagnostic } : {})
@@ -841,11 +854,19 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
         }
         // A refusal that names a concrete way out (a human action on a named object, or a different registered
         // gate) is a valid end state. Repeating the same refused command is not a way out.
-        if (injection && step.exitCode && hasHumanRecovery(step.output, step.gate ?? undefined)) {
+        if (step.exitCode && hasHumanRecovery(step.output, step.gate ?? undefined)
+            && (injection || isExpectedWalkRefusal(context.scenario, step))) {
             return { outcome: 'blocked', detail: step.output };
         }
     }
     return { outcome: 'step_limit', detail: '' };
+}
+
+/** A declared fault must reach its exact refused gate and concrete recovery, not just any failure. */
+export function isExpectedWalkRefusal(scenario: WalkScenario, step: WalkStep): boolean {
+    return !!scenario.disturbanceReason && !!step.exitCode && step.status === 'BLOCKED'
+        && scenario.expectedBlockedGate === step.gate && !!scenario.expectedGuidance?.test(step.output)
+        && hasHumanRecovery(step.output, step.gate ?? undefined);
 }
 
 const REVIEW_RESTART_APPROVAL_PLACEHOLDER = '<ISO-8601 timestamp of the user approval>';

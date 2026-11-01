@@ -1010,6 +1010,28 @@ test('resolveFullSuiteDecisionRoute preserves after-compile full-suite routing',
     assert.match(route.reason, /before launching independent reviewers/);
 });
 
+test('a materialized repair handoff never substitutes for pre-review full-suite evidence', () => {
+    for (const placement of ['after_compile_before_reviews', 'before_test_review'] as const) {
+        for (const gateStatus of ['FAIL', null] as const) {
+            const options = {
+                enabled: true, placement, notRequiredForCurrentScope: false, gateStatus, gatePassed: false,
+                timeoutBlockerExhausted: true, timeoutRepairTaskMaterialized: true, timeoutRepairTaskProposal: null,
+                timedOutRetryAvailable: false, transientRetryEvidenceAvailable: false, transientRetryEvidenceReason: null,
+                targetedDiagnosticRetryAvailable: false, targetedDiagnosticRetryReason: null,
+                configPath: 'workflow-config.json', commandText: 'node suite.cjs', timeoutForecastLine: null,
+                command: 'garda gate full-suite-validation', runMarkerRecoveryCommand: 'garda gate full-suite-run-marker-recovery',
+                runMarkerCleanupCommand: 'garda gate full-suite-run-marker-recovery --clear-dead-marker',
+                navigatorCommand: 'garda next-step T-1', nextReviewType: 'test'
+            };
+            const route = resolveFullSuiteDecisionRoute(options);
+            assert.ok(route, 'An admitted handoff does not authorize reviewer launch over failed or absent suite evidence');
+            assert.equal(route.commands[0].command, options.command);
+            assert.equal(route.nextGate, gateStatus === 'FAIL' ? 'implementation' : 'full-suite-validation');
+            assert.equal(resolveFullSuiteDecisionRoute({ ...options, gateStatus: 'PASS', gatePassed: true }), null);
+        }
+    }
+});
+
 test('resolveDelegatedReviewDecisionRoute preserves missing routing recovery before reviewer launch', () => {
     const route = resolveDelegatedReviewDecisionRoute({
         reviewType: 'code',

@@ -18,6 +18,7 @@ import { buildTaskAuditSummary } from '../task-audit/task-audit-summary';
 import { readParentQueue, parentEventHash } from './parent-audit-contract';
 import { readParentEvents, parentDigest, parentRecordDigest } from './parent-audit-auth';
 import type { ParentCompletionContract } from './parent-audit-types';
+import { assertFullSuiteRepairParentWipPreserved } from './parent-audit-full-suite-wip';
 
 const GIT_OPTIONS = { timeoutMs: 10000, maxBuffer: 8 * 1024 * 1024 };
 
@@ -104,6 +105,20 @@ export function assertParentWipPreserved(root: string, contract: ParentCompletio
     const events = readParentEvents(root, contract.task_id);
     const decomposition = events.findIndex(event => parentEventHash(event) === contract.decomposition_sha256);
     if (decomposition < 0) throw new Error('Original native decomposition is missing.');
+    if (assertFullSuiteRepairParentWipPreserved(root, contract, events)) {
+        // The resumed parent owns implementation outside the repair children. Qualify that
+        // implementation through the same native SOURCE authority as every accepted child.
+        const source = readNativeChildSourceAcceptance(root, contract.task_id);
+        const restoredIndex = events.reduce((last, event, index) => event.event_type === 'FULL_SUITE_REPAIR_WIP_RESTORED'
+            && event.outcome === 'PASS' ? index : last, -1);
+        const sourceIndex = events.findIndex(event => event.event_type === 'TASK_SOURCE_COMMIT_ACCEPTED'
+            && isPlainRecord(event.details) && event.details.artifact_sha256 === source.artifactSha256);
+        if (sourceIndex <= restoredIndex
+            || runGit(root, ['--no-replace-objects', 'rev-parse', 'HEAD'], GIT_OPTIONS).trim() !== source.commitSha) {
+            throw new Error('Restored parent work requires current native SOURCE acceptance after its WIP restore.');
+        }
+        return;
+    }
     const captures = events.filter(event => event.event_type === 'SPLIT_REQUIRED_WIP_CAPTURED');
     if (!captures.length) { qualifyWip(root, contract.task_id, events.slice(0, decomposition + 1)); return; }
     for (const capture of captures) {

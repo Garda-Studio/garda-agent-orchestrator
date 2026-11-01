@@ -12,6 +12,8 @@ import { inspectParentCompletion } from './parent-audit-state';
 import { readParentValidations } from './parent-audit-validation';
 import type { ParentReviewInput } from './parent-audit-types';
 import { assertParentReviewInputCurrent, parentReviewerControllerTool, type ParentReviewerStart } from './parent-audit-inputs';
+import { assertFullSuiteRepairParentWipPreserved } from './parent-audit-full-suite-wip';
+import { completeRestoredParentAcceptance } from './parent-audit-restored-completion';
 
 export function resolveParentAuditNavigation(options: {
     repoRoot: string; taskId: string; taskEntry: TaskQueueEntry | null; taskEntries: Map<string, TaskQueueEntry>;
@@ -78,12 +80,18 @@ export function resolveParentAuditNavigation(options: {
     const inspection = inspectParentCompletion(root, taskId)!;
     if (inspection.violations.length) return { ...route('Resolve parent acceptance evidence.', inspection.violations.join(' '), null), status: 'BLOCKED' as const };
     if (inspection.ready) {
-        if (!isTaskQueueDoneStatus(entry?.status ?? null)) {
+        const alreadyDone = isTaskQueueDoneStatus(entry?.status ?? null);
+        const events = alreadyDone ? readParentEvents(root, taskId) : [];
+        const restoredParentAwaitingPublication = alreadyDone
+            && !events.some(event => event.event_type === 'DECOMPOSED_PARENT_COMPLETED')
+            && assertFullSuiteRepairParentWipPreserved(root, contract, events);
+        if (!alreadyDone || restoredParentAwaitingPublication) {
             const effects = options.effects ?? createNextStepEffectPlanner();
             effects.run({ kind: 'complete-accepted-parent', summary: `Complete source-qualified parent ${taskId}`,
                 input: { task_id: taskId, contract_sha256: inspection.contractSha256, result_sha256: inspection.result ? parentRecordDigest(inspection.result) : null,
                     source_ids: inspection.childSources.map(item => [item.taskId, item.artifactSha256]) },
                 preview: () => null, execute: () => {
+                    if (restoredParentAwaitingPublication) { completeRestoredParentAcceptance(root, taskId); return null; }
                     const result = transitionDecomposedParentsToDone({ repoRoot: root, eventsRoot: options.eventsRoot, rootTaskId: taskId, taskIds: [taskId] });
                     if (!['updated', 'unchanged'].includes(result.outcome)) throw new Error(result.error_message || 'Parent completion publication failed.');
                     return null;

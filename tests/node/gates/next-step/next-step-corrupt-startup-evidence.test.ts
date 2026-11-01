@@ -20,7 +20,7 @@ test('corrupt startup evidence is refused with a named way out before and after 
         const handshake = classify.reads?.find(read => /handshake/u.test(read.path));
         assert.ok(handshake, 'classify-change must read the handshake artifact: ' + JSON.stringify(classify.reads));
         const cases: Array<{ step: typeof classify; gate: string; expected: RegExp }> = [
-            { step: classify, gate: 'classify-change', expected: /Run handshake-diagnostics, then shell-smoke-preflight, to record fresh startup evidence before classify-change\./u },
+            { step: classify, gate: 'classify-change', expected: /Ask the operator to preserve the task evidence and source work, reset the task \(garda gate task-reset\), then enter it again\./u },
             { step: compile, gate: 'compile-gate', expected: /Ask the operator to preserve the task evidence and source work, reset the task \(garda gate task-reset\), then enter it again\./u }
         ];
         for (const entry of cases) {
