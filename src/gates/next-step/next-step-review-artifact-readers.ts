@@ -115,7 +115,10 @@ import {
     readImmutableTaskTimelineEventWindow,
     withNextStepReviewEvidenceSnapshot
 } from './next-step-review-timeline-evidence';
-import { reviewCorrectionWasSuperseded } from './next-step-review-correction-supersession';
+import {
+    reviewCorrectionPackageWasRecorded,
+    reviewCorrectionWasSuperseded
+} from './next-step-review-correction-supersession';
 import { resolveNextStepReviewVerdictAuthority } from './next-step-review-verdict-authority';
 
 const REVIEW_FINDING_SEVERITIES = ['critical', 'high', 'medium', 'low'] as const;
@@ -150,6 +153,7 @@ export interface ReviewArtifactState {
     reviewFindingsValidationArtifactPath: string | null;
     reviewOutputCorrectionArtifactPath?: string | null;
     reviewOutputCorrectionState?: string | null;
+    reviewOutputCorrectionPackageRecorded?: boolean;
     reviewOutputCorrectionLaunchState?: string | null;
     reviewOutputCorrectionProducerIdentity?: string | null;
     reviewOutputCorrectionProviderInvocationId?: string | null;
@@ -1982,6 +1986,7 @@ export function readReviewArtifactState(
     let reviewFindingsValidationArtifactPath: string | null = null;
     let reviewOutputCorrectionArtifactPath: string | null = null;
     let reviewOutputCorrectionState: string | null = null;
+    let reviewOutputCorrectionPackageRecorded = false;
     let reviewOutputCorrectionLaunchState: string | null = null;
     let reviewOutputCorrectionProducerIdentity: string | null = null;
     let reviewOutputCorrectionProviderInvocationId: string | null = null;
@@ -2496,6 +2501,12 @@ export function readReviewArtifactState(
                 reviewOutputCorrectionArtifactPath = correctionPath;
                 const correction = readReviewOutputCorrectionArtifact(correctionPath);
                 reviewOutputCorrectionState = correction.violations.length === 0 ? correction.artifact?.state || null : null;
+                reviewOutputCorrectionPackageRecorded = reviewCorrectionPackageWasRecorded(
+                    path.join(path.dirname(reviewsRoot), 'task-events'),
+                    taskId,
+                    reviewType,
+                    correctionPath
+                );
                 if (correction.violations.length > 0 || !correction.artifact) {
                     failureKind = 'review-correction-full-review-required';
                     failureReason = correction.violations.join(' ')
@@ -2715,6 +2726,7 @@ export function readReviewArtifactState(
         reviewFindingsValidationArtifactPath,
         reviewOutputCorrectionArtifactPath,
         reviewOutputCorrectionState,
+        reviewOutputCorrectionPackageRecorded,
         reviewOutputCorrectionLaunchState,
         reviewOutputCorrectionProducerIdentity,
         reviewOutputCorrectionProviderInvocationId,

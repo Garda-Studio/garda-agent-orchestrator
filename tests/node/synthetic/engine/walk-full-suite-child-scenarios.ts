@@ -12,7 +12,7 @@ const LANES = ['code', 'security', 'performance', 'test'];
 const CHILD_FILES = ['scripts/full-suite-check.cjs', 'tests/timeout-repair.test.cjs'];
 const TITLES = ['Repair the full suite timeout command', 'Verify the full suite timeout repair'];
 
-function repairScenario(escapeChildScope = false): WalkScenario {
+function repairScenario(escapeChildScope = false, failParentValidation = false): WalkScenario {
     const timeout = COVERAGE_WALK_SCENARIOS.find(scenario => scenario.id === 'coverage-full-suite-timeout')!;
     let currentTask = TASK, materialized = false, restored = false;
     const implemented = new Set<string>(), committed = new Set<string>();
@@ -26,6 +26,12 @@ function repairScenario(escapeChildScope = false): WalkScenario {
             disturbanceReason: 'Edit a parent source file after native repair-child entry, outside the immutable repair scope.',
             expectedBlockedGate: 'full-suite-repair-child-scope', expectedGuidance: /immutable|isolated|suspended parent WIP/iu,
             expectedGates: [], expectedReviews: {}, expectedModes: []
+        } : {}),
+        ...(failParentValidation ? {
+            id: 'coverage-parent-unresolved-original-validation',
+            disturbanceReason: 'Fail the original full-suite command on combined parent SOURCE after both repair children and restored parent passed their own gates.',
+            expectedBlockedGate: null, expectedGuidance: /failed original validations require a correction before completion/u,
+            expectedFailingGates: ['full-suite-validation', 'parent-audit']
         } : {}),
         inspectTask: () => currentTask,
         prepare: async (root, steps, run) => {
@@ -47,6 +53,7 @@ function repairScenario(escapeChildScope = false): WalkScenario {
                         '--task-id', TASK, '-m', 'test: accept restored parent SOURCE'], { cwd: root });
                     if (code !== 0) throw new Error('Native restored parent SOURCE was refused: ' + code);
                     committed.add(TASK);
+                    if (failParentValidation) fs.writeFileSync(path.join(root, '.git/walk-fail-parent-validation'), 'Combined-source validation failure.\n');
                 } else if (!materialized && last?.gate === 'full-suite-validation' && last.exitCode !== 0) {
                     const queue = path.join(root, 'TASK.md');
                     fs.writeFileSync(queue, fs.readFileSync(queue, 'utf8').replace('Synthetic navigator walk.',
@@ -93,7 +100,8 @@ function repairScenario(escapeChildScope = false): WalkScenario {
             if (gate !== 'implementation' || currentTask === TASK || implemented.has(currentTask)) return false;
             const childIndex = currentTask.endsWith('F1') ? 0 : 1;
             fs.writeFileSync(path.join(root, CHILD_FILES[childIndex]), childIndex === 0
-                ? 'console.log("Full suite timeout repaired.");\n'
+                ? (failParentValidation ? 'if (require("node:fs").existsSync(".git/walk-fail-parent-validation")) process.exit(1);\n' : '')
+                    + 'console.log("Full suite timeout repaired.");\n'
                 : 'const test = require("node:test"), assert = require("node:assert/strict"), fs = require("node:fs");\n'
                     + 'test("timeout repair terminates", () => assert.doesNotMatch(fs.readFileSync("scripts/full-suite-check.cjs", "utf8"), /setTimeout/));\n');
             implemented.add(currentTask); return true;
@@ -101,4 +109,4 @@ function repairScenario(escapeChildScope = false): WalkScenario {
     };
 }
 
-export const FULL_SUITE_CHILD_WALK_SCENARIOS: readonly WalkScenario[] = [repairScenario(), repairScenario(true)];
+export const FULL_SUITE_CHILD_WALK_SCENARIOS: readonly WalkScenario[] = [repairScenario(), repairScenario(true), repairScenario(false, true)];

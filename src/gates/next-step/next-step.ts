@@ -4954,8 +4954,11 @@ export function resolveNextStepDecisionRoute(
                     receivingGateCanResolveCurrentAttempt: false
                 })
                 : null;
+            // Only a package whose current bytes no authenticated correction event records needs a reset: a review
+            // restart cannot supersede it. A recorded package whose bound evidence drifted takes the restart route.
             if (state.failureKind === 'review-correction-full-review-required'
-                && state.reviewOutputCorrectionArtifactPath && !state.reviewOutputCorrectionState) {
+                && state.reviewOutputCorrectionArtifactPath && !state.reviewOutputCorrectionState
+                && state.reviewOutputCorrectionPackageRecorded !== true) {
                 return {
                     status: 'BLOCKED', nextGate: 'task-reset',
                     title: 'Ask the operator to reset the task after corrupt review-output correction evidence.',

@@ -9,6 +9,7 @@ import { FULL_SUITE_CHILD_WALK_SCENARIOS } from './walk-full-suite-child-scenari
 import { EVIDENCE_EDGE_WALK_SCENARIOS } from './walk-evidence-edge-scenarios';
 import { REUSE_COVERAGE_WALK_SCENARIOS } from './walk-reuse-coverage-scenarios';
 import { FINAL_COVERAGE_WALK_SCENARIOS } from './walk-final-coverage-scenarios';
+import { BOUNDARY_COVERAGE_WALK_SCENARIOS } from './walk-boundary-coverage-scenarios';
 
 const SOURCE_EDIT: WalkEdit = { path: 'src/app.ts', append: 'export const changed = true;\n' };
 const TEST_EDIT: WalkEdit = { path: 'tests/app.test.ts', append: '// covered\n' };
@@ -32,6 +33,7 @@ const FOUR_LANE_EDITS: WalkEdit[] = [
 // a small fix without a protected signal repeats in DELTA, a larger one restarts from the first review in FULL,
 // reviews the fix did not reach stay accepted, and documents never trigger a review.
 export const WALK_SCENARIOS: readonly WalkScenario[] = [
+    ...BOUNDARY_COVERAGE_WALK_SCENARIOS,
     ...FINAL_COVERAGE_WALK_SCENARIOS,
     ...COVERAGE_WALK_SCENARIOS,
     ...RECOVERY_COVERAGE_WALK_SCENARIOS,

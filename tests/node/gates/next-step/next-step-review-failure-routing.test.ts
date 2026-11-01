@@ -71,6 +71,7 @@ import { buildReviewRemediationReviewContract } from '../../../../src/gates/revi
 import { resolveReviewContextExecutionEvidenceBindings } from '../../../../src/gates/review/review-evidence-contract';
 import {
     buildReviewOutputCorrectionArtifact,
+    getReviewOutputCorrectionArtifactPath,
     persistReviewOutputCorrection
 } from '../../../../src/gates/review/review-output-correction';
 import { initGitRepo } from '../git-fixtures';
@@ -273,7 +274,8 @@ function appendEvent(
     eventType: string,
     outcome = 'PASS',
     details: Record<string, unknown> = {},
-    timestampUtc?: string
+    timestampUtc?: string,
+    actor = 'gate'
 ): { task_sequence: number; prev_event_sha256: string | null; event_sha256: string } {
     const timelinePath = path.join(eventsRoot(repoRoot), `${taskId}.jsonl`);
     const existingLines = fs.existsSync(timelinePath)
@@ -293,7 +295,7 @@ function appendEvent(
         task_id: taskId,
         event_type: eventType,
         outcome,
-        actor: 'gate',
+        actor,
         message: eventType,
         timestamp_utc: timestampUtc || new Date().toISOString(),
         details,
@@ -1705,6 +1707,16 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, security: true });
         seedCompilePass(repoRoot, TASK_ID);
         writeRejectedFindingsValidationReviewEvidence(repoRoot, TASK_ID, 'code', { currentSkillBinding: true });
+        // record-review-result records the correction package it persists; a restart can supersede only that package.
+        const correctionPackagePath = getReviewOutputCorrectionArtifactPath(
+            path.join(reviewsRoot(repoRoot), `${TASK_ID}-code.md`)
+        );
+        appendEvent(repoRoot, TASK_ID, 'REVIEW_OUTPUT_CORRECTION_REQUIRED', 'INFO', {
+            task_id: TASK_ID,
+            review_type: 'code',
+            correction_artifact_path: correctionPackagePath.replace(/\\/g, '/'),
+            correction_package_sha256: fileSha256(correctionPackagePath)
+        }, undefined, 'orchestrator');
         const launchArtifactPath = path.join(
             repoRoot,
             'garda-agent-orchestrator',
@@ -1807,13 +1819,23 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         fs.appendFileSync(validationArtifactPath, '\n', 'utf8');
         const tamperedValidationResult = resolveNextStep({ taskId: TASK_ID, repoRoot });
         assert.equal(tamperedValidationResult.status, 'BLOCKED');
-        assert.equal(tamperedValidationResult.next_gate, 'restart-review-cycle');
+        // Lost review evidence behind a recorded correction package is recovered by fresh reviews, never by a reset.
+        assert.equal(tamperedValidationResult.next_gate, 'restart-review-cycle', tamperedValidationResult.reason);
         assert.doesNotMatch(tamperedValidationResult.title, /Recover failed 'code' delegated reviewer launch/);
         assert.ok(tamperedValidationResult.commands.every((entry) => !entry.command.includes('record-review-result')));
 
         fs.writeFileSync(validationArtifactPath, validationArtifactContent);
         const restoredValidationResult = resolveNextStep({ taskId: TASK_ID, repoRoot });
         assert.match(restoredValidationResult.title, /Execute the bound 'code' correction handoff/);
+
+        // A package whose bytes no correction event records cannot be superseded by a restart, so only it needs a reset.
+        const correctionPackageContent = fs.readFileSync(correctionPackagePath);
+        fs.writeFileSync(correctionPackagePath, '{corrupt', 'utf8');
+        const corruptPackageResult = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(corruptPackageResult.next_gate, 'task-reset', corruptPackageResult.reason);
+        assert.match(corruptPackageResult.reason, /corrupt or unauthenticated.*preserve.*task-reset/isu);
+        fs.writeFileSync(correctionPackagePath, correctionPackageContent);
+        assert.match(resolveNextStep({ taskId: TASK_ID, repoRoot }).title, /Execute the bound 'code' correction handoff/);
 
         const timelineLines = fs.readFileSync(timelinePath, 'utf8').trim().split(/\r?\n/);
         const lastEvent = JSON.parse(timelineLines[timelineLines.length - 1]) as Record<string, unknown>;

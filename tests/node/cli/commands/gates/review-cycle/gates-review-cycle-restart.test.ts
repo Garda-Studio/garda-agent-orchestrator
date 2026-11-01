@@ -426,6 +426,9 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
             preflightPath,
             commandsPath,
             outputFiltersPath,
+            // Decision 3: reopening a passed review with workspace drift needs separate user consent.
+            reviewRestartApproved: 'yes',
+            reviewRestartApprovedAtUtc: new Date().toISOString(),
             operatorConfirmed: 'yes',
             operatorConfirmedAtUtc: new Date().toISOString(),
             emitMetrics: false
@@ -1361,6 +1364,9 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
             preflightPath,
             commandsPath,
             outputFiltersPath,
+            // Decision 3: reopening a passed review with workspace drift needs separate user consent.
+            reviewRestartApproved: 'yes',
+            reviewRestartApprovedAtUtc: new Date().toISOString(),
             operatorConfirmed: 'yes',
             operatorConfirmedAtUtc: new Date().toISOString(),
             emitMetrics: false
@@ -1394,6 +1400,9 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
             preflightPath: fixture.preflightPath,
             commandsPath: fixture.commandsPath,
             outputFiltersPath: fixture.outputFiltersPath,
+            // Decision 3: reopening a passed review with workspace drift needs separate user consent.
+            reviewRestartApproved: 'yes',
+            reviewRestartApprovedAtUtc: new Date().toISOString(),
             operatorConfirmed: 'yes',
             operatorConfirmedAtUtc: new Date().toISOString(),
             emitMetrics: false
@@ -1429,6 +1438,9 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
             preflightPath: fixture.preflightPath,
             commandsPath: fixture.commandsPath,
             outputFiltersPath: fixture.outputFiltersPath,
+            // Decision 3: reopening a passed review with workspace drift needs separate user consent.
+            reviewRestartApproved: 'yes',
+            reviewRestartApprovedAtUtc: new Date().toISOString(),
             operatorConfirmed: 'yes',
             operatorConfirmedAtUtc: new Date().toISOString(),
             emitMetrics: false
@@ -1459,6 +1471,9 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
             preflightPath: fixture.preflightPath,
             commandsPath: fixture.commandsPath,
             outputFiltersPath: fixture.outputFiltersPath,
+            // Decision 3: reopening a passed review with workspace drift needs separate user consent.
+            reviewRestartApproved: 'yes',
+            reviewRestartApprovedAtUtc: new Date().toISOString(),
             operatorConfirmed: 'yes',
             operatorConfirmedAtUtc: new Date().toISOString(),
             emitMetrics: false
