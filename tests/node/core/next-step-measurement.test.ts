@@ -31,6 +31,23 @@ test('measurement counts actual direct and helper process boundaries and restore
 });
 
 
+test('a subprocess stopped by its own timeout is counted as a timeout as well as a call', () => {
+    const native = require('node:child_process') as typeof import('node:child_process');
+    let result: NextStepMeasurement | undefined;
+    withNextStepMeasurement(() => {
+        const slow = native.spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { timeout: 200 });
+        assert.equal((slow.error as NodeJS.ErrnoException | undefined)?.code, 'ETIMEDOUT');
+        assert.throws(() => native.execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { timeout: 200 }),
+            error => (error as NodeJS.ErrnoException).code === 'ETIMEDOUT');
+        assert.equal(native.spawnSync(process.execPath, ['--version'], { timeout: 10000 }).status, 0);
+    }, value => { result = value; });
+    const label = Object.keys(result!.work).find(key => key.startsWith('subprocess_timeout:'));
+    assert.ok(label, 'A timed-out subprocess must be recorded');
+    assert.equal(result!.work[label], 2, 'Both the spawnSync result and the thrown execFileSync timeout count; the finished call does not');
+    assert.equal(Object.entries(result!.work).filter(([key]) => key.startsWith('process:')).reduce((sum, [, count]) => sum + count, 0), 3,
+        'Every attempt still counts as a subprocess call');
+});
+
 test('process diagnostics do not invoke environment accessors or serialization hooks', () => {
     const native = require('node:child_process') as typeof import('node:child_process');
     const run = (measured: boolean) => {

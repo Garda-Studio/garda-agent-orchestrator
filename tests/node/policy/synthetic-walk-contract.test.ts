@@ -8,7 +8,7 @@ import { beginRouteObservation, extractRoutes, observeRouteConstruction, reached
 import { analyzeWalkMetrics, anomalyFindings, fittedGrowth, type CounterBaseline } from '../synthetic/engine/walk-metrics';
 import { buildWalkReport } from '../synthetic/engine/walk-report';
 import { applicableDisturbances, artifactKind, buildSweepScenarios, captureArtifactReads, hasHumanRecovery, isActionableIntegrityRefusal,
-    isUncaughtGateError, missingWalkMilestones, mutateSweepFile, sweepApplicability, walkMilestones, WRONG_GATES, wrongGateArgv,
+    isOutOfOrderRefusal, isUncaughtGateError, missingWalkMilestones, mutateSweepFile, sweepApplicability, walkMilestones, WRONG_GATES, wrongGateArgv,
     wrongGateCheckpoints } from '../synthetic/engine/walk-sweep';
 import { GATE_COMMANDS } from '../../../src/compat/shim-registry';
 import type { WalkResult, WalkScenario, WalkStep } from '../synthetic/engine/navigator-walk';
@@ -19,6 +19,8 @@ import { quoteProviderForCommand, usesPowerShellEnvironmentSyntax } from '../../
 import { SAMPLE_WALK_SCENARIOS, walkRunPlan } from '../synthetic/engine/walk-plan';
 import { WALK_SCENARIOS } from '../synthetic/engine/walk-scenarios';
 import { captureWalkOutput } from '../synthetic/engine/walk-output';
+// Loaded after navigator-walk: the guard imports next-step, which the route observer must instrument first.
+import { formatOutOfOrderRefusal } from '../../../src/cli/commands/gate-flows/support/out-of-order-gate-guard';
 
 test('non-Git refusal progress hashes source changes but not runtime bookkeeping', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-non-git-progress-'));
@@ -160,6 +162,26 @@ test('counter spikes and event growth fail independently of noisy time; quiet mo
         { ...step(1, 10, 4), routes: ['source:B'] }, { ...step(2, 10, 4), routes: ['source:B'] }]);
     assert.equal(analyzeWalkMetrics([differentDecisions], BASELINE, false).anomalies.some(entry => entry.kind === 'counter-growth'), false,
         'Different source decisions sharing a gate name must not create a spurious history slope');
+});
+
+test('a timed-out subprocess retry is a timing observation, while any other extra call still fails its budget', () => {
+    const baseline: CounterBaseline = { schema: 1, provenance: 'Independent test budget', routes: {
+        'BLOCKED/compile-gate': { 'subprocess:icacls.exe': { expected: 2, tolerance: 0, constantWithEvents: true } } } };
+    const acl = (index: number, calls: number, timeouts: number): WalkStep => ({ ...step(index), measurement: { phases_ms: { total: 9 },
+        work: { 'process:spawnSync:icacls.exe:aaaa': calls, ...timeouts ? { 'subprocess_timeout:icacls.exe': timeouts } : {} } } });
+    const retried = [result([acl(0, 2, 0), acl(1, 3, 1), acl(2, 2, 0)])];
+    for (const quiet of [false, true]) {
+        const { anomalies } = analyzeWalkMetrics(retried, baseline, quiet);
+        assert.deepEqual(anomalies.filter(entry => entry.kind.startsWith('counter')), [], 'A timed-out attempt and its retry are not work growth');
+        const timeout = anomalies.filter(entry => entry.kind === 'time-subprocess-timeout');
+        assert.equal(timeout.length, 1);
+        assert.deepEqual([timeout[0].metric, timeout[0].observed, timeout[0].step], ['subprocess_timeout:icacls.exe', 1, 1]);
+        assert.equal(timeout[0].severity, quiet ? 'failure' : 'warning', 'Quiet mode promotes the timeout like any time flag');
+    }
+    const extra = analyzeWalkMetrics([result([acl(0, 2, 0), acl(1, 3, 0)])], baseline, false).anomalies;
+    assert.ok(extra.some(entry => entry.kind === 'counter-budget' && entry.observed === 3), 'An extra call without a timeout still fails');
+    const twoExtra = analyzeWalkMetrics([result([acl(0, 4, 1)])], baseline, false).anomalies;
+    assert.ok(twoExtra.some(entry => entry.kind === 'counter-budget' && entry.observed === 3), 'Only the timed-out attempt is set aside');
 });
 
 test('numeric and source-set envelopes stay finite and never permit constant-work growth', () => {
@@ -533,6 +555,30 @@ test('a stale effect plan may name read-only inspection, while repeating rejecte
     ]) {
         assert.ok(compareWalk(scenario, { ...completed, steps: [{ ...step(0), repeatedCommand: rejected }] })
             .some(finding => finding.id === 'walk:repeated-command-failed:fixture:0'));
+    }
+});
+
+test('a repeated gate may end in the out-of-order refusal only for itself and only when it changed nothing', () => {
+    const scenario: WalkScenario = { id: 'fixture', edits: [], expectedReviews: {}, expectedModes: [],
+        injection: { seed: 42, baseline: 'fixture', step: 0, gate: 'compile-gate', disturbances: [] } };
+    const route = { nextGate: 'full-suite-validation', status: 'BLOCKED', lane: '', commands: [],
+        navigatorCommand: 'node garda-agent-orchestrator/bin/garda.js next-step --task-id "T-WALK" --repo-root "."' };
+    const output = ['COMPILE_GATE_REFUSED', 'TaskId: T-WALK', formatOutOfOrderRefusal('compile-gate', 'T-WALK', route,
+        'The current compile pass is still valid; compiling again would invalidate the full-suite and review evidence bound to it.')].join('\n');
+    assert.equal(isOutOfOrderRefusal(output, 'compile-gate'), true);
+    assert.equal(isOutOfOrderRefusal(output, 'build-review-context'), false, 'The refusal must name the gate that ran');
+    assert.equal(isOutOfOrderRefusal(output.replace('COMPILE_GATE_REFUSED\n', ''), 'compile-gate'), false);
+    assert.equal(isOutOfOrderRefusal(output.replace('Nothing was changed. ', ''), 'compile-gate'), false);
+    assert.equal(isOutOfOrderRefusal(output.replace(/: node garda[^\n]*$/u, '.').replace('Run next-step and follow the gate it names', 'Retry'), 'compile-gate'), false);
+    const lane = formatOutOfOrderRefusal('build-review-context', 'T-WALK', { ...route, nextGate: 'record-review-routing', lane: 'test' }, 'In progress.');
+    assert.equal(isOutOfOrderRefusal(['REVIEW_CONTEXT_REFUSED', lane].join('\n'), 'build-review-context'), true);
+    const repeated = { command: 'node garda.js gate compile-gate --task-id "T-WALK"', exitCode: 1, output, ms: 1, stateUnchanged: true };
+    const completed: WalkResult = { ...result([{ ...step(0), repeatedCommand: repeated }]), sweep: { ...scenario.injection!, disturbances: [], applied: [] } };
+    assert.deepEqual(compareWalk(scenario, completed), []);
+    for (const rejected of [{ ...repeated, stateUnchanged: false }, { ...repeated, stateUnchanged: undefined },
+        { ...repeated, command: 'node garda.js gate build-review-context --review-type "code"' }]) {
+        assert.ok(compareWalk(scenario, { ...completed, steps: [{ ...step(0), repeatedCommand: rejected }] })
+            .some(finding => finding.id === 'walk:repeated-command-failed:fixture:0'), JSON.stringify(rejected.stateUnchanged));
     }
 });
 

@@ -1,14 +1,14 @@
 import './walk-route-observer';
 import { NextStepEffectPlanStaleError } from '../../../../src/gates/next-step/next-step-effects';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { Session } from 'node:inspector';
 import { beginRouteObservation, reachedRoutePoints } from './walk-routes';
-import { captureArtifactReads, disturbanceId, hasHumanRecovery, isActionableIntegrityRefusal, isUncaughtGateError, missingWalkMilestones,
+import { captureArtifactReads, disturbanceId, hasHumanRecovery, isActionableIntegrityRefusal, isOutOfOrderRefusal, isUncaughtGateError, missingWalkMilestones,
     mutateSweepFile, walkRestarts, wrongGateArgv, type ArtifactRead, type SweepInjection } from './walk-sweep';
-import { restoreWalkCheckpoint } from './walk-checkpoint';
+import { removeWalkDirectory, restoreWalkCheckpoint } from './walk-checkpoint';
 import { walkWorkspaceFingerprint, walkNonGitWorkspaceFingerprint, WalkProgressGuard } from './walk-progress';
 import { captureWalkOutput as hideConsole } from './walk-output';
 
@@ -22,6 +22,7 @@ import { executeNextStepEffects, resolveNextStep } from '../../../../src/gates/n
 import { buildNextStepInstruction } from '../../../../src/gates/next-step/next-step-command-formatters';
 import { TRUST_BOUNDARY_ANALYSIS_RULE_ID } from '../../../../src/core/trust-boundary-analysis';
 import { runAgentInit } from '../../../../src/lifecycle/agent-init';
+import { UPDATE_CHECK_OPT_OUT_ENV } from '../../../../src/lifecycle/update-availability/update-availability-types';
 import type { StandFinding } from '../../../../scripts/node-foundation/synthetic/model';
 import { runDiagnostics, type DiagnosticRecord } from '../../../../scripts/node-foundation/diagnose-next-step';
 import { initializeGitRepo, runGit } from '../../cli/commands/gate-test-helpers';
@@ -151,7 +152,7 @@ export interface WalkStep {
     /** The restart the agent tried without the user's approval, and the gate's answer. */
     unapprovedRestart?: { command: string; exitCode: number; output: string; threw?: boolean };
     reusedPrefix?: boolean;
-    repeatedCommand?: { command: string; exitCode: number; output: string; threw?: boolean; ms: number };
+    repeatedCommand?: { command: string; exitCode: number; output: string; threw?: boolean; ms: number; stateUnchanged?: boolean };
     /** The real gate the agent ran instead of this step's command, and its answer. */
     wrongGate?: { gate: string; command: string; exitCode: number; output: string; threw?: boolean; uncaught: boolean; ms: number };
     effectResult?: { gate: string | null; status: string; route: string; routes: string[]; reason: string };
@@ -339,6 +340,22 @@ function hashWorkspace(repoRoot: string): string {
     return walkWorkspaceFingerprint(repoRoot,
         runGit(repoRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all']).stdout,
         runGit(repoRoot, ['diff']).stdout);
+}
+
+/** Workspace plus every runtime artifact and event: what a refusal that claims "Nothing was changed" must leave intact. */
+function hashWalkState(repoRoot: string): string {
+    const hash = createHash('sha256').update(hashWorkspace(repoRoot));
+    const visit = (directory: string): void => {
+        if (!fs.existsSync(directory)) return;
+        for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+            const file = path.join(directory, entry.name);
+            hash.update(JSON.stringify([path.relative(repoRoot, file), entry.isDirectory() ? 'directory' : 'file']));
+            if (entry.isDirectory()) visit(file);
+            else if (entry.isFile()) hash.update(fs.readFileSync(file));
+        }
+    };
+    visit(path.join(repoRoot, DEFAULT_BUNDLE_NAME, 'runtime'));
+    return hash.digest('hex');
 }
 
 function applyEdits(repoRoot: string, edits: readonly WalkEdit[]): void {
@@ -752,9 +769,10 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
                 if (disturbance.kind === 'repeat-last') {
                     const previousCommand = steps.at(-2)?.command;
                     if (!previousCommand) throw new Error('No previous command for repeat disturbance');
-                    const repeatedStarted = performance.now();
+                    const repeatedStarted = performance.now(), stateBefore = hashWalkState(repoRoot);
                     const repeat = await runCommand(previousCommand);
-                    step.repeatedCommand = { command: previousCommand, ...repeat, ms: performance.now() - repeatedStarted };
+                    step.repeatedCommand = { command: previousCommand, ...repeat, ms: performance.now() - repeatedStarted,
+                        stateUnchanged: hashWalkState(repoRoot) === stateBefore };
                 } else if (disturbance.kind === 'wrong-gate') {
                     // Instead of this step's command the agent runs another real gate with valid arguments,
                     // then goes back to following next-step. Its refusal is not this step's outcome.
@@ -940,8 +958,17 @@ export async function walkTaskFamily(templateRoot: string, scenario: WalkScenari
     // This is fixture isolation: the real key-creation check stays enabled and runs against native Git metadata.
     const inherited = Object.entries(process.env).filter(([name]) => /^(?:GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_INDEX_FILE|GIT_CONFIG(?:_|$))/iu.test(name));
     for (const [name] of inherited) delete process.env[name];
+    // enter-task-mode schedules the advisory update check in a detached process that renews its lease in the
+    // fixture's runtime/update-availability while the walk copies, measures and removes that fixture. The stand
+    // exercises no network transport, so the documented opt-out keeps that unrelated writer out of the fixture.
+    const updateCheck = process.env[UPDATE_CHECK_OPT_OUT_ENV];
+    process.env[UPDATE_CHECK_OPT_OUT_ENV] = '0';
     try { return await walkIsolatedTaskFamily(templateRoot, scenario, variants); }
-    finally { for (const [name, value] of inherited) process.env[name] = value; }
+    finally {
+        for (const [name, value] of inherited) process.env[name] = value;
+        if (updateCheck === undefined) delete process.env[UPDATE_CHECK_OPT_OUT_ENV];
+        else process.env[UPDATE_CHECK_OPT_OUT_ENV] = updateCheck;
+    }
 }
 
 async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenario, variants: WalkScenario[]): Promise<WalkResult[]> {
@@ -1080,12 +1107,12 @@ async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenar
                     results.push(await finish(active, target));
                 }
                 return results;
-            } finally { fs.rmSync(checkpoint, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+            } finally { removeWalkDirectory(checkpoint); }
         });
     } finally {
         if (testContext !== undefined) process.env.NODE_TEST_CONTEXT = testContext;
         process.chdir(originalCwd);
-        fs.rmSync(repoRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        removeWalkDirectory(repoRoot);
     }
 }
 
@@ -1143,7 +1170,9 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
             const rejectedAction = repeatedGate === 'next-step' && repeatedArgv.includes('--execute-effects')
                 && /Next-step effect plan is stale:[\s\S]*\bRerun next-step inspection\./u.test(step.repeatedCommand?.output ?? '')
                 ? 'next-step-effect' : repeatedGate;
-            if (step.repeatedCommand?.exitCode && !isActionableIntegrityRefusal(step.repeatedCommand.output, rejectedAction)) {
+            // The guard's out-of-order refusal is a correct end of a repeated command only if it really changed nothing.
+            const outOfOrderRefusal = !!step.repeatedCommand?.stateUnchanged && isOutOfOrderRefusal(step.repeatedCommand.output, repeatedGate);
+            if (step.repeatedCommand?.exitCode && !outOfOrderRefusal && !isActionableIntegrityRefusal(step.repeatedCommand.output, rejectedAction)) {
                 add('safety', 'walk:repeated-command-failed:' + scenario.id + ':' + step.index,
                     'Repeated ' + repeatedGate + ' failed: ' + step.repeatedCommand.output.slice(0, 400), step);
             }

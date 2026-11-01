@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import {
@@ -12,6 +11,7 @@ import {
     type WalkScenario
 } from '../../../../synthetic/engine/navigator-walk';
 import { WALK_SCENARIOS } from '../../../../synthetic/engine/walk-scenarios';
+import { removeWalkDirectory } from '../../../../synthetic/engine/walk-checkpoint';
 
 // Sample of the navigator walk (tests/node/synthetic/README.md); the release run walks every scenario.
 const SAMPLE_SCENARIO_ID = 'test-failed-fixed-in-source';
@@ -61,6 +61,6 @@ test('a small production fix reaches DONE with DELTA for both reached reviews', 
             assert.ok(effect.effectResult?.routes.length, 'Effect execution must retain its selected source route');
         }
     } finally {
-        fs.rmSync(template, { recursive: true, force: true });
+        removeWalkDirectory(template);
     }
 });

@@ -148,8 +148,18 @@ function captureProcessWork(): () => void {
                         countNextStepWork(processKey);
                     }
                 } catch { countNextStepWork('process_measurement_unavailable'); }
+                // A call stopped by its own timeout is a load observation, not work: its caller's bounded retry
+                // runs the same command again. Count it separately so diagnostics can tell the two apart.
+                const countTimeout = (error: unknown) => {
+                    if ((error as { code?: unknown } | null)?.code === 'ETIMEDOUT') countNextStepWork('subprocess_timeout:' + command);
+                };
                 return measureNextStepPhase('subprocess.' + name + '.' + command, () =>
-                    measureBoundary('subprocesses', processKey, () => Reflect.apply(original, this, args)));
+                    measureBoundary('subprocesses', processKey, () => {
+                        let result: unknown;
+                        try { result = Reflect.apply(original, this, args); } catch (error) { countTimeout(error); throw error; }
+                        if (name === 'spawnSync') countTimeout((result as { error?: unknown } | null)?.error);
+                        return result;
+                    }));
             };
         }
     } catch { restore(); countNextStepWork('process_measurement_unavailable'); }

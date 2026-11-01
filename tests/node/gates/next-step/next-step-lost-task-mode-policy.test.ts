@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { compareWalk, createWalkTemplate, walkTask, type WalkScenario } from '../../synthetic/engine/navigator-walk';
 import { WALK_SCENARIOS } from '../../synthetic/engine/walk-scenarios';
 import type { SweepDisturbance } from '../../synthetic/engine/walk-sweep';
+import { removeWalkDirectory } from '../../synthetic/engine/walk-checkpoint';
 
 // Decision 1: a lost or corrupt pinned task-mode policy is never regenerated. next-step must not recommend
 // enter-task-mode (which refuses to replace the frozen snapshot); it names the operator reset and re-entry.
@@ -36,6 +36,6 @@ test('a lost, corrupt or stale pinned task-mode policy ends at an operator reset
                 kind + ': next-step must not recommend re-entry');
         }
     } finally {
-        fs.rmSync(template, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        removeWalkDirectory(template);
     }
 });

@@ -179,6 +179,18 @@ function failPreflightPathEscapedRepo(preflightPath: string): { outputLines: str
     };
 }
 
+/** Why the preflight cannot be read as a JSON object, or null when it can. Assessment itself judges its content. */
+function readUnreadableDocImpactPreflight(preflightPath: string): string | null {
+    let text: string;
+    try { text = fs.readFileSync(preflightPath, 'utf8'); } catch { return 'missing or unreadable'; }
+    try {
+        const parsed: unknown = JSON.parse(text);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? null : 'not a JSON object (corrupt)';
+    } catch {
+        return 'corrupt (invalid JSON)';
+    }
+}
+
 export function runDocImpactGateCommand(options: DocImpactGateCommandOptions): { outputLines: string[]; exitCode: number } {
     const repoRoot = path.resolve(String(options.repoRoot || '.'));
     const orchestratorRoot = resolveOrchestratorRoot(repoRoot);
@@ -186,6 +198,21 @@ export function runDocImpactGateCommand(options: DocImpactGateCommandOptions): {
         gateHelpers.resolvePathInsideRepo(String(options.preflightPath || '').trim(), repoRoot),
         'PreflightPath'
     );
+    const unreadablePreflight = readUnreadableDocImpactPreflight(resolvedPreflightPath);
+    if (unreadablePreflight) {
+        // Lost or corrupt preflight evidence is never rebuilt here; next-step names its one recovery.
+        const taskText = String(options.taskId || '').trim();
+        return {
+            exitCode: EXIT_GATE_FAILURE,
+            outputLines: [
+                'DOC_IMPACT_GATE_REFUSED',
+                ...(taskText ? [`TaskId: ${taskText}`] : []),
+                `PreflightPath: ${gateHelpers.normalizePath(resolvedPreflightPath)}`,
+                `Reason: Preflight artifact is ${unreadablePreflight}. Nothing was recorded and the preflight was not rebuilt.`,
+                `Recovery: run next-step${taskText ? ` for task '${taskText}'` : ''} and follow the recovery it names for this preflight.`
+            ]
+        };
+    }
     const docsUpdated = expandValueList(options.docsUpdated, { splitDelimiters: false });
     const docImpactOptions = {
         preflightPath: resolvedPreflightPath,

@@ -354,6 +354,19 @@ export function hasHumanRecovery(reason: string, rejectedGate?: string): boolean
         || preEntryIsolation || delegatedStdinRecovery);
 }
 
+/**
+ * The out-of-order refusal of src/cli/commands/gate-flows/support/out-of-order-gate-guard.ts for exactly this gate:
+ * a *_REFUSED header, the named next-step route, "Nothing was changed." and next-step as the way out. The caller
+ * must also show that the refused run left the workspace and runtime evidence unchanged.
+ */
+export function isOutOfOrderRefusal(output: string, rejectedGate: string | undefined): boolean {
+    if (!rejectedGate || !/^[a-z][a-z-]*$/u.test(rejectedGate)) return false;
+    return /^[A-Z][A-Z_]*_REFUSED$/mu.test(output)
+        && new RegExp(`\\b${rejectedGate} is out of order for task '[^']+': next-step routes the current cycle to '[a-z][a-z-]*(?: \\([a-z-]+\\))?'\\.`, 'u').test(output)
+        && /\bNothing was changed\. Run next-step and follow the gate it names\b/u.test(output)
+        && hasHumanRecovery(output, rejectedGate);
+}
+
 export function isActionableIntegrityRefusal(output: string, rejectedGate?: string): boolean {
     const closedReviewStage = /Recovery after (?:REVIEW_GATE_PASSED(?:_WITH_OVERRIDE)?|COMPLETION_GATE_PASSED): run next-step to continue closing/u.test(output);
     const closedCycleRestart = rejectedGate === 'restart-review-cycle'

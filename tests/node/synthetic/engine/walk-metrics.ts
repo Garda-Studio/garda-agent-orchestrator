@@ -33,7 +33,7 @@ export interface EvidenceCohort {
     added: string[]; removed: string[];
 }
 export interface WalkAnomaly {
-    kind: 'time-spike' | 'time-growth' | 'counter-budget' | 'counter-growth' | 'missing-baseline';
+    kind: 'time-spike' | 'time-growth' | 'time-subprocess-timeout' | 'counter-budget' | 'counter-growth' | 'missing-baseline';
     severity: 'warning' | 'failure' | 'report'; route: string; scenario: string; step: number;
     metric: string; observed: number; limit: number; replay: string; cpuProfile?: string;
     sourceRoutes?: string[]; action?: string;
@@ -73,8 +73,20 @@ export function workCounters(step: WalkStep): Record<string, number> {
     for (const [key, value] of Object.entries(measurement.io ?? {})) {
         if (/stat|exists|realpath|readlink|readdir/iu.test(key)) add('file_probes:' + key, value.count);
     }
+    // A subprocess stopped by its own timeout is load, not work: the caller's bounded retry runs the same
+    // command again. It is reported as a timing observation (subprocessTimeouts), never dropped.
+    for (const [key, count] of Object.entries(subprocessTimeouts(step))) {
+        const name = 'subprocess:' + key;
+        if (result[name] !== undefined) result[name] = Math.max(0, result[name] - count);
+    }
     counterSnapshots.set(measurement, result);
     return result;
+}
+
+/** Timed-out subprocess attempts by program, as recorded by the measurement (subprocess_timeout:<program>). */
+export function subprocessTimeouts(step: WalkStep): Record<string, number> {
+    return Object.fromEntries(Object.entries(step.measurement?.work ?? {})
+        .filter(([key]) => key.startsWith('subprocess_timeout:')).map(([key, count]) => [key.slice('subprocess_timeout:'.length), count]));
 }
 
 /** Fixture roots are scenario scoped; within a scenario they are constant, so only the relative input remains. */
@@ -216,6 +228,9 @@ export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: Cou
         for (const key of phases) row.phases[key].growthPer100Events = Math.max(0, ...row.growthByScenario.map(entry => entry.phases[key]));
         const missingStates = new Set<string>();
         for (const entry of entries) {
+            for (const [program, count] of Object.entries(subprocessTimeouts(entry.step))) {
+                add(entry, 'time-subprocess-timeout', 'subprocess_timeout:' + program, count, 0);
+            }
             const budgets = counterBudgets(baseline, route, entry.step.counterState);
             if (!budgets) {
                 const state = entry.step.counterState ?? '';

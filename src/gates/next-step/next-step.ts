@@ -4717,6 +4717,15 @@ export function resolveNextStepDecisionRoute(
             if (currentReviewContextPrepared && !currentReviewContextInvocationAttested && !currentReviewReuseRecorded) {
                 return null;
             }
+            // A reviewer launched and attested for the current launch artifact after this review was recorded
+            // supersedes it: its output must be recorded. Reuse of the superseded review cannot bind it, so
+            // offering reuse here would only repeat an accepted, skipped rebuild forever.
+            const recordedLaunchArtifactSha256 = String(state?.reviewerProvenance?.reviewer_launch_artifact_sha256 || '').trim().toLowerCase();
+            const currentLaunchArtifactSha256 = String(currentReviewerLaunchArtifactEvidence?.sha256 || '').trim().toLowerCase();
+            if (currentReviewContextInvocationAttested && recordedLaunchArtifactSha256 && currentLaunchArtifactSha256
+                && recordedLaunchArtifactSha256 !== currentLaunchArtifactSha256) {
+                return null;
+            }
             const currentCycleReuseCandidate = Boolean(
                 state
                 && state.ready

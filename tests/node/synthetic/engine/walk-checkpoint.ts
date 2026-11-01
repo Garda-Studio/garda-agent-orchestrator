@@ -1,6 +1,26 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+const REMOVAL_RETRY_CODES = new Set(['ENOTEMPTY', 'EBUSY', 'EPERM', 'EACCES']);
+
+/**
+ * Remove a disposable walk directory. rmSync's own retries repeat only the final rmdir, so a child that is still
+ * finishing a write can leave a new entry behind (ENOTEMPTY on Linux, EBUSY/EPERM on Windows). Each further
+ * attempt enumerates the tree again; after the last one the original error is thrown, never ignored.
+ */
+export function removeWalkDirectory(directory: string, attempts = 8): void {
+    for (let attempt = 1; ; attempt += 1) {
+        try {
+            fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+            return;
+        } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code ?? '';
+            if (attempt >= attempts || !REMOVAL_RETRY_CODES.has(code)) throw error;
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250 * attempt);
+        }
+    }
+}
+
 /** Restore content in place. Unchanged native directory/file identities are part of authenticated evidence. */
 export function restoreWalkCheckpoint(snapshot: string, target: string): void {
     const root = fs.realpathSync.native(target);

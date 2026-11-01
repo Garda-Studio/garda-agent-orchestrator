@@ -14,6 +14,7 @@ import { runRequiredReviewsCheckCommand } from '../../../../src/cli/commands/gat
 import { EXIT_GATE_FAILURE } from '../../../../src/cli/exit-codes';
 import { COVERAGE_WALK_SCENARIOS } from './walk-coverage-scenarios';
 import { EVIDENCE_EDGE_WALK_SCENARIOS } from './walk-evidence-edge-scenarios';
+import { lostCompileEvidence } from './walk-reuse-coverage-scenarios';
 import type { WalkScenario } from './navigator-walk';
 
 const REVIEWS = 'garda-agent-orchestrator/runtime/reviews';
@@ -52,23 +53,14 @@ function splitFault(kind: 'status-write' | 'legacy-wip' | 'unaccepted-children')
 
 function failedReviewRecompile(scoped: boolean): WalkScenario {
     const lane = scoped ? 'security' : 'code', lanes = scoped ? ['code', 'security', 'test'] : ['code', 'test'];
-    let repeated = false;
     return { id: 'coverage-failed-review-recompile' + (scoped ? '-lost-scoped' : ''), edits: EDITS,
         failures: { [lane]: 1 }, requiredLanes: lanes,
-        disturbanceReason: 'Repeat native compile after a failed ' + lane + ' review' + (scoped ? ', then lose its native scoped metadata.' : '.'),
+        disturbanceReason: 'Lose the compile report after a failed ' + lane + ' review; compile as next-step names and approve one more review cycle'
+            + (scoped ? ', then lose its native scoped metadata.' : '.'),
         expectedReviews: Object.fromEntries(lanes.map(type => [type, type === lane ? 2 : 1])),
         expectedModes: lanes.flatMap(type => type === lane ? [type + ':FULL', type + ':FULL'] : [type + ':FULL']),
-        prepare: async (root, steps, run) => {
-            if (!steps.length) repeated = false;
-            const last = steps.at(-1);
-            if (repeated || last?.gate !== 'record-review-result' || !last.command?.includes('--review-type "' + lane + '"')) return;
-            const command = steps.find(step => step.gate === 'compile-gate' && step.exitCode === 0)?.command;
-            if (!command) throw new Error('No native compile command to repeat after failed review.');
-            const argv = splitCommandLine(command);
-            await run(argv.slice(argv.indexOf('gate') + 1));
-            repeated = true;
-            if (scoped) fs.unlinkSync(path.join(root, REVIEWS, 'T-WALK-security-scoped.json'));
-        }
+        prepare: lostCompileEvidence([{ after: last => last?.gate === 'record-review-result' && !!last.command?.includes('--review-type "' + lane + '"'),
+            then: scoped ? root => fs.unlinkSync(path.join(root, REVIEWS, 'T-WALK-security-scoped.json')) : undefined }])
     };
 }
 

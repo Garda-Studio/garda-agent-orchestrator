@@ -15,6 +15,7 @@ import {
     routesIntactCycleElsewhere,
     type NavigatorRoute
 } from '../../../../../../src/cli/commands/gate-flows/support/out-of-order-gate-guard';
+import { removeWalkDirectory } from '../../../../synthetic/engine/walk-checkpoint';
 
 // An agent that ignores next-step and runs another gate must not cost a new review cycle (tests/node/synthetic/README.md).
 
@@ -90,5 +91,5 @@ test('wrong gates while a review is in flight and after reviews are recorded cos
                     assert.deepEqual(compareWalk(variant, result).map(finding => finding.id + ': ' + finding.summary), [], result.scenarioId);
                 }
             }
-        } finally { fs.rmSync(template, { recursive: true, force: true }); }
+        } finally { removeWalkDirectory(template); }
     });
