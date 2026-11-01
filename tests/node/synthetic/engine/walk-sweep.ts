@@ -8,12 +8,31 @@ import { BUILT_IN_REVIEW_TYPE_IDS } from '../../../../src/core/review-catalog';
 
 export type ArtifactKind = 'preflight' | 'context' | 'report' | 'receipt' | 'launch' | 'checklist';
 export interface ArtifactRead { path: string; kind: ArtifactKind }
+/** Real gates a confused agent runs instead of the command next-step named. */
+export const WRONG_GATES = ['compile-gate', 'build-review-context', 'required-reviews-check', 'completion-gate', 'restart-coherent-cycle'] as const;
+export type WrongGate = typeof WRONG_GATES[number];
+/**
+ * Wrong-gate checkpoints: the first step of each of these baseline gates (before compile, before the full suite,
+ * before, during and after reviews, before completion). Every wrong gate runs at each of them, never at every step.
+ */
+export const WRONG_GATE_CHECKPOINTS: readonly string[] = Object.freeze(['implementation', 'compile-gate', 'full-suite-validation',
+    'build-review-context', 'record-review-result', 'required-reviews-check', 'completion-gate']);
+/** Evidence an undisturbed task records on its way to DONE, in the order its baseline records it. */
+export const WALK_MILESTONES: readonly string[] = Object.freeze(['COMPILE_GATE_PASSED', 'FULL_SUITE_VALIDATION_PASSED',
+    'FULL_SUITE_VALIDATION_SKIPPED', 'REVIEW_GATE_PASSED', 'COMPLETION_GATE_PASSED']);
+
 export type SweepDisturbance =
     | { kind: 'edit-production' | 'edit-test' | 'edit-document' | 'repeat-last' | 'fail-gate' | 'stale-lock' | 'change-criteria' | 'reset-task' }
-    | { kind: 'delete-artifact' | 'corrupt-artifact' | 'stale-artifact'; artifact: ArtifactRead };
+    | { kind: 'delete-artifact' | 'corrupt-artifact' | 'stale-artifact'; artifact: ArtifactRead }
+    | { kind: 'wrong-gate'; gate: WrongGate };
 export interface SweepInjection {
     seed: number; baseline: string; step: number; gate: string | null;
     disturbances: SweepDisturbance[];
+    /**
+     * What the undisturbed baseline did. A wrong-gate variant must not review more or restart more, must not reach
+     * DONE with less, and its next navigation must name one of `returnRoutes`.
+     */
+    undisturbed?: { reviews: Record<string, number>; milestones: string[]; restarts: Record<string, number>; returnRoutes: string[] };
 }
 
 export function artifactKind(file: string): ArtifactKind | null {
@@ -97,7 +116,85 @@ export async function captureArtifactReads<T>(root: string, action: () => Promis
     }
 }
 
-export function applicableDisturbances(step: WalkStep, previous?: WalkStep): SweepDisturbance[] {
+/** Step indexes where the sweep runs wrong gates: the first nonterminal step of each checkpoint gate. */
+export function wrongGateCheckpoints(result: Pick<WalkResult, 'steps'>): number[] {
+    return WRONG_GATE_CHECKPOINTS.flatMap(gate => {
+        const first = result.steps.find(step => step.gate === gate && step.status !== 'DONE');
+        return first ? [first.index] : [];
+    }).sort((a, b) => a - b);
+}
+
+/** Valid arguments for a wrong gate, as a confused agent would copy them from earlier next-step output. */
+export function wrongGateArgv(gate: WrongGate, task: { taskId: string; preflightPath: string; taskIntent: string; changedFiles: readonly string[] }): string[] {
+    const preflight = ['--preflight-path', task.preflightPath];
+    switch (gate) {
+    case 'compile-gate':
+    case 'completion-gate':
+        return [gate, '--task-id', task.taskId, ...preflight, '--repo-root', '.'];
+    case 'build-review-context':
+        return [gate, '--review-type', 'code', '--depth', '2', ...preflight, '--repo-root', '.'];
+    case 'required-reviews-check':
+        return [gate, '--task-id', task.taskId, ...preflight, '--review-authorship-attestation-json', JSON.stringify({ code: true, test: true }), '--repo-root', '.'];
+    case 'restart-coherent-cycle':
+        return [gate, '--task-id', task.taskId, ...preflight, '--task-intent', task.taskIntent,
+            ...[...new Set(task.changedFiles)].sort().flatMap(file => ['--changed-file', file]), '--repo-root', '.'];
+    }
+}
+
+/** Events that roll a task back: a new review cycle, a coherent restart or a task reset. */
+export const WALK_RESTART_EVENTS: readonly string[] = Object.freeze(['REVIEW_CYCLE_RESTARTED', 'COHERENT_CYCLE_RESTARTED', 'TASK_RESET']);
+
+export function walkRestarts(events: WalkResult['events']): Record<string, number> {
+    const counts: Record<string, number> = {};
+    for (const event of events) if (WALK_RESTART_EVENTS.includes(event.type)) counts[event.type] = (counts[event.type] ?? 0) + 1;
+    return counts;
+}
+
+/** The lane a wrong gate acts on, so its route matches the baseline's own run of that gate. */
+function wrongGateRoute(gate: WrongGate): string {
+    return 'BLOCKED/' + gate + (gate === 'build-review-context' ? '/code' : '');
+}
+
+/**
+ * Where next-step may send the agent right after a wrong gate: the step it named before, or the step the baseline
+ * reaches right after its own later run of that gate (the gate legitimately did that step's work early).
+ */
+export function wrongGateReturnRoutes(result: Pick<WalkResult, 'steps'>, index: number, gate: WrongGate): string[] {
+    const named = result.steps[index]?.route;
+    const routes = new Set<string>(named ? [named] : []);
+    for (const step of result.steps.slice(index)) {
+        const following = result.steps[step.index + 1];
+        if (step.route === wrongGateRoute(gate) && following?.route) routes.add(following.route);
+    }
+    return [...routes];
+}
+
+/** Ordered milestone types of an undisturbed run, each once. */
+export function walkMilestones(events: WalkResult['events']): string[] {
+    return [...new Set(events.map(event => event.type).filter(type => WALK_MILESTONES.includes(type)))];
+}
+
+/**
+ * Milestones a DONE run lacks after its latest implementation or coherent restart, in the baseline's order.
+ * Evidence recorded before a restart or before the implementation does not count for the final cycle.
+ */
+export function missingWalkMilestones(events: WalkResult['events'], expected: readonly string[]): string[] {
+    const cycle = Math.max(...events.map((event, index) => ['COHERENT_CYCLE_RESTARTED', 'IMPLEMENTATION_STARTED'].includes(event.type) ? index : -1), -1);
+    let cursor = cycle + 1;
+    const missing: string[] = [];
+    for (const milestone of expected) {
+        const found = events.findIndex((event, index) => index >= cursor && event.type === milestone);
+        if (found < 0) missing.push(milestone); else cursor = found + 1;
+    }
+    return missing;
+}
+
+/** A programming error, not a gate refusal: an agent's wrong gate must refuse, never crash. */
+export function isUncaughtGateError(output: string): boolean {
+    return /^(?:TypeError|ReferenceError|RangeError|SyntaxError|AssertionError|EvalError|URIError)\b|\bCannot read propert(?:y|ies) of (?:undefined|null)\b|Maximum call stack size exceeded/mu.test(output);
+}
+
+export function applicableDisturbances(step: WalkStep, previous?: WalkStep, wrongGateCheckpoint = false): SweepDisturbance[] {
     if (step.status === 'DONE') return [];
     const disturbances: SweepDisturbance[] = [
         { kind: 'edit-production' }, { kind: 'edit-test' }, { kind: 'edit-document' },
@@ -108,20 +205,24 @@ export function applicableDisturbances(step: WalkStep, previous?: WalkStep): Swe
     // their real artifact rejection paths are enumerated independently below, never simulated with a fake result.
     if (['compile-gate', 'full-suite-validation'].includes(step.gate ?? '')) disturbances.push({ kind: 'fail-gate' });
     for (const artifact of step.reads ?? []) for (const kind of ['delete-artifact', 'corrupt-artifact', 'stale-artifact'] as const) disturbances.push({ kind, artifact });
+    // Running the gate next-step named is not a wrong gate.
+    if (wrongGateCheckpoint) for (const gate of WRONG_GATES) if (gate !== step.gate) disturbances.push({ kind: 'wrong-gate', gate });
     return disturbances;
 }
 
 export function disturbanceId(disturbance: SweepDisturbance): string {
-    return disturbance.kind + ('artifact' in disturbance ? ':' + disturbance.artifact.path : '');
+    return disturbance.kind + ('artifact' in disturbance ? ':' + disturbance.artifact.path : 'gate' in disturbance ? ':' + disturbance.gate : '');
 }
 
 export function sweepApplicability(result: WalkResult): Array<{ step: number; gate: string | null; applicable: string[]; omitted: string[] }> {
+    const checkpoints = wrongGateCheckpoints(result);
     return result.steps.map(step => {
-        const applicable = applicableDisturbances(step, result.steps[step.index - 1]).map(disturbanceId);
+        const applicable = applicableDisturbances(step, result.steps[step.index - 1], checkpoints.includes(step.index)).map(disturbanceId);
         const omitted = (['preflight', 'context', 'report', 'receipt', 'launch', 'checklist'] as const)
             .filter(kind => !step.reads?.some(read => read.kind === kind)).map(kind => kind + ': no existing input of this kind observed in the next action');
         if (!applicable.includes('fail-gate')) omitted.push('fail-gate: no failing external-command fixture for this gate; artifact rejection variants are enumerated separately');
         if (!applicable.includes('repeat-last')) omitted.push('repeat-last: no preceding executed command');
+        if (!applicable.some(id => id.startsWith('wrong-gate:')) && step.status !== 'DONE') omitted.push('wrong-gate: not a wrong-gate checkpoint (first step of ' + WRONG_GATE_CHECKPOINTS.join(', ') + ')');
         if (step.status === 'DONE') omitted.push('terminal: no next action');
         return { step: step.index, gate: step.gate, applicable, omitted };
     });
@@ -132,10 +233,14 @@ export function buildSweepScenarios(baselines: readonly { scenario: WalkScenario
     const random = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 0x100000000; };
     const scenarios: WalkScenario[] = [];
     for (const { scenario, result } of baselines) for (const step of result.steps) {
-        const applicable = applicableDisturbances(step, result.steps[step.index - 1]);
+        const checkpoints = wrongGateCheckpoints(result);
+        const applicable = applicableDisturbances(step, result.steps[step.index - 1], checkpoints.includes(step.index));
         const variants = applicable.map(entry => [entry]);
-        if (applicable.length >= 2) {
-            const shuffled = [...applicable];
+        // Wrong gates are single variants only. Combinations draw from the other disturbances, so adding
+        // wrong gates neither changes existing combinations nor consumes the seeded generator.
+        const combinable = applicable.filter(entry => entry.kind !== 'wrong-gate');
+        if (combinable.length >= 2) {
+            const shuffled = [...combinable];
             for (let index = shuffled.length - 1; index > 0; index--) {
                 const selected = Math.floor(random() * (index + 1));
                 [shuffled[index], shuffled[selected]] = [shuffled[selected], shuffled[index]];
@@ -153,7 +258,10 @@ export function buildSweepScenarios(baselines: readonly { scenario: WalkScenario
             id: 'sweep-' + scenario.id + '-s' + step.index + '-d' + createHash('sha256')
                 .update(JSON.stringify(disturbances.map(disturbanceId).map(id => id.replace(/[a-f0-9]{16,64}/gu, '<digest>'))))
                 .digest('hex').slice(0, 12) + '-seed' + seed,
-            injection: { seed, baseline: scenario.id, step: step.index, gate: step.gate, disturbances },
+            injection: { seed, baseline: scenario.id, step: step.index, gate: step.gate, disturbances,
+                ...(disturbances.length === 1 && disturbances[0].kind === 'wrong-gate'
+                    ? { undisturbed: { reviews: { ...result.reviewsByLane }, milestones: walkMilestones(result.events),
+                        restarts: walkRestarts(result.events), returnRoutes: wrongGateReturnRoutes(result, step.index, disturbances[0].gate) } } : {}) },
             // Sweep expectations are liveness or an explicit integrity/human handoff. Review-economy expectations
             // belong to the baseline and scenario families: mutations can legitimately invalidate those counts.
             expectedReviews: {}, expectedModes: []

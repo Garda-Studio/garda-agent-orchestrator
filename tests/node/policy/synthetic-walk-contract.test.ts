@@ -7,7 +7,10 @@ import { spawnSync } from 'node:child_process';
 import { beginRouteObservation, extractRoutes, observeRouteConstruction, reachedRoutePoints, readRouteInventory, routeCoverage } from '../synthetic/engine/walk-routes';
 import { analyzeWalkMetrics, anomalyFindings, fittedGrowth, type CounterBaseline } from '../synthetic/engine/walk-metrics';
 import { buildWalkReport } from '../synthetic/engine/walk-report';
-import { applicableDisturbances, artifactKind, buildSweepScenarios, captureArtifactReads, hasHumanRecovery, isActionableIntegrityRefusal, mutateSweepFile } from '../synthetic/engine/walk-sweep';
+import { applicableDisturbances, artifactKind, buildSweepScenarios, captureArtifactReads, hasHumanRecovery, isActionableIntegrityRefusal,
+    isUncaughtGateError, missingWalkMilestones, mutateSweepFile, sweepApplicability, walkMilestones, WRONG_GATES, wrongGateArgv,
+    wrongGateCheckpoints } from '../synthetic/engine/walk-sweep';
+import { GATE_COMMANDS } from '../../../src/compat/shim-registry';
 import type { WalkResult, WalkScenario, WalkStep } from '../synthetic/engine/navigator-walk';
 import { restoreWalkCheckpoint } from '../synthetic/engine/walk-checkpoint';
 import { walkWorkspaceFingerprint, walkNonGitWorkspaceFingerprint, WalkProgressGuard } from '../synthetic/engine/walk-progress';
@@ -291,14 +294,106 @@ test('sweep enumerates every applicable single disturbance and seeded combinatio
     const baselines = [{ scenario, result: result([first, second]) }];
     const a = buildSweepScenarios(baselines, 42), b = buildSweepScenarios(baselines, 42);
     assert.deepEqual(a, b);
+    const checkpoints = wrongGateCheckpoints(baselines[0].result);
     for (const current of [first, second]) {
         const singles = a.filter(entry => entry.injection?.step === current.index && entry.injection.disturbances.length === 1);
-        assert.equal(singles.length, applicableDisturbances(current, current.index ? first : undefined).length);
+        assert.equal(singles.length, applicableDisturbances(current, current.index ? first : undefined, checkpoints.includes(current.index)).length);
     }
     assert.ok(a.some(entry => entry.injection!.disturbances.length >= 2));
     assert.notDeepEqual(a, buildSweepScenarios(baselines, 43));
     const effectCommand = { ...first, command: 'node garda.js next-step T-1 --effect-plan-sha256 abc', exitCode: 0 };
     assert.ok(applicableDisturbances(second, effectCommand).some(entry => entry.kind === 'repeat-last'));
+});
+
+test('wrong gates run at each checkpoint as singles without changing other sweep variants', () => {
+    const gates = ['implementation', 'quality-checklist', 'record-review-result', 'record-review-result', 'completion-gate', null];
+    const steps = gates.map((gate, index) => ({ ...step(index), gate, status: gate ? 'BLOCKED' : 'DONE', route: gate ? 'BLOCKED/' + gate : 'DONE/(done)' }));
+    steps[1].reads = [{ path: 'bundle/runtime/T-preflight.json', kind: 'preflight' }];
+    const baseline: WalkResult = { ...result(steps), reviewsByLane: { code: 1, test: 1 },
+        events: ['IMPLEMENTATION_STARTED', 'COMPILE_GATE_PASSED', 'REVIEW_RECORDED', 'REVIEW_GATE_PASSED', 'COMPLETION_GATE_PASSED'].map(type => ({ type, details: {} })) };
+    const scenario: WalkScenario = { id: 'fixture', edits: [], expectedReviews: {}, expectedModes: [] };
+    assert.deepEqual(wrongGateCheckpoints(baseline), [0, 2, 4]);
+    const sweep = buildSweepScenarios([{ scenario, result: baseline }], 42);
+    const wrong = sweep.filter(entry => entry.injection!.disturbances.some(item => item.kind === 'wrong-gate'));
+    assert.equal(wrong.length, 5 + 5 + 4, 'Every wrong gate except the named one at each checkpoint');
+    assert.ok(!wrong.some(entry => entry.injection!.step === 4 && entry.injection!.disturbances[0].kind === 'wrong-gate'
+        && entry.injection!.disturbances[0].gate === 'completion-gate'), 'The named gate is not a wrong gate');
+    assert.ok(wrong.every(entry => entry.injection!.disturbances.length === 1), 'Wrong gates are never combined');
+    assert.ok(!wrong.some(entry => [1, 3].includes(entry.injection!.step)), 'Only checkpoints get wrong gates');
+    assert.deepEqual(wrong.find(entry => entry.injection!.step === 2)?.injection!.undisturbed,
+        { reviews: { code: 1, test: 1 }, milestones: ['COMPILE_GATE_PASSED', 'REVIEW_GATE_PASSED', 'COMPLETION_GATE_PASSED'],
+            restarts: {}, returnRoutes: ['BLOCKED/record-review-result'] });
+    const early = wrong.find(entry => entry.injection!.step === 2 && entry.injection!.disturbances[0].kind === 'wrong-gate'
+        && entry.injection!.disturbances[0].gate === 'completion-gate');
+    assert.deepEqual(early?.injection!.undisturbed?.returnRoutes, ['BLOCKED/record-review-result', 'DONE/(done)'],
+        'Early legitimate work may advance to the step the baseline reaches after that gate');
+    assert.ok(sweep.filter(entry => !wrong.includes(entry)).every(entry => !entry.injection!.undisturbed));
+    // The same steps without checkpoint gates produce exactly the other variants, combinations and IDs included.
+    const plain = buildSweepScenarios([{ scenario, result: { ...baseline, steps: steps.map(item => ({ ...item, gate: item.gate && 'other-gate' })) } }], 42);
+    assert.deepEqual(sweep.filter(entry => !wrong.includes(entry)).map(entry => [entry.id, entry.injection!.disturbances]),
+        plain.map(entry => [entry.id, entry.injection!.disturbances]));
+    assert.ok(sweepApplicability(baseline)[3].omitted.some(reason => reason.startsWith('wrong-gate: not a wrong-gate checkpoint')));
+    for (const gate of WRONG_GATES) {
+        const argv = wrongGateArgv(gate, { taskId: 'T-WALK', preflightPath: 'bundle/runtime/reviews/T-WALK-preflight.json',
+            taskIntent: 'Change the status renderer', changedFiles: ['tests/app.test.ts', 'src/app.ts', 'src/app.ts'] });
+        assert.ok(GATE_COMMANDS.includes(argv[0]) && argv[0] === gate, gate);
+        assert.deepEqual(argv.slice(-2), ['--repo-root', '.']);
+        assert.ok(!argv.some(value => /<[^>]+>/u.test(value)), 'No placeholder in ' + gate);
+    }
+    assert.deepEqual(wrongGateArgv('restart-coherent-cycle', { taskId: 'T', preflightPath: 'p', taskIntent: 'i', changedFiles: ['b', 'a', 'b'] })
+        .filter((_value, index, argv) => argv[index - 1] === '--changed-file'), ['a', 'b']);
+});
+
+test('a wrong gate may refuse, but DONE after it must keep reviews and final-cycle evidence and a crash is a finding', () => {
+    const events = (...types: string[]) => types.map(type => ({ type, details: {} }));
+    const milestones = walkMilestones(events('IMPLEMENTATION_STARTED', 'COMPILE_GATE_PASSED', 'FULL_SUITE_VALIDATION_PASSED',
+        'REVIEW_RECORDED', 'REVIEW_GATE_PASSED', 'COMPLETION_GATE_PASSED', 'COMPILE_GATE_PASSED'));
+    assert.deepEqual(milestones, ['COMPILE_GATE_PASSED', 'FULL_SUITE_VALIDATION_PASSED', 'REVIEW_GATE_PASSED', 'COMPLETION_GATE_PASSED']);
+    const full = events('IMPLEMENTATION_STARTED', 'COMPILE_GATE_PASSED', 'FULL_SUITE_VALIDATION_PASSED', 'REVIEW_GATE_PASSED', 'COMPLETION_GATE_PASSED');
+    assert.deepEqual(missingWalkMilestones(full, milestones), []);
+    assert.deepEqual(missingWalkMilestones(events('IMPLEMENTATION_STARTED', 'COMPILE_GATE_PASSED', 'FULL_SUITE_VALIDATION_PASSED',
+        'COHERENT_CYCLE_RESTARTED', 'REVIEW_GATE_PASSED', 'COMPLETION_GATE_PASSED'), milestones),
+    ['COMPILE_GATE_PASSED', 'FULL_SUITE_VALIDATION_PASSED'], 'Evidence before a restart does not count');
+    assert.deepEqual(missingWalkMilestones(events('COMPILE_GATE_PASSED', 'IMPLEMENTATION_STARTED', 'FULL_SUITE_VALIDATION_PASSED',
+        'REVIEW_GATE_PASSED', 'COMPLETION_GATE_PASSED'), milestones), ['COMPILE_GATE_PASSED'], 'A compile before the implementation does not count');
+    assert.deepEqual(missingWalkMilestones(events('IMPLEMENTATION_STARTED', 'COMPILE_GATE_PASSED', 'REVIEW_GATE_PASSED',
+        'FULL_SUITE_VALIDATION_PASSED', 'COMPLETION_GATE_PASSED'), milestones), ['REVIEW_GATE_PASSED'], 'Order follows the baseline');
+
+    const scenario: WalkScenario = { id: 'wrong', edits: [], expectedReviews: {}, expectedModes: [],
+        injection: { seed: 42, baseline: 'clean-pass', step: 0, gate: 'compile-gate', disturbances: [{ kind: 'wrong-gate', gate: 'completion-gate' }],
+            undisturbed: { reviews: { code: 1, test: 1 }, milestones, restarts: { REVIEW_CYCLE_RESTARTED: 1 }, returnRoutes: ['BLOCKED/compile-gate'] } } };
+    const refused = { gate: 'completion-gate', command: 'garda gate completion-gate', exitCode: 1, threw: true, uncaught: false, ms: 1,
+        output: 'Error: Completion gate failed: required reviews are missing.' };
+    const done: WalkResult = { ...result([{ ...step(0), wrongGate: refused }, step(1)]), reviewsByLane: { code: 1, test: 1 },
+        events: [...events('REVIEW_CYCLE_RESTARTED'), ...full],
+        sweep: { ...scenario.injection!, disturbances: ['wrong-gate:completion-gate'], applied: ['wrong-gate:completion-gate'] } };
+    assert.deepEqual(compareWalk(scenario, done), [], 'A refusal followed by the full undisturbed work is the expected result');
+    const ids = (value: WalkResult) => compareWalk(scenario, value).map(finding => finding.id);
+    assert.deepEqual(ids({ ...done, reviewsByLane: { code: 1 } }), ['walk:wrong-gate-fewer-reviews:test:wrong']);
+    assert.deepEqual(ids({ ...done, events: events('REVIEW_CYCLE_RESTARTED', 'IMPLEMENTATION_STARTED', 'COMPILE_GATE_PASSED', 'REVIEW_GATE_PASSED', 'COMPLETION_GATE_PASSED') }),
+        ['walk:wrong-gate-skipped:FULL_SUITE_VALIDATION_PASSED:wrong']);
+    // A mistake must never cost a new review cycle, a rollback or a reset, whatever the terminal outcome.
+    const blocked: WalkResult = { ...done, outcome: 'blocked', detail: 'Run restart-coherent-cycle before completion.' };
+    assert.deepEqual(ids({ ...blocked, reviewsByLane: { code: 2, test: 1 } }), ['walk:wrong-gate-extra-reviews:code:wrong']);
+    assert.deepEqual(ids({ ...done, reviewsByLane: { code: 1, test: 1, security: 1 } }), ['walk:wrong-gate-extra-reviews:security:wrong']);
+    assert.deepEqual(ids({ ...blocked, events: [...done.events, ...events('COHERENT_CYCLE_RESTARTED', 'TASK_RESET')] }),
+        ['walk:wrong-gate-restart:COHERENT_CYCLE_RESTARTED+TASK_RESET:wrong']);
+    assert.deepEqual(ids({ ...done, events: [...events('REVIEW_CYCLE_RESTARTED'), ...done.events] }),
+        ['walk:wrong-gate-restart:REVIEW_CYCLE_RESTARTED:wrong'], 'A restart beyond the baseline count is new');
+    // Right after the wrong gate next-step must name the same step (or the step its legitimate work leads to).
+    const elsewhere = { ...step(1), route: 'BLOCKED/load-rule-pack', gate: 'load-rule-pack' };
+    assert.deepEqual(ids({ ...done, steps: [done.steps[0], elsewhere] }), ['walk:wrong-gate-not-returned:wrong']);
+    assert.deepEqual(ids({ ...blocked, steps: [done.steps[0]] }), ['walk:wrong-gate-not-returned:wrong']);
+    assert.deepEqual(ids({ ...done, steps: [done.steps[0], { ...step(1), reusedPrefix: true }] }), ['walk:wrong-gate-not-returned:wrong'],
+        'A shared prefix step is not the navigation after the wrong gate');
+    assert.deepEqual(ids({ ...done, reviewsByLane: { code: 1 }, outcome: 'blocked', detail: 'Run restart-coherent-cycle before completion.' }), [],
+        'Review and evidence counts are judged on DONE only; a valid refusal names its way out');
+    const crash = { ...refused, uncaught: true, output: "TypeError: Cannot read properties of undefined (reading 'lanes')" };
+    assert.deepEqual(ids({ ...done, steps: [{ ...step(0), wrongGate: crash }, step(1)] }), ['walk:wrong-gate-crashed:completion-gate:wrong:0']);
+    assert.equal(isUncaughtGateError(crash.output), true);
+    assert.equal(isUncaughtGateError('Error: x\n    at y (file.ts:1:1)\nTypeError: z is not a function'), true);
+    assert.equal(isUncaughtGateError(refused.output), false);
+    assert.equal(isUncaughtGateError('Error: Required reviews are missing; the type error lane is not a function of this task.'), false);
 });
 
 test('artifact discovery observes descriptor readers and excludes outputs; digest names replay by their unique role', async () => {
@@ -534,6 +629,10 @@ test('a run without walk variables walks only the sample; full and sweep need an
     assert.equal(walkRunPlan({ GARDA_SYNTHETIC_WALK_LEVEL: 'sweep' }, ids).runSweep, true);
     assert.deepEqual(walkRunPlan({ GARDA_SYNTHETIC_WALK_ONLY: 'document-only' }, ids).scenarioIds, ['document-only']);
     assert.equal(walkRunPlan({ GARDA_SYNTHETIC_WALK_ONLY: 'sweep-clean-pass-s1-dabc-seed1' }, ids).runSweep, true);
+    const wrongGates = walkRunPlan({ GARDA_SYNTHETIC_WALK_DISTURBANCE: 'wrong-gate' }, ids);
+    assert.deepEqual([wrongGates.disturbance, wrongGates.scenarioIds, wrongGates.runSweep], ['wrong-gate', [], true]);
+    assert.equal(discovery.disturbance, null);
+    assert.throws(() => walkRunPlan({ GARDA_SYNTHETIC_WALK_DISTURBANCE: 'Wrong Gate' }, ids), /Invalid GARDA_SYNTHETIC_WALK_DISTURBANCE/u);
     assert.throws(() => walkRunPlan({ GARDA_SYNTHETIC_WALK_LEVEL: 'everything' }, ids), /Invalid GARDA_SYNTHETIC_WALK_LEVEL/u);
     assert.throws(() => walkRunPlan({ GARDA_SYNTHETIC_WALK_ONLY: 'no-such-scenario' }, ids), /Unknown scenario selection/u);
     assert.throws(() => walkRunPlan({ GARDA_SYNTHETIC_WALK_JOBS: '25' }, ids), /1\.\.24/u);

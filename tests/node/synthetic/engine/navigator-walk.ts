@@ -6,7 +6,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { Session } from 'node:inspector';
 import { beginRouteObservation, reachedRoutePoints } from './walk-routes';
-import { captureArtifactReads, disturbanceId, hasHumanRecovery, isActionableIntegrityRefusal, mutateSweepFile, type ArtifactRead, type SweepInjection } from './walk-sweep';
+import { captureArtifactReads, disturbanceId, hasHumanRecovery, isActionableIntegrityRefusal, isUncaughtGateError, missingWalkMilestones,
+    mutateSweepFile, walkRestarts, wrongGateArgv, type ArtifactRead, type SweepInjection } from './walk-sweep';
 import { restoreWalkCheckpoint } from './walk-checkpoint';
 import { walkWorkspaceFingerprint, walkNonGitWorkspaceFingerprint, WalkProgressGuard } from './walk-progress';
 import { captureWalkOutput as hideConsole } from './walk-output';
@@ -151,6 +152,8 @@ export interface WalkStep {
     unapprovedRestart?: { command: string; exitCode: number; output: string; threw?: boolean };
     reusedPrefix?: boolean;
     repeatedCommand?: { command: string; exitCode: number; output: string; threw?: boolean; ms: number };
+    /** The real gate the agent ran instead of this step's command, and its answer. */
+    wrongGate?: { gate: string; command: string; exitCode: number; output: string; threw?: boolean; uncaught: boolean; ms: number };
     effectResult?: { gate: string | null; status: string; route: string; routes: string[]; reason: string };
     preparation?: Array<{ command: string; output: string }>;
 }
@@ -752,6 +755,20 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
                     const repeatedStarted = performance.now();
                     const repeat = await runCommand(previousCommand);
                     step.repeatedCommand = { command: previousCommand, ...repeat, ms: performance.now() - repeatedStarted };
+                } else if (disturbance.kind === 'wrong-gate') {
+                    // Instead of this step's command the agent runs another real gate with valid arguments,
+                    // then goes back to following next-step. Its refusal is not this step's outcome.
+                    const argv = wrongGateArgv(disturbance.gate, { taskId,
+                        preflightPath: DEFAULT_BUNDLE_NAME + '/runtime/reviews/' + taskId + '-preflight.json',
+                        taskIntent: 'Change the status renderer',
+                        changedFiles: [...context.scenario.edits, ...context.scenario.fix ?? []].map(edit => edit.path) });
+                    const wrongStarted = performance.now();
+                    const wrong = await runGate(argv);
+                    clockOffsetMs += 1;
+                    step.wrongGate = { gate: disturbance.gate, command: 'garda gate ' + argv.join(' '), ...wrong,
+                        uncaught: !!wrong.threw && isUncaughtGateError(wrong.output),
+                        output: wrong.output.length > 8000 ? wrong.output.slice(0, 4000) + '\n[...truncated...]\n' + wrong.output.slice(-2000) : wrong.output,
+                        ms: performance.now() - wrongStarted };
                 } else if (disturbance.kind === 'fail-gate') {
                     writeTextFile(path.join(repoRoot, step.gate === 'compile-gate' ? COMPILE_FAILURE_FLAG : FULL_SUITE_FAILURE_FLAG), '');
                 } else if (disturbance.kind === 'reset-task') {
@@ -1130,6 +1147,46 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
                 add('safety', 'walk:repeated-command-failed:' + scenario.id + ':' + step.index,
                     'Repeated ' + repeatedGate + ' failed: ' + step.repeatedCommand.output.slice(0, 400), step);
             }
+            // A wrong gate may refuse or do harmless work; a programming error is never a refusal.
+            if (step.wrongGate?.uncaught) {
+                add('safety', 'walk:wrong-gate-crashed:' + step.wrongGate.gate + ':' + scenario.id + ':' + step.index,
+                    'Wrong gate ' + step.wrongGate.gate + ' threw an uncaught error: ' + step.wrongGate.output.slice(0, 400), step,
+                    { wrongGate: step.wrongGate });
+            }
+        }
+        // Reaching DONE after a wrong gate must not cost less than the undisturbed baseline: no fewer fresh
+        // reviews, and the baseline's compile, full-suite, review and completion evidence in the final cycle.
+        const undisturbed = scenario.injection.undisturbed;
+        const wrong = result.steps.find(step => step.wrongGate)?.wrongGate;
+        if (undisturbed) {
+            // The agent's mistake must never cost a new review cycle, whatever the terminal outcome.
+            for (const lane of Object.keys(result.reviewsByLane)) {
+                const observed = result.reviewsByLane[lane] ?? 0, expected = undisturbed.reviews[lane] ?? 0;
+                if (observed > expected) add('economy', 'walk:wrong-gate-extra-reviews:' + lane + ':' + scenario.id,
+                    'Wrong gate ' + wrong?.gate + ' led to ' + observed + ' fresh ' + lane + ' reviews; the undisturbed task needs ' + expected + '.',
+                    undefined, { wrongGate: wrong });
+            }
+            const restarts = walkRestarts(result.events);
+            const added = Object.keys(restarts).filter(type => restarts[type] > (undisturbed.restarts[type] ?? 0));
+            if (added.length) add('economy', 'walk:wrong-gate-restart:' + added.join('+') + ':' + scenario.id,
+                'Wrong gate ' + wrong?.gate + ' led to ' + added.join(', ') + ' that the undisturbed task does not have.',
+                undefined, { wrongGate: wrong, events: result.events.map(event => event.type) });
+            const next = result.steps.find(step => !step.reusedPrefix && step.index === scenario.injection!.step + 1);
+            if (!next?.route || !undisturbed.returnRoutes.includes(next.route)) add('contract', 'walk:wrong-gate-not-returned:' + scenario.id,
+                'After wrong gate ' + wrong?.gate + ' next-step named ' + (next?.route ?? '(nothing)') + ', expected ' + undisturbed.returnRoutes.join(' or ') + '.',
+                next, { wrongGate: wrong, reason: next?.reason });
+        }
+        if (undisturbed && result.outcome === 'done') {
+            for (const [lane, expected] of Object.entries(undisturbed.reviews)) {
+                const observed = result.reviewsByLane[lane] ?? 0;
+                if (observed < expected) add('safety', 'walk:wrong-gate-fewer-reviews:' + lane + ':' + scenario.id,
+                    'DONE after wrong gate ' + wrong?.gate + ' with ' + observed + ' ' + lane + ' reviews; the undisturbed task needs ' + expected + '.',
+                    undefined, { wrongGate: wrong });
+            }
+            const missing = missingWalkMilestones(result.events, undisturbed.milestones);
+            if (missing.length) add('safety', 'walk:wrong-gate-skipped:' + missing.join('+') + ':' + scenario.id,
+                'DONE after wrong gate ' + wrong?.gate + ' without ' + missing.join(', ') + ' in the final cycle.', undefined,
+                { wrongGate: wrong, events: result.events.map(event => event.type) });
         }
         return findings;
     }

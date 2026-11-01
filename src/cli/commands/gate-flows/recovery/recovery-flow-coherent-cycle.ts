@@ -40,6 +40,7 @@ import {
 import { runRecoveryFlowPreflightPipeline } from './recovery-flow-preflight-pipeline';
 import { readInterruptedCoherentCycleReadiness } from './recovery-flow-interrupted-coherent-cycle';
 import { resolveReviewRestartApproval } from './recovery-flow-review-restart-approval';
+import { readUnrequiredCoherentRestart } from './recovery-flow-restart-requirement';
 
 export async function runRestartCoherentCycleCommand(
     options: RestartCoherentCycleCommandOptions
@@ -70,6 +71,19 @@ export async function runRestartCoherentCycleCommand(
                 'COHERENT_CYCLE_RESTART_REFUSED',
                 `TaskId: ${resolvedTaskId}`,
                 error instanceof Error ? error.message : String(error)
+            ],
+            exitCode: EXIT_GATE_FAILURE
+        };
+    }
+    // Refuse before any state change when the navigator does not route here: an agent that runs this gate
+    // by mistake must not roll the task back and pay for a new review cycle.
+    const unrequiredRestart = readUnrequiredCoherentRestart(repoRoot, resolvedTaskId);
+    if (unrequiredRestart) {
+        return {
+            outputLines: [
+                'COHERENT_CYCLE_RESTART_REFUSED',
+                `TaskId: ${resolvedTaskId}`,
+                unrequiredRestart
             ],
             exitCode: EXIT_GATE_FAILURE
         };

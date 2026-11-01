@@ -7,6 +7,18 @@ import {
 } from '../../gate-runtime/lifecycle-events';
 import * as gateHelpers from '../../gates/shared/helpers';
 import { formatCompletionGateResult, runCompletionGate } from '../../gates/completion/completion';
+import {
+    buildOutOfOrderCompletionRefusal,
+    formatPrematureCompletionRefusal,
+    readPrematureCompletionRefusal,
+    type PrematureCompletionRefusal
+} from '../../gates/completion/completion-premature-refusal';
+import {
+    formatOutOfOrderRefusal,
+    INTACT_CYCLE_FORWARD_GATES,
+    readNavigatorRoute,
+    routesIntactCycleElsewhere
+} from './gate-flows/support/out-of-order-gate-guard';
 import { buildCloseoutRecoveryFinalizationVerifier, captureCloseoutRecoverySnapshot, getCloseoutLinkageRecoveryProof, readCloseoutLinkageRecovery } from '../../gates/completion/completion-linkage-recovery';
 import { appendTaskEventAsync } from '../../gate-runtime/task-events';
 import { withCompletionGateFinalizationLockAsync } from '../../gates/locks/finalization-lock';
@@ -548,10 +560,25 @@ export async function handleCompletionGate(gateArgv: string[]): Promise<void> {
         const completionTaskId = parseRequiredText(options.taskId, 'TaskId');
         const reviewsRoot = gateHelpers.resolvePathInsideRepo(String(options.reviewsRoot || ''), repoRoot, { allowMissing: true })
             || gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'reviews'));
+        const completionPreflightPath = parseRequiredText(options.preflightPath, 'PreflightPath');
+        const premature = readPrematureCompletionRefusal(completionTaskId,
+            gateHelpers.resolvePathInsideRepo(String(options.timelinePath || ''), repoRoot, { allowMissing: true })
+            || gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${completionTaskId}.jsonl`)));
+        if (premature) {
+            return premature;
+        }
+        // Past the review gate, completion is still premature while next-step routes the intact cycle to an
+        // earlier gate (for example a pending full-suite run): it could only fail and force a new cycle.
+        const route = readNavigatorRoute(path.resolve(repoRoot), completionTaskId);
+        if (routesIntactCycleElsewhere(route, 'completion-gate',
+            INTACT_CYCLE_FORWARD_GATES.filter((gate) => gate !== 'completion-gate'))) {
+            return buildOutOfOrderCompletionRefusal(completionTaskId, formatOutOfOrderRefusal('completion-gate', completionTaskId, route,
+                'Completion needs that step first and could only fail, which would force a new task cycle.'));
+        }
         const { result } = await withCompletionGateFinalizationLockAsync(reviewsRoot, completionTaskId, async () => {
             const completionResult = runCompletionGate({
                 repoRoot,
-                preflightPath: parseRequiredText(options.preflightPath, 'PreflightPath'),
+                preflightPath: completionPreflightPath,
                 taskId: completionTaskId,
                 taskModePath: String(options.taskModePath || ''),
                 rulePackPath: String(options.rulePackPath || ''),
@@ -643,7 +670,9 @@ export async function handleCompletionGate(gateArgv: string[]): Promise<void> {
         });
         return result;
     }, {
-        formatOutput: (result) => `${formatCompletionGateResult(result)}\n`,
+        formatOutput: (result) => `${result.outcome === 'REFUSED'
+            ? formatPrematureCompletionRefusal(result as unknown as PrematureCompletionRefusal)
+            : formatCompletionGateResult(result as Record<string, unknown>)}\n`,
         resolveExitCode: (result) => result.outcome === 'PASS' ? 0 : EXIT_GATE_FAILURE
     });
 }

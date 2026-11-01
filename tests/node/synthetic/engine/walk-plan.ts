@@ -7,6 +7,8 @@ export interface WalkPlan {
     level: WalkLevel;
     jobs: number;
     only: string[] | null;
+    /** Partial sweep: only variants with this disturbance kind, after their baselines. */
+    disturbance: string | null;
     scenarioIds: string[];
     runSweep: boolean;
     /** Node test timeout: a normal run must stay well inside a shard budget; explicit levels may take hours. */
@@ -25,8 +27,12 @@ export function walkRunPlan(env: NodeJS.ProcessEnv, scenarioIds: readonly string
     const only = env.GARDA_SYNTHETIC_WALK_ONLY ? env.GARDA_SYNTHETIC_WALK_ONLY.split(',').map(id => id.trim()).filter(Boolean) : null;
     const unknown = (only ?? []).filter(id => !id.startsWith('sweep-') && !scenarioIds.includes(id));
     if (unknown.length) throw new Error('Unknown scenario selection: ' + unknown.join(', '));
-    const selected = scenarioIds.filter(id => only ? only.includes(id) : level !== 'sample' || SAMPLE_WALK_SCENARIOS.includes(id));
-    return { level, jobs, only, scenarioIds: selected,
-        runSweep: level === 'sweep' || !!only?.some(id => id.startsWith('sweep-')),
-        timeoutMs: level === 'sample' && !only ? 1_800_000 : 7_200_000 };
+    const disturbance = env.GARDA_SYNTHETIC_WALK_DISTURBANCE?.trim() || null;
+    if (disturbance && !/^[a-z][a-z-]*$/u.test(disturbance)) throw new Error('Invalid GARDA_SYNTHETIC_WALK_DISTURBANCE: ' + disturbance);
+    // A disturbance selection walks only the sweep baselines and its variants, not the scenario families.
+    const selected = scenarioIds.filter(id => only ? only.includes(id)
+        : !disturbance && (level !== 'sample' || SAMPLE_WALK_SCENARIOS.includes(id)));
+    return { level, jobs, only, disturbance, scenarioIds: selected,
+        runSweep: level === 'sweep' || !!disturbance || !!only?.some(id => id.startsWith('sweep-')),
+        timeoutMs: level === 'sample' && !only && !disturbance ? 1_800_000 : 7_200_000 };
 }

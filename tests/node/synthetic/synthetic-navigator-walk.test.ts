@@ -141,9 +141,11 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
         const sweep = buildSweepScenarios(baselines, seed);
         fs.writeFileSync(path.join(REPORT_ROOT, 'sweep-applicability.json'), JSON.stringify(baselines.map(entry => ({ baseline: entry.scenario.id, steps: sweepApplicability(entry.result) })), null, 2));
         fs.writeFileSync(path.join(REPORT_ROOT, 'sweep-manifest.json'), JSON.stringify(sweep.map(entry => ({ id: entry.id, ...entry.injection })), null, 2));
-        const selected = sweep.filter(entry => !only || only.includes(entry.id));
+        const selected = sweep.filter(entry => (!only || only.includes(entry.id))
+            && (!PLAN.disturbance || entry.injection!.disturbances.some(disturbance => disturbance.kind === PLAN.disturbance)));
         sweepPlanned = selected.length;
         assert.deepEqual(only?.filter(id => id.startsWith('sweep-') && !selected.some(entry => entry.id === id)) ?? [], [], 'Unknown sweep replay; use the seed and ID from its manifest');
+        assert.ok(!PLAN.disturbance || selected.length > 0, 'No sweep variant has disturbance ' + PLAN.disturbance);
         const families = new Map<string, WorkItem>();
         for (const entry of selected) {
             const injection = entry.injection!, key = injection.baseline + ':' + injection.step;
@@ -157,7 +159,7 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
     }
     const report = writeReport(results, findings);
     const allFindings = [...findings, ...anomalyFindings(report.anomalies)];
-    if (LEVEL !== 'sample' && !only) {
+    if (LEVEL !== 'sample' && !only && !PLAN.disturbance) {
         allFindings.push(...report.coverage.unaccounted.map(id => ({ layer: 'walk' as const, kind: 'contract' as const,
             id: 'walk:uncovered:' + id, summary: 'Source route neither reached nor explained: ' + id,
             detail: { route: id, step: null, replay: 'GARDA_SYNTHETIC_WALK_LEVEL=' + LEVEL } })));
@@ -167,7 +169,7 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
     fs.writeFileSync(path.join(REPORT_ROOT, 'run.json'), JSON.stringify({ level: LEVEL, jobs, elapsedMs: performance.now() - started,
         quiet: process.env.GARDA_SYNTHETIC_WALK_QUIET === '1',
         scenarios: results.length, steps: report.executedSteps, findings: allFindings.length, warnings: report.anomalies.filter(entry => entry.severity === 'warning').length,
-        partialSelection: !!only, sweepPlanned, sweepCompleted }, null, 2));
+        partialSelection: !!only || !!PLAN.disturbance, disturbance: PLAN.disturbance, sweepPlanned, sweepCompleted }, null, 2));
     console.log('Navigator walk report: ' + REPORT_ROOT);
     const known = JSON.parse(fs.readFileSync(path.resolve('tests/node/synthetic/known-walk-findings.json'), 'utf8')) as Array<{ id: string }>;
     const unexplained = allFindings.filter(entry => !known.some(item => item.id === entry.id));
