@@ -99,6 +99,26 @@ const BASELINE: CounterBaseline = { schema: 1, provenance: 'Independent test bud
     'BLOCKED/compile-gate': { 'file_hash:file': { expected: 2, tolerance: 0, constantWithEvents: true } }
 } };
 
+test('a declared handoff requires the exact terminal gate, status and guidance, even if a walk reaches DONE', () => {
+    const scenario: WalkScenario = { id: 'handoff', edits: [], expectedReviews: {}, expectedModes: [],
+        expectedBlockedGate: null, expectedGuidance: /Restore its original approved bytes/u };
+    const blocked: WalkResult = { ...result([{ ...step(0), gate: null, status: 'BLOCKED', command: null }]),
+        outcome: 'blocked', detail: 'Restore its original approved bytes.' };
+    assert.deepEqual(compareWalk(scenario, blocked), []);
+    const effectHandoff: WalkResult = { ...blocked, steps: [{ ...step(0), gate: 'next-step-effect',
+        effectResult: { gate: null, status: 'BLOCKED', route: 'BLOCKED/(none)', routes: [], reason: blocked.detail } }] };
+    assert.deepEqual(compareWalk(scenario, effectHandoff), [], 'The selected result of executed effects is the actual handoff');
+    assert.equal(buildWalkReport([effectHandoff], []).scenarios[0].terminalRoute, 'BLOCKED/(none)');
+    const visited = { ...scenario, expectedBlockedGate: undefined, expectedGates: ['activate-optional-skill'] };
+    assert.ok(compareWalk(visited, result([step(0)])).some(finding => finding.id === 'walk:missing-route:handoff:activate-optional-skill'));
+    assert.deepEqual(compareWalk(visited, result([{ ...step(0), gate: 'activate-optional-skill' }])), []);
+    for (const changed of [
+        { ...blocked, outcome: 'done' as const }, { ...blocked, detail: 'Missing evidence.' },
+        { ...blocked, steps: [{ ...blocked.steps[0], gate: 'task-reset' }] },
+        { ...blocked, steps: [{ ...blocked.steps[0], status: 'DECOMPOSED' }] }
+    ]) assert.ok(compareWalk(scenario, changed).some(finding => finding.id === 'walk:missing-handoff:handoff'));
+});
+
 test('counter spikes and event growth fail independently of noisy time; quiet mode promotes time flags', () => {
     const results = [result([step(0), step(1), step(2, 3000, 4)])];
     const loaded = analyzeWalkMetrics(results, BASELINE, false);
@@ -149,6 +169,11 @@ test('counter budgets and growth judge undisturbed runs only; disturbed variants
     assert.ok(anomalyFindings(undisturbed.anomalies).some(entry => entry.id.startsWith('walk:missing-baseline:fixture:')),
         'The same work on an undisturbed run still fails');
     assert.equal(undisturbed.disturbed.results, 0);
+    const familyFault = buildWalkReport([{ ...disturbed, scenarioId: 'family-fault', sweep: undefined,
+        disturbances: ['Delete the frozen task plan after real task-mode entry'] }], []);
+    assert.deepEqual(familyFault.anomalies, []);
+    assert.equal(familyFault.disturbed.results, 1);
+    assert.ok(familyFault.disturbed.overBudget.some(entry => entry.route === route));
 });
 
 test('sweep enumerates every applicable single disturbance and seeded combinations reproducibly', () => {

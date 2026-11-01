@@ -92,8 +92,8 @@ export function buildWalkReport(results: readonly WalkResult[], findings: StandF
     const root = path.resolve('.');
     const baseline = JSON.parse(fs.readFileSync(path.join(root, 'tests/node/synthetic/walk-counter-baseline.json'), 'utf8')) as CounterBaseline;
     const quiet = process.env.GARDA_SYNTHETIC_WALK_QUIET === '1';
-    const disturbedResults = results.filter(result => result.sweep);
-    const metrics = analyzeWalkMetrics(results.filter(result => !result.sweep), baseline, quiet);
+    const disturbedResults = results.filter(result => result.sweep || result.disturbances?.length);
+    const metrics = analyzeWalkMetrics(results.filter(result => !result.sweep && !result.disturbances?.length), baseline, quiet);
     const disturbedMetrics = analyzeWalkMetrics(disturbedResults, baseline, quiet);
     const actualSteps = results.flatMap(result => result.steps.filter(step => !step.reusedPrefix));
     const observations = results.flatMap(result => result.steps.filter(step => !step.reusedPrefix).flatMap(step => {
@@ -109,7 +109,7 @@ export function buildWalkReport(results: readonly WalkResult[], findings: StandF
             return {
             id: result.scenarioId, outcome: result.outcome, steps: result.steps.length, taskEvents: result.events.length,
             reviews: result.reviews.map((review) => review.lane + ':' + review.mode),
-            terminalRoute: result.steps.at(-1)?.route ?? '(setup)', detail: result.detail, replay
+            terminalRoute: result.steps.at(-1)?.effectResult?.route ?? result.steps.at(-1)?.route ?? '(setup)', detail: result.detail, replay
         }; }),
         measurement: results.some((result) => result.steps.some((step) => step.diagnostic))
             ? 'real process, runDiagnostics journal; phases are inclusive and must not be summed'

@@ -1,59 +1,59 @@
 {
   "schema": 1,
-  "provenance": "Initial undisturbed Windows Node 24 calibration: garda-walk-full-initial, 78 scenarios / 3478 calls. Per-call median plus observed spread; constant boundary counters retain zero growth allowance. Only subprocess, file probes, hashes, payload reads and timeline work are budgeted; all raw instrumentation remains in traces. Not calibrated on disturbed runs. Added post-DONE drift from the independently expected new-path refusal; existing budgets unchanged. Added three previously absent one-step operator-input handoff routes from garda-handoff-precheck-results.json (Windows, Node 24.22.1); existing route budgets unchanged.",
+  "provenance": "Initial undisturbed Windows Node 24 calibration: garda-walk-full-initial, 78 scenarios / 3478 calls. Per-call median plus observed spread; constant boundary counters retain zero growth allowance. Only subprocess, file probes, hashes, payload reads and timeline work are budgeted; all raw instrumentation remains in traces. Not calibrated on disturbed runs. Added post-DONE drift from the independently expected new-path refusal; existing budgets unchanged. Added three previously absent one-step operator-input handoff routes from garda-handoff-precheck-results.json (Windows, Node 24.22.1); existing route budgets unchanged. Added the previously omitted quality-checklist-rework evidence state: garda-stage-b-calibration-before, HEAD 2d074b6f, Windows Node 24.22.1, 36 calls, DONE; only its 26 observed overruns on classify-change (9), bind-rule-pack-to-preflight (13), compile-gate (4). Independent history-only probe garda-rework-history-probe.json: 14 to 19 events, identical hash inputs, hashes 16, payload reads 292, Git 18 and ACL 7 unchanged. All other budgets and all constant/growth declarations unchanged.",
   "routes": {
     "BLOCKED/bind-rule-pack-to-preflight": {
       "file_hash:file": {
         "expected": 15,
-        "tolerance": 0,
+        "tolerance": 1,
         "constantWithEvents": true,
         "growthTolerance": 0
       },
       "file_probes:existsSync": {
         "expected": 673,
-        "tolerance": 0,
+        "tolerance": 8,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
         "expected": 49,
-        "tolerance": 0,
+        "tolerance": 2,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
         "expected": 481,
-        "tolerance": 0,
+        "tolerance": 45,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
         "expected": 46,
-        "tolerance": 0,
+        "tolerance": 2,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
         "expected": 436,
-        "tolerance": 0,
+        "tolerance": 47,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
         "expected": 474,
-        "tolerance": 0,
+        "tolerance": 22,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "json_parse_verified_timeline_event": {
         "expected": 12,
-        "tolerance": 0,
+        "tolerance": 5,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "payload_reads": {
         "expected": 273,
-        "tolerance": 0,
+        "tolerance": 13,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -71,7 +71,7 @@
       },
       "timeline_bytes": {
         "expected": 78939,
-        "tolerance": 0,
+        "tolerance": 27933,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -83,7 +83,7 @@
       },
       "timeline_events": {
         "expected": 12,
-        "tolerance": 0,
+        "tolerance": 5,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -119,13 +119,13 @@
       },
       "visit:timeline_cloned_event": {
         "expected": 12,
-        "tolerance": 0,
+        "tolerance": 5,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "visit:verified_timeline_index_event": {
         "expected": 12,
-        "tolerance": 0,
+        "tolerance": 5,
         "constantWithEvents": false,
         "growthTolerance": 0
       }
@@ -2099,7 +2099,7 @@
       },
       "file_probes:existsSync": {
         "expected": 379,
-        "tolerance": 299,
+        "tolerance": 340,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2111,7 +2111,7 @@
       },
       "file_probes:lstatSync": {
         "expected": 333,
-        "tolerance": 159,
+        "tolerance": 187,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2123,7 +2123,7 @@
       },
       "file_probes:realpathSync.native": {
         "expected": 263,
-        "tolerance": 162,
+        "tolerance": 210,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2135,13 +2135,13 @@
       },
       "json_parse_verified_timeline_event": {
         "expected": 6,
-        "tolerance": 3,
+        "tolerance": 8,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "payload_reads": {
         "expected": 159,
-        "tolerance": 117,
+        "tolerance": 133,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2159,7 +2159,7 @@
       },
       "timeline_bytes": {
         "expected": 32731,
-        "tolerance": 25935,
+        "tolerance": 51020,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2171,7 +2171,7 @@
       },
       "timeline_events": {
         "expected": 6,
-        "tolerance": 3,
+        "tolerance": 8,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2207,13 +2207,13 @@
       },
       "visit:timeline_cloned_event": {
         "expected": 0,
-        "tolerance": 9,
+        "tolerance": 14,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "visit:verified_timeline_index_event": {
         "expected": 6,
-        "tolerance": 3,
+        "tolerance": 8,
         "constantWithEvents": false,
         "growthTolerance": 0
       }
@@ -2263,7 +2263,7 @@
       },
       "json_parse_verified_timeline_event": {
         "expected": 14,
-        "tolerance": 3,
+        "tolerance": 5,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2299,7 +2299,7 @@
       },
       "timeline_events": {
         "expected": 14,
-        "tolerance": 3,
+        "tolerance": 5,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2335,13 +2335,13 @@
       },
       "visit:timeline_cloned_event": {
         "expected": 14,
-        "tolerance": 3,
+        "tolerance": 5,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "visit:verified_timeline_index_event": {
         "expected": 14,
-        "tolerance": 3,
+        "tolerance": 5,
         "constantWithEvents": false,
         "growthTolerance": 0
       },

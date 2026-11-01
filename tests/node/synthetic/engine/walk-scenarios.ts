@@ -1,6 +1,7 @@
 import type { WalkEdit, WalkScenario } from './navigator-walk';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { COVERAGE_WALK_SCENARIOS } from './walk-coverage-scenarios';
 
 const SOURCE_EDIT: WalkEdit = { path: 'src/app.ts', append: 'export const changed = true;\n' };
 const TEST_EDIT: WalkEdit = { path: 'tests/app.test.ts', append: '// covered\n' };
@@ -24,6 +25,7 @@ const FOUR_LANE_EDITS: WalkEdit[] = [
 // a small fix without a protected signal repeats in DELTA, a larger one restarts from the first review in FULL,
 // reviews the fix did not reach stay accepted, and documents never trigger a review.
 export const WALK_SCENARIOS: readonly WalkScenario[] = [
+    ...COVERAGE_WALK_SCENARIOS,
     // These are invalid operator inputs, not fabricated gate-owned lifecycle evidence. The routing
     // contract requires an exact repair handoff before any lifecycle command may execute.
     ...[

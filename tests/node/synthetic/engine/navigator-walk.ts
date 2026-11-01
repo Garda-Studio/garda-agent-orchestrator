@@ -64,6 +64,8 @@ export interface WalkScenario {
     edits: WalkEdit[];
     /** Failed attempts per lane: the first N reviews of that lane report a finding. */
     failures?: Partial<Record<string, number>>;
+    findingSeverity?: 'high' | 'low';
+    findingDescription?: string;
     failureAttempts?: Record<string, number[]>;
     customLane?: boolean;
     /** The fix written after each failed review. */
@@ -73,6 +75,8 @@ export interface WalkScenario {
     expectedReviews: Record<string, number>;
     /** Launch order and mode derived from the review rule table. */
     expectedModes: string[];
+    /** Routes the agent must actually visit while continuing to the declared terminal outcome. */
+    expectedGates?: string[];
     /** Gates whose command this scenario makes fail on purpose. */
     expectedFailingGates?: string[];
     profile?: 'fast' | 'balanced' | 'strict' | 'docs-only';
@@ -80,7 +84,15 @@ export interface WalkScenario {
     dependencyGraph?: { preparation_order: string[]; dependencies: Record<string, string[]> };
     /** Setup before entry, never a mutation of the source checkout. */
     setup?: (repoRoot: string) => void;
-    expectedBlockedGate?: string;
+    /** Operator configuration before agent-init freezes the fixture's installation. */
+    configure?: (repoRoot: string) => void;
+    /** Family-specific agent actions. Gate evidence is created by the real commands, never fabricated. */
+    prepare?: (repoRoot: string, steps: readonly WalkStep[], run: (argv: string[]) => Promise<void>) => Promise<void>;
+    act?: (repoRoot: string, gate: string | null, steps: readonly WalkStep[], run: (argv: string[]) => Promise<void>) => Promise<boolean>;
+    /** Explicit fault injection in a family scenario, reported separately from ordinary work calibration. */
+    disturbanceReason?: string;
+    expectedBlockedGate?: string | null;
+    expectedTerminalStatus?: 'BLOCKED' | 'DECOMPOSED';
     expectedGuidance?: RegExp;
     trackedFiles?: number;
     injection?: SweepInjection;
@@ -123,6 +135,7 @@ export interface WalkStep {
     reusedPrefix?: boolean;
     repeatedCommand?: { command: string; exitCode: number; output: string; threw?: boolean; ms: number };
     effectResult?: { gate: string | null; status: string; route: string; routes: string[]; reason: string };
+    preparation?: Array<{ command: string; output: string }>;
 }
 
 export type WalkOutcome = 'done' | 'blocked' | 'dead_end' | 'loop' | 'step_limit' | 'agent_stuck' | 'exception';
@@ -144,6 +157,7 @@ export interface WalkResult {
     trackedFiles?: number;
     sweep?: { seed: number; baseline: string; step: number; disturbances: string[]; applied: string[] };
     checkpointControl?: { baseline: string; step: number };
+    disturbances?: string[];
 }
 
 interface WalkContext {
@@ -409,12 +423,22 @@ function resolveValidationCases(repoRoot: string, report: Record<string, unknown
     }
 }
 
-function writeReviewerReport(repoRoot: string, command: string, lane: string, content: 'failed' | 'clean' | 'broken'): void {
+function writeReviewerReport(repoRoot: string, command: string, lane: string, content: 'failed' | 'clean' | 'broken', scenario?: WalkScenario): void {
     const launchPath = path.resolve(repoRoot, argumentValue(command, '--reviewer-launch-artifact-path'));
     const launch = JSON.parse(fs.readFileSync(launchPath, 'utf8')) as { review_output_path?: string };
     const contextPath = reviewContextPath(repoRoot, lane);
     const build = content === 'failed' ? buildFailedJsonReviewReport : buildNoFindingsJsonReviewReport;
     const report = build(contextPath, WALK_TASK_ID, lane);
+    if (content === 'failed') {
+        const findings = report.findings as { high: Array<Record<string, unknown>>; low: Array<Record<string, unknown>> };
+        if (scenario?.findingDescription) {
+            findings.high[0].title = scenario.findingDescription;
+            findings.high[0].description = scenario.findingDescription;
+            const evidence = findings.high[0].evidence as Array<{ observation: string }>;
+            evidence[0].observation = scenario.findingDescription;
+        }
+        if (scenario?.findingSeverity === 'low') { findings.low = findings.high; findings.high = []; }
+    }
     resolveValidationCases(repoRoot, report);
     const outputPath = path.resolve(repoRoot, String(launch.review_output_path || ''));
     // Documents are no review evidence, so the reviewer cites the code even when a document changed first.
@@ -453,12 +477,12 @@ function completeReviewer(context: WalkContext, command: string, lane: string): 
         ?? attempt <= (context.scenario.failures?.[lane] ?? 0);
     if (!takeDisturbance(context, 'fast-reviewer', lane)) clockOffsetMs += REVIEWER_WORK_MS;
     writeReviewerReport(context.repoRoot, command, lane,
-        takeDisturbance(context, 'broken-report', lane) ? 'broken' : failed ? 'failed' : 'clean');
+        takeDisturbance(context, 'broken-report', lane) ? 'broken' : failed ? 'failed' : 'clean', context.scenario);
     const reviewContext = JSON.parse(fs.readFileSync(reviewContextPath(context.repoRoot, lane), 'utf8')) as {
         review_execution?: { mode?: string };
     };
     context.reviews.push({ lane, mode: reviewContext.review_execution?.mode ?? 'unknown' });
-    context.fixPending = failed;
+    context.fixPending = failed && context.scenario.findingSeverity !== 'low';
 }
 
 async function continueReviewer(context: WalkContext, command: string, lane: string): Promise<string | null> {
@@ -486,6 +510,11 @@ async function continueReviewer(context: WalkContext, command: string, lane: str
 
 /** Does what a real agent does for a step without a gate command; false when it has nothing left to do. */
 async function actWithoutGate(context: WalkContext, result: ReturnType<typeof resolveNextStep>): Promise<boolean> {
+    if (await context.scenario.act?.(context.repoRoot, result.next_gate, context.steps, async argv => {
+        const response = await runGate(argv);
+        (context.steps.at(-1)!.preparation ??= []).push({ command: argv.join(' '), output: response.output });
+        if (response.exitCode) throw new Error('Agent action refused: ' + argv.join(' ') + '\n' + response.output);
+    })) return true;
     if (!context.implemented && ['implementation', 'materialize-planned-scope'].includes(String(result.next_gate))) {
         applyEdits(context.repoRoot, context.scenario.edits);
         context.implemented = true;
@@ -547,6 +576,12 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
     let repeats = 0;
     for (let index = from; index < MAX_WALK_STEPS; index += 1) {
         if (index === stopAt) return { outcome: 'agent_stuck', detail: 'Synthetic checkpoint before step ' + index };
+        const preparation: NonNullable<WalkStep['preparation']> = [];
+        await context.scenario.prepare?.(repoRoot, steps, async argv => {
+            const run = await runGate(argv);
+            preparation.push({ command: argv.join(' '), output: run.output });
+            if (run.exitCode) throw new Error('Fixture preparation refused: ' + argv.join(' ') + '\n' + run.output);
+        });
         beginRouteObservation();
         const profiler = process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS_CPU === '1' && !process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS ? new Session() : null;
         if (profiler) {
@@ -593,10 +628,11 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
         const step: WalkStep = {
             index, gate: result.next_gate, status: result.status, command, navigatorMs: ms, commandMs: 0,
             exitCode: null, output: '', reason: result.reason || '', taskEvents, workspaceSha256, measurement,
+            ...(preparation.length ? { preparation } : {}),
             ...(diagnostic ? { diagnostic } : {})
         };
         step.routes = reachedRoutePoints(result);
-        step.route = result.status + '/' + (result.next_gate ?? '(done)') + (lane ? '/' + lane : '');
+        step.route = result.status + '/' + (result.next_gate ?? (result.status === 'DONE' ? '(done)' : '(none)')) + (lane ? '/' + lane : '');
         step.coreMs = diagnostic?.core_ms ?? measurement?.phases_ms.total ?? ms;
         step.outsideCoreMs = diagnostic?.outside_core_ms ?? Math.max(0, ms - step.coreMs);
         step.cpuProfile = cpuProfile;
@@ -635,7 +671,7 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
             }
             if (injection.disturbances.length && !injection.disturbances.some(entry => entry.kind === 'fail-gate')) continue;
         }
-        if (result.status === 'BLOCKED' && result.next_gate === context.scenario.expectedBlockedGate
+        if (result.status === (context.scenario.expectedTerminalStatus ?? 'BLOCKED') && result.next_gate === context.scenario.expectedBlockedGate
             && context.scenario.expectedGuidance?.test(result.reason + ' ' + result.commands.map(entry => entry.command).join(' '))) {
             return { outcome: 'blocked', detail: result.reason };
         }
@@ -711,6 +747,11 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
                 step.effectResult = { gate: effect.next_gate, status: effect.status,
                     route: effect.status + '/' + (effect.next_gate ?? '(done)'), routes: reachedRoutePoints(effect), reason: effect.reason };
                 step.exitCode = 0;
+                if (effect.status === (context.scenario.expectedTerminalStatus ?? 'BLOCKED')
+                    && effect.next_gate === context.scenario.expectedBlockedGate
+                    && context.scenario.expectedGuidance?.test(effect.reason + ' ' + effect.commands.map(entry => entry.command).join(' '))) {
+                    return { outcome: 'blocked', detail: effect.reason };
+                }
             } catch (error) {
                 step.threw = true; step.exitCode = 1; step.output = error instanceof Error ? error.stack || error.message : String(error);
                 if (injection && isActionableIntegrityRefusal(step.output, 'next-step-effect')) return { outcome: 'blocked', detail: step.output };
@@ -837,7 +878,8 @@ async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenar
         runGit(repoRoot, ['commit', '-qm', 'Seed project size fixture']);
         if (runGit(repoRoot, ['ls-files']).stdout.trim().split(/\r?\n/u).length !== scenario.trackedFiles) throw new Error('Project-size fixture tracked-file count is wrong');
     }
-    if (scenario.mode || scenario.requiredLanes || scenario.reviewOrder || scenario.dependencyGraph || scenario.fullSuitePlacement || scenario.profile) {
+    scenario.configure?.(repoRoot);
+    if (scenario.configure || scenario.mode || scenario.requiredLanes || scenario.reviewOrder || scenario.dependencyGraph || scenario.fullSuitePlacement || scenario.profile) {
         const taskQueue = fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8');
         runAgentInit({
             targetRoot: repoRoot, activeAgentFiles: 'AGENTS.md', projectRulesUpdated: 'yes', skillsPrompted: 'yes',
@@ -875,6 +917,7 @@ async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenar
                 catch (error) { outcome = 'exception'; detail += '\nEvent read failed: ' + String(error); }
                 const injection = active.scenario.injection;
                 return { scenarioId: active.scenario.id, outcome, detail, steps: active.steps, reviewsByLane: active.reviewsByLane, reviews: active.reviews, events,
+                    ...(active.scenario.disturbanceReason ? { disturbances: [active.scenario.disturbanceReason] } : {}),
                     elapsedMs: performance.now() - (variants.length ? continuationStarted : started), trackedFiles: active.scenario.trackedFiles,
                     ...(injection ? { sweep: { ...injection, disturbances: injection.disturbances.map(disturbanceId), applied: active.applied } } : {}) };
             };
@@ -930,7 +973,20 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
             + 'GARDA_SYNTHETIC_WALK_ONLY=' + scenario.id,
         ...extra
     } });
-    const acceptedBlock = result.outcome === 'blocked' && (scenario.expectedBlockedGate || scenario.injection && hasHumanRecovery(result.detail));
+    const physicalStep = result.steps.at(-1);
+    const last = physicalStep?.effectResult ?? physicalStep;
+    const expectedHandoff = scenario.expectedBlockedGate !== undefined;
+    const reachedHandoff = !!last && result.outcome === 'blocked' && last.gate === scenario.expectedBlockedGate
+        && last.status === (scenario.expectedTerminalStatus ?? 'BLOCKED')
+        && scenario.expectedGuidance?.test(result.detail + ' ' + (physicalStep?.command ?? ''));
+    const acceptedBlock = result.outcome === 'blocked' && (expectedHandoff && reachedHandoff || scenario.injection && hasHumanRecovery(result.detail));
+    if (expectedHandoff && !reachedHandoff) add('contract', 'walk:missing-handoff:' + scenario.id,
+        'Expected ' + (scenario.expectedTerminalStatus ?? 'BLOCKED') + '/' + scenario.expectedBlockedGate + ' with its specific recovery guidance.');
+    for (const gate of scenario.expectedGates ?? []) {
+        if (!result.steps.some(step => step.gate === gate || step.effectResult?.gate === gate)) {
+            add('contract', 'walk:missing-route:' + scenario.id + ':' + gate, 'Expected to visit ' + gate + ' before the terminal outcome.');
+        }
+    }
     const injection = scenario.injection;
     const ignoredRefusal = injection && ['loop', 'agent_stuck', 'step_limit'].includes(result.outcome)
         ? result.steps.find(step => !step.reusedPrefix && step.index >= injection.step && step.exitCode
