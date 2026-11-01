@@ -24,7 +24,9 @@ import { runAgentInit } from '../../../../src/lifecycle/agent-init';
 import type { StandFinding } from '../../../../scripts/node-foundation/synthetic/model';
 import { runDiagnostics, type DiagnosticRecord } from '../../../../scripts/node-foundation/diagnose-next-step';
 import { initializeGitRepo, runGit } from '../../cli/commands/gate-test-helpers';
-import { buildCurrentReviewCycleCaseResolutions } from '../../cli/commands/gates/review-cycle/gates-review-cycle-fixtures';
+import { validationDigest } from '../../../../src/core/project-validation-identity';
+import { retainedNativeCaseOutput } from '../../../../src/gates/review/native-case-semantics';
+import type { ReviewCoverageContract } from '../../../../src/gates/review/review-coverage-ledger';
 import {
     buildFailedJsonReviewReport,
     buildNoFindingsJsonReviewReport
@@ -427,17 +429,26 @@ export function fillProviderValues(command: string, reviewer: string, fixedFiles
 }
 
 /** A reviewer confirms the focused test run itself: the ledger entry cites the test and quotes its output. */
-function resolveValidationCases(repoRoot: string, report: Record<string, unknown>, taskId: string): void {
-    if (!readTaskEvents(repoRoot, taskId).some((event) => event.type === 'INTERMEDIATE_COMMAND_RUN')) return;
+function resolveValidationCases(repoRoot: string, report: Record<string, unknown>, contextPath: string): void {
     const ledger = report.coverage_ledger as { entries: Array<{ obligation_id: string; evidence: Array<{ location: string }>; case_resolution?: unknown }> };
-    // An incidental targeted diagnostic does not declare the trust-boundary validation plan.
-    // When that plan is present, its real command output and binding are still mandatory.
-    if (!ledger.entries.some(entry => entry.obligation_id.startsWith('VALIDATION-'))) return;
-    const resolutions = buildCurrentReviewCycleCaseResolutions(repoRoot, taskId);
-    for (const entry of ledger.entries) {
-        if (!(entry.obligation_id in resolutions)) continue;
-        entry.case_resolution = resolutions[entry.obligation_id];
-        entry.evidence[0].location = TRUST_BOUNDARY_TEST_FILE + ':1';
+    const context = JSON.parse(fs.readFileSync(contextPath, 'utf8')) as { coverage_contract: ReviewCoverageContract };
+    for (const obligation of context.coverage_contract.obligations) {
+        const binding = obligation.validation_binding;
+        if (!binding) continue;
+        const execution = binding.case_execution;
+        if (binding.execution !== 'OBSERVED' || !execution) throw new Error('No genuine current execution for ' + obligation.id);
+        // Native task commands retain UTF-8; recipes retain authenticated base64 stream envelopes.
+        // Both must quote their actual selected case, never infer PASS from process exit alone.
+        const output = retainedNativeCaseOutput(repoRoot, execution).text;
+        const quote = output.split(/\r?\n/u).find(line => line.includes(binding.selector)
+            && /^(?:ok \d+ -|✔)/u.test(line.trim()));
+        if (!quote) throw new Error('No retained passed-case quotation for ' + binding.selector);
+        const entry = ledger.entries.find(item => item.obligation_id === obligation.id);
+        if (!entry) throw new Error('Modeled reviewer omitted ' + obligation.id);
+        entry.case_resolution = { binding_sha256: validationDigest(binding), execution_sha256: execution.record_sha256,
+            output_sha256: execution.output_sha256, outcome: 'PASSED', evidence_quote: quote,
+            reasoning: 'The actual retained Node test output marks this selected temporary case as passed.' };
+        entry.evidence[0].location = binding.source_identity.path + ':1';
     }
 }
 
@@ -458,7 +469,7 @@ function writeReviewerReport(repoRoot: string, command: string, lane: string, co
         }
         if (scenario?.findingSeverity === 'low') { findings.low = findings.high; findings.high = []; }
     }
-    resolveValidationCases(repoRoot, report, taskId);
+    resolveValidationCases(repoRoot, report, contextPath);
     const outputPath = path.resolve(repoRoot, String(launch.review_output_path || ''));
     // Documents are no review evidence, so the reviewer cites the code even when a document changed first.
     writeTextFile(outputPath, content === 'broken' ? 'not a review report\n'

@@ -3,6 +3,9 @@ import * as path from 'node:path';
 import { runGit } from '../../cli/commands/gate-test-helpers';
 import { COVERAGE_WALK_SCENARIOS } from './walk-coverage-scenarios';
 import type { WalkScenario } from './navigator-walk';
+import { handleSet } from '../../../../src/cli/commands/workflow/workflow-command-set';
+import { splitCommandLine } from '../../../../src/core/command-line';
+import { resolveTaskQueueTransactionLockPath } from '../../../../src/core/task-queue/task-queue-repository';
 
 const REVIEWS = 'garda-agent-orchestrator/runtime/reviews';
 const CLEAN = {
@@ -10,7 +13,104 @@ const CLEAN = {
     expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL']
 };
 
+function configureDeclaredRecipe(root: string): void {
+    const declaration = { schema_version: 1, recipes: [{ id: 'stand-auth', purpose: 'test', executable: process.execPath,
+        argv: ['--test', '--test-reporter=tap', 'tests/auth.test.cjs'], cwd: '.', environment: {},
+        inputs: [{ path: 'tests/auth.test.cjs', role: 'test' }],
+        targets: [{ id: 'auth', source: 'tests/auth.test.cjs', selector: 'rejects replaced session evidence' }],
+        // The declared opaque path requires the modeled reviewer to resolve the actual selected case.
+        required_capabilities: [], result_format: 'opaque', timeout_ms: 5000, max_attempts: 1,
+        max_output_bytes: 32768, max_input_bytes: 65536 }] };
+    fs.writeFileSync(path.join(root, 'recipes.json'), JSON.stringify(declaration));
+    if (runGit(root, ['add', 'recipes.json']).status !== 0
+        || runGit(root, ['commit', '-qm', 'Declare disposable stand recipe']).status !== 0)
+        throw new Error('Cannot retain the disposable fixture validation declaration.');
+}
+
+function obstructQueuePublication(root: string): void {
+    const lock = resolveTaskQueueTransactionLockPath(path.join(root, 'TASK.md'));
+    fs.mkdirSync(path.dirname(lock), { recursive: true });
+    // A real invalid filesystem entry, not a fabricated gate failure or authenticated lock owner.
+    fs.writeFileSync(lock, 'Stand fault: operator must repair this obstructed task-queue lock.');
+}
+
 export const EVIDENCE_EDGE_WALK_SCENARIOS: readonly WalkScenario[] = [
+    {
+        id: 'coverage-docs-only-validation-conflict', profile: 'docs-only',
+        edits: [{ path: 'docs/guide.md', append: 'Clarify the documented contract.\n' }],
+        expectedReviews: {}, expectedModes: [], expectedBlockedGate: 'project-validation-evidence',
+        expectedGuidance: /Task\/validation contract conflict:.*docs-only.*Ask the operator to resolve the task scope or validation contract/u,
+        configure: configureDeclaredRecipe,
+        prepare: async (root, steps) => {
+            if (!steps.length) handleSet({ targetRoot: root, projectValidationContract: 'recipes.json',
+                operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString(), json: true });
+            if (steps.some(step => step.gate === 'required-reviews-check' || step.gate === 'run-intermediate-command'))
+                throw new Error('Task/validation conflict must refuse before executing the recipe or closing reviews.');
+        }
+    },
+    {
+        ...CLEAN, id: 'coverage-declared-recipe', configure: configureDeclaredRecipe,
+        expectedGates: ['run-intermediate-command'], expectedFailingGates: ['run-intermediate-command'],
+        prepare: async (root, steps) => {
+            if (!steps.length) handleSet({ targetRoot: root, projectValidationContract: 'recipes.json',
+                operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString(), json: true });
+            const last = steps.at(-1);
+            if (last?.gate === 'run-intermediate-command' && last.exitCode !== 0
+                && !/PROJECT_VALIDATION_UNRESOLVED[\s\S]*ExitCode: 0/u.test(last.output || ''))
+                throw new Error('Only successful execution awaiting independent semantics is an expected recipe refusal.');
+        }
+    },
+    {
+        ...CLEAN, id: 'coverage-completed-launch-output-loss',
+        disturbanceReason: 'Lose actual reviewer output after native launch completion, before result acceptance.',
+        expectedReviews: { code: 2, test: 1 }, expectedModes: ['code:FULL', 'code:FULL', 'test:FULL'],
+        expectedGates: ['restart-review-cycle'],
+        prepare: async (root, steps) => {
+            const last = steps.at(-1);
+            if (last?.gate !== 'complete-reviewer-launch' || last.exitCode !== 0
+                || steps.filter(step => step.gate === 'complete-reviewer-launch').length !== 1) return;
+            const args = splitCommandLine(last.command!);
+            const launch = JSON.parse(fs.readFileSync(path.resolve(root, args[args.indexOf('--reviewer-launch-artifact-path') + 1]), 'utf8'));
+            fs.unlinkSync(path.resolve(root, launch.review_output_path));
+        }
+    },
+    {
+        ...CLEAN, id: 'coverage-corrupt-correction-package',
+        disturbances: [{ kind: 'invalid-report-shape', lane: 'test' }],
+        expectedFailingGates: ['record-review-result'],
+        disturbanceReason: 'Corrupt the native correction package after report validation rejects an extra property.',
+        expectedBlockedGate: 'task-reset', expectedGuidance: /corrupt.*operator.*task-reset.*fresh ordered reviews/isu,
+        prepare: async (root, steps) => {
+            const last = steps.at(-1);
+            if (last?.gate !== 'record-review-result' || !last.exitCode) return;
+            if (!last.output.includes("report contains unknown field 'unexpected'"))
+                throw new Error('Expected the native malformed-report refusal before corrupting its correction package.');
+            const file = path.join(root, REVIEWS, 'T-WALK-test-output-correction.json');
+            if (!fs.existsSync(file)) throw new Error('Native correction package missing before corruption.');
+            fs.writeFileSync(file, '{corrupt');
+        }
+    },
+    ...(['scope', 'review'] as const).map((kind): WalkScenario => ({
+        ...CLEAN, id: 'coverage-' + kind + '-latch-write-failure',
+        ...(kind === 'scope' ? { edits: [...CLEAN.edits, { path: 'src/extra.ts', append: 'export const extra = true;\n' }] } : { failures: { code: 1 } }),
+        disturbanceReason: 'Obstruct the native task-queue lock before latch status publication.',
+        expectedReviews: kind === 'scope' ? {} : { code: 1 }, expectedModes: kind === 'scope' ? [] : ['code:FULL'],
+        expectedBlockedGate: 'split-required-latch', expectedGuidance: /TASK.md status sync failed/iu,
+        configure: root => {
+            const file = path.join(root, 'garda-agent-orchestrator/live/config/workflow-config.json');
+            const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+            if (kind === 'scope') Object.assign(config.scope_budget_guard,
+                { enabled: true, profiles: ['balanced'], action: 'BLOCK_FOR_SPLIT', max_files: 2, warn_files: 1, block_files: 2 });
+            else Object.assign(config.review_cycle_guard,
+                { enabled: true, action: 'BLOCK_FOR_OPERATOR_DECISION', max_failed_non_test_reviews: 1, auto_split_enabled: true });
+            fs.writeFileSync(file, JSON.stringify(config));
+        },
+        prepare: async (root, steps) => {
+            const last = steps.at(-1);
+            if (kind === 'scope' ? last?.gate === 'classify-change' && steps.some(step => step.gate === 'implementation')
+                : last?.gate === 'record-review-result') obstructQueuePublication(root);
+        }
+    })),
     {
         ...CLEAN, id: 'coverage-invalid-optional-selection',
         disturbanceReason: 'Corrupt selection_phase in native optional-skill selection after classification.',

@@ -4323,7 +4323,8 @@ export function resolveNextStepDecisionRoute(
                     )),
                     artifact_sha256: '<planned>'
                 } as ReturnType<typeof materializeReviewCycleAutoSplitPrompt>),
-                execute: () => materializeReviewCycleAutoSplitPrompt({
+                execute: () => ['updated', 'already_synced'].includes(latchResult.status_sync.outcome)
+                    ? materializeReviewCycleAutoSplitPrompt({
                     repoRoot,
                     reviewsRoot,
                     taskId,
@@ -4332,7 +4333,7 @@ export function resolveNextStepDecisionRoute(
                     latchResult,
                     cliPrefix,
                     fullSuiteCommand: fullSuiteConfig.command
-                })
+                }) : null
             }),
             buildContinuationCommand: () => buildReviewCycleContinuationCommand(
                 cliPrefix,
@@ -4953,6 +4954,17 @@ export function resolveNextStepDecisionRoute(
                     receivingGateCanResolveCurrentAttempt: false
                 })
                 : null;
+            if (state.failureKind === 'review-correction-full-review-required'
+                && state.reviewOutputCorrectionArtifactPath && !state.reviewOutputCorrectionState) {
+                return {
+                    status: 'BLOCKED', nextGate: 'task-reset',
+                    title: 'Ask the operator to reset the task after corrupt review-output correction evidence.',
+                    reason: `The review-output correction package is corrupt or unauthenticated: ${state.reviewOutputCorrectionArtifactPath}. `
+                        + 'Preserve the rejected output, correction package and diagnostics for audit. Ask the operator to enable and perform audited task-reset, '
+                        + 'then enter the task again for fresh ordered reviews. A review-only or coherent restart cannot recover this corrupt package; do not reconstruct it.',
+                    commands: []
+                };
+            }
             if (state.failureKind === 'review-correction-full-review-required' && !state.reviewOutputCorrectionArtifactPath) {
                 // A review-only restart cannot supersede a rejection whose authenticated correction package is lost.
                 // A fresh coherent boundary creates ordered contexts without reconstructing that missing authority.

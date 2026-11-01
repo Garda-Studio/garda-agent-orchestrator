@@ -8,6 +8,7 @@ import type { ParentAuditOutput, ParentAuditResult, ParentReviewInput } from '..
 import { runGit } from '../../cli/commands/gate-test-helpers';
 import { COVERAGE_WALK_SCENARIOS } from './walk-coverage-scenarios';
 import type { WalkScenario } from './navigator-walk';
+import { resolveTaskQueueTransactionLockPath } from '../../../../src/core/task-queue/task-queue-repository';
 
 const TASK = 'T-WALK';
 const BUNDLE = 'garda-agent-orchestrator';
@@ -111,4 +112,23 @@ function parentScenario(findings: boolean, loseChild = false): WalkScenario {
     };
 }
 
-export const PARENT_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [parentScenario(false), parentScenario(true), parentScenario(false, true)];
+function parentPublicationFailure(): WalkScenario {
+    const original = parentScenario(false);
+    return { ...original, id: 'coverage-parent-status-write-failure',
+        disturbanceReason: 'Obstruct native task-queue publication after both child SOURCE records are complete.',
+        expectedTerminalStatus: 'BLOCKED', expectedBlockedGate: 'task-status-sync',
+        expectedGuidance: /status publication failed.*Repair TASK.md.*rerun next-step/isu,
+        prepare: async (root, steps, run) => {
+            await original.prepare?.(root, steps, run);
+            const queue = fs.readFileSync(path.join(root, 'TASK.md'), 'utf8');
+            if (![1, 2].every(id => new RegExp('\\| T-WALK-' + id + ' \\|[^\\n]*DONE', 'u').test(queue))) return;
+            const lock = resolveTaskQueueTransactionLockPath(path.join(root, 'TASK.md'));
+            fs.mkdirSync(path.dirname(lock), { recursive: true });
+            fs.writeFileSync(lock, 'Stand fault: operator must repair this obstructed task-queue lock.');
+        }
+    };
+}
+
+export const PARENT_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
+    parentScenario(false), parentScenario(true), parentScenario(false, true), parentPublicationFailure()
+];

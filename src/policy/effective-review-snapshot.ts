@@ -114,7 +114,10 @@ export function resolveValidationSemanticReviewLanes(snapshot: EffectiveReviewSn
                     + '(the baseline `test-review` skill covers test; `garda init` restores it if missing), then run '
                     + `\`garda review-capabilities enable ${incapable.join(' ')}\`; the task's frozen review policy only `
                     + 'includes the lane after task mode is entered again.'
-                : '.'));
+                : '. Task/validation contract conflict: the frozen task policy selects no mandatory code/test lane '
+                    + '(docs-only rules suppress both), but case-bearing validation requires independent semantic review. '
+                    + 'Ask the operator to resolve the task scope or validation contract, then reset the task and enter it again. '
+                    + 'Changing the profile alone cannot override docs-only scope rules.'));
     }
     return lanes.map(lane => lane.id as 'code' | 'test').sort();
 }

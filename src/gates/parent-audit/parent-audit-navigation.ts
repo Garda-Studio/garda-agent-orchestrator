@@ -87,15 +87,22 @@ export function resolveParentAuditNavigation(options: {
             && assertFullSuiteRepairParentWipPreserved(root, contract, events);
         if (!alreadyDone || restoredParentAwaitingPublication) {
             const effects = options.effects ?? createNextStepEffectPlanner();
-            effects.run({ kind: 'complete-accepted-parent', summary: `Complete source-qualified parent ${taskId}`,
+            const publicationFailure = effects.run({ kind: 'complete-accepted-parent', summary: `Complete source-qualified parent ${taskId}`,
                 input: { task_id: taskId, contract_sha256: inspection.contractSha256, result_sha256: inspection.result ? parentRecordDigest(inspection.result) : null,
                     source_ids: inspection.childSources.map(item => [item.taskId, item.artifactSha256]) },
-                preview: () => null, execute: () => {
-                    if (restoredParentAwaitingPublication) { completeRestoredParentAcceptance(root, taskId); return null; }
-                    const result = transitionDecomposedParentsToDone({ repoRoot: root, eventsRoot: options.eventsRoot, rootTaskId: taskId, taskIds: [taskId] });
-                    if (!['updated', 'unchanged'].includes(result.outcome)) throw new Error(result.error_message || 'Parent completion publication failed.');
-                    return null;
+                preview: () => null, execute: (): string | null => {
+                    try {
+                        if (restoredParentAwaitingPublication) { completeRestoredParentAcceptance(root, taskId); return null; }
+                        const result = transitionDecomposedParentsToDone({ repoRoot: root, eventsRoot: options.eventsRoot, rootTaskId: taskId, taskIds: [taskId] });
+                        if (!['updated', 'unchanged'].includes(result.outcome)) return result.error_message || 'Parent completion publication failed.';
+                        return null;
+                    } catch (error) { return error instanceof Error ? error.message : String(error); }
                 } });
+            if (publicationFailure) return { ...route('Accepted parent status publication failed.',
+                `Authenticated child SOURCE and aggregate acceptance remain required. Parent status publication failed: ${publicationFailure}. `
+                    + 'Repair TASK.md permissions or its task-queue lock, then rerun next-step to retry authenticated publication. '
+                    + 'Do not hand-edit status cells or skip parent acceptance.', null),
+                status: 'BLOCKED' as const, nextGate: 'task-status-sync' };
             return route('Complete accepted parent.', 'All required child SOURCE and aggregate correction obligations are accepted.', null);
         }
         return null;

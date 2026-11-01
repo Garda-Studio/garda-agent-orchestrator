@@ -1,5 +1,13 @@
 [
   {
+    "id": "src/gates/next-step/next-step-validation-routes.ts:39:26",
+    "reason": "Dead native fallback. Its sole readiness producer supplies current, structurally BOUND, non-REJECTED phases. project-validation-recipes.ts rejects an empty recipe list. quality-checklist-validation-phases.ts derives declared execution as OBSERVED iff every nonempty execution is observed, REJECTED if any is rejected, and PENDING otherwise; its task-command variant emits exactly one execution with that same state. After this route excludes OBSERVED, at least one execution must therefore be PENDING, so the preceding selector cannot return undefined. No malformed phase object is fabricated to reach the fallback."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-cycle-routing.ts:42:16",
+    "reason": "Dead native waiting-dependency fallback. computeReviewLaunchPlan in review-execution-policy.ts selects an unblocked failed/current or launchable lane before its blocked fallback. review-dependency-graph.ts rejects cycles and dependencies on nonrequired lanes; every nonempty unsatisfied finite DAG has a minimal unsatisfied lane without an unsatisfied prerequisite. Implicit policy graphs are also acyclic. The extra full-suite-validation prerequisite cannot reach this helper: next-step.ts returns the full-suite boundary route before resolving the active review whenever that prerequisite is unsatisfied. Exhaustive four-lane confirmation covered 124416 topological-order/edge/state combinations with no blocked selection; the DAG argument covers larger catalogs."
+  },
+  {
     "id": "gate:startup-readiness",
     "reason": "Dead fallback in next-step-startup-routing.ts:334. Its only production caller supplies readStartupCycleReadiness (next-step-startup-readiness.ts): every ready:false return names load-rule-pack, handshake-diagnostics or shell-smoke-preflight; every nextGate:null return has ready:true. The fallback therefore cannot be selected by a native navigator run. The containing BLOCKED source point is still required."
   },
@@ -42,10 +50,6 @@
   {
     "id": "src/gates/next-step/next-step-review-reuse-routing.ts:259:16",
     "reason": "Requires an interrupted native correction publication or provider-controller state between authenticated writes. review-result-handlers.ts:1265-1348 automatically selects the stateless API/correction-only transport after publishing the pending correction package and its event; rollback preserves pending evidence only if that second publication fails. Whole-command synthetic execution cannot inspect that boundary. The live-session alternative requires an actual provider response. Do not fabricate or delete authenticated transport bindings to simulate either state."
-  },
-  {
-    "id": "gate:task-status-sync",
-    "reason": "Requires native write-time task-queue failure: next-step-terminal-status-routing.ts:283-295 emits this DECOMPOSED route only after all children appeared DONE and atomic status synchronization failed. A successful single-writer fixture publishes the transition; reaching the failure needs a real competing queue writer, denied write, or OS file-sharing failure between inspection and publication. No successful sync result is replaced by a fabricated failure."
   },
   {
     "id": "src/gates/next-step/next-step-review-reuse-routing.ts:235:20",

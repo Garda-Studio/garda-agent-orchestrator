@@ -2495,7 +2495,7 @@ export function readReviewArtifactState(
             if (fileExists(correctionPath)) {
                 reviewOutputCorrectionArtifactPath = correctionPath;
                 const correction = readReviewOutputCorrectionArtifact(correctionPath);
-                reviewOutputCorrectionState = correction.artifact?.state || null;
+                reviewOutputCorrectionState = correction.violations.length === 0 ? correction.artifact?.state || null : null;
                 if (correction.violations.length > 0 || !correction.artifact) {
                     failureKind = 'review-correction-full-review-required';
                     failureReason = correction.violations.join(' ')
