@@ -27,6 +27,7 @@ import {
 } from '../common';
 import { assertNoRuntimeLocksBeforeUpdateApply } from '../lock/runtime-lock-preflight';
 import { withLifecycleRuntimeMutationGenerationAsync } from '../runtime-mutation-generation';
+import { NODE_COMPILE_CACHE_UPDATE_BUDGET_MS, pruneNodeCompileCache } from '../runtime-policy/node-compile-cache-maintenance';
 import { createLifecycleDiagnosticError } from '../update/update-diagnostics';
 import { getAgentInitializationReadinessSnapshot } from '../../validators/status';
 import { buildAgentInitializationRecoveryGuidance } from '../../validators/status/status-recommendations';
@@ -820,9 +821,17 @@ export async function applyAvailableUpdate(options: ApplyAvailableUpdateOptions)
     if (options.dryRun) {
         return applyAvailableUpdateUnjournaled(options);
     }
-    return withLifecycleRuntimeMutationGenerationAsync(
+    await withLifecycleRuntimeMutationGenerationAsync(
         options.deployedBundleRoot,
         'lifecycle-bundle-update-apply',
         () => applyAvailableUpdateUnjournaled(options)
     );
+    if (options.result.updateApplied) {
+        const cacheResult = pruneNodeCompileCache({ ignoreThrottle: true, budgetMs: NODE_COMPILE_CACHE_UPDATE_BUDGET_MS });
+        if (cacheResult.errors.length > 0) {
+            try {
+                console.warn(`Compile cache maintenance: ${cacheResult.errors.join('; ')}`);
+            } catch { /* Advisory reporting must not change the update outcome. */ }
+        }
+    }
 }

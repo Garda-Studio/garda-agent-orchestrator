@@ -276,6 +276,16 @@ function assertRemovalMountBoundary(
     }
 }
 
+/** Check ancestors as well as the entry before incrementally traversing a removal tree. */
+export function assertBoundContainedRemovalBoundary(binding: ContainedDestination): void {
+    assertContainedDestination(binding);
+    const mountPoints = mountedDirectoryPaths();
+    const rootDevice = binding.existing[0].dev;
+    for (const entry of binding.existing.slice(1)) {
+        assertRemovalMountBoundary(entry.path, rootDevice, mountPoints);
+    }
+}
+
 function collectRemovalEntries(
     rootBinding: ContainedDestination, maximumEntries?: number, retained?: ReadonlyMap<string, ContainedDestination>
 ): RemovalEntry[] {

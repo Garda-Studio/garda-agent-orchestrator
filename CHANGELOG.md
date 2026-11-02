@@ -61,6 +61,7 @@
 - Remediation authority reuses the invocation's verified timeline and complete contract derivation. The final dependency check rejects mid-call changes; standalone observers and append preconditions retain their live checks. Each new invocation verifies the full timeline.
 
 - The launcher enables Node’s compile cache outside the workspace, with ordinary compilation as a fallback. Gate handlers load on demand, and next-step no longer loads unrelated handler groups. Help and CLI output stay unchanged.
+- Garda clears its Node compile cache (`~/.cache/garda/node-compile`) once a week and after each successful update, so the cache no longer grows without limit. Cleanup runs in small time-boxed steps and never fails a task or an update.
 
 - Repeated review-artifact reads reuse the parsed immutable JSON within an authenticated read snapshot; path, identity and publication checks still run on every read. Iterative cloning preserves deeply nested JSON, own property names and fresh frozen views.
 
