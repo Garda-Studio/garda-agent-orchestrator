@@ -101,7 +101,7 @@ Mutations include production/test/document edits, repeating the preceding execut
 
 Garda's side of this contract: `restart-coherent-cycle`, `compile-gate`, `build-review-context` and `completion-gate` ask the side-effect-free navigator before changing anything (`src/cli/commands/gate-flows/support/out-of-order-gate-guard.ts`). When it positively routes an intact cycle forward elsewhere, they refuse with a `*_REFUSED` header and name `next-step`. A restart is refused at any forward gate from implementation to completion; compile after its pass is still current, or before implementation; a review context while that lane's launch is in flight or after every review is recorded; completion before the current cycle's `REVIEW_GATE_PASSED` (checked from the timeline, so no `COMPLETION_GATE_FAILED` forces a new cycle) or while next-step routes to an earlier gate. A navigator that throws or needs effects executed never blocks a gate, so recovery paths stay available; startup and preflight-preparation routes are not judged. `tests/node/cli/commands/gates/review-cycle/gates-review-cycle-wrong-gate.test.ts` is the normal-suite regression: real wrong gates at the in-flight code review and at `required-reviews-check` of `clean-pass`.
 
-Reset policy and confirmation requirements stay real. A disabled reset or integrity refusal is acceptable only with a specific repair/operator instruction. An ordinary BLOCKED gate is not automatically an acceptable terminal state. A stopped walk, unhandled exception, repeated command without progress, missing scheduled injection or diverged prefix is a finding. Workspace hashes include Git outputs and untracked file content, never child process IDs. A multi-gate recovery cycle cannot count extra telemetry or fresh command hashes as workspace progress. Full scenario families additionally check independent review counts/modes; sweep variants check liveness/refusal because their mutations may legitimately invalidate the baseline's review counts.
+Reset policy and confirmation requirements stay real. A disabled reset or integrity refusal is acceptable only with a specific repair/operator instruction. An ordinary BLOCKED gate is not automatically an acceptable terminal state. A stopped walk, unhandled exception, repeated command without progress, missing scheduled injection or diverged prefix is a finding. Workspace hashes include Git outputs and untracked file content, never child process IDs. A multi-gate recovery cycle cannot count extra telemetry or fresh command hashes as workspace progress. Full scenario families additionally check independent review counts/modes. A mutation may legitimately change the baseline's exact review counts, so sweep variants check liveness/refusal and judge their reviews against the rule-derived bound in "Review economy of disturbed variants" below.
 
 `engine/walk-coverage-scenarios.ts` groups additional test-first, decomposition, timeout, optional-skill, task-plan and recovery cases. Configuration runs before fixture initialization; preparation and agent-action hooks record real gate commands and refuse failed admissions. They never manufacture authenticated lifecycle evidence. Named fault cases carry a disturbance reason and retain their counter measurements in the disturbed report. Ordinary family cases remain subject to counter budgets and growth checks. The current-cycle reuse cases (`coverage-repeat-compile-*`, `coverage-failed-review-recompile*`, `coverage-upstream-reuse-*`) no longer repeat compile-gate with unchanged source, which compile-gate now refuses as out of order. They lose the authenticated compile report after a recorded review; next-step names compile-gate, the native review-cycle guard counts the integrity incident, and the synthetic operator approves exactly one more cycle with the native `record-review-cycle-continuation` command. The source still matches the reviewed state while the latest compile is newer than the review. A stray source edit after a review is not an equivalent: next-step routes it to `restart-coherent-cycle`.
 
@@ -123,6 +123,36 @@ node scripts/node-foundation/build-scripts.cjs test.js tests/node/synthetic/synt
 
 Use the actual ID and decimal seed from your report; the command above only illustrates the format. A selected replay is partial and does not certify full coverage.
 
+### Review economy of disturbed variants
+
+`engine/walk-economy.ts` judges every sweep variant that reaches DONE against a bound computed from the operator's review rules. The bound uses facts of the undisturbed baseline (the step that launched and the step that recorded each review, the files its reviews covered, a declared dependency graph) and of the disturbance (the edit's file, role and line count from `SWEEP_EDITS`, the lane an artifact belongs to). It never reads what the disturbed run did. Launches before the injection step belong to the shared prefix. The baseline's launches from that step on are planned and run once, in any mode. On top of them a lane that already ran (recorded, or launched and not yet recorded) may repeat as follows:
+
+| Disturbance | Repeats allowed |
+|---|---|
+| `stale-lock`, `repeat-last`, `fail-gate` | None. A finished but unrecorded result is simply recorded. |
+| `edit-production` | `code` and `test` (the test review covers the code its tests verify), once each: `DELTA` for a small fix, `FULL` otherwise. Other lanes are kept. |
+| `edit-test` | `test` (plus `refactor` above 50 changed lines), once: `DELTA` when small. Other lanes are kept. |
+| `edit-document` | None. |
+| `change-criteria` | Every lane once, in `FULL`. |
+| `delete`/`corrupt`/`stale-artifact` of a lane's receipt, report, context or launch artifact | That lane and its dependents in a declared `review_dependency_graph`, once, in either mode (the rule names none). An implied graph re-opens nothing. A corrupted or stale report of a reviewer that is still open costs no new launch; the same reviewer corrects it. |
+| The same mutations of an artifact that belongs to no lane | Operator question `task-evidence:<artifact>`. |
+| `reset-task` | Operator question `task-reset`. |
+| Single `wrong-gate` | None. These variants keep the stricter `walk:wrong-gate-*` checks and are not reported twice. |
+| Combinations | Every part applies. Changed criteria decide everything. |
+
+A fix is small when the edited non-document files are at most 4, add at most 240 lines, are all in the baseline's reviewed file list, and the lane has fewer than three consecutive `DELTA` reviews. Sweep edits only append to existing files. A lane the baseline never reviewed may run once in `FULL` after a code, test or criteria change, because which lanes a changed scope requires is review policy, not a repeat rule. The rules for failed reviews, added files, protected areas, shared test helpers and unclassifiable fixes cannot arise from these mutations. A baseline with a failed review carries no economy facts and is not judged.
+
+An extra launch, or a `FULL` where the bound allows only `DELTA`, is an `economy` finding `walk:economy:<extra-launch|full-where-delta>:<lane>:<scenario>`, one per lane and kind. Its route is the step that sent the agent into the launch: the last restart before it, otherwise the rebuild of its review context. `DELTA` where `FULL` is required is under-review, not economy; under-review keeps its existing `safety` checks.
+
+Where the rules do not decide, the bound does not guess. `ECONOMY_QUESTIONS` names four operator questions:
+
+- `unrecorded-review`: a code or test edit arrives while a finished review is not yet recorded.
+- `edit-with-lost-evidence`: a code or test edit arrives together with lost evidence of a review that already ran.
+- `task-evidence:<artifact>`: task-level evidence is lost.
+- `task-reset`: the task is reset after reviews ran.
+
+Their widest answer repeats each review that already ran once in `FULL`; a planned review still runs once. Launches beyond that are judged under every answer. Launches between the strict bound and the widest answer stay unjudged until the operator answers; the answer becomes a rule in `reviewEconomyBound`. The report section "Review economy of disturbed variants" (`economy` in `navigator-walk.json`) groups findings by recovery route and disturbance kind, with source routes and a replay. It groups unjudged variants by question, with up to eight examples and their replays.
+
 To replay every variant of one disturbance kind, set `GARDA_SYNTHETIC_WALK_DISTURBANCE` instead. It walks only the two sweep baselines, their checkpoint controls and the variants containing that kind, and skips coverage enforcement as a partial selection:
 
 ```sh
@@ -133,7 +163,7 @@ node scripts/node-foundation/build-scripts.cjs test.js tests/node/synthetic/synt
 
 ### Measurements and anomalies
 
-Budgets and growth are calibrated on undisturbed runs and judged on undisturbed runs only. Sweep variants legitimately do more work; their route counters and over-budget observations are reported in `disturbed` (grouped by route and counter, with the largest observation's replay) and never fail the run.
+Budgets and growth are calibrated on undisturbed runs and judged on undisturbed runs only. Recovery from a sweep mutation legitimately costs more navigation and gate work; route counters and over-budget observations of sweep variants are reported in `disturbed` (grouped by route and counter, with the largest observation's replay) and never fail the run. Their review launches are not exempt: "Review economy of disturbed variants" judges them.
 
 Growth with event history means the same inputs cost more as history grows. Counted inputs keep their identity (the hashed file relative to the fixture, the subprocess argument digest), and calls of one decision are fitted within cohorts of identical inputs. Calls that count a different input set are different evidence states, for example a second cycle that also hashes the first cycle's receipts; they are listed in `evidenceCohorts` with the added and removed inputs and the slope of the inputs every call shares, for review, and are not growth failures. On Windows the ACL pair batch (`icacls <dir> /T`) declines once a directory holds 32 entries, so a later call runs one more per-file `icacls`; that is the main shared-input difference and depends on artifact count, not on events.
 

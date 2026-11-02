@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import type { WalkResult, WalkScenario, WalkStep } from './navigator-walk';
 import { GATE_COMMANDS } from '../../../../src/compat/shim-registry';
 import { BUILT_IN_REVIEW_TYPE_IDS } from '../../../../src/core/review-catalog';
+import { economyFacts, SWEEP_EDITS, type EconomyFacts } from './walk-economy';
 
 export type ArtifactKind = 'preflight' | 'context' | 'report' | 'receipt' | 'launch' | 'checklist';
 export interface ArtifactRead { path: string; kind: ArtifactKind }
@@ -33,6 +34,8 @@ export interface SweepInjection {
      * DONE with less, and its next navigation must name one of `returnRoutes`.
      */
     undisturbed?: { reviews: Record<string, number>; milestones: string[]; restarts: Record<string, number>; returnRoutes: string[] };
+    /** Baseline facts the review-economy bound is computed from; absent when the baseline had a failed review. */
+    economy?: EconomyFacts;
 }
 
 export function artifactKind(file: string): ArtifactKind | null {
@@ -233,6 +236,7 @@ export function buildSweepScenarios(baselines: readonly { scenario: WalkScenario
     const random = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 0x100000000; };
     const scenarios: WalkScenario[] = [];
     for (const { scenario, result } of baselines) for (const step of result.steps) {
+        const economy = economyFacts(scenario, result);
         const checkpoints = wrongGateCheckpoints(result);
         const applicable = applicableDisturbances(step, result.steps[step.index - 1], checkpoints.includes(step.index));
         const variants = applicable.map(entry => [entry]);
@@ -258,12 +262,12 @@ export function buildSweepScenarios(baselines: readonly { scenario: WalkScenario
             id: 'sweep-' + scenario.id + '-s' + step.index + '-d' + createHash('sha256')
                 .update(JSON.stringify(disturbances.map(disturbanceId).map(id => id.replace(/[a-f0-9]{16,64}/gu, '<digest>'))))
                 .digest('hex').slice(0, 12) + '-seed' + seed,
-            injection: { seed, baseline: scenario.id, step: step.index, gate: step.gate, disturbances,
+            injection: { seed, baseline: scenario.id, step: step.index, gate: step.gate, disturbances, ...(economy ? { economy } : {}),
                 ...(disturbances.length === 1 && disturbances[0].kind === 'wrong-gate'
                     ? { undisturbed: { reviews: { ...result.reviewsByLane }, milestones: walkMilestones(result.events),
                         restarts: walkRestarts(result.events), returnRoutes: wrongGateReturnRoutes(result, step.index, disturbances[0].gate) } } : {}) },
-            // Sweep expectations are liveness or an explicit integrity/human handoff. Review-economy expectations
-            // belong to the baseline and scenario families: mutations can legitimately invalidate those counts.
+            // Exact review counts belong to the baseline and scenario families: a mutation can legitimately change
+            // them. A disturbed variant is judged against the rule-derived bound of walk-economy.ts instead.
             expectedReviews: {}, expectedModes: []
         }));
     }
@@ -311,9 +315,10 @@ export function mutateSweepFile(root: string, disturbance: SweepDisturbance): vo
         }
         return;
     }
-    const files = { 'edit-production': 'src/app.ts', 'edit-test': 'tests/app.test.ts', 'edit-document': 'docs/guide.md' };
-    if (disturbance.kind in files) fs.appendFileSync(path.join(root, files[disturbance.kind as keyof typeof files]), '\n// synthetic disturbance\n');
-    else if (disturbance.kind === 'change-criteria') {
+    if (disturbance.kind in SWEEP_EDITS) {
+        const edit = SWEEP_EDITS[disturbance.kind as keyof typeof SWEEP_EDITS];
+        fs.appendFileSync(path.join(root, edit.path), edit.append);
+    } else if (disturbance.kind === 'change-criteria') {
         const file = path.join(root, 'TASK.md');
         fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('Change the status renderer', 'Change the status renderer and reject empty status'));
     } else if (disturbance.kind === 'stale-lock') {

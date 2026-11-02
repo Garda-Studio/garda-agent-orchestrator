@@ -10,6 +10,7 @@ import { captureArtifactReads, disturbanceId, hasHumanRecovery, isActionableInte
     mutateSweepFile, walkRestarts, wrongGateArgv, type ArtifactRead, type SweepInjection } from './walk-sweep';
 import { removeWalkDirectory, restoreWalkCheckpoint } from './walk-checkpoint';
 import { walkWorkspaceFingerprint, walkNonGitWorkspaceFingerprint, WalkProgressGuard } from './walk-progress';
+import { economyExcessByLane, economyRecoveryStep, judgeReviewEconomy, ECONOMY_RULES, type EconomyFacts } from './walk-economy';
 import { captureWalkOutput as hideConsole } from './walk-output';
 
 import { DEFAULT_BUNDLE_NAME } from '../../../../src/core/constants';
@@ -170,6 +171,8 @@ export type WalkOutcome = 'done' | 'blocked' | 'dead_end' | 'loop' | 'step_limit
 export interface WalkReview {
     lane: string;
     mode: string;
+    /** Step that launched the reviewer. A launch at or after the injection step ran after the disturbance. */
+    step?: number;
 }
 
 export interface WalkResult {
@@ -184,7 +187,7 @@ export interface WalkResult {
     eventReadError?: string;
     elapsedMs?: number;
     trackedFiles?: number;
-    sweep?: { seed: number; baseline: string; step: number; disturbances: string[]; applied: string[] };
+    sweep?: { seed: number; baseline: string; step: number; disturbances: string[]; applied: string[]; economy?: EconomyFacts };
     checkpointControl?: { baseline: string; step: number };
     disturbances?: string[];
 }
@@ -587,7 +590,7 @@ function completeReviewer(context: WalkContext, command: string, lane: string): 
     const reviewContext = JSON.parse(fs.readFileSync(reviewContextPath(context.repoRoot, lane, argumentValue(command, '--task-id') || WALK_TASK_ID), 'utf8')) as {
         review_execution?: { mode?: string };
     };
-    context.reviews.push({ lane, mode: reviewContext.review_execution?.mode ?? 'unknown' });
+    context.reviews.push({ lane, mode: reviewContext.review_execution?.mode ?? 'unknown', step: context.steps.at(-1)?.index });
     context.fixPending = failed && context.scenario.findingSeverity !== 'low';
 }
 
@@ -1231,6 +1234,17 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
             if (!next?.route || !undisturbed.returnRoutes.includes(next.route)) add('contract', 'walk:wrong-gate-not-returned:' + scenario.id,
                 'After wrong gate ' + wrong?.gate + ' next-step named ' + (next?.route ?? '(nothing)') + ', expected ' + undisturbed.returnRoutes.join(' or ') + '.',
                 next, { wrongGate: wrong, reason: next?.reason });
+        }
+        // A disturbed variant may repeat only what the operator's rules allow; undecided cases stay unjudged.
+        // A single wrong gate is already judged above against the whole undisturbed run.
+        const economy = undisturbed ? null : judgeReviewEconomy(result);
+        for (const { key, entries: [first, ...more] } of economy ? economyExcessByLane(economy) : []) {
+            add('economy', 'walk:economy:' + key + ':' + scenario.id,
+                'After ' + economy!.disturbances.join(' + ') + ' lane ' + first.lane + ' launched ' + [first, ...more].map(entry => entry.review.mode).join(', ')
+                    + ' (' + first.kind + '); the rules allow ' + first.allowed + '. ' + ECONOMY_RULES[first.rule],
+                economyRecoveryStep(result, scenario.injection.step, first.review),
+                { rule: first.rule, disturbances: economy!.disturbances, launchSteps: [first, ...more].map(entry => entry.review.step),
+                    observed: economy!.observed.map(review => review.lane + ':' + review.mode) });
         }
         if (undisturbed && result.outcome === 'done') {
             for (const [lane, expected] of Object.entries(undisturbed.reviews)) {

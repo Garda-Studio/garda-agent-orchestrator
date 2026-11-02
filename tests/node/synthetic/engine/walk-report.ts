@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { readRouteInventory, routeCoverage, type RouteCoverage, type UncoveredRoute } from './walk-routes';
 import { analyzeWalkMetrics, type CounterBaseline, type RouteMetrics, type WalkAnomaly } from './walk-metrics';
+import { renderReviewEconomy, summarizeReviewEconomy, type EconomySummary } from './walk-economy';
 
 const EVENT_BUCKET_SIZE = 50;
 
@@ -27,8 +28,10 @@ export interface WalkReport {
     coverage: RouteCoverage;
     metrics: RouteMetrics[];
     anomalies: WalkAnomaly[];
-    /** Sweep variants legitimately do more work than the undisturbed calibration: reported, never judged. */
+    /** Counter budgets are calibrated undisturbed, so a disturbed variant's counters are reported, never judged. */
     disturbed: { results: number; steps: number; metrics: RouteMetrics[]; overBudget: DisturbedCounterSummary[] };
+    /** Reviews of disturbed DONE variants against the rule-derived bound; these are judged. */
+    economy: EconomySummary;
     projectSize: Array<{ scenario: string; trackedFiles: number; routes: RouteMetrics[] }>;
     sweep: Array<{ scenario: string; seed: number; baseline: string; step: number; disturbances: string[]; applied: string[] }>;
     executedSteps: number;
@@ -125,6 +128,7 @@ export function buildWalkReport(results: readonly WalkResult[], findings: StandF
             steps: disturbedResults.reduce((sum, result) => sum + result.steps.filter(step => !step.reusedPrefix).length, 0),
             metrics: disturbedMetrics.routes,
             overBudget: summarizeDisturbedAnomalies(disturbedMetrics.anomalies.map(entry => ({ ...entry, severity: 'report' as const }))) },
+        economy: summarizeReviewEconomy(results),
         executedSteps: actualSteps.length,
         projectSize: results.flatMap(result => result.trackedFiles === undefined ? [] : [{ scenario: result.scenarioId,
             trackedFiles: result.trackedFiles, routes: analyzeWalkMetrics([result], baseline, false).routes }]),
@@ -161,7 +165,8 @@ export function renderWalkReport(report: WalkReport): string {
             ...[entry.wall_ms, entry.core_ms, entry.outside_core_ms].map(value => [value.median, value.p95, value.max].map(n => n.toFixed(2)).join('/')),
             entry.wall_ms.growthPer100Events.toFixed(2)].join(' | ') + ' |'),
         '', 'Per-route counters, inclusive phases, project-size results, seed, injection steps and replays are in navigator-walk.json.', '',
-        '## Disturbed runs (reported, not judged)', '',
+        ...renderReviewEconomy(report.economy),
+        '## Disturbed runs (counters reported, not judged)', '',
         report.disturbed.results + ' disturbed variants, ' + report.disturbed.steps + ' steps. Budgets and growth are calibrated on undisturbed runs only.', '',
         ...report.disturbed.overBudget.slice(0, 200).map(entry => '- ' + entry.kind + ' ' + entry.route + ' ' + entry.metric + ': ' + entry.records + ' records, max ' + entry.maxObserved + ' vs ' + entry.limit + '; ' + entry.example),
         '', '## Anomalies (undisturbed runs)', '', ...report.anomalies.map(entry => '- ' + entry.severity + ': ' + entry.route + ' ' + entry.kind + ' ' + entry.metric
