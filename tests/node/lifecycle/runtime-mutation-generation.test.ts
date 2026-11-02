@@ -281,6 +281,14 @@ const NON_CANONICAL_MUTATION_CAPABILITIES = Object.freeze({
         sourceMarker: 'mkdtempSync(',
         boundary: 'temporary acquired update source outside the six toxin roots'
     },
+    'src/lifecycle/runtime-policy/node-compile-cache-maintenance.ts': {
+        sourceMarker: 'resolveNodeCompileCacheRoot(',
+        boundary: 'contained renames and removals in the user Node compile cache outside the six toxin roots'
+    },
+    'src/lifecycle/update-availability/update-availability-source.ts': {
+        sourceMarker: 'readCurrentBundleVersionOrThrow(',
+        boundary: 'read-only transitive installed bundle version read; mutation entrypoints are classified separately'
+    },
     'src/lifecycle/cleanup/cleanup-review-artifact-ownership.ts': {
         sourceMarker: 'fs.constants.O_RDONLY',
         boundary: 'read-only transitive artifact identity inspection; constants are not filesystem writes'
@@ -388,7 +396,9 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // Install mode/text and update reporting retain their existing writer and generation owners.
 // 2026-10-27 A+B audit: Q4 private-cache writer removed; verified index adds no writers.
 // 2026-10-28 independent rule-refresh audit: 115 bounded files / 27 edges; new report store owns backup/report writes.
-const BOUNDED_MUTATION_SURFACE_SHA256 = '3695664c8255303447eff565405fce6c97c2e0026fd0b928439632b8135db283';
+// 2026-11-03 compile cache audit: 116 bounded files / 27 edges; the weekly Node compile cache reset writes only the user cache;
+// update-availability-source only reads the bundle version from the now mutation-capable bundle sync module.
+const BOUNDED_MUTATION_SURFACE_SHA256 = 'eab5cf1764a8946dbaf148c175bcb2396f77a15723182779aa267ef3ec4570ad';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',
