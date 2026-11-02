@@ -1672,6 +1672,31 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.equal(result.commands[0].command.includes('restart-review-cycle'), false);
     });
 
+    it('restarts only affected review evidence when identity is lost before correction transport selection', () => {
+        const repoRoot = makeTempRepo({ currentSkillBinding: true });
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, security: true });
+        seedCompilePass(repoRoot, TASK_ID);
+        writeRejectedFindingsValidationReviewEvidence(repoRoot, TASK_ID, 'code', {
+            currentSkillBinding: true,
+            apiCorrectionProviderInvocationId: 'test-code-invocation'
+        });
+        fs.unlinkSync(path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp', 'reviews',
+            TASK_ID, 'code', 'reviewer-launch.json'));
+
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+
+        assert.equal(result.next_gate, 'restart-review-cycle', result.reason);
+        assert.match(result.title, /reviewer identity before transport selection/u);
+        assert.match(result.reason, /current reviewer attempt is not authenticated/u);
+        assert.match(result.reason, /Preserve the rejected output/u);
+        assert.match(result.reason, /repeats the affected review and its graph dependents/u);
+        assert.match(result.reason, /preserving passed receipts for other reviews through reuse/u);
+        assert.match(result.reason, /current preflight and compile evidence are retained/u);
+        assert.match(result.commands[0].command, /--review-type "code".*--review-evidence-only/u);
+        assert.doesNotMatch(result.commands[0].command, /--changed-file|record-review-output-correction-transport/u);
+    });
+
     it('preserves passed upstream reviews while correcting a rejected downstream report', () => {
         const repoRoot = makeTempRepo({ currentSkillBinding: true, currentSkillIds: ['code-review', 'security-review', 'refactor-review'] });
         seedStartedTask(repoRoot, TASK_ID);

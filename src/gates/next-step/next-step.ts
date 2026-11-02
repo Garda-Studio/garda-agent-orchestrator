@@ -4896,8 +4896,9 @@ export function resolveNextStepDecisionRoute(
             if (!state?.failed) {
                 return null;
             }
-            const correctionFullReviewRestart =
-                state.failureKind === 'review-correction-full-review-required';
+            const correctionEvidenceOnlyRestart =
+                state.failureKind === 'review-correction-full-review-required'
+                || state.failureKind === 'review-correction-transport-selection-required';
             const taskIntent = taskEntry?.title || getStringField(taskMode, 'task_summary', taskId);
             const downstreamReviewTypes = getDownstreamReviewTypesFor(
                 reviewType,
@@ -5030,11 +5031,11 @@ export function resolveNextStepDecisionRoute(
                             }),
                             {
                                 includeChangedFileScope:
-                                    !correctionFullReviewRestart
+                                    !correctionEvidenceOnlyRestart
                                     && state.failureKind !== 'missing-focused-validation-evidence'
                                     && state.failureKind !== 'missing-validation-evidence',
                                 reviewType,
-                                reviewEvidenceOnly: correctionFullReviewRestart
+                                reviewEvidenceOnly: correctionEvidenceOnlyRestart
                             }
                         )
                     ),

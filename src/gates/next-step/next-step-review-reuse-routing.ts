@@ -252,7 +252,9 @@ export function resolveFailedReviewRemediationRoute(
                 reason:
                     `The '${options.reviewType}' correction package requires a provider-controller session probe, but the ` +
                     `current reviewer attempt is not authenticated (${identityReason}). Preserve the rejected output and ` +
-                    'restart only this review cycle so a fresh delegated launch re-establishes identity and provenance.',
+                    `restart '${options.reviewType}' with --review-evidence-only so a fresh delegated launch re-establishes ` +
+                    'identity and provenance. This repeats the affected review and its graph dependents while preserving ' +
+                    'passed receipts for other reviews through reuse; current preflight and compile evidence are retained.',
                 commands: [options.commands.restartReviewCycle]
             };
         }
