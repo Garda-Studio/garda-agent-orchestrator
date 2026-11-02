@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import { compileReviewDependencyGraph } from '../../../src/core/review-dependency-graph';
 import {
@@ -283,28 +286,88 @@ test('environment configuration carries its secret owner signal without requirin
     }
 });
 
-test('detects review policy implementation and frozen configuration sources', () => {
-    assert.equal(hasReviewRemediationPolicySourceChange([
-        'src/policy/review-remediation-mode-policy.ts'
-    ]), true);
-    assert.equal(hasReviewRemediationPolicySourceChange([
-        'src/core/review-dependency-graph.ts'
-    ]), true);
-    assert.equal(hasReviewRemediationPolicySourceChange([
-        'garda-agent-orchestrator/live/config/profiles.json'
-    ]), true);
-    assert.equal(hasReviewRemediationPolicySourceChange([
-        'template/config/profiles.json'
-    ]), true);
-    assert.equal(hasReviewRemediationPolicySourceChange([
-        'src/services/review-summary.ts',
-        'src/policy/offline-mode.ts',
-        'tests/node/policy/review-remediation-rerun-policy.test.ts'
-    ]), false);
+test('task criteria and policy path signals match only repository control files', () => {
+    const configs = ['profiles.json', 'paths.json', 'review-capabilities.json', 'workflow-config.json'];
+    for (const file of ['TASK.md', ...configs.map((name) => 'garda-agent-orchestrator/live/config/' + name)]) {
+        assert.ok(collectReviewRemediationProtectedBoundarySignals({ changedFiles: [file] })
+            .includes('task_criteria_or_policy'), file);
+    }
+    for (const file of ['docs/TASK.md', ...configs, ...configs.map((name) => 'tests/fixtures/' + name),
+        'nested/garda-agent-orchestrator/live/config/profiles.json',
+        'garda-agent-orchestrator/live/config/nested/profiles.json']) {
+        assert.ok(!collectReviewRemediationProtectedBoundarySignals({ changedFiles: [file] })
+            .includes('task_criteria_or_policy'), file);
+    }
 });
 
-test('recovery mode guards force the policyChanged input for policy-source remediation', () => {
+test('detects review policy implementation only in Garda and live configuration in every project', (t) => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-policy-source-'));
+    t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+    const sourceFiles = [
+        'src/policy/review-service.ts',
+        'src/policy/review-remediation-mode-policy.ts',
+        'src/policy/profile-resolver.ts',
+        'src/policy/task-profile-policy-snapshot.ts',
+        'src/policy/effective-review-snapshot.ts',
+        'src/policy/default-path-regexes.ts',
+        'src/core/review-catalog.ts',
+        'src/core/review-dependency-graph.ts',
+        'src/core/review-execution-policy.ts',
+        'template/config/profiles.json'
+    ];
+    const liveConfigFiles = ['profiles', 'paths', 'review-capabilities', 'workflow-config']
+        .map((name) => 'garda-agent-orchestrator/live/config/' + name + '.json');
+    for (const name of ['another-project', 'garda-agent-orchestrator']) {
+        fs.writeFileSync(path.join(repoRoot, 'package.json'), JSON.stringify({ name }));
+        for (const file of [...sourceFiles, ...liveConfigFiles]) {
+            const expected = name === 'garda-agent-orchestrator' || liveConfigFiles.includes(file);
+            for (const rootFile of [file, './' + file, file.toUpperCase().replace(/\//gu, '\\')]) {
+                assert.equal(hasReviewRemediationPolicySourceChange([rootFile], repoRoot), expected, name + ': ' + rootFile);
+                assert.equal(resolveRuntimeReviewRemediationModeGuards({ repoRoot, remediationDeltaFiles: [rootFile] })
+                    .policyChanged, expected, name + ': ' + rootFile);
+            }
+        }
+        for (const file of ['template/config/profiles.json', ...liveConfigFiles]) {
+            for (const nestedFile of ['nested/' + file, 'tests/fixtures/' + file]) {
+                assert.equal(hasReviewRemediationPolicySourceChange([nestedFile], repoRoot), false, nestedFile);
+                assert.equal(resolveRuntimeReviewRemediationModeGuards({ repoRoot, remediationDeltaFiles: [nestedFile] })
+                    .policyChanged, false, nestedFile);
+            }
+        }
+        assert.equal(hasReviewRemediationPolicySourceChange([
+            'src/services/review-summary.ts',
+            'src/policy/offline-mode.ts',
+            'tests/node/policy/review-remediation-rerun-policy.test.ts'
+        ], repoRoot), false);
+    }
+});
+
+test('missing or unreadable root package metadata does not enable Garda policy source patterns', (t) => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-policy-source-'));
+    t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+    const packagePath = path.join(repoRoot, 'package.json');
+    const assertProjectPatterns = (root: string | undefined): void => {
+        assert.equal(hasReviewRemediationPolicySourceChange(['src/policy/review-service.ts'], root), false);
+        assert.equal(hasReviewRemediationPolicySourceChange(['template/config/profiles.json'], root), false);
+        assert.equal(hasReviewRemediationPolicySourceChange(['garda-agent-orchestrator/live/config/profiles.json'], root), true);
+    };
+    assertProjectPatterns(undefined);
+    assertProjectPatterns(repoRoot);
+    for (const content of ['{invalid', 'null', '[]', '{}', '{"name":"Garda-Agent-Orchestrator"}']) {
+        fs.writeFileSync(packagePath, content);
+        assertProjectPatterns(repoRoot);
+    }
+    fs.unlinkSync(packagePath);
+    fs.mkdirSync(packagePath);
+    assertProjectPatterns(repoRoot);
+});
+
+test('recovery mode guards force the policyChanged input for Garda policy-source remediation', (t) => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-policy-source-'));
+    t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(repoRoot, 'package.json'), JSON.stringify({ name: 'garda-agent-orchestrator' }));
     const policySource = resolveRuntimeReviewRemediationModeGuards({
+        repoRoot,
         remediationDeltaFiles: ['src/policy/review-remediation-mode-policy.ts'],
         remediationDeltaTriggers: { triggers: {}, required_reviews: { code: true } }
     });
@@ -312,6 +375,7 @@ test('recovery mode guards force the policyChanged input for policy-source remed
     assert.equal(policySource.taskCriteriaChanged, false);
 
     const ordinarySource = resolveRuntimeReviewRemediationModeGuards({
+        repoRoot,
         remediationDeltaFiles: ['src/services/review-summary.ts'],
         remediationDeltaTriggers: { triggers: {}, required_reviews: { code: true } }
     });

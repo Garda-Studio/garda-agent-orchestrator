@@ -12,7 +12,7 @@ import { resolveLockedReviewFindingPolicyFromReceiptDispositionEvidence, reviewF
 import { evaluateHiddenReviewTimingTrust, stripReviewTimingProvenanceTimestamps, type ReviewTimingTrustEventLike } from '../review/review-timing-trust';
 import { inspectTaskEventFile } from '../../gate-runtime/task-events';
 import { validateHistoricalReviewRecordedReceiptSnapshot } from '../review-reuse/review-reuse-telemetry';
-import { resolveReviewRemediationModePolicyFromSnapshot } from '../../policy/review-remediation-mode-policy';
+import { resolveReviewRemediationModePolicyFromSnapshot, resolveReviewRemediationScopeReviewTypes } from '../../policy/review-remediation-mode-policy';
 import { isPlainRecord } from '../../core/records';
 import { PROTECTED_BOUNDARY_SIGNAL_OWNERS, collectReviewRemediationProtectedBoundarySignals } from '../../policy/review-remediation-mode-policy';
 import { resolveTaskProfileReviewTriggerPolicy } from '../../policy/task-profile-policy-snapshot';
@@ -84,8 +84,8 @@ export function getReviewRemediationScopeReviewTypesViolations(options: {
     profilePolicySnapshot: unknown;
 }): string[] {
     const { delta } = options;
-    const recorded = delta.mode_policy_assessment?.scope_review_types;
-    if (recorded === undefined || recorded === null) return [];
+    const recorded = resolveReviewRemediationScopeReviewTypes(delta.mode_policy_assessment);
+    if (recorded === null) return [];
     try {
         const snapshot = isPlainRecord(options.profilePolicySnapshot) ? options.profilePolicySnapshot : {};
         const reviewTriggerPolicy = snapshot.review_trigger_policy === undefined ? undefined

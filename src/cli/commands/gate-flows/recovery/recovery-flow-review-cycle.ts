@@ -231,7 +231,7 @@ export function resolveRuntimeReviewRemediationModeGuards(options: {
                 scopeCategory: (options.remediationDeltaTriggers as { scope_category?: string })?.scope_category }),
         taskCriteriaChanged:
             protectedBoundarySignals.includes('task_criteria_or_policy') || criteriaBindingChanged,
-        policyChanged: hasReviewRemediationPolicySourceChange(options.remediationDeltaFiles),
+        policyChanged: hasReviewRemediationPolicySourceChange(options.remediationDeltaFiles, options.repoRoot),
         uncertainCrossFileImpact: options.remediationDeltaClassified === false
     };
 }

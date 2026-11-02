@@ -237,6 +237,7 @@ test('remediation that edits task criteria or review policy sources still requir
         taskId: 'T-R7-1-policy-source-fix',
         reviewType: 'code',
         remediatedFile: 'src/policy/review-remediation-mode-policy.ts',
+        unchangedScopeFiles: { 'package.json': '{ "name": "garda-agent-orchestrator" }\n' },
         requiredReviews: { code: true, test: true },
         preflightTriggers: {}
     });

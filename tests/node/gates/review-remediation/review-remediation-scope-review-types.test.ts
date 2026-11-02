@@ -6,13 +6,14 @@ import { reviewRemediationDeltaInternals, classifyReviewRemediationDelta, type R
 import { DEFAULT_REVIEW_TRIGGER_POLICY } from '../../../../src/policy/review-trigger-policy';
 import { collectRestartRequiredReviewTypes } from '../../../../src/cli/commands/gate-flows/compile/compile-flow-classify';
 import { compileReviewDependencyGraph } from '../../../../src/core/review-dependency-graph';
+import { resolveRuntimeReviewRemediationModeGuards } from '../../../../src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle';
 import { createTempRepo } from '../../cli/commands/gate-test-helpers';
 import { buildLeafTestDeltaClassification } from '../next-step/next-step-benchmark-remediation-fixture';
 import { sha256RedactedJsonPayload } from '../../../../src/core/redaction';
 import { buildDefaultReviewRemediationModePolicy, evaluateReviewRemediationMode } from '../../../../src/policy/review-remediation-mode-policy';
 import { collectReviewRemediationScopeReviewTypes, getReviewRemediationDeltaHistoryViolations, getReviewRemediationScopeReviewTypesViolations,
     resolveRemediationRepositoryRoot } from '../../../../src/gates/review-remediation/review-remediation-scope-review-types';
-import { buildReviewRemediationReviewContract, resolveFixPreservedTreeStateSha256s } from '../../../../src/gates/review-remediation/review-remediation-review-contract';
+import { buildReviewRemediationReviewContract, getRemediationContractClassificationBindingViolations, resolveFixPreservedTreeStateSha256s } from '../../../../src/gates/review-remediation/review-remediation-review-contract';
 import { resolveAuthoritativeReviewRemediationDecision } from '../../../../src/gates/review-remediation/review-remediation-recovery-routing';
 import { fileSha256 } from '../../../../src/gate-runtime/hash';
 import { bindAuthoritativeRemediationDecisionToPreflight, resolvePersistedRemediationReusePolicy } from '../../../../src/cli/commands/gate-flows/review-context/review-context-flow';
@@ -398,4 +399,50 @@ test('preflight retains authenticated restart owners across later classification
         appendTaskEvent(bundleRoot, delta.task_id, 'TASK_MODE_ENTERED', 'PASS', 'New task entry.', {});
         assert.deepEqual(collectRestartRequiredReviewTypes(bundleRoot, delta.task_id), []);
     } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+});
+
+for (const name of ['another-project', 'garda-agent-orchestrator']) test(
+    'policy-source classification and recorded contract agree for ' + name, () => {
+    const repoRoot = createTempRepo();
+    try {
+        fs.writeFileSync(path.join(repoRoot, 'package.json'), JSON.stringify({ name }));
+        const taskId = 'T-POLICY-SOURCE';
+        const changedFile = 'src/policy/review-service.ts';
+        const policy = buildDefaultReviewRemediationModePolicy();
+        const profilePolicySnapshot = { review_remediation_mode_policy: policy,
+            review_remediation_rerun_policy: buildDefaultReviewRemediationRerunPolicy() };
+        const preflightPath = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews/' + taskId + '-preflight.json');
+        fs.mkdirSync(path.dirname(preflightPath), { recursive: true });
+        fs.writeFileSync(preflightPath, '{}\n');
+        const preflightSha256 = sha256RedactedJsonPayload({});
+        const baselineDelta = buildLeafTestDeltaClassification({ repoRoot, taskId, reviewType: 'code', changedFile,
+            preflightPath, preflightSha256, profilePolicySnapshot });
+        const modeGuards = (files: readonly string[], fileDeltas: readonly ReviewRemediationFileDelta[]) =>
+            resolveRuntimeReviewRemediationModeGuards({ repoRoot, remediationDeltaFiles: files,
+                remediationFileDeltas: fileDeltas, remediationDeltaTriggers: { triggers: { runtime_code_changed: true } } });
+        const delta = classifyReviewRemediationDelta({ repoRoot, taskId, reviewType: 'code', modePolicy: policy,
+            baselineArtifactPath: baselineDelta.baseline.artifact_path,
+            baselineArtifactSha256: baselineDelta.baseline.artifact_sha256, currentChangedFiles: [changedFile],
+            resolveModeGuards: (files, _lines, fileDeltas) => modeGuards(files, fileDeltas) });
+        const inputs = { ...modeGuards(delta.changed_files, delta.file_deltas), consecutiveDeltaReviews: 0 };
+        const classification = { source: 'delta' as const, delta, profilePolicySnapshot,
+            baselineProfilePolicySnapshotSha256: sha256RedactedJsonPayload(profilePolicySnapshot) };
+        const decision = bindAuthoritativeRemediationDecisionToPreflight(resolveAuthoritativeReviewRemediationDecision({
+            taskId, currentReviewType: 'code', classification, modePolicyValidationInputs: inputs,
+            requiredReviews: { code: true, test: true, security: true }, reviewExecutionPolicyMode: 'parallel_all'
+        }), preflightSha256);
+        const isGarda = name === 'garda-agent-orchestrator';
+        assert.equal(inputs.policyChanged, isGarda);
+        assert.equal(decision.status, 'READY', decision.blocked_reasons.join(' '));
+        assert.equal(decision.lane_decisions.find((lane) => lane.review_type === 'security')?.invalidated, isGarda);
+        assert.equal(delta.mode_policy_assessment?.mode, isGarda ? 'FULL' : 'DELTA');
+        assert.equal(decision.lane_decisions.find((lane) => lane.review_type === 'code')?.mode, isGarda ? 'FULL' : 'DELTA');
+        // The reached test lane has no earlier review, so its contract uses FULL without requiring DELTA history.
+        const contract = buildReviewRemediationReviewContract({ taskId, reviewType: 'test', preflightSha256,
+            fullReviewScope: delta.scope.full_review_scope, authoritativeDecision: decision, classification });
+        assert.equal(contract.mode, 'FULL');
+        assert.deepEqual(getRemediationContractClassificationBindingViolations(contract, decision, classification), []);
+    } finally {
+        fs.rmSync(repoRoot, { recursive: true, force: true, maxRetries: 3 });
+    }
 });

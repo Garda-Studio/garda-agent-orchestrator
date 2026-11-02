@@ -15,7 +15,8 @@ import type {
     ReviewRemediationReviewContractValidationAuthority
 } from './review-remediation-review-contract';
 import { reviewEvidenceRequiresFindingsValidation } from './review-remediation-review-contract';
-import { getAuthoritativeReviewRemediationDecisionViolations, type ReviewRemediationDecisionClassification } from './review-remediation-recovery-routing';
+import { getAuthoritativeReviewRemediationDecisionViolations, resolvePersistedReviewRemediationLaneDecision,
+    type ReviewRemediationLaneDecision, type ReviewRemediationDecisionClassification } from './review-remediation-recovery-routing';
 import { sha256RedactedJsonPayload } from '../../core/redaction';
 import { pathsEqual } from '../review-reuse/review-reuse-telemetry-normalization';
 import { fileSha256 } from '../shared/helpers';
@@ -396,12 +397,15 @@ function derivePersistedRemediationReviewExecutionAuthority(
             classification = readRestartReviewClassification({ reviewsRoot: options.reviewsRoot, taskId: options.taskId, details });
         } catch { return null; }
         if (!isPlainRecord(classification)) continue;
-        const lane = Array.isArray(decision.lane_decisions)
+        const recordedLane = Array.isArray(decision.lane_decisions)
             ? decision.lane_decisions.find((value) => (
                 isPlainRecord(value) && value.review_type === options.reviewType
             ))
             : null;
-        if (!isPlainRecord(lane) || lane.mode !== options.reviewExecution.mode
+        const lane = isPlainRecord(recordedLane) ? resolvePersistedReviewRemediationLaneDecision(
+            classification as unknown as ReviewRemediationDecisionClassification,
+            recordedLane as unknown as ReviewRemediationLaneDecision) : null;
+        if (!lane || lane.mode !== options.reviewExecution.mode
             || decision.preflight_sha256 !== normalizedPreflightSha256) {
             return null;
         }
@@ -450,13 +454,24 @@ function derivePersistedRemediationReviewExecutionAuthority(
             const priorDecision = isPlainRecord(priorDetails?.authoritative_review_decision)
                 ? priorDetails.authoritative_review_decision
                 : null;
-            const priorLane = priorDecision && Array.isArray(priorDecision.lane_decisions)
+            const recordedPriorLane = priorDecision && Array.isArray(priorDecision.lane_decisions)
                 ? priorDecision.lane_decisions.find((value) => (
                     isPlainRecord(value) && value.review_type === options.reviewType
                 ))
                 : null;
             if (priorEvent.event_type !== 'REVIEW_CYCLE_RESTARTED' || priorDetails?.task_id !== options.taskId
                 || priorDetails.event_type !== 'REVIEW_CYCLE_RESTARTED' || priorDetails.status !== 'PASSED') continue;
+            // An unreadable classification keeps the recorded lane; only the matching restart must be readable.
+            let priorClassification: unknown;
+            try {
+                priorClassification = readRestartReviewClassification({
+                    reviewsRoot: options.reviewsRoot, taskId: options.taskId, details: priorDetails
+                });
+            } catch { priorClassification = undefined; }
+            const priorLane = isPlainRecord(recordedPriorLane) ? resolvePersistedReviewRemediationLaneDecision(
+                isPlainRecord(priorClassification)
+                    ? priorClassification as unknown as ReviewRemediationDecisionClassification : undefined,
+                recordedPriorLane as unknown as ReviewRemediationLaneDecision) : null;
             if (
                 priorEvent.event_type === 'REVIEW_CYCLE_RESTARTED'
                 && priorDetails?.task_id === options.taskId
@@ -471,12 +486,6 @@ function derivePersistedRemediationReviewExecutionAuthority(
                 && normalizeSha256(priorDecision.classification_sha256)
                     === normalizeSha256(options.reviewExecution.classification_sha256)
             ) {
-                let priorClassification: unknown;
-                try {
-                    priorClassification = readRestartReviewClassification({
-                        reviewsRoot: options.reviewsRoot, taskId: options.taskId, details: priorDetails
-                    });
-                } catch { return null; }
                 if (!isPlainRecord(priorClassification)) return null;
                 return buildAuthority(
                     options,

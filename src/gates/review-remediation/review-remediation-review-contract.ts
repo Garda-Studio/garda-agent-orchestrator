@@ -7,7 +7,7 @@ import { inspectTaskEventFile } from '../../gate-runtime/task-events';
 import { readRestartReviewClassification } from './review-remediation-classification-evidence';
 import { collectReviewRemediationProtectedBoundarySignals, getReviewRemediationModeAssessmentViolations,
     hasReviewRemediationPolicySourceChange, PROTECTED_BOUNDARY_SIGNAL_OWNERS,
-    resolveReviewRemediationModePolicyFromSnapshot } from '../../policy/review-remediation-mode-policy';
+    resolveReviewRemediationModePolicyFromSnapshot, resolveReviewRemediationScopeReviewTypes } from '../../policy/review-remediation-mode-policy';
 import { normalizePath } from '../shared/helpers';
 import {
     buildReviewRemediationFindingScope,
@@ -20,6 +20,7 @@ import {
 import type { ReviewRemediationDeltaClassification } from './review-remediation-delta';
 import {
     getAuthoritativeReviewRemediationDecisionViolations,
+    resolvePersistedReviewRemediationLaneDecision,
     resolveProfilePolicySnapshotSha256,
     type AuthoritativeReviewRemediationDecision,
     type ReviewRemediationDecisionClassification
@@ -34,9 +35,6 @@ function getScopeBindingViolations(classification: ReviewRemediationDecisionClas
     if (!fs.existsSync(classification.delta.baseline.artifact_path)) {
         return ['authenticated remediation baseline is unavailable.'];
     }
-    if (classification.delta.mode_policy_assessment.scope_review_types === undefined) {
-        return ['remediation scope lane assessment is missing.'];
-    }
     const baseline = readAuthenticatedBaseline(classification.delta);
     if (resolveProfilePolicySnapshotSha256(classification.profilePolicySnapshot)
         !== baseline.bindings.policy.profile_policy_snapshot_sha256) {
@@ -44,23 +42,28 @@ function getScopeBindingViolations(classification: ReviewRemediationDecisionClas
     }
     const resolution = resolveReviewRemediationModePolicyFromSnapshot(classification.profilePolicySnapshot);
     const assessment = classification.delta.mode_policy_assessment;
+    const repoRoot = resolveRemediationRepositoryRoot(classification.delta.baseline.artifact_path);
     const globalSignals = [...assessment.protected_boundary_signals, ...collectReviewRemediationProtectedBoundarySignals({
         changedFiles: classification.delta.documents_only ? [] : classification.delta.changed_files
     })].some((signal) => !(signal in PROTECTED_BOUNDARY_SIGNAL_OWNERS));
-    const requiresEveryLaneFull = assessment.scope_review_types === null || !classification.delta.scope.membership_unchanged
+    const requiresEveryLaneFull = resolveReviewRemediationScopeReviewTypes(assessment) === null || !classification.delta.scope.membership_unchanged
         || resolution.policy.force_full_categories.includes(classification.delta.category)
-        || hasReviewRemediationPolicySourceChange(classification.delta.changed_files) || globalSignals
+        || hasReviewRemediationPolicySourceChange(classification.delta.changed_files, repoRoot) || globalSignals
         || assessment.full_review_reasons.some((reason) => reason === 'task criteria changed after the authenticated review baseline'
             || reason === 'review policy changed after the authenticated review baseline');
     const globalScopeViolations = requiresEveryLaneFull
-        && (!decision || decision.lane_decisions.some((lane) => !lane.invalidated || lane.mode !== 'FULL' || lane.reuse_eligible))
+        && (!decision || decision.lane_decisions.some((recordedLane) => {
+            const lane = resolvePersistedReviewRemediationLaneDecision(classification, recordedLane);
+            return !lane.invalidated || lane.mode !== 'FULL' || lane.reuse_eligible;
+        }))
         ? ['remediation requires every lane to be invalidated in FULL.'] : [];
     return [...globalScopeViolations, ...getReviewRemediationModeAssessmentViolations({
-        assessment: classification.delta.mode_policy_assessment, policy: resolution.policy, legacyFallback: resolution.legacy_fallback,
+        assessment: classification.delta.mode_policy_assessment, allowLegacyScope: true,
+        policy: resolution.policy, legacyFallback: resolution.legacy_fallback,
         reviewType: classification.delta.review_type, category: classification.delta.category,
         changedFilesCount: classification.delta.changed_files.length, changedLinesTotal: classification.delta.changed_lines_total
     }), ...getReviewRemediationScopeReviewTypesViolations({
-        repoRoot: resolveRemediationRepositoryRoot(classification.delta.baseline.artifact_path),
+        repoRoot,
         delta: classification.delta, profilePolicySnapshot: classification.profilePolicySnapshot
     })];
 }
@@ -145,7 +148,7 @@ export function resolveFixPreservedTreeStateSha256s(
     if (decision.status !== 'READY' || getAuthoritativeReviewRemediationDecisionViolations(decision, { expectedTaskId: authority.taskId }).length
         || decision.classification_sha256 !== classification.delta.classification_sha256
         || getReviewRemediationDeltaClassificationViolations(classification.delta).length) return [];
-    const scopeReviewTypes = classification.delta.mode_policy_assessment?.scope_review_types;
+    const scopeReviewTypes = resolveReviewRemediationScopeReviewTypes(classification.delta.mode_policy_assessment);
     if (!Array.isArray(scopeReviewTypes) || scopeReviewTypes.includes(authority.reviewType)) return [];
     if (getScopeBindingViolations(classification, decision).length) return [];
     const lane = decision.lane_decisions.find((entry) => entry.review_type === authority?.reviewType);
@@ -178,9 +181,9 @@ export function resolveFixPreservedTreeStateSha256s(
                 preflightSha256: typedDecision.preflight_sha256, fullReviewScope: previous.delta.scope.full_review_scope,
                 authoritativeDecision: typedDecision, classification: previous });
             const previousLane = typedDecision.lane_decisions.find((entry) => entry.review_type === authority.reviewType);
+            const previousScopeReviewTypes = resolveReviewRemediationScopeReviewTypes(previous.delta.mode_policy_assessment);
             if (!previousLane || previousLane.invalidated || !previousLane.reuse_eligible
-                || !Array.isArray(previous.delta.mode_policy_assessment?.scope_review_types)
-                || previous.delta.mode_policy_assessment.scope_review_types.includes(authority.reviewType)) break;
+                || previousScopeReviewTypes === null || previousScopeReviewTypes.includes(authority.reviewType)) break;
             tree = normalizeHash(readAuthenticatedBaseline(previous.delta).bindings.tree.review_tree_state_sha256);
             trees.push(tree);
         } catch {
@@ -535,6 +538,10 @@ export function getRemediationContractClassificationBindingViolations(
         try {
             violations.push(...getScopeBindingViolations(classification as unknown as ReviewRemediationDecisionClassification, decision));
             if (contract.mode === 'DELTA') {
+                if (delta.mode_policy_assessment
+                    && resolveReviewRemediationScopeReviewTypes(delta.mode_policy_assessment) === null) {
+                    violations.push('unclassified remediation review scopes require FULL mode.');
+                }
                 violations.push(...getReviewRemediationDeltaHistoryViolations({
                     repoRoot: resolveRemediationRepositoryRoot(delta.baseline.artifact_path), delta,
                     reviewType: contract.review_type, profilePolicySnapshot: classification.profilePolicySnapshot
@@ -647,8 +654,9 @@ export function buildReviewRemediationReviewContract(options: {
         throw new Error('Review remediation review contract requires a canonical review type.');
     }
     const decision = options.authoritativeDecision ?? null;
-    const lane = decision ? requireLaneDecision(decision, taskId, reviewType, preflightSha256) : null;
     const classification = options.classification ?? null;
+    const lane = decision ? resolvePersistedReviewRemediationLaneDecision(classification,
+        requireLaneDecision(decision, taskId, reviewType, preflightSha256)) : null;
     if (lane && !['FULL', 'DELTA'].includes(lane.mode)) {
         throw new Error(
             `Review remediation review contract cannot be built for lane mode '${lane.mode}'.`
@@ -952,11 +960,13 @@ export function getReviewRemediationReviewContractViolations(
                 'current remediation validation authority has a stale decision preflight_sha256.'
             );
         }
-        const authorityLane = Array.isArray(authorityDecision.lane_decisions)
+        const recordedAuthorityLane = Array.isArray(authorityDecision.lane_decisions)
             ? authorityDecision.lane_decisions.find((entry) => (
                 isPlainRecord(entry) && entry.review_type === expected.reviewType
             ))
             : null;
+        const authorityLane = recordedAuthorityLane
+            ? resolvePersistedReviewRemediationLaneDecision(expected.authoritativeClassification, recordedAuthorityLane) : null;
         if (!authorityLane) {
             authorityDecisionViolations.push(
                 `current remediation validation authority has no lane '${expected.reviewType}'.`

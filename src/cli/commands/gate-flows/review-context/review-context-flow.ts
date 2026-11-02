@@ -17,6 +17,8 @@ import {
 } from '../../../../gates/review-reuse/review-reuse';
 import {
     getAuthoritativeReviewRemediationDecisionViolations,
+    resolvePersistedReviewRemediationLaneDecision,
+    type ReviewRemediationLaneDecision,
     type AuthoritativeReviewRemediationDecision,
     type ReviewRemediationDecisionClassification
 } from '../../../../gates/review-remediation/review-remediation-recovery-routing';
@@ -275,13 +277,13 @@ export function resolvePersistedRemediationReusePolicy(options: {
                     });
                 }
             }
-            const laneDecision = Array.isArray(authoritativeDecision.lane_decisions)
+            const recordedLaneDecision = Array.isArray(authoritativeDecision.lane_decisions)
                 ? authoritativeDecision.lane_decisions.find((entry) => (
                     isPlainRecord(entry)
                     && String(entry.review_type || '').trim().toLowerCase() === options.reviewType
                 ))
                 : undefined;
-            if (!isPlainRecord(laneDecision)) {
+            if (!isPlainRecord(recordedLaneDecision)) {
                 return emptyPersistedRemediationReusePolicy({
                     blockedReason:
                         `review reuse blocked because the persisted authoritative remediation decision `
@@ -289,6 +291,9 @@ export function resolvePersistedRemediationReusePolicy(options: {
                     failClosed: true
                 });
             }
+            const laneDecision = resolvePersistedReviewRemediationLaneDecision(
+                authoritativeClassification as ReviewRemediationDecisionClassification | undefined,
+                recordedLaneDecision as unknown as ReviewRemediationLaneDecision);
             if (
                 laneDecision.reuse_eligible !== true
                 && hasAuthenticatedFreshPassAfterBoundary({
@@ -304,9 +309,11 @@ export function resolvePersistedRemediationReusePolicy(options: {
             if (authoritativeClassification !== undefined) {
                 const typedDecision = authoritativeDecision as unknown as AuthoritativeReviewRemediationDecision;
                 const typedClassification = authoritativeClassification as unknown as ReviewRemediationDecisionClassification;
-                const authorityLane = typedDecision.lane_decisions.find((entry) => (
+                const recordedAuthorityLane = typedDecision.lane_decisions.find((entry) => (
                     entry.review_type === typedDecision.current_review_type
                 ));
+                const authorityLane = recordedAuthorityLane
+                    ? resolvePersistedReviewRemediationLaneDecision(typedClassification, recordedAuthorityLane) : null;
                 if (!authorityLane || authorityLane.mode === 'REUSE') {
                     return emptyPersistedRemediationReusePolicy({
                         blockedReason:

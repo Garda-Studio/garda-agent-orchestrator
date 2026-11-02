@@ -18,6 +18,7 @@ import {
     evaluateReviewRemediationMode,
     getReviewRemediationModeAssessmentViolations,
     resolveReviewRemediationModePolicyFromSnapshot,
+    resolveReviewRemediationScopeReviewTypes,
     type ReviewRemediationProtectedBoundarySignal
 } from '../../policy/review-remediation-mode-policy';
 import type { ReviewRemediationDeltaClassification } from './review-remediation-delta';
@@ -80,6 +81,18 @@ export interface ReviewRemediationLaneDecision {
     reason_code: string;
     reason: string;
     reason_sha256: string;
+}
+
+/** Interpret historical lane choices conservatively while retaining the original decision hashes. */
+export function resolvePersistedReviewRemediationLaneDecision(
+    classification: ReviewRemediationDecisionClassification | null | undefined,
+    lane: ReviewRemediationLaneDecision
+): ReviewRemediationLaneDecision {
+    const assessment = classification?.source === 'delta' ? classification.delta.mode_policy_assessment : null;
+    if (!assessment || Object.hasOwn(assessment, 'scope_review_types')) return lane;
+    return { ...lane, mode: 'FULL', invalidated: true, reuse_eligible: false, satisfied: false,
+        satisfaction_source: null, reason_code: 'unclassified_scope_requires_full',
+        reason: 'Legacy remediation scope cannot be classified by review lane; a fresh FULL review is required.' };
 }
 
 export interface AuthoritativeReviewRemediationDecision {
@@ -616,9 +629,9 @@ export function resolveAuthoritativeReviewRemediationDecision(
                     reviewExecutionPolicyMode: options.reviewExecutionPolicyMode,
                     reviewDependencyGraph: options.reviewDependencyGraph
                 });
-                const scopeReviewTypes = delta.mode_policy_assessment?.scope_review_types ?? [];
+                const scopeReviewTypes = resolveReviewRemediationScopeReviewTypes(delta.mode_policy_assessment);
                 invalidatedReviewTypes = requiredReviewTypes.filter((reviewType) => (
-                    selection.ordered_rerun_lanes.includes(reviewType) || scopeReviewTypes.includes(reviewType)
+                    selection.ordered_rerun_lanes.includes(reviewType) || scopeReviewTypes === null || scopeReviewTypes.includes(reviewType)
                 ));
                 if (options.reviewDependencyGraph && reviewDependenciesInvalidateDownstream(options.reviewDependencyGraph)) {
                     const reached = resolveReviewDependencyDownstreamReachability(options.reviewDependencyGraph, invalidatedReviewTypes);
@@ -626,12 +639,12 @@ export function resolveAuthoritativeReviewRemediationDecision(
                 }
                 const validationInputs = options.modePolicyValidationInputs;
                 if (modePolicyResolution.policy.force_full_categories.includes(delta.category)
-                    || delta.mode_policy_assessment?.scope_review_types === null
+                    || scopeReviewTypes === null
                     || !delta.scope.membership_unchanged || validationInputs?.taskCriteriaChanged
                     || validationInputs?.policyChanged || validationInputs?.uncertainCrossFileImpact) {
                     invalidatedReviewTypes = [...requiredReviewTypes];
                 }
-                if (delta.full_review_required || fullFallbackFromDelta) {
+                if (delta.full_review_required || fullFallbackFromDelta || scopeReviewTypes === null) {
                     fullFallbackFromDelta = true;
                     fullFallbackReason = fullFallbackReason || delta.full_review_reasons.join('; ')
                         || 'authenticated remediation snapshot requires FULL review';

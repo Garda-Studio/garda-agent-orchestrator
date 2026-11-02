@@ -1,3 +1,5 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { sha256RedactedJsonPayload } from '../core/redaction';
 import { isPlainRecord } from '../core/records';
 import { BUILT_IN_REVIEW_TYPE_IDS } from '../core/review-catalog';
@@ -110,6 +112,13 @@ export interface ReviewRemediationModeAssessment {
     assessment_sha256: string;
 }
 
+/** Missing scope evidence from older versions has the same conservative meaning as null. */
+export function resolveReviewRemediationScopeReviewTypes<T>(
+    assessment: { scope_review_types?: T } | null | undefined
+): T | null {
+    return assessment?.scope_review_types ?? null;
+}
+
 const POLICY_KEYS = [
     'schema_version',
     'policy_id',
@@ -158,15 +167,27 @@ const DENY_ONLY_PATH_SIGNALS: ReadonlyArray<{
     { signal: 'secret', pattern: /(?:^|\/)(?:\.env|secrets?|credentials?)(?:[./_-]|$)/iu },
     { signal: 'security', pattern: /(?:^|[._/-])(?:security|crypto(?:graphy)?|encryption|signing|certificates?|tls)(?:[._/-]|$)/iu },
     { signal: 'infrastructure', pattern: /(?:^|\/)(?:\.github\/workflows|k8s|kubernetes|terraform|helm|docker)(?:\/|[._-]|$)/iu },
-    { signal: 'task_criteria_or_policy', pattern: /(?:^|\/)(?:TASK\.md|profiles\.json|paths\.json|review-capabilities\.json|workflow-config\.json)$/iu }
+    { signal: 'task_criteria_or_policy', pattern: /^(?:TASK\.md|garda-agent-orchestrator\/live\/config\/(?:profiles|paths|review-capabilities|workflow-config)\.json)$/iu }
 ];
 
 const REVIEW_POLICY_SOURCE_PATH_PATTERNS: readonly RegExp[] = [
     /(?:^|\/)src\/policy\/(?:review-[^/]+|profile-[^/]+|task-profile-[^/]+|effective-review-[^/]+|default-path-regexes)\.ts$/iu,
     /(?:^|\/)src\/core\/review-(?:catalog|dependency-graph|execution-policy)\.ts$/iu,
-    /(?:^|\/)template\/config\/profiles\.json$/iu,
-    /(?:^|\/)garda-agent-orchestrator\/live\/config\/(?:profiles|paths|review-capabilities|workflow-config)\.json$/iu
+    /^template\/config\/profiles\.json$/iu
 ];
+
+const REVIEW_POLICY_LIVE_CONFIG_PATH_PATTERN =
+    /^garda-agent-orchestrator\/live\/config\/(?:profiles|paths|review-capabilities|workflow-config)\.json$/iu;
+
+function isGardaSourceRepository(repoRoot: string | undefined): boolean {
+    if (!repoRoot) return false;
+    try {
+        const metadata: unknown = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+        return isPlainRecord(metadata) && metadata.name === 'garda-agent-orchestrator';
+    } catch {
+        return false;
+    }
+}
 
 function clonePolicy(policy: ReviewRemediationModePolicy): ReviewRemediationModePolicy {
     return {
@@ -224,10 +245,14 @@ export function buildDefaultReviewRemediationModePolicy(
     };
 }
 
-export function hasReviewRemediationPolicySourceChange(changedFiles: readonly string[]): boolean {
+export function hasReviewRemediationPolicySourceChange(
+    changedFiles: readonly string[], repoRoot: string | undefined
+): boolean {
+    const isGardaSource = isGardaSourceRepository(repoRoot);
     return changedFiles.some((rawPath) => {
         const filePath = normalizePath(rawPath);
-        return REVIEW_POLICY_SOURCE_PATH_PATTERNS.some((pattern) => pattern.test(filePath));
+        return REVIEW_POLICY_LIVE_CONFIG_PATH_PATTERN.test(filePath)
+            || (isGardaSource && REVIEW_POLICY_SOURCE_PATH_PATTERNS.some((pattern) => pattern.test(filePath)));
     });
 }
 
@@ -590,6 +615,8 @@ export function evaluateReviewRemediationMode(options: {
 
 export function getReviewRemediationModeAssessmentViolations(options: {
     assessment: unknown;
+    /** Read authenticated historical assessments without changing their hashed payload. */
+    allowLegacyScope?: boolean;
     policy: ReviewRemediationModePolicy;
     legacyFallback: boolean;
     expectedProtectedBoundarySignals?: readonly ReviewRemediationProtectedBoundarySignal[];
@@ -623,19 +650,28 @@ export function getReviewRemediationModeAssessmentViolations(options: {
     const eligibleReviewTypes = normalizedStringList(assessment.delta_eligible_review_types);
     const protectedSignals = normalizedStringList(assessment.protected_boundary_signals);
     const fullReviewTypes = normalizedStringList(assessment.full_review_types ?? []);
-    const scopeReviewTypes = assessment.scope_review_types === null ? null
-        : normalizedStringList(assessment.scope_review_types ?? []);
-    if (assessment.scope_review_types === null && assessment.mode !== 'FULL') {
+    const recordedScopeReviewTypes = resolveReviewRemediationScopeReviewTypes(assessment);
+    const scopeReviewTypes = recordedScopeReviewTypes === null ? null
+        : normalizedStringList(recordedScopeReviewTypes);
+    const legacyScope = options.allowLegacyScope === true
+        && assessment.scope_review_types === undefined && assessment.full_review_types === undefined;
+    if (assessment.scope_review_types === undefined && !legacyScope) {
+        violations.push('remediation scope lane assessment is missing.');
+    }
+    if (assessment.full_review_types === undefined && !legacyScope) {
+        violations.push('remediation FULL owner lane assessment is missing.');
+    }
+    if (recordedScopeReviewTypes === null && assessment.mode !== 'FULL' && !legacyScope) {
         violations.push('unclassified remediation review scopes require FULL mode.');
     }
     const expectedOwners = [...new Set((protectedSignals ?? []).flatMap((signal) => {
         const owner = PROTECTED_BOUNDARY_SIGNAL_OWNERS[signal as ReviewRemediationProtectedBoundarySignal];
         return owner ? [owner] : [];
     }))].sort();
-    if (!fullReviewTypes || JSON.stringify(fullReviewTypes) !== JSON.stringify(expectedOwners)) {
+    if (!legacyScope && (!fullReviewTypes || JSON.stringify(fullReviewTypes) !== JSON.stringify(expectedOwners))) {
         violations.push('remediation FULL owner lanes do not match the protected boundary signals.');
     }
-    if (assessment.scope_review_types !== null && (!scopeReviewTypes
+    if (recordedScopeReviewTypes !== null && (!scopeReviewTypes
         || expectedOwners.some((owner) => !scopeReviewTypes.includes(owner)))) {
         violations.push('remediation scope lanes must be canonical and include every protected owner.');
     }
