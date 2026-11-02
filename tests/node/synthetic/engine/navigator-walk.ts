@@ -80,7 +80,7 @@ export interface WalkScenario {
     customLane?: boolean;
     /** Native complete-reviewer-launch may leave invocation recording to the next command. */
     separateReviewInvocation?: boolean;
-    reviewerAttestation?: 'provider' | 'controller';
+    reviewerAttestation?: 'provider' | 'controller' | 'provider-no-live-receipt';
     /** The fix written after each failed review. */
     fix?: WalkEdit[];
     disturbances?: WalkDisturbance[];
@@ -90,6 +90,8 @@ export interface WalkScenario {
     expectedModes: string[];
     /** Routes the agent must actually visit while continuing to the declared terminal outcome. */
     expectedGates?: string[];
+    /** Selected source points, including transient decisions between real native publications. */
+    expectedRoutes?: string[];
     /** Gates whose command this scenario makes fail on purpose. */
     expectedFailingGates?: string[];
     profile?: 'fast' | 'balanced' | 'strict' | 'docs-only';
@@ -104,6 +106,10 @@ export interface WalkScenario {
     /** Inspect a linked child after native parent preparation; commands retain their printed task identity. */
     inspectTask?: (steps: readonly WalkStep[]) => string;
     act?: (repoRoot: string, gate: string | null, steps: readonly WalkStep[], run: (argv: string[]) => Promise<void>) => Promise<boolean>;
+    /** Run a printed command in an externally controlled native owner instead of awaiting it in-process. */
+    execute?: (repoRoot: string, step: WalkStep) => Promise<boolean>;
+    /** Always stop external owners before removing their disposable repository, including on failure. */
+    cleanup?: (repoRoot: string) => Promise<void>;
     /** Explicit fault injection in a family scenario, reported separately from ordinary work calibration. */
     disturbanceReason?: string;
     expectedBlockedGate?: string | null;
@@ -732,6 +738,10 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
                 command = command.replaceAll('--provider-invocation-id', '--controller-invocation-id')
                     .replaceAll('test_provider_invocation', 'collaboration.spawn_agent');
             }
+            if (context.scenario.reviewerAttestation === 'provider-no-live-receipt') {
+                command = command.replaceAll('test_provider_invocation', 'collaboration.spawn_agent')
+                    .replace('<provider-controller fail-closed availability: closed|stateless>', 'stateless');
+            }
         }
         const workspaceSha256 = hashWorkspace(repoRoot);
         const eventInspection = inspectWalkTaskEvents(repoRoot, taskId);
@@ -814,7 +824,9 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
         }
         const previous = steps[steps.length - 2];
         repeats = previous && previous.taskId === step.taskId && previous.gate === step.gate && previous.command === step.command ? repeats + 1 : 0;
-        const stateKey = [taskId, result.status, result.next_gate, command, workspaceSha256, taskEvents].join('|');
+        // A durable artifact can advance to telemetry recovery without changing workspace or events.
+        // Selected source identity distinguishes that real transition; identical-route loops still fail.
+        const stateKey = [taskId, result.status, result.next_gate, step.routes?.join(','), command, workspaceSha256, taskEvents].join('|');
         if (seen.has(stateKey) || repeats >= MAX_SAME_COMMAND) {
             return { outcome: 'loop', detail: result.next_gate + ': ' + (previous?.output || result.reason || '') };
         }
@@ -901,7 +913,15 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
             step.command = command;
         }
         if (context.fixPending && result.next_gate === 'restart-review-cycle') await actWithoutGate(context, result);
-        if (result.next_gate === 'complete-reviewer-launch') completeReviewer(context, command, lane);
+        if (result.next_gate === 'complete-reviewer-launch'
+            && !result.reason.includes('durable launched control artifact')) completeReviewer(context, command, lane);
+        if (context.scenario.execute) {
+            const started = performance.now();
+            if (await context.scenario.execute(repoRoot, step)) {
+                step.commandMs = performance.now() - started;
+                continue;
+            }
+        }
         await runStep(context, step, command);
         // A reset needs operator confirmation the synthetic agent does not have. The navigator's preview must
         // run cleanly; the walk then ends at that explicit operator handoff instead of re-reading the same step.
@@ -1112,7 +1132,8 @@ async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenar
     } finally {
         if (testContext !== undefined) process.env.NODE_TEST_CONTEXT = testContext;
         process.chdir(originalCwd);
-        removeWalkDirectory(repoRoot);
+        try { await scenario.cleanup?.(repoRoot); }
+        finally { removeWalkDirectory(repoRoot); }
     }
 }
 
@@ -1140,6 +1161,12 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
     for (const gate of scenario.expectedGates ?? []) {
         if (!result.steps.some(step => step.gate === gate || step.effectResult?.gate === gate)) {
             add('contract', 'walk:missing-route:' + scenario.id + ':' + gate, 'Expected to visit ' + gate + ' before the terminal outcome.');
+        }
+    }
+    for (const route of scenario.expectedRoutes ?? []) {
+        if (!result.steps.some(step => step.routes?.includes(route) || step.effectResult?.routes.includes(route))) {
+            add('contract', 'walk:missing-source-route:' + scenario.id + ':' + route,
+                'Expected the selected navigator decision to reach ' + route + '.');
         }
     }
     const injection = scenario.injection;
