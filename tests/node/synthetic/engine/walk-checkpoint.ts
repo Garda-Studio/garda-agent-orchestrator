@@ -48,11 +48,14 @@ export function restoreWalkCheckpoint(snapshot: string, target: string): void {
                 restore(source, destination);
             } else if (stat.isFile()) {
                 const bytes = fs.readFileSync(source);
-                if (!current || current.size !== bytes.length || !fs.readFileSync(destination).equals(bytes)) {
+                const sameBytes = !!current && current.size === bytes.length && fs.readFileSync(destination).equals(bytes);
+                if (!sameBytes) {
                     fs.writeFileSync(destination, bytes);
                     fs.chmodSync(destination, stat.mode);
-                    fs.utimesSync(destination, stat.atime, stat.mtime);
                 }
+                // A variant may rewrite identical bytes (a digest-named snapshot) or only move a timestamp; that later
+                // mtime must not reach the next variant. The copy keeps an untouched file's mtime well within 1 ms.
+                if (!sameBytes || Math.abs((current?.mtimeMs ?? 0) - stat.mtimeMs) >= 1) fs.utimesSync(destination, stat.atime, stat.mtime);
             } else throw new Error('Checkpoint contains a non-regular input');
         }
     };

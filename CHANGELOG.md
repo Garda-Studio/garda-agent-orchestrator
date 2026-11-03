@@ -2,6 +2,8 @@
 
 ## 1.4.4
 
+- Restoring or syncing unchanged review files no longer interrupts a review cycle when their timestamps change. Changed or missing review evidence still blocks the task.
+
 ### More languages and build tools
 
 - Garda works with a wider range of languages and build tools. Project discovery, file classification and validation no longer depend on Node.js conventions. Unsupported toolchains receive clear setup guidance. CMake projects get suggested build and `ctest` commands.

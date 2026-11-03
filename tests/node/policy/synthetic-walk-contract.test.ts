@@ -619,15 +619,25 @@ test('checkpoint restore preserves native identities and evidence timestamps', (
     const file = path.join(target, 'private/evidence.json');
     fs.writeFileSync(file, '{"task_id":"T-WALK"}');
     fs.utimesSync(file, new Date(1234567890000), new Date(1234567890000));
-    const before = fs.statSync(file), directory = fs.statSync(path.dirname(file)), root = fs.statSync(target);
+    const same = path.join(target, 'private/snapshot.md');
+    fs.writeFileSync(same, 'digest-named'); fs.utimesSync(same, new Date(1234567890000), new Date(1234567890000));
+    const index = path.join(target, 'garda-agent-orchestrator/runtime/reviews/reviews-index.json');
+    fs.mkdirSync(path.dirname(index), { recursive: true }); fs.writeFileSync(index, '{}');
+    const before = fs.statSync(file), sameBefore = fs.statSync(same), directory = fs.statSync(path.dirname(file)), root = fs.statSync(target);
     fs.cpSync(target, snapshot, { recursive: true, preserveTimestamps: true });
     fs.writeFileSync(file, 'changed'); fs.writeFileSync(path.join(target, 'extra.json'), 'extra');
+    fs.writeFileSync(index, '{"later":true}');
+    // An earlier variant rewrote identical bytes later; the next variant must not inherit that mtime.
+    fs.writeFileSync(same, 'digest-named'); fs.utimesSync(same, new Date(1234567990000), new Date(1234567990000));
     try {
         restoreWalkCheckpoint(snapshot, target);
         assert.equal(fs.statSync(target).ino, root.ino);
         assert.equal(fs.statSync(path.dirname(file)).ino, directory.ino);
         assert.equal(fs.statSync(file).ino, before.ino);
         assert.equal(fs.statSync(file).mtimeMs, before.mtimeMs);
+        assert.equal(fs.statSync(same).ino, sameBefore.ino);
+        assert.equal(fs.statSync(same).mtimeMs, sameBefore.mtimeMs);
+        assert.equal(fs.readFileSync(index, 'utf8'), '{}');
         assert.equal(fs.readFileSync(file, 'utf8'), '{"task_id":"T-WALK"}');
         assert.equal(fs.existsSync(path.join(target, 'extra.json')), false);
     } finally {
