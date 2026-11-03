@@ -369,8 +369,10 @@ import {
     resolveCurrentCycleReviewReuseRoute,
     resolveDelegatedReadinessLifecycleRoute,
     resolveDelegatedReviewerIdentityBinding,
-    resolveFindingsFollowUpLifecycleRoute
+    resolveFindingsFollowUpLifecycleRoute,
+    resolveReviewerHandoffInputRebuildLifecycleRoute
 } from './next-step-review-lifecycle-routes';
+import { findRecordedReviewerHandoffInputRefusal } from './next-step-reviewer-handoff-inputs';
 import {
     buildReviewCycleContinuationCommand,
     buildReviewCycleOperatorBlock,
@@ -5592,8 +5594,24 @@ export function resolveNextStepDecisionRoute(
                 }
             }
         });
+        // Never name a launch gate that refused this context's reviewer handoff inputs and would refuse again.
+        const routedLaunchGate = delegatedReadinessRoute?.nextGate || '';
+        const handoffInputRefusal = findRecordedReviewerHandoffInputRefusal({
+            repoRoot, eventsRoot, taskId, reviewType, contextPath: state.contextPath, gateName: routedLaunchGate
+        });
         return finalizeReviewEvidenceOnlyRestartRoute(
-            delegatedReadinessRoute,
+            handoffInputRefusal
+                ? resolveReviewerHandoffInputRebuildLifecycleRoute({
+                    reviewType,
+                    refusedGate: routedLaunchGate,
+                    refusal: handoffInputRefusal,
+                    reviewerReadinessChain,
+                    buildReviewContextCommand: buildCommand(
+                        'Rebuild review context',
+                        buildReviewContextCommand(repoRoot, cliPrefix, taskId, reviewType, reviewDepth, preflightCommandPath, taskModePath)
+                    )
+                })
+                : delegatedReadinessRoute,
             buildEvidenceOnlyRestartOptions(reviewCycleTaskIntent)
         );
         };

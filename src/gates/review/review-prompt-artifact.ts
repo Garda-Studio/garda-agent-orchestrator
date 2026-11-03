@@ -28,6 +28,20 @@ export interface ReviewHandoffArtifactBinding {
     expectedArtifactSha256: string;
 }
 
+export interface ReviewerHandoffArtifactBindings {
+    rolePrompt: ReviewHandoffArtifactBinding | null;
+    promptTemplate: ReviewHandoffArtifactBinding;
+    outputTemplate: ReviewHandoffArtifactBinding;
+    evidenceManifest: ReviewHandoffArtifactBinding;
+}
+
+interface ReviewerLaunchInputOptions {
+    repoRoot: string;
+    contextPath: string;
+    reviewContext: Record<string, unknown>;
+    gateName: string;
+}
+
 export function getReviewContextRuleContext(reviewContext: Record<string, unknown>): Record<string, unknown> | null {
     return toPlainRecord(reviewContext.rule_context);
 }
@@ -277,4 +291,35 @@ export function resolveReviewerHandoffArtifactBinding(options: {
         artifactSha256,
         expectedArtifactSha256
     };
+}
+
+/** Every reviewer handoff artifact a reviewer launch binds to its review context. */
+export function resolveReviewerHandoffArtifactBindings(options: ReviewerLaunchInputOptions): ReviewerHandoffArtifactBindings {
+    const handoff = toPlainRecord(options.reviewContext.reviewer_handoff);
+    const bind = (handoffKey: string, artifactLabel: string) => resolveReviewerHandoffArtifactBinding({
+        ...options,
+        handoffKey,
+        artifactLabel
+    });
+    return {
+        rolePrompt: toPlainRecord(handoff?.role_prompt) ? bind('role_prompt', 'reviewer role prompt') : null,
+        promptTemplate: bind('prompt_template', 'reviewer prompt template'),
+        outputTemplate: bind('output_template', 'reviewer output template'),
+        evidenceManifest: bind('evidence_manifest', 'reviewer evidence manifest')
+    };
+}
+
+/**
+ * The launch-input check of prepare-reviewer-launch and record-reviewer-delegation-started, in their order:
+ * the bound reviewer prompt, then every handoff artifact. Returns that gate's refusal, or null when it accepts.
+ * Next-step routes with this same check, so it never names a gate that this check refuses.
+ */
+export function findReviewerLaunchInputRefusal(options: ReviewerLaunchInputOptions): string | null {
+    try {
+        resolveReviewerPromptArtifactBinding(options);
+        resolveReviewerHandoffArtifactBindings(options);
+        return null;
+    } catch (error: unknown) {
+        return error instanceof Error ? error.message : String(error);
+    }
 }

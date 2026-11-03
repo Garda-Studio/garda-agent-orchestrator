@@ -1414,6 +1414,42 @@ describe('gates/next-step', () => {
         assert.ok(result.commands[0].command.includes('gate prepare-reviewer-launch'));
     });
 
+    it('routes a recorded handoff-input refusal of the current context to a rebuild, not back to prepare-reviewer-launch', () => {
+        const repoRoot = makeTempRepo();
+        const reviewerIdentity = 'agent:019dc191-3d81-7091-aca0-9f44b440328b';
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true });
+        seedCompilePass(repoRoot, TASK_ID);
+        writeReviewContextOnly(repoRoot, TASK_ID, 'code', reviewerIdentity);
+        appendEvent(repoRoot, TASK_ID, 'REVIEWER_DELEGATION_ROUTED', 'INFO', {
+            review_type: 'code',
+            reviewer_execution_mode: 'delegated_subagent',
+            reviewer_session_id: reviewerIdentity
+        });
+        const contextPath = path.join(reviewsRoot(repoRoot), `${TASK_ID}-code-review-context.json`);
+        const rejection = (reviewContextSha256: string) => appendEvent(repoRoot, TASK_ID, 'REVIEWER_HANDOFF_INPUTS_REJECTED', 'FAIL', {
+            task_id: TASK_ID,
+            review_type: 'code',
+            gate: 'prepare-reviewer-launch',
+            review_context_sha256: reviewContextSha256,
+            reason: 'recorded refusal'
+        });
+
+        // A refusal bound to another context never steers routing: the current context gets its launch.
+        rejection('0'.repeat(64));
+        assert.equal(resolveNextStep({ taskId: TASK_ID, repoRoot }).next_gate, 'prepare-reviewer-launch');
+
+        // Bound to the current context, the launch gate's own check decides; this context has no handoff binding.
+        rejection(fileSha256(contextPath));
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(result.next_gate, 'build-review-context');
+        assert.match(result.reason, /prepare-reviewer-launch refused the current 'code' reviewer handoff inputs and would refuse again/u);
+        assert.match(result.reason, /requires review context rule_context/u);
+        assert.equal(result.commands.length, 1);
+        assert.ok(result.commands[0].command.includes('gate build-review-context --review-type "code"'));
+        assert.ok(!result.commands.some(entry => entry.command.includes('prepare-reviewer-launch')));
+    });
+
     it('routes to record-reviewer-delegation-started after current launch metadata is prepared', () => {
         const repoRoot = makeTempRepo();
         const reviewerIdentity = 'agent:019dc191-3d81-7091-aca0-9f44b440328b';

@@ -210,6 +210,11 @@ export function routeLatestLane(query: TaskRouteQuery, type: string, lane: strin
     const s = state(query), row = s.lanes.get(key(type.trim().toUpperCase(), lane.trim().toLowerCase()));
     return bounded(s, row) ? row.sequence : null;
 }
+/** The latest verified event of one type for one review lane, within the same bounded tail as routeLatestLane. */
+export function routeLatestLaneEvent(query: TaskRouteQuery, type: string, lane: string): Event | null {
+    const s = state(query), row = s.lanes.get(key(type.trim().toUpperCase(), lane.trim().toLowerCase()));
+    return bounded(s, row) ? row.event : null;
+}
 export function routeLatestReuse(query: TaskRouteQuery, lane: string, contextPath: string): number | null {
     const s = state(query), row = s.reused.get(key(lane, normalizePath(contextPath).toLowerCase()));
     return bounded(s, row) ? row.sequence : null;

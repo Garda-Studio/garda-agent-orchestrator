@@ -36,6 +36,17 @@ export const RECOVERY_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
             fs.unlinkSync(path.join(reviews, names[0]));
         }
     })),
+    { ...CLEAN, id: 'coverage-changed-reviewer-templates',
+        disturbanceReason: 'Corrupt the code reviewer prompt and output templates after routing, before the launch is prepared.',
+        expectedFailingGates: ['prepare-reviewer-launch'], expectedGates: ['build-review-context'],
+        prepare: async (root, steps) => {
+            const last = steps.at(-1);
+            if (last?.gate !== 'record-review-routing' || last.exitCode !== 0 || !last.command?.includes('--review-type "code"')
+                || steps.some(step => step.gate === 'prepare-reviewer-launch')) return;
+            for (const name of ['prompt-template', 'output-template']) {
+                fs.writeFileSync(path.join(root, BUNDLE, 'runtime/reviews', TASK + '-code-' + name + '.md'), '{broken synthetic artifact\n');
+            }
+        } },
     { ...CLEAN, id: 'coverage-separate-review-invocation', separateReviewInvocation: true, expectedGates: ['record-review-invocation'] },
     { ...CLEAN, id: 'coverage-stateless-output-correction', reviewerAttestation: 'controller',
         disturbances: [{ kind: 'invalid-report-shape', lane: 'code' }],

@@ -23,6 +23,7 @@ import {
 import {
     REVIEW_CONTEXT_OPAQUE_HANDOFF_INSTRUCTION
 } from '../../../../gate-runtime/reviewer-session-contract';
+import { bindReviewerHandoffInputsOrRecordRejection } from './reviewer-handoff-input-rejection';
 import {
     getReviewerLaunchLaneReservationPath,
     REVIEWER_LAUNCH_LANE_RESERVATION_EVIDENCE_TYPE,
@@ -462,17 +463,19 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
             'Run record-review-invocation, then record-review-result for this attempt instead of preparing another attempt.'
         );
     }
-    const promptBinding = resolveReviewerPromptArtifactBinding({
+    const { promptBinding, handoffBindings } = await bindReviewerHandoffInputsOrRecordRejection({
         repoRoot,
+        taskId,
+        reviewType,
         contextPath,
-        reviewContext: parsedReviewContext,
+        contextSha256,
         gateName: 'prepare-reviewer-launch'
-    });
-    const handoffBindings = resolveReviewerHandoffBindings({
-        repoRoot,
-        contextPath,
-        reviewContext: parsedReviewContext,
-        gateName: 'prepare-reviewer-launch'
+    }, () => {
+        const bindingOptions = { repoRoot, contextPath, reviewContext: parsedReviewContext, gateName: 'prepare-reviewer-launch' };
+        return {
+            promptBinding: resolveReviewerPromptArtifactBinding(bindingOptions),
+            handoffBindings: resolveReviewerHandoffBindings(bindingOptions)
+        };
     });
     const promptPath = promptBinding.promptPath;
     const scopedDiffHandoffPaths = getReviewerScopedDiffHandoffPaths(repoRoot, parsedReviewContext);
