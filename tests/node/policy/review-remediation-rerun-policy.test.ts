@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { compileReviewDependencyGraph } from '../../../src/core/review-dependency-graph';
+import { withNextStepMeasurement } from '../../../src/core/next-step-measurement';
 import {
     resolveRuntimeReviewRemediationModeGuards
 } from '../../../src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle';
@@ -379,6 +380,30 @@ test('missing or unreadable root package metadata does not enable Garda policy s
     fs.unlinkSync(packagePath);
     fs.mkdirSync(packagePath);
     assertProjectPatterns(repoRoot);
+});
+
+test('reads package metadata only for potential Garda policy source paths', (t) => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-policy-source-'));
+    t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+    const packagePath = path.join(repoRoot, 'package.json');
+    const measure = (files: string[]): { result: boolean; reads: number } => {
+        let reads = 0;
+        const result = withNextStepMeasurement(
+            () => hasReviewRemediationPolicySourceChange(files, repoRoot),
+            measurement => { reads = measurement.work['payload_read:' + packagePath] ?? 0; }
+        );
+        return { result, reads };
+    };
+    fs.writeFileSync(packagePath, JSON.stringify({ name: 'other-project' }));
+    assert.deepEqual(measure([]), { result: false, reads: 0 });
+    assert.deepEqual(measure(['src/app.ts', 'tests/app.test.ts']), { result: false, reads: 0 });
+    assert.deepEqual(measure(['garda-agent-orchestrator/live/config/paths.json']), { result: true, reads: 0 });
+    const candidates = ['src/policy/review-service.ts', 'src/core/review-catalog.ts'];
+    assert.deepEqual(measure(candidates), { result: false, reads: 1 });
+    fs.writeFileSync(packagePath, JSON.stringify({ name: 'garda-agent-orchestrator' }));
+    assert.deepEqual(measure(candidates), { result: true, reads: 1 });
+    fs.writeFileSync(packagePath, '{invalid');
+    assert.deepEqual(measure(candidates), { result: false, reads: 1 });
 });
 
 test('recovery mode guards force the policyChanged input for Garda policy-source remediation', (t) => {

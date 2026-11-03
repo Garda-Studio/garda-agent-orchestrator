@@ -248,11 +248,12 @@ export function buildDefaultReviewRemediationModePolicy(
 export function hasReviewRemediationPolicySourceChange(
     changedFiles: readonly string[], repoRoot: string | undefined
 ): boolean {
-    const isGardaSource = isGardaSourceRepository(repoRoot);
+    let isGardaSource: boolean | undefined;
     return changedFiles.some((rawPath) => {
         const filePath = normalizePath(rawPath);
         return REVIEW_POLICY_LIVE_CONFIG_PATH_PATTERN.test(filePath)
-            || (isGardaSource && REVIEW_POLICY_SOURCE_PATH_PATTERNS.some((pattern) => pattern.test(filePath)));
+            || (REVIEW_POLICY_SOURCE_PATH_PATTERNS.some((pattern) => pattern.test(filePath))
+                && (isGardaSource ??= isGardaSourceRepository(repoRoot)));
     });
 }
 

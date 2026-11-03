@@ -220,12 +220,67 @@ test('a timed-out subprocess retry is a timing observation, while any other extr
 test('numeric and source-set envelopes stay finite and never permit constant-work growth', () => {
     const baseline = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-baseline.json', 'utf8')) as CounterBaseline;
     const evidence = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-calibration-evidence.json', 'utf8')) as {
-        finishTolerance: { changes: Array<{ route: string; metric: string; previousLimit: number; additionalTolerance: number }> }
+        finishTolerance: { changes: Array<{ route: string; metric: string; previousLimit: number; additionalTolerance: number }> };
+        round7CounterCalibration: {
+            byteComparison: { oldTimeline: number; oldTaskMode: number; oldTotal: number; currentTimeline: number;
+                currentTaskMode: number; currentTotal: number; contributions: Array<{ timelineBytes: number; taskModeBytes: number }> };
+            aclBatchComparison: { absent: Record<string, number>; present: Record<string, number> };
+            changes: Array<{ route: string; metric: string; previousExpected: number; expected: number; tolerance: number;
+                previousLimit: number; limit: number }>;
+        };
     };
+    const calibration = evidence.round7CounterCalibration;
+    assert.deepEqual(calibration.changes, [
+        { route: 'BLOCKED/run-intermediate-command', metric: 'timeline_bytes',
+            previousExpected: 84711, expected: 90135, tolerance: 4096, previousLimit: 88807, limit: 94231 },
+        { route: 'BLOCKED/load-rule-pack', metric: 'file_probes:lstatSync',
+            previousExpected: 399, expected: 401, tolerance: 244, previousLimit: 643, limit: 645 },
+        { route: 'BLOCKED/load-rule-pack', metric: 'file_probes:realpathSync.native',
+            previousExpected: 400, expected: 402, tolerance: 191, previousLimit: 591, limit: 593 },
+        { route: 'BLOCKED/run-intermediate-command', metric: 'file_probes:lstatSync',
+            previousExpected: 649, expected: 651, tolerance: 0, previousLimit: 649, limit: 651 },
+        { route: 'BLOCKED/run-intermediate-command', metric: 'file_probes:realpathSync.native',
+            previousExpected: 609, expected: 611, tolerance: 0, previousLimit: 609, limit: 611 }
+    ]);
+    const bytes = calibration.byteComparison;
+    assert.equal(bytes.oldTimeline + bytes.oldTaskMode, bytes.oldTotal);
+    assert.equal(bytes.currentTimeline + bytes.currentTaskMode, bytes.currentTotal);
+    assert.equal(bytes.oldTimeline + bytes.contributions.reduce((sum, entry) => sum + entry.timelineBytes, 0), bytes.currentTimeline);
+    assert.equal(bytes.oldTaskMode + bytes.contributions.reduce((sum, entry) => sum + entry.taskModeBytes, 0), bytes.currentTaskMode);
+    assert.equal(bytes.oldTotal, calibration.changes[0].previousExpected);
+    assert.equal(bytes.currentTotal, calibration.changes[0].expected);
+    for (const metric of ['file_probes:lstatSync', 'file_probes:realpathSync.native']) {
+        assert.equal(calibration.aclBatchComparison.present[metric] - calibration.aclBatchComparison.absent[metric], 2);
+    }
+    assert.equal(calibration.aclBatchComparison.present.payload_reads, calibration.aclBatchComparison.absent.payload_reads);
+    for (const recalibration of calibration.changes) {
+        const budget = baseline.routes[recalibration.route][recalibration.metric];
+        assert.equal(recalibration.previousLimit, recalibration.previousExpected + recalibration.tolerance);
+        assert.equal(budget.expected, recalibration.expected);
+        assert.equal(budget.tolerance, recalibration.tolerance);
+        assert.equal(budget.expected + budget.tolerance, recalibration.limit);
+        if (recalibration.metric.startsWith('file_probes:')) {
+            const name = recalibration.metric.slice('file_probes:'.length);
+            const measurement: NonNullable<WalkStep['measurement']> = { phases_ms: {}, work: {},
+                io: { [name]: { count: recalibration.limit + 1, total_ms: 0, max_ms: 0, throws: 0 } } };
+            assert.ok(analyzeWalkMetrics([result([{ ...step(0), route: recalibration.route, measurement }])], baseline, false).anomalies
+                .some(entry => entry.kind === 'counter-budget' && entry.metric === recalibration.metric));
+        }
+    }
     for (const change of evidence.finishTolerance.changes) {
         const budget = baseline.routes[change.route][change.metric];
         const limit = budget.expected + budget.tolerance;
-        assert.equal(limit, change.previousLimit + change.additionalTolerance);
+        const recalibration = calibration.changes.find(entry => entry.route === change.route && entry.metric === change.metric);
+        if (recalibration) {
+            assert.equal(change.previousLimit, recalibration.previousExpected);
+            assert.equal(change.additionalTolerance, recalibration.tolerance);
+            assert.equal(recalibration.previousLimit, recalibration.previousExpected + recalibration.tolerance);
+            assert.equal(budget.expected, recalibration.expected);
+            assert.equal(budget.tolerance, recalibration.tolerance);
+            assert.equal(limit, recalibration.limit);
+        }
+        assert.equal(limit, change.previousLimit + change.additionalTolerance
+            + (recalibration ? recalibration.expected - recalibration.previousExpected : 0));
         const measurement: NonNullable<WalkStep['measurement']> = change.metric === 'timeline_bytes'
             ? { phases_ms: {}, work: { timeline_bytes: limit + 1 } }
             : { phases_ms: {}, work: {}, io: { lstatSync: { count: limit + 1, total_ms: 0, max_ms: 0, throws: 0 } } };
