@@ -1550,6 +1550,20 @@ after(() => {
 });
 
 
+/** record-review-result records the correction package it persists; a restart can supersede only that package. */
+function recordCodeCorrectionPackage(repoRoot: string): string {
+    const correctionPackagePath = getReviewOutputCorrectionArtifactPath(
+        path.join(reviewsRoot(repoRoot), `${TASK_ID}-code.md`)
+    );
+    appendEvent(repoRoot, TASK_ID, 'REVIEW_OUTPUT_CORRECTION_REQUIRED', 'INFO', {
+        task_id: TASK_ID,
+        review_type: 'code',
+        correction_artifact_path: correctionPackagePath.replace(/\\/g, '/'),
+        correction_package_sha256: fileSha256(correctionPackagePath)
+    }, undefined, 'orchestrator');
+    return correctionPackagePath;
+}
+
 describe('gates/next-step', { concurrency: 2 }, () => {
     before(() => {
         getSharedRepoTemplateRoot();
@@ -1636,6 +1650,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         writeRejectedFindingsValidationReviewEvidence(repoRoot, TASK_ID, 'code', { currentSkillBinding: true,
             apiCorrectionProviderInvocationId: 'forged-provider-invocation'
         });
+        recordCodeCorrectionPackage(repoRoot);
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
 
@@ -1681,6 +1696,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
             currentSkillBinding: true,
             apiCorrectionProviderInvocationId: 'test-code-invocation'
         });
+        recordCodeCorrectionPackage(repoRoot);
         fs.unlinkSync(path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp', 'reviews',
             TASK_ID, 'code', 'reviewer-launch.json'));
 
@@ -1690,7 +1706,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.match(result.title, /reviewer identity before transport selection/u);
         assert.match(result.reason, /current reviewer attempt is not authenticated/u);
         assert.match(result.reason, /Preserve the rejected output/u);
-        assert.match(result.reason, /repeats the affected review and its graph dependents/u);
+        assert.match(result.reason, /restart repeats only 'code'/u);
         assert.match(result.reason, /preserving passed receipts for other reviews through reuse/u);
         assert.match(result.reason, /current preflight and compile evidence are retained/u);
         assert.match(result.commands[0].command, /--review-type "code".*--review-evidence-only/u);
@@ -1732,16 +1748,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, security: true });
         seedCompilePass(repoRoot, TASK_ID);
         writeRejectedFindingsValidationReviewEvidence(repoRoot, TASK_ID, 'code', { currentSkillBinding: true });
-        // record-review-result records the correction package it persists; a restart can supersede only that package.
-        const correctionPackagePath = getReviewOutputCorrectionArtifactPath(
-            path.join(reviewsRoot(repoRoot), `${TASK_ID}-code.md`)
-        );
-        appendEvent(repoRoot, TASK_ID, 'REVIEW_OUTPUT_CORRECTION_REQUIRED', 'INFO', {
-            task_id: TASK_ID,
-            review_type: 'code',
-            correction_artifact_path: correctionPackagePath.replace(/\\/g, '/'),
-            correction_package_sha256: fileSha256(correctionPackagePath)
-        }, undefined, 'orchestrator');
+        const correctionPackagePath = recordCodeCorrectionPackage(repoRoot);
         const launchArtifactPath = path.join(
             repoRoot,
             'garda-agent-orchestrator',

@@ -213,7 +213,7 @@ export function resolveFailedReviewRemediationRoute(
             reason:
                 `The bound '${options.reviewType}' review-output correction cannot safely continue ` +
                 `(${options.failureReason || 'correction provenance or semantic binding is unavailable'}). ` +
-                'The rejected raw output and typed diagnostics remain audit evidence. Restart only this review cycle, ' +
+                'The rejected raw output and typed diagnostics remain audit evidence. Restart the review cycle, ' +
                 'then build a fresh context and launch a full reviewer; do not edit evidence or treat this as an implementation defect.',
             commands: [options.commands.restartReviewCycle]
         };
@@ -227,7 +227,7 @@ export function resolveFailedReviewRemediationRoute(
                 reason:
                     `The '${options.reviewType}' correction package has no authenticated original provider invocation ` +
                     'binding, so provider session availability cannot be attested safely. Preserve the rejected output ' +
-                    'and restart only this review cycle instead of executing a transport command with placeholder provenance.',
+                    'and restart the review cycle instead of executing a transport command with placeholder provenance.',
                 commands: [options.commands.restartReviewCycle]
             };
         }
@@ -238,7 +238,7 @@ export function resolveFailedReviewRemediationRoute(
                 title: `Recover '${options.reviewType}' correction transport routing.`,
                 reason:
                     `The '${options.reviewType}' correction package requires provider-controller session evidence, but ` +
-                    'the navigator did not materialize its transport-selection command. Restart only this review cycle ' +
+                    'the navigator did not materialize its transport-selection command. Restart the review cycle ' +
                     'instead of accepting an unattested correction.',
                 commands: [options.commands.restartReviewCycle]
             };
@@ -252,9 +252,7 @@ export function resolveFailedReviewRemediationRoute(
                 reason:
                     `The '${options.reviewType}' correction package requires a provider-controller session probe, but the ` +
                     `current reviewer attempt is not authenticated (${identityReason}). Preserve the rejected output and ` +
-                    `restart '${options.reviewType}' with --review-evidence-only so a fresh delegated launch re-establishes ` +
-                    'identity and provenance. This repeats the affected review and its graph dependents while preserving ' +
-                    'passed receipts for other reviews through reuse; current preflight and compile evidence are retained.',
+                    'restart the review cycle so a fresh delegated launch re-establishes identity and provenance.',
                 commands: [options.commands.restartReviewCycle]
             };
         }

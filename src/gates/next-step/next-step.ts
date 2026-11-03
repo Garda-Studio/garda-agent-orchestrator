@@ -278,6 +278,10 @@ import {
     type ReviewReuseCandidateHint
 } from './next-step-review-reuse-routing';
 import {
+    describeOrdinaryRestartFallback,
+    finalizeReviewEvidenceOnlyRestartRoute
+} from './next-step-review-evidence-only-restart';
+import {
     readSemanticCycleResumeRoutingState
 } from '../semantic-cycle-resume/semantic-cycle-routing';
 import {
@@ -4892,13 +4896,19 @@ export function resolveNextStepDecisionRoute(
                 }
             });
         };
+        const buildEvidenceOnlyRestartOptions = (taskIntent: string) => ({
+            repoRoot, reviewsRoot, eventsRoot, taskId, reviewType, preflightPath, taskMode, workspaceSnapshotRequest,
+            preflight: preflight as Record<string, unknown>,
+            requiredReviewTypes,
+            dependencyGraph: reviewDependencyGraph,
+            ordinaryRestart: buildCommand('Restart review cycle', buildRestartReviewCycleCommand(
+                repoRoot, cliPrefix, taskId, taskIntent, preflightCommandPath, taskModePath, [], { reviewType }
+            ))
+        });
         const resolveFailedReviewDecisionRoute = (): NextStepDecisionRoutePayload | null => {
             if (!state?.failed) {
                 return null;
             }
-            const correctionEvidenceOnlyRestart =
-                state.failureKind === 'review-correction-full-review-required'
-                || state.failureKind === 'review-correction-transport-selection-required';
             const taskIntent = taskEntry?.title || getStringField(taskMode, 'task_summary', taskId);
             const downstreamReviewTypes = getDownstreamReviewTypesFor(
                 reviewType,
@@ -4964,6 +4974,15 @@ export function resolveNextStepDecisionRoute(
                     receivingGateCanResolveCurrentAttempt: false
                 })
                 : null;
+            const correctionRestartRecovery = state.failureKind === 'review-correction-full-review-required'
+                || state.failureKind === 'review-correction-transport-selection-required'
+                || (state.failureKind === 'review-validation-rejected' && !reviewerResultRecoveryIdentity?.ready);
+            // A restart supersedes only a package an authenticated event records. Evidence-only recovery keeps the
+            // rejected context, so an unrecorded package needs the ordinary restart, which rebuilds that context.
+            const unrecordedCorrectionPackage = correctionRestartRecovery
+                && Boolean(state.reviewOutputCorrectionArtifactPath)
+                && state.reviewOutputCorrectionPackageRecorded !== true;
+            const correctionEvidenceOnlyRestart = correctionRestartRecovery && !unrecordedCorrectionPackage;
             // Only a package whose current bytes no authenticated correction event records needs a reset: a review
             // restart cannot supersede it. A recorded package whose bound evidence drifted takes the restart route.
             if (state.failureKind === 'review-correction-full-review-required'
@@ -4993,7 +5012,7 @@ export function resolveNextStepDecisionRoute(
                     ))]
                 };
             }
-            return resolveFailedReviewRemediationRoute({
+            const failedReviewRoute = resolveFailedReviewRemediationRoute({
                 taskId,
                 reviewType,
                 verdictToken: state.verdictToken || state.failToken || 'FAILED',
@@ -5139,6 +5158,15 @@ export function resolveNextStepDecisionRoute(
                     )
                 }
             });
+            if (unrecordedCorrectionPackage && failedReviewRoute?.nextGate === 'restart-review-cycle') {
+                return {
+                    ...failedReviewRoute,
+                    reason: `${failedReviewRoute.reason} ${describeOrdinaryRestartFallback(
+                        'no authenticated correction event records this correction package, so a restart cannot supersede it'
+                    )}`
+                };
+            }
+            return finalizeReviewEvidenceOnlyRestartRoute(failedReviewRoute, buildEvidenceOnlyRestartOptions(taskIntent));
         };
         const resolveContextPreparationRoute = (): NextStepDecisionRoutePayload | null => {
             if (state?.receiptExists && currentReviewContextPrepared
@@ -5305,7 +5333,7 @@ export function resolveNextStepDecisionRoute(
             ? state.violations.join('; ')
             : 'review artifact or receipt is missing';
         const reviewCycleTaskIntent = taskEntry?.title || getStringField(taskMode, 'task_summary', taskId);
-        return resolveDelegatedReadinessLifecycleRoute({
+        const delegatedReadinessRoute = resolveDelegatedReadinessLifecycleRoute({
             contextReady: true,
             contextReviewerIdentity,
             recordedReviewerIdentity: state.reviewerIdentity || '',
@@ -5496,6 +5524,10 @@ export function resolveNextStepDecisionRoute(
                 }
             }
         });
+        return finalizeReviewEvidenceOnlyRestartRoute(
+            delegatedReadinessRoute,
+            buildEvidenceOnlyRestartOptions(reviewCycleTaskIntent)
+        );
         };
         const activeReviewLifecycleDecisionRoute = resolveActiveReviewLifecycleDecisionRoute({
             resolveFindingsFollowUpRoute,

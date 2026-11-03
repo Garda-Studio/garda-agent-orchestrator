@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import test from 'node:test';
+
+import { appendTaskEvent } from '../../../../src/gate-runtime/task-events';
+import { compileReviewDependencyGraph } from '../../../../src/core/review-dependency-graph';
+import {
+    collectUnpassedRestartInvalidatedReviewTypes,
+    describeReviewEvidenceOnlyRestartRepeats,
+    resolveReviewEvidenceOnlyRestartScope
+} from '../../../../src/gates/review-remediation/review-evidence-only-restart-scope';
+import { finalizeReviewEvidenceOnlyRestartRoute } from '../../../../src/gates/next-step/next-step-review-evidence-only-restart';
+
+const TASK_ID = 'T-960-scope';
+const REQUIRED = ['code', 'refactor', 'security', 'test'];
+
+function withTimeline(run: (context: { orchestratorRoot: string; reviewsRoot: string }) => void): void {
+    const orchestratorRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-evidence-scope-'));
+    const reviewsRoot = path.join(orchestratorRoot, 'runtime', 'reviews');
+    fs.mkdirSync(reviewsRoot, { recursive: true });
+    try {
+        run({ orchestratorRoot, reviewsRoot });
+    } finally {
+        fs.rmSync(orchestratorRoot, { recursive: true, force: true });
+    }
+}
+
+function recordRestart(orchestratorRoot: string, invalidated: readonly string[], details: Record<string, unknown> = {}): void {
+    appendTaskEvent(orchestratorRoot, TASK_ID, 'REVIEW_CYCLE_RESTARTED', 'PASS', 'Restart.', {
+        task_id: TASK_ID, event_type: 'REVIEW_CYCLE_RESTARTED', status: 'PASSED', invalidated_review_types: invalidated, ...details
+    }, { actor: 'orchestrator' });
+}
+
+function recordReview(orchestratorRoot: string, reviewType: string, outcome: string, details: Record<string, unknown> = {}): void {
+    appendTaskEvent(orchestratorRoot, TASK_ID, 'REVIEW_RECORDED', outcome, 'Review.', { task_id: TASK_ID, review_type: reviewType, ...details }, { actor: 'gate' });
+}
+
+const collect = (reviewsRoot: string): string[] => collectUnpassedRestartInvalidatedReviewTypes({
+    reviewsRoot, taskId: TASK_ID, requiredReviewTypes: REQUIRED
+});
+
+test('a reopened review stays unpassed until a fresh PASS, across every later restart', () => {
+    withTimeline(({ orchestratorRoot, reviewsRoot }) => {
+        recordRestart(orchestratorRoot, ['security', 'refactor', 'test']);
+        recordReview(orchestratorRoot, 'security', 'FAIL');
+        recordRestart(orchestratorRoot, ['security']);
+        assert.deepEqual(collect(reviewsRoot), ['refactor', 'security', 'test']);
+        recordReview(orchestratorRoot, 'security', 'PASS');
+        recordReview(orchestratorRoot, 'refactor', 'PASS');
+        assert.deepEqual(collect(reviewsRoot), ['test']);
+    });
+});
+
+test('a materialized reuse is not a pass and a later invalidation reopens a passed review', () => {
+    withTimeline(({ orchestratorRoot, reviewsRoot }) => {
+        recordRestart(orchestratorRoot, ['refactor']);
+        recordReview(orchestratorRoot, 'refactor', 'PASS', { reused_existing_review: true });
+        assert.deepEqual(collect(reviewsRoot), ['refactor']);
+        recordReview(orchestratorRoot, 'refactor', 'PASS');
+        assert.deepEqual(collect(reviewsRoot), []);
+        recordRestart(orchestratorRoot, ['refactor']);
+        assert.deepEqual(collect(reviewsRoot), ['refactor']);
+    });
+});
+
+test('task re-entry starts a new cycle and a review outside the required set is ignored', () => {
+    withTimeline(({ orchestratorRoot, reviewsRoot }) => {
+        recordRestart(orchestratorRoot, ['refactor', 'db']);
+        assert.deepEqual(collect(reviewsRoot), ['refactor']);
+        appendTaskEvent(orchestratorRoot, TASK_ID, 'TASK_MODE_ENTERED', 'INFO', 'Entered.', { task_id: TASK_ID });
+        assert.deepEqual(collect(reviewsRoot), []);
+    });
+});
+
+test('a satisfied lane is not owed and an unreadable classification repeats every lane of its decision', () => {
+    withTimeline(({ orchestratorRoot, reviewsRoot }) => {
+        const lane = (reviewType: string, invalidated: boolean, satisfied: boolean) => ({
+            review_type: reviewType, invalidated, satisfied, mode: 'FULL'
+        });
+        recordRestart(orchestratorRoot, ['code', 'test'], {
+            authoritative_review_decision: { lane_decisions: [lane('code', true, true), lane('test', true, false), lane('security', false, false)] }
+        });
+        assert.deepEqual(collect(reviewsRoot), ['test']);
+        recordRestart(orchestratorRoot, [], {
+            authoritative_review_decision: { lane_decisions: [lane('security', false, false)] },
+            authoritative_review_classification_reference: { schema_version: 1, artifact_path: 'missing.json', artifact_sha256: 'a'.repeat(64) }
+        });
+        assert.deepEqual(collect(reviewsRoot), ['security', 'test']);
+    });
+});
+
+test('a timeline that cannot be authenticated repeats every required review', () => {
+    withTimeline(({ orchestratorRoot, reviewsRoot }) => {
+        recordRestart(orchestratorRoot, ['test']);
+        const timelinePath = path.join(orchestratorRoot, 'runtime', 'task-events', `${TASK_ID}.jsonl`);
+        fs.writeFileSync(timelinePath, fs.readFileSync(timelinePath, 'utf8').replace('"Restart."', '"Tampered."'));
+        assert.deepEqual(collect(reviewsRoot), REQUIRED);
+    });
+});
+
+test('only a declared graph brings dependents and the description names exactly what repeats', () => {
+    const required = ['code', 'security', 'refactor', 'test'];
+    const declaration = { preparation_order: required, dependencies: { security: ['code'], refactor: ['security'], test: ['refactor'] } };
+    const declared = compileReviewDependencyGraph({
+        catalogLaneIds: required, activeLaneIds: required, requiredReviewIds: required, mode: 'strict_sequential', declaration
+    });
+    const implied = compileReviewDependencyGraph({
+        catalogLaneIds: required, activeLaneIds: required, requiredReviewIds: required, mode: 'strict_sequential'
+    });
+    const onlyAffected = resolveReviewEvidenceOnlyRestartScope({ reviewType: 'security', requiredReviewTypes: required, dependencyGraph: implied });
+    assert.deepEqual(onlyAffected, { reviewTypes: ['security'], carriedReviewTypes: [], dependentReviewTypes: [] });
+    assert.equal(describeReviewEvidenceOnlyRestartRepeats('security', onlyAffected), "only 'security'");
+
+    const dependents = resolveReviewEvidenceOnlyRestartScope({ reviewType: 'security', requiredReviewTypes: required, dependencyGraph: declared });
+    assert.deepEqual(dependents.dependentReviewTypes, ['refactor', 'test']);
+    assert.equal(describeReviewEvidenceOnlyRestartRepeats('security', dependents),
+        "'security' and the reviews that depend on it in the declared review graph ('refactor', 'test')");
+
+    const carried = resolveReviewEvidenceOnlyRestartScope({
+        reviewType: 'code', requiredReviewTypes: required, carriedReviewTypes: ['refactor', 'code'], dependencyGraph: implied
+    });
+    assert.deepEqual(carried, { reviewTypes: ['code', 'refactor'], carriedReviewTypes: ['refactor'], dependentReviewTypes: [] });
+    assert.equal(describeReviewEvidenceOnlyRestartRepeats('code', carried),
+        "'code' and the reviews an earlier restart invalidated that have not passed since ('refactor')");
+
+    const both = resolveReviewEvidenceOnlyRestartScope({
+        reviewType: 'code', requiredReviewTypes: required, carriedReviewTypes: ['security'], dependencyGraph: declared
+    });
+    assert.deepEqual(both.reviewTypes, required);
+    assert.match(describeReviewEvidenceOnlyRestartRepeats('code', both), /and the reviews that depend on them in the declared review graph/u);
+});
+
+test('a restart that would be refused is replaced instead of offered again', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'evidence-only-offer-'));
+    try {
+        const reviewsRoot = path.join(root, 'runtime', 'reviews');
+        fs.mkdirSync(reviewsRoot, { recursive: true });
+        const ordinaryRestart = { label: 'Restart review cycle', command: 'gate restart-review-cycle --review-type "code"' };
+        const options = {
+            repoRoot: root, reviewsRoot, eventsRoot: path.join(root, 'runtime', 'task-events'), taskId: 'T-1', reviewType: 'code',
+            preflight: {}, preflightPath: path.join(reviewsRoot, 'T-1-preflight.json'), taskMode: null,
+            requiredReviewTypes: ['code'], ordinaryRestart
+        };
+        const offered = { reason: 'Recover the review.', commands: [{ label: 'Restart', command: `${ordinaryRestart.command} --review-evidence-only` }] };
+
+        const route = finalizeReviewEvidenceOnlyRestartRoute(offered, options);
+
+        assert.deepEqual(route?.commands, [ordinaryRestart]);
+        assert.match(route?.reason ?? '', /An evidence-only restart cannot be used here: current compile-gate evidence is missing/u);
+        assert.match(route?.reason ?? '', /every required review repeats in FULL/u);
+        const unrelated = { reason: 'Recover the review.', commands: [ordinaryRestart] };
+        assert.equal(finalizeReviewEvidenceOnlyRestartRoute(unrelated, options), unrelated);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

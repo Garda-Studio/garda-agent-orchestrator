@@ -32,6 +32,11 @@ import {
 import { collectReviewRemediationScopeReviewTypes, mentionsReviewSecurityWord as mentionsSecurityWord,
     readAuthenticatedRemediationLaneReceipt, collectRemediationLaneHistory } from '../../../../gates/review-remediation/review-remediation-scope-review-types';
 import {
+    collectUnpassedRestartInvalidatedReviewTypes,
+    describeReviewEvidenceOnlyRestartRepeats
+} from '../../../../gates/review-remediation/review-evidence-only-restart-scope';
+import { readReviewEvidenceOnlyRestartReadiness } from '../../../../gates/next-step/next-step-review-evidence-only-restart';
+import {
     resolveAuthoritativeReviewRemediationDecision,
     type AuthoritativeReviewRemediationDecision,
     type ReviewRemediationDecisionClassification,
@@ -83,10 +88,7 @@ import {
     resolveReviewCycleReplayScope
 } from './recovery-flow-replay-scope';
 import { buildReviewCycleRestartedOutput } from './recovery-flow-rendering';
-import {
-    excludeUnchangedDirtyWorkspaceBaselineFiles,
-    normalizeChangedFiles
-} from './recovery-flow-shared';
+import { normalizeChangedFiles } from './recovery-flow-shared';
 import type {
     RestartReviewCycleCommandOptions,
     ReviewRemediationImpactAnalysis
@@ -483,7 +485,8 @@ function requireReadyAuthoritativeDecision(
 
 export function buildReviewEvidenceOnlyRestartPlan(
     invalidatedReviewTypes: readonly string[],
-    remediationReviewType: string
+    remediationReviewType: string,
+    carriedReviewTypes: readonly string[] = []
 ): {
     launchRequiredReviewTypes: string[];
     pendingReviewTypes: string[];
@@ -497,10 +500,18 @@ export function buildReviewEvidenceOnlyRestartPlan(
         ? normalizedInvalidatedReviewTypes
         : [String(remediationReviewType || '').trim().toLowerCase()].filter(Boolean);
     const reviewLaneSummary = restartReviewTypes.join(', ');
+    const affectedReviewType = String(remediationReviewType || '').trim().toLowerCase() || restartReviewTypes[0] || '';
+    const carried = restartReviewTypes.filter((reviewType) => reviewType !== affectedReviewType
+        && carriedReviewTypes.includes(reviewType));
+    const repeats = describeReviewEvidenceOnlyRestartRepeats(affectedReviewType, {
+        carriedReviewTypes: carried,
+        dependentReviewTypes: restartReviewTypes.filter((reviewType) => reviewType !== affectedReviewType
+            && !carried.includes(reviewType))
+    });
     return {
         launchRequiredReviewTypes: [...restartReviewTypes],
         pendingReviewTypes: [...restartReviewTypes],
-        pendingReason: 'failed delegated reviewer evidence invalidated the failed lane and every frozen-graph downstream lane',
+        pendingReason: `failed delegated reviewer evidence repeats ${repeats}`,
         nextStep: restartReviewTypes.length === 1
             ? `Rerun next-step to materialize preserved review evidence and prepare one fresh '${reviewLaneSummary}' reviewer launch.`
             : `Rerun next-step to materialize preserved review evidence and prepare fresh reviewer launches for invalidated lanes: ${reviewLaneSummary}.`
@@ -785,58 +796,26 @@ export async function runRestartReviewCycleCommand(
                 );
             }
             const compileEvidencePath = resolveDefaultReviewsPath(repoRoot, `${resolvedTaskId}-compile-gate.json`);
-            if (!fs.existsSync(compileEvidencePath) || !fs.statSync(compileEvidencePath).isFile()) {
-                throw new Error('review-evidence-only restart requires current compile-gate evidence.');
-            }
-            const compileEvidence = JSON.parse(fs.readFileSync(compileEvidencePath, 'utf8')) as Record<string, unknown>;
-            const currentPreflightSha256 = gateHelpers.fileSha256(resolvedPreflightPath);
-            if (
-                String(compileEvidence.status || '').trim() !== 'PASSED'
-                || String(compileEvidence.task_id || '').trim() !== resolvedTaskId
-                || String(compileEvidence.preflight_hash_sha256 || '').trim().toLowerCase() !== currentPreflightSha256
-            ) {
-                throw new Error(
-                    'review-evidence-only restart requires PASSED compile evidence bound to the current task and preflight.'
-                );
-            }
-            const liveWorkspaceSnapshot = getWorkspaceSnapshot(
+            const reviewsRoot = path.dirname(compileEvidencePath);
+            const restartReadiness = readReviewEvidenceOnlyRestartReadiness({
                 repoRoot,
-                'git_auto',
-                true,
-                []
-            ) as Record<string, unknown>;
-            const liveChangedFiles = excludeUnchangedDirtyWorkspaceBaselineFiles(
-                repoRoot,
-                liveWorkspaceSnapshot.changed_files as unknown[],
-                previousTaskMode.dirty_workspace_baseline
-            );
-            const expectedChangedFiles = excludeUnchangedDirtyWorkspaceBaselineFiles(
-                repoRoot,
-                previousChangedFiles,
-                previousTaskMode.dirty_workspace_baseline
-            );
-            if (
-                liveChangedFiles.length !== expectedChangedFiles.length
-                || liveChangedFiles.some((entry, index) => entry !== expectedChangedFiles[index])
-            ) {
-                throw new Error(
-                    'review-evidence-only restart is blocked because the live workspace file scope changed after compile.'
-                );
+                reviewsRoot,
+                eventsRoot: gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events')),
+                taskId: resolvedTaskId,
+                reviewType: remediationReviewType,
+                preflight: previousPreflight.preflight,
+                preflightPath: resolvedPreflightPath,
+                taskMode: previousTaskMode as unknown as Record<string, unknown>
+            });
+            if (!restartReadiness.ready) {
+                throw new Error(`review-evidence-only restart is blocked: ${restartReadiness.reason}`);
             }
-            const scopedWorkspaceSnapshot = getWorkspaceSnapshot(
-                repoRoot,
-                'explicit_changed_files',
-                previousPreflight.include_untracked,
-                previousChangedFiles
-            ) as Record<string, unknown>;
-            if (
-                String(scopedWorkspaceSnapshot.scope_content_sha256 || '').trim().toLowerCase()
-                !== String(compileEvidence.scope_content_sha256 || '').trim().toLowerCase()
-            ) {
-                throw new Error(
-                    'review-evidence-only restart is blocked because task-scoped content changed after compile.'
-                );
-            }
+            const currentPreflightSha256 = requireArtifactSha256(resolvedPreflightPath, 'preflight');
+            const carriedReviewTypes = collectUnpassedRestartInvalidatedReviewTypes({
+                reviewsRoot,
+                taskId: resolvedTaskId,
+                requiredReviewTypes
+            });
 
             remediationFixClassification = classifyReviewRemediationFix(
                 scopeBoundary,
@@ -849,6 +828,7 @@ export async function runRestartReviewCycleCommand(
                     testRefactorStructuralPathRegexes: reviewTriggerPolicy.test_refactor_structural_path_regexes,
                     reviewEvidenceOnly: true,
                     remediationReviewType,
+                    carriedInvalidatedReviewTypes: carriedReviewTypes,
                     reviewDependencyGraph
                 }
             );
@@ -878,7 +858,8 @@ export async function runRestartReviewCycleCommand(
             const effectiveDepth = getEffectiveDepthFromPreflight(previousTaskMode, previousPreflight);
             const evidenceOnlyRestartPlan = buildReviewEvidenceOnlyRestartPlan(
                 authoritativeDecision.invalidated_review_types,
-                remediationReviewType
+                remediationReviewType,
+                carriedReviewTypes
             );
             const nextStep = evidenceOnlyRestartPlan.nextStep;
             const remediationArtifactPath = writeReviewRemediationCycleArtifact(repoRoot, resolvedTaskId, {

@@ -32,6 +32,7 @@ import {
 } from '../../../../gates/review-remediation/review-remediation-review-contract';
 import { inspectTaskEventFile } from '../../../../gate-runtime/task-events';
 import { readRestartReviewClassification } from '../../../../gates/review-remediation/review-remediation-classification-evidence';
+import { collectUnpassedRestartInvalidatedReviewTypes } from '../../../../gates/review-remediation/review-evidence-only-restart-scope';
 import {
     buildAcceptedCurrentPassReviewContextCommandResult,
     buildGeneratedReviewContextCommandResult,
@@ -406,10 +407,22 @@ export function resolvePersistedRemediationReusePolicy(options: {
                     });
                 }
             }
+            // An evidence-only restart recorded before lanes were carried forward can still name such a lane as preserved.
+            const releasedUnpassedLane = isPlainRecord(authoritativeClassification)
+                && isPlainRecord(authoritativeClassification.classification)
+                && authoritativeClassification.classification.category === 'review_evidence_only'
+                && collectUnpassedRestartInvalidatedReviewTypes({
+                    reviewsRoot: path.resolve(path.dirname(options.timelinePath), '..', 'reviews'),
+                    taskId: options.taskId,
+                    requiredReviewTypes: [options.reviewType]
+                }).length > 0;
             return emptyPersistedRemediationReusePolicy({
-                blockedReason: '',
+                blockedReason: releasedUnpassedLane
+                    ? `review reuse blocked because an earlier restart invalidated '${options.reviewType}' and it has not passed since`
+                    : '',
                 preservedScopeMismatchReason: String(laneDecision.reason || '').trim(),
-                acceptsPreservedCurrentPassContract: authoritativeClassification !== undefined
+                acceptsPreservedCurrentPassContract: !releasedUnpassedLane
+                    && authoritativeClassification !== undefined
                     && laneDecision.mode === 'FULL'
                     && laneDecision.reuse_eligible === true
                     && laneDecision.invalidated === false
