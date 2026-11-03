@@ -5234,7 +5234,7 @@ export function resolveNextStepDecisionRoute(
                     )}`
                 };
             }
-            return finalizeReviewEvidenceOnlyRestartRoute(failedReviewRoute, buildEvidenceOnlyRestartOptions(taskIntent));
+            return finalizeReviewEvidenceOnlyRestartRoute(failedReviewRoute, () => buildEvidenceOnlyRestartOptions(taskIntent));
         };
         const resolveContextPreparationRoute = (): NextStepDecisionRoutePayload | null => {
             if (state?.receiptExists && currentReviewContextPrepared
@@ -5594,7 +5594,7 @@ export function resolveNextStepDecisionRoute(
         });
         return finalizeReviewEvidenceOnlyRestartRoute(
             delegatedReadinessRoute,
-            buildEvidenceOnlyRestartOptions(reviewCycleTaskIntent)
+            () => buildEvidenceOnlyRestartOptions(reviewCycleTaskIntent)
         );
         };
         const activeReviewLifecycleDecisionRoute = resolveActiveReviewLifecycleDecisionRoute({

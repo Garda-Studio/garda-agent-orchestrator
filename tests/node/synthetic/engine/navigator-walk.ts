@@ -12,6 +12,7 @@ import { removeWalkDirectory, restoreWalkCheckpoint } from './walk-checkpoint';
 import { walkWorkspaceFingerprint, walkNonGitWorkspaceFingerprint, WalkProgressGuard } from './walk-progress';
 import { economyExcessByLane, economyRecoveryStep, judgeReviewEconomy, ECONOMY_RULES, type EconomyFacts } from './walk-economy';
 import { captureWalkOutput as hideConsole } from './walk-output';
+import { walkFixtureByteNormalizer } from './walk-byte-normalization';
 
 import { DEFAULT_BUNDLE_NAME } from '../../../../src/core/constants';
 import { PROJECT_MEMORY_REQUIRED_FILE_NAMES } from '../../../../src/core/project-memory';
@@ -420,7 +421,8 @@ function navigate(repoRoot: string, scenarioId: string, taskId = WALK_TASK_ID): 
     }
     let measurement: NextStepMeasurement | null = null;
     const started = performance.now();
-    const result = withNextStepMeasurement(() => resolveNextStep({ taskId, repoRoot }), (value) => { measurement = value; });
+    const result = withNextStepMeasurement(() => resolveNextStep({ taskId, repoRoot }), (value) => { measurement = value; },
+        { normalizeTimelineBytes: walkFixtureByteNormalizer(repoRoot) });
     return { result, ms: performance.now() - started, measurement };
 }
 

@@ -17,9 +17,25 @@ export interface NextStepMeasurement {
     };
 }
 let active: NextStepMeasurement | null = null;
+let timelineByteNormalizer: ((content: Buffer) => number) | undefined;
 
 export function countNextStepWork(name: string, amount = 1): void {
     if (active) active.work[name] = (active.work[name] || 0) + amount;
+}
+
+/** Keep raw I/O bytes, with an optional separate budget projection for controlled fixtures. */
+export function countNextStepTimelineBytes(content: Buffer): void {
+    if (!active) return;
+    countNextStepWork('timeline_bytes', content.length);
+    if (!timelineByteNormalizer) return;
+    try {
+        // Do not let diagnostics modify the authenticated bytes used by navigation.
+        const normalized = timelineByteNormalizer(Buffer.from(content));
+        if (!Number.isSafeInteger(normalized) || normalized < 0) throw new Error('Invalid normalized byte count');
+        countNextStepWork('timeline_bytes_normalized', normalized);
+    } catch {
+        countNextStepWork('timeline_bytes_normalization_failed');
+    }
 }
 
 /** Count actual array-copy results without touching caller getters or proxy traps. */
@@ -235,7 +251,8 @@ function capturePayloadWork(): () => void {
     return restore;
 }
 
-export function withNextStepMeasurement<T>(action: () => T, receive?: (value: NextStepMeasurement) => void): T {
+export function withNextStepMeasurement<T>(action: () => T, receive?: (value: NextStepMeasurement) => void,
+    options?: { normalizeTimelineBytes?: (content: Buffer) => number }): T {
     if (active || (!receive && process.env.GARDA_NEXT_STEP_TIMING !== '1')) return action();
     const measurement: NextStepMeasurement = { phases_ms: {}, work: {}, cpu_ms: {}, runtime: {
         diagnostics_version: 2, node_version: process.version, platform: process.platform, arch: process.arch,
@@ -243,12 +260,14 @@ export function withNextStepMeasurement<T>(action: () => T, receive?: (value: Ne
         rss_before_bytes: readResidentBytes()
     } };
     active = measurement;
+    timelineByteNormalizer = options?.normalizeTimelineBytes;
     const restoreProcessWork = captureProcessWork();
     const restorePayloadWork = capturePayloadWork();
     try { return measureNextStepPhase('total', action); } finally {
         restorePayloadWork();
         restoreProcessWork();
         active = null;
+        timelineByteNormalizer = undefined;
         if (measurement.runtime) measurement.runtime.rss_after_bytes = readResidentBytes();
         // Diagnostics must never change a navigation result or mask its original exception.
         try {

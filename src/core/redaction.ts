@@ -312,8 +312,8 @@ export function redactSensitiveData(value: unknown, keyHint?: string): unknown {
     return result;
 }
 
-export function serializeRedactedJson(value: unknown): string {
-    return `${JSON.stringify(redactSensitiveData(value), null, 2)}\n`;
+export function serializeRedactedJson(value: unknown, indent = 2): string {
+    return `${JSON.stringify(redactSensitiveData(value), null, indent)}\n`;
 }
 
 export function sha256RedactedJsonPayload(value: unknown): string {

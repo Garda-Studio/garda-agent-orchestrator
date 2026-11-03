@@ -6,7 +6,25 @@ import * as path from 'node:path';
 import { appendTaskEvent, readTaskTimelineBoundedJsonlTail, withTaskTimelineReadSnapshot } from '../../../src/gate-runtime/task-events';
 import { readOrderedTaskEvents } from '../../../src/gates/task-audit/task-audit-summary-lifecycle';
 import { reviewCorrectionWasSuperseded } from '../../../src/gates/next-step/next-step-review-correction-supersession';
-import { measureNextStepPhase, countNextStepArrayCopy, withNextStepMeasurement, type NextStepMeasurement } from '../../../src/core/next-step-measurement';
+import { measureNextStepPhase, countNextStepArrayCopy, countNextStepTimelineBytes, withNextStepMeasurement, type NextStepMeasurement } from '../../../src/core/next-step-measurement';
+
+test('timeline byte projections keep raw counts and cannot alter the authenticated buffer', () => {
+    const content = Buffer.from('abcdef');
+    let measurement: NextStepMeasurement | undefined;
+    withNextStepMeasurement(() => {
+        countNextStepTimelineBytes(content);
+        countNextStepTimelineBytes(content);
+    }, value => { measurement = value; }, { normalizeTimelineBytes: copy => { copy.fill(0); return 4; } });
+    assert.equal(content.toString(), 'abcdef');
+    assert.equal(measurement?.work.timeline_bytes, 12);
+    assert.equal(measurement?.work.timeline_bytes_normalized, 8);
+    withNextStepMeasurement(() => countNextStepTimelineBytes(content), value => { measurement = value; },
+        { normalizeTimelineBytes: () => { throw new Error('diagnostic failure'); } });
+    assert.equal(measurement?.work.timeline_bytes, 6);
+    assert.equal(measurement?.work.timeline_bytes_normalization_failed, 1);
+    withNextStepMeasurement(() => countNextStepTimelineBytes(content), value => { measurement = value; });
+    assert.equal(measurement?.work.timeline_bytes_normalized, undefined, 'The projection does not leak into the next invocation');
+});
 
 test('measurement counts actual direct and helper process boundaries and restores native functions', () => {
     const native = require('node:child_process') as typeof import('node:child_process');

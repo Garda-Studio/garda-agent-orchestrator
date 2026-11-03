@@ -61,7 +61,11 @@ export function workCounters(step: WalkStep): Record<string, number> {
     const result: Record<string, number> = {};
     const add = (name: string, amount: number) => { result[name] = (result[name] ?? 0) + amount; };
     for (const [key, count] of Object.entries(measurement.work)) {
-        if (key.startsWith('process:')) {
+        if (key === 'timeline_bytes_normalized') continue;
+        if (key === 'timeline_bytes' && measurement.work.timeline_bytes_normalized !== undefined
+            && !measurement.work.timeline_bytes_normalization_failed) {
+            add(key, measurement.work.timeline_bytes_normalized);
+        } else if (key.startsWith('process:')) {
             const parts = key.split(':'); add('subprocess:' + parts[2], count);
         } else if (key.startsWith('payload_read:')) {
             add('payload_reads', count);

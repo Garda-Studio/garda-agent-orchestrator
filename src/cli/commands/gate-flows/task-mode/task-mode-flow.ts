@@ -11,6 +11,7 @@ import {
     appendMandatoryTaskEvent,
     assertValidTaskId
 } from '../../../../gate-runtime/task-events';
+import { writeReviewArtifactJson } from '../../../../gate-runtime/review-artifacts';
 import type { LockHandle } from '../../../../gate-runtime/task-events-locking';
 import {
     buildTaskModeArtifact,
@@ -58,8 +59,7 @@ import {
     normalizeOptionalPath,
     removeArtifactIfExists,
     resolveDefaultMetricsPath,
-    resolvePathForWrite,
-    writeJsonArtifact
+    resolvePathForWrite
 } from '../../../gate-cli/gates-artifacts';
 import {
     parseBooleanOption
@@ -539,7 +539,9 @@ function runEnterTaskModeWithOwnershipLock(
         workflowConfigCompatibilityBaselineFiles
     });
     if (orchestratorWork || workflowConfigWork) assertProtectedTaskEntryStoreWritable(repoRoot);
-    writeJsonArtifact(artifactPath, taskModeArtifact);
+    // The pinned policy snapshot is large and is read on every navigation. Keep its
+    // full redacted JSON and authenticated contents, without repeated indentation bytes.
+    writeReviewArtifactJson(artifactPath, taskModeArtifact, { compact: true });
 
     const metricsPath = options.metricsPath
         ? requireResolvedPath(resolvePathForWrite(options.metricsPath, repoRoot), 'MetricsPath')
