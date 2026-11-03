@@ -6,6 +6,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
+import { assertDisposableCachePath, assertIsolatedTestHome } from '../isolate-compile-cache';
 
 import { buildUpdateLifecycleRunner } from '../../../src/cli/commands/shared-command-utils';
 import { writeProtectedControlPlaneManifest } from '../../../src/gates/shared/helpers';
@@ -49,8 +50,6 @@ function isNpmFixtureEnvironmentKey(key: string): boolean {
 }
 
 beforeEach(async (context) => {
-    (context as TestContext).mock.method(compileCachePath, 'resolveNodeCompileCacheRoot', () =>
-        path.join(os.tmpdir(), `garda-missing-cache-${process.pid}`));
     // Flush completed test results before the next synchronous fixture workload.
     await yieldToEventLoop();
     const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gao-offline-npm-'));
@@ -473,6 +472,39 @@ function seedActiveReviewIndexLock(bundleRoot: string) {
 
 describe('runCheckUpdate', () => {
     const repoRoot = findRepoRoot();
+    it('uses an isolated home in this process and its children', () => {
+        assertIsolatedTestHome();
+        assert.throws(() => assertDisposableCachePath(path.join(os.userInfo().homedir, '.cache', 'garda', 'node-compile')),
+            /real compile cache/);
+        const child = spawnSync(process.execPath, ['-e', "process.stdout.write(require('node:os').homedir())"], {
+            encoding: 'utf8', windowsHide: true
+        });
+        assert.equal(child.status, 0, child.stderr);
+        assert.equal(path.resolve(child.stdout), path.resolve(os.homedir()));
+        assertDisposableCachePath(path.join(child.stdout, '.cache', 'garda', 'node-compile'));
+    });
+
+    it('fails a test run when a real cache access is attempted and caught', () => {
+        const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-cache-guard-probe-'));
+        try {
+            const probe = path.join(fixtureRoot, 'guard.test.cjs');
+            fs.writeFileSync(probe, [
+                `require(${JSON.stringify(require.resolve('../isolate-compile-cache'))});`,
+                "require('node:test')('attempted access', () => {",
+                "  const root = require('node:path').join(require('node:os').userInfo().homedir, '.cache', 'garda', 'node-compile');",
+                "  try { require('node:fs').lstatSync(root); } catch { /* maintenance also catches access errors */ }",
+                '});'
+            ].join('\n'));
+            const env = { ...process.env };
+            delete env.NODE_TEST_CONTEXT;
+            const child = spawnSync(process.execPath, ['--test', probe], { encoding: 'utf8', windowsHide: true, env });
+            assert.notEqual(child.status, 0, `guard must fail the child test even when the access error is caught:\n${child.stdout}\n${child.stderr}`);
+            assert.match(`${child.stdout}\n${child.stderr}`, /test attempted to access the real compile cache/);
+        } finally {
+            fs.rmSync(fixtureRoot, { recursive: true, force: true });
+        }
+    });
+
     it('prunes the compile cache only after successful bundle replacement, bypassing the weekly marker', async (context) => {
         const sourceRoot = createMinimalSourcePathFixture(repoRoot);
         const { projectRoot, bundleRoot } = setupCheckUpdateWorkspace(repoRoot, '0.0.1');
@@ -532,6 +564,43 @@ describe('runCheckUpdate', () => {
             assert.equal(result.updateApplied, true);
             assert.equal(warnings.length, 1);
             assert.match(warnings[0], /^Compile cache maintenance:/);
+        } finally {
+            removePathRecursive(sourceRoot);
+            removePathRecursive(projectRoot);
+        }
+    });
+
+    it('keeps busy build rename failures in maintenance results without warning on update', async (context) => {
+        const sourceRoot = createMinimalSourcePathFixture(repoRoot);
+        const { projectRoot, bundleRoot } = setupCheckUpdateWorkspace(repoRoot, '0.0.1');
+        try {
+            const cacheRoot = path.join(projectRoot, 'compile-cache');
+            for (const code of ['EPERM', 'EBUSY', 'EACCES']) fs.mkdirSync(path.join(cacheRoot, code), { recursive: true });
+            context.mock.method(compileCachePath, 'resolveNodeCompileCacheRoot', () => cacheRoot);
+            const nativeFs = require('node:fs') as typeof fs;
+            const originalRename = nativeFs.renameSync;
+            context.mock.method(nativeFs, 'renameSync', (source: fs.PathLike, destination: fs.PathLike) => {
+                if (path.dirname(String(source)) === cacheRoot) {
+                    const code = path.basename(String(source));
+                    throw Object.assign(new Error(`${code} build is busy`), { code });
+                }
+                return originalRename(source, destination);
+            });
+            const warnings: string[] = [];
+            context.mock.method(console, 'warn', (message: string) => { warnings.push(message); });
+            const originalPrune = compileCacheMaintenance.pruneNodeCompileCache;
+            const prune = context.mock.method(compileCacheMaintenance, 'pruneNodeCompileCache', originalPrune);
+            const result = await runCheckUpdate({
+                targetRoot: projectRoot, bundleRoot, sourcePath: sourceRoot,
+                noPrompt: true, apply: true, trustOverride: true
+            });
+            assert.equal(result.updateApplied, true);
+            const maintenance = prune.mock.calls[0].result as compileCacheMaintenance.CompileCachePruneResult;
+            assert.equal(maintenance.error_count, 3);
+            assert.equal(maintenance.errors.length, 3);
+            assert.deepEqual(maintenance.warning_errors, []);
+            assert.deepEqual(warnings, []);
+            for (const code of ['EPERM', 'EBUSY', 'EACCES']) assert.ok(fs.existsSync(path.join(cacheRoot, code)));
         } finally {
             removePathRecursive(sourceRoot);
             removePathRecursive(projectRoot);
