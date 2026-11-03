@@ -1745,12 +1745,12 @@ export function writeReviewArtifactText(
 export function writeReviewArtifactJson(
     artifactPath: string,
     payload: unknown,
-    options: ReviewArtifactLockOptions = {}
+    options: ReviewArtifactLockOptions & { compact?: boolean } = {}
 ): ReviewArtifactWriteResult {
     const { result } = withReviewArtifactTransactionLock(path.dirname(artifactPath), () => (
         writeReviewArtifactTextUnlocked(
             artifactPath,
-            serializeRedactedJson(payload),
+            serializeRedactedJson(payload, options.compact ? 0 : 2),
             options,
             true,
             true,

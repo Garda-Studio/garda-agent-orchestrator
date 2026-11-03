@@ -5,7 +5,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { beginRouteObservation, extractRoutes, observeRouteConstruction, reachedRoutePoints, readRouteInventory, routeCoverage } from '../synthetic/engine/walk-routes';
-import { analyzeWalkMetrics, anomalyFindings, fittedGrowth, type CounterBaseline } from '../synthetic/engine/walk-metrics';
+import { analyzeWalkMetrics, anomalyFindings, fittedGrowth, workCounters, type CounterBaseline } from '../synthetic/engine/walk-metrics';
+import { walkFixtureByteNormalizer } from '../synthetic/engine/walk-byte-normalization';
 import { buildWalkReport } from '../synthetic/engine/walk-report';
 import { applicableDisturbances, artifactKind, buildSweepScenarios, captureArtifactReads, hasHumanRecovery, isActionableIntegrityRefusal, isCompletedSweepReset,
     isOutOfOrderRefusal, isUncaughtGateError, missingWalkMilestones, mutateSweepFile, sweepApplicability, walkMilestones, WRONG_GATES, wrongGateArgv,
@@ -123,6 +124,38 @@ function result(steps: WalkStep[]): WalkResult {
 const BASELINE: CounterBaseline = { schema: 1, provenance: 'Independent test budget', routes: {
     'BLOCKED/compile-gate': { 'file_hash:file': { expected: 2, tolerance: 0, constantWithEvents: true } }
 } };
+
+test('timeline byte budgets normalize fixture paths while retaining actual payload growth', () => {
+    const short = 'C:/Users/user0/AppData/Local/Temp/garda-walk-123456';
+    const long = 'C:/Users/user0/AppData/Local/Temp/long fixture ü/garda-walk-abcdef';
+    const payload = (root: string) => Buffer.from(JSON.stringify({
+        forward: root + '/events.jsonl', native: root.replace(/\//gu, '\\') + '\\task-mode.json',
+        embedded: JSON.stringify({ path: root.replace(/\//gu, '\\') + '\\artifact.json' }), other: 'retain me'
+    }));
+    const shortBytes = payload(short), longBytes = payload(long);
+    const reference = walkFixtureByteNormalizer(short)(shortBytes);
+    assert.notEqual(shortBytes.length, longBytes.length);
+    assert.equal(walkFixtureByteNormalizer(long)(longBytes), reference);
+    assert.equal(walkFixtureByteNormalizer(long)(Buffer.concat([longBytes, Buffer.from('é')])), reference + 2);
+    const history = (root: string) => Buffer.from(JSON.stringify(Array.from({ length: 2_000 }, () => root + '/event')));
+    assert.equal(walkFixtureByteNormalizer(long)(history(long)), walkFixtureByteNormalizer(short)(history(short)),
+        'Many path occurrences are counted without changing other history bytes');
+    const measured = { ...step(0), measurement: { phases_ms: {}, work: { timeline_bytes: longBytes.length,
+        timeline_bytes_normalized: reference } } };
+    assert.equal(workCounters(measured).timeline_bytes, reference);
+    const budget: CounterBaseline = { schema: 1, provenance: 'fixture', routes: {
+        'BLOCKED/compile-gate': { timeline_bytes: { expected: reference, tolerance: 0, constantWithEvents: false } }
+    } };
+    const larger = { ...measured, measurement: { phases_ms: {}, work: { timeline_bytes: longBytes.length + 2,
+        timeline_bytes_normalized: reference + 2 } } };
+    assert.ok(analyzeWalkMetrics([result([larger])], budget, false).anomalies
+        .some(entry => entry.metric === 'timeline_bytes' && entry.kind === 'counter-budget'));
+    const failed = { ...measured, measurement: { phases_ms: {}, work: { timeline_bytes: longBytes.length,
+        timeline_bytes_normalized: reference, timeline_bytes_normalization_failed: 1 } } };
+    assert.equal(workCounters(failed).timeline_bytes, longBytes.length);
+    assert.ok(analyzeWalkMetrics([result([failed])], budget, false).anomalies
+        .some(entry => entry.metric === 'timeline_bytes_normalization_failed' && entry.kind === 'missing-baseline'));
+});
 
 test('a declared handoff requires the exact terminal gate, status and guidance, even if a walk reaches DONE', () => {
     const scenario: WalkScenario = { id: 'handoff', edits: [], expectedReviews: {}, expectedModes: [],

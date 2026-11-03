@@ -138,19 +138,26 @@ test('a restart that would be refused is replaced instead of offered again', () 
         const reviewsRoot = path.join(root, 'runtime', 'reviews');
         fs.mkdirSync(reviewsRoot, { recursive: true });
         const ordinaryRestart = { label: 'Restart review cycle', command: 'gate restart-review-cycle --review-type "code"' };
-        const options = {
-            repoRoot: root, reviewsRoot, eventsRoot: path.join(root, 'runtime', 'task-events'), taskId: 'T-1', reviewType: 'code',
-            preflight: {}, preflightPath: path.join(reviewsRoot, 'T-1-preflight.json'), taskMode: null,
-            requiredReviewTypes: ['code'], ordinaryRestart
+        let ordinaryRestartBuilds = 0;
+        const options = () => {
+            ordinaryRestartBuilds += 1;
+            return {
+                repoRoot: root, reviewsRoot, eventsRoot: path.join(root, 'runtime', 'task-events'), taskId: 'T-1', reviewType: 'code',
+                preflight: {}, preflightPath: path.join(reviewsRoot, 'T-1-preflight.json'), taskMode: null,
+                requiredReviewTypes: ['code'], ordinaryRestart
+            };
         };
         const offered = { reason: 'Recover the review.', commands: [{ label: 'Restart', command: `${ordinaryRestart.command} --review-evidence-only` }] };
 
         const route = finalizeReviewEvidenceOnlyRestartRoute(offered, options);
 
         assert.deepEqual(route?.commands, [ordinaryRestart]);
+        assert.equal(ordinaryRestartBuilds, 1);
         assert.match(route?.reason ?? '', /An evidence-only restart cannot be used here: current compile-gate evidence is missing/u);
         assert.match(route?.reason ?? '', /every required review repeats in FULL/u);
         const unrelated = { reason: 'Recover the review.', commands: [ordinaryRestart] };
         assert.equal(finalizeReviewEvidenceOnlyRestartRoute(unrelated, options), unrelated);
+        assert.equal(finalizeReviewEvidenceOnlyRestartRoute(null, options), null);
+        assert.equal(ordinaryRestartBuilds, 1, 'Unrelated and absent routes must not build a restart command');
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

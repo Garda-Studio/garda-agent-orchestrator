@@ -92,7 +92,7 @@ interface EvidenceOnlyRestartRoute {
  */
 export function finalizeReviewEvidenceOnlyRestartRoute<Route extends EvidenceOnlyRestartRoute>(
     route: Route | null,
-    options: ReviewEvidenceOnlyRestartReadinessOptions & {
+    optionsForRestart: () => ReviewEvidenceOnlyRestartReadinessOptions & {
         requiredReviewTypes: readonly string[];
         dependencyGraph?: CompiledReviewDependencyGraph | null;
         ordinaryRestart: { label: string; command: string };
@@ -101,6 +101,7 @@ export function finalizeReviewEvidenceOnlyRestartRoute<Route extends EvidenceOnl
     if (!route?.commands.some((entry) => entry.command.includes(REVIEW_EVIDENCE_ONLY_FLAG))) {
         return route;
     }
+    const options = optionsForRestart();
     const readiness = readReviewEvidenceOnlyRestartReadiness(options);
     if (!readiness.ready) {
         return {
