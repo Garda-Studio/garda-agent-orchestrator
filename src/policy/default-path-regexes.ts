@@ -54,14 +54,25 @@ const CANDIDATE_1_4_4_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
 
 // These test layouts live at a repository or package root. Package containers may be
 // followed by a package name, but a source root before the layout names production.
-const TEST_LAYOUT_PREFIX = `^(?:(?!(?:${DEFAULT_RUNTIME_ROOT_NAMES})/)[^/]+/`
-    + '|(?:apps|packages|services|crates)/[^/]+/)*';
+const PACKAGE_TEST_LAYOUT_SEGMENT = '(?:apps|packages|services|crates)/[^/]+/';
+const TEST_LAYOUT_PREFIX = `^(?:(?!(?:${DEFAULT_RUNTIME_ROOT_NAMES})/)[^/]+/|${PACKAGE_TEST_LAYOUT_SEGMENT})*`;
+// A framework folder inside a feature is part of that feature. A package may
+// itself be named "features", so package container/name pairs stay together.
+const FRAMEWORK_TEST_LAYOUT_PREFIX = `^(?:(?!(?:${DEFAULT_RUNTIME_ROOT_NAMES}|features)/)[^/]+/`
+    + `|${PACKAGE_TEST_LAYOUT_SEGMENT})*`;
+const RSPEC_RUBY = `${FRAMEWORK_TEST_LAYOUT_PREFIX}spec/(?:[^/]+/)*[^/]+\\.rb$`;
+const RSPEC_FIXTURES = `${FRAMEWORK_TEST_LAYOUT_PREFIX}spec/fixtures/`;
+const CYPRESS = `${FRAMEWORK_TEST_LAYOUT_PREFIX}cypress/`;
+const SPECFLOW = `${FRAMEWORK_TEST_LAYOUT_PREFIX}[^/]+\\.specs?/`;
+const CYPRESS_PLUGINS = `${CYPRESS}plugins/`;
+const SPECFLOW_STEPS = `${SPECFLOW}(?:[^/]+/)*steps/`;
 const CUCUMBER_STEP_DEFINITIONS = `${TEST_LAYOUT_PREFIX}features/step[-_]definitions/`;
 const CUCUMBER_RUBY_SUPPORT = `${TEST_LAYOUT_PREFIX}features/support/(?:[^/]+/)*[^/]+\\.rb$`;
 const BEHAVE_STEPS = `${TEST_LAYOUT_PREFIX}features/steps/[^/]+\\.py$`;
 const BEHAVE_ENVIRONMENT = `${TEST_LAYOUT_PREFIX}features/environment\\.py$`;
 
-export const DEFAULT_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
+// The exact pre-restoration defaults are also recognized during managed updates.
+const ROUND_2_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
     ...CANDIDATE_1_4_4_TEST_PATH_REGEXES,
     // pytest fixtures and Go test data.
     '(^|/)conftest\\.py$',
@@ -76,8 +87,16 @@ export const DEFAULT_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
     `${FEATURE_TEST_NAME_GUARD}(?:[^/]+/)*test[-_]?(?:utils?|helpers?|support|kit)(?:/|\\.[^/]+$)`
 ]);
 
+export const DEFAULT_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
+    ...ROUND_2_TEST_PATH_REGEXES,
+    RSPEC_RUBY,
+    RSPEC_FIXTURES,
+    CYPRESS,
+    SPECFLOW
+]);
+
 /** Shared test helpers, harnesses and fixtures: changing one re-opens the code, refactor and test reviews. */
-export const DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES: readonly string[] = Object.freeze([
+const ROUND_2_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES: readonly string[] = Object.freeze([
     '(^|/)(?:__fixtures__|fixtures?|__mocks__|mocks?|helpers?|harness|support|setup|factories|factory|snapshots?)(?:/|\\.|-|_|$)',
     '(?:test|spec)[-_]?(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)',
     '(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)[-_]?(?:test|spec)',
@@ -98,6 +117,12 @@ export const DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES: readonly string[] = 
     CUCUMBER_RUBY_SUPPORT,
     BEHAVE_STEPS,
     BEHAVE_ENVIRONMENT
+]);
+
+export const DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES: readonly string[] = Object.freeze([
+    ...ROUND_2_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES,
+    SPECFLOW_STEPS,
+    CYPRESS_PLUGINS
 ]);
 
 export const DEFAULT_REFACTOR_PATH_REGEXES: readonly string[] = Object.freeze([
@@ -230,12 +255,12 @@ export const LEGACY_MANAGED_PATH_REGEX_DEFAULTS: Readonly<Record<string, readonl
         '/src/test/',
         '(^|/)(__tests__|tests?)/',
         '\\.(spec|test)\\.(ts|tsx|js|jsx|java|kt|go|py|rb|php)$'
-    ], CANDIDATE_1_4_4_TEST_PATH_REGEXES],
+    ], CANDIDATE_1_4_4_TEST_PATH_REGEXES, ROUND_2_TEST_PATH_REGEXES],
     'triggers.test_refactor_structural': [[
         '(^|/)(?:__fixtures__|fixtures?|__mocks__|mocks?|helpers?|harness|support|setup|factories|factory|snapshots?)(?:/|\\.|-|_|$)',
         '(?:test|spec)[-_]?(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)',
         '(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)[-_]?(?:test|spec)'
-    ]],
+    ], ROUND_2_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES],
     'triggers.refactor': [[
         '(Config|Settings|Options|Schema|Contract|Dto|DTO)[^/]*\\.(java|kt|ts|tsx|js|jsx|py|go|cs|rb|php|json|ya?ml|toml|xml)$',
         '(^|/)(config|configs?|schemas?|contracts?)(/|$)',

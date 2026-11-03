@@ -30,11 +30,10 @@ test('production features and source directories remain production when modified
         'features/steps/testkit/view.ts', 'features/support/fixtures/presenter.ts', 'features/steps/fixtures/view.ts',
         'client/features/support/qa/helpers/view.ts', 'features/catalog/features/support/fixtures/view.ts',
         'features/support/TestService.ts', 'features/support/SupportTestsDashboard.tsx',
-        'spec/models/definition.rb', 'spec/support/order.rb', 'spec/fixtures/loader.rb', 'spec/spec_helper.rb',
-        'client/spec/support/order.rb', 'packages/web/spec/fixtures/loader.rb',
-        'cypress/tree.ts', 'cypress/support/commands.js', 'cypress/plugins/index.js',
-        'client/cypress/plugins/index.ts', 'Billing.Specs/format.cs', 'Billing.Specs/Steps/FooSteps.cs',
-        'packages/billing/Billing.Specs/Steps/Workflow.cs',
+        'features/catalog/spec/support/order.rb', 'features/catalog/Billing.Specs/Steps/Workflow.cs',
+        'packages/web/features/cart/cypress/plugins/index.ts',
+        'packages/cypress/features/cart/spec/support/order.rb', 'packages/spec/features/cart/cypress/plugins/index.ts',
+        'packages/Billing.Specs/features/cart/spec/support/order.rb',
         'src/features/support/SupportChat.tsx', 'src/features/support/api/tickets.ts',
         'src/app/features/steps/Checkout.vue', 'lib/features/support/presentation/support_page.dart',
         'apps/mobile/lib/features/steps/checkout.dart', 'Sources/App/features/support/View.swift',
@@ -43,6 +42,9 @@ test('production features and source directories remain production when modified
         'src/features/spec/support/order.rb', 'src/features/spec/fixtures/order.rb',
         'src/features/cypress/tree.ts', 'packages/web/src/cypress/plugins/index.ts',
         'src/features/Billing.Specs/formatter.cs', 'backend/features/steps/workflow.py',
+        'src/spec/support/order.rb', 'app/spec/fixtures/loader.rb', 'packages/web/lib/spec/models/order.rb',
+        'src/cypress/support/commands.js', 'app/cypress/plugins/index.js',
+        'lib/Billing.Spec/Steps/Flow.cs', 'packages/billing/src/Billing.Specs/Steps/Workflow.cs',
         'deep/module/src/features/support/Support.ts', 'src/main/java/com/lab/TestCase.java',
         'src/features/support/TestBase.ts', 'src/features/support/TestService.ts',
         'src/features/support/SupportTestsDashboard.tsx', 'lib/medical/BaseBloodTest.dart',
@@ -54,6 +56,28 @@ test('production features and source directories remain production when modified
     ]) {
         assert.equal(categoryOf(file), 'production', file);
         assert.equal(categoryOf(file, 'added'), 'production', file);
+    }
+});
+
+test('root and package framework files follow leaf and shared helper remediation rules', () => {
+    for (const file of [
+        'spec/models/definition.rb', 'cypress/tree.ts', 'Billing.Spec/format.cs',
+        'Billing.Specs/format.cs', 'packages/billing/Billing.Specs/format.cs'
+    ]) {
+        assert.equal(categoryOf(file), 'leaf_test', file);
+        assert.equal(categoryOf(file, 'added'), 'leaf_test', file);
+    }
+    for (const file of [
+        'spec/support/order.rb', 'spec/spec_helper.rb', 'spec/fixtures/invoices.yml',
+        'spec/factories/users.rb', 'spec/features/support/world.rb', 'client/spec/support/order.rb',
+        'packages/web/spec/fixtures/loader.rb', 'cypress/support/commands.js', 'cypress/plugins/index.js',
+        'client/cypress/plugins/index.ts', 'Billing.Spec/Steps/Flow.cs', 'Billing.Specs/Steps/FooSteps.cs',
+        'packages/billing/Billing.Specs/Support/Steps/Workflow.cs', 'packages/features/spec/support/order.rb',
+        'apps/features/cypress/plugins/index.js', 'services/features/Billing.Specs/Steps/Flow.cs',
+        'crates/features/spec/fixtures/invoices.yml'
+    ]) {
+        assert.equal(categoryOf(file), 'shared_test_helper_or_harness', file);
+        assert.equal(categoryOf(file, 'added'), 'leaf_test', file);
     }
 });
 
@@ -84,10 +108,10 @@ test('configured Cucumber-JS support remains a test and shared helper', () => {
     assert.equal(categorize('added'), 'leaf_test');
 });
 
-test('project test patterns opt ambiguous layouts into test remediation', () => {
+test('project test patterns opt source-root framework layouts into test remediation', () => {
     const testPathRegexes = [...DEFAULT_REVIEW_TRIGGER_POLICY.test_path_regexes,
         '(^|/)spec/', '(^|/)cypress/', '(^|/)[^/]+\\.Specs/'];
-    for (const filePath of ['spec/support/money.rb', 'cypress/plugins/index.js', 'Billing.Specs/Steps/Flow.cs']) {
+    for (const filePath of ['app/spec/support/money.rb', 'src/cypress/plugins/index.js', 'src/Billing.Specs/Steps/Flow.cs']) {
         const category = reviewRemediationDeltaInternals.categorizeFile({
             filePath, operation: 'added', changedLines: 10, lineDeltaUnavailableReason: null,
             baselineStatus: 'text', currentStatus: 'text', testPathRegexes, structuralPatterns,
@@ -152,7 +176,7 @@ test('configuration inside test paths configures the test harness', () => {
     for (const file of ['src/test/resources/application.yml', 'tests/config/env.ts']) {
         assert.equal(categoryOf(file), 'shared_test_helper_or_harness', file);
     }
-    assert.equal(categoryOf('cypress/tsconfig.json'), 'global');
+    assert.equal(categoryOf('cypress/tsconfig.json'), 'shared_test_helper_or_harness');
 });
 
 test('non-configuration files under src, bin and scripts stay production and unknown files elsewhere stay ambiguous', () => {

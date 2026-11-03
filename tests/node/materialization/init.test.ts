@@ -513,6 +513,37 @@ describe('runInit', () => {
         }
     });
 
+    it('updates round-2 managed test lists independently while preserving custom lists', () => {
+        const previous = JSON.parse(fs.readFileSync(
+            path.join(repoRoot, 'tests/node/materialization/fixtures/round-2-path-defaults.json'), 'utf8'
+        ));
+        for (const customTest of [false, true]) {
+            for (const customStructural of [false, true]) {
+                const { projectRoot, bundleRoot } = setupTestWorkspace(repoRoot);
+                try {
+                    const config = JSON.parse(fs.readFileSync(path.join(bundleRoot, 'template/config/paths.json'), 'utf8'));
+                    const testPaths = customTest ? [...previous.test, '(^|/)quality/'] : previous.test;
+                    const structuralPaths = customStructural
+                        ? [...previous.test_refactor_structural, '(^|/)quality/helpers/'] : previous.test_refactor_structural;
+                    config.triggers.test = testPaths;
+                    config.triggers.test_refactor_structural = structuralPaths;
+                    const configPath = path.join(bundleRoot, 'live/config/paths.json');
+                    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+                    fs.writeFileSync(configPath, JSON.stringify(config), 'utf8');
+                    runInit({ targetRoot: projectRoot, bundleRoot, assistantLanguage: 'English',
+                        assistantBrevity: 'concise', sourceOfTruth: 'Claude' });
+                    const updated = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+                    assert.deepEqual(updated.triggers.test,
+                        customTest ? testPaths : DEFAULT_REVIEW_TRIGGER_POLICY.test_path_regexes);
+                    assert.deepEqual(updated.triggers.test_refactor_structural,
+                        customStructural ? structuralPaths : DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_structural_path_regexes);
+                } finally {
+                    fs.rmSync(projectRoot, { recursive: true, force: true });
+                }
+            }
+        }
+    });
+
     it('creates reporting files', () => {
         const { projectRoot, bundleRoot } = setupTestWorkspace(repoRoot);
         try {

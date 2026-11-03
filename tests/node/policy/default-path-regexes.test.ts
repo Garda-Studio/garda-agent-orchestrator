@@ -69,7 +69,7 @@ test('RSpec, pytest and Go test patterns keep contracts and production code unde
     assert.equal(matches('spec/openapi.yaml', DEFAULT_API_TRIGGER_REGEXES), true);
 });
 
-test('feature, spec and Cypress test layouts do not claim production source folders', () => {
+test('feature and framework test layouts do not claim production source folders', () => {
     for (const file of [
         'features/support/SupportChat.tsx', 'features/support/api/tickets.ts', 'features/steps/Checkout.vue',
         'client/features/support/index.ts', 'web/features/support/index.ts', 'packages/web/features/support/index.ts',
@@ -77,16 +77,19 @@ test('feature, spec and Cypress test layouts do not claim production source fold
         'features/steps/workflow.rb', 'features/support/setup.py', 'features/step/cart.js', 'features/support/testdata/view.ts',
         'features/steps/testkit/view.ts', 'features/support/fixtures/presenter.ts', 'features/steps/fixtures/view.ts',
         'client/features/support/qa/helpers/view.ts', 'features/catalog/features/support/fixtures/view.ts',
-        'spec/models/definition.rb', 'spec/support/order.rb',
-        'spec/fixtures/loader.rb', 'client/spec/support/order.rb', 'packages/web/spec/fixtures/loader.rb',
-        'cypress/tree.ts', 'cypress/support/commands.js', 'client/cypress/plugins/index.ts',
-        'Billing.Specs/format.cs', 'packages/billing/Billing.Specs/Steps/Workflow.cs',
+        'features/catalog/spec/support/order.rb', 'features/catalog/Billing.Specs/Steps/Workflow.cs',
+        'packages/web/features/cart/cypress/plugins/index.ts',
+        'packages/cypress/features/cart/spec/support/order.rb', 'packages/spec/features/cart/cypress/plugins/index.ts',
+        'packages/Billing.Specs/features/cart/spec/support/order.rb',
         'src/features/support/SupportChat.tsx', 'src/app/features/steps/Checkout.vue',
         'packages/web/src/features/step_definitions/Definition.ts', 'lib/features/support/presentation/support_page.dart',
         'apps/mobile/lib/features/steps/checkout.dart', 'Sources/App/features/support/View.swift',
         'src/features/environment.py', 'app/models/spec/definition.rb', 'src/features/spec/fixtures/order.rb',
         'src/features/cypress/tree.ts', 'packages/web/src/cypress/plugins/index.ts',
         'src/features/Billing.Specs/formatter.cs', 'backend/features/steps/workflow.py',
+        'src/spec/support/order.rb', 'app/spec/fixtures/loader.rb', 'packages/web/lib/spec/models/order.rb',
+        'src/cypress/support/commands.js', 'app/cypress/plugins/index.js',
+        'lib/Billing.Spec/Steps/Flow.cs', 'packages/billing/src/Billing.Specs/Steps/Workflow.cs',
         'deep/module/src/features/support/Support.ts', 'packages/web/frontend/features/steps/Page.tsx',
         'internal/features/steps/workflow.go', 'src/main/java/com/shop/features/steps/Checkout.java',
         'src/App/Features/Support/Ticket.cs', 'src/main/java/com/lab/TestCase.java',
@@ -102,7 +105,13 @@ test('feature, spec and Cypress test layouts do not claim production source fold
         'features/environment.py',
         'packages/web/features/step_definitions/cart.ts', 'client/features/support/env.rb',
         'apps/api/features/steps/login.py', 'deep/packages/web/features/support/env.rb',
-        'internal/orders/testdata/case.json', 'src/testutils/render.ts'
+        'internal/orders/testdata/case.json', 'src/testutils/render.ts',
+        'spec/models/definition.rb', 'spec/support/order.rb', 'spec/fixtures/invoices.yml',
+        'spec/features/support/world.rb', 'client/spec/support/order.rb', 'packages/web/spec/fixtures/loader.rb',
+        'cypress/tree.ts', 'cypress/support/commands.js', 'client/cypress/plugins/index.ts',
+        'Billing.Spec/format.cs', 'Billing.Specs/format.cs', 'packages/billing/Billing.Specs/Steps/Workflow.cs',
+        'packages/features/spec/support/order.rb', 'apps/features/cypress/plugins/index.js',
+        'services/features/Billing.Specs/Steps/Flow.cs', 'crates/features/spec/fixtures/invoices.yml'
     ]) {
         assert.equal(matches(file, DEFAULT_TEST_PATH_REGEXES), true, file);
     }
@@ -112,7 +121,9 @@ test('pytest conftest, Go testdata and shared Rust integration test modules are 
     for (const file of [
         'conftest.py', 'tests/api/conftest.py', 'internal/invoice/testdata/rounding.json', 'tests/common/mod.rs',
         'spec/rails_helper.rb', 'spec/shared_examples/payable.rb', 'spec/shared_contexts/logged_in.rb', 'jest.setup.ts',
-        'features/step_definitions/invoice_steps.rb', 'features/steps/login.py', 'features/support/env.rb'
+        'features/step_definitions/invoice_steps.rb', 'features/steps/login.py', 'features/support/env.rb',
+        'cypress/plugins/index.js', 'packages/web/cypress/plugins/index.ts',
+        'Billing.Spec/Steps/Flow.cs', 'packages/billing/Billing.Specs/Support/Steps/Workflow.cs'
     ]) {
         assert.equal(matches(file, DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES), true, file);
     }
@@ -143,10 +154,11 @@ test('a production feature cannot be added as a test-only scope expansion', () =
     );
     assert.equal(boundary.status, 'BLOCKED');
     assert.deepEqual(boundary.expandedNonTestFiles, [
-        'features/support/SupportChat.tsx', 'packages/web/features/support/index.ts',
-        'spec/support/money.rb', 'src/features/support/SupportChat.tsx'
+        'features/support/SupportChat.tsx', 'packages/web/features/support/index.ts', 'src/features/support/SupportChat.tsx'
     ]);
-    assert.deepEqual(boundary.allowedTestOnlyExpansionFiles, ['packages/web/features/step_definitions/cart.ts']);
+    assert.deepEqual(boundary.allowedTestOnlyExpansionFiles, [
+        'packages/web/features/step_definitions/cart.ts', 'spec/support/money.rb'
+    ]);
 });
 
 test('default dependency patterns cover manifests and lockfiles of common ecosystems', () => {
@@ -191,6 +203,15 @@ test('materialized paths template matches the shared stack-neutral defaults', ()
     assert.deepEqual(template.triggers.api, DEFAULT_API_TRIGGER_REGEXES);
     assert.deepEqual(template.triggers.dependency, DEFAULT_DEPENDENCY_TRIGGER_REGEXES);
     assert.deepEqual(template.triggers.performance, DEFAULT_PERFORMANCE_TRIGGER_REGEXES);
+});
+
+test('all round-2 test and feature patterns remain unchanged before the restored layouts', () => {
+    const previous = JSON.parse(fs.readFileSync(
+        path.join(getRepoRoot(), 'tests/node/materialization/fixtures/round-2-path-defaults.json'), 'utf8'
+    ));
+    assert.deepEqual(DEFAULT_TEST_PATH_REGEXES.slice(0, previous.test.length), previous.test);
+    assert.deepEqual(DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES.slice(0, previous.test_refactor_structural.length),
+        previous.test_refactor_structural);
 });
 
 test('update migrates only uncustomized legacy managed path patterns', () => {
