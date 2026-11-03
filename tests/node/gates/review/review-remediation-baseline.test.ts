@@ -1344,4 +1344,33 @@ describe('review remediation delta classification', () => {
             currentChangedFiles: incompleteFixture.deltaBaseFiles
         }), /delta_base/iu);
     });
+
+    it('records the baseline of a review without fix-now findings only with its delta base, and never mixes the two kinds', () => {
+        const fixture = buildFixture(createTempRoot());
+        const disposition = structuredClone(fixture.builderOptions.dispositionArtifact);
+        disposition.items = [];
+        disposition.summary = { ...disposition.summary, item_count: 0, fix_now_count: 0, blocking_count: 0 };
+        const dispositionSha256 = writeJson(fixture.builderOptions.dispositionArtifactPath, disposition);
+        const passed = { ...fixture.builderOptions, dispositionArtifact: disposition, dispositionArtifactSha256: dispositionSha256 };
+        assert.throws(() => buildReviewRemediationBaselineArtifact(passed), /at least one fix_now disposition/u,
+            'A remediation baseline still requires fix-now findings unless it is a review baseline');
+        const { deltaBase: _deltaBase, ...withoutDelta } = passed;
+        assert.throws(() => buildReviewRemediationBaselineArtifact({ ...withoutDelta, withoutFixNowItems: true }), /requires delta_base/u);
+        assert.throws(() => buildReviewRemediationBaselineArtifact({ ...fixture.builderOptions, withoutFixNowItems: true }),
+            /cannot contain a fix_now disposition/u, 'A review with fix-now findings never records a baseline without them');
+        const baseline = buildReviewRemediationBaselineArtifact({ ...passed, withoutFixNowItems: true });
+        assert.deepEqual(baseline.fix_now_items, []);
+        fs.copyFileSync(fixture.builderOptions.dispositionArtifactPath, baseline.bindings.findings_disposition.snapshot_path);
+        const baselineSha256 = writeJson(fixture.baselinePath, baseline);
+        const valid = validateReviewRemediationBaselineArtifact({ artifactPath: fixture.baselinePath, expectedArtifactSha256: baselineSha256,
+            expectedTaskId: fixture.taskId, expectedReviewType: fixture.reviewType });
+        assert.equal(valid.valid, true, valid.violations.join('\n'));
+        const forged = structuredClone(baseline);
+        forged.bindings.findings_disposition = fixture.baseline.bindings.findings_disposition;
+        const forgedSha256 = writeJson(fixture.baselinePath, forged);
+        const refused = validateReviewRemediationBaselineArtifact({ artifactPath: fixture.baselinePath, expectedArtifactSha256: forgedSha256,
+            expectedTaskId: fixture.taskId, expectedReviewType: fixture.reviewType });
+        assert.equal(refused.valid, false, 'Zero items must match the authenticated disposition');
+        assert.match(refused.violations.join(' '), /fix_now_items count 0 does not match authenticated disposition count 2/u);
+    });
 });

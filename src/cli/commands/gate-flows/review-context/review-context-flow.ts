@@ -32,6 +32,7 @@ import {
 } from '../../../../gates/review-remediation/review-remediation-review-contract';
 import { inspectTaskEventFile } from '../../../../gate-runtime/task-events';
 import { readRestartReviewClassification } from '../../../../gates/review-remediation/review-remediation-classification-evidence';
+import { validateReviewRemediationBaselineArtifact } from '../../../../gates/review-remediation/review-remediation-baseline';
 import {
     buildAcceptedCurrentPassReviewContextCommandResult,
     buildGeneratedReviewContextCommandResult,
@@ -180,6 +181,53 @@ export function buildAuthenticatedRemediationReviewExecution(options: {
     return { contract, validationAuthority };
 }
 
+/**
+ * A failed baseline review always repeats, so its lane is executable. A passed baseline review (authenticated
+ * baseline without fix-now items) is kept when the change does not reach its scope; it then authorizes the kept
+ * lanes without an execution contract of its own.
+ */
+function isKeptPassedRemediationOrigin(
+    classification: ReviewRemediationDecisionClassification,
+    lane: ReviewRemediationLaneDecision
+): boolean {
+    if (lane.mode !== 'REUSE' || lane.invalidated || classification.source !== 'delta') return false;
+    const validation = validateReviewRemediationBaselineArtifact({
+        artifactPath: classification.delta.baseline.artifact_path,
+        expectedArtifactSha256: classification.delta.baseline.artifact_sha256,
+        expectedTaskId: classification.delta.task_id,
+        expectedReviewType: classification.delta.review_type,
+        expectedReviewTreeStateSha256: classification.delta.baseline.review_tree_state_sha256
+    });
+    return validation.valid && validation.artifact?.fix_now_items.length === 0;
+}
+
+function buildKeptPassedOriginAuthority(options: {
+    taskId: string;
+    reviewType: string;
+    preflightSha256: string;
+    fullReviewScope: readonly string[];
+    authoritativeDecision: AuthoritativeReviewRemediationDecision;
+    authoritativeClassification: ReviewRemediationDecisionClassification;
+}): ReviewRemediationReviewContractValidationAuthority {
+    const authoritativeDecision = bindAuthoritativeRemediationDecisionToPreflight(
+        options.authoritativeDecision,
+        options.preflightSha256
+    );
+    return {
+        taskId: options.taskId,
+        reviewType: options.reviewType,
+        preflightSha256: options.preflightSha256,
+        // The kept origin is not reviewed again; this authority only names the decision that kept the other lanes.
+        mode: 'FULL',
+        fullReviewScope: options.fullReviewScope,
+        persistedDecisionSha256: options.authoritativeDecision.decision_sha256,
+        authoritativeDecisionSha256: options.authoritativeDecision.decision_sha256,
+        authoritativeClassificationSha256: options.authoritativeDecision.classification_sha256,
+        authoritativeDecision,
+        authoritativeClassification: options.authoritativeClassification
+    };
+}
+
 export function resolvePersistedRemediationReusePolicy(options: {
     events: Record<string, unknown>[];
     taskId: string;
@@ -314,7 +362,8 @@ export function resolvePersistedRemediationReusePolicy(options: {
                 ));
                 const authorityLane = recordedAuthorityLane
                     ? resolvePersistedReviewRemediationLaneDecision(typedClassification, recordedAuthorityLane) : null;
-                if (!authorityLane || authorityLane.mode === 'REUSE') {
+                const keptPassedOrigin = Boolean(authorityLane && isKeptPassedRemediationOrigin(typedClassification, authorityLane));
+                if (!authorityLane || (authorityLane.mode === 'REUSE' && !keptPassedOrigin)) {
                     return emptyPersistedRemediationReusePolicy({
                         blockedReason:
                             'review reuse blocked because the persisted remediation authority has no executable FULL/DELTA origin lane',
@@ -322,7 +371,14 @@ export function resolvePersistedRemediationReusePolicy(options: {
                     });
                 }
                 try {
-                    authenticatedAuthority = buildAuthenticatedRemediationReviewExecution({
+                    authenticatedAuthority = keptPassedOrigin ? buildKeptPassedOriginAuthority({
+                        taskId: options.taskId,
+                        reviewType: authorityLane.review_type,
+                        preflightSha256,
+                        fullReviewScope,
+                        authoritativeDecision: typedDecision,
+                        authoritativeClassification: typedClassification
+                    }) : buildAuthenticatedRemediationReviewExecution({
                         taskId: options.taskId,
                         reviewType: authorityLane.review_type,
                         preflightSha256,

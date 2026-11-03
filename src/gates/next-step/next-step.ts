@@ -392,9 +392,9 @@ import {
     buildRecordReviewOutputCorrectionInvocationCommand,
     buildRecordReviewOutputCorrectionTransportCommand,
     buildRecordReviewerDelegationStartedCommand,
-    buildRecordReviewResultCommand,
+    buildRecordReviewResultCommand, buildRecordFinishedReviewRecovery, buildPassedReviewRemediationRecovery,
     buildRecordReviewerInvocationCommand,
-    buildRestartReviewCycleCommand,
+    buildRestartReviewCycleCommand, resolvePassedReviewRemediationOrigin, type ScopeChangeAfterReviewRecovery, resolveReviewedTreeUpstreamReadiness, reviewerFinishedBeforeWorkspaceChange,
     buildReviewRoutingCommand,
     buildScopedDiffCommand,
     buildTaskModePathCommandParts
@@ -3983,6 +3983,73 @@ export function resolveNextStepDecisionRoute(
 
     const writeAfterReviewGate = Boolean(reviewGateAlreadyPassed && preflight && !preGuardWorkspaceReadiness.ready
         && !failedCurrentReviewStateForPreflight);
+    // A change while this cycle's reviews are under way follows the review rules (next-step-scope-change-after-review.ts).
+    // Without a finished review to record or a passed review baseline, the coherent restart below stays the route.
+    const resolveScopeChangeAfterReviewRecovery = (): ScopeChangeAfterReviewRecovery | null => {
+        if (failedCurrentReviewStateForPreflight || reviewGateAlreadyPassed || !preflight || preGuardWorkspaceReadiness.ready
+            || pendingPreflightRefresh?.nextGate !== 'restart-coherent-cycle'
+            || pendingPreflightRefresh.boundaryEventType !== 'REVIEW_PHASE_STARTED'
+            || !isTaskQueueActiveStatus(taskEntry?.status ?? null)) {
+            return null;
+        }
+        // The change can move an earlier passed review's scope, so the launch plan then names that earlier lane
+        // although a later reviewer already finished: look for the finished review in every required lane.
+        for (const finishedReviewType of requiredReviewTypes) {
+            const finishedState = reviewStates.find((candidate) => candidate.reviewType === finishedReviewType);
+            if (!finishedState?.contextExists || !finishedState.contextCurrent
+                || finishedState.reviewFindingsValidationRejected
+                || !timelineHasDelegatedReviewInvocationForCurrentContext(repoRoot, eventsRoot, taskId, finishedState)
+                || reviewStateHasCurrentRecordedEvidence(repoRoot, eventsRoot, taskId, finishedState)) {
+                continue;
+            }
+            const launch = getCurrentReviewerLaunchArtifactEvidenceForInvocation(repoRoot, eventsRoot, taskId, finishedState);
+            // record-review-result accepts the result's upstream reviews under this same condition; when it does not
+            // hold, the finished review is not recorded and the restart below repeats it in FULL (fail closed).
+            if (launch.state === 'launched' && launch.reviewOutputPath && fs.existsSync(launch.reviewOutputPath)
+                && reviewerFinishedBeforeWorkspaceChange({ repoRoot, reviewOutputPath: launch.reviewOutputPath,
+                    reviewContext: finishedState.contextPath })
+                && resolveReviewedTreeUpstreamReadiness({
+                    repoRoot, taskId, reviewType: finishedReviewType,
+                    reviewContextSha256: readReviewArtifactFileSha256(finishedState.contextPath) || '',
+                    preflightPath, preflightPayload: preflight as Record<string, unknown>, taskModePath
+                }).ready) {
+                const identity = resolveDelegatedReviewerIdentityBinding({
+                    contextReviewerIdentity: finishedState.contextReviewerIdentity || '',
+                    launchArtifactState: launch.state,
+                    launchReviewerIdentity: launch.reviewerIdentity
+                });
+                return buildRecordFinishedReviewRecovery({
+                    reviewType: finishedReviewType,
+                    command: buildRecordReviewResultCommand(repoRoot, cliPrefix, taskId, finishedReviewType,
+                        identity.reviewerIdentity, preflightCommandPath, taskModePath, launch.reviewOutputPath)
+                });
+            }
+        }
+        const originReviewType = resolvePassedReviewRemediationOrigin({ reviewsRoot, taskId, requiredReviewTypes, reviewStates });
+        if (!originReviewType) {
+            return null;
+        }
+        return buildPassedReviewRemediationRecovery({
+            originReviewType,
+            passedReviewTypes: requiredReviewTypes.filter((reviewType) => reviewStates.some((state) => (
+                state.reviewType === reviewType && state.receiptExists && !state.failed
+            ))),
+            command: buildRestartReviewCycleCommand(
+                repoRoot,
+                cliPrefix,
+                taskId,
+                taskEntry?.title || getStringField(taskMode, 'task_summary', taskId),
+                preflightCommandPath,
+                taskModePath,
+                (getPreflightRefreshCommandChangedFiles({
+                    repoRoot, preflight, taskMode, workspaceSnapshotRequest,
+                    fallbackChangedFiles: preGuardWorkspaceReadiness.currentChangedFiles
+                        ?? getPreflightRefreshChangedFiles(repoRoot, taskMode, preflight)
+                }) ?? []).filter((changedFile) => getTaskManualValidationBoundaryFiles(taskId, [changedFile]).length === 0),
+                { reviewType: originReviewType }
+            )
+        });
+    };
     const scopeCoherentRestartCommand = failedCurrentReviewStateForPreflight || writeAfterReviewGate
         || pendingPreflightRefresh?.nextGate === 'restart-coherent-cycle'
         ? buildCoherentCycleRestartCommand(
@@ -4004,6 +4071,7 @@ export function resolveNextStepDecisionRoute(
             }
         )
         : '';
+    const scopeChangeAfterReviewRecovery = resolveScopeChangeAfterReviewRecovery();
     const workspaceRefreshCommand = buildAuthenticatedScopeClassifyChangeCommand({
         repoRoot, cliPrefix, taskId, taskMode, taskModePath, preflightCommandPath,
         includePlannedScope: false, taskQueueEntries: taskEntries,
@@ -4062,10 +4130,10 @@ export function resolveNextStepDecisionRoute(
                 approvedRestartCommand: scopeCoherentRestartCommand
             }
             : null,
-        workspaceRefreshRecovery: pendingPreflightRefresh ? {
+        workspaceRefreshRecovery: scopeChangeAfterReviewRecovery ?? (pendingPreflightRefresh ? {
             ...pendingPreflightRefresh,
             command: workspaceRefreshCommands[pendingPreflightRefresh.nextGate]
-        } : null,
+        } : null),
         failedReviewRemediation: failedCurrentReviewStateForPreflight && isTaskQueueActiveStatus(taskEntry?.status ?? null)
             ? {
                 reviewType: failedCurrentReviewStateForPreflight.reviewType,

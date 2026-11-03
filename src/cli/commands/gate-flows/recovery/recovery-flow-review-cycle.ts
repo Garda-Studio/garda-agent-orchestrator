@@ -317,11 +317,12 @@ export function resolveRuntimeDecisionInputs(options: {
                 'Review telemetry does not bind an immutable remediation snapshot; FULL review is required.'
             );
         }
-        if (recordedEventDetails.receipt_sha256 && !readAuthenticatedRemediationLaneReceipt({
+        const originReceipt = recordedEventDetails.receipt_sha256 ? readAuthenticatedRemediationLaneReceipt({
             repoRoot: options.repoRoot, taskId: options.taskId, reviewType: currentReviewType,
             details: recordedEventDetails, timingEvents, trustedReceipts
-        }).authenticated) {
-            return buildFullFallback('The failed review receipt cannot be authenticated; every required review needs FULL.');
+        }) : null;
+        if (originReceipt && !originReceipt.authenticated) {
+            return buildFullFallback('The baseline review receipt cannot be authenticated; every required review needs FULL.');
         }
         const recordedReviewExecutionMode = String(
             recordedEventDetails.review_execution_mode || ''
@@ -435,7 +436,10 @@ export function resolveRuntimeDecisionInputs(options: {
                         .map(([reviewType]) => reviewType),
                     taskCriteriaChanged: modeGuards.taskCriteriaChanged,
                     policyChanged: modeGuards.policyChanged,
-                    uncertainCrossFileImpact: modeGuards.uncertainCrossFileImpact
+                    uncertainCrossFileImpact: modeGuards.uncertainCrossFileImpact,
+                    // The baseline was validated against its recorded hash by the delta classification above.
+                    originReviewPassed: originReceipt?.passed === true
+                        && Array.isArray(baseline.fix_now_items) && baseline.fix_now_items.length === 0
                 },
                 classification: {
                     source: 'delta',

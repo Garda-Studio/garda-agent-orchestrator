@@ -23,32 +23,39 @@ export const ECONOMY_RULES = Object.freeze({
     'first-review': 'A review first required after a code, test or criteria change has not run yet: one FULL.',
     untouched: 'Nothing reached the review (no code, criteria or evidence of it changed): kept, not repeated.',
     documents: 'Only documents changed: no review; nothing else repeats.',
-    'outside-scope': 'Passed review, fix outside its scope: kept, not repeated.',
-    'small-fix': 'Passed review, small fix inside its scope: DELTA.',
-    'large-fix': 'Passed review, large fix inside its scope: FULL.',
+    'outside-scope': 'Passed review (or a finished one not yet recorded), fix outside its scope: kept, not repeated.',
+    'small-fix': 'Passed review (or a finished one not yet recorded), small fix inside its scope: DELTA.',
+    'large-fix': 'Passed review (or a finished one not yet recorded), large fix inside its scope: FULL.',
     criteria: 'Task criteria or review policy changed: everything FULL.',
     'broken-report': 'Broken reviewer report: the same open reviewer corrects it; no new launch.',
-    'lost-evidence': 'Lost or broken review evidence, no code change: only that lane and lanes depending on it repeat. The rule names no mode.'
+    'lost-evidence': 'Lost or broken review evidence, no code change: only that lane and lanes depending on it repeat. The rule names no mode.',
+    'lost-evidence-with-fix': 'A code or test edit together with lost evidence of a review: that review repeats once in FULL; the edit follows '
+        + 'the rules for the other reviews.',
+    'task-evidence': 'Task evidence that belongs to no review was lost: no review repeats, only that evidence is rebuilt.',
+    reset: 'The task was reset: passed reviews are not kept, every review that ran repeats once in FULL.'
 } as const);
 export type EconomyRule = keyof typeof ECONOMY_RULES;
 
 /**
  * Cases the operator's rules do not decide. The widest answer to any of them repeats each review that already ran
  * once in FULL; a planned review still runs once. Launches beyond that are judged under every answer, launches
- * between the strict bound and the widest answer stay unjudged until the operator answers.
+ * between the strict bound and the widest answer stay unjudged until the operator answers. None is open now.
  */
-export const ECONOMY_QUESTIONS = Object.freeze({
-    'unrecorded-review': 'A reviewer had finished, but its result was not yet recorded when a code or test edit arrived. Is its report recorded '
-        + 'and the edit handled like a fix after a passed review (kept outside its scope, DELTA inside when small), or does the review count '
-        + 'as not run yet and repeat in FULL?',
-    'edit-with-lost-evidence': 'A code or test edit arrived together with lost or broken evidence of a review that already ran. Is the fix '
-        + 'unauthenticated, so every review that ran repeats in FULL, or does only the lane that lost its evidence repeat while the edit counts '
-        + 'as an ordinary fix for the other lanes (kept outside their scope, DELTA inside when small)?',
-    'task-evidence': 'Evidence that belongs to no review lane was lost, corrupted or made stale. Which reviews that already ran may repeat, '
-        + 'and in which mode? Answer per artifact.',
-    'task-reset': 'The task was reset after reviews ran. Do passed reviews survive the reset, or does every review run FULL again?'
+export const ECONOMY_QUESTIONS: Readonly<Record<string, string>> = Object.freeze({});
+export type EconomyQuestion = string;
+
+/**
+ * The operator's answers (2 November 2026) to the questions this bound once left open; each is a rule above.
+ * The bound applies them; they never widen what the rules allow.
+ */
+export const ECONOMY_ANSWERS = Object.freeze({
+    'unrecorded-review': 'A finished but unrecorded review, then a code or test edit, is a passed review followed by a fix: its result '
+        + 'is recorded against the tree it reviewed and the edit follows outside-scope / small-fix / large-fix.',
+    'task-evidence': 'Task evidence not tied to a review (full-suite-validation.json, preflight.json) is lost: no review repeats.',
+    'edit-with-lost-evidence': 'A code edit together with lost evidence of one review: only that review repeats in FULL; the edit follows '
+        + 'the rules for the other reviews.',
+    'task-reset': 'A task reset keeps no passed review: every review repeats.'
 } as const);
-export type EconomyQuestion = keyof typeof ECONOMY_QUESTIONS;
 /** The widest answer to every question, for a review that already ran. */
 const WIDEST_ANSWER = Object.freeze({ repeats: 1, modes: Object.freeze(['FULL', 'DELTA'] as ReviewMode[]) });
 
@@ -189,17 +196,17 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
     const criteria = parsed.some(entry => entry.kind === 'change-criteria');
     const onlyDocuments = parsed.some(entry => entry.kind === 'edit-document') && !fixKinds.length;
     const baselineLanes = [...new Set(facts.reviews.map(review => review.lane))];
-    const lost = new Set<string>(), broken = new Set<string>(), taskQuestions: string[] = [];
+    const lost = new Set<string>(), broken = new Set<string>();
+    let reset = false, taskEvidence = false;
     for (const { kind, target } of parsed) {
-        if (kind === 'reset-task') taskQuestions.push('task-reset');
+        if (kind === 'reset-task') reset = true;
         if (!['delete-artifact', 'corrupt-artifact', 'stale-artifact'].includes(kind)) continue;
         const lane = artifactLane(target, baselineLanes);
-        if (!lane) taskQuestions.push('task-evidence:' + artifactRole(target));
+        if (!lane) taskEvidence = true;
         else if (kind !== 'delete-artifact' && isOpenReviewerReport(target) && laneState(lane, step, facts) === 'unrecorded') broken.add(lane);
         else lost.add(lane);
     }
     const reopened = new Set([...lost].flatMap(lane => dependents(lane, facts.dependencies)));
-    const lostAfterReview = fixKinds.length > 0 && [...lost].some(lane => laneState(lane, step, facts) !== 'pending');
     return [...new Set([...baselineLanes, ...reached, ...extraLanes])].map((lane): LaneBound => {
         const state = laneState(lane, step, facts);
         const planned = facts.reviews.filter(review => review.lane === lane && review.launched >= step).map(review => ({ mode: review.mode }));
@@ -211,6 +218,8 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
         if (state === 'pending') return keep('not-run');
         const strict = ((): LaneBound => {
             if (criteria) return { ...keep('criteria'), repeats: 1, modes: ['FULL'] };
+            if (reset) return { ...keep('reset'), repeats: 1, modes: ['FULL'] };
+            if (lost.has(lane) && fixKinds.length) return { ...keep('lost-evidence-with-fix'), repeats: 1, modes: ['FULL'] };
             if (reopened.has(lane)) return { ...keep('lost-evidence'), repeats: 1, modes: ['FULL', 'DELTA'] };
             if (reached.has(lane)) {
                 const before = facts.reviews.filter(review => review.lane === lane && review.launched < step).reverse();
@@ -219,10 +228,10 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
                     ? { ...keep('small-fix'), repeats: 1, modes: ['DELTA'] } : { ...keep('large-fix'), repeats: 1, modes: ['FULL'] };
             }
             if (broken.has(lane)) return keep('broken-report');
-            return keep(fixKinds.length ? 'outside-scope' : onlyDocuments ? 'documents' : 'untouched');
+            return keep(fixKinds.length ? 'outside-scope' : onlyDocuments ? 'documents' : taskEvidence ? 'task-evidence' : 'untouched');
         })();
-        const questions = criteria ? [] : [...taskQuestions, ...lostAfterReview ? ['edit-with-lost-evidence'] : [],
-            ...state === 'unrecorded' && fixKinds.length ? ['unrecorded-review'] : []];
+        // Every question is answered (ECONOMY_ANSWERS); a new one would be listed here for the lanes it concerns.
+        const questions: string[] = [];
         // A question matters only where its widest answer allows more than the strict bound.
         const moot = strict.repeats >= WIDEST_ANSWER.repeats && strict.modes.includes('FULL');
         return { ...strict, questions: moot ? [] : questions };

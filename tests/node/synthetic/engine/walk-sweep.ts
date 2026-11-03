@@ -318,6 +318,10 @@ export function mutateSweepFile(root: string, disturbance: SweepDisturbance): vo
     if (disturbance.kind in SWEEP_EDITS) {
         const edit = SWEEP_EDITS[disturbance.kind as keyof typeof SWEEP_EDITS];
         fs.appendFileSync(path.join(root, edit.path), edit.append);
+        // The edit happens now on the stand's clock, the clock the modeled reviewer's output and the gates use; the
+        // file system would otherwise stamp the machine's clock, which lags behind the reviewer's simulated work.
+        const now = new Date();
+        fs.utimesSync(path.join(root, edit.path), now, now);
     } else if (disturbance.kind === 'change-criteria') {
         const file = path.join(root, 'TASK.md');
         fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('Change the status renderer', 'Change the status renderer and reject empty status'));

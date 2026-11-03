@@ -2295,10 +2295,16 @@ describe('gates command review result - normalization', () => {
                     fixture.reviewsRoot,
                     `${scenario.taskId}-code-remediation-baseline.json`
                 );
-                assert.equal(
-                    fs.existsSync(remediationBaselinePath),
-                    scenario.expectedAction === 'fix_now'
-                );
+                if (scenario.expectedAction === 'fix_now') {
+                    assert.equal(fs.existsSync(remediationBaselinePath), true);
+                } else if (fs.existsSync(remediationBaselinePath)) {
+                    // A review without fix-now findings may record its reviewed content as the baseline of a later
+                    // fix; it never carries a fix-now item and always binds that content (delta_base).
+                    const baseline = JSON.parse(fs.readFileSync(remediationBaselinePath, 'utf8'));
+                    assert.deepEqual(baseline.fix_now_items, []);
+                    assert.equal(baseline.path_line_inventory.length, 0);
+                    assert.ok(baseline.delta_base, 'a baseline without fix-now items binds the reviewed content');
+                }
                 if (scenario.expectedAction === 'fix_now') {
                     const baseline = JSON.parse(fs.readFileSync(remediationBaselinePath, 'utf8'));
                     const reviewContext = JSON.parse(fs.readFileSync(fixture.reviewContextPath, 'utf8'));

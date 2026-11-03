@@ -72,7 +72,7 @@ export interface NextStepPreGuardRoutingOptions {
     } | null;
     workspaceReadiness: NextStepWorkspaceReadinessState;
     workspaceRefreshCommand: string;
-    workspaceRefreshRecovery?: { nextGate: string; reason: string; command: string } | null;
+    workspaceRefreshRecovery?: { nextGate: string; reason: string; command: string; title?: string; label?: string } | null;
     /** The workspace changed after REVIEW_GATE_PASSED without an authenticated remediation transition. */
     writeAfterReviewGate?: { changedFiles: readonly string[]; detail: string; approvedRestartCommand: string } | null;
     failedReviewRemediation?: {
@@ -207,9 +207,9 @@ export function resolveNextStepPreGuardRoute(
         return {
             status: 'BLOCKED',
             nextGate: options.workspaceRefreshRecovery.nextGate,
-            title: 'Prepare the diagnostic sequence before refreshing workspace scope.',
+            title: options.workspaceRefreshRecovery.title || 'Prepare the diagnostic sequence before refreshing workspace scope.',
             reason: `${options.workspaceRefreshRecovery.reason} ${options.workspaceReadiness.reason}`,
-            commands: [buildCommand('Refresh current task cycle', options.workspaceRefreshRecovery.command)]
+            commands: [buildCommand(options.workspaceRefreshRecovery.label || 'Refresh current task cycle', options.workspaceRefreshRecovery.command)]
         };
     }
 

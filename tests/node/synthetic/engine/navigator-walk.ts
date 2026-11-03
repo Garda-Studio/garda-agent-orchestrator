@@ -460,6 +460,24 @@ export function fillProviderValues(command: string, reviewer: string, fixedFiles
         .replace(/<analysis>/gu, 'the synthetic fix stays inside ' + fixedFiles.join(', ') + ' and needs the reviewed lanes only');
 }
 
+/**
+ * A reviewer cites only its evidence location domain, the context's FILE obligations, as its prompt contract
+ * says. A DELTA domain holds only the fix's files of that lane, so a citation of another task file moves to the
+ * first domain file (a non-document one first). Citations already in the domain stay as they are.
+ */
+function citeEvidenceDomain(report: Record<string, unknown>, contextPath: string): void {
+    const context = JSON.parse(fs.readFileSync(contextPath, 'utf8')) as { coverage_contract: { obligations: Array<{ kind: string; target: string }> } };
+    const domain = context.coverage_contract.obligations.filter(obligation => obligation.kind === 'file').map(obligation => obligation.target);
+    const cited = domain.find(target => !/\.md$/u.test(target)) ?? domain[0];
+    if (!cited) return;
+    const findings = report.findings as Record<string, Array<{ evidence?: Array<{ location: string }> }>>;
+    const notes = report.validation_notes as Array<{ evidence: Array<{ location: string }> }>;
+    const ledger = report.coverage_ledger as { entries: Array<{ evidence: Array<{ location: string }> }> };
+    for (const evidence of [...notes, ...ledger.entries, ...Object.values(findings).flat()].flatMap(item => item.evidence ?? [])) {
+        if (!domain.includes(evidence.location.replace(/:\d+$/u, ''))) evidence.location = cited + ':1';
+    }
+}
+
 /** A reviewer confirms the focused test run itself: the ledger entry cites the test and quotes its output. */
 function resolveValidationCases(repoRoot: string, report: Record<string, unknown>, contextPath: string): void {
     const ledger = report.coverage_ledger as { entries: Array<{ obligation_id: string; evidence: Array<{ location: string }>; case_resolution?: unknown }> };
@@ -501,6 +519,7 @@ function writeReviewerReport(repoRoot: string, command: string, lane: string, co
         }
         if (scenario?.findingSeverity === 'low') { findings.low = findings.high; findings.high = []; }
     }
+    citeEvidenceDomain(report, contextPath);
     resolveValidationCases(repoRoot, report, contextPath);
     const outputPath = path.resolve(repoRoot, String(launch.review_output_path || ''));
     // Documents are no review evidence, so the reviewer cites the code even when a document changed first.

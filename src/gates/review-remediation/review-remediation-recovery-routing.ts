@@ -135,6 +135,11 @@ export interface ReviewRemediationModePolicyValidationInputs {
     scopeReviewTypes?: readonly string[] | null;
     /** Other reviews that passed on the tree the failed review saw, within the DELTA chain limit. */
     deltaReadyReviewTypes?: readonly string[];
+    /**
+     * The baseline review itself passed (authenticated receipt, baseline without fix-now items). It then repeats
+     * only when the fix reaches its scope, like every other passed review.
+     */
+    originReviewPassed?: boolean;
     taskCriteriaChanged: boolean;
     policyChanged: boolean;
     uncertainCrossFileImpact: boolean;
@@ -627,7 +632,8 @@ export function resolveAuthoritativeReviewRemediationDecision(
                     currentReviewType,
                     requiredReviews: options.requiredReviews,
                     reviewExecutionPolicyMode: options.reviewExecutionPolicyMode,
-                    reviewDependencyGraph: options.reviewDependencyGraph
+                    reviewDependencyGraph: options.reviewDependencyGraph,
+                    originReviewPassed: options.modePolicyValidationInputs?.originReviewPassed === true
                 });
                 const scopeReviewTypes = resolveReviewRemediationScopeReviewTypes(delta.mode_policy_assessment);
                 invalidatedReviewTypes = requiredReviewTypes.filter((reviewType) => (
