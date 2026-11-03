@@ -12,8 +12,10 @@ import {
 } from './check-update-bundle-sync';
 import { acquireUpdateSource } from './check-update-source';
 import { type CheckUpdateOptions, type CheckUpdateResult } from './check-update-types';
+import { traceUpdateProgress } from '../update/update-progress';
 
 export async function runCheckUpdate(options: CheckUpdateOptions): Promise<CheckUpdateResult> {
+    traceUpdateProgress('check:validate');
     const {
         targetRoot,
         bundleRoot,
@@ -56,6 +58,7 @@ export async function runCheckUpdate(options: CheckUpdateOptions): Promise<Check
 
     const timestamp = getTimestamp();
     const syncBackupRoot = path.join(deployedBundleRoot, 'runtime', 'bundle-backups', timestamp);
+    traceUpdateProgress('check:acquire-source');
     const source = await acquireUpdateSource({
         deployedBundleRoot,
         packageSpec,
@@ -114,12 +117,14 @@ export async function runCheckUpdate(options: CheckUpdateOptions): Promise<Check
         const latestVersion = readLatestSourceVersionOrThrow(source.sourceRoot, effectiveDiagnosticSource, effectiveDiagnosticTool);
         result.latestVersion = latestVersion;
 
+        traceUpdateProgress('check:compare-source');
         applyUpdateAvailabilitySnapshot(
             result,
             evaluateUpdateAvailability(currentVersion, latestVersion, source.sourceType, source.sourceRoot, deployedBundleRoot)
         );
 
         if (result.updateAvailable && apply) {
+            traceUpdateProgress('check:apply');
             await applyAvailableUpdate({
                 normalizedTarget,
                 deployedBundleRoot,
@@ -142,5 +147,6 @@ export async function runCheckUpdate(options: CheckUpdateOptions): Promise<Check
         source.cleanup();
     }
 
+    traceUpdateProgress('check:complete');
     return result;
 }

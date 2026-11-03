@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import '../isolate-compile-cache';
 
 import { readRuntimeMutationGeneration, RuntimeMutationGenerationError } from '../../../src/gate-runtime/runtime-mutation-generation';
 import {
@@ -333,6 +334,10 @@ const NON_CANONICAL_MUTATION_CAPABILITIES = Object.freeze({
         sourceMarker: 'readPreservableCompileGateCommandFromFile(',
         boundary: 'read-only transitive dependency plus project-tree update stages outside the six toxin roots'
     },
+    'src/lifecycle/update/update-progress.ts': {
+        sourceMarker: 'fs.writeSync(2,',
+        boundary: 'opt-in diagnostic writes to caller-controlled stderr fd 2; runtime artifact writers are classified separately'
+    },
     'src/lifecycle/update/update-git.ts': {
         sourceMarker: 'mkdtempSync(',
         boundary: 'temporary Git acquisition workspace outside the six toxin roots'
@@ -398,7 +403,9 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // 2026-10-28 independent rule-refresh audit: 115 bounded files / 27 edges; new report store owns backup/report writes.
 // 2026-11-03 compile cache audit: 116 bounded files / 27 edges; the weekly Node compile cache reset writes only the user cache;
 // update-availability-source only reads the bundle version from the now mutation-capable bundle sync module.
-const BOUNDED_MUTATION_SURFACE_SHA256 = 'eab5cf1764a8946dbaf148c175bcb2396f77a15723182779aa267ef3ec4570ad';
+// 2026-11-03 update diagnostics and cache audit: 117 bounded files / 27 edges; progress writes only to stderr;
+// busy cache rename errors remain advisory and update reporting excludes them from console warnings.
+const BOUNDED_MUTATION_SURFACE_SHA256 = '915051b7cd0dddc4a8b1314f8cd130e16cfc1a8fd086d5357946f8c77d9ec515';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',

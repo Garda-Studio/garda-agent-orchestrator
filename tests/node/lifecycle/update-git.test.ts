@@ -5,6 +5,7 @@ import fsNative from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import * as childProcess from 'node:child_process';
+import '../isolate-compile-cache';
 
 import { runUpdateFromGit, buildGitCloneArgs, cloneGitUpdateSource } from '../../../src/lifecycle/update-git';
 import { assertGitUpdateTransport, createIsolatedGitEnvironment, verifyGitUpdateSource } from '../../../src/lifecycle/update/update-git-source-verification';

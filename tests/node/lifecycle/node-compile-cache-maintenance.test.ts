@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as childProcess from 'node:child_process';
 import { performance } from 'node:perf_hooks';
+import '../isolate-compile-cache';
 import { resolveNodeCompileCacheRoot } from '../../../src/bin/garda/node-compile-cache-path';
 import { pruneNodeCompileCache } from '../../../src/lifecycle/runtime-policy/node-compile-cache-maintenance';
 
@@ -92,6 +93,50 @@ describe('pruneNodeCompileCache', () => {
             assert.equal(nextWeek.renamed_directory_count, 1);
             assert.deepEqual(nextWeek.errors, []);
             assert.deepEqual(fs.readdirSync(fixture.cacheRoot), ['.garda-prune-2027-W01']);
+        } finally { fixture.cleanup(); }
+    });
+
+    it('counts busy build renames, keeps the weekly claim, and retries next week', (t) => {
+        const fixture = cacheFixture();
+        try {
+            const codes = ['EPERM', 'EBUSY', 'EACCES'];
+            for (const code of codes) seedFile(path.join(fixture.cacheRoot, code));
+            const originalRename = nativeFs.renameSync;
+            let busy = true;
+            const rename = t.mock.method(nativeFs, 'renameSync', (source: fs.PathLike, destination: fs.PathLike) => {
+                const code = path.basename(String(source));
+                if (busy && codes.includes(code)) throw Object.assign(new Error(`${code} rename blocked`), { code });
+                return originalRename(source, destination);
+            });
+            const first = pruneNodeCompileCache(fixture.options);
+            assert.equal(first.error_count, 3);
+            assert.equal(first.errors.length, 3);
+            assert.deepEqual(first.warning_errors, []);
+            assert.equal(first.renamed_directory_count, 0);
+            assert.ok(fs.existsSync(path.join(fixture.cacheRoot, '.garda-prune-2026-W45')));
+            assert.equal(pruneNodeCompileCache(fixture.options).skipped_reason, 'already_ran_this_week');
+            assert.equal(rename.mock.callCount(), 3);
+            busy = false;
+            const nextWeek = pruneNodeCompileCache({ ...fixture.options, now: new Date('2026-11-09T12:00:00Z') });
+            assert.equal(nextWeek.renamed_directory_count, 3);
+            assert.equal(nextWeek.error_count, 0);
+            assert.ok(codes.every(code => !fs.existsSync(path.join(fixture.cacheRoot, code))));
+        } finally { fixture.cleanup(); }
+    });
+
+    it('keeps unexpected rename errors reportable even after the error details fill up', (t) => {
+        const fixture = cacheFixture();
+        try {
+            for (let index = 0; index < 12; index++) seedFile(path.join(fixture.cacheRoot, `busy-${index}`));
+            seedFile(path.join(fixture.cacheRoot, 'unexpected'));
+            t.mock.method(nativeFs, 'renameSync', (source: fs.PathLike) => {
+                const code = path.basename(String(source)) === 'unexpected' ? 'EIO' : 'EBUSY';
+                throw Object.assign(new Error(`${code} rename blocked`), { code });
+            });
+            const result = pruneNodeCompileCache(fixture.options);
+            assert.equal(result.error_count, 13);
+            assert.equal(result.errors.length, 10);
+            assert.deepEqual(result.warning_errors, ['EIO rename blocked']);
         } finally { fixture.cleanup(); }
     });
 
@@ -253,11 +298,12 @@ describe('pruneNodeCompileCache', () => {
             seedFile(path.join(fixture.cacheRoot, '.garda-trash-old'));
             const originalOpen = nativeFs.openSync;
             t.mock.method(nativeFs, 'openSync', (...args: Parameters<typeof fs.openSync>) => {
-                if (String(args[0]).includes('.garda-prune-')) throw new Error('marker denied');
+                if (String(args[0]).includes('.garda-prune-')) throw Object.assign(new Error('marker denied'), { code: 'EACCES' });
                 return Reflect.apply(originalOpen, nativeFs, args);
             });
             const result = pruneNodeCompileCache(fixture.options);
             assert.equal(result.error_count, 1);
+            assert.deepEqual(result.warning_errors, ['marker denied']);
             assert.equal(result.removed_entry_count, 2);
             assert.deepEqual(trashNames(fixture.cacheRoot), []);
         } finally { fixture.cleanup(); }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import '../isolate-compile-cache';
 import * as filesystem from '../../../src/core/filesystem';
 import { getLifecycleOperationLockPath } from '../../../src/lifecycle/common';
 
@@ -241,7 +242,7 @@ describe('daily retention maintenance', () => {
             assert.ok(renameObserved);
             assert.deepEqual(result.compile_cache, {
                 renamed_directory_count: 2, removed_entry_count: 3, removed_directory_count: 2,
-                removed_logical_bytes: 3, skipped_reason: null, errors: [], error_count: 0
+                removed_logical_bytes: 3, skipped_reason: null, errors: [], error_count: 0, warning_errors: []
             });
             const report = JSON.parse(fs.readFileSync(result.report_path, 'utf8'));
             assert.deepEqual(report.compile_cache, result.compile_cache);

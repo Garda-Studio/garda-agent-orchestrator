@@ -38,6 +38,7 @@ import { writeUpdateReport, buildUpdateResult } from './update-reporting';
 import { assertNoRuntimeLocksBeforeUpdateApply } from '../lock/runtime-lock-preflight';
 import { assertUpdateApplyAllowedInSwitchMode } from './update-off-mode';
 import { assertLifecycleLockHandoff } from '../lock/lifecycle-lock-handoff';
+import { traceUpdateProgress } from './update-progress';
 
 interface RollbackRecord {
     relativePath: string;
@@ -252,6 +253,7 @@ function runValidatedUpdate(
         contractMigrationRunner = null,
         trustContext = null
     } = options;
+    traceUpdateProgress('lifecycle:resolve-sources');
     const sources = resolveUpdateSources(normalizedTarget, initAnswersPath, bundleRoot);
     const timestamp = getTimestamp();
     const rollbackSnapshotRelativePath = `${resolveBundleName()}/runtime/update-rollbacks/update-${timestamp}`;
@@ -296,6 +298,7 @@ function runValidatedUpdate(
     if (!dryRun) {
         if (options.lifecycleLockHandoff !== undefined) assertLifecycleLockHandoff(normalizedTarget, options.lifecycleLockHandoff);
         ensureContainedDirectory(normalizedTarget, path.dirname(rollbackSnapshotPath));
+        traceUpdateProgress('lifecycle:snapshot');
         const rollbackItems = getUpdateRollbackItems(normalizedTarget, sources.initAnswersResolvedPath);
         rollbackRecords = createRollbackSnapshot(normalizedTarget, rollbackSnapshotPath, rollbackItems) as RollbackRecord[];
         bindPreSyncBundleToSnapshot(normalizedTarget, bundleRoot, rollbackSnapshotPath, rollbackRecords, options.lifecycleLockHandoff);
@@ -306,6 +309,7 @@ function runValidatedUpdate(
         removeRetiredPublicBundleAssets(normalizedTarget, bundleRoot);
     }
 
+    traceUpdateProgress('lifecycle:pipeline');
     const stageResult = executeUpdatePipelineStages({
         normalizedTarget,
         bundleRoot,
@@ -334,6 +338,7 @@ function runValidatedUpdate(
         };
 
     if (!dryRun) {
+        traceUpdateProgress('lifecycle:report');
         writeUpdateReport(updateReportPath, {
             normalizedTarget,
             initAnswersResolvedPath: sources.initAnswersResolvedPath,

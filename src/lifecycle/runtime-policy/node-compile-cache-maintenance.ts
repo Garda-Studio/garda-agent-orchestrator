@@ -37,20 +37,23 @@ export interface CompileCachePruneResult {
     skipped_reason: string | null;
     errors: string[];
     error_count: number;
+    warning_errors: string[];
 }
 
 function emptyResult(): CompileCachePruneResult {
     return {
         renamed_directory_count: 0, removed_entry_count: 0, removed_directory_count: 0,
-        removed_logical_bytes: 0, skipped_reason: null, errors: [], error_count: 0
+        removed_logical_bytes: 0, skipped_reason: null, errors: [], error_count: 0, warning_errors: []
     };
 }
 
-function recordError(result: CompileCachePruneResult, error: unknown): void {
+function recordError(result: CompileCachePruneResult, error: unknown, advisory = false): void {
     result.error_count += 1;
+    const message = (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MESSAGE_LIMIT);
     if (result.errors.length < ERROR_DETAIL_LIMIT) {
-        result.errors.push((error instanceof Error ? error.message : String(error)).slice(0, ERROR_MESSAGE_LIMIT));
+        result.errors.push(message);
     }
+    if (!advisory && result.warning_errors.length < ERROR_DETAIL_LIMIT) result.warning_errors.push(message);
 }
 
 function utcIsoWeek(now: Date): string {
@@ -99,7 +102,13 @@ function resetBuilds(root: ContainedDestination, week: string, result: CompileCa
                 const trash = bindContainedDestination(root.root, path.join(root.path, `${TRASH_PREFIX}${randomUUID()}`));
                 assertContainedDestination(binding);
                 assertContainedDestination(trash);
-                fs.renameSync(binding.path, trash.path);
+                try {
+                    fs.renameSync(binding.path, trash.path);
+                } catch (error: unknown) {
+                    const code = (error as NodeJS.ErrnoException | null)?.code;
+                    recordError(result, error, code === 'EPERM' || code === 'EBUSY' || code === 'EACCES');
+                    continue;
+                }
                 result.renamed_directory_count++;
             } catch (error: unknown) {
                 recordError(result, error);
