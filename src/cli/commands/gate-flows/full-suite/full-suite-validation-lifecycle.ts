@@ -190,6 +190,9 @@ export async function writeArtifactThenEmitMandatoryFullSuiteEvent(
         await appendFullSuiteValidationLifecycleEvent(repoRoot, eventsRoot, taskId, status, {
             ...details,
             ...(isPlainRecord(artifact) && artifact.report_attempts !== undefined ? { report_attempts: artifact.report_attempts } : {}),
+            // Bind the published bytes to the authenticated event before promotion. This also lets
+            // consumers distinguish a genuine rebuilt result from an edited mutable artifact.
+            artifact_sha256: gateHelpers.fileSha256(pendingArtifactPath),
             artifact_transaction_id: transactionId
         });
     } catch (error: unknown) {

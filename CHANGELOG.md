@@ -75,6 +75,7 @@
 
 ### More reliable reviews and recovery
 
+- Rebuilding lost preflight or passing validation evidence for the same files now keeps passed reviews when the original evidence can be verified.
 - A file changed after the required reviews passed no longer starts a new review cycle automatically. Navigation names the files and asks the agent to revert the change and continue closing, or to tell the user when the change is truly necessary. `restart-coherent-cycle` then runs a new review cycle only with the user's approval (`--review-restart-approved yes` and an approval time no older than ten minutes), records that approval, and refuses without it. Recovery of lost evidence with an unchanged workspace needs no approval.
 - Lost review context with a surviving receipt starts fresh ordered reviews instead of repeatedly rebuilding context or silently reusing reconstructed bindings. A recorded dependency-order failure also names the coherent-cycle restart; its ordering check stays in force.
 - Missing or corrupt reviewer launch controls now name operator recovery, and lost prompt inputs name the applicable context or failed-launch recovery. Timing, immutable-launch and invalid findings refusals retain their checks and give concrete guidance. Required-review lifecycle refusals retain their recovery instruction even when diagnostic output is truncated.

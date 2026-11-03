@@ -7,6 +7,8 @@ import { freezeProjectValidationAdmission } from '../../../../gates/project-vali
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isPlainRecord } from '../../../../core/records';
+import { readValidationFile } from '../../../../core/project-validation-identity';
+import { preflightSnapshotPath, readLostPreflightSnapshot, restoredPreflightText } from '../../../../gates/preflight/preflight-restoration';
 import { hasAuthenticatedZeroDiffAuditScope } from '../../../../gates/next-step/next-step-preflight-workspace-readiness';
 import {
     emitMandatoryPreflightFailedEvent,
@@ -407,14 +409,29 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
     const orchestratorRoot = resolveOrchestratorRoot(repoRoot);
     const resolvedTaskId = gateHelpers.resolveTaskId(options.taskId || '', options.outputPath || '');
     const resolvedTaskModePath = String(options.taskModePath || '');
-    if (resolvedTaskId) {
-        assertValidTaskId(resolvedTaskId);
+    if (resolvedTaskId) assertValidTaskId(resolvedTaskId);
+    let lostPreflight: ReturnType<typeof readLostPreflightSnapshot> = null;
+    try {
+        const candidateOutputPath = resolveClassifyChangeOutputPath(repoRoot, resolvedTaskId || null, options.outputPath);
+        if (resolvedTaskId && candidateOutputPath) {
+            lostPreflight = readLostPreflightSnapshot(repoRoot, resolvedTaskId, candidateOutputPath);
+        }
+    } catch {
+        // The ordinary classification path records and reports invalid destinations or evidence below.
+    }
+    let started = false;
+    const emitStarted = (): void => {
+        if (!resolvedTaskId || started) return;
         const includeUntrackedForStart = parseBooleanOption(options.includeUntracked, options.useStaged ? false : true);
         emitMandatoryPreflightStartedEvent(orchestratorRoot, resolvedTaskId, {
             task_intent: String(options.taskIntent || ''),
             include_untracked: includeUntrackedForStart,
             use_staged: options.useStaged === true
         });
+        started = true;
+    };
+    if (resolvedTaskId) {
+        if (!lostPreflight) emitStarted();
     }
 
     let prePreflightSequenceLockHandle: ReturnType<typeof acquireFilesystemLock>['handle'] | null = null;
@@ -1242,7 +1259,11 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 });
             }
         }
-        const preflightArtifactText = `${JSON.stringify(result, null, 2)}\n`;
+        // Optional-skill evidence must bind the bytes that will be published. A retained
+        // preflight can be selected here only after the freshly computed facts match it.
+        const retainedPreflightText = lostPreflight ? restoredPreflightText(lostPreflight, result) : null;
+        if (lostPreflight && !retainedPreflightText) emitStarted();
+        const preflightArtifactText = retainedPreflightText ?? `${JSON.stringify(result, null, 2)}\n`;
         const preflightSha256 = createHash('sha256').update(preflightArtifactText, 'utf8').digest('hex');
         writeTextArtifact(outputPath, preflightArtifactText);
         if (resolvedTaskId && optionalSkillPolicyEnabled) {
@@ -1307,6 +1328,38 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
     if (resolvedTaskId) {
         const codeChanged = detectCodeChanged(result as unknown as Record<string, unknown>, repoRoot);
         try {
+            // Preserve the original classified cycle only after a fresh classification proves the
+            // same complete result, and after rechecking the authenticated snapshot and timeline.
+            const checkedSnapshot = lostPreflight && outputPath
+                ? readLostPreflightSnapshot(repoRoot, resolvedTaskId, outputPath, true) : null;
+            const restoredText = lostPreflight ? restoredPreflightText(lostPreflight, result) : null;
+            if (outputPath && lostPreflight && checkedSnapshot?.sha256 === lostPreflight.sha256
+                && restoredText && restoredPreflightText(checkedSnapshot, result) === restoredText) {
+                writeTextArtifact(outputPath, restoredText);
+                if (gateHelpers.fileSha256(outputPath) !== lostPreflight.sha256) {
+                    throw new Error('Restored preflight does not match its authenticated snapshot.');
+                }
+                appendMandatoryTaskEvent(orchestratorRoot, resolvedTaskId, 'PREFLIGHT_EVIDENCE_RESTORED', 'PASS',
+                    'Restored equivalent preflight evidence for the existing task cycle.', {
+                        output_path: normalizeOptionalPath(outputPath), output_sha256: lostPreflight.sha256
+                    });
+                return { outputText: restoredText };
+            }
+            if (!started) emitStarted();
+            let outputSha256: string | null = null;
+            if (outputPath && path.basename(outputPath) === `${resolvedTaskId}-preflight.json`) {
+                try {
+                    const current = readValidationFile(repoRoot,
+                        path.relative(repoRoot, outputPath).replace(/\\/gu, '/'), 1024 * 1024);
+                    const snapshotPath = preflightSnapshotPath(outputPath);
+                    writeTextArtifact(snapshotPath, current.bytes.toString('utf8'));
+                    const snapshot = readValidationFile(repoRoot,
+                        path.relative(repoRoot, snapshotPath).replace(/\\/gu, '/'), 1024 * 1024);
+                    if (snapshot.identity.sha256 === current.identity.sha256) outputSha256 = current.identity.sha256;
+                } catch {
+                    // Older or unretainable preflights keep their existing recovery behavior.
+                }
+            }
             const admittedPreflight = appendMandatoryTaskEvent(
                 orchestratorRoot,
                 resolvedTaskId,
@@ -1318,6 +1371,7 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 {
                     mode: result.mode,
                     output_path: normalizeOptionalPath(outputPath),
+                    output_sha256: outputSha256,
                     changed_files_count: result.metrics.changed_files_count,
                     changed_lines_total: result.metrics.changed_lines_total,
                     scope_sha256: result.metrics.scope_sha256,
@@ -1350,6 +1404,7 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
     } catch (error: unknown) {
         if (resolvedTaskId) {
             try {
+                if (!started) emitStarted();
                 emitMandatoryPreflightFailedEvent(orchestratorRoot, resolvedTaskId, {
                     error: getErrorMessage(error),
                     task_intent: String(options.taskIntent || ''),
