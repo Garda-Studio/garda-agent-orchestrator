@@ -68,15 +68,36 @@ describe('ordinary documentation file safety', () => {
         }
     });
 
-    it('excludes dependency requirements, source MDX and project instructions from ordinary documents', () => {
+    it('excludes dependency requirements, executable MDX and project instructions from ordinary documents', () => {
         const config = makeConfig({ ordinary_doc_paths: ['**/*.txt', '**/*.mdx', '**/*.md'] });
         for (const file of ['requirements/base.txt', 'requirements.txt', 'requirements-dev.txt',
             'packages/api/requirements/prod.txt', 'src/page.mdx', 'packages/web/src/page.mdx',
+            'pages/blog.mdx', 'components/Intro.mdx', 'examples/demo.mdx', 'pages/security.mdx',
+            'src/docs/guide.mdx',
             'AGENTS.md', 'CLAUDE.md', 'docs/agent-rules/reviews.md']) {
             assert.equal(isSafeOrdinaryDocumentationPath(file, config), false, file);
         }
-        for (const file of ['docs/page.mdx', 'docs/guide.txt', 'src/README.md']) {
+        for (const file of ['docs/page.mdx', 'doc/page.mdx', 'documentation/page.mdx', 'docs/guide.txt', 'src/README.md']) {
             assert.equal(isSafeOrdinaryDocumentationPath(file, config), true, file);
+        }
+    });
+
+    it('routes MDX outside documentation folders to code review even with an ordinary-doc override', () => {
+        const mdxConfig = makeConfig({ ordinary_doc_paths: [
+            'pages/**', 'components/**', 'examples/**', 'docs/**', 'doc/**', 'documentation/**'
+        ] });
+        for (const file of ['pages/blog.mdx', 'components/Intro.mdx', 'examples/demo.mdx', 'pages/security.mdx']) {
+            const result = classifyChange({ normalizedFiles: [file], taskIntent: 'Change behavior', changedLinesTotal: 5,
+                classificationConfig: mdxConfig, reviewCapabilities: defaultCapabilities });
+            assert.equal(result.scope_category, 'code', file);
+            assert.equal(result.required_reviews.code, true, file);
+            assert.deepEqual(result.triggers.ordinary_doc_path_matched_files, [], file);
+        }
+        for (const file of ['docs/page.mdx', 'doc/page.mdx', 'documentation/page.mdx']) {
+            const result = classifyChange({ normalizedFiles: [file], taskIntent: 'Change documentation', changedLinesTotal: 5,
+                classificationConfig: mdxConfig, reviewCapabilities: defaultCapabilities });
+            assert.equal(result.scope_category, 'docs-only', file);
+            assert.equal(isSafeOrdinaryDocumentationPath(file, mdxConfig), true, file);
         }
     });
 

@@ -6,7 +6,9 @@ import { sha256RedactedJsonPayload } from '../../core/redaction';
 import {
     CODE_EXTENSION_GROUP,
     DEFAULT_INFRA_TRIGGER_REGEXES,
-    DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES
+    DEFAULT_RUNTIME_ROOTS,
+    DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES,
+    FEATURE_TEST_NAME_COLLISION_REGEX
 } from '../../policy/default-path-regexes';
 import { isDocumentationLikePath, isProjectInstructionPath } from '../preflight/classify-change-doc-safety';
 import { DEFAULT_REVIEW_TRIGGER_POLICY } from '../../policy/review-trigger-policy';
@@ -160,6 +162,13 @@ const BUILD_OUTPUT_PATH_PATTERN = /(?:^|\/)(?:gen|obj|target|build|_build|out|co
 const SOURCE_FOLDER_NAMES = 'src|lib|app|internal|pkg|cmd|Sources|scripts|bin';
 const INSIDE_SOURCE_FOLDER_PATTERN = new RegExp(`(?:^|/)(?:${SOURCE_FOLDER_NAMES})/`, 'iu');
 const STARTS_SOURCE_FOLDER_PATTERN = new RegExp(`^(?:${SOURCE_FOLDER_NAMES})/`, 'iu');
+const INSIDE_RUNTIME_ROOT_PATTERN = new RegExp(
+    `(?:^|/)(?:${DEFAULT_RUNTIME_ROOTS.map((root) => root.slice(0, -1)).join('|')})/`, 'iu'
+);
+const FEATURE_CONTENT_PATTERN = /(?:^|\/)features\/[^/]+\/(.*)/iu;
+const AMBIGUOUS_TEST_LAYOUT_PATTERN = /(?:^|\/)(?:spec|cypress|[^/]+\.specs?)\//iu;
+const FEATURE_TEST_CONTEXT_PATTERN = /(?:^|\/)(?:__mocks__|__fixtures__|mocks?|fixtures?|qa|integration|acceptance)\/|(?:^|\/)setupTests\.[^/]+$/iu;
+const FEATURE_TEST_NAME_COLLISION_PATTERN = new RegExp(FEATURE_TEST_NAME_COLLISION_REGEX, 'iu');
 const PRODUCTION_PATH_PATTERN = /^(?:src|bin|scripts)\/|^garda-agent-orchestrator\/(?:src|bin|scripts)\//iu;
 // Source files of any common stack are production code wherever the project keeps them.
 const SOURCE_FILE_PATTERN = new RegExp(`\\.(?:${CODE_EXTENSION_GROUP.slice(3, -1)}|sql|html?|css|scss|sass|less)$`, 'iu');
@@ -327,7 +336,15 @@ function categorizeFile(options: {
     if (testLike && options.operation === 'added') {
         return { category: 'leaf_test', reason: 'new test files reach only the test review' };
     }
-    if (isSharedTestHelper(options.filePath, options.structuralPatterns, testLike || namesTestCode(options.filePath))) {
+    // A feature named support or steps remains production even when it contains
+    // helper-like folders; explicit test paths and project patterns still apply.
+    const feature = FEATURE_CONTENT_PATTERN.exec(options.filePath);
+    const unconfirmedFeatureHelper = feature !== null && (/(?:^|\/)features\/(?:support|steps)\//iu.test(options.filePath)
+        || !FEATURE_TEST_CONTEXT_PATTERN.test(feature[1]));
+    if (isSharedTestHelper(options.filePath, options.structuralPatterns,
+        testLike || namesStructuralTestCode(options.filePath),
+        !testLike && (unconfirmedFeatureHelper || FEATURE_TEST_NAME_COLLISION_PATTERN.test(options.filePath)
+            || AMBIGUOUS_TEST_LAYOUT_PATTERN.test(options.filePath)))) {
         return {
             category: 'shared_test_helper_or_harness',
             reason: 'path matches the frozen shared test helper or harness policy'
@@ -369,6 +386,19 @@ function namesTestCode(filePath: string): boolean {
     return TEST_CODE_TOKEN_PATTERN.test(filePath) || TEST_CODE_CAMEL_PATTERN.test(filePath);
 }
 
+function namesStructuralTestCode(filePath: string): boolean {
+    // TestCase and Base*Test can be production domain classes; their filename
+    // alone cannot establish test context for the default base-class pattern.
+    let contextPath = filePath.replace(/(?:^|\/)(?:Test(?:Base|Case)|(?:Abstract|Base)[^/]*Tests?)\.[^/]+$/iu, '');
+    if (INSIDE_RUNTIME_ROOT_PATTERN.test(filePath)) {
+        // A production folder can itself be named spec or fixtures. Explicit
+        // test paths and unmistakable names such as __mocks__ retain context.
+        contextPath = contextPath.replace(/(^|[/._-])specs?(?=\/)/giu, '$1')
+            .replace(/(^|\/)fixtures?(?=\/)/giu, '$1');
+    }
+    return namesTestCode(contextPath);
+}
+
 function isBuildOutput(filePath: string, insideTests: (folder: string) => boolean): boolean {
     const vendored = VENDORED_PATH_PATTERN.exec(filePath);
     if (vendored && !insideTests(filePath.slice(0, vendored.index + 1))) {
@@ -393,14 +423,17 @@ function isDocumentation(filePath: string, documentationFolder: RegExpExecArray 
         && INSIDE_SOURCE_FOLDER_PATTERN.test(filePath.slice(0, documentationFolder.index + 1)));
 }
 
-function isSharedTestHelper(filePath: string, structuralPatterns: readonly RegExp[], testContext: boolean): boolean {
+function isSharedTestHelper(
+    filePath: string, structuralPatterns: readonly RegExp[], testContext: boolean, ignoreDefaultPatterns: boolean
+): boolean {
     const matched = structuralPatterns.filter((pattern) => pattern.test(filePath));
     if (matched.length === 0) {
         return false;
     }
     // Default helper folder names also name production code (Rails `app/helpers/`, `bin/setup`):
-    // a file counts only when its path names test code. Patterns a project adds itself always apply.
-    return testContext
+    // a file counts only when its path names test code. Ambiguous feature and
+    // suite names cannot establish that context. Project-added patterns still apply.
+    return (!ignoreDefaultPatterns && testContext)
         || matched.some((pattern) => !DEFAULT_STRUCTURAL_PATTERN_SOURCES.has(pattern.source));
 }
 

@@ -20,6 +20,14 @@ export const DEFAULT_RUNTIME_ROOTS: readonly string[] = Object.freeze([
     'lib/', 'cmd/', 'internal/', 'pkg/', 'Sources/', 'crates/'
 ]);
 
+const DEFAULT_RUNTIME_ROOT_NAMES = DEFAULT_RUNTIME_ROOTS.map((root) => root.slice(0, -1)).join('|');
+
+// Product features can contain folders named testdata or testkit, including
+// when features are kept at the repository or package root.
+export const FEATURE_TEST_NAME_COLLISION_REGEX = '(?:^|/)features/(?:[^/]+/)*'
+    + '(?:testdata|test[-_]?(?:utils?|helpers?|support|kit))(?:/|\\.[^/]+$)';
+const FEATURE_TEST_NAME_GUARD = `^(?![\\s\\S]*${FEATURE_TEST_NAME_COLLISION_REGEX})`;
+
 export const DEFAULT_CODE_LIKE_REGEXES: readonly string[] = Object.freeze([
     `\\.${CODE_EXTENSION_GROUP}$`
 ]);
@@ -44,22 +52,28 @@ const CANDIDATE_1_4_4_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
     '_SUITE\\.erl$'
 ]);
 
+// These test layouts live at a repository or package root. Package containers may be
+// followed by a package name, but a source root before the layout names production.
+const TEST_LAYOUT_PREFIX = `^(?:(?!(?:${DEFAULT_RUNTIME_ROOT_NAMES})/)[^/]+/`
+    + '|(?:apps|packages|services|crates)/[^/]+/)*';
+const CUCUMBER_STEP_DEFINITIONS = `${TEST_LAYOUT_PREFIX}features/step[-_]definitions/`;
+const CUCUMBER_RUBY_SUPPORT = `${TEST_LAYOUT_PREFIX}features/support/(?:[^/]+/)*[^/]+\\.rb$`;
+const BEHAVE_STEPS = `${TEST_LAYOUT_PREFIX}features/steps/[^/]+\\.py$`;
+const BEHAVE_ENVIRONMENT = `${TEST_LAYOUT_PREFIX}features/environment\\.py$`;
+
 export const DEFAULT_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
     ...CANDIDATE_1_4_4_TEST_PATH_REGEXES,
-    // pytest fixtures, Go test data and RSpec support files. Ruby sources only under `spec/`:
-    // `spec/openapi.yaml` and other contracts keep their domain reviews.
+    // pytest fixtures and Go test data.
     '(^|/)conftest\\.py$',
-    '(^|/)testdata/',
-    '(^|/)spec/(?:[^/]+/)*[^/]+\\.rb$',
-    '(^|/)spec/fixtures/',
-    // Cypress, Cucumber and behave support and steps, Jest and Vitest setup files, SpecFlow projects.
-    '(^|/)cypress/',
-    '(^|/)features/(?:support|steps?|step[-_]definitions)/',
-    '(^|/)features/environment\\.py$',
+    `${FEATURE_TEST_NAME_GUARD}(?:[^/]+/)*testdata/`,
+    // These language-specific Cucumber and behave layouts do not claim ordinary feature slices.
+    CUCUMBER_STEP_DEFINITIONS,
+    CUCUMBER_RUBY_SUPPORT,
+    BEHAVE_STEPS,
+    BEHAVE_ENVIRONMENT,
     '(^|/)(?:jest|vitest)\\.setup\\.[cm]?[jt]sx?$',
-    '(^|/)[^/]+\\.specs?/',
     // Test support kept beside production code: Go `testutil/`, `test-utils.tsx`, Java `TestUtils`.
-    '(^|/)test[-_]?(?:utils?|helpers?|support|kit)(?:/|\\.[^/]+$)'
+    `${FEATURE_TEST_NAME_GUARD}(?:[^/]+/)*test[-_]?(?:utils?|helpers?|support|kit)(?:/|\\.[^/]+$)`
 ]);
 
 /** Shared test helpers, harnesses and fixtures: changing one re-opens the code, refactor and test reviews. */
@@ -79,11 +93,11 @@ export const DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES: readonly string[] = 
     '(^|/)rails_helper\\.rb$',
     '(^|/)shared_(?:examples|contexts)(?:/|_|\\.)',
     '(^|/)(?:jest|vitest)\\.setup\\.[cm]?[jt]sx?$',
-    // Step definitions and Cypress plugins are shared by every scenario.
-    '(^|/)features/(?:steps?|step[-_]definitions)/',
-    '(^|/)features/environment\\.py$',
-    '(^|/)[^/]+\\.specs?/(?:[^/]+/)*steps/',
-    '(^|/)cypress/plugins/'
+    // Cucumber and behave support is shared by scenarios.
+    CUCUMBER_STEP_DEFINITIONS,
+    CUCUMBER_RUBY_SUPPORT,
+    BEHAVE_STEPS,
+    BEHAVE_ENVIRONMENT
 ]);
 
 export const DEFAULT_REFACTOR_PATH_REGEXES: readonly string[] = Object.freeze([

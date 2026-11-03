@@ -7,10 +7,10 @@ const structuralPatterns = reviewRemediationDeltaInternals.compilePatterns(
     DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_structural_path_regexes, 'structural test path regexes'
 );
 
-function categoryOf(filePath: string): string {
+function categoryOf(filePath: string, operation: 'modified' | 'added' = 'modified'): string {
     return reviewRemediationDeltaInternals.categorizeFile({
         filePath,
-        operation: 'modified',
+        operation,
         changedLines: 10,
         lineDeltaUnavailableReason: null,
         baselineStatus: 'text',
@@ -20,6 +20,82 @@ function categoryOf(filePath: string): string {
         structuralThreshold: DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_changed_lines_threshold
     }).category;
 }
+
+test('production features and source directories remain production when modified or added', () => {
+    for (const file of [
+        'features/support/SupportChat.tsx', 'features/support/api/tickets.ts', 'features/steps/Checkout.vue',
+        'client/features/support/index.ts', 'web/features/support/index.ts', 'packages/web/features/support/index.ts',
+        'client/features/steps/index.js', 'web/features/steps/Checkout.vue', 'features/steps/nested/checkout.py',
+        'features/steps/workflow.rb', 'features/support/setup.py', 'features/step/cart.js', 'features/support/testdata/view.ts',
+        'features/steps/testkit/view.ts', 'features/support/fixtures/presenter.ts', 'features/steps/fixtures/view.ts',
+        'client/features/support/qa/helpers/view.ts', 'features/catalog/features/support/fixtures/view.ts',
+        'features/support/TestService.ts', 'features/support/SupportTestsDashboard.tsx',
+        'spec/models/definition.rb', 'spec/support/order.rb', 'spec/fixtures/loader.rb', 'spec/spec_helper.rb',
+        'client/spec/support/order.rb', 'packages/web/spec/fixtures/loader.rb',
+        'cypress/tree.ts', 'cypress/support/commands.js', 'cypress/plugins/index.js',
+        'client/cypress/plugins/index.ts', 'Billing.Specs/format.cs', 'Billing.Specs/Steps/FooSteps.cs',
+        'packages/billing/Billing.Specs/Steps/Workflow.cs',
+        'src/features/support/SupportChat.tsx', 'src/features/support/api/tickets.ts',
+        'src/app/features/steps/Checkout.vue', 'lib/features/support/presentation/support_page.dart',
+        'apps/mobile/lib/features/steps/checkout.dart', 'Sources/App/features/support/View.swift',
+        'packages/web/src/features/step_definitions/Definition.ts', 'src/features/environment.py',
+        'app/models/spec/definition.rb', 'app/models/spec/support/order.rb', 'app/models/spec/fixtures/order.rb',
+        'src/features/spec/support/order.rb', 'src/features/spec/fixtures/order.rb',
+        'src/features/cypress/tree.ts', 'packages/web/src/cypress/plugins/index.ts',
+        'src/features/Billing.Specs/formatter.cs', 'backend/features/steps/workflow.py',
+        'deep/module/src/features/support/Support.ts', 'src/main/java/com/lab/TestCase.java',
+        'src/features/support/TestBase.ts', 'src/features/support/TestService.ts',
+        'src/features/support/SupportTestsDashboard.tsx', 'lib/medical/BaseBloodTest.dart',
+        'internal/features/steps/workflow.go', 'src/main/java/com/shop/features/steps/Checkout.java',
+        'src/App/Features/Support/Ticket.cs', 'src/features/testdata/Dashboard.tsx',
+        'lib/features/testkit/presentation/test_kit.dart', 'apps/mobile/lib/features/test-support/Dashboard.dart',
+        'src/features/orders/testdata/Dashboard.tsx', 'lib/features/support/testkit/presentation/Kits.dart',
+        'packages/web/src/features/cart/testutils/format.ts'
+    ]) {
+        assert.equal(categoryOf(file), 'production', file);
+        assert.equal(categoryOf(file, 'added'), 'production', file);
+    }
+});
+
+test('Cucumber and behave support remain shared test helpers, with new files treated as leaf tests', () => {
+    for (const file of [
+        'features/support/env.rb', 'features/steps/login_steps.py', 'features/environment.py',
+        'features/support/hooks/world.rb', 'features/step_definitions/invoice_steps.rb',
+        'features/step-definitions/cart.js', 'features/step_definitions/cart.ts', 'packages/web/features/step_definitions/cart.ts',
+        'apps/api/features/steps/login.py', 'deep/packages/web/features/support/env.rb'
+    ]) {
+        assert.equal(categoryOf(file), 'shared_test_helper_or_harness', file);
+        assert.equal(categoryOf(file, 'added'), 'leaf_test', file);
+    }
+    assert.equal(categoryOf('src/features/support/SupportChat.test.tsx', 'added'), 'leaf_test');
+    assert.equal(categoryOf('src/features/cart/testutils/render.test.ts', 'added'), 'leaf_test');
+    assert.equal(categoryOf('src/features/cart/__mocks__/api.ts'), 'shared_test_helper_or_harness');
+    assert.equal(categoryOf('src/features/cart/setupTests.ts'), 'shared_test_helper_or_harness');
+});
+
+test('configured Cucumber-JS support remains a test and shared helper', () => {
+    const filePath = 'client/features/support/env.ts';
+    const categorize = (operation: 'modified' | 'added'): string => reviewRemediationDeltaInternals.categorizeFile({
+        filePath, operation, changedLines: 10, lineDeltaUnavailableReason: null, baselineStatus: 'text', currentStatus: 'text',
+        testPathRegexes: [...DEFAULT_REVIEW_TRIGGER_POLICY.test_path_regexes, '(^|/)features/support/'],
+        structuralPatterns, structuralThreshold: DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_changed_lines_threshold
+    }).category;
+    assert.equal(categorize('modified'), 'shared_test_helper_or_harness');
+    assert.equal(categorize('added'), 'leaf_test');
+});
+
+test('project test patterns opt ambiguous layouts into test remediation', () => {
+    const testPathRegexes = [...DEFAULT_REVIEW_TRIGGER_POLICY.test_path_regexes,
+        '(^|/)spec/', '(^|/)cypress/', '(^|/)[^/]+\\.Specs/'];
+    for (const filePath of ['spec/support/money.rb', 'cypress/plugins/index.js', 'Billing.Specs/Steps/Flow.cs']) {
+        const category = reviewRemediationDeltaInternals.categorizeFile({
+            filePath, operation: 'added', changedLines: 10, lineDeltaUnavailableReason: null,
+            baselineStatus: 'text', currentStatus: 'text', testPathRegexes, structuralPatterns,
+            structuralThreshold: DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_changed_lines_threshold
+        }).category;
+        assert.equal(category, 'leaf_test', filePath);
+    }
+});
 
 test('source files outside src, bin and scripts are production code on every stack', () => {
     for (const file of [
@@ -73,9 +149,10 @@ test('generated files and build output re-open every review even with source ext
 });
 
 test('configuration inside test paths configures the test harness', () => {
-    for (const file of ['cypress/tsconfig.json', 'src/test/resources/application.yml', 'tests/config/env.ts']) {
+    for (const file of ['src/test/resources/application.yml', 'tests/config/env.ts']) {
         assert.equal(categoryOf(file), 'shared_test_helper_or_harness', file);
     }
+    assert.equal(categoryOf('cypress/tsconfig.json'), 'global');
 });
 
 test('non-configuration files under src, bin and scripts stay production and unknown files elsewhere stay ambiguous', () => {
@@ -103,11 +180,9 @@ test('helper-named production folders stay production while test helpers keep th
         assert.notEqual(categoryOf(file), 'shared_test_helper_or_harness', file);
     }
     for (const file of [
-        'tests/helpers/render.ts', 'spec/support/money_helpers.rb', 'src/__mocks__/fs.js', 'src/setupTests.ts',
-        'fixtures/seed.ts', 'fixtures/invoice.json', 'cypress/support/commands.js', 'features/support/env.rb',
-        'jest.setup.js', 'src/jest.setup.ts', 'vitest.setup.ts', 'spec/rails_helper.rb', 'spec/shared_examples/payable.rb',
-        'spec/shared_contexts/logged_in.rb', 'features/step_definitions/invoice_steps.rb',
-        'cypress/plugins/index.js'
+        'tests/helpers/render.ts', 'src/__mocks__/fs.js', 'src/setupTests.ts',
+        'fixtures/seed.ts', 'fixtures/invoice.json', 'features/support/env.rb',
+        'jest.setup.js', 'src/jest.setup.ts', 'vitest.setup.ts', 'features/step_definitions/invoice_steps.rb'
     ]) {
         assert.equal(categoryOf(file), 'shared_test_helper_or_harness', file);
     }
@@ -190,8 +265,7 @@ test('shared test support of every stack keeps its structural category wherever 
         'crates/api/tests/common.rs', 'tests/common/mod.rs', 'tests/utils/render.tsx', 'tests/utils.py',
         'src/test/java/com/acme/TestUtils.java', 'src/test/java/com/acme/AbstractIntegrationTest.java',
         'tests/TestBase.cs', 'tests/TestCase.php', 'tests/bootstrap.php', 'tests/Pest.php',
-        'features/steps/login_steps.py', 'features/environment.py', 'features/step-definitions/login.steps.ts',
-        'Billing.Specs/Steps/FooSteps.cs'
+        'features/steps/login_steps.py', 'features/environment.py', 'features/step-definitions/login.steps.ts'
     ]) {
         assert.equal(categoryOf(file), 'shared_test_helper_or_harness', file);
     }
@@ -202,7 +276,8 @@ test('shared test support of every stack keeps its structural category wherever 
 
 test('shared test helper patterns a project adds itself apply to source files under source roots too', () => {
     const custom = reviewRemediationDeltaInternals.compilePatterns(
-        [...DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_structural_path_regexes, '(^|/)src/qa/'], 'structural test path regexes'
+        [...DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_structural_path_regexes, '(^|/)src/qa/',
+            '(^|/)lib/features/testkit/', '(^|/)src/features/support/'], 'structural test path regexes'
     );
     const categoryWith = (filePath: string): string => reviewRemediationDeltaInternals.categorizeFile({
         filePath,
@@ -216,6 +291,8 @@ test('shared test helper patterns a project adds itself apply to source files un
         structuralThreshold: DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_changed_lines_threshold
     }).category;
     assert.equal(categoryWith('src/qa/driver.ts'), 'shared_test_helper_or_harness');
+    assert.equal(categoryWith('lib/features/testkit/presentation/test_kit.dart'), 'shared_test_helper_or_harness');
+    assert.equal(categoryWith('src/features/support/TestService.ts'), 'shared_test_helper_or_harness');
     assert.equal(categoryWith('src/helpers/format.ts'), 'production');
 });
 
