@@ -2228,7 +2228,7 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
         appendTaskEvent(getOrchestratorRoot(repoRoot), taskId, 'REVIEW_OUTPUT_CORRECTION_REQUIRED', 'INFO',
             'Persisted pre-transport correction recovery fixture.', { task_id: taskId, review_type: 'security',
                 correction_artifact_path: persistedCorrection.artifactPath,
-                correction_package_sha256: fileSha256(persistedCorrection.artifactPath) });
+                correction_package_sha256: fileSha256(persistedCorrection.artifactPath) }, { actor: 'orchestrator' });
         const transportRoute = resolveNextStepAfterEffects(taskId, repoRoot);
         assert.equal(transportRoute.next_gate, 'record-review-output-correction-transport', transportRoute.reason);
         const correction = persistedCorrection.artifact;
@@ -2461,7 +2461,7 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
         ), {
             launchRequiredReviewTypes: ['code', 'architecture-boundary', 'test'],
             pendingReviewTypes: ['code', 'architecture-boundary', 'test'],
-            pendingReason: 'failed delegated reviewer evidence invalidated the failed lane and every frozen-graph downstream lane',
+            pendingReason: "failed delegated reviewer evidence repeats 'code' and the reviews that depend on it in the declared review graph ('architecture-boundary', 'test')",
             nextStep: 'Rerun next-step to materialize preserved review evidence and prepare fresh reviewer launches for invalidated lanes: code, architecture-boundary, test.'
         });
     });

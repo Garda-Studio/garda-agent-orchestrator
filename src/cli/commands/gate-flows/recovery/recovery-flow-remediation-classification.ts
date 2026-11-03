@@ -9,6 +9,7 @@ import {
     getReviewRemediationSemanticSignals,
     groupReviewRemediationFiles
 } from './recovery-flow-remediation-semantics';
+import { resolveReviewEvidenceOnlyRestartScope } from '../../../../gates/review-remediation/review-evidence-only-restart-scope';
 import type {
     ReviewRemediationFixClassification,
     ReviewRemediationImpactAnalysis,
@@ -233,6 +234,8 @@ export function classifyReviewRemediationFix(
         changedFileStats?: unknown;
         reviewEvidenceOnly?: boolean;
         remediationReviewType?: string;
+        /** Reviews an earlier restart invalidated that have not passed since: evidence-only recovery cannot release them. */
+        carriedInvalidatedReviewTypes?: readonly string[];
         reviewDependencyGraph?: CompiledReviewDependencyGraph | null;
     } = {}
 ): ReviewRemediationFixClassification {
@@ -316,21 +319,24 @@ export function classifyReviewRemediationFix(
         const targetReviewType = normalizedRequiredReviewTypes.includes(remediationReviewType)
             ? remediationReviewType
             : '';
-        const invalidatedReviewTypes = targetReviewType
-            ? expandInvalidatedReviewTypes(
-                [targetReviewType],
-                normalizedRequiredReviewTypes,
-                options.reviewDependencyGraph
-            )
-            : normalizedRequiredReviewTypes;
+        const restartScope = targetReviewType
+            ? resolveReviewEvidenceOnlyRestartScope({
+                reviewType: targetReviewType,
+                requiredReviewTypes: normalizedRequiredReviewTypes,
+                carriedReviewTypes: options.carriedInvalidatedReviewTypes,
+                dependencyGraph: options.reviewDependencyGraph
+            })
+            : null;
+        const invalidatedReviewTypes = restartScope?.reviewTypes ?? normalizedRequiredReviewTypes;
+        const evidenceOnlyReason = !restartScope
+            ? `${semantic.rationale}; review type is missing or not required, so fail closed`
+            : restartScope.carriedReviewTypes.length > 0
+                ? `${semantic.rationale}; ${restartScope.carriedReviewTypes.join(', ')} stay invalidated by an earlier restart and have not passed since`
+                : semantic.rationale;
         return {
             ...base,
-            rationale: targetReviewType
-                ? semantic.rationale
-                : `${semantic.rationale}; review type is missing or not required, so fail closed`,
-            reason: targetReviewType
-                ? semantic.rationale
-                : `${semantic.rationale}; review type is missing or not required, so fail closed`,
+            rationale: evidenceOnlyReason,
+            reason: evidenceOnlyReason,
             non_test_review_reuse_candidate: Boolean(targetReviewType),
             test_review_reuse_candidate: Boolean(targetReviewType),
             blocked_before_reuse: false,

@@ -88,7 +88,7 @@ export function resolveDelegatedReviewReadinessRoute(
             title: `Replace '${options.reviewType}' timing-untrusted reviewer evidence.`,
             reason: `Required review '${options.reviewType}' evidence is not sufficiently trustworthy. `
                 + `${options.hiddenTimingTrustRemediation} The recorded attempt cannot gain a trustworthy work window `
-                + 'by rebuilding its context or recording its output again. Restart only this review lane through '
+                + 'by rebuilding its context or recording its output again. Restart through '
                 + 'review-evidence-only recovery, then launch a fresh reviewer and record its result.',
             commands: [options.commands.recoverFailedLaunch]
         };
