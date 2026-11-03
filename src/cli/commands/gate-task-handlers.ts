@@ -479,6 +479,7 @@ export async function handleTaskAuditSummary(gateArgv: string[]): Promise<void> 
         '--as-json': { key: 'asJson', type: 'boolean' }
     };
     return runGateCliHandler(gateArgv, defs, runTaskAuditSummaryCommand, {
+        parseConfig: { allowResetPreflight: true },
         formatOutput: (result, { options }) => (
             options.asJson !== true && !options.outputPath
                 ? colorizeTaskAuditSummaryText(result.rendered)

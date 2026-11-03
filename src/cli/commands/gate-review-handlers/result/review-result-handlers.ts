@@ -76,10 +76,8 @@ import {
 import {
     cleanupReviewTempSourceArtifact
 } from '../../../gate-cli/gates-artifacts';
-import {
-    normalizePathValue,
-    parseOptions
-} from '../../cli-helpers';
+import { normalizePathValue } from '../../cli-helpers';
+import { parseGateOptions as parseOptions } from '../../gate-reset-preflight';
 import {
     type ParsedOptionsRecord
 } from '../../shared-command-utils';

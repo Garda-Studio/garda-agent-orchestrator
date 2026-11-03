@@ -1,4 +1,7 @@
 import { getAllShimmedGateNames } from '../../compat/shim-registry';
+import { EXIT_GATE_FAILURE } from '../exit-codes';
+import { MissingPreflightError } from './gate-reset-preflight';
+import { buildGateCommandBase } from './gate-flows/task-mode/task-mode-command-format';
 
 import {
     buildGateCommandOverviewText,
@@ -37,6 +40,26 @@ export async function handleGate(commandArgv: string[]): Promise<void> {
         throw new Error(taskIdRemediationMessage);
     }
 
+    try {
+        await dispatchGate(gateName, gateArgv);
+    } catch (error: unknown) {
+        if (!(error instanceof MissingPreflightError)) throw error;
+        const marker = `${gateName.toUpperCase().replace(/-/gu, '_')}_REFUSED`;
+        const command = buildGateCommandBase(error.repoRoot, error.taskId || '<task-id>', 'next-step').join(' ');
+        process.stdout.write([
+            marker,
+            ...(error.taskId ? [`TaskId: ${error.taskId}`] : []),
+            `PreflightPath: ${error.preflightPath.replace(/\\/gu, '/')}`,
+            error.removedByReset
+                ? `Reason: Task '${error.taskId}' was reset and this preflight no longer exists (missing). Nothing was changed.`
+                : 'Reason: This preflight is missing or not found. Nothing was changed.',
+            `Recovery: Run next-step and follow the gate it names: ${command}`
+        ].join('\n') + '\n');
+        process.exitCode = EXIT_GATE_FAILURE;
+    }
+}
+
+async function dispatchGate(gateName: string, gateArgv: string[]): Promise<void> {
     switch (gateName) {
         case 'parent-audit':
             return (await import('./gate-parent-audit-handlers')).handleParentAudit(gateArgv);
