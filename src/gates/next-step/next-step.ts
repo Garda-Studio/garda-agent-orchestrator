@@ -3,6 +3,8 @@ import { withInvocationReadObservation } from '../../core/invocation-read-observ
 import { countNextStepWork, countNextStepArrayCopy, measureNextStepPhase, withNextStepMeasurement } from '../../core/next-step-measurement';
 import { formatInstalledBundleMaintenanceGuidance } from '../protected-control-plane/installed-bundle-guard';
 import { ExpectedRedEvidenceError, taskRequiresExpectedRed } from '../test-first/expected-red-evidence';
+import { readLostPreflightSnapshot } from '../preflight/preflight-restoration';
+import { findLatestTimelineEvent } from './next-step-timeline-readers';
 import { resolveAuthoritativeReviewValidationObligations } from '../review-context/review-context-coverage';
 import { resolveValidationSemanticReviewLanes } from '../../policy/effective-review-snapshot';
 import * as fs from 'node:fs';
@@ -3736,17 +3738,33 @@ export function resolveNextStepDecisionRoute(
     const pendingPreflightRefresh = (reviewGateAlreadyPassed
         ? effectivePreflightWorkspaceReadiness
         : effectiveStrictPreGuardWorkspaceReadiness).ready ? null : readPendingPreflightRefresh(eventsRoot, taskId);
+    // A parseable preflight can still have been replaced, even if its scope fields remain current.
+    // This is only a fast hint; readLostPreflightSnapshot authenticates the event and retained bytes.
+    const classifiedPreflightEvent = findLatestTimelineEvent(closeoutTimelineSnapshot.events, 'PREFLIGHT_CLASSIFIED');
+    const classifiedHash = classifiedPreflightEvent?.details?.output_sha256;
+    const compileEvent = classifiedHash ? null : findLatestTimelineEvent(closeoutTimelineSnapshot.events, 'COMPILE_GATE_PASSED');
+    const compileHash = compileEvent && classifiedPreflightEvent && compileEvent.sequence > classifiedPreflightEvent.sequence
+        && normalizePath(compileEvent.details?.preflight_path) === normalizePath(preflightPath)
+        ? compileEvent.details?.preflight_hash_sha256 : null;
+    const classifiedPreflightSha256 = classifiedHash || compileHash;
+    const preflightBytesChanged = typeof classifiedPreflightSha256 === 'string'
+        && /^[a-f0-9]{64}$/u.test(classifiedPreflightSha256)
+        && classifiedPreflightSha256 !== preflightSha256;
+    const lostPreflight = isGatePassed(summary, 'classify-change')
+        && isTaskQueueActiveStatus(taskEntry?.status ?? null)
+        && (!preflight || !effectiveStrictPreGuardWorkspaceReadiness.ready || preflightBytesChanged)
+        ? readLostPreflightSnapshot(repoRoot, taskId, preflightPath) : null;
     const taskEntryRulePackCommand = buildTaskEntryRulePackCommand(repoRoot, cliPrefix, taskId, taskMode, taskModePath);
     const handshakeDiagnosticsCommand = `${cliPrefix} gate handshake-diagnostics --task-id "${taskId}" --repo-root "."`;
     const shellSmokePreflightCommand = `${cliPrefix} gate shell-smoke-preflight --task-id "${taskId}" --repo-root "."`;
-    const startupCycleReadiness = pendingPreflightRefresh?.nextGate === 'load-rule-pack' ? {
+    const startupCycleReadiness = !lostPreflight && pendingPreflightRefresh?.nextGate === 'load-rule-pack' ? {
         ready: false,
         nextGate: 'load-rule-pack' as const,
         title: 'Refresh TASK_ENTRY rules before the implementation diagnostic prefix.',
         reason: pendingPreflightRefresh.reason
     } : readStartupCycleReadiness(repoRoot, eventsRoot, taskId, taskModePath, {
         enforceLateRulePackAfterReviewPhase:
-            !preflight || !preflightCycleReadiness.ready || !effectivePreflightWorkspaceReadiness.ready
+            !lostPreflight && (!preflight || !preflightCycleReadiness.ready || !effectivePreflightWorkspaceReadiness.ready)
     });
     const unapprovedActiveTaskOwners = findUnapprovedActiveImplementationOwners(repoRoot, taskId, taskEntries);
     let startupRoute = resolveStartupDecisionRoute({
@@ -3762,7 +3780,7 @@ export function resolveNextStepDecisionRoute(
         startupCycleReadiness,
         loadRulePackPassed: isGatePassed(summary, 'load-rule-pack'),
         rulePackStage: resolveRulePackStage(rulePack),
-        preflightExists: Boolean(preflight),
+        preflightExists: Boolean(preflight || lostPreflight),
         taskEntryRulePackCommand,
         handshakeDiagnosticsPassed: isGatePassed(summary, 'handshake-diagnostics'),
         handshakeDiagnosticsCommand,
@@ -3843,7 +3861,7 @@ export function resolveNextStepDecisionRoute(
     }
 
     const classifyDecisionRoute = resolveClassifyDecisionRoute({
-        preflightExists: Boolean(preflight),
+        preflightExists: Boolean(preflight) && !lostPreflight,
         classifyChangePassed: isGatePassed(summary, 'classify-change'),
         readFailedGateRecovery: () => readFailedGateRecovery(
             repoRoot,
@@ -3858,10 +3876,15 @@ export function resolveNextStepDecisionRoute(
         resolveStrictDecompositionRoute: buildStrictDecompositionContinuationBlock,
         resolveProtectedScopeRoute: buildCurrentProtectedScopeTaskModeRestartRoute,
         buildClassifyCommand: () => {
-            const filteredNoPreflightChangedFiles = getFilteredNoPreflightClassifyChangedFiles(
-                repoRoot,
-                taskMode,
-                readNoPreflightCurrentSnapshot()
+            const retainedChangedFiles = lostPreflight?.payload.detection_source === 'explicit_changed_files'
+                && Array.isArray(lostPreflight.payload.authorized_files)
+                ? lostPreflight.payload.authorized_files.filter((entry): entry is string => typeof entry === 'string')
+                : lostPreflight?.payload.detection_source === 'explicit_changed_files'
+                    && Array.isArray(lostPreflight.payload.changed_files)
+                    ? lostPreflight.payload.changed_files.filter((entry): entry is string => typeof entry === 'string')
+                    : undefined;
+            const filteredNoPreflightChangedFiles = retainedChangedFiles ?? getFilteredNoPreflightClassifyChangedFiles(
+                repoRoot, taskMode, readNoPreflightCurrentSnapshot()
             );
             return buildAuthenticatedScopeClassifyChangeCommand({
                 repoRoot,
