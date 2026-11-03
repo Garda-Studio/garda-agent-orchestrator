@@ -123,43 +123,63 @@ test('a broken report of an open reviewer costs no new launch, a lost one repeat
     assert.equal(bound(26, ['corrupt-artifact:' + report], 'code'), '1 FULL/DELTA lost-evidence', 'After recording it is stored evidence');
 });
 
-test('an operator question leaves only launches between the strict bound and its widest answer unjudged', () => {
-    const unrecorded = verdict(25, ['edit-production'], ['code:FULL', 'test:FULL']);
-    assert.deepEqual(unrecorded.excess.map(entry => entry.kind + ':' + entry.lane), ['full-where-delta:code'], 'The decided lane stays judged');
-    assert.deepEqual(unrecorded.unjudged, [{ lane: 'test', questions: ['unrecorded-review'], launches: 1 }]);
-    assert.deepEqual(verdict(25, ['edit-production'], ['code:DELTA', 'test:DELTA']).unjudged, [], 'Inside the strict bound every answer agrees');
-    assert.deepEqual(verdict(25, ['edit-production'], ['code:DELTA']).unjudged, []);
-    assert.deepEqual(excess(25, ['edit-production'], ['code:DELTA', 'test:FULL', 'test:FULL']), ['extra-launch:test'], 'Two repeats exceed every answer');
-    assert.equal(bound(19, ['edit-test'], 'code'), '0  outside-scope unrecorded-review');
-    assert.deepEqual(verdict(19, ['edit-test'], ['code:FULL', 'test:FULL']).unjudged, [{ lane: 'code', questions: ['unrecorded-review'], launches: 1 }]);
-    assert.deepEqual(excess(19, ['edit-test'], ['code:FULL', 'code:FULL', 'test:FULL']), ['extra-launch:code']);
-    const lost = ['delete-artifact', 'corrupt-artifact', 'stale-artifact'].map(kind => kind + ':' + artifact('T-WALK-full-suite-validation.json'));
-    for (const disturbance of lost) {
-        const judged = verdict(26, [disturbance], ['code:FULL', 'test:FULL']);
-        assert.deepEqual(judged.excess, [], 'A task-level artifact is not lane evidence: never guess');
-        assert.deepEqual(judged.unjudged.map(entry => entry.questions), [['task-evidence:full-suite-validation.json'], ['task-evidence:full-suite-validation.json']]);
-        assert.deepEqual(verdict(26, [disturbance], []).unjudged, []);
-        assert.deepEqual(excess(26, [disturbance], ['code:FULL', 'code:FULL']), ['extra-launch:code'], 'No answer repeats a review twice');
-    }
-    assert.deepEqual(verdict(12, ['delete-artifact:' + artifact('T-WALK-preflight.json')], ['code:FULL', 'test:FULL']).unjudged, [], 'A planned review needs no answer');
-    assert.deepEqual(excess(12, ['delete-artifact:' + artifact('T-WALK-preflight.json')], ['code:FULL', 'code:FULL', 'test:FULL']), ['extra-launch:code'],
-        'Every answer still runs a planned review once');
-    assert.deepEqual(verdict(26, ['reset-task'], ['code:FULL', 'test:FULL']).unjudged.map(entry => entry.questions), [['task-reset'], ['task-reset']]);
-    assert.deepEqual(verdict(26, ['change-criteria', 'delete-artifact:' + artifact('T-WALK-preflight.json')], ['code:FULL', 'test:FULL']).unjudged, [],
-        'Everything FULL needs no answer');
+test('a finished review not yet recorded counts as passed: the edit after it follows the fix rules (operator answer 1)', () => {
+    assert.equal(bound(25, ['edit-production'], 'test'), '1 DELTA small-fix', 'The unrecorded test review repeats in DELTA, as if recorded');
+    assert.equal(bound(25, ['edit-production'], 'code'), '1 DELTA small-fix');
+    assert.deepEqual(excess(25, ['edit-production'], ['code:FULL', 'test:FULL']), ['full-where-delta:code', 'full-where-delta:test']);
+    assert.deepEqual(verdict(25, ['edit-production'], ['code:FULL', 'test:FULL']).unjudged, [], 'Nothing is left to an open question');
+    assert.deepEqual(excess(25, ['edit-production'], ['code:DELTA', 'test:DELTA']), []);
+    assert.deepEqual(excess(25, ['edit-production'], ['code:DELTA', 'test:FULL', 'test:FULL']), ['full-where-delta:test', 'extra-launch:test']);
+    assert.equal(bound(19, ['edit-test'], 'code'), '0  outside-scope', 'Outside its scope the finished review is kept');
+    assert.deepEqual(excess(19, ['edit-test'], ['code:FULL', 'test:FULL']), ['extra-launch:code']);
+    assert.deepEqual(excess(19, ['edit-test'], ['test:FULL']), [], 'test has not run yet');
+    assert.deepEqual(excess(19, ['edit-production'], ['code:DELTA', 'test:FULL']), []);
+    assert.deepEqual(excess(19, ['edit-production'], ['code:FULL', 'test:FULL']), ['full-where-delta:code']);
+    assert.equal(bound(24, ['edit-production'], 'test'), '0  not-run', 'A reviewer that had not finished is still planned: it runs once');
 });
 
-test('an edit with lost evidence of a reviewed lane is an operator question, a document edit is not', () => {
+test('lost task evidence repeats no review (operator answer 2), a reset repeats every review that ran (answer 4)', () => {
+    for (const kind of ['delete-artifact', 'corrupt-artifact', 'stale-artifact']) {
+        for (const name of ['T-WALK-full-suite-validation.json', 'T-WALK-preflight.json']) {
+            const disturbance = kind + ':' + artifact(name);
+            assert.equal(bound(26, [disturbance], 'code'), '0  task-evidence', disturbance);
+            assert.deepEqual(excess(26, [disturbance], []), [], disturbance);
+            assert.deepEqual(excess(26, [disturbance], ['code:FULL', 'test:FULL']), ['extra-launch:code', 'extra-launch:test'], disturbance);
+            assert.deepEqual(verdict(26, [disturbance], ['code:FULL', 'test:FULL']).unjudged, [], disturbance);
+            assert.deepEqual(excess(20, [disturbance], ['test:FULL']), [], 'A planned review still runs once: ' + disturbance);
+            assert.deepEqual(excess(20, [disturbance], ['code:FULL', 'test:FULL']), ['extra-launch:code'], disturbance);
+        }
+    }
+    assert.deepEqual(excess(12, ['delete-artifact:' + artifact('T-WALK-preflight.json')], ['code:FULL', 'code:FULL', 'test:FULL']), ['extra-launch:code'],
+        'A planned review runs once');
+    assert.deepEqual(excess(26, ['delete-artifact:' + artifact('T-WALK-preflight.json'), 'edit-production'], ['code:DELTA', 'test:DELTA']), [],
+        'With an edit the fix rules apply');
+    assert.equal(bound(26, ['reset-task'], 'code'), '1 FULL reset');
+    assert.deepEqual(excess(26, ['reset-task'], ['code:FULL', 'test:FULL']), []);
+    assert.deepEqual(excess(26, ['reset-task'], ['code:DELTA', 'test:DELTA']), [], 'DELTA where FULL is required is under-review, not economy');
+    assert.deepEqual(excess(26, ['reset-task'], ['code:FULL', 'code:FULL', 'test:FULL']), ['extra-launch:code']);
+    assert.equal(bound(12, ['reset-task'], 'code'), '0  not-run', 'A review that never ran is planned once');
+    assert.deepEqual(verdict(26, ['change-criteria', 'delete-artifact:' + artifact('T-WALK-preflight.json')], ['code:FULL', 'test:FULL']).excess, [],
+        'Changed criteria still decide everything');
+});
+
+test('an edit with lost evidence repeats only that review in FULL; the edit follows the rules for the others (operator answer 3)', () => {
     const lost = 'delete-artifact:' + artifact('T-WALK-code-receipt.json');
-    assert.equal(bound(26, ['edit-production', lost], 'code'), '1 FULL/DELTA lost-evidence');
-    assert.equal(bound(26, ['edit-production', lost], 'test'), '1 DELTA small-fix edit-with-lost-evidence');
-    assert.deepEqual(verdict(26, ['edit-production', lost], ['code:FULL', 'test:FULL']).excess, []);
-    assert.deepEqual(verdict(26, ['edit-production', lost], ['code:FULL', 'test:FULL']).unjudged, [{ lane: 'test', questions: ['edit-with-lost-evidence'], launches: 1 }]);
-    assert.deepEqual(verdict(26, ['edit-production', lost], ['code:FULL', 'test:DELTA']).unjudged, []);
-    assert.deepEqual(excess(26, ['edit-document', lost], ['code:FULL', 'test:FULL']), ['extra-launch:test'], 'A document is no code change');
+    assert.equal(bound(26, ['edit-production', lost], 'code'), '1 FULL lost-evidence-with-fix');
+    assert.equal(bound(26, ['edit-production', lost], 'test'), '1 DELTA small-fix');
+    assert.deepEqual(excess(26, ['edit-production', lost], ['code:FULL', 'test:DELTA']), []);
+    assert.deepEqual(excess(26, ['edit-production', lost], ['code:FULL', 'test:FULL']), ['full-where-delta:test']);
+    assert.deepEqual(verdict(26, ['edit-production', lost], ['code:FULL', 'test:FULL']).unjudged, []);
+    assert.deepEqual(excess(26, ['edit-production', lost], ['code:DELTA', 'test:DELTA']), [], 'DELTA where FULL is required is under-review');
+    assert.deepEqual(excess(26, ['edit-test', lost], ['code:FULL', 'test:DELTA']), [], 'The lost review repeats even outside the edit scope');
+    assert.deepEqual(excess(26, ['edit-test', lost], ['code:FULL', 'code:FULL', 'test:DELTA']), ['extra-launch:code']);
+    assert.equal(bound(26, ['edit-document', lost], 'code'), '1 FULL/DELTA lost-evidence', 'A document is no code change');
+    assert.deepEqual(excess(26, ['edit-document', lost], ['code:FULL', 'test:FULL']), ['extra-launch:test']);
     assert.equal(bound(20, ['edit-test', 'delete-artifact:' + artifact('T-WALK-test-review-context.json')], 'code'), '0  outside-scope', 'A pending lane has no evidence to lose');
     assert.deepEqual(excess(26, ['stale-lock', 'repeat-last', lost], ['code:FULL']), []);
     assert.deepEqual(excess(26, [lost, 'delete-artifact:' + artifact('T-WALK-test-receipt.json')], ['code:FULL', 'test:FULL']), []);
+    const declared: EconomyFacts = { ...CLEAN, dependencies: { test: ['code'], code: [] } };
+    assert.equal(bound(26, ['edit-document', lost], 'test', declared), '1 FULL/DELTA lost-evidence', 'A declared graph re-opens dependents');
 });
 
 test('a lane the baseline never reviewed runs once in FULL only after a code, test or criteria change', () => {
@@ -245,7 +265,7 @@ test('compareWalk reports one economy finding per lane and kind with its recover
     assert.ok(!wrongFindings.some(id => id.startsWith('walk:economy:')), 'A single wrong gate is not reported twice');
 });
 
-test('the report groups excess by route and disturbance and questions by artifact, with replays', () => {
+test('the report groups excess by route and disturbance, with replays, and lists no open question', () => {
     const steps = restartSteps();
     const results: WalkResult[] = [
         { ...run(26, ['edit-production'], ['code:FULL', 'test:FULL']), steps, scenarioId: 'a' },
@@ -256,19 +276,20 @@ test('the report groups excess by route and disturbance and questions by artifac
         { ...run(26, ['wrong-gate:compile-gate'], ['code:FULL']), steps, scenarioId: 'f' }
     ];
     const summary = summarizeReviewEconomy(results);
-    assert.deepEqual([summary.judged, summary.withinBound, summary.overBound, summary.unjudged, summary.wrongGate], [4, 1, 2, 1, 1],
+    assert.deepEqual([summary.judged, summary.withinBound, summary.overBound, summary.unjudged, summary.wrongGate], [4, 1, 3, 0, 1],
         'A blocked variant is not judged, a single wrong gate keeps its own checks');
-    assert.equal(summary.groups.length, 1);
+    assert.equal(summary.groups.length, 2);
     assert.deepEqual([summary.groups[0].route, summary.groups[0].disturbance, summary.groups[0].kind, summary.groups[0].lanes, summary.groups[0].records, summary.groups[0].variants],
         ['BLOCKED/restart-coherent-cycle', 'edit-production', 'full-where-delta', ['code', 'test'], 3, 2]);
     assert.deepEqual(summary.groups[0].source, ['src/gates/next-step/next-step.ts:1:1']);
     assert.equal(summary.groups[0].replay, 'GARDA_SYNTHETIC_SEED=42 GARDA_SYNTHETIC_WALK_ONLY=a');
     assert.deepEqual(summary.groups[0].scenarios, ['a', 'b']);
-    assert.equal(summary.questions[0].question, 'task-evidence:preflight.json');
-    assert.equal(summary.questions[0].examples[0].replay, 'GARDA_SYNTHETIC_SEED=42 GARDA_SYNTHETIC_WALK_ONLY=c');
+    assert.deepEqual([summary.groups[1].disturbance, summary.groups[1].kind, summary.groups[1].rule, summary.groups[1].lanes],
+        ['delete-artifact', 'extra-launch', 'task-evidence', ['code']], 'Lost task evidence repeats no review');
+    assert.deepEqual(summary.questions, []);
     const text = renderReviewEconomy(summary).join('\n');
-    assert.match(text, /4 variants reached DONE and were judged: 1 within the bound, 2 over it, 1 with launches left unjudged/u);
+    assert.match(text, /4 variants reached DONE and were judged: 1 within the bound, 3 over it, 0 with launches left unjudged/u);
     assert.match(text, /1 single wrong-gate variants keep their walk:wrong-gate-\* checks/u);
     assert.match(text, /GARDA_SYNTHETIC_WALK_ONLY=a/u);
-    assert.match(text, /task-evidence:preflight\.json \(1 variants\)/u);
+    assert.match(text, /### Operator questions\n\nNone\./u);
 });

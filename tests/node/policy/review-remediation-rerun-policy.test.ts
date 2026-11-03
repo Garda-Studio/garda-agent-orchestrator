@@ -122,6 +122,25 @@ test('always re-opens the failed review even when the category rule names other 
     assert.equal(noConfiguredLaneRequired.fallback_to_all_required, false);
 });
 
+test('a passed baseline review is not re-opened by its own rule; only configured lanes and the fix scope decide', () => {
+    const passed = (category: ReviewRemediationDeltaCategory, currentReviewType: string,
+        requiredReviews: Record<string, boolean> = allRequiredReviews) => resolveReviewRemediationRerunLanes({
+        policy: buildDefaultReviewRemediationRerunPolicy(),
+        category,
+        currentReviewType,
+        requiredReviews,
+        reviewExecutionPolicyMode: 'strict_sequential',
+        originReviewPassed: true
+    });
+    assert.deepEqual(passed('production', 'code').ordered_rerun_lanes, [], 'No failed review owes a rerun');
+    assert.match(passed('production', 'code').reason, /passed; only reviews the fix reaches repeat/u);
+    assert.deepEqual(passed('leaf_test', 'test').ordered_rerun_lanes, []);
+    assert.deepEqual(passed('structural_test', 'code').ordered_rerun_lanes, ['refactor', 'test'], 'The passed code review is kept');
+    assert.deepEqual(passed('global', 'code').ordered_rerun_lanes, canonicalReviewOrder, 'Broad changes still reach every lane');
+    assert.deepEqual(passed('structural_test', 'code', { code: true, security: true, refactor: false, test: false }).ordered_rerun_lanes, []);
+    assert.deepEqual(resolve('production', 'code').ordered_rerun_lanes, ['code'], 'A failed baseline review still always repeats');
+});
+
 test('combines stricter frozen rules from every compatible test category', () => {
     for (const [aggregate, constituent] of [
         ['structural_test', 'leaf_test'],

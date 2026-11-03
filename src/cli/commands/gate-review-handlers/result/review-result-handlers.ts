@@ -57,6 +57,10 @@ import {
     assertRequiredUpstreamReviewDependencies,
 } from '../../../../gates/review/review-dependencies';
 import {
+    resolveReviewedTreeUpstreamReadiness,
+    reviewerFinishedBeforeWorkspaceChange
+} from '../../../../gates/review-remediation/reviewed-tree-upstream-reviews';
+import {
     REVIEW_EVIDENCE_REQUIRED_TRUST_LEVEL
 } from '../../../../gates/review/review-evidence-contract';
 import {
@@ -196,8 +200,13 @@ import {
     type ReviewRemediationBaselineArtifact
 } from '../../../../gates/review-remediation/review-remediation-baseline';
 import {
-    buildReviewRemediationDeltaBase
+    buildReviewRemediationDeltaBase,
+    type ReviewRemediationDeltaBase
 } from '../../../../gates/review-remediation/review-remediation-delta-contract';
+import {
+    deltaBaseMatchesReviewedTree,
+    readReviewedTreeDeltaBase
+} from '../../../../gates/review-remediation/reviewed-tree-delta-base';
 import { resolveGardaCliPrefix } from '../../../../core/garda-cli-prefix';
 
 export function restoreReviewerLaunchArtifactTextForResultRollback(
@@ -356,9 +365,12 @@ function buildReviewRemediationBaselineEvidence(options: {
     dispositionEvidence: ReviewFindingsDispositionEvidence;
     profilePolicySnapshot: unknown;
     originCoverageContract?: ReviewCoverageContract;
+    withoutFixNowItems?: boolean;
+    /** Reviewed content captured earlier; otherwise the files are read now. */
+    deltaBase?: ReviewRemediationDeltaBase;
 }): ReviewRemediationBaselineEvidence {
     const artifactPath = getReviewRemediationBaselineArtifactPath(options.reviewArtifactPath);
-    const deltaBase = buildReviewRemediationDeltaBase({
+    const deltaBase = options.deltaBase ?? buildReviewRemediationDeltaBase({
         repoRoot: options.repoRoot,
         taskId: options.taskId,
         reviewType: options.reviewType,
@@ -381,7 +393,8 @@ function buildReviewRemediationBaselineEvidence(options: {
         dispositionArtifact: options.dispositionEvidence.payload,
         profilePolicySnapshot: options.profilePolicySnapshot,
         originCoverageContract: options.originCoverageContract,
-        deltaBase
+        deltaBase,
+        withoutFixNowItems: options.withoutFixNowItems
     });
     const artifactSha256 = sha256RedactedJsonPayload(payload);
     return {
@@ -390,6 +403,82 @@ function buildReviewRemediationBaselineEvidence(options: {
         artifactSha256,
         payload
     };
+}
+
+/**
+ * The baseline of a review without fix-now findings; null when it cannot be bound to the reviewed tree.
+ * The reviewer saw the tree its context bound. Recording tolerates a later change (outside the lane, or a
+ * historical result), so the files read now are kept only when each has exactly the reviewed content and mode;
+ * otherwise the content captured when the context was built is used, under the same check. Without either, a
+ * later fix repeats this review in FULL instead of being measured against content nobody reviewed.
+ */
+function buildBaselineWithoutFixNowItems(
+    options: Parameters<typeof buildReviewRemediationBaselineEvidence>[0] & { reviewContext: Record<string, unknown> }
+): ReviewRemediationBaselineEvidence | null {
+    if (options.validationEvidence.payload.validation_result.accepted !== true
+        || (options.dispositionEvidence.payload.summary.fix_now_count || 0) !== 0) {
+        return null;
+    }
+    try {
+        const currentDeltaBase = buildReviewRemediationDeltaBase({
+            repoRoot: options.repoRoot,
+            taskId: options.taskId,
+            reviewType: options.reviewType,
+            reviewTreeStateSha256: options.reviewTreeStateSha256,
+            changedFiles: options.changedFiles
+        });
+        const deltaBase = deltaBaseMatchesReviewedTree(currentDeltaBase, options.reviewContext, options.reviewTreeStateSha256)
+            ? currentDeltaBase
+            : readReviewedTreeDeltaBase({
+                repoRoot: options.repoRoot,
+                taskId: options.taskId,
+                reviewType: options.reviewType,
+                changedFiles: options.changedFiles,
+                reviewContext: options.reviewContext,
+                reviewTreeStateSha256: options.reviewTreeStateSha256
+            });
+        return deltaBase
+            ? buildReviewRemediationBaselineEvidence({ ...options, deltaBase, withoutFixNowItems: true })
+            : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The upstream check of a delegated result. The reviewer saw the tree its context binds, and the result's own
+ * tree check (fresh, or historical against that tree) runs separately. An upstream review that is stale only for
+ * a workspace changed after that reviewer started still counts when it passed before the reviewer started
+ * (reviewed-tree-upstream-reviews.ts, the same condition next-step requires before it routes here); otherwise
+ * the ordinary refusal stands.
+ */
+function assertUpstreamReviewDependenciesForResult(
+    options: Parameters<typeof assertRequiredUpstreamReviewDependencies>[0] & {
+        repoRoot: string;
+        reviewContext: Record<string, unknown>;
+        contextPath: string;
+        delegated: boolean;
+    }
+): void {
+    try {
+        assertRequiredUpstreamReviewDependencies(options);
+        return;
+    } catch (error: unknown) {
+        if (!options.delegated || options.reviewContext.tree_state == null) {
+            throw error;
+        }
+        if (!resolveReviewedTreeUpstreamReadiness({
+            repoRoot: options.repoRoot,
+            taskId: options.taskId,
+            reviewType: options.reviewType,
+            reviewContextSha256: fileSha256(options.contextPath) || '',
+            preflightPath: options.preflightPath,
+            preflightPayload: options.preflightPayload,
+            taskModePath: options.taskModePath
+        }).ready) {
+            throw error;
+        }
+    }
 }
 
 async function writeRejectedReviewFindingsValidationEvidence(evidence: ReviewFindingsValidationEvidence): Promise<void> {
@@ -2534,6 +2623,24 @@ async function recordReviewReceiptFromArtifacts(options: {
             profilePolicySnapshot: preflight.profile_policy_snapshot,
             originCoverageContract: parsedReviewContext.coverage_contract as ReviewCoverageContract | undefined
         });
+    } else if (findingsValidationEvidence && findingsDispositionEvidence && artifactSha256 && reviewTreeStateSha256
+        && Array.isArray(preflight.changed_files)) {
+        remediationBaselineEvidence = buildBaselineWithoutFixNowItems({
+            repoRoot: options.repoRoot,
+            taskId: options.taskId,
+            reviewType: options.reviewType,
+            reviewTreeStateSha256,
+            changedFiles: preflight.changed_files as string[],
+            reviewArtifactPath: options.artifactPath,
+            reviewArtifactSha256: artifactSha256,
+            receipt: receipt as unknown as Record<string, unknown>,
+            receiptSha256: receiptPayloadSha256,
+            validationEvidence: findingsValidationEvidence,
+            dispositionEvidence: findingsDispositionEvidence,
+            profilePolicySnapshot: preflight.profile_policy_snapshot,
+            originCoverageContract: parsedReviewContext.coverage_contract as ReviewCoverageContract | undefined,
+            reviewContext: parsedReviewContext as Record<string, unknown>
+        });
     }
     const completedLaunchRestoration = findingsValidationEvidence?.payload.validation_result.accepted
         && options.reviewerExecutionMode === 'delegated_subagent'
@@ -3201,15 +3308,26 @@ async function handleRecordReviewResultUnlocked(
         });
     }
     if (reviewType === 'test') {
-        assertRequiredUpstreamReviewDependencies({
+        assertUpstreamReviewDependenciesForResult({
             taskId,
             preflightPath,
             preflightPayload,
             reviewType,
             timelineEvents: readDependencyTimelineEvents(timelinePath),
-            taskModePath: String(options.taskModePath || '').trim()
+            taskModePath: String(options.taskModePath || '').trim(),
+            repoRoot, reviewContext: parsedReviewContext, contextPath,
+            delegated: reviewerExecutionMode === 'delegated_subagent'
         });
     }
+    // A delegated reviewer's result is bound to the tree its context and invocation attestation name. When its
+    // output is older than every reviewed file that changed since, the reviewer finished on that tree and the
+    // later change does not undo the review: its result is recorded against the reviewed tree (historical), never
+    // against the current one, and the change is then classified against it like any fix after a review.
+    // Without that proof a passed result stays refused (a failed one only ever causes more review).
+    const historicalResultAllowed = failedReviewVerdict || (reviewerExecutionMode === 'delegated_subagent'
+        && Boolean(reviewOutput.reviewOutputSourcePath) && reviewerFinishedBeforeWorkspaceChange({
+            repoRoot, reviewContext: parsedReviewContext, reviewOutputPath: String(reviewOutput.reviewOutputSourcePath)
+        }));
     let historicalStaleReviewResultReason: string | null = null;
     if (parsedReviewContext.tree_state != null) {
         historicalStaleReviewResultReason = assertReviewTreeStateFreshOrHistoricalFailure({
@@ -3217,7 +3335,7 @@ async function handleRecordReviewResultUnlocked(
             reviewContext: parsedReviewContext,
             contextPath,
             gateName: 'record-review-result',
-            allowHistoricalFailedReviewResult: failedReviewVerdict
+            allowHistoricalFailedReviewResult: historicalResultAllowed
         });
     }
 
@@ -3244,13 +3362,15 @@ async function handleRecordReviewResultUnlocked(
         reviewMaterializationFidelity = materializedReview.reviewMaterializationFidelity;
     }
     if (reviewType !== 'test') {
-        assertRequiredUpstreamReviewDependencies({
+        assertUpstreamReviewDependenciesForResult({
             taskId,
             preflightPath,
             preflightPayload,
             reviewType,
             timelineEvents: readDependencyTimelineEvents(timelinePath),
-            taskModePath: String(options.taskModePath || '').trim()
+            taskModePath: String(options.taskModePath || '').trim(),
+            repoRoot, reviewContext: parsedReviewContext, contextPath,
+            delegated: reviewerExecutionMode === 'delegated_subagent'
         });
     }
     historicalStaleReviewResultReason = historicalStaleReviewResultReason || assertReviewTreeStateFreshOrHistoricalFailure({
@@ -3258,7 +3378,7 @@ async function handleRecordReviewResultUnlocked(
         reviewContext: parsedReviewContext,
         contextPath,
         gateName: 'record-review-result',
-        allowHistoricalFailedReviewResult: failedReviewVerdict
+        allowHistoricalFailedReviewResult: historicalResultAllowed
     });
     resolveReviewerPromptArtifactBinding({
         repoRoot,

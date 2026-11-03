@@ -836,6 +836,8 @@ function isOriginalEntryImplementationRefresh(events: TimelineEventEntry[], pref
 export function readPendingPreflightRefresh(eventsRoot: string, taskId: string): {
     nextGate: 'load-rule-pack' | 'handshake-diagnostics' | 'shell-smoke-preflight' | 'classify-change' | 'restart-coherent-cycle';
     reason: string;
+    /** The latest coherent-cycle boundary; REVIEW_PHASE_STARTED means reviews of this cycle are under way. */
+    boundaryEventType?: string;
 } | null {
     const errors: string[] = [];
     const events = readOrderedRouteEvents(path.join(eventsRoot, `${taskId}.jsonl`), errors);
@@ -844,6 +846,7 @@ export function readPendingPreflightRefresh(eventsRoot: string, taskId: string):
     if (!boundary) return null;
     if (!isOriginalEntryImplementationRefresh(events, events[events.length - 1].sequence + 1)) {
         return {
+            boundaryEventType: boundary.event_type,
             nextGate: 'restart-coherent-cycle',
             reason: 'The pending workspace refresh follows a review, completion or re-entry boundary. Rebuild its diagnostic prefix and durable restart evidence together before reclassification.'
         };

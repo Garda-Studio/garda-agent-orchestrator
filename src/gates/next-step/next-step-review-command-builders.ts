@@ -405,3 +405,11 @@ export function buildRestartReviewCycleCommand(
         '--repo-root "."'
     ].join(' ');
 }
+
+export {
+    buildPassedReviewRemediationRecovery,
+    buildRecordFinishedReviewRecovery,
+    resolvePassedReviewRemediationOrigin,
+    type ScopeChangeAfterReviewRecovery
+} from './next-step-scope-change-after-review';
+export { resolveReviewedTreeUpstreamReadiness, reviewerFinishedBeforeWorkspaceChange } from '../review-remediation/reviewed-tree-upstream-reviews';
