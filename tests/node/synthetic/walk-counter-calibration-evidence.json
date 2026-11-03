@@ -35875,5 +35875,107 @@
         }
       ]
     }
+  },
+  "round7CounterCalibration": {
+    "scenario": "performance-failed-small-fix",
+    "platform": "win32",
+    "node": "v24.22.1",
+    "priorSourceCommit": "1d6d5c0f84aeb058645dd71a0aa2540ea6e23dba",
+    "sourceCommit": "b68a076f",
+    "priorReport": "%TEMP%/claude/D--Projects-garda-agent-orchestrator/af25a637-32ad-42b4-969d-120e4c69197c/scratchpad/sweep8/full-job-15/trace-performance-failed-small-fix.json",
+    "sourceReport": "%TEMP%/claude/D--Projects-garda-agent-orchestrator/af25a637-32ad-42b4-969d-120e4c69197c/scratchpad/codex-review/terra-perf-counters-tip",
+    "methodology": "Undisturbed, selected native walk. Each step-12 measurement captures one task timeline and one task-mode artifact. Old task-mode bytes are established by the old step-2 total (30369) minus its four-event timeline (6655); the current artifacts were retained from the snapshot reader. Event details and per-commit serialized policy arrays were compared independently. The diagnostic observer adds file probes but does not change the counted timeline or task-mode bytes.",
+    "byteComparison": {
+      "step": 12,
+      "oldTimeline": 60997,
+      "oldTaskMode": 23714,
+      "oldTotal": 84711,
+      "currentTimeline": 66139,
+      "currentTaskMode": 23996,
+      "currentTotal": 90135,
+      "contributions": [
+        {
+          "commit": "db501cdc",
+          "timelineBytes": 2772,
+          "taskModeBytes": 2732,
+          "source": "Two PREFLIGHT_CLASSIFIED frozen review-policy arrays each grow by 1386 bytes; the two policy copies in the pretty task-mode artifact grow by 2732 bytes."
+        },
+        {
+          "commit": "04beb599",
+          "timelineBytes": 2204,
+          "taskModeBytes": 2324,
+          "source": "Two PREFLIGHT_CLASSIFIED frozen review-policy arrays each grow by 1102 bytes; the two policy copies in the pretty task-mode artifact grow by 2324 bytes."
+        },
+        {
+          "commit": "d81e1b83",
+          "timelineBytes": 0,
+          "taskModeBytes": -4774,
+          "source": "Compact serialization of the same redacted task-mode evidence reduces its bytes from 28770 to 23996."
+        },
+        {
+          "commit": "057c596c",
+          "timelineBytes": 166,
+          "taskModeBytes": 0,
+          "source": "Two authenticated PREFLIGHT_CLASSIFIED events each gain an 83-byte output_sha256 binding for retained preflight recovery."
+        }
+      ]
+    },
+    "aclBatchComparison": {
+      "commit": "057c596c",
+      "source": "runtime/reviews/T-WALK-preflight-snapshot.json",
+      "probe": "%TEMP%/claude/D--Projects-garda-agent-orchestrator/af25a637-32ad-42b4-969d-120e4c69197c/scratchpad/codex-review/terra-perf-counters-snapshot-probe.log",
+      "stackEvidence": "%TEMP%/claude/D--Projects-garda-agent-orchestrator/af25a637-32ad-42b4-969d-120e4c69197c/scratchpad/codex-review/terra-perf-counters-snapshot-stacks.log",
+      "methodology": "Repeated A/B in the same disposable fixture and invocation: move only the retained preflight snapshot out of the reviews directory, then restore it; the classify-change route and 63 payload reads are identical. Windows ACL pair batching checks the identity of every sibling before and after icacls; each pass lstat-probes and resolves the real path of the added snapshot. The stack capture identifies both passes in captureAclPairEvidence.",
+      "absent": { "file_probes:lstatSync": 423, "file_probes:realpathSync.native": 396, "payload_reads": 63 },
+      "present": { "file_probes:lstatSync": 425, "file_probes:realpathSync.native": 398, "payload_reads": 63 }
+    },
+    "review": "The policy patterns preserve corrected test classification, the hashes authenticate recovery evidence, and the retained snapshot enables unchanged preflight restoration. Both ACL identity checks are necessary to authenticate a batch across its native read. Keep these bytes and checks, adjust only the affected route expectations, and retain the historical numeric envelope and every tolerance and growth rule unchanged.",
+    "changes": [
+      {
+        "route": "BLOCKED/run-intermediate-command",
+        "metric": "timeline_bytes",
+        "previousExpected": 84711,
+        "expected": 90135,
+        "tolerance": 4096,
+        "previousLimit": 88807,
+        "limit": 94231
+      },
+      {
+        "route": "BLOCKED/load-rule-pack",
+        "metric": "file_probes:lstatSync",
+        "previousExpected": 399,
+        "expected": 401,
+        "tolerance": 244,
+        "previousLimit": 643,
+        "limit": 645
+      },
+      {
+        "route": "BLOCKED/load-rule-pack",
+        "metric": "file_probes:realpathSync.native",
+        "previousExpected": 400,
+        "expected": 402,
+        "tolerance": 191,
+        "previousLimit": 591,
+        "limit": 593
+      },
+      {
+        "route": "BLOCKED/run-intermediate-command",
+        "metric": "file_probes:lstatSync",
+        "previousExpected": 649,
+        "expected": 651,
+        "tolerance": 0,
+        "previousLimit": 649,
+        "limit": 651
+      },
+      {
+        "route": "BLOCKED/run-intermediate-command",
+        "metric": "file_probes:realpathSync.native",
+        "previousExpected": 609,
+        "expected": 611,
+        "tolerance": 0,
+        "previousLimit": 609,
+        "limit": 611
+      }
+    ]
   }
 }

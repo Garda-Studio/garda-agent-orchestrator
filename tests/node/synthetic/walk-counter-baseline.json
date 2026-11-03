@@ -4558,7 +4558,7 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 399,
+        "expected": 401,
         "tolerance": 244,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4570,7 +4570,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 400,
+        "expected": 402,
         "tolerance": 191,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12522,7 +12522,7 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 649,
+        "expected": 651,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12534,7 +12534,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 609,
+        "expected": 611,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12570,7 +12570,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 84711,
+        "expected": 90135,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
