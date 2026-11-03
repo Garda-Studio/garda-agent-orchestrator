@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 
+import { isPlainRecord } from '../../core/records';
 import { assertValidTaskId } from '../../gate-runtime/task-events';
 import {
     fileSha256,
@@ -48,12 +49,17 @@ export function getHandshakeEvidence(repoRoot: string, taskId: string | null, ar
         return result;
     }
 
-    let artifact: Record<string, unknown>;
+    let artifact: unknown;
     try {
-        artifact = JSON.parse(fs.readFileSync(resolvedPath, 'utf8')) as Record<string, unknown>;
+        artifact = JSON.parse(fs.readFileSync(resolvedPath, 'utf8')) as unknown;
     } catch {
         result.evidence_status = 'EVIDENCE_INVALID_JSON';
         result.violations.push(`Handshake diagnostics evidence is invalid JSON at '${result.evidence_path}'.`);
+        return result;
+    }
+    if (!isPlainRecord(artifact)) {
+        result.evidence_status = 'EVIDENCE_INVALID_JSON';
+        result.violations.push(`Handshake diagnostics evidence is not a JSON object at '${result.evidence_path}'.`);
         return result;
     }
 

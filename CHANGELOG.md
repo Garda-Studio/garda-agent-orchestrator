@@ -2,6 +2,8 @@
 
 ## 1.4.4
 
+- Corrupt preflight evidence now produces a recoverable gate refusal, and a corrupt startup handshake no longer traps navigation in repeated shell-smoke failures.
+
 - Restoring or syncing unchanged review files no longer interrupts a review cycle when their timestamps change. Changed or missing review evidence still blocks the task.
 
 ### More languages and build tools

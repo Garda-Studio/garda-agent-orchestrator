@@ -104,7 +104,7 @@ export async function handleCompileGate(gateArgv: string[]): Promise<void> {
         '--allow-full-test-compile-command-reason': { key: 'allowFullTestCompileCommandReason', type: 'string' },
         '--repo-root': { key: 'repoRoot', type: 'string' }
     };
-    const { options } = parseOptions(gateArgv, defs);
+    const { options } = parseOptions(gateArgv, defs, { defaultPreflightForTask: true });
     const outOfOrder = readOutOfOrderCompile(options);
     if (outOfOrder) {
         process.stdout.write(outOfOrder.join('\n') + '\n');

@@ -180,7 +180,9 @@ export async function handleRestartCoherentCycle(gateArgv: string[]): Promise<vo
         '--emit-metrics': { key: 'emitMetrics', type: 'boolean' },
         '--repo-root': { key: 'repoRoot', type: 'string' }
     };
-    return runGateCliHandler(gateArgv, defs, runRestartCoherentCycleCommand);
+    return runGateCliHandler(gateArgv, defs, runRestartCoherentCycleCommand, {
+        parseConfig: { defaultPreflightForTask: true }
+    });
 }
 
 export async function handleRestartReviewCycle(gateArgv: string[]): Promise<void> {
@@ -206,7 +208,9 @@ export async function handleRestartReviewCycle(gateArgv: string[]): Promise<void
         '--emit-metrics': { key: 'emitMetrics', type: 'boolean' },
         '--repo-root': { key: 'repoRoot', type: 'string' }
     };
-    return runGateCliHandler(gateArgv, defs, runRestartReviewCycleCommand);
+    return runGateCliHandler(gateArgv, defs, runRestartReviewCycleCommand, {
+        parseConfig: { defaultPreflightForTask: true }
+    });
 }
 
 export async function handleRecordNoOp(gateArgv: string[]): Promise<void> {
@@ -384,7 +388,9 @@ export async function handleQualityChecklist(gateArgv: string[]): Promise<void> 
         '--emit-metrics': { key: 'emitMetrics', type: 'boolean' },
         '--repo-root': { key: 'repoRoot', type: 'string' }
     };
-    return runGateCliHandler(gateArgv, defs, runQualityChecklistCommand);
+    return runGateCliHandler(gateArgv, defs, runQualityChecklistCommand, {
+        parseConfig: { defaultPreflightForTask: true }
+    });
 }
 
 export async function handleRunIntermediateCommand(gateArgv: string[]): Promise<void> {

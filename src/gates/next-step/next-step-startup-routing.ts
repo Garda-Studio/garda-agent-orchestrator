@@ -334,7 +334,8 @@ export function resolveNextStepStartupRoute(
             nextGate: options.startupCycleReadiness.nextGate || 'startup-readiness',
             title: options.startupCycleReadiness.title,
             reason: options.startupCycleReadiness.reason,
-            commands: [commandForStartupCycleGate(options.startupCycleReadiness, options)]
+            commands: options.startupCycleReadiness.nextGate === 'startup-evidence-recovery'
+                ? [] : [commandForStartupCycleGate(options.startupCycleReadiness, options)]
         };
     }
 
