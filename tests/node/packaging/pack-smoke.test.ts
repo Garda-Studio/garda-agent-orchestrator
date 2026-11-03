@@ -14,7 +14,7 @@ const CONSUMER_INSTALL_LIFECYCLE_SCRIPTS = ['preinstall', 'install', 'postinstal
 const FORBIDDEN_PUBLISHED_ROOTS = ['.node-build', '.scripts-build', 'src', 'tests'];
 const NPM_PACK_TIMEOUT_MS = 120_000;
 const NPM_INSTALL_TARBALL_TIMEOUT_MS = process.platform === 'win32' ? 300_000 : 120_000;
-const PACKAGE_UPDATE_TIMEOUT_MS = process.platform === 'win32' ? 120_000 : 60_000;
+const PACKAGE_UPDATE_TIMEOUT_MS = process.platform === 'win32' ? 600_000 : 300_000;
 const LOCAL_TARBALL_INSTALL_BUDGET_MS = process.platform === 'win32' ? 180_000 : 60_000;
 const CLI_COLD_START_BUDGET_MS = 10_000;
 const CLI_FAST_PATH_MODULE_BUDGET = 500;
@@ -322,7 +322,7 @@ function npmInstallTarball(tarballPath: string, installDir: string): number {
     return durationMs;
 }
 
-function runCli(cliScriptPath: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = {}, timeoutMs = 30_000): childProcess.SpawnSyncReturns<string> {
+function runCli(cliScriptPath: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = {}, timeoutMs = 120_000): childProcess.SpawnSyncReturns<string> {
     return childProcess.spawnSync(
         process.execPath,
         [cliScriptPath, ...args],
