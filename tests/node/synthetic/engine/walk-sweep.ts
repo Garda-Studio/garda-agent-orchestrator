@@ -217,6 +217,22 @@ export function disturbanceId(disturbance: SweepDisturbance): string {
     return disturbance.kind + ('artifact' in disturbance ? ':' + disturbance.artifact.path : 'gate' in disturbance ? ':' + disturbance.gate : '');
 }
 
+/** Task-owned files known to the synthetic operator when a reset re-enters the same task. */
+export function resetPlannedFiles(scenario: WalkScenario): string[] {
+    const files = scenario.edits.map(edit => edit.path);
+    for (const disturbance of scenario.injection?.disturbances ?? []) {
+        if (disturbance.kind in SWEEP_EDITS) files.push(SWEEP_EDITS[disturbance.kind as keyof typeof SWEEP_EDITS].path);
+    }
+    return [...new Set(files)].sort();
+}
+
+/** Before task entry there is no state to remove; Garda explicitly reports this idempotent reset. */
+export function isCompletedSweepReset(output: string): boolean {
+    return /^RESET_COMPLETE$/mu.test(output) || /^ALREADY_RESET$/mu.test(output)
+        && /^PreviousStatus: TODO$/mu.test(output) && /^TargetStatus: TODO$/mu.test(output)
+        && /^Note: Task already TODO with no remaining artifacts\.$/mu.test(output);
+}
+
 export function sweepApplicability(result: WalkResult): Array<{ step: number; gate: string | null; applicable: string[]; omitted: string[] }> {
     const checkpoints = wrongGateCheckpoints(result);
     return result.steps.map(step => {
@@ -275,20 +291,24 @@ export function buildSweepScenarios(baselines: readonly { scenario: WalkScenario
     return scenarios;
 }
 
+/** Resolve a recreated artifact by its exact role, including a fresh digest where applicable. */
+export function resolveSweepArtifact(root: string, artifact: ArtifactRead): string | null {
+    const file = path.resolve(root, artifact.path);
+    const relative = path.relative(root, file);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Sweep artifact escapes fixture');
+    if (fs.existsSync(file)) return file;
+    // Launch output nonces and receipt content hashes are intentionally fresh on each prefix replay.
+    const shape = (name: string) => name.replace(/[a-f0-9]{16,64}/gu, '<digest>');
+    const directory = path.dirname(file);
+    const matches = fs.existsSync(directory) ? fs.readdirSync(directory).filter(name => shape(name) === shape(path.basename(file))) : [];
+    if (matches.length > 1) throw new Error('Sweep input cannot be resolved uniquely: ' + artifact.path);
+    return matches.length ? path.join(directory, matches[0]) : null;
+}
+
 export function mutateSweepFile(root: string, disturbance: SweepDisturbance): void {
     if ('artifact' in disturbance) {
-        let file = path.resolve(root, disturbance.artifact.path);
-        const relative = path.relative(root, file);
-        if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Sweep artifact escapes fixture');
-        if (!fs.existsSync(file)) {
-            // Launch output nonces and receipt content hashes are intentionally fresh on each prefix replay.
-            // Resolve the same unique input role; never use another lane or an arbitrary artifact of that kind.
-            const shape = (name: string) => name.replace(/[a-f0-9]{16,64}/gu, '<digest>');
-            const directory = path.dirname(file);
-            const matches = fs.existsSync(directory) ? fs.readdirSync(directory).filter(name => shape(name) === shape(path.basename(file))) : [];
-            if (matches.length !== 1) throw new Error('Sweep input cannot be resolved uniquely: ' + disturbance.artifact.path);
-            file = path.join(directory, matches[0]);
-        }
+        const file = resolveSweepArtifact(root, disturbance.artifact);
+        if (!file) throw new Error('Sweep input cannot be resolved uniquely: ' + disturbance.artifact.path);
         if (disturbance.kind === 'delete-artifact') fs.unlinkSync(file);
         else if (disturbance.kind === 'corrupt-artifact') fs.writeFileSync(file, '{broken synthetic artifact\n');
         else {
@@ -334,8 +354,8 @@ export function mutateSweepFile(root: string, disturbance: SweepDisturbance): vo
     }
 }
 
-/** A stop must be a specific repair/refusal, not ordinary BLOCKED gate work or vague reassurance. */
-export function hasHumanRecovery(reason: string, rejectedGate?: string): boolean {
+/** A repeated command may refuse with an instruction the agent can follow through the navigator. */
+function hasRecoveryInstruction(reason: string, rejectedGate?: string): boolean {
     const action = /(?:^|[.!?:]\s+)(?:ask|confirm|repair|restore|reset|stage|create(?: or update)?|update|set|reopen|isolate|preserve|enable|explicitly reopen)\s+/iu.test(reason);
     const object = /(?:task|artifact|workspace|scope|provider|file|config|evidence|manifest|lock|criteria|plan)/iu.test(reason);
     const command = [...reason.matchAll(/\b(?:garda|gao)(?:\.js)?["']?\s+(gate\s+([a-z][a-z-]+)|workflow|task|doctor|next-step)\b/giu)]
@@ -363,6 +383,26 @@ export function hasHumanRecovery(reason: string, rejectedGate?: string): boolean
         || preEntryIsolation || delegatedStdinRecovery);
 }
 
+/** A terminal handoff requires a person or manual repair of evidence the agent cannot manufacture. */
+export function hasHumanRecovery(reason: string, _rejectedGate?: string): boolean {
+    const noApproval = /\b(?:no|without)\s+(?:explicit\s+)?(?:user|operator|human)(?:'s)?\s+(?:approval|confirmation|authorization)\b/iu.test(reason)
+        || /\b(?:user|operator|human)(?:'s)?\s+(?:approval|confirmation|authorization)\s+is\s+not\s+(?:required|needed)\b/iu.test(reason);
+    const approval = /\b(?:requires?|needs?|awaits?|obtain|request|after|with|pending)\s+(?:(?:the|an?|explicit|fresh|required)\s+)*(?:user|operator|human)(?:'s)?\s+(?:approval|confirmation|authorization|decision|intervention|action)\b/iu.test(reason)
+        || /\b(?:user|operator|human)(?:'s)?\s+(?:approval|confirmation|authorization|decision|intervention|action)\s+is\s+(?:required|needed|necessary|pending)\b/iu.test(reason)
+        || /\buser approval command:/iu.test(reason);
+    const person = /\b(?:ask|contact|notify|await|require|requires|request|obtain)\s+(?:the\s+)?(?:user|operator|human)\b/iu.test(reason)
+        || !noApproval && approval
+        || /\b(?:use|run|perform|preview|request|requires?|needs?)\s+(?:(?:the|an?|explicit)\s+)*operator\s+(?:task-reset|reset|remediation|decision)\b/iu.test(reason)
+        || /\bworkflow\s+set\b[\s\S]{0,400}--operator-confirmed\b/iu.test(reason)
+        || /\b(?:user|operator|human)\s+(?:must|should|repairs|resets|selects|confirms)\b/iu.test(reason);
+    const manualEvidence = /(?:^|[.!?:]\s+)(?:repair|restore)\s+(?:the\s+)?(?:task\s+)?(?:artifact|evidence|workspace|manifest|lock)\b/iu.test(reason)
+        && /\b(?:authenticated|immutable|protected|original|trusted)\b/iu.test(reason);
+    const completedScopeIsolation = /\bCommit or isolate the already-completed task diff\b/iu.test(reason);
+    const preEntryIsolation = /Workspace already contained modified files before task-mode entry:/u.test(reason)
+        && /Clean\/stash unrelated changes, or rerun classify-change with --use-staged or explicit --changed-file scope after entering task mode\./u.test(reason);
+    return person || manualEvidence || completedScopeIsolation || preEntryIsolation;
+}
+
 /**
  * The out-of-order refusal of src/cli/commands/gate-flows/support/out-of-order-gate-guard.ts for exactly this gate:
  * a *_REFUSED header, the named next-step route, "Nothing was changed." and next-step as the way out. The caller
@@ -372,8 +412,7 @@ export function isOutOfOrderRefusal(output: string, rejectedGate: string | undef
     if (!rejectedGate || !/^[a-z][a-z-]*$/u.test(rejectedGate)) return false;
     return /^[A-Z][A-Z_]*_REFUSED$/mu.test(output)
         && new RegExp(`\\b${rejectedGate} is out of order for task '[^']+': next-step routes the current cycle to '[a-z][a-z-]*(?: \\([a-z-]+\\))?'\\.`, 'u').test(output)
-        && /\bNothing was changed\. Run next-step and follow the gate it names\b/u.test(output)
-        && hasHumanRecovery(output, rejectedGate);
+        && /\bNothing was changed\. Run next-step and follow the gate it names\b/u.test(output);
 }
 
 export function isActionableIntegrityRefusal(output: string, rejectedGate?: string): boolean {
@@ -382,5 +421,5 @@ export function isActionableIntegrityRefusal(output: string, rejectedGate?: stri
         && /restart-review-cycle cannot continue after the current task-mode cycle already reached '(?:REVIEW_GATE_PASSED(?:_WITH_OVERRIDE)?|COMPLETION_GATE_PASSED)'/u.test(output)
         && /Run restart-coherent-cycle to begin a fresh coherent cycle from task entry before rebuilding review contexts\./u.test(output);
     return (closedReviewStage || closedCycleRestart || /integrity|authentic|stale|immutable|corrupt|missing|mismatch|not found|ENOENT|unreadable|malformed|invalid JSON|requires a readable|must contain valid/iu.test(output))
-        && hasHumanRecovery(output, rejectedGate);
+        && hasRecoveryInstruction(output, rejectedGate);
 }

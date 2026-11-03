@@ -7,9 +7,9 @@ import { spawnSync } from 'node:child_process';
 import { beginRouteObservation, extractRoutes, observeRouteConstruction, reachedRoutePoints, readRouteInventory, routeCoverage } from '../synthetic/engine/walk-routes';
 import { analyzeWalkMetrics, anomalyFindings, fittedGrowth, type CounterBaseline } from '../synthetic/engine/walk-metrics';
 import { buildWalkReport } from '../synthetic/engine/walk-report';
-import { applicableDisturbances, artifactKind, buildSweepScenarios, captureArtifactReads, hasHumanRecovery, isActionableIntegrityRefusal,
+import { applicableDisturbances, artifactKind, buildSweepScenarios, captureArtifactReads, hasHumanRecovery, isActionableIntegrityRefusal, isCompletedSweepReset,
     isOutOfOrderRefusal, isUncaughtGateError, missingWalkMilestones, mutateSweepFile, sweepApplicability, walkMilestones, WRONG_GATES, wrongGateArgv,
-    wrongGateCheckpoints } from '../synthetic/engine/walk-sweep';
+    resetPlannedFiles, wrongGateCheckpoints } from '../synthetic/engine/walk-sweep';
 import { GATE_COMMANDS } from '../../../src/compat/shim-registry';
 import type { WalkResult, WalkScenario, WalkStep } from '../synthetic/engine/navigator-walk';
 import { restoreWalkCheckpoint } from '../synthetic/engine/walk-checkpoint';
@@ -327,6 +327,25 @@ test('sweep enumerates every applicable single disturbance and seeded combinatio
     assert.ok(applicableDisturbances(second, effectCommand).some(entry => entry.kind === 'repeat-last'));
 });
 
+test('a reset re-entry scope includes the task and combined edit paths, not arbitrary artifacts', () => {
+    const scenario: WalkScenario = { id: 'fixture', edits: [{ path: 'src/app.ts', append: 'x' }], expectedReviews: {}, expectedModes: [],
+        injection: { seed: 42, baseline: 'fixture', step: 2, gate: 'compile-gate', disturbances: [
+            { kind: 'reset-task' }, { kind: 'edit-production' }, { kind: 'edit-test' }, { kind: 'change-criteria' },
+            { kind: 'corrupt-artifact', artifact: { kind: 'preflight', path: 'runtime/T-WALK-preflight.json' } }
+        ] } };
+    assert.deepEqual(resetPlannedFiles(scenario), ['src/app.ts', 'tests/app.test.ts']);
+});
+
+test('only a completed reset or an already-empty TODO task counts as reset', () => {
+    assert.equal(isCompletedSweepReset('RESET_COMPLETE\nTaskId: T-WALK'), true);
+    const empty = 'ALREADY_RESET\nTaskId: T-WALK\nPreviousStatus: TODO\nTargetStatus: TODO\nNote: Task already TODO with no remaining artifacts.';
+    assert.equal(isCompletedSweepReset(empty), true);
+    assert.equal(isCompletedSweepReset(empty.replace('PreviousStatus: TODO', 'PreviousStatus: IN_PROGRESS')), false);
+    assert.equal(isCompletedSweepReset(empty.replace('no remaining artifacts', 'remaining artifacts')), false);
+    assert.equal(isCompletedSweepReset('TASK_RESET_DISABLED\nTargetStatus: TODO'), false);
+    assert.equal(isCompletedSweepReset('DRY_RUN\nTargetStatus: TODO'), false);
+});
+
 test('wrong gates run at each checkpoint as singles without changing other sweep variants', () => {
     const gates = ['implementation', 'quality-checklist', 'record-review-result', 'record-review-result', 'completion-gate', null];
     const steps = gates.map((gate, index) => ({ ...step(index), gate, status: gate ? 'BLOCKED' : 'DONE', route: gate ? 'BLOCKED/' + gate : 'DONE/(done)' }));
@@ -395,7 +414,7 @@ test('a wrong gate may refuse, but DONE after it must keep reviews and final-cyc
     assert.deepEqual(ids({ ...done, events: events('REVIEW_CYCLE_RESTARTED', 'IMPLEMENTATION_STARTED', 'COMPILE_GATE_PASSED', 'REVIEW_GATE_PASSED', 'COMPLETION_GATE_PASSED') }),
         ['walk:wrong-gate-skipped:FULL_SUITE_VALIDATION_PASSED:wrong']);
     // A mistake must never cost a new review cycle, a rollback or a reset, whatever the terminal outcome.
-    const blocked: WalkResult = { ...done, outcome: 'blocked', detail: 'Run restart-coherent-cycle before completion.' };
+    const blocked: WalkResult = { ...done, outcome: 'blocked', detail: 'Ask the operator to approve a new review cycle.' };
     assert.deepEqual(ids({ ...blocked, reviewsByLane: { code: 2, test: 1 } }), ['walk:wrong-gate-extra-reviews:code:wrong']);
     assert.deepEqual(ids({ ...done, reviewsByLane: { code: 1, test: 1, security: 1 } }), ['walk:wrong-gate-extra-reviews:security:wrong']);
     assert.deepEqual(ids({ ...blocked, events: [...done.events, ...events('COHERENT_CYCLE_RESTARTED', 'TASK_RESET')] }),
@@ -408,7 +427,7 @@ test('a wrong gate may refuse, but DONE after it must keep reviews and final-cyc
     assert.deepEqual(ids({ ...blocked, steps: [done.steps[0]] }), ['walk:wrong-gate-not-returned:wrong']);
     assert.deepEqual(ids({ ...done, steps: [done.steps[0], { ...step(1), reusedPrefix: true }] }), ['walk:wrong-gate-not-returned:wrong'],
         'A shared prefix step is not the navigation after the wrong gate');
-    assert.deepEqual(ids({ ...done, reviewsByLane: { code: 1 }, outcome: 'blocked', detail: 'Run restart-coherent-cycle before completion.' }), [],
+    assert.deepEqual(ids({ ...done, reviewsByLane: { code: 1 }, outcome: 'blocked', detail: 'Ask the operator to approve a new review cycle.' }), [],
         'Review and evidence counts are judged on DONE only; a valid refusal names its way out');
     const crash = { ...refused, uncaught: true, output: "TypeError: Cannot read properties of undefined (reading 'lanes')" };
     assert.deepEqual(ids({ ...done, steps: [{ ...step(0), wrongGate: crash }, step(1)] }), ['walk:wrong-gate-crashed:completion-gate:wrong:0']);
@@ -479,6 +498,18 @@ test('a refusal must name an action, not merely mention an operator or an artifa
     assert.equal(hasHumanRecovery('Evidence is corrupt. Restore the task artifact from its authenticated source.'), true);
     assert.equal(hasHumanRecovery('Task reset is disabled. Run garda workflow set --task-reset-enabled true after operator confirmation.'), true);
     assert.equal(hasHumanRecovery('Run garda gate invented-repair --task-id T-1.'), false);
+    assert.equal(hasHumanRecovery('COMPILE_GATE_FAILED. Run next-step.'), false);
+    assert.equal(hasHumanRecovery('No operator confirmation is required. Run next-step.'), false);
+    assert.equal(hasHumanRecovery('Operator approval is not required. Run next-step.'), false);
+    assert.equal(hasHumanRecovery('Prior operator approval was granted. Run next-step.'), false);
+    assert.equal(hasHumanRecovery('No operator task-reset is required. Run next-step.'), false);
+    assert.equal(hasHumanRecovery('Preserve the task evidence. Run next-step.'), false);
+    assert.equal(hasHumanRecovery('Repair the workspace. Run next-step.'), false);
+    assert.equal(hasHumanRecovery('COMPILE_GATE_REFUSED. next-step routes the current cycle to \'compile-gate\'. Run garda.js next-step.', 'compile-gate'), false);
+    assert.equal(hasHumanRecovery('Run garda gate build-review-context before continuing.', 'compile-gate'), false);
+    assert.equal(hasHumanRecovery('Ask the operator to approve a new review cycle.'), true);
+    assert.equal(hasHumanRecovery('Use the explicit operator task-reset command.'), true);
+    assert.equal(hasHumanRecovery('Run garda workflow set --task-reset-enabled true --operator-confirmed yes.'), true);
     assert.equal(isActionableIntegrityRefusal('The immutable launch is already active. Complete it or record-reviewer-launch-failed before retrying.', 'prepare-reviewer-launch'), true);
     assert.equal(isActionableIntegrityRefusal('The artifact is missing. Rerun prepare-reviewer-launch.', 'prepare-reviewer-launch'), false);
     assert.equal(isActionableIntegrityRefusal("ReviewType 'test' is blocked until upstream reviews pass for the current cycle: code. Run and record those reviews first. Details: missing prompt artifact.", 'build-review-context'), true);
@@ -498,6 +529,11 @@ test('an error word cannot excuse a thrown recovery command, while an actionable
         'A later human handoff cannot excuse an earlier unactionable exception');
     const actionable: WalkResult = { ...refused, steps: [{ ...thrown, output: 'Evidence is corrupt. Restore the task artifact from its authenticated source before continuing.' }] };
     assert.deepEqual(compareWalk(scenario, actionable), []);
+    const recoverable = { ...thrown, output: 'Prompt artifact is stale. Rebuild review context before launching or attesting a reviewer.' };
+    assert.deepEqual(compareWalk(scenario, { ...completed, outcome: 'loop', steps: [recoverable] }).map(finding => finding.id),
+        ['walk:outcome:loop:fixture'], 'An actionable refusal does not hide a loop or become a second thrown-command finding');
+    const programmingError = { ...thrown, output: 'TypeError: Cannot read properties of undefined. Restore the task artifact.' };
+    assert.ok(compareWalk(scenario, { ...completed, steps: [programmingError] }).some(finding => finding.id === 'walk:command-threw:fixture:0'));
     const exception: WalkResult = { ...refused, outcome: 'exception' };
     assert.ok(compareWalk(scenario, exception).some(finding => finding.id === 'walk:outcome:exception:fixture'));
     const repeated: WalkResult = { ...completed, steps: [{ ...step(0), repeatedCommand: {
@@ -518,13 +554,27 @@ test('native repair imperatives must identify a different registered recovery ac
 test('continuing past a valid refusal is a stand finding, and an uncaught exception remains a failure', () => {
     const scenario: WalkScenario = { id: 'fixture', edits: [], expectedReviews: {}, expectedModes: [],
         injection: { seed: 42, baseline: 'fixture', step: 0, gate: 'compile-gate', disturbances: [] } };
-    const refusal = { ...step(0), exitCode: 1, threw: false, output: 'Handshake evidence missing. Run handshake-diagnostics before implementation gates.' };
+    const refusal = { ...step(0), exitCode: 1, threw: false, output: 'Handshake evidence missing. Ask the operator to run handshake-diagnostics before implementation gates.' };
     const loop: WalkResult = { ...result([refusal]), outcome: 'loop', sweep: { ...scenario.injection!, disturbances: [], applied: [] } };
     const findings = compareWalk(scenario, loop);
     assert.deepEqual(findings.map(finding => finding.id), ['walk:ignored-refusal:fixture']);
     assert.equal(findings[0].detail.classification, 'stand');
     assert.equal(findings[0].detail.refusalOutput, refusal.output);
     assert.ok(compareWalk(scenario, { ...loop, outcome: 'exception' }).some(finding => finding.id === 'walk:outcome:exception:fixture'));
+    const selfRoute = { ...refusal, output: "compile-gate is out of order: next-step routes the current cycle to 'compile-gate'. Run next-step." };
+    assert.deepEqual(compareWalk(scenario, { ...loop, steps: [selfRoute] }).map(finding => finding.id), ['walk:outcome:loop:fixture']);
+    assert.deepEqual(compareWalk(scenario, { ...loop, outcome: 'blocked', detail: selfRoute.output, steps: [selfRoute] }).map(finding => finding.id),
+        ['walk:outcome:blocked:fixture']);
+});
+
+test('a loop after reset with an already selected scope remains a loop finding', () => {
+    const scenario: WalkScenario = { id: 'reset-loop', edits: [{ path: 'src/app.ts', append: 'x' }], expectedReviews: {}, expectedModes: [],
+        injection: { seed: 42, baseline: 'fixture', step: 0, gate: 'classify-change', disturbances: [{ kind: 'reset-task' }] } };
+    const output = 'Workspace already contained modified files before task-mode entry: src/app.ts. '
+        + 'Clean/stash unrelated changes, or rerun classify-change with --use-staged or explicit --changed-file scope after entering task mode.';
+    const refused = { ...step(0), gate: 'classify-change', exitCode: 1, output };
+    const loop: WalkResult = { ...result([refused]), outcome: 'loop', sweep: { ...scenario.injection!, disturbances: ['reset-task'], applied: ['reset-task'] } };
+    assert.deepEqual(compareWalk(scenario, loop).map(finding => finding.id), ['walk:outcome:loop:reset-loop']);
 });
 
 test('a declared artifact loss accepts only its named refusal with a concrete operator recovery', () => {
@@ -602,7 +652,7 @@ test('pre-entry scope isolation and authenticated stdin transport are concrete r
     const timing = "Review output path-mode timing is impossible for 'code'. "
         + 'Safe recovery: rerun record-review-result by piping the same delegated reviewer output through stdin after delegation evidence exists. '
         + 'node garda.js gate record-review-result --review-output-stdin';
-    assert.equal(hasHumanRecovery(timing, 'record-review-result'), true);
+    assert.equal(hasHumanRecovery(timing, 'record-review-result'), false, 'A runnable recovery is not a human handoff');
     assert.equal(hasHumanRecovery(timing.replace('--review-output-stdin', '--review-output-path old.json'), 'record-review-result'), false);
     assert.equal(hasHumanRecovery('Review output path-mode timing is impossible. Rerun record-review-result.', 'record-review-result'), false);
     assert.equal(isActionableIntegrityRefusal('REVIEW_GATE_FAILED\nRecovery after REVIEW_GATE_PASSED: run next-step to continue closing.', 'required-reviews-check'), true);
