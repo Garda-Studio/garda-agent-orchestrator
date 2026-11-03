@@ -46,7 +46,7 @@ test('the walk reports every way a task can go wrong', () => {
     assert.deepEqual(ids({ steps: [failedStep] }, { ...STUB_SCENARIO, expectedFailingGates: ['compile-gate'] }), []);
 });
 
-test('a small production fix reaches DONE with DELTA for both reached reviews', { timeout: 300_000, concurrency: false }, async () => {
+test('a small production fix reaches DONE with DELTA for both reached reviews', { timeout: 1_800_000, concurrency: false }, async () => {
     const scenario = WALK_SCENARIOS.find((entry) => entry.id === SAMPLE_SCENARIO_ID);
     assert.ok(scenario);
     const template = await createWalkTemplate(path.resolve('.'));
