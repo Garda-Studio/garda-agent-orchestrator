@@ -870,7 +870,9 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
             continue;
         }
         if (command && isReviewRestartApprovalRequest(result, command)) {
-            if (context.scenario.approveReviewRestart) {
+            // Nothing the agent wrote can be reverted after an injected change: the synthetic user approves the new
+            // review cycle (operator decision 5), so the economy judgment sees how the approved cycle repeats reviews.
+            if (context.scenario.approveReviewRestart || (injection && context.injected && context.lateEditOriginals.size === 0)) {
                 // The user approved the new review cycle; the agent fills in the time of that approval.
                 command = command.replace(REVIEW_RESTART_APPROVAL_PLACEHOLDER, new Date().toISOString());
                 step.command = command;
@@ -890,8 +892,6 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
                 step.reverted = true;
                 continue;
             } else {
-                // Nothing the agent wrote can be reverted (an injected change): asking the user is the way out.
-                if (injection && context.injected) return { outcome: 'blocked', detail: result.reason + '\nUser approval command: ' + command };
                 return { outcome: 'agent_stuck', detail: result.next_gate + ': ' + result.reason };
             }
         }
@@ -969,9 +969,9 @@ export function isExpectedWalkRefusal(scenario: WalkScenario, step: WalkStep): b
 
 const REVIEW_RESTART_APPROVAL_PLACEHOLDER = '<ISO-8601 timestamp of the user approval>';
 
-/** BLOCKED on restart-coherent-cycle whose command waits for the user's approval of a new review cycle. */
+/** BLOCKED on a restart whose command waits for the user's approval of a new review cycle after the review gate. */
 export function isReviewRestartApprovalRequest(result: Pick<ReturnType<typeof resolveNextStep>, 'status' | 'next_gate'>, command: string): boolean {
-    return result.status === 'BLOCKED' && result.next_gate === 'restart-coherent-cycle'
+    return result.status === 'BLOCKED' && ['restart-coherent-cycle', 'restart-review-cycle'].includes(String(result.next_gate))
         && splitCommandLine(command).includes('--review-restart-approved') && command.includes(REVIEW_RESTART_APPROVAL_PLACEHOLDER);
 }
 
@@ -1264,6 +1264,14 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
                 economyRecoveryStep(result, scenario.injection.step, first.review),
                 { rule: first.rule, disturbances: economy!.disturbances, launchSteps: [first, ...more].map(entry => entry.review.step),
                     observed: economy!.observed.map(review => review.lane + ':' + review.mode) });
+        }
+        // The other side of the bound: a review the rules require to repeat must not be kept.
+        for (const missed of economy?.missed ?? []) {
+            add('safety', 'walk:economy:missed-review:' + missed.lane + ':' + scenario.id,
+                'After ' + economy!.disturbances.join(' + ') + ' lane ' + missed.lane + ' launched ' + missed.launched
+                    + ' time(s) beyond the planned reviews; the rules require ' + missed.required + ' repeat. ' + ECONOMY_RULES[missed.rule],
+                economyRecoveryStep(result, scenario.injection.step),
+                { rule: missed.rule, disturbances: economy!.disturbances, observed: economy!.observed.map(review => review.lane + ':' + review.mode) });
         }
         if (undisturbed && result.outcome === 'done') {
             for (const [lane, expected] of Object.entries(undisturbed.reviews)) {

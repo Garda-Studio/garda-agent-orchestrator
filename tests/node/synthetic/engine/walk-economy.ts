@@ -20,10 +20,12 @@ type SweepEditKind = keyof typeof SWEEP_EDITS;
 
 export const ECONOMY_RULES = Object.freeze({
     'not-run': 'Review has not run yet: FULL, as planned.',
-    'first-review': 'A review first required after a code, test or criteria change has not run yet: one FULL.',
+    'first-review': 'A review first required after a criteria change, a change of the task\'s files, or an edit that reaches its scope '
+        + 'has not run yet: one FULL.',
     untouched: 'Nothing reached the review (no code, criteria or evidence of it changed): kept, not repeated.',
     documents: 'Only documents changed: no review; nothing else repeats.',
-    'outside-scope': 'Passed review (or a finished one not yet recorded), fix outside its scope: kept, not repeated.',
+    'outside-scope': 'Passed review (or a finished one not yet recorded), fix outside its scope: kept, not repeated. A review the '
+        + 'task did not require stays unlaunched.',
     'small-fix': 'Passed review (or a finished one not yet recorded), small fix inside its scope: DELTA.',
     'large-fix': 'Passed review (or a finished one not yet recorded), large fix inside its scope: FULL.',
     criteria: 'Task criteria or review policy changed: everything FULL.',
@@ -75,6 +77,11 @@ export interface LaneBound {
     planned: Array<{ mode: string }>;
     /** Launches the rules allow on top of the planned ones, and their modes. */
     repeats: number;
+    /**
+     * Launches the rules require on top of the planned ones: a reset repeats every review that ran, an edit inside a
+     * passed review's scope repeats it, lost recorded evidence repeats that review. 0 where the rules do not decide.
+     */
+    required: number;
     modes: readonly ReviewMode[];
     rule: EconomyRule;
     /** Undecided questions whose widest answer allows more on this lane; empty when the rules decide it. */
@@ -89,12 +96,22 @@ export interface EconomyExcess {
     allowed: string;
 }
 
+/** A review the rules require to repeat that the run kept instead. */
+export interface EconomyMissed {
+    kind: 'missed-review';
+    lane: string;
+    rule: EconomyRule;
+    required: number;
+    launched: number;
+}
+
 export interface EconomyVerdict {
     disturbances: string[];
     bounds: LaneBound[];
     /** Launches after the disturbance, in order. */
     observed: WalkReview[];
     excess: EconomyExcess[];
+    missed: EconomyMissed[];
     unjudged: Array<{ lane: string; questions: string[]; launches: number }>;
 }
 
@@ -155,6 +172,12 @@ export function artifactRole(file: string): string {
     return (file.replace(/\\/gu, '/').split('/').at(-1) ?? file).replace(/[a-f0-9]{16,64}/gu, '#').replace(/^T-WALK-/u, '');
 }
 
+/** The recorded result of a review: its receipt or its review artifact. Other lane files are derived or launch inputs. */
+function isRecordedReviewEvidence(file: string, lane: string): boolean {
+    const name = file.replace(/\\/gu, '/').split('/').at(-1) ?? '';
+    return name === 'T-WALK-' + lane + '.md' || name === 'T-WALK-' + lane + '-receipt.json';
+}
+
 /** The output an open reviewer returned, before Garda records it. */
 function isOpenReviewerReport(file: string): boolean {
     return /\/review-output-[^/]*\.md$/u.test(file.replace(/\\/gu, '/'));
@@ -193,10 +216,11 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
     const fixKinds = parsed.flatMap(entry => entry.kind in SWEEP_EDITS && SWEEP_EDITS[entry.kind as SweepEditKind].role !== 'document'
         ? [entry.kind as SweepEditKind] : []);
     const reached = new Set(reachedLanes(fixKinds));
+    const scopeChanged = fixKinds.some(kind => !facts.scope.includes(SWEEP_EDITS[kind].path));
     const criteria = parsed.some(entry => entry.kind === 'change-criteria');
     const onlyDocuments = parsed.some(entry => entry.kind === 'edit-document') && !fixKinds.length;
     const baselineLanes = [...new Set(facts.reviews.map(review => review.lane))];
-    const lost = new Set<string>(), broken = new Set<string>();
+    const lost = new Set<string>(), broken = new Set<string>(), lostRecorded = new Set<string>();
     let reset = false, taskEvidence = false;
     for (const { kind, target } of parsed) {
         if (kind === 'reset-task') reset = true;
@@ -204,28 +228,39 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
         const lane = artifactLane(target, baselineLanes);
         if (!lane) taskEvidence = true;
         else if (kind !== 'delete-artifact' && isOpenReviewerReport(target) && laneState(lane, step, facts) === 'unrecorded') broken.add(lane);
-        else lost.add(lane);
+        else {
+            lost.add(lane);
+            // Deleted or corrupted recorded evidence of a recorded review is lost for certain; a stale timestamp is not.
+            if (kind !== 'stale-artifact' && isRecordedReviewEvidence(target, lane) && laneState(lane, step, facts) === 'passed') lostRecorded.add(lane);
+        }
     }
     const reopened = new Set([...lost].flatMap(lane => dependents(lane, facts.dependencies)));
     return [...new Set([...baselineLanes, ...reached, ...extraLanes])].map((lane): LaneBound => {
         const state = laneState(lane, step, facts);
         const planned = facts.reviews.filter(review => review.lane === lane && review.launched >= step).map(review => ({ mode: review.mode }));
-        const keep = (rule: EconomyRule) => ({ lane, state, planned, repeats: 0, modes: [] as ReviewMode[], rule, questions: [] as string[] });
+        const keep = (rule: EconomyRule) => ({ lane, state, planned, repeats: 0, required: 0, modes: [] as ReviewMode[], rule, questions: [] as string[] });
         if (!baselineLanes.includes(lane)) {
-            // Which lanes a changed scope requires is review policy, not a repeat rule: its first review runs once in FULL.
-            return fixKinds.length || criteria ? { ...keep('first-review'), planned: [{ mode: 'FULL' }] } : keep('untouched');
+            // Which lanes a changed file set or changed criteria require is review policy, not a repeat rule: such a
+            // first review runs once in FULL. Within the reviewed files only an edit that reaches the lane can require it.
+            return criteria || scopeChanged || reached.has(lane) ? { ...keep('first-review'), planned: [{ mode: 'FULL' }] }
+                : keep(fixKinds.length ? 'outside-scope' : 'untouched');
         }
         if (state === 'pending') return keep('not-run');
         const strict = ((): LaneBound => {
             if (criteria) return { ...keep('criteria'), repeats: 1, modes: ['FULL'] };
-            if (reset) return { ...keep('reset'), repeats: 1, modes: ['FULL'] };
-            if (lost.has(lane) && fixKinds.length) return { ...keep('lost-evidence-with-fix'), repeats: 1, modes: ['FULL'] };
-            if (reopened.has(lane)) return { ...keep('lost-evidence'), repeats: 1, modes: ['FULL', 'DELTA'] };
+            if (reset) return { ...keep('reset'), repeats: 1, required: 1, modes: ['FULL'] };
+            const lostRequired = lostRecorded.has(lane) ? 1 : 0;
+            if (lost.has(lane) && fixKinds.length) return { ...keep('lost-evidence-with-fix'), repeats: 1, required: lostRequired, modes: ['FULL'] };
+            // Operator answer 3: with an edit, a lane depending on the lost one follows the edit's rules like any other.
+            if (reopened.has(lane) && !fixKinds.length) {
+                return { ...keep('lost-evidence'), repeats: 1, required: lostRequired, modes: ['FULL', 'DELTA'] };
+            }
             if (reached.has(lane)) {
                 const before = facts.reviews.filter(review => review.lane === lane && review.launched < step).reverse();
                 const deltas = before.findIndex(review => review.mode !== 'DELTA');
                 return isSmallFix(fixKinds, facts.scope, deltas < 0 ? before.length : deltas)
-                    ? { ...keep('small-fix'), repeats: 1, modes: ['DELTA'] } : { ...keep('large-fix'), repeats: 1, modes: ['FULL'] };
+                    ? { ...keep('small-fix'), repeats: 1, required: 1, modes: ['DELTA'] }
+                    : { ...keep('large-fix'), repeats: 1, required: 1, modes: ['FULL'] };
             }
             if (broken.has(lane)) return keep('broken-report');
             return keep(fixKinds.length ? 'outside-scope' : onlyDocuments ? 'documents' : taskEvidence ? 'task-evidence' : 'untouched');
@@ -253,9 +288,12 @@ export function judgeReviewEconomy(result: Pick<WalkResult, 'outcome' | 'reviews
     if (!sweep?.economy || result.outcome !== 'done') return null;
     const observed = result.reviews.filter(review => (review.step ?? -1) >= sweep.step);
     const bounds = reviewEconomyBound(sweep.step, sweep.disturbances, sweep.economy, observed.map(review => review.lane));
-    const excess: EconomyExcess[] = [], unjudged: EconomyVerdict['unjudged'] = [];
+    const excess: EconomyExcess[] = [], missed: EconomyMissed[] = [], unjudged: EconomyVerdict['unjudged'] = [];
     for (const bound of bounds) {
         const launches = observed.filter(review => review.lane === bound.lane).slice(bound.planned.length);
+        if (launches.length < bound.required) {
+            missed.push({ kind: 'missed-review', lane: bound.lane, rule: bound.rule, required: bound.required, launched: launches.length });
+        }
         const open = bound.questions.length > 0;
         const widest = open ? WIDEST_ANSWER : bound;
         let undecided = 0;
@@ -267,7 +305,7 @@ export function judgeReviewEconomy(result: Pick<WalkResult, 'outcome' | 'reviews
         });
         if (undecided) unjudged.push({ lane: bound.lane, questions: bound.questions, launches: undecided });
     }
-    return { disturbances: sweep.disturbances, bounds, observed, excess, unjudged };
+    return { disturbances: sweep.disturbances, bounds, observed, excess, missed, unjudged };
 }
 
 /** A single wrong gate keeps its stricter whole-run checks (walk:wrong-gate-*); the economy judgment would repeat them. */
@@ -275,13 +313,17 @@ export function isWrongGateOnly(disturbances: readonly string[]): boolean {
     return disturbances.length === 1 && disturbances[0].startsWith('wrong-gate:');
 }
 
-/** The step that sent the agent into this launch: the last restart before it, else the rebuild of its review context. */
-export function economyRecoveryStep(result: Pick<WalkResult, 'steps'>, injectionStep: number, review: WalkReview): WalkStep | undefined {
-    const launched = review.step ?? Number.MAX_SAFE_INTEGER;
+/**
+ * The step that sent the agent into this launch: the last restart before it, else the rebuild of its review context.
+ * Without a launch (a missed review) it is the last restart of the run, else the step that closed the review gate.
+ */
+export function economyRecoveryStep(result: Pick<WalkResult, 'steps'>, injectionStep: number, review?: WalkReview): WalkStep | undefined {
+    const launched = review?.step ?? Number.MAX_SAFE_INTEGER;
     const window = result.steps.filter(step => step.index >= injectionStep && step.index < launched);
     return window.filter(step => /^restart-/u.test(step.gate ?? '') || step.gate === 'task-reset').at(-1)
-        ?? window.find(step => step.gate === 'build-review-context' && step.route?.endsWith('/' + review.lane))
-        ?? result.steps.find(step => step.index === launched);
+        ?? (review ? window.find(step => step.gate === 'build-review-context' && step.route?.endsWith('/' + review.lane))
+            ?? result.steps.find(step => step.index === launched)
+            : window.find(step => step.gate === 'required-reviews-check'));
 }
 
 /** Excess grouped per finding kind and lane: one stable finding per lane, however many launches it repeated. */
@@ -301,13 +343,15 @@ function shortDisturbances(disturbances: readonly string[]): string {
 }
 
 export interface EconomyGroup {
-    route: string; disturbance: string; kind: EconomyExcess['kind']; rule: EconomyRule; lanes: string[];
+    route: string; disturbance: string; kind: EconomyExcess['kind'] | EconomyMissed['kind']; rule: EconomyRule; lanes: string[];
     records: number; variants: number; steps: number[]; source: string[]; example: string; replay: string; scenarios: string[];
 }
 export interface EconomyQuestionGroup { question: string; text: string; variants: number; examples: Array<{ scenario: string; disturbances: string; observed: string; replay: string }> }
 export interface EconomySummary {
     /** Variants that reached DONE with baseline facts; only these are judged. */
     judged: number; withinBound: number; overBound: number; unjudged: number;
+    /** Variants that kept a review the rules require to repeat. */
+    missedReview: number;
     /** Single wrong-gate variants that reached DONE: judged by walk:wrong-gate-* instead. */
     wrongGate: number;
     groups: EconomyGroup[]; questions: EconomyQuestionGroup[];
@@ -320,7 +364,7 @@ const MAX_QUESTION_EXAMPLES = 8;
 export function summarizeReviewEconomy(results: readonly WalkResult[]): EconomySummary {
     const groups = new Map<string, EconomyGroup & { seen: Set<string> }>();
     const questions = new Map<string, EconomyQuestionGroup & { seen: Set<string> }>();
-    let judged = 0, withinBound = 0, overBound = 0, unjudged = 0, wrongGate = 0;
+    let judged = 0, withinBound = 0, overBound = 0, unjudged = 0, wrongGate = 0, missedReview = 0;
     for (const result of results) {
         const verdict = judgeReviewEconomy(result);
         if (!verdict || !result.sweep) continue;
@@ -328,11 +372,13 @@ export function summarizeReviewEconomy(results: readonly WalkResult[]): EconomyS
         judged += 1;
         if (verdict.excess.length) overBound += 1;
         if (verdict.unjudged.length) unjudged += 1;
-        if (!verdict.excess.length && !verdict.unjudged.length) withinBound += 1;
+        if (verdict.missed.length) missedReview += 1;
+        if (!verdict.excess.length && !verdict.unjudged.length && !verdict.missed.length) withinBound += 1;
         const replay = 'GARDA_SYNTHETIC_SEED=' + result.sweep.seed + ' GARDA_SYNTHETIC_WALK_ONLY=' + result.scenarioId;
         const observed = verdict.observed.map(review => review.lane + ':' + review.mode).join(' ') || '(no launch)';
-        for (const excess of verdict.excess) {
-            const step = economyRecoveryStep(result, result.sweep.step, excess.review);
+        for (const excess of [...verdict.excess, ...verdict.missed]) {
+            const step = 'review' in excess ? economyRecoveryStep(result, result.sweep.step, excess.review)
+                : economyRecoveryStep(result, result.sweep.step);
             const route = step?.route ?? '(unknown)', disturbance = disturbanceKinds(verdict.disturbances);
             const key = [route, disturbance, excess.kind, excess.rule].join('|');
             const group = groups.get(key) ?? { route, disturbance, kind: excess.kind, rule: excess.rule, lanes: [], records: 0, variants: 0, steps: [],
@@ -357,7 +403,7 @@ export function summarizeReviewEconomy(results: readonly WalkResult[]): EconomyS
         }
     }
     const strip = <T extends { seen: Set<string> }>({ seen: _seen, ...rest }: T): Omit<T, 'seen'> => rest;
-    return { judged, withinBound, overBound, unjudged, wrongGate,
+    return { judged, withinBound, overBound, unjudged, missedReview, wrongGate,
         groups: [...groups.values()].map(group => ({ ...strip(group), steps: [...group.steps].sort((a, b) => a - b) }))
             .sort((a, b) => b.records - a.records || a.route.localeCompare(b.route)),
         questions: [...questions.values()].map(group => strip(group)).sort((a, b) => b.variants - a.variants || a.question.localeCompare(b.question)),
@@ -367,7 +413,8 @@ export function summarizeReviewEconomy(results: readonly WalkResult[]): EconomyS
 export function renderReviewEconomy(summary: EconomySummary): string[] {
     return ['## Review economy of disturbed variants', '',
         summary.judged + ' variants reached DONE and were judged: ' + summary.withinBound + ' within the bound, ' + summary.overBound
-            + ' over it, ' + summary.unjudged + ' with launches left unjudged by an operator question. ' + summary.wrongGate
+            + ' over it, ' + summary.missedReview + ' keeping a review the rules require to repeat, ' + summary.unjudged
+            + ' with launches left unjudged by an operator question. ' + summary.wrongGate
             + ' single wrong-gate variants keep their walk:wrong-gate-* checks.', '',
         '| Recovery route | Disturbance | Finding | Lanes | Records | Variants | Steps | Rule | Example | Replay |', '|---|---|---|---|---:|---:|---|---|---|---|',
         ...summary.groups.map(group => '| ' + [group.route, group.disturbance, group.kind, group.lanes.join(', '), group.records, group.variants,

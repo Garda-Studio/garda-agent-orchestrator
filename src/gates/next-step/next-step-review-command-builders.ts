@@ -378,6 +378,8 @@ export function buildRestartReviewCycleCommand(
         includeChangedFileScope?: boolean;
         reviewType?: string;
         reviewEvidenceOnly?: boolean;
+        /** The restart reopens a closed review gate: the agent fills in the time of the user's approval. */
+        reviewRestartApproval?: boolean;
     } = {}
 ): string {
     const isSourceCheckout = isOrchestratorSourceCheckout(repoRoot);
@@ -400,6 +402,9 @@ export function buildRestartReviewCycleCommand(
         `--impact-analysis ${quoteCommandValue(REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE)}`,
         ...(options.reviewType ? [`--review-type ${quoteCommandValue(options.reviewType)}`] : []),
         ...(options.reviewEvidenceOnly ? ['--review-evidence-only'] : []),
+        ...(options.reviewRestartApproval
+            ? ['--review-restart-approved yes', `--review-restart-approved-at-utc ${quoteCommandValue('<ISO-8601 timestamp of the user approval>')}`]
+            : []),
         ...changedFiles.map((changedFile) => `--changed-file ${quoteCommandValue(changedFile)}`),
         ...buildTaskModePathCommandParts(repoRoot, taskId, taskModePath),
         '--repo-root "."'

@@ -1,6 +1,4 @@
-import * as fs from 'node:fs';
-import * as path from 'node:path';
-
+import { collectRemediationOriginCandidates } from '../review-remediation/review-remediation-origin';
 import type { ReviewArtifactState } from './next-step-review-artifact-readers';
 
 /**
@@ -21,34 +19,32 @@ export interface ScopeChangeAfterReviewRecovery {
 }
 
 /**
- * The passed review whose authenticated baseline anchors the change. Any passed review of the cycle works:
- * restart-review-cycle measures the change once and reads every other passed review on the same tree.
- * Lanes whose receipt or baseline is gone are skipped, so lost evidence of one review does not make the
- * change unauthenticated for the others; with no candidate the ordinary coherent restart remains.
+ * The passed review whose authenticated baseline anchors the change. Only a review whose latest REVIEW_RECORDED binds
+ * a baseline without fix-now items qualifies: a baseline file left by an earlier failed attempt, or a review that
+ * passed without one (for example under Garda 1.4.3), would send every review to FULL. Among several, the newest
+ * record wins, whatever the order of the review list. Lanes whose receipt or baseline is gone are skipped, so lost
+ * evidence of one review does not make the change unauthenticated for the others; with no candidate the ordinary
+ * coherent restart remains.
  */
 export function resolvePassedReviewRemediationOrigin(options: {
-    reviewsRoot: string;
+    repoRoot: string;
     taskId: string;
     requiredReviewTypes: readonly string[];
     reviewStates: readonly ReviewArtifactState[];
 }): string | null {
-    const candidates = options.requiredReviewTypes.filter((reviewType) => {
+    const intactReviewTypes = options.requiredReviewTypes.filter((reviewType) => {
         const state = options.reviewStates.find((entry) => entry.reviewType === reviewType);
         // The change itself moves the scope fingerprints a receipt is checked against, so a reached review is not
         // `ready`; its evidence is intact when it still validates against the scope it reviewed (frozen validation).
         const intact = state?.ready === true
             || (state?.frozenReviewFindingsValidationAccepted === true && Boolean(state.frozenReviewFindingsDisposition));
-        if (!state || !state.receiptExists || !intact || state.failed || state.reusedExistingReview) {
-            return false;
-        }
-        const baselinePath = path.join(options.reviewsRoot, `${options.taskId}-${reviewType}-remediation-baseline.json`);
-        try {
-            return fs.statSync(baselinePath).isFile();
-        } catch {
-            return false;
-        }
+        // A review kept through REUSE by an earlier restart still counts: its record keeps the reused review's baseline.
+        return Boolean(state && state.receiptExists && intact && !state.failed);
     });
-    return candidates.at(-1) ?? null;
+    if (intactReviewTypes.length === 0) return null;
+    return collectRemediationOriginCandidates({
+        repoRoot: options.repoRoot, taskId: options.taskId, requiredReviewTypes: intactReviewTypes
+    }).find((candidate) => !candidate.failed)?.reviewType ?? null;
 }
 
 export function buildRecordFinishedReviewRecovery(options: {

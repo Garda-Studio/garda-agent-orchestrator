@@ -35,9 +35,9 @@ function readPreflightRecord(preflightPath: string): Record<string, unknown> | n
 }
 
 /**
- * A write after REVIEW_GATE_PASSED reopens a cycle that was almost finished. A new review cycle then costs
- * every required review again, so it runs only with the user's explicit, fresh approval. Lost or corrupt
- * evidence with an unchanged workspace is ordinary recovery and needs no approval. The approval is never
+ * A write after REVIEW_GATE_PASSED reopens a cycle that was almost finished. A new review cycle then repeats
+ * reviews again, so it runs only with the user's explicit, fresh approval, through either restart gate. Lost or
+ * corrupt evidence with an unchanged workspace is ordinary recovery and needs no approval. The approval is never
  * forwarded to task-mode entry: --operator-confirmed protects orchestrator and re-entry consent instead.
  */
 export function resolveReviewRestartApproval(options: {
@@ -47,8 +47,10 @@ export function resolveReviewRestartApproval(options: {
     taskMode: Record<string, unknown>;
     approved?: unknown;
     approvedAtUtc?: unknown;
+    gate?: 'restart-coherent-cycle' | 'restart-review-cycle';
 }): ReviewRestartApproval {
-    const guard = getReviewLifecycleGuard(options.repoRoot, options.taskId, 'restart-coherent-cycle', 'review_gate');
+    const gate = options.gate ?? 'restart-coherent-cycle';
+    const guard = getReviewLifecycleGuard(options.repoRoot, options.taskId, gate, 'review_gate');
     const blockingEvent = guard.status === 'BLOCK' ? guard.blocking_event : null;
     const preflight = blockingEvent ? readPreflightRecord(options.preflightPath) : null;
     const readiness = preflight
@@ -74,12 +76,12 @@ export function resolveReviewRestartApproval(options: {
         + 'tell the user that it starts a new, expensive review cycle and rerun only after the user approves, with '
         + `${REVIEW_RESTART_APPROVED_OPTION} yes ${REVIEW_RESTART_APPROVED_AT_UTC_OPTION} "<ISO-8601 timestamp of the approval>".`;
     if (!approvalSupplied) {
-        throw new Error(`restart-coherent-cycle after ${blockingEvent} requires the user's approval. ${instruction}`);
+        throw new Error(`${gate} after ${blockingEvent} requires the user's approval. ${instruction}`);
     }
     const approved = parseOperatorConfirmationYes(options.approved, REVIEW_RESTART_APPROVED_OPTION);
     const approvedAtUtc = String(options.approvedAtUtc ?? '').trim();
     if (!approvedAtUtc) {
-        throw new Error(`restart-coherent-cycle after ${blockingEvent} requires ${REVIEW_RESTART_APPROVED_AT_UTC_OPTION}. ${instruction}`);
+        throw new Error(`${gate} after ${blockingEvent} requires ${REVIEW_RESTART_APPROVED_AT_UTC_OPTION}. ${instruction}`);
     }
     if (!Number.isFinite(Date.parse(approvedAtUtc))) {
         throw new Error(`${REVIEW_RESTART_APPROVED_AT_UTC_OPTION} must be a valid ISO-8601 timestamp.`);
@@ -89,7 +91,7 @@ export function resolveReviewRestartApproval(options: {
         throw new Error(`Review restart approval is stale (older than ten minutes); ask the user for fresh approval. ${instruction}`);
     }
     validateFreshOperatorConfirmation({
-        actionLabel: 'restart-coherent-cycle review restart',
+        actionLabel: `${gate} review restart`,
         confirmed: approved,
         confirmedAtUtc: approvedAtUtc,
         requireConfirmedAtUtc: true,

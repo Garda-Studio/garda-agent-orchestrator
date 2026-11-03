@@ -300,10 +300,11 @@ export const WALK_SCENARIOS: readonly WalkScenario[] = [
         expectedModes: ['code:FULL', 'test:FULL'], expectedReviews: { code: 1, test: 1 }
     },
     {
-        // The same write, kept because the user approved the new review cycle.
+        // The same write, kept because the user approved the new review cycle. Operator decision 5: the approved cycle
+        // follows the rules of a change before the gate, so the small source fix repeats code and test in DELTA.
         id: 'source-edit-before-completion-user-approves', edits: BASE_EDITS, approveReviewRestart: true,
         disturbances: [{ kind: 'late-edit', gate: 'completion-gate', edit: SOURCE_FIX }],
-        expectedModes: ['code:FULL', 'test:FULL', 'code:FULL', 'test:FULL'], expectedReviews: { code: 2, test: 2 }
+        expectedModes: ['code:FULL', 'test:FULL', 'code:DELTA', 'test:DELTA'], expectedReviews: { code: 2, test: 2 }
     },
     {
         id: 'reviewer-report-broken', edits: BASE_EDITS, disturbances: [{ kind: 'broken-report', lane: 'test' }],

@@ -15,7 +15,7 @@ import type {
     ReviewRemediationReviewContractValidationAuthority
 } from './review-remediation-review-contract';
 import { reviewEvidenceRequiresFindingsValidation } from './review-remediation-review-contract';
-import { getAuthoritativeReviewRemediationDecisionViolations, resolvePersistedReviewRemediationLaneDecision,
+import { EVIDENCE_ONLY_CARRIED_LANE_REASON_CODE, getAuthoritativeReviewRemediationDecisionViolations, resolvePersistedReviewRemediationLaneDecision,
     type ReviewRemediationLaneDecision, type ReviewRemediationDecisionClassification } from './review-remediation-recovery-routing';
 import { sha256RedactedJsonPayload } from '../../core/redaction';
 import { pathsEqual } from '../review-reuse/review-reuse-telemetry-normalization';
@@ -245,20 +245,112 @@ function buildAuthority(
     };
 }
 
+const RESTART_CHAIN_BOUNDARY_EVENT_TYPES = new Set([
+    'TASK_MODE_ENTERED', 'TASK_RESET', 'TASK_DISCARDED', 'PREFLIGHT_CLASSIFIED', 'COMPILE_GATE_PASSED', 'COMPILE_GATE_FAILED'
+]);
+
+export interface AuthenticatedRestartLane {
+    index: number;
+    decision: Record<string, unknown>;
+    classification: ReviewRemediationDecisionClassification;
+    lane: ReviewRemediationLaneDecision;
+}
+
+/** A restart of the current preflight with a valid READY decision, its readable classification and one lane. */
+function readAuthenticatedRestartLane(options: {
+    event: Readonly<Record<string, unknown>>;
+    index: number;
+    taskId: string;
+    reviewType: string;
+    preflightSha256: string;
+    reviewsRoot: string;
+}): AuthenticatedRestartLane | null {
+    const event = options.event;
+    const details = isPlainRecord(event.details) ? event.details : null;
+    const preflightSha256 = normalizeSha256(options.preflightSha256);
+    if (event.event_type !== 'REVIEW_CYCLE_RESTARTED' || event.outcome !== 'PASS' || !details
+        || details.task_id !== options.taskId || details.event_type !== 'REVIEW_CYCLE_RESTARTED' || details.status !== 'PASSED'
+        || !preflightSha256 || normalizeSha256(details.preflight_sha256) !== preflightSha256) return null;
+    const decision = isPlainRecord(details.authoritative_review_decision) ? details.authoritative_review_decision : null;
+    if (!decision || decision.status !== 'READY' || normalizeSha256(decision.preflight_sha256) !== preflightSha256
+        || getAuthoritativeReviewRemediationDecisionViolations(decision, { expectedTaskId: options.taskId }).length > 0) return null;
+    let classification: unknown;
+    try {
+        classification = readRestartReviewClassification({ reviewsRoot: options.reviewsRoot, taskId: options.taskId, details });
+    } catch { return null; }
+    if (!isPlainRecord(classification)) return null;
+    const classificationSha256 = classification.source === 'runtime_fix' && isPlainRecord(classification.classification)
+        ? sha256RedactedJsonPayload(classification.classification)
+        : classification.source === 'delta' && isPlainRecord(classification.delta)
+            ? normalizeSha256(classification.delta.classification_sha256) : '';
+    if (!classificationSha256 || normalizeSha256(decision.classification_sha256) !== classificationSha256) return null;
+    const recordedLane = Array.isArray(decision.lane_decisions)
+        ? decision.lane_decisions.find((value) => isPlainRecord(value) && value.review_type === options.reviewType) : null;
+    if (!isPlainRecord(recordedLane)) return null;
+    const typedClassification = classification as unknown as ReviewRemediationDecisionClassification;
+    return {
+        index: options.index,
+        decision,
+        classification: typedClassification,
+        lane: resolvePersistedReviewRemediationLaneDecision(typedClassification,
+            recordedLane as unknown as ReviewRemediationLaneDecision)
+    };
+}
+
+function isEvidenceOnlyClassification(classification: ReviewRemediationDecisionClassification): boolean {
+    return classification.source === 'runtime_fix' && isPlainRecord(classification.classification)
+        && classification.classification.category === 'review_evidence_only';
+}
+
+function isEvidenceOnlyCarriedLane(entry: AuthenticatedRestartLane): boolean {
+    return isEvidenceOnlyClassification(entry.classification) && entry.lane.invalidated && !entry.lane.satisfied
+        && entry.lane.reason_code === EVIDENCE_ONLY_CARRIED_LANE_REASON_CODE;
+}
+
+/**
+ * The restart that invalidated a lane an evidence-only restart carried forward. An evidence-only restart changes
+ * neither the tree nor the preflight, so the carried lane repeats in the mode and under the authority of that
+ * restart. A compile, a classification, a task entry or an unreadable restart in between ends the chain (FULL).
+ */
+export function resolveEvidenceOnlyCarriedLaneOrigin(options: {
+    events: readonly Readonly<Record<string, unknown>>[];
+    restartIndex: number;
+    taskId: string;
+    reviewType: string;
+    preflightSha256: string;
+    reviewsRoot: string;
+}): AuthenticatedRestartLane | null {
+    const carrying = readAuthenticatedRestartLane({ ...options, event: options.events[options.restartIndex], index: options.restartIndex });
+    if (!carrying || !isEvidenceOnlyCarriedLane(carrying)) return null;
+    for (let index = options.restartIndex - 1; index >= 0; index -= 1) {
+        countNextStepWork('visit:remediation_query_event');
+        const event = options.events[index];
+        if (RESTART_CHAIN_BOUNDARY_EVENT_TYPES.has(String(event.event_type))) return null;
+        if (event.event_type !== 'REVIEW_CYCLE_RESTARTED') continue;
+        const prior = readAuthenticatedRestartLane({ ...options, event, index });
+        if (!prior) return null;
+        if (isEvidenceOnlyCarriedLane(prior)) continue;
+        return prior.lane.invalidated && !prior.lane.satisfied && (prior.lane.mode === 'FULL' || prior.lane.mode === 'DELTA')
+            ? prior : null;
+    }
+    return null;
+}
+
 function resolvePreservedFullOrigin(
     options: PersistedRemediationReviewExecutionAuthorityOptions,
     events: readonly { readonly event: Readonly<Record<string, unknown>> }[]
 ): ReviewRemediationReviewContractValidationAuthority | null {
-    if (options.acceptPreservedOriginReuse !== true || options.reviewExecution.mode !== 'FULL') return null;
+    if (options.acceptPreservedOriginReuse !== true || !['FULL', 'DELTA'].includes(options.reviewExecution.mode)) return null;
     let compilePath = '';
     let compileSha256 = '';
-    let policyGraphSha256 = '';
+    let dependencyEdgesSha256 = '';
+    let policySha256 = '';
     let latestRecordedSequence: number | null = null;
     for (let index = events.length - 1; index >= 0; index -= 1) {
         countNextStepWork('visit:remediation_query_event');
         const event = events[index].event;
         const details = isPlainRecord(event.details) ? event.details : null;
-        if (['TASK_MODE_ENTERED', 'TASK_RESET', 'PREFLIGHT_CLASSIFIED', 'COMPILE_GATE_PASSED', 'COMPILE_GATE_FAILED'].includes(String(event.event_type))) return null;
+        if (RESTART_CHAIN_BOUNDARY_EVENT_TYPES.has(String(event.event_type))) return null;
         if (details?.review_type === options.reviewType) {
             if (event.event_type === 'REVIEW_RECORDED' && latestRecordedSequence === null) {
                 if (event.actor !== 'gate' || event.outcome !== 'PASS') return null;
@@ -267,20 +359,27 @@ function resolvePreservedFullOrigin(
             if (latestRecordedSequence === null && ['REVIEWER_DELEGATION_STARTED', 'REVIEWER_LAUNCH_FAILED'].includes(String(event.event_type))) return null;
         }
         if (event.event_type !== 'REVIEW_CYCLE_RESTARTED') continue;
-        if (!details || details.task_id !== options.taskId || details.event_type !== 'REVIEW_CYCLE_RESTARTED'
-            || details.status !== 'PASSED' || event.outcome !== 'PASS'
-            || normalizeSha256(details.preflight_sha256) !== normalizeSha256(options.preflightSha256)) return null;
-        const decision = isPlainRecord(details.authoritative_review_decision) ? details.authoritative_review_decision : null;
-        if (!decision || getAuthoritativeReviewRemediationDecisionViolations(decision, { expectedTaskId: options.taskId }).length > 0
-            || decision.preflight_sha256 !== normalizeSha256(options.preflightSha256)) return null;
-        const currentPolicyGraphSha256 = sha256RedactedJsonPayload({
-            profile_policy_snapshot_sha256: decision.profile_policy_snapshot_sha256,
-            policy_id: decision.policy_id,
-            policy_legacy_fallback: decision.policy_legacy_fallback,
-            dependency_edges: decision.dependency_edges
+        const restart = readAuthenticatedRestartLane({
+            event, index, taskId: options.taskId, reviewType: options.reviewType,
+            preflightSha256: options.preflightSha256, reviewsRoot: options.reviewsRoot
         });
-        if (!policyGraphSha256) policyGraphSha256 = currentPolicyGraphSha256;
-        else if (policyGraphSha256 !== currentPolicyGraphSha256) return null;
+        if (!restart || !details) return null;
+        const { decision, classification, lane } = restart;
+        const evidenceOnly = isEvidenceOnlyClassification(classification);
+        // An evidence-only restart measures no fix and records the runtime fallback policy rather than the task's
+        // remediation policy: only its review graph has to match the restarts around it.
+        const currentDependencyEdgesSha256 = sha256RedactedJsonPayload({ dependency_edges: decision.dependency_edges });
+        if (!dependencyEdgesSha256) dependencyEdgesSha256 = currentDependencyEdgesSha256;
+        else if (dependencyEdgesSha256 !== currentDependencyEdgesSha256) return null;
+        if (!evidenceOnly) {
+            const currentPolicySha256 = sha256RedactedJsonPayload({
+                profile_policy_snapshot_sha256: decision.profile_policy_snapshot_sha256,
+                policy_id: decision.policy_id,
+                policy_legacy_fallback: decision.policy_legacy_fallback
+            });
+            if (!policySha256) policySha256 = currentPolicySha256;
+            else if (policySha256 !== currentPolicySha256) return null;
+        }
         const currentCompilePath = String(details.compile_evidence_path || '');
         const currentCompileSha256 = normalizeSha256(details.compile_evidence_sha256);
         if (!currentCompilePath || !currentCompileSha256) return null;
@@ -289,33 +388,23 @@ function resolvePreservedFullOrigin(
             compileSha256 = currentCompileSha256;
             if (fileSha256(compilePath) !== compileSha256) return null;
         } else if (!pathsEqual(compilePath, currentCompilePath) || compileSha256 !== currentCompileSha256) return null;
-        let classification: unknown;
-        try { classification = readRestartReviewClassification({ reviewsRoot: options.reviewsRoot, taskId: options.taskId, details }); }
-        catch { return null; }
-        if (!isPlainRecord(classification)) return null;
-        const classificationSha256 = classification.source === 'runtime_fix' && isPlainRecord(classification.classification)
-            ? sha256RedactedJsonPayload(classification.classification)
-            : classification.source === 'delta' && isPlainRecord(classification.delta)
-                ? normalizeSha256(classification.delta.classification_sha256) : '';
-        if (!classificationSha256 || normalizeSha256(decision.classification_sha256) !== classificationSha256) return null;
-        const lane = Array.isArray(decision.lane_decisions)
-            ? decision.lane_decisions.find(value => isPlainRecord(value) && value.review_type === options.reviewType) : null;
-        if (!isPlainRecord(lane) || lane.mode !== 'FULL') return null;
         if (normalizeSha256(decision.decision_sha256) === normalizeSha256(options.reviewExecution.authoritative_decision_sha256)
             && normalizeSha256(decision.classification_sha256) === normalizeSha256(options.reviewExecution.classification_sha256)) {
+            if (lane.mode !== options.reviewExecution.mode) return null;
             if (latestRecordedSequence === null || latestRecordedSequence <= taskEventSequence(event)) return null;
             if (!hasAuthenticatedFreshCurrentPassReplacement({
                 events, restartIndex: index, restartSequence: latestRecordedSequence - 1,
                 authorityOptions: options, acceptRecordedOnly: true
             })) return null;
-            return buildAuthority(options, decision, classification as unknown as ReviewRemediationDecisionClassification);
+            return buildAuthority(options, decision, classification);
         }
-        const runtime = isPlainRecord(classification.classification) ? classification.classification : null;
-        if (classification.source !== 'runtime_fix' || runtime?.category !== 'review_evidence_only'
-            || runtime.blocked_before_reuse === true || !Array.isArray(runtime.invalidated_review_types)
-            || lane.reuse_eligible !== true || lane.invalidated !== false || lane.satisfied !== false
+        // Only evidence-only restarts are crossed: one that left the lane pending, or one that carried it forward.
+        if (!evidenceOnly || classification.source !== 'runtime_fix' || classification.classification.blocked_before_reuse === true
+            || !Array.isArray(classification.classification.invalidated_review_types)) return null;
+        if (isEvidenceOnlyCarriedLane(restart)) continue;
+        if (lane.mode !== 'FULL' || lane.reuse_eligible !== true || lane.invalidated !== false || lane.satisfied !== false
             || lane.reason_code !== 'authoritative_reuse_pending') return null;
-        const invalidated = new Set(runtime.invalidated_review_types);
+        const invalidated = new Set(classification.classification.invalidated_review_types);
         const edges = decision.dependency_edges as Array<{ review_type: string; depends_on: string[] }>;
         for (let pass = 0; pass < edges.length; pass += 1) {
             for (const edge of edges) {
@@ -405,16 +494,35 @@ function derivePersistedRemediationReviewExecutionAuthority(
         const lane = isPlainRecord(recordedLane) ? resolvePersistedReviewRemediationLaneDecision(
             classification as unknown as ReviewRemediationDecisionClassification,
             recordedLane as unknown as ReviewRemediationLaneDecision) : null;
-        if (!lane || lane.mode !== options.reviewExecution.mode
+        if (lane?.reason_code === EVIDENCE_ONLY_CARRIED_LANE_REASON_CODE
+            && normalizeSha256(options.reviewExecution.authoritative_decision_sha256) !== normalizeSha256(decision.decision_sha256)) {
+            const origin = resolveEvidenceOnlyCarriedLaneOrigin({
+                events: events.map((entry) => entry.event), restartIndex: index, taskId: options.taskId,
+                reviewType: options.reviewType, preflightSha256: normalizedPreflightSha256, reviewsRoot: options.reviewsRoot
+            });
+            return origin && origin.lane.mode === options.reviewExecution.mode
+                && normalizeSha256(origin.decision.decision_sha256)
+                    === normalizeSha256(options.reviewExecution.authoritative_decision_sha256)
+                && normalizeSha256(origin.decision.classification_sha256)
+                    === normalizeSha256(options.reviewExecution.classification_sha256)
+                ? buildAuthority(options, origin.decision, origin.classification, hasAuthenticatedFreshCurrentPassReplacement({
+                    events, restartIndex: index, restartSequence: taskEventSequence(event), authorityOptions: options
+                }))
+                : null;
+        }
+        const sameDecision = normalizeSha256(options.reviewExecution.authoritative_decision_sha256)
+                === normalizeSha256(decision.decision_sha256)
+            && normalizeSha256(options.reviewExecution.classification_sha256)
+                === normalizeSha256(decision.classification_sha256);
+        // An evidence-only restart leaves a passed lane pending in FULL whatever mode its kept review ran in.
+        const evidenceOnlyPending = !sameDecision && lane?.mode === 'FULL' && lane.invalidated === false
+            && lane.reason_code === 'authoritative_reuse_pending' && isPlainRecord(classification)
+            && isEvidenceOnlyClassification(classification as unknown as ReviewRemediationDecisionClassification);
+        if (!lane || (lane.mode !== options.reviewExecution.mode && !evidenceOnlyPending)
             || decision.preflight_sha256 !== normalizedPreflightSha256) {
             return null;
         }
-        if (
-            normalizeSha256(options.reviewExecution.authoritative_decision_sha256)
-                === normalizeSha256(decision.decision_sha256)
-            && normalizeSha256(options.reviewExecution.classification_sha256)
-                === normalizeSha256(decision.classification_sha256)
-        ) {
+        if (sameDecision) {
             return buildAuthority(
                 options,
                 decision,
@@ -493,6 +601,11 @@ function derivePersistedRemediationReviewExecutionAuthority(
                     priorClassification as unknown as ReviewRemediationDecisionClassification
                 );
             }
+            // An evidence-only restart in between carried the lane forward or left it pending; it changed nothing else.
+            if (isPlainRecord(priorLane) && isPlainRecord(priorClassification)
+                && isEvidenceOnlyClassification(priorClassification as unknown as ReviewRemediationDecisionClassification)
+                && (priorLane.reason_code === EVIDENCE_ONLY_CARRIED_LANE_REASON_CODE
+                    || (priorLane.invalidated === false && priorLane.reason_code === 'authoritative_reuse_pending'))) continue;
             if (!isPlainRecord(priorLane) || priorLane.invalidated === true
                 || priorLane.mode !== options.reviewExecution.mode) return null;
         }
