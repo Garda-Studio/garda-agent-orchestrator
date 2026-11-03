@@ -62,6 +62,41 @@ test('current index uses native rebuilt membership without a full review-directo
     } finally { fs.rmSync(value.root, { recursive: true, force: true }); }
 });
 
+test('native reader hashes snapshots despite stale indexed metadata and still rejects tampering', () => {
+    const value = fixture();
+    try {
+        const index = rebuildIndex(value.reviewsRoot);
+        const entry = index.entries.find(item => item.fileName === value.fileName)!;
+        entry.mtimeMs -= 120_000;
+        entry.sizeBytes += 1;
+        writeIndex(resolveIndexPath(value.reviewsRoot), index);
+        assert.equal(loadTaskIndex(value.reviewsRoot, value.taskId).source, 'cache');
+        const reader = createReviewAttemptArtifactIndex(value.reviewsRoot, value.taskId);
+        assert.equal(reader.readJsonSnapshot(value.filePath, value.fileName, value.digest).valid, true);
+
+        const outside = path.join(value.root, value.fileName);
+        fs.writeFileSync(outside, value.bytes);
+        assert.equal(reader.readJsonSnapshot(outside, value.fileName, value.digest).valid, false);
+        const mtime = fs.statSync(value.filePath).mtime;
+        const changed = value.bytes.replace('code', 'c0de');
+        assert.equal(changed.length, value.bytes.length);
+        fs.writeFileSync(value.filePath, changed);
+        fs.utimesSync(value.filePath, mtime, mtime);
+        assert.equal(reader.readJsonSnapshot(value.filePath, value.fileName, value.digest).valid, false);
+        writeIndex(resolveIndexPath(value.reviewsRoot), rebuildIndex(value.reviewsRoot));
+        const tamperedEntry = loadTaskIndex(value.reviewsRoot, value.taskId).index.entries
+            .find(item => item.fileName === value.fileName)!;
+        const tamperedStat = fs.statSync(value.filePath);
+        assert.equal(tamperedEntry.mtimeMs, tamperedStat.mtimeMs);
+        assert.equal(tamperedEntry.sizeBytes, tamperedStat.size);
+        assert.equal(createReviewAttemptArtifactIndex(value.reviewsRoot, value.taskId)
+            .readJsonSnapshot(value.filePath, value.fileName, value.digest).valid, false);
+        fs.rmSync(value.filePath);
+        assert.equal(createReviewAttemptArtifactIndex(value.reviewsRoot, value.taskId)
+            .readJsonSnapshot(value.filePath, value.fileName, value.digest).valid, false);
+    } finally { fs.rmSync(value.root, { recursive: true, force: true }); }
+});
+
 test('valid self-consistent cache omission preserves the old rejection and vetoes the current fast path', () => {
     const value = fixture();
     try {
