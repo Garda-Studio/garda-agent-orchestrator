@@ -306,10 +306,16 @@ export async function tryReuseReviewEvidence(options: {
 
     const timelinePath = gateHelpers.joinOrchestratorPath(options.repoRoot, path.join('runtime', 'task-events', `${options.taskId}.jsonl`));
     const timelineEvents = options.timelineEventsSummary?.events || readTimelineEventsSummary(timelinePath).events;
-    const latestLostEvidenceSequence = findLatestTimelineSequence(timelineEvents, entry =>
+    const latestLostEvidenceSequence = findLatestTimelineSequence(timelineEvents, entry => (
         entry.event_type === 'REVIEW_GATE_FAILED'
         && Array.isArray(entry.details?.violations)
-        && findLostReviewGateEvidence(entry.details.violations.filter((value): value is string => typeof value === 'string')) !== null);
+        && findLostReviewGateEvidence(entry.details.violations.filter((value): value is string => typeof value === 'string')) !== null
+    ) || (
+        // A coherent restart names the reviews whose recorded receipt or report it found lost.
+        entry.event_type === 'COHERENT_CYCLE_RESTARTED'
+        && Array.isArray(entry.details?.lost_review_evidence_types)
+        && entry.details.lost_review_evidence_types.some((value: unknown) => normalizeLowerText(value) === options.reviewType)
+    ));
     if (latestLostEvidenceSequence != null && !timelineEvents.some(entry =>
         entry.sequence > latestLostEvidenceSequence
         && entry.event_type === 'REVIEW_RECORDED'

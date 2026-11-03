@@ -3235,6 +3235,10 @@ export function resolveNextStepDecisionRoute(
     // review-phase route is about to be returned after the gate passed, so ordinary routing does no extra work.
     const closedReviewCycleRoute = (route: NextStepDecisionRoutePayload): NextStepDecisionRoutePayload => {
         if (!reviewGateAlreadyPassed || !route.nextGate || !CLOSED_CYCLE_REVIEW_PHASE_GATES.has(route.nextGate) || !preflight) return route;
+        // The user-approved restart-review-cycle (operator decision 5) reopens the closed gate itself: it reruns
+        // preflight and compile before any review-phase write, so the guard no longer refuses its reviews.
+        if (route.nextGate === 'restart-review-cycle'
+            && route.commands.some((entry) => /\s--review-restart-approved\s/u.test(entry.command))) return route;
         const guard = getReviewLifecycleGuard(repoRoot, taskId, route.nextGate, 'review_phase');
         if (guard.status !== 'BLOCK') return route;
         return {
@@ -4054,7 +4058,7 @@ export function resolveNextStepDecisionRoute(
                 });
             }
         }
-        const originReviewType = resolvePassedReviewRemediationOrigin({ reviewsRoot, taskId, requiredReviewTypes, reviewStates });
+        const originReviewType = resolvePassedReviewRemediationOrigin({ repoRoot, taskId, requiredReviewTypes, reviewStates });
         if (!originReviewType) {
             return null;
         }
@@ -4063,22 +4067,30 @@ export function resolveNextStepDecisionRoute(
             passedReviewTypes: requiredReviewTypes.filter((reviewType) => reviewStates.some((state) => (
                 state.reviewType === reviewType && state.receiptExists && !state.failed
             ))),
-            command: buildRestartReviewCycleCommand(
-                repoRoot,
-                cliPrefix,
-                taskId,
-                taskEntry?.title || getStringField(taskMode, 'task_summary', taskId),
-                preflightCommandPath,
-                taskModePath,
-                (getPreflightRefreshCommandChangedFiles({
-                    repoRoot, preflight, taskMode, workspaceSnapshotRequest,
-                    fallbackChangedFiles: preGuardWorkspaceReadiness.currentChangedFiles
-                        ?? getPreflightRefreshChangedFiles(repoRoot, taskMode, preflight)
-                }) ?? []).filter((changedFile) => getTaskManualValidationBoundaryFiles(taskId, [changedFile]).length === 0),
-                { reviewType: originReviewType }
-            )
+            command: buildPassedOriginRestartCommand(originReviewType, false)
         });
     };
+    const buildPassedOriginRestartCommand = (originReviewType: string, reviewRestartApproval: boolean): string => buildRestartReviewCycleCommand(
+        repoRoot,
+        cliPrefix,
+        taskId,
+        taskEntry?.title || getStringField(taskMode, 'task_summary', taskId),
+        preflightCommandPath,
+        taskModePath,
+        (getPreflightRefreshCommandChangedFiles({
+            repoRoot, preflight, taskMode, workspaceSnapshotRequest,
+            fallbackChangedFiles: preGuardWorkspaceReadiness.currentChangedFiles
+                ?? getPreflightRefreshChangedFiles(repoRoot, taskMode, preflight)
+        }) ?? []).filter((changedFile) => getTaskManualValidationBoundaryFiles(taskId, [changedFile]).length === 0),
+        { reviewType: originReviewType, reviewRestartApproval }
+    );
+    // Operator decision 5: a write after the review gate that the user approves as a new review cycle follows the same
+    // rules as a write before it. With a passed review baseline to measure it against, restart-review-cycle keeps the
+    // reviews it does not reach; without one the coherent restart repeats every review, as before.
+    const writeAfterReviewGateOrigin = writeAfterReviewGate && isTaskQueueActiveStatus(taskEntry?.status ?? null)
+        && !isGatePassed(summary, 'completion-gate')
+        ? resolvePassedReviewRemediationOrigin({ repoRoot, taskId, requiredReviewTypes, reviewStates })
+        : null;
     const scopeCoherentRestartCommand = failedCurrentReviewStateForPreflight || writeAfterReviewGate
         || pendingPreflightRefresh?.nextGate === 'restart-coherent-cycle'
         ? buildCoherentCycleRestartCommand(
@@ -4155,8 +4167,11 @@ export function resolveNextStepDecisionRoute(
             ? {
                 changedFiles: preGuardWorkspaceReadiness.currentChangedFiles ?? [],
                 detail: preGuardWorkspaceReadiness.reason.replace(/\s*Refresh classify-change for the current scope first\.\s*$/u, ''),
-                // Built once above with the user-approval placeholder (requiresReviewRestartApproval).
-                approvedRestartCommand: scopeCoherentRestartCommand
+                // Both carry the user-approval placeholder (requiresReviewRestartApproval / reviewRestartApproval).
+                ...(writeAfterReviewGateOrigin
+                    ? { approvedRestartGate: 'restart-review-cycle' as const, originReviewType: writeAfterReviewGateOrigin,
+                        approvedRestartCommand: buildPassedOriginRestartCommand(writeAfterReviewGateOrigin, true) }
+                    : { approvedRestartGate: 'restart-coherent-cycle' as const, approvedRestartCommand: scopeCoherentRestartCommand })
             }
             : null,
         workspaceRefreshRecovery: scopeChangeAfterReviewRecovery ?? (pendingPreflightRefresh ? {

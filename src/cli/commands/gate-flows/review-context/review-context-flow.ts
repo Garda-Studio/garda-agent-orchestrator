@@ -16,12 +16,14 @@ import {
     computeReviewContextReuseHash
 } from '../../../../gates/review-reuse/review-reuse';
 import {
+    EVIDENCE_ONLY_CARRIED_LANE_REASON_CODE,
     getAuthoritativeReviewRemediationDecisionViolations,
     resolvePersistedReviewRemediationLaneDecision,
     type ReviewRemediationLaneDecision,
     type AuthoritativeReviewRemediationDecision,
     type ReviewRemediationDecisionClassification
 } from '../../../../gates/review-remediation/review-remediation-recovery-routing';
+import { resolveEvidenceOnlyCarriedLaneOrigin } from '../../../../gates/review-remediation/review-remediation-execution-authority';
 import {
     buildReviewRemediationReviewContract,
     getReviewRemediationReviewContractViolations,
@@ -343,14 +345,21 @@ export function resolvePersistedRemediationReusePolicy(options: {
             const laneDecision = resolvePersistedReviewRemediationLaneDecision(
                 authoritativeClassification as ReviewRemediationDecisionClassification | undefined,
                 recordedLaneDecision as unknown as ReviewRemediationLaneDecision);
+            // A lane an evidence-only restart carried forward repeats in the mode of the restart that invalidated it.
+            const carriedOrigin = laneDecision.reason_code === EVIDENCE_ONLY_CARRIED_LANE_REASON_CODE
+                ? resolveEvidenceOnlyCarriedLaneOrigin({
+                    events: options.events, restartIndex: index, taskId: options.taskId, reviewType: options.reviewType,
+                    preflightSha256, reviewsRoot: path.resolve(path.dirname(options.timelinePath), '..', 'reviews')
+                })
+                : null;
             if (
                 laneDecision.reuse_eligible !== true
                 && hasAuthenticatedFreshPassAfterBoundary({
                     evidence: options.authenticatedFreshPassReviewEvidence || null,
                     boundarySequence: taskEventSequence(event),
-                    authoritativeDecision:
-                        authoritativeDecision as unknown as AuthoritativeReviewRemediationDecision,
-                    laneMode: laneDecision.mode
+                    authoritativeDecision: (carriedOrigin?.decision ?? authoritativeDecision) as unknown as
+                        AuthoritativeReviewRemediationDecision,
+                    laneMode: carriedOrigin?.lane.mode ?? laneDecision.mode
                 })
             ) {
                 return emptyPersistedRemediationReusePolicy();
@@ -404,15 +413,16 @@ export function resolvePersistedRemediationReusePolicy(options: {
                 };
                 if (authoritativeClassification !== undefined && laneDecision.mode !== 'REUSE') {
                     try {
+                        const executionDecision = carriedOrigin?.decision ?? authoritativeDecision;
                         execution = buildAuthenticatedRemediationReviewExecution({
                             taskId: options.taskId,
                             reviewType: options.reviewType,
                             preflightSha256,
                             fullReviewScope,
-                            authoritativeDecision: authoritativeDecision as unknown as AuthoritativeReviewRemediationDecision,
-                            authoritativeClassification:
-                                authoritativeClassification as unknown as ReviewRemediationDecisionClassification,
-                            persistedDecisionSha256: String(authoritativeDecision.decision_sha256 || '')
+                            authoritativeDecision: executionDecision as unknown as AuthoritativeReviewRemediationDecision,
+                            authoritativeClassification: carriedOrigin?.classification
+                                ?? authoritativeClassification as unknown as ReviewRemediationDecisionClassification,
+                            persistedDecisionSha256: String(executionDecision.decision_sha256 || '')
                         });
                     } catch (error: unknown) {
                         return emptyPersistedRemediationReusePolicy({
@@ -463,10 +473,8 @@ export function resolvePersistedRemediationReusePolicy(options: {
                     });
                 }
             }
-            // An evidence-only restart recorded before lanes were carried forward can still name such a lane as preserved.
-            const releasedUnpassedLane = isPlainRecord(authoritativeClassification)
-                && isPlainRecord(authoritativeClassification.classification)
-                && authoritativeClassification.classification.category === 'review_evidence_only'
+            // A restart recorded before lanes were carried forward can still name such a lane as preserved.
+            const releasedUnpassedLane = authoritativeClassification !== undefined
                 && collectUnpassedRestartInvalidatedReviewTypes({
                     reviewsRoot: path.resolve(path.dirname(options.timelinePath), '..', 'reviews'),
                     taskId: options.taskId,

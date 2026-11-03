@@ -11,6 +11,11 @@ import {
     type ReviewRemediationDecisionClassification
 } from '../../../../../../src/gates/review-remediation/review-remediation-recovery-routing';
 import type { ReviewRemediationAuthoritativeDecisionBinding } from '../../../../../../src/gates/review-remediation/review-remediation-review-contract';
+import { buildDefaultReviewRemediationModePolicy } from '../../../../../../src/policy/review-remediation-mode-policy';
+import {
+    collectRemediationOriginCandidates,
+    resolveRemediationOriginReviewType
+} from '../../../../../../src/gates/review-remediation/review-remediation-origin';
 import {
     buildReviewOutputCorrectionArtifact,
     getReviewOutputCorrectionArtifactPath,
@@ -118,32 +123,54 @@ async function buildContext(task: ReadyTask, lane: string): ReturnType<typeof ru
         outputPath: path.join(task.reviewsRoot, `${task.taskId}-${lane}-review-context.json`) });
 }
 
-/** A delegated review launched under the newest restart decision, with the routing a real launch records. */
-function writeRestartBoundReview(task: ReadyTask, lane: string): void {
+interface RestartCycleAuthority {
+    authoritative_review_decision: ReviewRemediationAuthoritativeDecisionBinding;
+    authoritative_review_classification: ReviewRemediationDecisionClassification;
+}
+
+function readCycleAuthority(task: ReadyTask): RestartCycleAuthority {
+    return JSON.parse(fs.readFileSync(path.join(task.reviewsRoot, `${task.taskId}-review-remediation-cycle.json`), 'utf8')) as RestartCycleAuthority;
+}
+
+interface ReviewOutcome {
+    /** The restart decision the review runs under; the newest one by default. */
+    cycle?: RestartCycleAuthority;
+    failure?: { finding: string; file: string };
+}
+
+/** A delegated review launched under a restart decision, with the routing a real launch records. */
+function writeRestartBoundReview(task: ReadyTask, lane: string, outcome: ReviewOutcome = {}): void {
     const cyclePath = path.join(task.reviewsRoot, `${task.taskId}-review-remediation-cycle.json`);
-    if (!fs.existsSync(cyclePath)) {
-        writeReceiptBackedReviewArtifact(task.repoRoot, task.taskId, lane, `${lane.toUpperCase()} REVIEW PASSED`, undefined,
-            { authenticatedNavigatorLaunch: true, skipReceipt: true, caseResolutions: {} });
+    const verdict = `${lane.toUpperCase()} REVIEW ${outcome.failure ? 'FAILED' : 'PASSED'}`;
+    const findings = outcome.failure ? [outcome.failure.finding] : undefined;
+    const failureOptions = outcome.failure ? { findingSeverity: 'high' as const, findingEvidenceFile: outcome.failure.file } : {};
+    if (!outcome.cycle && !fs.existsSync(cyclePath)) {
+        writeReceiptBackedReviewArtifact(task.repoRoot, task.taskId, lane, verdict, findings,
+            { authenticatedNavigatorLaunch: true, skipReceipt: true, caseResolutions: {}, ...failureOptions });
         return;
     }
-    const cycle = JSON.parse(fs.readFileSync(cyclePath, 'utf8')) as {
-        authoritative_review_decision: ReviewRemediationAuthoritativeDecisionBinding;
-        authoritative_review_classification: ReviewRemediationDecisionClassification;
-    };
+    const cycle = outcome.cycle ?? readCycleAuthority(task);
     const execution = buildAuthenticatedRemediationReviewExecution({ taskId: task.taskId, reviewType: lane,
         preflightSha256: fileSha256(task.preflightPath)!,
         fullReviewScope: (JSON.parse(fs.readFileSync(task.preflightPath, 'utf8')) as { changed_files: string[] }).changed_files,
         authoritativeDecision: cycle.authoritative_review_decision,
         authoritativeClassification: cycle.authoritative_review_classification,
         persistedDecisionSha256: cycle.authoritative_review_decision.decision_sha256 });
-    writeReceiptBackedReviewArtifact(task.repoRoot, task.taskId, lane, `${lane.toUpperCase()} REVIEW PASSED`, undefined,
-        { authenticatedNavigatorLaunch: true, skipReceipt: true, caseResolutions: {},
+    writeReceiptBackedReviewArtifact(task.repoRoot, task.taskId, lane, verdict, findings,
+        { authenticatedNavigatorLaunch: true, skipReceipt: true, caseResolutions: {}, ...failureOptions,
             reviewExecutionContract: execution.contract, reviewExecutionValidationAuthority: execution.validationAuthority });
 }
 
-async function passFreshReview(task: ReadyTask, lane: string): Promise<void> {
-    writeRestartBoundReview(task, lane);
+async function passFreshReview(task: ReadyTask, lane: string, outcome: ReviewOutcome = {}): Promise<void> {
+    writeRestartBoundReview(task, lane, outcome);
     await recordReviewerOutput(task, lane);
+}
+
+function contextMode(task: ReadyTask, lane: string): { mode: string; decision: string } {
+    const context = JSON.parse(fs.readFileSync(path.join(task.reviewsRoot, `${task.taskId}-${lane}-review-context.json`), 'utf8')) as {
+        review_execution?: { mode?: string; authoritative_decision_sha256?: string };
+    };
+    return { mode: String(context.review_execution?.mode), decision: String(context.review_execution?.authoritative_decision_sha256) };
 }
 
 interface SeedTaskOptions {
@@ -153,6 +180,8 @@ interface SeedTaskOptions {
     /** Task files besides FILES in the explicit preflight, such as TASK.md or an authorized Git-ignored file. */
     extraFiles?: string[];
     gitIgnored?: string;
+    /** A profile with the remediation mode policy, so a restart can choose DELTA; without it every lane runs FULL. */
+    modePolicy?: boolean;
 }
 
 async function seedTask(taskId: string, options: SeedTaskOptions = {}): Promise<ReadyTask> {
@@ -164,15 +193,20 @@ async function seedTask(taskId: string, options: SeedTaskOptions = {}): Promise<
     const paths = JSON.parse(fs.readFileSync(pathsPath, 'utf8')) as { triggers: Record<string, string[]> };
     paths.triggers.security = ['^src/security/'];
     fs.writeFileSync(pathsPath, JSON.stringify(paths) + '\n');
-    if (options.dependencies) {
+    if (options.dependencies || options.modePolicy) {
         const profilesPath = path.join(configRoot, 'profiles.json');
         const profiles = JSON.parse(fs.readFileSync(profilesPath, 'utf8')) as {
             built_in_profiles: Record<string, Record<string, unknown>>;
         };
-        profiles.built_in_profiles.balanced.review_dependency_graph = {
-            preparation_order: ['code', 'db', 'api', 'security', 'refactor', 'test', 'performance', 'dependency'],
-            dependencies: options.dependencies
-        };
+        if (options.dependencies) {
+            profiles.built_in_profiles.balanced.review_dependency_graph = {
+                preparation_order: ['code', 'db', 'api', 'security', 'refactor', 'test', 'performance', 'dependency'],
+                dependencies: options.dependencies
+            };
+        }
+        if (options.modePolicy) {
+            profiles.built_in_profiles.balanced.review_remediation_mode_policy = buildDefaultReviewRemediationModePolicy();
+        }
         fs.writeFileSync(profilesPath, JSON.stringify(profiles, null, 2) + '\n');
     }
     const workflowPath = writeWorkflowConfig(repoRoot, 'strict_sequential');
@@ -352,6 +386,7 @@ describe('cli/commands/gates – evidence-only review restart', () => {
             const task = await seedTask(`T-950-carried-${dependencies ? 'graph' : 'plain'}`, { dependencies });
             try {
                 await restartAfterSharedHelperFix(task);
+                const reopening = readCycleAuthority(task);
                 assert.deepEqual(readCycle(task).authoritative_review_decision.invalidated_review_types, ['security', 'refactor', 'test']);
                 assert.equal((await buildContext(task, 'code')).reusedReviewEvidence, true);
                 await buildContext(task, 'security');
@@ -359,7 +394,7 @@ describe('cli/commands/gates – evidence-only review restart', () => {
 
                 const route = resolveNextStepAfterEffects(task.taskId, task.repoRoot);
                 assertEvidenceOnlyRoute(route, 'security');
-                assert.match(route.reason, /repeats 'security' and the reviews an earlier restart invalidated that have not passed since \('refactor', 'test'\)/u);
+                assert.match(route.reason, /repeats 'security' and the reviews an earlier restart invalidated that have not passed since \('refactor', 'test', in the mode that restart chose\)/u);
                 assert.match(route.reason, /preserving passed receipts for other reviews through reuse/u);
 
                 await runOfferedRestart(task, route.commands[0].command);
@@ -382,7 +417,44 @@ describe('cli/commands/gates – evidence-only review restart', () => {
                 assert.match(earlyGate.outputLines.join('\n'), /refactor/iu);
                 assert.equal(runCompletionGate({ repoRoot: task.repoRoot, preflightPath: task.preflightPath, taskId: task.taskId }).outcome, 'FAIL');
 
-                await passFreshReview(task, 'refactor');
+                // A carried review repeats under the restart that reopened it.
+                await passFreshReview(task, 'refactor', { cycle: reopening });
+                await buildContext(task, 'test');
+                await passFreshReview(task, 'test', { cycle: reopening });
+                const gate = reviewGate(task);
+                assert.equal(gate.exitCode, 0, gate.outputLines.join('\n'));
+            } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
+        });
+    }
+
+
+    for (const [label, modePolicy] of [['in FULL', false], ['in DELTA', true]] as const) {
+        it(`keeps reviews that passed ${label} under an earlier restart and repeats only the lost one`, { concurrency: false }, async () => {
+            const task = await seedTask(`T-951-passed-since-${modePolicy ? 'delta' : 'full'}`, { modePolicy });
+            try {
+                await restartAfterSharedHelperFix(task);
+                await buildContext(task, 'code');
+                for (const lane of ['security', 'refactor']) {
+                    await buildContext(task, lane);
+                    assert.equal(contextMode(task, lane).mode, modePolicy ? 'DELTA' : 'FULL');
+                    await passFreshReview(task, lane);
+                }
+                await buildContext(task, 'test');
+                await rejectReportAndLoseIdentity(task, 'test');
+
+                const route = resolveNextStepAfterEffects(task.taskId, task.repoRoot);
+                assertEvidenceOnlyRoute(route, 'test');
+                assert.match(route.reason, /repeats only 'test', preserving passed receipts/u);
+                await runOfferedRestart(task, route.commands[0].command);
+
+                const cycle = readCycle(task);
+                assert.deepEqual(cycle.authoritative_review_decision.invalidated_review_types, ['test']);
+                assert.equal(cycle.review_reuse.pending_reason, "failed delegated reviewer evidence repeats only 'test'");
+                // The route promised that only 'test' repeats: every review that passed keeps its result.
+                for (const lane of ['code', 'security', 'refactor']) {
+                    const kept = await buildContext(task, lane);
+                    assert.equal(passedReceiptRetained(kept), true, kept.outputLines.join('\n'));
+                }
                 await buildContext(task, 'test');
                 await passFreshReview(task, 'test');
                 const gate = reviewGate(task);
@@ -391,35 +463,67 @@ describe('cli/commands/gates – evidence-only review restart', () => {
         });
     }
 
-    it('does not carry reopened reviews that passed again before the evidence loss', { concurrency: false }, async () => {
-        const task = await seedTask('T-951-passed-since');
+    it('does not let an ordinary restart release a review an earlier restart reopened', { concurrency: false }, async () => {
+        const task = await seedTask('T-954-ordinary-carry');
+        const { repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath } = task;
         try {
             await restartAfterSharedHelperFix(task);
             await buildContext(task, 'code');
-            for (const lane of ['security', 'refactor']) {
-                await buildContext(task, lane);
-                await passFreshReview(task, lane);
-            }
-            await buildContext(task, 'test');
-            await rejectReportAndLoseIdentity(task, 'test');
+            await buildContext(task, 'security');
+            await passFreshReview(task, 'security', {
+                failure: { finding: 'The session check in src/total.ts:1 accepts an expired token.', file: FILES[0] }
+            });
+            const newTest = 'tests/total-session.test.ts';
+            fs.writeFileSync(path.join(repoRoot, newTest), '// covers the expired session token\n');
+            const restarted = await runRestartReviewCycleCommand({ repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath,
+                changedFiles: [...FILES, newTest], reviewType: 'security', emitMetrics: false,
+                impactAnalysis: `${FIX_IMPACT_ANALYSIS} The security fix adds the leaf test ${newTest}.` });
+            assert.equal(restarted.exitCode, 0, restarted.outputLines.join('\n'));
+            // The new test file alone reaches only security and test, but refactor has not passed since the first restart.
+            assert.deepEqual(readCycle(task).authoritative_review_decision.invalidated_review_types, ['security', 'refactor', 'test']);
+
+            await buildContext(task, 'code');
+            await buildContext(task, 'security');
+            await passFreshReview(task, 'security');
+            const refactor = await buildContext(task, 'refactor');
+            assert.equal(passedReceiptRetained(refactor), false, refactor.outputLines.join('\n'));
+            const earlyGate = reviewGate(task);
+            assert.notEqual(earlyGate.exitCode, 0, 'the refactor PASS from before the first restart must not satisfy the gate');
+            assert.match(earlyGate.outputLines.join('\n'), /refactor/iu);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
+    it('repeats a carried review in the mode the restart that reopened it chose', { concurrency: false }, async () => {
+        const task = await seedTask('T-955-carried-delta', { modePolicy: true });
+        try {
+            await restartAfterSharedHelperFix(task);
+            const reopening = readCycleAuthority(task);
+            assert.equal(reopening.authoritative_review_decision.lane_decisions.find((lane) => lane.review_type === 'refactor')?.mode, 'DELTA');
+            await buildContext(task, 'code');
+            await buildContext(task, 'security');
+            await rejectReportAndLoseIdentity(task, 'security');
 
             const route = resolveNextStepAfterEffects(task.taskId, task.repoRoot);
-            assertEvidenceOnlyRoute(route, 'test');
-            assert.match(route.reason, /repeats only 'test', preserving passed receipts/u);
+            assertEvidenceOnlyRoute(route, 'security');
             await runOfferedRestart(task, route.commands[0].command);
+            const decision = readCycle(task).authoritative_review_decision as unknown as {
+                invalidated_review_types: string[]; lane_decisions: Array<{ review_type: string; reason_code: string }>;
+            };
+            assert.deepEqual(decision.invalidated_review_types, ['security', 'refactor', 'test']);
+            assert.deepEqual(decision.lane_decisions.filter((lane) => lane.reason_code === 'evidence_only_carried_lane')
+                .map((lane) => lane.review_type), ['refactor', 'test']);
 
-            const cycle = readCycle(task);
-            assert.deepEqual(cycle.authoritative_review_decision.invalidated_review_types, ['test']);
-            assert.equal(cycle.review_reuse.pending_reason, "failed delegated reviewer evidence repeats only 'test'");
-            assert.equal(passedReceiptRetained(await buildContext(task, 'code')), true);
-            // A pass recorded under an ordinary restart does not cross this restart yet (CHANGELOG 1.4.4): reuse refuses
-            // it and the review repeats in FULL, which costs a review but never skips one.
-            for (const lane of ['security', 'refactor']) {
+            await buildContext(task, 'code');
+            await buildContext(task, 'security');
+            assert.equal(contextMode(task, 'security').mode, 'FULL');
+            await passFreshReview(task, 'security');
+            for (const lane of ['refactor', 'test']) {
                 await buildContext(task, lane);
-                await passFreshReview(task, lane);
+                assert.deepEqual(contextMode(task, lane), {
+                    mode: 'DELTA', decision: reopening.authoritative_review_decision.decision_sha256
+                });
+                await passFreshReview(task, lane, { cycle: reopening });
             }
-            await buildContext(task, 'test');
-            await passFreshReview(task, 'test');
             const gate = reviewGate(task);
             assert.equal(gate.exitCode, 0, gate.outputLines.join('\n'));
         } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
@@ -457,6 +561,91 @@ describe('cli/commands/gates – evidence-only review restart', () => {
             assert.equal(refactor.reusedReviewEvidence, false, refactor.outputLines.join('\n'));
             assert.match(refactor.outputLines.join('\n'), /earlier restart invalidated 'refactor' and it has not passed since/u);
         } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
+    });
+
+    it('measures a restart without --review-type against the failed review, as next-step does', { concurrency: false }, async () => {
+        const task = await seedTask('T-956-no-review-type', { modePolicy: true });
+        const { repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath } = task;
+        try {
+            for (const lane of ['code', 'security', 'refactor']) {
+                await passFreshReview(task, lane);
+            }
+            await passFreshReview(task, 'test', {
+                failure: { finding: 'The helper in tests/helpers/render.ts:1 hides a failed assertion.', file: FILES[1] }
+            });
+            assert.equal(resolveRemediationOriginReviewType({ repoRoot, taskId, requiredReviewTypes: ['code', 'security', 'refactor', 'test'] }), 'test');
+            fs.appendFileSync(path.join(repoRoot, FILES[1]), '// the helper checks the session token now\n');
+            // The published form of the command: no --review-type.
+            const restarted = await runRestartReviewCycleCommand({ repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath,
+                changedFiles: FILES, emitMetrics: false, impactAnalysis: FIX_IMPACT_ANALYSIS });
+            assert.equal(restarted.exitCode, 0, restarted.outputLines.join('\n'));
+            const decision = readCycleAuthority(task).authoritative_review_decision;
+            assert.equal(decision.classification_source, 'delta');
+            assert.equal(decision.current_review_type, 'test');
+            assert.deepEqual(decision.preserved_review_types, ['code'], 'a small helper fix does not repeat the code review');
+            assert.ok(decision.lane_decisions.some((lane) => lane.mode === 'DELTA'), JSON.stringify(decision.lane_decisions));
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
+    it('anchors a change only on a review whose latest record binds its baseline, newest first', { concurrency: false }, async () => {
+        const task = await seedTask('T-957-origin-baseline', { modePolicy: true });
+        const { repoRoot, taskId, reviewsRoot } = task;
+        try {
+            await restartAfterSharedHelperFix(task);
+            await buildContext(task, 'code');
+            for (const lane of ['security', 'refactor', 'test']) {
+                await buildContext(task, lane);
+                await passFreshReview(task, lane);
+            }
+            const required = ['code', 'security', 'refactor', 'test'];
+            const bound = new Map(readTaskTimelineEvents(repoRoot, taskId)
+                .filter((event) => event.event_type === 'REVIEW_RECORDED')
+                .map((event) => {
+                    const details = (event.details ?? {}) as { review_type?: string; remediation_baseline_snapshot_path?: string };
+                    return [String(details.review_type), Boolean(details.remediation_baseline_snapshot_path)];
+                }));
+            // The reused code review binds no baseline of its own: it keeps the baseline of the review it reused, the
+            // oldest record here. A baseline file another attempt left beside it plays no part in that.
+            assert.equal(bound.get('code'), false);
+            fs.copyFileSync(path.join(reviewsRoot, `${taskId}-test-remediation-baseline.json`),
+                path.join(reviewsRoot, `${taskId}-code-remediation-baseline.json`));
+            const candidates = collectRemediationOriginCandidates({ repoRoot, taskId, requiredReviewTypes: required });
+            const expected = [...['test', 'refactor', 'security'].filter((lane) => bound.get(lane)), 'code'];
+            assert.ok(expected.length > 1, 'the passed reviews bind their baselines');
+            assert.deepEqual(candidates.map((candidate) => candidate.reviewType), expected);
+            assert.ok(candidates.every((candidate) => !candidate.failed));
+            assert.deepEqual(collectRemediationOriginCandidates({ repoRoot, taskId, requiredReviewTypes: [...required].reverse() }), candidates,
+                'the choice does not depend on the order of the review list');
+            assert.equal(resolveRemediationOriginReviewType({ repoRoot, taskId, requiredReviewTypes: required }), expected[0]);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
+    it('measures a later small fix against a review an earlier restart kept, in DELTA', { concurrency: false }, async () => {
+        const task = await seedTask('T-958-kept-origin', { modePolicy: true });
+        const { repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath } = task;
+        try {
+            await restartAfterSharedHelperFix(task);
+            // The restart kept the code review: rebuilding its context records it through REUSE.
+            assert.equal(passedReceiptRetained(await buildContext(task, 'code')), true);
+            const required = ['code', 'security', 'refactor', 'test'];
+            assert.ok(collectRemediationOriginCandidates({ repoRoot, taskId, requiredReviewTypes: required })
+                .some((candidate) => candidate.reviewType === 'code' && !candidate.failed), 'the kept review can anchor a later fix');
+            // Before the reopened reviews are recorded, a small production fix inside the code review's scope.
+            fs.appendFileSync(path.join(repoRoot, FILES[0]), '// the total rounds half up\n');
+            rebindRulePackIfOffered(task);
+            const route = resolveNextStepAfterEffects(taskId, repoRoot);
+            assert.equal(route.next_gate, 'restart-review-cycle', route.reason);
+            const argv = splitCommandLine(route.commands[0].command);
+            const restarted = await runRestartReviewCycleCommand({ repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath,
+                emitMetrics: false, reviewType: argv[argv.indexOf('--review-type') + 1],
+                changedFiles: argv.flatMap((entry, index) => entry === '--changed-file' ? [argv[index + 1]] : []),
+                impactAnalysis: `${FIX_IMPACT_ANALYSIS} A one-line production fix in ${FILES[0]} follows.` });
+            assert.equal(restarted.exitCode, 0, restarted.outputLines.join('\n'));
+            const decision = readCycleAuthority(task).authoritative_review_decision;
+            assert.equal(decision.classification_source, 'delta', JSON.stringify(decision.lane_decisions));
+            assert.equal(decision.lane_decisions.find((lane) => lane.review_type === 'code')?.mode, 'DELTA',
+                JSON.stringify(decision.lane_decisions));
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
     });
 
     it('names only the affected review without a declared graph', { concurrency: false }, async () => {

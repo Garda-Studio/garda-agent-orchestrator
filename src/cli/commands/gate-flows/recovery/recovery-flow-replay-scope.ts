@@ -208,7 +208,11 @@ export function getEffectiveDepthFromPreflight(
 
 export function getReviewCyclePrePreflightRefreshPlan(
     repoRoot: string,
-    taskId: string
+    taskId: string,
+    options: {
+        /** The user approved a new review cycle after REVIEW_GATE_PASSED (operator decision 5); completion stays closed. */
+        reviewGateReopenApproved?: boolean;
+    } = {}
 ): { rerunHandshakeDiagnostics: boolean; rerunShellSmokePreflight: boolean } {
     const timelinePath = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${taskId}.jsonl`));
     const timelineErrors: string[] = [];
@@ -244,7 +248,10 @@ export function getReviewCyclePrePreflightRefreshPlan(
         events,
         (entry) => entry.sequence > lowerBoundExclusive && REVIEW_CYCLE_BOUNDARY_EVENTS.has(entry.event_type)
     );
-    if (latestCycleBoundary) {
+    const approvedReviewGateReopen = options.reviewGateReopenApproved === true && Boolean(latestCycleBoundary)
+        && latestCycleBoundary?.event_type !== 'COMPLETION_GATE_PASSED'
+        && !events.some((entry) => entry.sequence > lowerBoundExclusive && entry.event_type === 'COMPLETION_GATE_PASSED');
+    if (latestCycleBoundary && !approvedReviewGateReopen) {
         throw new Error(
             `restart-review-cycle cannot continue after the current task-mode cycle already reached '${latestCycleBoundary.event_type}' ` +
             `in '${gateHelpers.normalizePath(timelinePath)}'. Run restart-coherent-cycle to begin a fresh coherent cycle ` +

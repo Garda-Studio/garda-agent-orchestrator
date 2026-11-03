@@ -74,7 +74,14 @@ export interface NextStepPreGuardRoutingOptions {
     workspaceRefreshCommand: string;
     workspaceRefreshRecovery?: { nextGate: string; reason: string; command: string; title?: string; label?: string } | null;
     /** The workspace changed after REVIEW_GATE_PASSED without an authenticated remediation transition. */
-    writeAfterReviewGate?: { changedFiles: readonly string[]; detail: string; approvedRestartCommand: string } | null;
+    writeAfterReviewGate?: {
+        changedFiles: readonly string[];
+        detail: string;
+        approvedRestartCommand: string;
+        /** restart-review-cycle when a passed review baseline measures the change, else the coherent restart. */
+        approvedRestartGate?: 'restart-review-cycle' | 'restart-coherent-cycle';
+        originReviewType?: string;
+    } | null;
     failedReviewRemediation?: {
         reviewType: string;
         verdictToken: string;
@@ -188,18 +195,28 @@ export function resolveNextStepPreGuardRoute(
         // Operator decision: a write after the reviews passed does not start a new review cycle by itself.
         // The task is almost finished; the agent reverts and keeps closing, or asks the user to approve a restart.
         const write = options.writeAfterReviewGate;
+        const measured = write.approvedRestartGate === 'restart-review-cycle';
         return {
             status: 'BLOCKED',
-            nextGate: 'restart-coherent-cycle',
+            nextGate: measured ? 'restart-review-cycle' : 'restart-coherent-cycle',
             title: 'Revert the change made after the reviews passed, then continue closing.',
             reason:
                 'Files changed after the required reviews passed (REVIEW_GATE_PASSED)'
                 + (write.changedFiles.length ? `; files in the current diff: ${write.changedFiles.join(', ')}` : '')
                 + `. ${write.detail} The task is almost finished: revert that change and rerun next-step to continue closing. `
-                + 'Keeping it starts a new review cycle in which every required review runs again, which is very expensive. '
+                + (measured
+                    ? 'Keeping it starts a new review cycle, measured against the authenticated '
+                        + `'${write.originReviewType}' review baseline like a change before the review gate: a review the change `
+                        + 'does not reach keeps its result, a small fix inside a review\'s scope repeats it in DELTA, a large fix in '
+                        + 'FULL, documents repeat nothing, and a change that cannot be authenticated or classified repeats every '
+                        + 'review in FULL. '
+                    : 'Keeping it starts a new review cycle in which every required review runs again, which is very expensive. ')
                 + 'If the change is truly necessary, tell the user and ask for approval; run the command below only after the user '
                 + 'approves, with the time of that approval. Do not fill in the approval yourself.',
-            commands: [buildCommand('Only after the user approves a new review cycle', write.approvedRestartCommand)]
+            commands: [buildCommand(measured
+                ? 'Only after the user approves a new review cycle: replace all eight <analysis> fields with task-specific details '
+                    + '(at least 120 characters total; name an affected file)'
+                : 'Only after the user approves a new review cycle', write.approvedRestartCommand)]
         };
     }
 

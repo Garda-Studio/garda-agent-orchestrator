@@ -259,7 +259,8 @@ export function collectRemediationLaneHistory(options: {
     const timelinePath = joinOrchestratorPath(options.repoRoot, 'runtime/task-events/' + options.taskId + '.jsonl');
     const seen = new Set<string>();
     const seenAttempts = new Set<string>();
-    const lanes = new Map<string, { depth: number; tree: string; details: Record<string, unknown> }>();
+    const lanes = new Map<string, RemediationLaneRecord>();
+    const recordsByReceipt = new Map<string, RemediationLaneRecord>();
     const timingEvents: ReviewTimingTrustEventLike[] = [];
     const trustedReceipts = new Set<string>();
     let boundaryReached = false;
@@ -281,16 +282,45 @@ export function collectRemediationLaneHistory(options: {
             seen.add(key);
             if (receipt.attemptSha256) seenAttempts.add(attemptKey);
             if (receipt.authenticated) trustedReceipts.add(key);
-            lanes.set(lane, {
+            // A kept (REUSE) review carries no baseline of its own: it stands for the review it reused, so it keeps
+            // that review's baseline and reviewed tree and can still anchor a later fix in its scope.
+            const reusedFrom = details.reused_existing_review === true
+                ? recordsByReceipt.get(lane + ':' + String(details.reused_from_receipt_sha256 || '')) : undefined;
+            const inheritsBaseline = !details.remediation_baseline_snapshot_sha256
+                && Boolean(reusedFrom?.details.remediation_baseline_snapshot_sha256);
+            const tree = String(details.review_tree_state_sha256 || '');
+            const record: RemediationLaneRecord = {
                 depth: repeated || receipt.reused ? previous?.depth ?? 0
                     : details.review_execution_mode === 'DELTA' ? Math.min(Number.MAX_SAFE_INTEGER, (previous?.depth ?? 0) + 1)
                     : details.review_execution_mode === 'FULL' ? 0 : Number.MAX_SAFE_INTEGER,
-                tree: String(details.review_tree_state_sha256 || ''),
-                details
-            });
+                tree,
+                reviewedTree: reusedFrom?.reviewedTree ?? tree,
+                sequence: Number(isPlainRecord(event.integrity) ? event.integrity.task_sequence : 0) || 0,
+                details: inheritsBaseline ? { ...details,
+                    remediation_baseline_snapshot_path: reusedFrom!.details.remediation_baseline_snapshot_path,
+                    remediation_baseline_snapshot_sha256: reusedFrom!.details.remediation_baseline_snapshot_sha256 } : details
+            };
+            lanes.set(lane, record);
+            if (details.receipt_sha256) recordsByReceipt.set(lane + ':' + String(details.receipt_sha256), record);
         }
     });
     return { integrity, lanes, timingEvents, trustedReceipts };
+}
+
+/** The latest recorded review of a lane in the task timeline. */
+export interface RemediationLaneRecord {
+    depth: number;
+    /** The tree the record was made on. */
+    tree: string;
+    /** The tree the reviewer reviewed: for a kept (REUSE) review, the tree of the review it reused. */
+    reviewedTree: string;
+    sequence: number;
+    details: Record<string, unknown>;
+}
+
+/** A recorded review covers a baseline tree when it was recorded on it or reviewed it. */
+export function laneRecordCoversTree(record: Pick<RemediationLaneRecord, 'tree' | 'reviewedTree'>, tree: string): boolean {
+    return Boolean(tree) && (record.tree === tree || record.reviewedTree === tree);
 }
 
 export function getReviewRemediationDeltaHistoryViolations(options: {
@@ -303,9 +333,9 @@ export function getReviewRemediationDeltaHistoryViolations(options: {
     const { integrity, lanes, timingEvents, trustedReceipts } = collectRemediationLaneHistory({
         repoRoot: options.repoRoot, taskId: options.delta.task_id, untilClassificationSha256: options.delta.classification_sha256
     });
-    const originDetails = lanes.get(options.delta.review_type)?.details;
-    const originReached = originDetails?.remediation_baseline_snapshot_sha256 === options.delta.baseline.artifact_sha256
-        && originDetails?.review_tree_state_sha256 === options.delta.baseline.review_tree_state_sha256;
+    const originLane = lanes.get(options.delta.review_type);
+    const originReached = originLane?.details.remediation_baseline_snapshot_sha256 === options.delta.baseline.artifact_sha256
+        && laneRecordCoversTree(originLane, options.delta.baseline.review_tree_state_sha256);
     const lane = lanes.get(options.reviewType);
     const receipt = lane ? readAuthenticatedRemediationLaneReceipt({ ...options, taskId: options.delta.task_id,
         details: lane.details, timingEvents, trustedReceipts }) : null;
@@ -313,6 +343,6 @@ export function getReviewRemediationDeltaHistoryViolations(options: {
     const origin = options.reviewType === options.delta.review_type;
     return integrity.status === 'PASS' && originReached && receipt?.authenticated && lane
         && (origin ? lane.depth === options.delta.mode_policy_assessment.delta_chain_depth : receipt.passed)
-        && lane.tree === options.delta.baseline.review_tree_state_sha256 && lane.depth < policy.max_consecutive_delta_reviews ? []
+        && laneRecordCoversTree(lane, options.delta.baseline.review_tree_state_sha256) && lane.depth < policy.max_consecutive_delta_reviews ? []
         : ['DELTA lane has no authenticated prior review on the failed review tree within its per-lane DELTA bound.'];
 }

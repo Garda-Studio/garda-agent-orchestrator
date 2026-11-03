@@ -6,7 +6,9 @@ import {
     type CompileGateCommandOptions
 } from '../compile/compile-flow';
 import { buildNextStepRecoveryCommand } from '../compile/compile-flow-shared-evidence';
+import * as path from 'node:path';
 import { resolveDefaultReviewsPath } from '../../../gate-cli/gates-artifacts';
+import { collectLostRecordedReviewEvidenceTypes } from '../../../../gates/review-remediation/review-evidence-only-restart-scope';
 import { resolveOrchestratorRoot } from '../compile/gate-flow-helpers';
 import {
     runEnterTaskModeCommand,
@@ -88,6 +90,12 @@ export async function runRestartCoherentCycleCommand(
             exitCode: EXIT_GATE_FAILURE
         };
     }
+    // Read before any state change: a review whose recorded result was lost repeats in the new cycle instead of
+    // coming back through historical reuse of its snapshot (review-context-flow-historical-reuse.ts).
+    const lostReviewEvidenceTypes = collectLostRecordedReviewEvidenceTypes({
+        repoRoot, taskId: resolvedTaskId,
+        reviewsRoot: path.dirname(resolveDefaultReviewsPath(repoRoot, `${resolvedTaskId}-compile-gate.json`))
+    });
     const reviewRestartApprovalDetails: Record<string, unknown> = reviewRestartApproval.required
         ? {
             review_restart_approved: true,
@@ -295,7 +303,8 @@ export async function runRestartCoherentCycleCommand(
             nextStepSummary,
             extraDetails: {
                 ...buildOptionalSkillRebindDetails(optionalSkillActivationRebind, optionalSkillDeclineRebind),
-                ...reviewRestartApprovalDetails
+                ...reviewRestartApprovalDetails,
+                ...(lostReviewEvidenceTypes.length ? { lost_review_evidence_types: lostReviewEvidenceTypes } : {})
             }
         });
 

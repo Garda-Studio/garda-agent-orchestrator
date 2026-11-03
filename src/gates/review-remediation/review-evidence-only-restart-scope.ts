@@ -1,7 +1,10 @@
+import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { isPlainRecord } from '../../core/records';
 import {
+    isAcceptedReviewTimelineRecord,
     resolveReviewDependencyDownstreamReachability,
     reviewDependenciesInvalidateDownstream,
     type CompiledReviewDependencyGraph
@@ -27,6 +30,20 @@ function readVerifiedTaskEvents(timelinePath: string, taskId: string): readonly 
         onIntegrityEvent: (event) => { events.push(event); }
     });
     return inspection.status.startsWith('PASS') ? events : null;
+}
+
+const FAILED_VERDICT = /(?:^|\s)FAILED$/u;
+
+/**
+ * REVIEW_RECORDED is always written with outcome PASS, a failed review included: the verdict lives in the details
+ * (the sealed cadence flag, the verdict token and the findings disposition).
+ */
+export function isPassedReviewRecordedEvent(event: Readonly<Record<string, unknown>>): boolean {
+    const details = isPlainRecord(event.details) ? event.details : {};
+    return event.event_type === 'REVIEW_RECORDED' && event.actor === 'gate' && event.outcome === 'PASS'
+        && details.cadence_failed !== true
+        && !FAILED_VERDICT.test(String(details.verdict_token || details.status || '').trim().toUpperCase())
+        && isAcceptedReviewTimelineRecord(event as unknown as Parameters<typeof isAcceptedReviewTimelineRecord>[0]);
 }
 
 function readLaneReviewType(lane: Readonly<Record<string, unknown>>): string {
@@ -85,7 +102,7 @@ export function collectUnpassedRestartInvalidatedReviewTypes(options: {
         if (TASK_ENTRY_BOUNDARY_EVENT_TYPES.has(eventType)) {
             unpassed.clear();
         } else if (eventType === 'REVIEW_RECORDED') {
-            if (event.actor === 'gate' && event.outcome === 'PASS' && details.reused_existing_review !== true) {
+            if (isPassedReviewRecordedEvent(event) && details.reused_existing_review !== true) {
                 unpassed.delete(String(details.review_type || '').trim().toLowerCase());
             }
         } else if (eventType === 'REVIEW_CYCLE_RESTARTED' && event.outcome === 'PASS'
@@ -96,6 +113,53 @@ export function collectUnpassedRestartInvalidatedReviewTypes(options: {
         }
     }
     return options.requiredReviewTypes.filter((reviewType) => unpassed.has(reviewType));
+}
+
+function fileMatchesSha256(filePath: string, expectedSha256: string): boolean {
+    try {
+        return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex') === expectedSha256;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Reviews whose recorded result is lost: the receipt or review artifact named by the review's latest REVIEW_RECORDED in
+ * the current task entry is missing or no longer holds the recorded bytes. A coherent restart records them, so the next
+ * cycle cannot bring their old result back from an immutable snapshot: lost review evidence repeats that review.
+ */
+export function collectLostRecordedReviewEvidenceTypes(options: {
+    repoRoot: string;
+    reviewsRoot: string;
+    taskId: string;
+}): string[] {
+    const timelinePath = path.join(path.dirname(options.reviewsRoot), 'task-events', `${options.taskId}.jsonl`);
+    const events = readVerifiedTaskEvents(timelinePath, options.taskId);
+    if (!events) {
+        return [];
+    }
+    const latest = new Map<string, Readonly<Record<string, unknown>>>();
+    for (const event of events) {
+        const details = isPlainRecord(event.details) ? event.details : {};
+        if (TASK_ENTRY_BOUNDARY_EVENT_TYPES.has(String(event.event_type || ''))) {
+            latest.clear();
+        } else if (event.event_type === 'REVIEW_RECORDED' && event.actor === 'gate'
+            && isAcceptedReviewTimelineRecord(event as unknown as Parameters<typeof isAcceptedReviewTimelineRecord>[0])) {
+            latest.set(String(details.review_type || '').trim().toLowerCase(), details);
+        }
+    }
+    const lost: string[] = [];
+    for (const [reviewType, details] of latest) {
+        const bound = [['receipt_path', 'receipt_sha256'], ['review_artifact_path', 'review_artifact_sha256']].filter(([pathKey, shaKey]) => (
+            String(details[pathKey] || '').trim() && /^[0-9a-f]{64}$/u.test(String(details[shaKey] || '').trim().toLowerCase())
+        ));
+        if (reviewType && bound.some(([pathKey, shaKey]) => !fileMatchesSha256(
+            path.resolve(options.repoRoot, String(details[pathKey]).trim()), String(details[shaKey]).trim().toLowerCase()
+        ))) {
+            lost.push(reviewType);
+        }
+    }
+    return lost.sort();
 }
 
 export interface ReviewEvidenceOnlyRestartScope {
@@ -141,7 +205,8 @@ export function describeReviewEvidenceOnlyRestartRepeats(
 ): string {
     const additions = [
         scope.carriedReviewTypes.length > 0
-            ? `the reviews an earlier restart invalidated that have not passed since (${quoteReviewTypes(scope.carriedReviewTypes)})`
+            ? `the reviews an earlier restart invalidated that have not passed since (${quoteReviewTypes(scope.carriedReviewTypes)}, `
+                + 'in the mode that restart chose)'
             : '',
         scope.dependentReviewTypes.length > 0
             ? `the reviews that depend on ${scope.carriedReviewTypes.length > 0 ? 'them' : 'it'} in the declared review graph `

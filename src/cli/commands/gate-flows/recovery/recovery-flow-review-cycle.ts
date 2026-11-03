@@ -30,12 +30,15 @@ import {
     type ReviewRemediationFileDelta
 } from '../../../../gates/review-remediation/review-remediation-delta';
 import { collectReviewRemediationScopeReviewTypes, mentionsReviewSecurityWord as mentionsSecurityWord,
-    readAuthenticatedRemediationLaneReceipt, collectRemediationLaneHistory } from '../../../../gates/review-remediation/review-remediation-scope-review-types';
+    readAuthenticatedRemediationLaneReceipt, collectRemediationLaneHistory, laneRecordCoversTree } from '../../../../gates/review-remediation/review-remediation-scope-review-types';
 import {
+    collectLostRecordedReviewEvidenceTypes,
     collectUnpassedRestartInvalidatedReviewTypes,
     describeReviewEvidenceOnlyRestartRepeats
 } from '../../../../gates/review-remediation/review-evidence-only-restart-scope';
 import { readReviewEvidenceOnlyRestartReadiness } from '../../../../gates/next-step/next-step-review-evidence-only-restart';
+import { resolveRemediationOriginReviewType } from '../../../../gates/review-remediation/review-remediation-origin';
+import { resolveReviewRestartApproval } from './recovery-flow-review-restart-approval';
 import {
     resolveAuthoritativeReviewRemediationDecision,
     type AuthoritativeReviewRemediationDecision,
@@ -429,7 +432,7 @@ export function resolveRuntimeDecisionInputs(options: {
                     scopeReviewTypes: modeGuards.scopeReviewTypes,
                     deltaReadyReviewTypes: [...laneReviews.entries()]
                         .filter(([reviewType, review]) => {
-                            if (review.tree !== delta.baseline.review_tree_state_sha256
+                            if (!laneRecordCoversTree(review, delta.baseline.review_tree_state_sha256)
                                 || review.depth >= modePolicyResolution.policy.max_consecutive_delta_reviews) return false;
                             const receipt = readAuthenticatedRemediationLaneReceipt({ repoRoot: options.repoRoot, taskId: options.taskId,
                                 reviewType, details: review.details, timingEvents, trustedReceipts });
@@ -439,6 +442,8 @@ export function resolveRuntimeDecisionInputs(options: {
                     taskCriteriaChanged: modeGuards.taskCriteriaChanged,
                     policyChanged: modeGuards.policyChanged,
                     uncertainCrossFileImpact: modeGuards.uncertainCrossFileImpact,
+                    lostEvidenceReviewTypes: collectLostRecordedReviewEvidenceTypes({ repoRoot: options.repoRoot, reviewsRoot, taskId: options.taskId })
+                        .filter((reviewType) => options.requiredReviewTypes.includes(reviewType)),
                     // The baseline was validated against its recorded hash by the delta classification above.
                     originReviewPassed: originReceipt?.passed === true
                         && Array.isArray(baseline.fix_now_items) && baseline.fix_now_items.length === 0
@@ -534,6 +539,22 @@ export async function runRestartReviewCycleCommand(
         resolvedPreflightPath,
         previousPreflight
     } = runRecoveryFlowPreflightPipeline(options);
+    // Refuse before any state change: a write after REVIEW_GATE_PASSED reopens reviews only with the user's approval,
+    // whichever restart then applies the review rules to it.
+    let reviewRestartApproval: ReturnType<typeof resolveReviewRestartApproval>;
+    try {
+        reviewRestartApproval = resolveReviewRestartApproval({
+            repoRoot, taskId: resolvedTaskId, preflightPath: resolvedPreflightPath,
+            taskMode: previousTaskMode as unknown as Record<string, unknown>,
+            approved: options.reviewRestartApproved, approvedAtUtc: options.reviewRestartApprovedAtUtc,
+            gate: 'restart-review-cycle'
+        });
+    } catch (error: unknown) {
+        return {
+            outputLines: ['REVIEW_CYCLE_RESTART_REFUSED', `TaskId: ${resolvedTaskId}`, error instanceof Error ? error.message : String(error)],
+            exitCode: EXIT_GATE_FAILURE
+        };
+    }
     const reviewEvidenceOnly = options.reviewEvidenceOnly === true;
     const remediationReviewType = String(options.reviewType || '').trim().toLowerCase();
     const replayScope = resolveReviewCycleReplayScope(options, previousPreflight, previousTaskMode);
@@ -605,7 +626,9 @@ export async function runRestartReviewCycleCommand(
             options.preflightOutputPath || resolvedPreflightPath,
             'PreflightOutputPath'
         );
-        const prePreflightRefreshPlan = getReviewCyclePrePreflightRefreshPlan(repoRoot, resolvedTaskId);
+        const prePreflightRefreshPlan = getReviewCyclePrePreflightRefreshPlan(repoRoot, resolvedTaskId, {
+            reviewGateReopenApproved: reviewRestartApproval.required
+        });
         try {
             remediationImpactAnalysis = resolveReviewRemediationImpactAnalysis(
                 repoRoot,
@@ -855,7 +878,8 @@ export async function runRestartReviewCycleCommand(
                     modePolicyValidationInputs: evidenceOnlyDecisionInputs.modePolicyValidationInputs,
                     requiredReviews,
                     reviewExecutionPolicyMode,
-                    reviewDependencyGraph
+                    reviewDependencyGraph,
+                    carriedInvalidatedReviewTypes: carriedReviewTypes
                 })),
                 currentPreflightSha256
             );
@@ -998,8 +1022,13 @@ export async function runRestartReviewCycleCommand(
         }
 
         const previousRequiredReviewTypes = collectRequiredReviewTypes(previousPreflight.preflight.required_reviews as Record<string, boolean>);
+        // The published form has no --review-type: measure the fix against the review next-step names, the newest
+        // failed review with an authenticated baseline, else the newest passed one; with neither every review runs FULL.
+        const originReviewType = remediationReviewType || resolveRemediationOriginReviewType({
+            repoRoot, taskId: resolvedTaskId, requiredReviewTypes: previousRequiredReviewTypes
+        }) || '';
         const preflightDecisionInputs = resolveRuntimeDecisionInputs({
-            repoRoot, taskId: resolvedTaskId, remediationReviewType,
+            repoRoot, taskId: resolvedTaskId, remediationReviewType: originReviewType,
             requiredReviewTypes: previousRequiredReviewTypes,
             remediationFixClassification, profilePolicySnapshot: previousTaskMode.profile_policy_snapshot,
             currentChangedFiles: scopeBoundary.currentChangedFiles, reviewTriggerPolicy,
@@ -1079,6 +1108,12 @@ export async function runRestartReviewCycleCommand(
             reviewDependencyGraph
         );
         const requiredReviewTypes = requiredReviewBatches.flat();
+        // This restart measures only its own fix; a review an earlier restart reopened stays owed until it passes.
+        const carriedInvalidatedReviewTypes = collectUnpassedRestartInvalidatedReviewTypes({
+            reviewsRoot: path.dirname(resolveDefaultReviewsPath(repoRoot, `${resolvedTaskId}-compile-gate.json`)),
+            taskId: resolvedTaskId,
+            requiredReviewTypes
+        });
         remediationFixClassification = classifyReviewRemediationFix(
             scopeBoundary,
             requiredReviewTypes,
@@ -1095,7 +1130,7 @@ export async function runRestartReviewCycleCommand(
         const authoritativeDecisionInputs = resolveRuntimeDecisionInputs({
             repoRoot,
             taskId: resolvedTaskId,
-            remediationReviewType,
+            remediationReviewType: originReviewType,
             requiredReviewTypes,
             remediationFixClassification,
             profilePolicySnapshot: previousTaskMode.profile_policy_snapshot,
@@ -1114,7 +1149,8 @@ export async function runRestartReviewCycleCommand(
                 modePolicyValidationInputs: authoritativeDecisionInputs.modePolicyValidationInputs,
                 requiredReviews: refreshedRequiredReviews,
                 reviewExecutionPolicyMode,
-                reviewDependencyGraph
+                reviewDependencyGraph,
+                carriedInvalidatedReviewTypes
             })
         );
         const refreshedPreflightSha256 = requireArtifactSha256(
@@ -1274,7 +1310,8 @@ export async function runRestartReviewCycleCommand(
                 requiredReviews: refreshedRequiredReviews,
                 reviewExecutionPolicyMode,
                 reviewDependencyGraph,
-                reusableReceipts
+                reusableReceipts,
+                carriedInvalidatedReviewTypes
             })),
             refreshedPreflightSha256
         );
@@ -1446,6 +1483,12 @@ export async function runRestartReviewCycleCommand(
                 reused_review_types: reusedReviewTypes,
                 pending_review_types: pendingReviewTypes,
                 pending_reason: pendingReason,
+                ...(reviewRestartApproval.required ? {
+                    review_restart_approved: true,
+                    review_restart_approved_at_utc: reviewRestartApproval.approvedAtUtc,
+                    review_restart_after_event: reviewRestartApproval.blockingEvent,
+                    review_restart_changed_files: reviewRestartApproval.changedFilesAfterReviewGate
+                } : {}),
                 ...(buildOptionalSkillRebindDetails(optionalSkillActivationRebind, optionalSkillDeclineRebind) || {})
             }
         });

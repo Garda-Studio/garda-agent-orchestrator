@@ -40,6 +40,9 @@ export interface RestartReviewCycleCommandOptions {
     impactAnalysisPath?: string;
     reviewType?: unknown;
     reviewEvidenceOnly?: unknown;
+    /** The user's approval of a new review cycle after a write past REVIEW_GATE_PASSED. */
+    reviewRestartApproved?: unknown;
+    reviewRestartApprovedAtUtc?: unknown;
     commandsPath?: string;
     outputFiltersPath?: string;
     failTailLines?: unknown;

@@ -182,9 +182,59 @@ test('an edit with lost evidence repeats only that review in FULL; the edit foll
     assert.equal(bound(26, ['edit-document', lost], 'test', declared), '1 FULL/DELTA lost-evidence', 'A declared graph re-opens dependents');
 });
 
-test('a lane the baseline never reviewed runs once in FULL only after a code, test or criteria change', () => {
+test('with an edit, a review depending on the lost one follows the edit rules, not the lost-evidence rule (operator answer 3)', () => {
+    const lostTest = 'delete-artifact:' + artifact('T-WALK-test-receipt.json');
+    const codeAfterTest: EconomyFacts = { ...CLEAN, dependencies: { code: ['test'], test: [] } };
+    assert.equal(bound(26, ['edit-document', lostTest], 'code', codeAfterTest), '1 FULL/DELTA lost-evidence', 'Without an edit the graph re-opens it');
+    assert.equal(bound(26, ['edit-test', lostTest], 'test', codeAfterTest), '1 FULL lost-evidence-with-fix');
+    assert.equal(bound(26, ['edit-test', lostTest], 'code', codeAfterTest), '0  outside-scope', 'The test edit does not reach code');
+    assert.deepEqual(excess(26, ['edit-test', lostTest], ['test:FULL', 'code:FULL'], codeAfterTest), ['extra-launch:code']);
+    const lostCode = 'delete-artifact:' + artifact('T-WALK-code-receipt.json');
+    const declared: EconomyFacts = { ...CLEAN, dependencies: { test: ['code'], code: [] } };
+    assert.equal(bound(26, ['edit-production', lostCode], 'test', declared), '1 DELTA small-fix', 'Inside the edit scope a small fix is DELTA');
+    assert.deepEqual(excess(26, ['edit-production', lostCode], ['code:FULL', 'test:FULL'], declared), ['full-where-delta:test']);
+});
+
+test('a review the rules require to repeat is a missed-review finding when the run keeps it', () => {
+    const missed = (...args: Parameters<typeof run>) => verdict(...args).missed.map(entry => entry.lane + ':' + entry.rule);
+    assert.deepEqual(missed(26, ['reset-task'], []), ['code:reset', 'test:reset'], 'A reset keeps no passed review');
+    assert.deepEqual(missed(26, ['reset-task'], ['code:FULL', 'test:FULL']), []);
+    assert.deepEqual(missed(26, ['edit-production'], []), ['code:small-fix', 'test:small-fix'], 'An edit inside a passed review repeats it');
+    assert.deepEqual(missed(26, ['edit-production'], ['code:DELTA']), ['test:small-fix']);
+    assert.deepEqual(missed(26, ['edit-production'], ['code:FULL', 'test:FULL']), [], 'A FULL instead of a DELTA is economy, not a missed review');
+    assert.deepEqual(missed(25, ['edit-production'], ['code:DELTA']), ['test:small-fix'], 'A finished unrecorded review counts as passed');
+    assert.deepEqual(missed(26, ['edit-test'], []), ['test:small-fix']);
+    assert.deepEqual(missed(19, ['edit-test'], ['test:FULL']), [], 'Outside its scope the review is kept');
+    const lost = (kind: string, name: string) => kind + ':' + artifact(name);
+    assert.deepEqual(missed(26, [lost('delete-artifact', 'T-WALK-code-receipt.json')], []), ['code:lost-evidence'], 'Lost evidence repeats that review');
+    assert.deepEqual(missed(26, [lost('corrupt-artifact', 'T-WALK-code.md')], []), ['code:lost-evidence']);
+    assert.deepEqual(missed(26, [lost('delete-artifact', 'T-WALK-code-receipt.json'), 'edit-test'], ['test:DELTA']), ['code:lost-evidence-with-fix']);
+    assert.deepEqual(missed(26, [lost('stale-artifact', 'T-WALK-code-receipt.json')], []), [], 'A stale timestamp loses nothing');
+    assert.deepEqual(missed(26, [lost('delete-artifact', 'T-WALK-code-review-context.json')], []), [], 'Derived files: the rules do not decide');
+    const declared: EconomyFacts = { ...CLEAN, dependencies: { test: ['code'], code: [] } };
+    assert.deepEqual(missed(26, [lost('delete-artifact', 'T-WALK-code-receipt.json')], ['code:FULL'], declared), [], 'Dependents are not required');
+    for (const disturbance of ['edit-document', 'stale-lock', lost('delete-artifact', 'T-WALK-preflight.json'), 'change-criteria']) {
+        assert.deepEqual(missed(26, [disturbance], []), [], disturbance);
+    }
+    const result: WalkResult = { ...run(26, ['edit-production'], ['code:DELTA']), steps: restartSteps() };
+    const scenario: WalkScenario = { id: 'sweep-fixture', edits: [], expectedReviews: {}, expectedModes: [],
+        injection: { seed: 42, baseline: 'clean-pass', step: 26, gate: 'required-reviews-check', disturbances: [{ kind: 'edit-production' }], economy: CLEAN } };
+    const findings = compareWalk(scenario, result);
+    assert.deepEqual(findings.map(entry => [entry.kind, entry.id]), [['safety', 'walk:economy:missed-review:test:sweep-fixture']]);
+    assert.equal(findings[0].detail.replay, 'GARDA_SYNTHETIC_SEED=42 GARDA_SYNTHETIC_WALK_ONLY=sweep-fixture');
+    const summary = summarizeReviewEconomy([{ ...result, scenarioId: 'm' }]);
+    assert.deepEqual([summary.judged, summary.withinBound, summary.missedReview], [1, 0, 1]);
+    assert.deepEqual([summary.groups[0].kind, summary.groups[0].lanes, summary.groups[0].rule], ['missed-review', ['test'], 'small-fix']);
+});
+
+test('a lane the baseline never reviewed runs once in FULL only when the change can require it', () => {
     assert.deepEqual(excess(26, ['stale-lock'], ['security:FULL']), ['extra-launch:security']);
-    assert.deepEqual(excess(26, ['edit-production'], ['code:DELTA', 'test:DELTA', 'security:FULL']), [], 'Which lanes a changed scope requires is policy');
+    assert.deepEqual(excess(26, ['edit-production'], ['code:DELTA', 'test:DELTA', 'security:FULL']), ['extra-launch:security'],
+        'A comment in reviewed production code does not reach the security review');
+    assert.equal(reviewEconomyBound(26, ['edit-production'], CLEAN, ['security']).find(entry => entry.lane === 'security')?.rule, 'outside-scope');
+    assert.deepEqual(excess(26, ['change-criteria'], ['code:FULL', 'test:FULL', 'security:FULL']), [], 'Which lanes changed criteria require is policy');
+    assert.deepEqual(excess(26, ['edit-production'], ['code:DELTA', 'test:DELTA', 'security:FULL'], { ...CLEAN, scope: ['tests/app.test.ts'] }), [],
+        'Which lanes a changed file set requires is policy');
     assert.deepEqual(excess(14, ['edit-production'], ['code:FULL', 'test:FULL'], DOCUMENT_ONLY), []);
     assert.deepEqual(excess(14, ['edit-test'], ['code:FULL', 'test:FULL'], DOCUMENT_ONLY), []);
     assert.deepEqual(excess(14, ['edit-test'], ['test:FULL', 'test:FULL'], DOCUMENT_ONLY), ['extra-launch:test']);
@@ -288,7 +338,7 @@ test('the report groups excess by route and disturbance, with replays, and lists
         ['delete-artifact', 'extra-launch', 'task-evidence', ['code']], 'Lost task evidence repeats no review');
     assert.deepEqual(summary.questions, []);
     const text = renderReviewEconomy(summary).join('\n');
-    assert.match(text, /4 variants reached DONE and were judged: 1 within the bound, 3 over it, 0 with launches left unjudged/u);
+    assert.match(text, /4 variants reached DONE and were judged: 1 within the bound, 3 over it, 0 keeping a review the rules require to repeat, 0 with launches left unjudged/u);
     assert.match(text, /1 single wrong-gate variants keep their walk:wrong-gate-\* checks/u);
     assert.match(text, /GARDA_SYNTHETIC_WALK_ONLY=a/u);
     assert.match(text, /### Operator questions\n\nNone\./u);

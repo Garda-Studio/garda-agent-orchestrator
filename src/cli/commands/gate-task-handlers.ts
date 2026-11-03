@@ -200,6 +200,8 @@ export async function handleRestartReviewCycle(gateArgv: string[]): Promise<void
         '--impact-analysis-path': { key: 'impactAnalysisPath', type: 'string' },
         '--review-type': { key: 'reviewType', type: 'string' },
         '--review-evidence-only': { key: 'reviewEvidenceOnly', type: 'boolean' },
+        '--review-restart-approved': { key: 'reviewRestartApproved', type: 'string' },
+        '--review-restart-approved-at-utc': { key: 'reviewRestartApprovedAtUtc', type: 'string' },
         '--allow-plan-drift': { key: 'allowPlanDrift', type: 'boolean' },
         '--allow-plan-drift-reason': { key: 'allowPlanDriftReason', type: 'string' },
         '--commands-path': { key: 'commandsPath', type: 'string' },

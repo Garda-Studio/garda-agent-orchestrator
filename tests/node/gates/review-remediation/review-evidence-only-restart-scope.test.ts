@@ -33,8 +33,13 @@ function recordRestart(orchestratorRoot: string, invalidated: readonly string[],
     }, { actor: 'orchestrator' });
 }
 
-function recordReview(orchestratorRoot: string, reviewType: string, outcome: string, details: Record<string, unknown> = {}): void {
-    appendTaskEvent(orchestratorRoot, TASK_ID, 'REVIEW_RECORDED', outcome, 'Review.', { task_id: TASK_ID, review_type: reviewType, ...details }, { actor: 'gate' });
+/** REVIEW_RECORDED always carries outcome PASS, as the real emitter writes it; a failure lives in its details. */
+function recordReview(orchestratorRoot: string, reviewType: string, verdict: 'PASS' | 'FAIL', details: Record<string, unknown> = {}): void {
+    const verdictDetails = verdict === 'PASS'
+        ? { verdict_token: `${reviewType.toUpperCase()} REVIEW PASSED`, cadence_failed: false }
+        : { verdict_token: `${reviewType.toUpperCase()} REVIEW FAILED`, cadence_failed: true };
+    appendTaskEvent(orchestratorRoot, TASK_ID, 'REVIEW_RECORDED', 'PASS', 'Review.',
+        { task_id: TASK_ID, review_type: reviewType, ...verdictDetails, ...details }, { actor: 'gate' });
 }
 
 const collect = (reviewsRoot: string): string[] => collectUnpassedRestartInvalidatedReviewTypes({
@@ -50,6 +55,19 @@ test('a reopened review stays unpassed until a fresh PASS, across every later re
         recordReview(orchestratorRoot, 'security', 'PASS');
         recordReview(orchestratorRoot, 'refactor', 'PASS');
         assert.deepEqual(collect(reviewsRoot), ['test']);
+    });
+});
+
+test('a failed review recorded with the real event shape stays unpassed', () => {
+    withTimeline(({ orchestratorRoot, reviewsRoot }) => {
+        recordRestart(orchestratorRoot, ['security', 'refactor', 'test']);
+        recordReview(orchestratorRoot, 'security', 'PASS');
+        recordReview(orchestratorRoot, 'refactor', 'FAIL');
+        assert.deepEqual(collect(reviewsRoot), ['refactor', 'test']);
+        // A verdict alone (an older record without the sealed cadence flag) or blocking findings also count as a failure.
+        recordReview(orchestratorRoot, 'refactor', 'PASS', { verdict_token: 'REFACTOR REVIEW FAILED', cadence_failed: undefined });
+        recordReview(orchestratorRoot, 'test', 'PASS', { review_findings_disposition: { blocking_count: 1 } });
+        assert.deepEqual(collect(reviewsRoot), ['refactor', 'test']);
     });
 });
 
@@ -123,7 +141,7 @@ test('only a declared graph brings dependents and the description names exactly 
     });
     assert.deepEqual(carried, { reviewTypes: ['code', 'refactor'], carriedReviewTypes: ['refactor'], dependentReviewTypes: [] });
     assert.equal(describeReviewEvidenceOnlyRestartRepeats('code', carried),
-        "'code' and the reviews an earlier restart invalidated that have not passed since ('refactor')");
+        "'code' and the reviews an earlier restart invalidated that have not passed since ('refactor', in the mode that restart chose)");
 
     const both = resolveReviewEvidenceOnlyRestartScope({
         reviewType: 'code', requiredReviewTypes: required, carriedReviewTypes: ['security'], dependencyGraph: declared
