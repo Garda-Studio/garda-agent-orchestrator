@@ -43,11 +43,11 @@ import {
     type BuildReviewContextCommandResult
 } from './gate-flows/review-context/review-context-flow';
 import {
-    parseOptions,
     normalizePathValue,
     ensureDirectoryExists,
     parseRequiredText
 } from './cli-helpers';
+import { parseGateOptions as parseOptions } from './gate-reset-preflight';
 import {
     buildKeyValueOutputLines,
     formatKeyValueOutput,
