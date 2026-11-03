@@ -8,6 +8,7 @@ import { parseOptions } from './cli-parsing';
 type OptionDefinitions = Parameters<typeof parseOptions>[1];
 type ParseConfig = NonNullable<Parameters<typeof parseOptions>[2]> & {
     allowResetPreflight?: boolean;
+    defaultPreflightForTask?: boolean;
 };
 
 export class MissingPreflightError extends Error {
@@ -19,6 +20,18 @@ export class MissingPreflightError extends Error {
     ) {
         super('The preflight is missing.');
         this.name = 'MissingPreflightError';
+    }
+}
+
+export class InvalidPreflightError extends Error {
+    constructor(
+        readonly repoRoot: string,
+        readonly taskId: string | null,
+        readonly preflightPath: string,
+        readonly reason: string
+    ) {
+        super('The preflight is corrupt.');
+        this.name = 'InvalidPreflightError';
     }
 }
 
@@ -47,18 +60,38 @@ function resetStillExplainsMissingPreflight(repoRoot: string, taskId: string): b
 }
 
 /** Claim a reset only when its report and the current task history support it. */
-function findMissingPreflight(options: ReturnType<typeof parseOptions>['options']): MissingPreflightError | null {
-    const input = typeof options.preflightPath === 'string' ? options.preflightPath.trim() : '';
-    if (!input) return null;
+function findUnavailablePreflight(
+    options: ReturnType<typeof parseOptions>['options'], defaultPreflightForTask: boolean
+): MissingPreflightError | InvalidPreflightError | null {
+    const explicitInput = typeof options.preflightPath === 'string' ? options.preflightPath.trim() : '';
     const repoRoot = path.resolve(String(options.repoRoot || '.'));
-    const preflightPath = path.resolve(repoRoot, input);
-    if (fs.existsSync(preflightPath)) return null;
-    const basename = path.basename(preflightPath);
     const explicitTaskId = String(options.taskId || '').trim();
     if (explicitTaskId && !isCanonicalTaskId(explicitTaskId)) return null;
+    const input = explicitInput || (defaultPreflightForTask && explicitTaskId
+        ? joinOrchestratorPath(repoRoot, `runtime/reviews/${explicitTaskId}-preflight.json`) : '');
+    if (!input) return null;
+    const preflightPath = path.resolve(repoRoot, input);
+    const basename = path.basename(preflightPath);
     const inferredTaskId = basename.endsWith('-preflight.json') ? basename.slice(0, -'-preflight.json'.length) : '';
     const candidate = explicitTaskId || inferredTaskId;
     const taskId = isCanonicalTaskId(candidate) ? candidate : null;
+    if (fs.existsSync(preflightPath)) {
+        // Leave containment and non-file errors to the normal gate validation. Never
+        // read a path outside the repository merely to improve a refusal message.
+        if (!isPathRealpathInsideRoot(preflightPath, repoRoot) || !fs.statSync(preflightPath).isFile()) return null;
+        let contents: string;
+        try { contents = fs.readFileSync(preflightPath, 'utf8'); } catch { return null; }
+        try {
+            const value: unknown = JSON.parse(contents);
+            if (value && typeof value === 'object' && !Array.isArray(value)) return null;
+            return new InvalidPreflightError(repoRoot, taskId, preflightPath, 'not a JSON object (corrupt)');
+        } catch {
+            return new InvalidPreflightError(repoRoot, taskId, preflightPath, 'corrupt (invalid JSON)');
+        }
+    }
+    // Keep each gate's existing missing-default behavior; this adds only the
+    // malformed-default refusal when a gate actually reads that default.
+    if (!explicitInput) return null;
     const missing = () => new MissingPreflightError(repoRoot, taskId, preflightPath, false);
     if (!taskId || !samePath(path.join(path.dirname(preflightPath), `${taskId}-preflight.json`), preflightPath)) return missing();
     const reportPath = path.join(path.dirname(preflightPath), `${taskId}-reset-report.json`);
@@ -76,12 +109,18 @@ function findMissingPreflight(options: ReturnType<typeof parseOptions>['options'
     }
 }
 
+/** Review launch gates resolve this path internally and do not expose --preflight-path. */
+export function findInvalidDefaultPreflight(repoRoot: string, taskId: string): InvalidPreflightError | null {
+    const unavailable = findUnavailablePreflight({ repoRoot, taskId }, true);
+    return unavailable instanceof InvalidPreflightError ? unavailable : null;
+}
+
 /** Validate the normal CLI syntax and containment before checking reset evidence. */
 export function parseGateOptions(argv: string[], definitions: OptionDefinitions, config?: ParseConfig): ReturnType<typeof parseOptions> {
     const parsed = parseOptions(argv, definitions, config);
     if (definitions['--preflight-path'] && !config?.allowResetPreflight) {
-        const missing = findMissingPreflight(parsed.options);
-        if (missing) throw missing;
+        const unavailable = findUnavailablePreflight(parsed.options, config?.defaultPreflightForTask === true);
+        if (unavailable) throw unavailable;
     }
     return parsed;
 }

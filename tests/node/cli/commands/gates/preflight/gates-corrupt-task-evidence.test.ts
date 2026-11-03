@@ -1,0 +1,116 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+import { EXIT_GATE_FAILURE } from '../../../../../../src/cli/exit-codes';
+import { runClassifyChangeCommand } from '../../../../../../src/cli/commands/gates';
+import {
+    createTempRepo, getReviewsRoot, initializeGitRepo, loadTaskEntryRulePack,
+    runEnterTaskMode, runHandshakeForTask, runShellSmokeForTask, seedInitAnswers, seedTaskQueue
+} from './gates-preflight-fixtures';
+
+const TASK_ID = 'T-CORRUPT-TASK-EVIDENCE';
+const CLI = path.resolve('bin/garda.js');
+
+function runCli(repoRoot: string, args: string[]) {
+    const result = spawnSync(process.execPath, [CLI, 'gate', ...args, '--repo-root', repoRoot], {
+        cwd: repoRoot, encoding: 'utf8', timeout: 30_000, windowsHide: true
+    });
+    assert.ifError(result.error);
+    return { code: result.status, output: `${result.stdout}\n${result.stderr}` };
+}
+
+function fixture(): string {
+    const repoRoot = createTempRepo();
+    fs.writeFileSync(path.join(repoRoot, '.gitignore'), 'TASK.md\ngarda-agent-orchestrator/runtime/\n');
+    seedInitAnswers(repoRoot);
+    initializeGitRepo(repoRoot);
+    seedTaskQueue(repoRoot, TASK_ID);
+    const entry = runEnterTaskMode({ repoRoot, taskId: TASK_ID, taskSummary: 'Update app flow',
+        plannedChangedFiles: ['src/app.ts'] });
+    assert.equal(entry.exitCode, 0, entry.outputLines.join('\n'));
+    assert.equal(loadTaskEntryRulePack(repoRoot, TASK_ID).exitCode, 0);
+    runHandshakeForTask(repoRoot, TASK_ID);
+    return repoRoot;
+}
+
+test('real CLI refuses corrupt preflight for downstream gates and next-step selects recovery', { timeout: 300_000 }, () => {
+    const repoRoot = fixture();
+    try {
+        runShellSmokeForTask(repoRoot, TASK_ID);
+        fs.appendFileSync(path.join(repoRoot, 'src/app.ts'), '\nexport const changed = true;\n');
+        const preflight = path.join(getReviewsRoot(repoRoot), `${TASK_ID}-preflight.json`);
+        runClassifyChangeCommand({ repoRoot, taskId: TASK_ID, taskIntent: 'Update app flow',
+            changedFiles: ['src/app.ts'], outputPath: preflight, emitMetrics: false });
+        const cases = [
+            { gate: 'load-rule-pack', args: ['--stage', 'POST_PREFLIGHT', '--loaded-rule-file', 'garda-agent-orchestrator/live/docs/agent-rules/00-core.md'] },
+            { gate: 'bind-rule-pack-to-preflight' },
+            { gate: 'restart-coherent-cycle' }, { gate: 'restart-review-cycle' },
+            { gate: 'record-no-op', args: ['--classification', 'AUDIT_ONLY', '--reason', 'fixture'] },
+            { gate: 'quality-checklist' }, { gate: 'run-intermediate-command' }, { gate: 'project-memory-impact' },
+            { gate: 'compile-gate' }, { gate: 'build-scoped-diff', noTaskId: true, args: ['--review-type', 'test'] },
+            { gate: 'build-review-context', noTaskId: true, args: ['--review-type', 'test', '--depth', '2'] },
+            { gate: 'required-reviews-check' }, { gate: 'doc-impact-gate' }, { gate: 'full-suite-validation' },
+            { gate: 'full-suite-run-marker-recovery' }, { gate: 'record-review-result', args: ['--review-type', 'test'] },
+            { gate: 'record-review-receipt', args: ['--review-type', 'test'] }, { gate: 'completion-gate' }
+        ];
+        for (const content of ['{broken', 'null', '[]']) {
+            fs.writeFileSync(preflight, content);
+            const selectedCases = content === '{broken' ? cases
+                : cases.filter(entry => ['compile-gate', 'doc-impact-gate', 'full-suite-validation'].includes(entry.gate));
+            for (const entry of selectedCases) {
+                const result = runCli(repoRoot, [entry.gate, ...('noTaskId' in entry ? [] : ['--task-id', TASK_ID]),
+                    '--preflight-path', preflight, ...(entry.args ?? [])]);
+                assert.equal(result.code, EXIT_GATE_FAILURE, `${entry.gate}: ${result.output}`);
+                assert.match(result.output, new RegExp(`${entry.gate.toUpperCase().replace(/-/gu, '_')}_REFUSED`, 'u'));
+                assert.match(result.output, /corrupt.*Nothing was changed[\s\S]*Run next-step/iu);
+                assert.doesNotMatch(result.output, /SyntaxError|GARDA_CLI_FAILED|TypeError/u);
+                assert.equal(fs.readFileSync(preflight, 'utf8'), content);
+            }
+            const implicitGates = content === '{broken'
+                ? ['compile-gate', 'quality-checklist', 'restart-coherent-cycle', 'restart-review-cycle'] : ['compile-gate'];
+            for (const gate of implicitGates) {
+                const result = runCli(repoRoot, [gate, '--task-id', TASK_ID]);
+                assert.equal(result.code, EXIT_GATE_FAILURE, `${gate} default path: ${result.output}`);
+                assert.match(result.output, new RegExp(`${gate.toUpperCase().replace(/-/gu, '_')}_REFUSED`, 'u'));
+                assert.match(result.output, /corrupt.*Run next-step/isu);
+            }
+            if (content === '{broken') {
+                for (const gate of ['record-review-routing', 'prepare-reviewer-launch', 'record-review-invocation',
+                    'record-reviewer-delegation-started', 'record-reviewer-launch-failed', 'complete-reviewer-launch']) {
+                    const result = runCli(repoRoot, [gate, '--task-id', TASK_ID, '--review-type', 'code']);
+                    assert.equal(result.code, EXIT_GATE_FAILURE, `${gate} default path: ${result.output}`);
+                    assert.match(result.output, new RegExp(`${gate.toUpperCase().replace(/-/gu, '_')}_REFUSED`, 'u'));
+                    assert.match(result.output, /corrupt.*Nothing was changed[\s\S]*Run next-step/iu);
+                }
+            }
+            const next = runCli(repoRoot, ['next-step', '--task-id', TASK_ID, '--preflight-path', preflight, '--as-json']);
+            assert.equal(next.code, 0, next.output);
+            const decision = JSON.parse(next.output) as { next_gate: string; reason: string };
+            assert.equal(decision.next_gate, 'classify-change', decision.reason);
+        }
+    } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+});
+
+test('real CLI stops repeated shell-smoke retries when passed handshake evidence is corrupt', { timeout: 120_000 }, () => {
+    for (const content of ['{broken', 'null', '[]']) {
+        const repoRoot = fixture();
+        try {
+            const handshake = path.join(getReviewsRoot(repoRoot), `${TASK_ID}-handshake.json`);
+            fs.writeFileSync(handshake, content);
+            const smoke = runCli(repoRoot, ['shell-smoke-preflight', '--task-id', TASK_ID]);
+            assert.equal(smoke.code, EXIT_GATE_FAILURE, smoke.output);
+            assert.match(smoke.output, /Handshake diagnostics evidence (?:is invalid JSON|is not a JSON object)/u);
+            const next = runCli(repoRoot, ['next-step', '--task-id', TASK_ID, '--as-json']);
+            assert.equal(next.code, 0, next.output);
+            const decision = JSON.parse(next.output) as { status: string; next_gate: string; reason: string; commands: unknown[] };
+            assert.equal(decision.status, 'BLOCKED');
+            assert.equal(decision.next_gate, 'startup-evidence-recovery', decision.reason);
+            assert.match(decision.reason, /Ask the operator to preserve the task evidence and source work, reset the task/iu);
+            assert.deepEqual(decision.commands, []);
+            assert.equal(fs.readFileSync(handshake, 'utf8'), content);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    }
+});

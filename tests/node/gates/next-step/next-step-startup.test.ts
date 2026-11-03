@@ -924,6 +924,10 @@ describe('gates/next-step startup routing', () => {
         assert.equal(failedHandshake.next_gate, 'handshake-diagnostics');
         assert.match(failedHandshake.reason, /did not pass/u);
 
+        // Usable handshake evidence: a failed shell smoke is retried, not treated as lost startup evidence.
+        writeJson(path.join(reviewsRoot(repoRoot), `${TASK_ID}-handshake.json`), {
+            task_id: TASK_ID, event_source: 'handshake-diagnostics', status: 'PASS'
+        });
         appendEvent(repoRoot, TASK_ID, 'HANDSHAKE_DIAGNOSTICS_RECORDED', 'PASS', { passed: true });
         appendEvent(repoRoot, TASK_ID, 'SHELL_SMOKE_PREFLIGHT_RECORDED', 'FAIL', { passed: false });
 

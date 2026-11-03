@@ -25,6 +25,7 @@ interface GateCliHandlerConfig<TCommandOptions, TResult> {
         readonly allowPositionals?: boolean;
         readonly maxPositionals?: number;
         readonly allowResetPreflight?: boolean;
+        readonly defaultPreflightForTask?: boolean;
     };
     readonly skipParsing?: boolean;
     readonly mapOptions?: (parsed: ParsedGateArguments) => TCommandOptions;
