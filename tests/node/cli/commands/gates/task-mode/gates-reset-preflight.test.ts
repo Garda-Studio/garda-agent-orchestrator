@@ -5,9 +5,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { EXIT_GATE_FAILURE } from '../../../../../../src/cli/exit-codes';
+import { appendTaskEvent, inspectTaskEventFile } from '../../../../../../src/gate-runtime/task-events';
 import { createTempRepo, initializeGitRepo, removeTempRepoWithRetry } from '../../gate-test-repo-bootstrap';
-import { appendPreflightClassifiedEvent, loadTaskEntryRulePack, runEnterTaskMode,
-    seedInitAnswers, seedTaskQueue, writePreflight } from '../../gate-test-seed-helpers';
+import { appendPreflightClassifiedEvent, loadTaskEntryRulePack, runEnterTaskMode, runHandshakeForTask,
+    runShellSmokeForTask, seedInitAnswers, seedTaskQueue, writePreflight } from '../../gate-test-seed-helpers';
 
 const TASK_ID = 'T-RESET-STALE';
 const CLI = path.resolve('bin/garda.js');
@@ -30,6 +31,7 @@ function makeResetFixture(): { repoRoot: string; report: string } {
     const repoRoot = createTempRepo();
     seedInitAnswers(repoRoot);
     seedTaskQueue(repoRoot, TASK_ID);
+    fs.writeFileSync(path.join(repoRoot, '.gitignore'), 'TASK.md\ngarda-agent-orchestrator/runtime/\n');
     initializeGitRepo(repoRoot);
     assert.equal(runEnterTaskMode({ repoRoot, taskId: TASK_ID, taskSummary: 'Exercise stale preflight',
         plannedChangedFiles: ['src/app.ts'] }).exitCode, 0);
@@ -94,6 +96,90 @@ test('real CLI refuses commands naming a preflight removed by task reset', { tim
         const next = runCli(repoRoot, ['next-step', '--task-id', TASK_ID, '--preflight-path', PREFLIGHT]);
         assert.equal(next.code, 0, next.output);
         assert.doesNotMatch(next.output, /PREFLIGHT_RESET_REFUSED/u);
+        const audit = runCli(repoRoot, ['task-audit-summary', '--task-id', TASK_ID, '--preflight-path', PREFLIGHT]);
+        assert.doesNotMatch(audit.output, /TASK_AUDIT_SUMMARY_REFUSED/u);
+    } finally {
+        removeTempRepoWithRetry(repoRoot);
+    }
+});
+
+test('real CLI gives the plain missing reason after re-entry and a recreated preflight is lost', { timeout: 180_000 }, () => {
+    const { repoRoot, report } = makeResetFixture();
+    try {
+        const reportBytes = fs.readFileSync(report);
+        const reentry = runCli(repoRoot, ['enter-task-mode', '--task-id', TASK_ID, '--entry-mode', 'EXPLICIT_TASK_EXECUTION',
+            '--task-summary', 'Exercise stale preflight', '--provider', 'Codex', '--routed-to', 'AGENTS.md',
+            '--start-banner', 'Garda captures my mind', '--planned-changed-file', 'src/app.ts']);
+        assert.equal(reentry.code, 0, reentry.output);
+        const compileArgs = ['compile-gate', '--task-id', TASK_ID, '--preflight-path', PREFLIGHT];
+        const taskMode = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews', `${TASK_ID}-task-mode.json`);
+        const savedTaskMode = `${taskMode}.saved`;
+        fs.renameSync(taskMode, savedTaskMode);
+        const afterEntry = runCli(repoRoot, compileArgs);
+        fs.renameSync(savedTaskMode, taskMode);
+        assert.equal(loadTaskEntryRulePack(repoRoot, TASK_ID).exitCode, 0);
+        runHandshakeForTask(repoRoot, TASK_ID);
+        runShellSmokeForTask(repoRoot, TASK_ID);
+        const classify = runCli(repoRoot, ['classify-change', '--task-id', TASK_ID, '--task-intent', 'Exercise stale preflight',
+            '--changed-file', 'src/app.ts', '--output-path', PREFLIGHT]);
+        assert.equal(classify.code, 0, classify.output);
+        const preflight = path.join(repoRoot, PREFLIGHT);
+        assert.equal(fs.existsSync(preflight), true);
+        fs.unlinkSync(preflight);
+
+        const missing = runCli(repoRoot, compileArgs);
+        assert.equal(missing.code, EXIT_GATE_FAILURE, missing.output);
+        assert.match(missing.output, /COMPILE_GATE_REFUSED/u);
+        assert.match(missing.output, /preflight is missing.*Run next-step/isu);
+        assert.match(missing.output, /gate next-step.*--task-id/iu);
+        assert.doesNotMatch(missing.output, /was reset/iu);
+        assert.equal(afterEntry.code, EXIT_GATE_FAILURE, afterEntry.output);
+        assert.match(afterEntry.output, /preflight is missing.*Run next-step/isu);
+        assert.doesNotMatch(afterEntry.output, /was reset/iu);
+        const timeline = path.join(repoRoot, 'garda-agent-orchestrator/runtime/task-events', `${TASK_ID}.jsonl`);
+        const eventTypes: unknown[] = [];
+        const inspection = inspectTaskEventFile(timeline, TASK_ID, {
+            onIntegrityEvent: event => { eventTypes.push(event.event_type); }
+        });
+        assert.equal(inspection.status, 'PASS');
+        assert.ok(eventTypes.includes('TASK_MODE_ENTERED'));
+        assert.ok(eventTypes.includes('PREFLIGHT_CLASSIFIED'));
+        const timelineBytes = fs.readFileSync(timeline);
+        fs.unlinkSync(timeline);
+        const withoutTimeline = runCli(repoRoot, compileArgs);
+        assert.equal(withoutTimeline.code, EXIT_GATE_FAILURE, withoutTimeline.output);
+        assert.match(withoutTimeline.output, /preflight is missing/iu);
+        assert.doesNotMatch(withoutTimeline.output, /was reset/iu);
+        fs.writeFileSync(timeline, timelineBytes);
+        assert.deepEqual(fs.readFileSync(report), reportBytes);
+    } finally {
+        removeTempRepoWithRetry(repoRoot);
+    }
+});
+
+test('reset attribution checks authenticated timeline events and fails closed on damaged history', { timeout: 90_000 }, () => {
+    const { repoRoot } = makeResetFixture();
+    try {
+        const orchestratorRoot = path.join(repoRoot, 'garda-agent-orchestrator');
+        const timeline = path.join(orchestratorRoot, 'runtime/task-events', `${TASK_ID}.jsonl`);
+        const compileArgs = ['compile-gate', '--task-id', TASK_ID, '--preflight-path', PREFLIGHT];
+        appendTaskEvent(orchestratorRoot, TASK_ID, 'NOTE', 'INFO', 'Unrelated event after reset', {});
+        const unrelated = runCli(repoRoot, compileArgs);
+        assert.equal(unrelated.code, EXIT_GATE_FAILURE, unrelated.output);
+        assert.match(unrelated.output, /was reset/iu);
+        appendTaskEvent(orchestratorRoot, TASK_ID, 'PREFLIGHT_CLASSIFIED', 'INFO', 'New classification', {
+            output_path: path.join(repoRoot, PREFLIGHT).replace(/\\/gu, '/')
+        });
+        const classified = runCli(repoRoot, compileArgs);
+        assert.equal(classified.code, EXIT_GATE_FAILURE, classified.output);
+        assert.match(classified.output, /preflight is missing.*Run next-step/isu);
+        assert.doesNotMatch(classified.output, /was reset/iu);
+
+        fs.writeFileSync(timeline, '{broken json\n');
+        const damaged = runCli(repoRoot, compileArgs);
+        assert.equal(damaged.code, EXIT_GATE_FAILURE, damaged.output);
+        assert.match(damaged.output, /preflight is missing.*Run next-step/isu);
+        assert.doesNotMatch(damaged.output, /was reset/iu);
     } finally {
         removeTempRepoWithRetry(repoRoot);
     }
