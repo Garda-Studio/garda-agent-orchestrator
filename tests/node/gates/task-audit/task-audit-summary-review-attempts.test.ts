@@ -271,9 +271,14 @@ describe('gates/task-audit-summary', () => {
             const receiptSnapshotPath = path.join(reviewsDir, receiptSnapshotName);
             const snapshotTime = fs.statSync(receiptSnapshotPath).mtime;
             const snapshotBytes = fs.readFileSync(receiptSnapshotPath, 'utf8');
-            const tamperedBytes = snapshotBytes.replace('"code"', '"c0de"');
+            // Reordered keys parse to the same receipt, so only the byte hash can reject the snapshot.
+            const tamperedBytes = snapshotBytes.replace(
+                `"schema_version":2,"task_id":"${TASK_ID}"`,
+                `"task_id":"${TASK_ID}","schema_version":2`
+            );
             assert.notEqual(tamperedBytes, snapshotBytes);
             assert.equal(tamperedBytes.length, snapshotBytes.length);
+            assert.deepEqual(JSON.parse(tamperedBytes), JSON.parse(snapshotBytes));
             fs.writeFileSync(receiptSnapshotPath, tamperedBytes, 'utf8');
             fs.utimesSync(receiptSnapshotPath, snapshotTime, snapshotTime);
 
