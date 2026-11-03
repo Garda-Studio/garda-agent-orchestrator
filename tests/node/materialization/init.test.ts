@@ -480,6 +480,39 @@ describe('runInit', () => {
         }
     });
 
+    it('updates uncustomized 1.4.3 test paths while preserving custom lists', () => {
+        const oldTestPaths = [
+            '/src/test/', '(^|/)(__tests__|tests?)/', '\\.(spec|test)\\.(ts|tsx|js|jsx|java|kt|go|py|rb|php)$'
+        ];
+        const oldStructuralPaths = [
+            '(^|/)(?:__fixtures__|fixtures?|__mocks__|mocks?|helpers?|harness|support|setup|factories|factory|snapshots?)(?:/|\\.|-|_|$)',
+            '(?:test|spec)[-_]?(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)',
+            '(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)[-_]?(?:test|spec)'
+        ];
+        for (const customized of [false, true]) {
+            const { projectRoot, bundleRoot } = setupTestWorkspace(repoRoot);
+            try {
+                const config = JSON.parse(fs.readFileSync(path.join(bundleRoot, 'template/config/paths.json'), 'utf8'));
+                const testPaths = customized ? [...oldTestPaths, '(^|/)quality/'] : oldTestPaths;
+                const structuralPaths = customized ? [...oldStructuralPaths, '(^|/)quality/helpers/'] : oldStructuralPaths;
+                config.triggers.test = testPaths;
+                config.triggers.test_refactor_structural = structuralPaths;
+                const configPath = path.join(bundleRoot, 'live/config/paths.json');
+                fs.mkdirSync(path.dirname(configPath), { recursive: true });
+                fs.writeFileSync(configPath, JSON.stringify(config), 'utf8');
+                runInit({ targetRoot: projectRoot, bundleRoot, assistantLanguage: 'English',
+                    assistantBrevity: 'concise', sourceOfTruth: 'Claude' });
+                const updated = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+                assert.deepEqual(updated.triggers.test,
+                    customized ? testPaths : DEFAULT_REVIEW_TRIGGER_POLICY.test_path_regexes);
+                assert.deepEqual(updated.triggers.test_refactor_structural,
+                    customized ? structuralPaths : DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_structural_path_regexes);
+            } finally {
+                fs.rmSync(projectRoot, { recursive: true, force: true });
+            }
+        }
+    });
+
     it('creates reporting files', () => {
         const { projectRoot, bundleRoot } = setupTestWorkspace(repoRoot);
         try {

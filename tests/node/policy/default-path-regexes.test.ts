@@ -48,12 +48,10 @@ test('default test patterns do not downgrade production code that merely contain
     }
 });
 
-test('default test patterns recognize RSpec support files, pytest conftest and Go testdata', () => {
+test('default test patterns recognize pytest, Go and unambiguous Cucumber support', () => {
     for (const file of [
-        'spec/spec_helper.rb', 'spec/rails_helper.rb', 'spec/support/auth_helpers.rb', 'spec/factories/users.rb',
-        'engines/billing/spec/support/money.rb', 'conftest.py', 'src/billing/conftest.py',
-        'internal/invoice/testdata/case1.json', 'testdata/golden.txt', 'spec/fixtures/invoices.yml',
-        'cypress/e2e/login.cy.ts', 'cypress/support/commands.js', 'features/support/env.rb',
+        'conftest.py', 'src/billing/conftest.py', 'internal/invoice/testdata/case1.json', 'testdata/golden.txt',
+        'features/support/env.rb', 'features/support/hooks/world.rb',
         'features/step_definitions/invoice_steps.rb', 'jest.setup.js', 'web/vitest.setup.ts'
     ]) {
         assert.equal(matches(file, DEFAULT_TEST_PATH_REGEXES), true, file);
@@ -71,11 +69,50 @@ test('RSpec, pytest and Go test patterns keep contracts and production code unde
     assert.equal(matches('spec/openapi.yaml', DEFAULT_API_TRIGGER_REGEXES), true);
 });
 
+test('feature, spec and Cypress test layouts do not claim production source folders', () => {
+    for (const file of [
+        'features/support/SupportChat.tsx', 'features/support/api/tickets.ts', 'features/steps/Checkout.vue',
+        'client/features/support/index.ts', 'web/features/support/index.ts', 'packages/web/features/support/index.ts',
+        'client/features/steps/index.js', 'web/features/steps/Checkout.vue', 'features/steps/nested/checkout.py',
+        'features/steps/workflow.rb', 'features/support/setup.py', 'features/step/cart.js', 'features/support/testdata/view.ts',
+        'features/steps/testkit/view.ts', 'features/support/fixtures/presenter.ts', 'features/steps/fixtures/view.ts',
+        'client/features/support/qa/helpers/view.ts', 'features/catalog/features/support/fixtures/view.ts',
+        'spec/models/definition.rb', 'spec/support/order.rb',
+        'spec/fixtures/loader.rb', 'client/spec/support/order.rb', 'packages/web/spec/fixtures/loader.rb',
+        'cypress/tree.ts', 'cypress/support/commands.js', 'client/cypress/plugins/index.ts',
+        'Billing.Specs/format.cs', 'packages/billing/Billing.Specs/Steps/Workflow.cs',
+        'src/features/support/SupportChat.tsx', 'src/app/features/steps/Checkout.vue',
+        'packages/web/src/features/step_definitions/Definition.ts', 'lib/features/support/presentation/support_page.dart',
+        'apps/mobile/lib/features/steps/checkout.dart', 'Sources/App/features/support/View.swift',
+        'src/features/environment.py', 'app/models/spec/definition.rb', 'src/features/spec/fixtures/order.rb',
+        'src/features/cypress/tree.ts', 'packages/web/src/cypress/plugins/index.ts',
+        'src/features/Billing.Specs/formatter.cs', 'backend/features/steps/workflow.py',
+        'deep/module/src/features/support/Support.ts', 'packages/web/frontend/features/steps/Page.tsx',
+        'internal/features/steps/workflow.go', 'src/main/java/com/shop/features/steps/Checkout.java',
+        'src/App/Features/Support/Ticket.cs', 'src/main/java/com/lab/TestCase.java',
+        'src/features/testdata/Dashboard.tsx', 'lib/features/testkit/presentation/test_kit.dart',
+        'apps/mobile/lib/features/test-support/Dashboard.dart', 'src/features/orders/testdata/Dashboard.tsx',
+        'lib/features/support/testkit/presentation/Kits.dart', 'packages/web/src/features/cart/testutils/format.ts'
+    ]) {
+        assert.equal(matches(file, DEFAULT_TEST_PATH_REGEXES), false, file);
+    }
+    for (const file of [
+        'features/support/env.rb', 'features/steps/login_steps.py', 'features/step_definitions/order_steps.rb',
+        'features/support/hooks/world.rb', 'features/step-definitions/cart.js', 'features/step_definitions/cart.ts',
+        'features/environment.py',
+        'packages/web/features/step_definitions/cart.ts', 'client/features/support/env.rb',
+        'apps/api/features/steps/login.py', 'deep/packages/web/features/support/env.rb',
+        'internal/orders/testdata/case.json', 'src/testutils/render.ts'
+    ]) {
+        assert.equal(matches(file, DEFAULT_TEST_PATH_REGEXES), true, file);
+    }
+});
+
 test('pytest conftest, Go testdata and shared Rust integration test modules are shared test helpers', () => {
     for (const file of [
         'conftest.py', 'tests/api/conftest.py', 'internal/invoice/testdata/rounding.json', 'tests/common/mod.rs',
         'spec/rails_helper.rb', 'spec/shared_examples/payable.rb', 'spec/shared_contexts/logged_in.rb', 'jest.setup.ts',
-        'features/step_definitions/invoice_steps.rb', 'cypress/plugins/index.js'
+        'features/step_definitions/invoice_steps.rb', 'features/steps/login.py', 'features/support/env.rb'
     ]) {
         assert.equal(matches(file, DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES), true, file);
     }
@@ -84,16 +121,32 @@ test('pytest conftest, Go testdata and shared Rust integration test modules are 
     }
 });
 
-test('a failed test review may add an RSpec support file, conftest or Go testdata during remediation', () => {
+test('a failed test review may add Cucumber support, conftest or Go testdata during remediation', () => {
     const boundary = assessReviewRemediationScopeBoundary(
         ['spec/models/invoice_spec.rb'],
-        ['spec/models/invoice_spec.rb', 'spec/support/money_helpers.rb', 'tests/conftest.py', 'conftest.py',
+        ['spec/models/invoice_spec.rb', 'features/support/env.rb', 'tests/conftest.py', 'conftest.py',
             'internal/invoice/testdata/rounding.json'],
         [],
         DEFAULT_TEST_PATH_REGEXES
     );
     assert.equal(boundary.status, 'OK', JSON.stringify(boundary.expandedNonTestFiles));
     assert.deepEqual(boundary.expandedNonTestFiles, []);
+});
+
+test('a production feature cannot be added as a test-only scope expansion', () => {
+    const boundary = assessReviewRemediationScopeBoundary(
+        ['features/steps/login_steps.py'],
+        ['features/steps/login_steps.py', 'packages/web/features/step_definitions/cart.ts',
+            'src/features/support/SupportChat.tsx', 'features/support/SupportChat.tsx',
+            'packages/web/features/support/index.ts', 'spec/support/money.rb'],
+        [], DEFAULT_TEST_PATH_REGEXES
+    );
+    assert.equal(boundary.status, 'BLOCKED');
+    assert.deepEqual(boundary.expandedNonTestFiles, [
+        'features/support/SupportChat.tsx', 'packages/web/features/support/index.ts',
+        'spec/support/money.rb', 'src/features/support/SupportChat.tsx'
+    ]);
+    assert.deepEqual(boundary.allowedTestOnlyExpansionFiles, ['packages/web/features/step_definitions/cart.ts']);
 });
 
 test('default dependency patterns cover manifests and lockfiles of common ecosystems', () => {
@@ -179,7 +232,11 @@ test('update upgrades the uncustomized 1.4.3 infra trigger list and keeps config
 
 test('update upgrades the uncustomized 1.4.3 shared test helper list and keeps a customized one', () => {
     const template = JSON.parse(fs.readFileSync(path.join(getRepoRoot(), 'template', 'config', 'paths.json'), 'utf8'));
-    const previous = [...LEGACY_MANAGED_PATH_REGEX_DEFAULTS['triggers.test_refactor_structural'][0]];
+    const previous = [
+        '(^|/)(?:__fixtures__|fixtures?|__mocks__|mocks?|helpers?|harness|support|setup|factories|factory|snapshots?)(?:/|\\.|-|_|$)',
+        '(?:test|spec)[-_]?(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)',
+        '(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)[-_]?(?:test|spec)'
+    ];
     const merged = { triggers: { test_refactor_structural: previous } };
     assert.ok(migrateLegacyManagedPathRegexes(merged, template).includes('triggers.test_refactor_structural'));
     assert.deepEqual(merged.triggers.test_refactor_structural, DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES);
@@ -208,12 +265,17 @@ test('update upgrades uncustomized 1.4.3 and 1.4.4 candidate test trigger lists 
         '\\.tests\\.ps1$',
         '_SUITE\\.erl$'
     ];
-    for (const previous of [[...LEGACY_MANAGED_PATH_REGEX_DEFAULTS['triggers.test'][0]], candidateList]) {
+    const release143List = [
+        '/src/test/', '(^|/)(__tests__|tests?)/', '\\.(spec|test)\\.(ts|tsx|js|jsx|java|kt|go|py|rb|php)$'
+    ];
+    for (const previous of [release143List, candidateList]) {
         const merged = { triggers: { test: previous } };
         assert.ok(migrateLegacyManagedPathRegexes(merged, template).includes('triggers.test'));
         assert.deepEqual(merged.triggers.test, DEFAULT_TEST_PATH_REGEXES);
     }
-    const customized = { triggers: { test: [...candidateList, '(^|/)quality/'] } };
-    assert.ok(!migrateLegacyManagedPathRegexes(customized, template).includes('triggers.test'));
-    assert.equal(customized.triggers.test.at(-1), '(^|/)quality/');
+    for (const previous of [release143List, candidateList]) {
+        const customized = { triggers: { test: [...previous, '(^|/)quality/'] } };
+        assert.ok(!migrateLegacyManagedPathRegexes(customized, template).includes('triggers.test'));
+        assert.equal(customized.triggers.test.at(-1), '(^|/)quality/');
+    }
 });

@@ -149,15 +149,13 @@
       "\\.tests\\.ps1$",
       "_SUITE\\.erl$",
       "(^|/)conftest\\.py$",
-      "(^|/)testdata/",
-      "(^|/)spec/(?:[^/]+/)*[^/]+\\.rb$",
-      "(^|/)spec/fixtures/",
-      "(^|/)cypress/",
-      "(^|/)features/(?:support|steps?|step[-_]definitions)/",
-      "(^|/)features/environment\\.py$",
+      "^(?![\\s\\S]*(?:^|/)features/(?:[^/]+/)*(?:testdata|test[-_]?(?:utils?|helpers?|support|kit))(?:/|\\.[^/]+$))(?:[^/]+/)*testdata/",
+      "^(?:(?!(?:src|app|apps|backend|frontend|web|api|services|packages|lib|cmd|internal|pkg|Sources|crates)/)[^/]+/|(?:apps|packages|services|crates)/[^/]+/)*features/step[-_]definitions/",
+      "^(?:(?!(?:src|app|apps|backend|frontend|web|api|services|packages|lib|cmd|internal|pkg|Sources|crates)/)[^/]+/|(?:apps|packages|services|crates)/[^/]+/)*features/support/(?:[^/]+/)*[^/]+\\.rb$",
+      "^(?:(?!(?:src|app|apps|backend|frontend|web|api|services|packages|lib|cmd|internal|pkg|Sources|crates)/)[^/]+/|(?:apps|packages|services|crates)/[^/]+/)*features/steps/[^/]+\\.py$",
+      "^(?:(?!(?:src|app|apps|backend|frontend|web|api|services|packages|lib|cmd|internal|pkg|Sources|crates)/)[^/]+/|(?:apps|packages|services|crates)/[^/]+/)*features/environment\\.py$",
       "(^|/)(?:jest|vitest)\\.setup\\.[cm]?[jt]sx?$",
-      "(^|/)[^/]+\\.specs?/",
-      "(^|/)test[-_]?(?:utils?|helpers?|support|kit)(?:/|\\.[^/]+$)"
+      "^(?![\\s\\S]*(?:^|/)features/(?:[^/]+/)*(?:testdata|test[-_]?(?:utils?|helpers?|support|kit))(?:/|\\.[^/]+$))(?:[^/]+/)*test[-_]?(?:utils?|helpers?|support|kit)(?:/|\\.[^/]+$)"
     ],
     "test_refactor_structural": [
       "(^|/)(?:__fixtures__|fixtures?|__mocks__|mocks?|helpers?|harness|support|setup|factories|factory|snapshots?)(?:/|\\.|-|_|$)",
@@ -172,10 +170,10 @@
       "(^|/)rails_helper\\.rb$",
       "(^|/)shared_(?:examples|contexts)(?:/|_|\\.)",
       "(^|/)(?:jest|vitest)\\.setup\\.[cm]?[jt]sx?$",
-      "(^|/)features/(?:steps?|step[-_]definitions)/",
-      "(^|/)features/environment\\.py$",
-      "(^|/)[^/]+\\.specs?/(?:[^/]+/)*steps/",
-      "(^|/)cypress/plugins/"
+      "^(?:(?!(?:src|app|apps|backend|frontend|web|api|services|packages|lib|cmd|internal|pkg|Sources|crates)/)[^/]+/|(?:apps|packages|services|crates)/[^/]+/)*features/step[-_]definitions/",
+      "^(?:(?!(?:src|app|apps|backend|frontend|web|api|services|packages|lib|cmd|internal|pkg|Sources|crates)/)[^/]+/|(?:apps|packages|services|crates)/[^/]+/)*features/support/(?:[^/]+/)*[^/]+\\.rb$",
+      "^(?:(?!(?:src|app|apps|backend|frontend|web|api|services|packages|lib|cmd|internal|pkg|Sources|crates)/)[^/]+/|(?:apps|packages|services|crates)/[^/]+/)*features/steps/[^/]+\\.py$",
+      "^(?:(?!(?:src|app|apps|backend|frontend|web|api|services|packages|lib|cmd|internal|pkg|Sources|crates)/)[^/]+/|(?:apps|packages|services|crates)/[^/]+/)*features/environment\\.py$"
     ],
     "performance": [
       "(Cache|Redis|Elasticsearch|Search|Query|Benchmark|Profiling)[^/]*\\.(?:java|kt|kts|groovy|scala|sc|clj|cljs|cljc|ts|tsx|js|jsx|cjs|mjs|vue|svelte|cs|fs|vb|go|py|rb|php|rs|swift|m|mm|c|cc|cpp|cxx|h|hh|hpp|hxx|ex|exs|erl|hrl|dart|lua|hs|ml|mli|jl|r|nim|zig|cr|pl|pm|sh|bash|ps1|psm1)$",

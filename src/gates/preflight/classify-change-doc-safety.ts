@@ -43,6 +43,12 @@ const DOC_LIKE_COMPILED = DOC_LIKE_REGEXES.map((p) => new RegExp(p, 'i'));
 const CONFIG_LIKE_COMPILED = CONFIG_LIKE_REGEXES.map((p) => new RegExp(p, 'i'));
 const AUDIT_ONLY_COMPILED = AUDIT_ONLY_REGEXES.map((p) => new RegExp(p, 'i'));
 
+function isExecutableMdxPath(filePath: string, config: SafeOrdinaryDocumentationPathConfig): boolean {
+    return /\.mdx$/iu.test(filePath)
+        && (!/(?:^|\/)(?:docs?|documentation)\//iu.test(filePath)
+            || matchesConfiguredRoot(filePath, config.runtime_roots, { allowNestedRoot: true }));
+}
+
 function testPrecompiled(value: string, patterns: RegExp[]): boolean {
     return patterns.some((re) => re.test(value));
 }
@@ -108,6 +114,7 @@ export function isProtectedControlPlaneDocumentationSurfacePath(
         || normalizedPath.includes('/docs/');
     return isDocsSurface
         && !declaredFileRole(normalizedPath, config.file_roles)
+        && !isExecutableMdxPath(normalizedPath, config)
         && isDocumentationLikePath(normalizedPath, config.ordinary_doc_paths)
         && !isRuntimeCodeLikePath(normalizedPath, config.code_like_regexes, config.runtime_roots)
         && !isConfigLikePath(normalizedPath)
@@ -121,6 +128,7 @@ export function isSecuritySensitiveDocumentationScopePath(
     const normalizedPath = normalizePath(pathValue);
     return isDocumentationLikePath(normalizedPath, config.ordinary_doc_paths)
         && !declaredFileRole(normalizedPath, config.file_roles)
+        && !isExecutableMdxPath(normalizedPath, config)
         && !isRuntimeCodeLikePath(normalizedPath, config.code_like_regexes, config.runtime_roots)
         && !isAuditOnlyPath(normalizedPath)
         && !testPathPrefix(normalizedPath, config.protected_control_plane_roots)
@@ -158,8 +166,7 @@ export function isSafeOrdinaryDocumentationPath(
     const normalizedPath = normalizePath(filePath);
     if (isProjectInstructionPath(normalizedPath)
         || /(?:^|\/)requirements[^/]*\.txt$|(?:^|\/)requirements\/.*\.txt$/iu.test(normalizedPath)
-        || (/\.mdx$/iu.test(normalizedPath)
-            && matchesConfiguredRoot(normalizedPath, config.runtime_roots, { allowNestedRoot: true }))
+        || isExecutableMdxPath(normalizedPath, config)
         || declaredFileRole(normalizedPath, config.file_roles)
         || isRuntimeCodeLikePath(normalizedPath, config.code_like_regexes, config.runtime_roots)
         || isAuditOnlyPath(normalizedPath)
