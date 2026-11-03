@@ -19,7 +19,7 @@ import {
 } from '../../../../core/provider-registry';
 import { isOrchestratorSourceCheckout, normalizePath } from '../../../../gates/shared/helpers';
 import {
-    resolveReviewerHandoffArtifactBinding,
+    resolveReviewerHandoffArtifactBindings,
 } from '../../../../gates/review/review-prompt-artifact';
 import { resolveRuntimeReviewerIdentity } from '../../../../gates/review/reviewer-routing';
 import {
@@ -640,29 +640,7 @@ export function resolveReviewerHandoffBindings(options: {
     reviewContext: Record<string, unknown>;
     gateName: string;
 }): ReviewerHandoffBindings {
-    const handoff = getObjectField(options.reviewContext, 'reviewer_handoff');
-    const rolePrompt = handoff && getObjectField(handoff, 'role_prompt')
-        ? resolveReviewerHandoffArtifactBinding({
-            ...options,
-            handoffKey: 'role_prompt',
-            artifactLabel: 'reviewer role prompt'
-        })
-        : null;
-    const promptTemplate = resolveReviewerHandoffArtifactBinding({
-        ...options,
-        handoffKey: 'prompt_template',
-        artifactLabel: 'reviewer prompt template'
-    });
-    const outputTemplate = resolveReviewerHandoffArtifactBinding({
-        ...options,
-        handoffKey: 'output_template',
-        artifactLabel: 'reviewer output template'
-    });
-    const evidenceManifest = resolveReviewerHandoffArtifactBinding({
-        ...options,
-        handoffKey: 'evidence_manifest',
-        artifactLabel: 'reviewer evidence manifest'
-    });
+    const { rolePrompt, promptTemplate, outputTemplate, evidenceManifest } = resolveReviewerHandoffArtifactBindings(options);
     return {
         rolePromptPath: rolePrompt?.artifactPath || null,
         rolePromptSha256: rolePrompt?.artifactSha256 || null,

@@ -8,6 +8,7 @@ export { fileSha256 } from '../../../../gate-runtime/hash';
 export {
     emitReviewerDelegationRoutedEventAsync,
     emitReviewerDelegationStartedEventAsync,
+    emitReviewerHandoffInputsRejectedEventAsync,
     emitReviewerInvocationAttestedEventAsync,
     emitReviewerLaunchCompletedEventAsync,
     emitReviewerLaunchFailedEventAsync,

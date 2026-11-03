@@ -447,6 +447,35 @@ export async function emitReviewerLaunchPreparedEventAsync(
     );
 }
 
+/**
+ * A launch gate refused the review context's reviewer handoff inputs (stale, corrupt or missing prompt or template).
+ * Next-step reads this authenticated refusal to route the lane to a context rebuild instead of the refused gate.
+ */
+export async function emitReviewerHandoffInputsRejectedEventAsync(
+    repoRoot: string,
+    taskId: string,
+    reviewType: string,
+    rejection: { gate: string; reviewContextPath: string; reviewContextSha256: string; reason: string },
+    options: AutoEmitOptions = {}
+) {
+    return emitLifecycleEventAsync(
+        repoRoot,
+        taskId,
+        LIFECYCLE_EVENT_TYPES.REVIEWER_HANDOFF_INPUTS_REJECTED,
+        'FAIL',
+        `${rejection.gate} refused the '${reviewType}' reviewer handoff inputs; the review context must be rebuilt.`,
+        {
+            task_id: taskId,
+            review_type: reviewType,
+            gate: rejection.gate,
+            review_context_path: rejection.reviewContextPath,
+            review_context_sha256: rejection.reviewContextSha256,
+            reason: rejection.reason.slice(0, 2000)
+        },
+        { ...options, actor: options.actor || 'gate' }
+    );
+}
+
 export async function emitReviewerLaunchInputPinnedEventAsync(
     repoRoot: string,
     taskId: string,
