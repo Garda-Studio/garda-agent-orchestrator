@@ -7,6 +7,8 @@ export interface NextStepEffectDefinition<T> {
     input: Record<string, unknown>;
     preview: () => T;
     execute: () => T;
+    /** Publication that must happen only after the navigator's read snapshot has closed. */
+    executeAfterReadBarrier?: boolean;
 }
 
 export interface NextStepEffectPlanEntry {
@@ -112,7 +114,8 @@ export function createNextStepEffectPlanner(): NextStepEffectController {
 }
 
 export function createNextStepEffectExecutor(
-    expectedPlan: NextStepEffectPlan
+    expectedPlan: NextStepEffectPlan,
+    deferred?: Array<() => unknown>
 ): NextStepEffectController {
     let expectedIndex = 0;
     let executed = 0;
@@ -133,7 +136,12 @@ export function createNextStepEffectExecutor(
                 );
             }
             expectedIndex += 1;
-            const result = definition.execute();
+            if (definition.executeAfterReadBarrier && !deferred) {
+                throw new Error('This effect requires a post-read-barrier publication queue.');
+            }
+            const result = definition.executeAfterReadBarrier
+                ? (deferred!.push(definition.execute), definition.preview())
+                : definition.execute();
             executed += 1;
             return result;
         },

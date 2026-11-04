@@ -14,7 +14,7 @@ const cases = [
     { group: 'handoff-finished', step: 19, gate: 'record-review-result', file: 'code-review-context.md' },
     { group: 'rebuilt-context', step: 18, gate: 'complete-reviewer-launch', file: 'code-review-context.json' },
     { group: 'prepared-context', step: 17, gate: 'record-reviewer-delegation-started', file: 'code-review-context.json' },
-    { group: 'finished-context', step: 19, gate: 'record-review-result', file: 'code-review-context.json', repeat: 'code' },
+    { group: 'finished-context', step: 19, gate: 'record-review-result', file: 'code-review-context.json' },
     { group: 'recompiled-task-evidence', step: 19, gate: 'record-review-result', file: 'compile-gate.json' },
     { group: 'lost-launch-control', step: 17, gate: 'record-reviewer-delegation-started', file: 'code-reviewer-launch.json',
         inputPath: 'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/code/reviewer-launch.json', operatorControl: true },
@@ -64,8 +64,10 @@ for (const kind of ['delete-artifact', 'corrupt-artifact'] as const) {
                             assert.equal(last.command, null);
                         }
                         if (entry.operatorControl) assert.match(result.detail, /Ask the operator.*task-reset/u);
-                        if (entry.group === 'rebuilt-context' || entry.group === 'prepared-context' || entry.group === 'lost-launch-input' || entry.repeat) {
-                            const restarts = result.steps.filter(step => step.gate === 'restart-review-cycle');
+                        const restarts = result.steps.filter(step => step.gate === 'restart-review-cycle');
+                        if (['rebuilt-context', 'prepared-context', 'finished-context'].includes(entry.group)) {
+                            assert.equal(restarts.length, 0, variant.id + ': the authenticated context copy keeps the review attempt');
+                        } else if (entry.group === 'lost-launch-input' || entry.repeat) {
                             assert.ok(restarts.length, variant.id);
                             assert.ok(restarts.every(step => step.command?.includes('--review-evidence-only')), variant.id);
                         }

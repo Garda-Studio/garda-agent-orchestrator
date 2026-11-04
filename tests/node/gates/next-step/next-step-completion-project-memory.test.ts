@@ -12,7 +12,8 @@ import {
     resolveNextStep
 } from './next-step-test-support';
 import {
-    buildProjectMemoryNextStepSummary
+    buildProjectMemoryNextStepSummary,
+    isProjectMemoryEvidenceCurrentForCloseout
 } from '../../../../src/gates/next-step/next-step-doc-closeout-readiness';
 import {
     buildProjectMemoryImpactCommand
@@ -107,6 +108,24 @@ function formatProjectMemorySummaryForTest(
 }
 
 describe('gates/next-step', () => {
+    it('requires project-memory evidence after full-suite validation when review evidence was restarted', () => {
+        const eventsRoot = path.resolve('runtime/task-events');
+        const taskId = 'T-MEMORY-ORDER';
+        const event = (event_type: string, sequence: number, details: Record<string, unknown> | null = null) =>
+            ({ event_type, sequence, timestamp_utc: '', details });
+        const timelineSnapshot = { timelinePath: path.join(eventsRoot, `${taskId}.jsonl`), errors: [], events: [
+            event('REVIEW_CYCLE_RESTARTED', 1, { detection_source: 'review_evidence_only' }),
+            event('PROJECT_MEMORY_IMPACT_ASSESSED', 2), event('FULL_SUITE_VALIDATION_PASSED', 3)
+        ] };
+        const input = { eventsRoot, taskId, docImpactPath: path.join(eventsRoot, 'missing-doc-impact.json'),
+            evidenceCurrent: true, fullSuiteValidationEnabled: true, timelineSnapshot };
+        assert.equal(isProjectMemoryEvidenceCurrentForCloseout(input), false);
+        timelineSnapshot.events.push(event('PROJECT_MEMORY_IMPACT_ASSESSED', 4));
+        assert.equal(isProjectMemoryEvidenceCurrentForCloseout(input), true);
+        timelineSnapshot.events.push(event('FULL_SUITE_VALIDATION_WARNED', 5));
+        assert.equal(isProjectMemoryEvidenceCurrentForCloseout(input), false);
+        assert.equal(isProjectMemoryEvidenceCurrentForCloseout({ ...input, fullSuiteValidationEnabled: false }), true);
+    });
     it('routes to project-memory-impact before completion when project memory maintenance is enabled', () => {
 
         const repoRoot = makeTempRepo();

@@ -7,9 +7,8 @@ import { compareWalk, createWalkTemplate, walkTask, type WalkScenario } from '..
 import { WALK_SCENARIOS } from '../../synthetic/engine/walk-scenarios';
 import type { SweepDisturbance } from '../../synthetic/engine/walk-sweep';
 
-// Decisions 2 and 3: after REVIEW_GATE_PASSED, lost review evidence is never restored from anything
-// unauthenticated and review-phase gates refuse late writes. next-step names restart-coherent-cycle, the
-// existing route to fresh ordered reviews, instead of a review-phase command that would refuse.
+// After REVIEW_GATE_PASSED an authenticated context copy is restored without a new review-phase write.
+// Other lost review evidence still takes the existing restart route.
 const REVIEWS = 'garda-agent-orchestrator/runtime/reviews/';
 
 test('lost review evidence after the review gate passed restarts the coherent cycle instead of a refused review write', { timeout: 1_800_000, concurrency: false }, async () => {
@@ -28,9 +27,14 @@ test('lost review evidence after the review gate passed restarts the coherent cy
             assert.deepEqual(compareWalk(scenario, result).map(finding => finding.id + ': ' + finding.summary), [], file);
             const refused = result.steps.filter(step => step.index > passed && step.exitCode && /already contains REVIEW_GATE_PASSED/u.test(step.output));
             assert.deepEqual(refused.map(step => step.gate), [], file + ': no review-phase command may be suggested after the gate passed');
-            assert.ok(result.steps.some(step => step.index > passed && step.gate === 'restart-coherent-cycle' && step.exitCode === 0), file);
+            if (file.includes('context')) {
+                assert.ok(result.steps.some(step => step.index > passed && step.gate === 'next-step-effect' && step.exitCode === 0
+                    && /Restore the authenticated code review context/u.test(step.reason)), file);
+                assert.equal(result.reviews.length, 2, file + ': the two recorded reviews are kept');
+            } else {
+                assert.ok(result.steps.some(step => step.index > passed && step.gate === 'restart-coherent-cycle' && step.exitCode === 0), file);
+            }
             assert.equal(result.outcome, 'done', file + ': ' + result.detail);
-            assert.ok(result.reviews.length >= 2, file + ': fresh reviews run again after the restart');
         }
     } finally {
         fs.rmSync(template, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

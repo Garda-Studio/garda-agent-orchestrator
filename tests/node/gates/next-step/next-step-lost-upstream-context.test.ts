@@ -26,7 +26,7 @@ test('an authenticated dependency-order failure requires a new cycle, and a newe
     } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
 });
 
-test('lost or corrupt upstream context during downstream review requires fresh ordered reviews, not context rebind loops',
+test('lost or corrupt upstream context during downstream review is restored without repeating either review',
     { timeout: 1_800_000, concurrency: false }, async () => {
         const template = await createWalkTemplate(path.resolve('.'));
         try {
@@ -47,14 +47,13 @@ test('lost or corrupt upstream context during downstream review requires fresh o
                 if (result.outcome !== 'done') fs.writeFileSync(path.join(os.tmpdir(), 'garda-lost-upstream-failure.json'), JSON.stringify(result));
                 assert.deepEqual(compareWalk(scenario, result).map(finding => finding.id + ': ' + finding.summary), []);
                 assert.equal(result.outcome, 'done', result.detail);
-                const recovery: WalkStep | undefined = result.steps.find(step => step.index > checkpoint.index && step.gate === 'restart-coherent-cycle');
+                const recovery: WalkStep | undefined = result.steps.find(step => step.index > checkpoint.index && step.gate === 'next-step-effect'
+                    && /Restore the authenticated code review context/u.test(step.reason));
                 assert.ok(recovery);
-                assert.match(recovery.reason, /review context is missing or corrupt/u);
-                assert.doesNotMatch(recovery.command ?? '', /--review-restart-approved/u, 'lost evidence needs no late-write approval');
                 assert.equal(recovery.exitCode, 0, recovery.output);
                 assert.ok(result.steps.some(step => step.index > recovery.index && step.gate === 'required-reviews-check' && step.exitCode === 0));
-                assert.equal(result.reviewsByLane.code, 2, 'lost context requires a fresh code review');
-                assert.equal(result.reviewsByLane.test, 1, 'test review runs after the new code review');
+                assert.equal(result.reviewsByLane.code, 1, 'the recorded code review is kept');
+                assert.equal(result.reviewsByLane.test, 1, 'the planned test review runs once');
             }
         } finally {
             fs.rmSync(template, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

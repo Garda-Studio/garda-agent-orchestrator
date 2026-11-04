@@ -396,7 +396,7 @@ export async function emitReviewerDelegationRoutedEventAsync(
     executionMode: 'delegated_subagent',
     reviewerSessionId: string,
     fallbackReason: string | null = null,
-    options: AutoEmitOptions = {}
+    options: AutoEmitOptions & { reviewContextSha256?: string | null } = {}
 ) {
     return emitLifecycleEventAsync(
         repoRoot,
@@ -409,7 +409,8 @@ export async function emitReviewerDelegationRoutedEventAsync(
             reviewer_execution_mode: executionMode,
             reviewer_session_id: reviewerSessionId,
             delegation_used: executionMode === 'delegated_subagent',
-            reviewer_fallback_reason: fallbackReason
+            reviewer_fallback_reason: fallbackReason,
+            ...(options.reviewContextSha256 ? { review_context_sha256: options.reviewContextSha256 } : {})
         },
         { ...options, actor: options.actor || 'orchestrator' }
     );

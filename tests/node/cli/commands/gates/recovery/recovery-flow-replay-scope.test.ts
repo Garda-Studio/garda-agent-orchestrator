@@ -103,6 +103,23 @@ describe('cli/commands/gate-flows/recovery replay scope', () => {
         }
     });
 
+    it('permits verified lost-context recovery past a review gate but never past completion', () => {
+        const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-replay-lost-context-'));
+        const orchestratorRoot = path.join(repoRoot, 'garda-agent-orchestrator');
+        try {
+            appendTaskEvent(orchestratorRoot, 'T-103', 'HANDSHAKE_DIAGNOSTICS_RECORDED', 'PASS', 'Handshake ready.', {});
+            appendTaskEvent(orchestratorRoot, 'T-103', 'SHELL_SMOKE_PREFLIGHT_RECORDED', 'PASS', 'Shell ready.', {});
+            appendTaskEvent(orchestratorRoot, 'T-103', 'REVIEW_GATE_PASSED', 'PASS', 'Reviews passed.', {});
+            assert.throws(() => getReviewCyclePrePreflightRefreshPlan(repoRoot, 'T-103'), /already reached 'REVIEW_GATE_PASSED'/u);
+            assert.deepEqual(getReviewCyclePrePreflightRefreshPlan(repoRoot, 'T-103', { verifiedLostReviewContextRecovery: true }), {
+                rerunHandshakeDiagnostics: false, rerunShellSmokePreflight: false
+            });
+            appendTaskEvent(orchestratorRoot, 'T-103', 'COMPLETION_GATE_PASSED', 'PASS', 'Completed.', {});
+            assert.throws(() => getReviewCyclePrePreflightRefreshPlan(repoRoot, 'T-103', { verifiedLostReviewContextRecovery: true }),
+                /already reached 'COMPLETION_GATE_PASSED'/u);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
     it('preserves dirty-baseline task-owned scope when restarting a coherent cycle', () => {
         const previousPreflight = {
             detection_source: 'git_auto_current_workspace',

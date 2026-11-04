@@ -18,6 +18,7 @@ import {
     resolvePathInsideRepo
 } from '../shared/helpers';
 import { getCanonicalReviewContextPath } from './review-context-paths';
+import { preserveReviewContextCopy } from '../review/review-artifact-recovery';
 import {
     buildGitDiffSummary,
     readReviewContextChangedFiles,
@@ -732,6 +733,8 @@ export function buildReviewContext(options: BuildReviewContextOptions) {
             outputPath,
             reviewContextPayload: result
         });
+        if (taskId) preserveReviewContextCopy({ repoRoot, taskId, reviewType, contextPath: outputPath },
+            fs.readFileSync(outputPath, 'utf8'));
     });
     if (taskId) {
         writeReviewedTreeDeltaBase({

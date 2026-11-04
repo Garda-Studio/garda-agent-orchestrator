@@ -493,9 +493,13 @@ import {
     assertNextStepEffectPlanHash,
     createNextStepEffectExecutor,
     createNextStepEffectPlanner,
+    NextStepEffectPlanStaleError,
     type NextStepEffectController,
     type NextStepEffectPlan
 } from './next-step-effects';
+import { findRestorableReviewContexts, findReviewContextRecoveryCandidates, restoreReviewContextCopy } from '../review/review-artifact-recovery';
+import { collectUnpassedRestartInvalidatedReviewTypes } from '../review-remediation/review-evidence-only-restart-scope';
+import { hasAuthenticatedPassedReceiptForLostContext } from '../review-remediation/reviewed-tree-upstream-reviews';
 
 export type NextStepStatus = 'BLOCKED' | 'READY' | 'DONE' | 'DECOMPOSED' | 'SPLIT_REQUIRED';
 
@@ -3021,6 +3025,8 @@ export function resolveNextStepDecisionRoute(
             validationInspection
         )
     ));
+    const contextRecoveryPins = new Map<string, string>();
+    const contextAttemptsPrepared = new Set<string>();
     const fullSuiteTimedOutRetryAvailable = fullSuiteFailedTimeoutRetryAvailable(
         readinessArtifacts.fullSuiteValidation,
         fullSuiteTimeoutForecast
@@ -3193,6 +3199,38 @@ export function resolveNextStepDecisionRoute(
             effects
         })
         : null;
+    // Register recovery after earlier planned effects and stop at their shared barrier. A restored file is
+    // published only after the read snapshot closes, then navigation inspects the original checks again.
+    let contextRecoveryScheduled = false;
+    if (isGatePassed(summary, 'review-phase')) {
+        const damaged = reviewStates.filter(state => !state.contextCurrent || (state.receiptExists && !state.receiptContractCurrent)
+            || (!state.receiptExists && state.contextExists));
+        if (damaged.length) {
+            for (const { state, sha256, copyAvailable, launchPrepared } of findReviewContextRecoveryCandidates({ repoRoot, eventsRoot, taskId, states: damaged })) {
+                contextRecoveryPins.set(state.reviewType, sha256);
+                if (launchPrepared) contextAttemptsPrepared.add(state.reviewType);
+                if (!copyAvailable) continue;
+                contextRecoveryScheduled = true;
+                const damagedSha256 = readReviewArtifactFileSha256(state.contextPath);
+                effects.run({
+                    kind: 'restore-review-context-copy',
+                    summary: `Restore the authenticated ${state.reviewType} review context`,
+                    input: { task_id: taskId, review_type: state.reviewType, context_sha256: sha256, damaged_sha256: damagedSha256 },
+                    preview: () => false,
+                    executeAfterReadBarrier: true,
+                    execute: () => {
+                        const current = findRestorableReviewContexts({ repoRoot, eventsRoot, taskId, states: [state] });
+                        if (!current.some(candidate => candidate.sha256 === sha256)
+                            || !restoreReviewContextCopy({ repoRoot, taskId, reviewType: state.reviewType, contextPath: state.contextPath },
+                                sha256, damagedSha256)) {
+                            throw new NextStepEffectPlanStaleError('Review-context recovery evidence changed. Rerun next-step inspection.');
+                        }
+                        return true;
+                    }
+                });
+            }
+        }
+    }
     const resultBase = {
         taskId,
         navigatorCommand,
@@ -3233,6 +3271,11 @@ export function resolveNextStepDecisionRoute(
             commands: initialEffectRoute.commands
         });
     }
+    if (contextRecoveryScheduled) {
+        return buildResult({ ...resultBase, status: 'BLOCKED', nextGate: 'next-step',
+            title: 'Recheck the restored review context.', reason: 'The guarded recovery is ready to publish.',
+            commands: [buildCommand('Rerun next-step', navigatorCommand)] });
+    }
     const decisionProjectionBinding = Object.freeze({
         source: 'authenticated-resolution-context' as const,
         taskId,
@@ -3246,6 +3289,17 @@ export function resolveNextStepDecisionRoute(
     // review-phase route is about to be returned after the gate passed, so ordinary routing does no extra work.
     const closedReviewCycleRoute = (route: NextStepDecisionRoutePayload): NextStepDecisionRoutePayload => {
         if (!reviewGateAlreadyPassed || !route.nextGate || !CLOSED_CYCLE_REVIEW_PHASE_GATES.has(route.nextGate) || !preflight) return route;
+        // For a proven lost context, the narrow restart reruns compile before opening any review-phase gate.
+        // The restart itself rechecks this evidence and the unchanged workspace; the lifecycle guard is unchanged.
+        if (route.nextGate === 'restart-review-cycle'
+            && route.commands.some(entry => entry.command.includes('--review-evidence-only'))
+            && reviewStates.some(candidate => {
+                const pin = contextRecoveryPins.get(candidate.reviewType);
+                return candidate.receiptExists && pin && readReviewArtifactFileSha256(candidate.contextPath) !== pin
+                    && route.commands.some(entry => entry.command.includes(`--review-type "${candidate.reviewType}"`))
+                    && hasAuthenticatedPassedReceiptForLostContext({ repoRoot, reviewsRoot, taskId,
+                        reviewType: candidate.reviewType, contextSha256: pin });
+            })) return route;
         // The user-approved restart-review-cycle (operator decision 5) reopens the closed gate itself: it reruns
         // preflight and compile before any review-phase write, so the guard no longer refuses its reviews.
         if (route.nextGate === 'restart-review-cycle'
@@ -4061,16 +4115,10 @@ export function resolveNextStepDecisionRoute(
         && !failedCurrentReviewStateForPreflight);
     // A change while this cycle's reviews are under way follows the review rules (next-step-scope-change-after-review.ts).
     // Without a finished review to record or a passed review baseline, the coherent restart below stays the route.
-    const resolveScopeChangeAfterReviewRecovery = (): ScopeChangeAfterReviewRecovery | null => {
-        if (failedCurrentReviewStateForPreflight || reviewGateAlreadyPassed || !preflight || preGuardWorkspaceReadiness.ready
-            || pendingPreflightRefresh?.nextGate !== 'restart-coherent-cycle'
-            || pendingPreflightRefresh.boundaryEventType !== 'REVIEW_PHASE_STARTED'
-            || !isTaskQueueActiveStatus(taskEntry?.status ?? null)) {
-            return null;
-        }
-        // The change can move an earlier passed review's scope, so the launch plan then names that earlier lane
-        // although a later reviewer already finished: look for the finished review in every required lane.
+    const findFinishedReviewToRecord = (excludeReviewType?: string): { reviewType: string; command: string } | null => {
+        if (!preflight) return null;
         for (const finishedReviewType of requiredReviewTypes) {
+            if (finishedReviewType === excludeReviewType) continue;
             const finishedState = reviewStates.find((candidate) => candidate.reviewType === finishedReviewType);
             if (!finishedState?.contextExists || !finishedState.contextCurrent
                 || finishedState.reviewFindingsValidationRejected
@@ -4094,13 +4142,25 @@ export function resolveNextStepDecisionRoute(
                     launchArtifactState: launch.state,
                     launchReviewerIdentity: launch.reviewerIdentity
                 });
-                return buildRecordFinishedReviewRecovery({
+                return {
                     reviewType: finishedReviewType,
                     command: buildRecordReviewResultCommand(repoRoot, cliPrefix, taskId, finishedReviewType,
                         identity.reviewerIdentity, preflightCommandPath, taskModePath, launch.reviewOutputPath)
-                });
+                };
             }
         }
+        return null;
+    };
+    const resolveScopeChangeAfterReviewRecovery = (): ScopeChangeAfterReviewRecovery | null => {
+        if (failedCurrentReviewStateForPreflight || reviewGateAlreadyPassed || !preflight || preGuardWorkspaceReadiness.ready
+            || pendingPreflightRefresh?.nextGate !== 'restart-coherent-cycle'
+            || pendingPreflightRefresh.boundaryEventType !== 'REVIEW_PHASE_STARTED'
+            || !isTaskQueueActiveStatus(taskEntry?.status ?? null)) {
+            return null;
+        }
+        // A later reviewer can finish while an earlier lane is selected by the launch plan.
+        const finished = findFinishedReviewToRecord();
+        if (finished) return buildRecordFinishedReviewRecovery(finished);
         const originReviewType = resolvePassedReviewRemediationOrigin({ repoRoot, taskId, requiredReviewTypes, reviewStates });
         if (!originReviewType) {
             return null;
@@ -5352,21 +5412,40 @@ export function resolveNextStepDecisionRoute(
             return finalizeReviewEvidenceOnlyRestartRoute(failedReviewRoute, () => buildEvidenceOnlyRestartOptions(taskIntent));
         };
         const resolveContextPreparationRoute = (): NextStepDecisionRoutePayload | null => {
-            if (state?.receiptExists && currentReviewContextPrepared
-                && (!state.contextExists || state.violations.includes('review context artifact is invalid JSON'))) {
-                // A receipt outlived its authenticated context. Regenerating the same bytes must not turn
-                // that orphaned receipt into current evidence or reorder a downstream review already started.
-                return {
-                    status: 'BLOCKED',
-                    nextGate: 'restart-coherent-cycle',
-                    title: `Restart ordered reviews after losing '${reviewType}' review context.`,
-                    reason: `The authenticated '${reviewType}' review context is missing or corrupt while its receipt remains. `
-                        + 'Run restart-coherent-cycle for fresh ordered reviews; do not reconstruct the lost context to reuse its receipt.',
-                    commands: [buildCommand('Restart coherent cycle', buildCoherentCycleRestartCommand(
-                        repoRoot, taskId, preflightCommandPath, taskModePath, null, null,
-                        { requiresOperatorConfirmation: taskMode?.orchestrator_work === true || taskMode?.workflow_config_work === true }
-                    ))]
-                };
+            const recordedContextSha256 = contextRecoveryPins.get(reviewType);
+            const pinnedContextChanged = Boolean(state && recordedContextSha256
+                && (!state.receiptExists || state.receiptReviewContextSha256 === recordedContextSha256)
+                && readReviewArtifactFileSha256(state.contextPath) !== recordedContextSha256);
+            // The old context may still parse and satisfy the shape contract after being changed. Once a restart
+            // invalidates its lane, do not mistake that old file for preparation of the fresh reviewer.
+            const restartAlreadyInvalidatedLane = Boolean(state && currentReviewContextPrepared
+                && (!state.receiptExists || !state.receiptContractCurrent) && !recordedContextSha256 && summary.integrity_status === 'PASS'
+                && collectUnpassedRestartInvalidatedReviewTypes({ reviewsRoot, taskId, requiredReviewTypes }).includes(reviewType));
+            if (state && (state.receiptExists || contextAttemptsPrepared.has(reviewType)) && currentReviewContextPrepared
+                && (!state.contextExists || state.violations.includes('review context artifact is invalid JSON') || pinnedContextChanged)) {
+                // An evidence-only restart already invalidated this lane. Its old receipt and preparation event
+                // are not a second loss: let the ordinary context builder prepare the new attempt.
+                if (!restartAlreadyInvalidatedLane) {
+                    const finished = findFinishedReviewToRecord(reviewType);
+                    if (finished) return {
+                        status: 'BLOCKED', nextGate: 'record-review-result',
+                        title: `Record the finished '${finished.reviewType}' review before recovering '${reviewType}'.`,
+                        reason: `The '${finished.reviewType}' reviewer finished on its authenticated reviewed tree. `
+                            + `Record that result before recovering the lost '${reviewType}' context.`,
+                        commands: [buildCommand('Record the finished review', finished.command)]
+                    };
+                    const taskIntent = taskEntry?.title || getStringField(taskMode, 'task_summary', taskId);
+                    return finalizeReviewEvidenceOnlyRestartRoute({
+                        status: 'BLOCKED', nextGate: 'restart-review-cycle',
+                        title: `Recover the lost '${reviewType}' review context.`,
+                        reason: `The authenticated '${reviewType}' context is missing or corrupt and no verified copy is available. `
+                            + 'The review cannot be authenticated without that context.',
+                        commands: [buildCommand('Recover review evidence', buildRestartReviewCycleCommand(
+                            repoRoot, cliPrefix, taskId, taskIntent, preflightCommandPath, taskModePath, [],
+                            { includeChangedFileScope: false, reviewType, reviewEvidenceOnly: true }
+                        ))]
+                    }, () => buildEvidenceOnlyRestartOptions(taskIntent));
+                }
             }
             const reviewContextChain = buildReviewGateChainStatusSummary({
                 repoRoot,
@@ -5395,8 +5474,9 @@ export function resolveNextStepDecisionRoute(
                 reviewContextChain,
                 scopedDiffReadiness,
                 stateExists: Boolean(state),
-                contextExists: Boolean(state?.contextExists),
-                contextCurrent: Boolean(state?.contextCurrent),
+                contextExists: Boolean(state?.contextExists && !restartAlreadyInvalidatedLane),
+                contextCurrent: Boolean(state?.contextCurrent && !restartAlreadyInvalidatedLane
+                    && !(pinnedContextChanged && !state.receiptExists)),
                 contextDetailsSuffix: contextDetails ? ` ${contextDetails}` : '',
                 commands: {
                     finishUpstreamReview: buildCommand(
@@ -5417,7 +5497,8 @@ export function resolveNextStepDecisionRoute(
                 }
             });
             return resolveContextPreparationLifecycleRoute({
-                contextReady: Boolean(state?.contextExists && state.contextCurrent),
+                contextReady: Boolean(state?.contextExists && state.contextCurrent && !restartAlreadyInvalidatedLane
+                    && !(pinnedContextChanged && !state.receiptExists)),
                 reviewType,
                 reviewerReadinessChain,
                 reviewContextChain,
@@ -5844,6 +5925,7 @@ export function resolveNextStepDecisionRoute(
                 taskId,
                 docImpactPath,
                 evidenceCurrent: projectMemoryEvidence.evidence_status === 'CURRENT',
+                fullSuiteValidationEnabled: fullSuiteConfig.enabled,
                 timelineSnapshot: closeoutTimelineSnapshot
             }),
             projectMemoryVisibleSummaryLine: projectMemoryEvidence.visible_summary_line,
@@ -5935,10 +6017,12 @@ export function executeNextStepEffects(
 ): NextStepResult {
     const inspected = inspectNextStepEffects(options);
     assertNextStepEffectPlanHash(inspected.plan, expectedPlanSha256);
-    const effects = createNextStepEffectExecutor(inspected.plan);
+    const deferred: Array<() => unknown> = [];
+    const effects = createNextStepEffectExecutor(inspected.plan, deferred);
     const result = resolveNextStepWithEffectController(options, effects);
     assertNextStepEffectExecutionComplete(effects, inspected.plan);
-    return result;
+    for (const publish of deferred) publish();
+    return deferred.length ? resolveNextStep(options) : result;
 }
 
 function parseTaskIdFromPreflightPath(preflightPath: string): string | null {
