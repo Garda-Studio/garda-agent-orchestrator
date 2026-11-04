@@ -11,7 +11,7 @@ const taskId = 'T-ORDER';
 const hash = (digit: string) => digit.repeat(64);
 const event = (event_type: string, sequence: number, details: Record<string, unknown> = {}): ReviewDependencyTimelineEventLike => ({
     event_type, sequence, task_id: taskId, actor: event_type === 'REVIEW_CYCLE_RESTARTED' ? 'orchestrator' : 'gate', outcome: 'PASS', details,
-    integrity: { task_sequence: sequence, event_sha256: hash(String(sequence)) }
+    integrity: { task_sequence: sequence, event_sha256: hash(sequence.toString(16)) }
 });
 const graph = compileReviewDependencyGraph({
     catalogLaneIds: ['code', 'test'], activeLaneIds: ['code', 'test'], requiredReviewIds: ['code', 'test'],
@@ -27,7 +27,8 @@ function preservedEvents(): ReviewDependencyTimelineEventLike[] {
         event('REVIEW_CYCLE_RESTARTED', 5, { task_id: taskId, event_type: 'REVIEW_CYCLE_RESTARTED', status: 'PASSED',
             detection_source: 'review_evidence_only', detected_changed_files_count: 0, preflight_sha256: hash('f'),
             invalidated_review_types: ['code'], preserved_review_types: ['test'] }),
-        event('REVIEW_RECORDED', 6, { review_type: 'code', review_tree_state_sha256: hash('e'), preflight_sha256: hash('f') }),
+        event('REVIEW_RECORDED', 6, { review_type: 'code', review_tree_state_sha256: hash('e'), preflight_sha256: hash('f'),
+            receipt_sha256: hash('d'), review_context_sha256: hash('a') }),
         event('REVIEW_CONTEXT_REUSE_ACCEPTED', 7, { review_type: 'test', current_pass_review_evidence: true,
             review_recorded_event_sha256: hash('4'), receipt_sha256: hash('a'), review_context_sha256: hash('b'),
             preflight_sha256: hash('f') })
@@ -91,4 +92,57 @@ test('a later compile starts its own order checks without reusing the old restar
     events.push(event('REVIEW_RECORDED', 10, { review_type: 'code' }));
     assert.equal(getReviewDependencyTimelineOrderViolations(graph, events, { verifiedTimeline: true })[0]?.code,
         'downstream_started_early');
+});
+
+test('a kept review survives successive authenticated evidence-only recoveries', () => {
+    const events = preservedEvents();
+    events.push(event('REVIEW_CYCLE_RESTARTED', 8, { task_id: taskId, event_type: 'REVIEW_CYCLE_RESTARTED',
+        status: 'PASSED', detection_source: 'review_evidence_only', detected_changed_files_count: 0,
+        preflight_sha256: hash('f'), invalidated_review_types: ['security'], preserved_review_types: ['code', 'test'] }));
+    events.push(event('REVIEW_CONTEXT_REUSE_ACCEPTED', 9, { review_type: 'test', current_pass_review_evidence: true,
+        review_recorded_event_sha256: hash('4'), receipt_sha256: hash('a'), review_context_sha256: hash('b'),
+        preflight_sha256: hash('f') }));
+    assert.equal(valid(events), true);
+    assert.deepEqual(getReviewDependencyTimelineOrderViolations(graph, events, { verifiedTimeline: true }), []);
+    for (const [label, mutate] of [
+        ['forged intermediate restart', (copy: ReviewDependencyTimelineEventLike[]) => { copy[4].actor = 'user'; }],
+        ['changed intermediate tree', (copy: ReviewDependencyTimelineEventLike[]) => { copy[4].details!.detected_changed_files_count = 1; }],
+        ['changed intermediate preflight', (copy: ReviewDependencyTimelineEventLike[]) => { copy[4].details!.preflight_sha256 = hash('c'); }],
+        ['changed intermediate receipt', (copy: ReviewDependencyTimelineEventLike[]) => { copy[6].details!.receipt_sha256 = hash('c'); }],
+        ['lost intermediate acceptance', (copy: ReviewDependencyTimelineEventLike[]) => { copy[6].event_type = 'OTHER'; }],
+        ['downstream invalidated later', (copy: ReviewDependencyTimelineEventLike[]) => { copy[7].details!.invalidated_review_types = ['test']; }]
+    ] as const) {
+        const copy = structuredClone(events);
+        mutate(copy);
+        assert.equal(valid(copy), false, label);
+    }
+});
+
+test('a freshly relaunched review uses its authenticated delegation for order after an evidence-only restart', () => {
+    const events = preservedEvents();
+    events.push(event('REVIEW_CYCLE_RESTARTED', 8, { task_id: taskId, event_type: 'REVIEW_CYCLE_RESTARTED',
+        status: 'PASSED', detection_source: 'review_evidence_only', detected_changed_files_count: 0,
+        preflight_sha256: hash('f'), invalidated_review_types: ['test'], preserved_review_types: ['code'] }));
+    const binding = { review_type: 'test', reviewer_identity: 'agent:new-test', reviewer_launch_attempt_id: 'attempt-new',
+        provider_invocation_id: 'provider-new',
+        review_context_sha256: hash('b'), review_tree_state_sha256: hash('e') };
+    const start = event('REVIEWER_DELEGATION_STARTED', 9, binding); start.actor = 'orchestrator'; start.outcome = 'INFO';
+    const completed = event('REVIEWER_LAUNCH_COMPLETED', 10, { ...binding, reviewer_launch_artifact_sha256: hash('a') });
+    completed.actor = 'orchestrator'; completed.outcome = 'INFO';
+    const invocation = event('REVIEWER_INVOCATION_ATTESTED', 11, { ...binding, reviewer_launch_artifact_sha256: hash('a') });
+    invocation.actor = 'orchestrator'; invocation.outcome = 'INFO';
+    events.push(start, completed, invocation, event('REVIEW_RECORDED', 12, { ...binding,
+        preflight_sha256: hash('f'), receipt_sha256: hash('c'),
+        reviewer_provenance: { event_sha256: hash('b'), task_sequence: 11 } }));
+    assert.equal(valid(events), true);
+    for (const [label, mutate] of [
+        ['delegation before upstream', (copy: ReviewDependencyTimelineEventLike[]) => { copy[8].sequence = 5; }],
+        ['wrong invocation', (copy: ReviewDependencyTimelineEventLike[]) => { copy[11].details!.reviewer_provenance = { event_sha256: hash('c') }; }],
+        ['different tree', (copy: ReviewDependencyTimelineEventLike[]) => { copy[8].details!.review_tree_state_sha256 = hash('c'); }],
+        ['upstream invalidated', (copy: ReviewDependencyTimelineEventLike[]) => { copy[7].details!.invalidated_review_types = ['test', 'code']; }],
+        ['duplicate delegation', (copy: ReviewDependencyTimelineEventLike[]) => { copy.push({ ...copy[8], sequence: 13 }); }]
+    ] as const) {
+        const copy = structuredClone(events); mutate(copy);
+        assert.equal(valid(copy), false, label);
+    }
 });

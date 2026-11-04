@@ -30,7 +30,8 @@ import { resolveReviewContextExecutionEvidenceBindings } from '../../../../src/g
 import { REVIEW_FINDINGS_SCHEMA_VERSION } from '../../../../src/gates/review/review-findings-schema';
 import { buildReviewRemediationReviewContract } from '../../../../src/gates/review-remediation/review-remediation-review-contract';
 import { appendMandatoryTaskEvent } from '../../../../src/gate-runtime/task-events';
-import { getReviewOutputCorrectionArtifactPath } from '../../../../src/gates/review/review-output-correction';
+import { buildReviewOutputCorrectionArtifact, getReviewOutputCorrectionArtifactPath,
+    readReviewOutputCorrectionArtifact } from '../../../../src/gates/review/review-output-correction';
 
 const TREE_STATE_SHA256 = 'b'.repeat(64);
 const COVERAGE_CONTRACT_SHA256 = 'c'.repeat(64);
@@ -1024,6 +1025,24 @@ test('readReviewArtifactState rejects malformed findings JSON instead of derivin
     assert.ok(state.violations.some((violation) => violation.includes('review findings validation artifact is rejected')));
 
     const correctionPath = getReviewOutputCorrectionArtifactPath(artifactPath);
+    const rejectedPath = path.join(reviewsRoot, 'legacy-rejected-output.md');
+    fs.writeFileSync(rejectedPath, '{broken');
+    const validationPath = getReviewFindingsValidationArtifactPath(artifactPath);
+    const legacy = buildReviewOutputCorrectionArtifact({ taskId: 'T-100', reviewType: 'code',
+        rejectedOutputPath: rejectedPath, rejectedOutputSha256: sha256File(rejectedPath),
+        reviewContextPath: contextPath, reviewContextSha256: contextSha256, reviewTreeStateSha256: TREE_STATE_SHA256,
+        reviewerIdentity: 'agent:legacy-reviewer', reviewerAttemptId: 'attempt-1', reviewerInvocationEventSha256: 'a'.repeat(64),
+        validationArtifactPath: validationPath, validationArtifactSha256: sha256File(validationPath),
+        violations: ['review output must be a JSON object.'], capabilities: { live_reviewer_continuation: true } });
+    // Construct the previously accepted on-disk package, with its original self-hash intact.
+    legacy.state = 'REVIEW_OUTPUT_CORRECTION_REQUIRED';
+    legacy.recovery.selected_transport = 'live_reviewer_continuation';
+    delete legacy.artifact_sha256;
+    legacy.artifact_sha256 = sha256RedactedJsonPayload(legacy);
+    writeJson(correctionPath, legacy);
+    assert.deepEqual(readReviewOutputCorrectionArtifact(correctionPath).violations, []);
+    assert.equal(readReviewArtifactState(reviewsRoot, 'T-100', 'code', preflightPath, null,
+        findingsPreflightPayload()).failureKind, 'review-correction-full-review-required');
     writeJson(correctionPath, { state: 'FULL_REVIEW_REQUIRED' });
     const readState = () => readReviewArtifactState(
         reviewsRoot, 'T-100', 'code', preflightPath, null, findingsPreflightPayload()

@@ -45,7 +45,8 @@ export async function resolveReviewOutputInput(
     reviewsRoot: string,
     taskId: string,
     reviewType: string,
-    readStdin: () => Promise<string> = readReviewOutputFromStdin
+    readStdin: () => Promise<string> = readReviewOutputFromStdin,
+    allowEmptyCompletedOutput = false
 ): Promise<ResolvedReviewOutputInput> {
     const useReviewOutputStdin = options.reviewOutputStdin === true;
     const rawReviewOutputPath = String(options.reviewOutputPath || '').trim();
@@ -124,7 +125,7 @@ export async function resolveReviewOutputInput(
         reviewContent = fs.readFileSync(resolvedReviewOutputPath, 'utf8');
     }
 
-    if (!reviewContent.trim()) {
+    if (!reviewContent.trim() && !allowEmptyCompletedOutput) {
         throw new Error(`Review output is empty: ${normalizePath(reviewOutputArtifactPath)}.`);
     }
 

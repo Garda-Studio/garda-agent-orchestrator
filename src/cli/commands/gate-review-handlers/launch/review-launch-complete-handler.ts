@@ -22,6 +22,7 @@ import { readDependencyTimelineEvents } from '../result/review-dependency-timeli
 import { buildRecordReviewResultCommand } from './reviewer-handoff-support';
 import { isPlannedReviewerIdentity } from '../../../../gate-runtime/review/reviewer-identity-contract';
 import { writeFileAtomically } from '../../../../core/filesystem';
+import { preserveReviewerOutput } from '../../../../gates/review/review-output-copy';
 import { buildOperatorNextActionBlock } from '../../../../gates/shared/operator-action-output';
 import {
     getReviewerLaunchLaneReservationPath,
@@ -502,6 +503,16 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
             launch_completed_at_utc: launchCompletedAtUtc
         };
     if (!recoveringPersistedCompletion) {
+        const outputPath = getStringField(completedArtifact, 'review_output_path', 'reviewOutputPath');
+        const outputCopy = outputPath ? preserveReviewerOutput({ repoRoot, taskId, reviewType, outputPath }) : null;
+        if (outputPath && !outputCopy && fs.existsSync(path.resolve(repoRoot, outputPath))) {
+            throw new Error('Cannot preserve the completed reviewer output at its bound task-owned path.');
+        }
+        if (outputCopy) {
+            completedArtifact.review_output_sha256 = outputCopy.sha256;
+            completedArtifact.review_output_source_mtime_utc = outputCopy.sourceMtimeUtc;
+            completedArtifact.review_output_source_mtime_ms = outputCopy.sourceMtimeMs;
+        }
         if (launchInputAttestation.artifactPath) {
             completedArtifact.launch_input_artifact_path = normalizePath(launchInputAttestation.artifactPath);
         }

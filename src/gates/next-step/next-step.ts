@@ -10,6 +10,7 @@ import { resolveAuthoritativeReviewValidationObligations } from '../review-conte
 import { resolveValidationSemanticReviewLanes } from '../../policy/effective-review-snapshot';
 import * as fs from 'node:fs';
 import { resolveReviewReuseClassificationConfig } from '../review-reuse/review-reuse';
+import { hasReviewerOutputCopy } from '../review/review-output-copy';
 import { readCloseoutLinkageRecovery } from '../completion/completion-linkage-recovery';
 import { isValidatedCompletionFinalizationFailure } from '../completion/completion-finalization-retry';
 import { findUnapprovedActiveImplementationOwners } from '../workspace/active-implementation-ownership';
@@ -828,6 +829,41 @@ function readLatestTaskEventSequence(
         return Number.isInteger(sequence) ? sequence : index;
     }
     return null;
+}
+
+/** A consumed launch must not be sent back to record-review-result merely because the workspace changed. */
+function completedLaunchHasRecordedResult(options: {
+    eventsRoot: string; taskId: string; reviewType: string;
+    launch: ReturnType<typeof getCurrentReviewerLaunchArtifactEvidenceForInvocation>;
+}): boolean {
+    const { eventsRoot, taskId, reviewType, launch } = options;
+    if (launch.state !== 'launched' || !launch.sha256 || !launch.reviewContextSha256 || !launch.reviewerIdentity) return false;
+    const invocations = new Map<string, { sequence: number; tree: string }>();
+    let recorded = false;
+    const inspection = inspectTaskEventFile(path.join(eventsRoot, `${taskId}.jsonl`), taskId, {
+        onIntegrityEvent: event => {
+            const details = isPlainRecord(event.details) ? event.details : null;
+            const integrity = isPlainRecord(event.integrity) ? event.integrity : null;
+            const sequence = Number(integrity?.task_sequence);
+            const hash = String(integrity?.event_sha256 || '');
+            if (event.task_id !== taskId || details?.task_id !== taskId || details.review_type !== reviewType
+                || details.reviewer_identity !== launch.reviewerIdentity
+                || details.review_context_sha256 !== launch.reviewContextSha256
+                || !Number.isInteger(sequence) || !/^[a-f0-9]{64}$/u.test(hash)) return;
+            if (event.event_type === 'REVIEWER_INVOCATION_ATTESTED' && event.actor === 'orchestrator'
+                && event.outcome === 'INFO' && details.reviewer_launch_artifact_sha256 === launch.sha256
+                && /^[a-f0-9]{64}$/u.test(String(details.review_tree_state_sha256 || ''))) {
+                invocations.set(hash, { sequence, tree: String(details.review_tree_state_sha256) });
+            } else if (event.event_type === 'REVIEW_RECORDED' && event.actor === 'gate' && event.outcome === 'PASS') {
+                const provenance = isPlainRecord(details.reviewer_provenance) ? details.reviewer_provenance : null;
+                const invocation = invocations.get(String(provenance?.event_sha256 || ''));
+                if (invocation && provenance?.task_sequence === invocation.sequence && sequence > invocation.sequence
+                    && details.review_tree_state_sha256 === invocation.tree
+                    && /^[a-f0-9]{64}$/u.test(String(details.receipt_sha256 || ''))) recorded = true;
+            }
+        }
+    });
+    return ['PASS', 'PASS_WITH_LEGACY_PREFIX'].includes(inspection.status) && recorded;
 }
 
 function hasPassedCompletionBeforeNoOpEvent(eventsRoot: string, taskId: string, noOpEventSha256: string): boolean {
@@ -4132,11 +4168,17 @@ export function resolveNextStepDecisionRoute(
                 continue;
             }
             const launch = getCurrentReviewerLaunchArtifactEvidenceForInvocation(repoRoot, eventsRoot, taskId, finishedState);
+            if (completedLaunchHasRecordedResult({ eventsRoot, taskId, reviewType: finishedReviewType, launch })) continue;
+            const retainedOutputMtime = launch.state === 'launched' && launch.reviewOutputPath
+                && launch.reviewOutputSha256 && launch.reviewOutputSourceMtimeMs != null
+                && hasReviewerOutputCopy({ repoRoot, taskId, reviewType: finishedReviewType,
+                    outputPath: launch.reviewOutputPath, sha256: launch.reviewOutputSha256 })
+                ? launch.reviewOutputSourceMtimeMs : null;
             // record-review-result accepts the result's upstream reviews under this same condition; when it does not
             // hold, the finished review is not recorded and the restart below repeats it in FULL (fail closed).
-            if (launch.state === 'launched' && launch.reviewOutputPath && fs.existsSync(launch.reviewOutputPath)
+            if (launch.state === 'launched' && launch.reviewOutputPath && (fs.existsSync(launch.reviewOutputPath) || retainedOutputMtime != null)
                 && reviewerFinishedBeforeWorkspaceChange({ repoRoot, reviewOutputPath: launch.reviewOutputPath,
-                    reviewContext: finishedState.contextPath })
+                    reviewContext: finishedState.contextPath, authenticatedOutputMtimeMs: retainedOutputMtime })
                 && resolveReviewedTreeUpstreamReadiness({
                     repoRoot, taskId, reviewType: finishedReviewType,
                     reviewContextSha256: readReviewArtifactFileSha256(finishedState.contextPath) || '',

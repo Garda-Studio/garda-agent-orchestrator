@@ -2532,6 +2532,10 @@ export function readReviewArtifactState(
                 } else if (correction.artifact.state === 'FULL_REVIEW_REQUIRED') {
                     failureKind = 'review-correction-full-review-required';
                     failureReason = correction.artifact.recovery.reason;
+                } else if (correction.artifact.state === 'REVIEW_OUTPUT_CORRECTION_REQUIRED'
+                    && !correction.artifact.binding.findings_semantic_fingerprint) {
+                    failureKind = 'review-correction-full-review-required';
+                    failureReason = 'The original findings are not pinned; a fresh reviewer is required.';
                 } else if (correction.artifact.state === 'REVIEW_OUTPUT_CORRECTION_REQUIRED') {
                     const handoff = correction.artifact.recovery.handoff;
                     const transportBinding = correction.artifact.transport_binding;

@@ -3,6 +3,7 @@ import { routeInvocationCandidates, bindRouteEntryView, routeQueryForEntries, ro
 import { countNextStepWork } from '../../core/next-step-measurement';
 import * as path from 'node:path';
 import { readAuthenticatedCompileReplay } from '../review/review-artifact-recovery';
+import { hasReviewerOutputCopy } from '../review/review-output-copy';
 
 import {
     readTaskTimelineJsonlEntries,
@@ -78,6 +79,9 @@ export interface CurrentReviewerLaunchArtifactEvidence {
     launchInputSha256: string | null;
     copyPasteReviewerLaunchPromptSha256: string | null;
     reviewOutputPath: string | null;
+    reviewOutputSha256?: string | null;
+    reviewOutputSourceMtimeUtc?: string | null;
+    reviewOutputSourceMtimeMs?: number | null;
     reviewerIdentity: string | null;
     reviewContextSha256: string | null;
     orphanedReason: string | null;
@@ -929,6 +933,12 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
                 && !fileExists(reviewOutputPath)
                 // A present report or receipt that the recorded result does not authenticate is lost, like a missing one.
                 && (!(state.artifactExists && state.receiptExists) || recordedResultUnauthenticated)
+                && !(Number.isFinite(Date.parse(getArtifactStringField(launchArtifact, 'review_output_source_mtime_utc')))
+                    && typeof launchArtifact.review_output_source_mtime_ms === 'number'
+                    && Number.isFinite(launchArtifact.review_output_source_mtime_ms)
+                    && hasReviewerOutputCopy({ repoRoot, taskId, reviewType: state.reviewType,
+                    outputPath: reviewOutputPath,
+                    sha256: getArtifactStringField(launchArtifact, 'review_output_sha256').toLowerCase() }))
             ) {
                 artifactState = 'orphaned';
                 orphanedReason = 'completed_launch_missing_review_output';
@@ -1143,6 +1153,11 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
                 launchInputSha256,
                 copyPasteReviewerLaunchPromptSha256: authenticatedCopyPastePromptSha256,
                 reviewOutputPath,
+                reviewOutputSha256: getArtifactStringField(launchArtifact, 'review_output_sha256').toLowerCase() || null,
+                reviewOutputSourceMtimeUtc: getArtifactStringField(launchArtifact, 'review_output_source_mtime_utc') || null,
+                reviewOutputSourceMtimeMs: typeof launchArtifact.review_output_source_mtime_ms === 'number'
+                    && Number.isFinite(launchArtifact.review_output_source_mtime_ms)
+                    ? launchArtifact.review_output_source_mtime_ms : null,
                 reviewerIdentity: artifactReviewerIdentity || null,
                 reviewContextSha256: matchedReviewContextSha256 || null,
                 orphanedReason,
