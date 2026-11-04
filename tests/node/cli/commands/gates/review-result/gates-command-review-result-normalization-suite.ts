@@ -29,6 +29,7 @@ import {
 import { createPartitionedTestRegistrar } from '../../gate-test-partition';
 import { createHash } from 'node:crypto';
 import * as os from 'node:os';
+import { sha256RedactedJsonPayload } from '../../../../../../src/core/redaction';
 import { appendTaskEvent } from '../../../../../../src/gate-runtime/task-events';
 import { fileSha256 } from '../../../../../../src/gate-runtime/hash';
 import { readReviewArtifactState } from '../../../../../../src/gates/next-step/next-step-review-artifact-readers';
@@ -255,6 +256,7 @@ function rebindCompletedLaunchAttemptForTest(options: {
     recordCompletion?: boolean;
     provider?: string;
     attestationSource?: string;
+    bindOutputDigest?: boolean;
 }): void {
     const invocationEvent = [...readTaskTimelineEvents(options.repoRoot, options.taskId)]
         .reverse()
@@ -382,6 +384,13 @@ function rebindCompletedLaunchAttemptForTest(options: {
     launchArtifact.review_output_path = (
         options.reviewOutputPath || path.join(path.dirname(options.launchArtifactPath), 'review-output.md')
     ).replace(/\\/g, '/');
+    if (options.bindOutputDigest && options.reviewOutputPath) {
+        const output = fs.readFileSync(options.reviewOutputPath);
+        const stat = fs.statSync(options.reviewOutputPath);
+        launchArtifact.review_output_sha256 = createHash('sha256').update(output).digest('hex');
+        launchArtifact.review_output_source_mtime_utc = stat.mtime.toISOString();
+        launchArtifact.review_output_source_mtime_ms = stat.mtimeMs;
+    }
     if (options.provider) {
         launchArtifact.provider = options.provider;
     }
@@ -3477,7 +3486,56 @@ describe('gates command review result - normalization', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
-    it('record-review-result atomically authenticates a live correction response', async () => {
+    it('keeps an authentic malformed report waiting for its original reviewer when continuation is unavailable', async () => {
+        const repoRoot = createTempRepo();
+        const taskId = 'T-979-wait-original-reviewer';
+        try {
+            const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
+            attestReviewerInvocationForTest({ repoRoot, taskId, reviewType: 'code',
+                reviewContextPath: fixture.reviewContextPath, reviewerIdentity: fixture.reviewerIdentity });
+            const outputPath = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp', 'reviews', taskId, 'code', 'review-output.md');
+            fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+            fs.writeFileSync(outputPath, '{ malformed reviewer output\n', 'utf8');
+            rebindCompletedLaunchAttemptForTest({ repoRoot, taskId, reviewType: 'code', reviewerIdentity: fixture.reviewerIdentity,
+                reviewContextPath: fixture.reviewContextPath, launchArtifactPath: fixture.launchArtifactPath,
+                reviewerLaunchAttemptId: 'wait-original-attempt', reviewOutputPath: outputPath,
+                recordCompletion: true, provider: 'StatelessFixture', bindOutputDigest: true });
+            const before = readTaskTimelineEvents(repoRoot, taskId).filter(event => event.event_type === 'REVIEWER_DELEGATION_STARTED').length;
+            const recordArgs = ['gate', 'record-review-result', '--task-id', taskId,
+                '--review-type', 'code', '--preflight-path', fixture.preflightPath, '--review-output-path', outputPath,
+                '--repo-root', repoRoot, '--reviewer-execution-mode', 'delegated_subagent', '--reviewer-identity', fixture.reviewerIdentity];
+            const result = await runCliWithCapturedOutput(recordArgs, { cwd: repoRoot });
+            assert.notEqual(result.exitCode, 0);
+            const correction = readReviewOutputCorrectionArtifact(path.join(fixture.reviewsRoot, `${taskId}-code-output-correction.json`));
+            assert.deepEqual(correction.violations, []);
+            assert.equal(correction.artifact?.state, 'REVIEW_OUTPUT_CORRECTION_REQUIRED');
+            assert.equal(correction.artifact?.recovery.selected_transport, 'wait_for_original_reviewer');
+            fs.writeFileSync(outputPath, JSON.stringify(buildNoFindingsJsonReport(fixture.reviewContextPath, taskId)));
+            const unauthenticated = await runCliWithCapturedOutput(recordArgs, { cwd: repoRoot });
+            assert.notEqual(unauthenticated.exitCode, 0);
+            assert.match([...unauthenticated.logs, ...unauthenticated.errors].join('\n'), /Wait for the original reviewer/);
+            const after = readReviewOutputCorrectionArtifact(path.join(fixture.reviewsRoot, `${taskId}-code-output-correction.json`));
+            assert.deepEqual(after.violations, []);
+            assert.equal(after.artifact?.artifact_sha256, correction.artifact?.artifact_sha256);
+            const events = readTaskTimelineEvents(repoRoot, taskId);
+            assert.equal(events.filter(event => event.event_type === 'REVIEWER_DELEGATION_STARTED').length, before);
+            assert.equal(events.some(event => event.event_type === 'REVIEW_OUTPUT_CORRECTION_FULL_REVIEW_REQUIRED'), false);
+            assert.equal(events.some(event => event.event_type === 'REVIEW_RECORDED'), false);
+            const forged = structuredClone(correction.artifact!);
+            forged.binding.reviewer_identity = 'agent:/root/other-reviewer';
+            forged.recovery.handoff!.target_reviewer_identity = forged.binding.reviewer_identity;
+            delete forged.artifact_sha256;
+            forged.artifact_sha256 = sha256RedactedJsonPayload(forged);
+            const correctionPath = path.join(fixture.reviewsRoot, `${taskId}-code-output-correction.json`);
+            fs.writeFileSync(correctionPath, JSON.stringify(forged));
+            assert.deepEqual(readReviewOutputCorrectionArtifact(correctionPath).violations, []);
+            const wrongReviewer = await runCliWithCapturedOutput(recordArgs, { cwd: repoRoot });
+            assert.notEqual(wrongReviewer.exitCode, 0);
+            assert.equal(readTaskTimelineEvents(repoRoot, taskId).some(event => event.event_type === 'REVIEW_RECORDED'), false);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
+    for (const malformed of [false, true]) it(`record-review-result atomically authenticates a live correction response (malformed=${malformed})`, async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-979-7-result-authenticated-live-correction';
         const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
@@ -3501,7 +3559,7 @@ describe('gates command review result - normalization', () => {
         fs.mkdirSync(path.dirname(outputPath), { recursive: true });
         const rejectedReport = buildNoFindingsJsonReport(fixture.reviewContextPath, taskId);
         rejectedReport.unexpected = true;
-        fs.writeFileSync(outputPath, `${JSON.stringify(rejectedReport, null, 2)}\n`, 'utf8');
+        fs.writeFileSync(outputPath, malformed ? '{ malformed reviewer output\n' : `${JSON.stringify(rejectedReport, null, 2)}\n`, 'utf8');
         rebindCompletedLaunchAttemptForTest({
             repoRoot,
             taskId,
@@ -3512,8 +3570,11 @@ describe('gates command review result - normalization', () => {
             reviewerLaunchAttemptId: 'authenticated-live-correction-attempt',
             reviewOutputPath: outputPath,
             recordCompletion: true,
-            provider: 'Codex'
+            provider: 'Codex',
+            bindOutputDigest: true
         });
+        const launchCountBeforeCorrection = readTaskTimelineEvents(repoRoot, taskId)
+            .filter(event => event.event_type === 'REVIEWER_DELEGATION_STARTED').length;
         const baseArgs = [
             'gate', 'record-review-result',
             '--task-id', taskId,
@@ -3532,6 +3593,9 @@ describe('gates command review result - normalization', () => {
             `${taskId}-code-output-correction.json`
         );
         const pendingCorrection = readReviewOutputCorrectionArtifact(correctionArtifactPath).artifact!;
+        assert.equal(pendingCorrection.state, 'REVIEW_OUTPUT_CORRECTION_REQUIRED');
+        assert.equal(pendingCorrection.recovery.selected_transport, 'live_reviewer_continuation');
+        if (malformed) assert.equal(pendingCorrection.binding.findings_semantic_fingerprint, null);
         const originalInvocationEventSha256 = pendingCorrection.binding.reviewer_invocation_event_sha256!;
         const originalInvocation = readTaskTimelineEvents(repoRoot, taskId).find((event) => (
             event.event_type === 'REVIEWER_INVOCATION_ATTESTED'
@@ -3626,6 +3690,8 @@ describe('gates command review result - normalization', () => {
             event.event_type === 'REVIEW_OUTPUT_CORRECTION_LIVE_CONTINUATION'
         ));
         assert.equal(liveEvents.length, 1);
+        assert.equal(readTaskTimelineEvents(repoRoot, taskId)
+            .filter(event => event.event_type === 'REVIEWER_DELEGATION_STARTED').length, launchCountBeforeCorrection);
         assert.equal(
             accepted.artifact?.transport_binding?.availability_attestation
                 ?.provider_response_event_sha256,

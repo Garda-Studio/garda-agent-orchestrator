@@ -197,6 +197,7 @@ export function getReviewHistoryIntegrityViolations(options: {
     reviewsRoot: string;
     taskId: string;
     timelineEvents: readonly { event_type?: unknown; details?: unknown }[];
+    includeSuperseded?: boolean;
 }): string[] {
     return withReviewArtifactReadBarrier(options.reviewsRoot, () => {
         const artifactIndex = createReviewAttemptArtifactIndex(options.reviewsRoot, options.taskId);
@@ -206,9 +207,8 @@ export function getReviewHistoryIntegrityViolations(options: {
                 ? event.details as Record<string, unknown> : null);
         const laneOf = (details: Record<string, unknown> | null): string => String(details?.review_type || details?.reviewType || '')
             .trim().toLowerCase();
-        // The latest recorded result of each lane is what the task relies on. An earlier result that a later result of
-        // the same lane superseded is history only: the review-cycle guard counts it from its gate-signed event, so a
-        // lost or altered snapshot of it is lost evidence of that past attempt, not a reason to stop the task.
+        // Recovery can inspect only the latest result of each lane. A full audit opts in to checking every
+        // committed snapshot, including earlier results that the review-cycle guard no longer relies on.
         const latestRecordedSequenceByLane = new Map<string, number>();
         for (const [sequence, event] of options.timelineEvents.entries()) {
             if (event.event_type === 'REVIEW_RECORDED') latestRecordedSequenceByLane.set(laneOf(recordDetails(event)), sequence);
@@ -221,7 +221,7 @@ export function getReviewHistoryIntegrityViolations(options: {
             const snapshotPath = String(details?.review_artifact_snapshot_path || details?.reviewArtifactSnapshotPath || '').trim();
             if (!snapshotPath) continue;
             const reviewType = laneOf(details);
-            if (reviewType && (latestRecordedSequenceByLane.get(reviewType) ?? -1) > sequence) continue;
+            if (!options.includeSuperseded && reviewType && (latestRecordedSequenceByLane.get(reviewType) ?? -1) > sequence) continue;
             let invalid = !reviewType;
             try {
                 const artifact = resolveValidatedReviewCycleArtifactForVerdict({ artifactIndex,

@@ -26,7 +26,7 @@ test('a context copy needs its external digest, the canonical destination and un
         const options = { repoRoot, taskId: 'T-COPY', reviewType: 'code', contextPath };
         const text = '{"reviewed":"original"}\n';
         const digest = crypto.createHash('sha256').update(text).digest('hex');
-        const copy = path.join(repoRoot, 'runtime', 'tmp', '.review-context-cache', digest);
+        const copy = path.join(repoRoot, 'runtime', 'tmp', '.review-context-cache', options.taskId, digest);
         fs.writeFileSync(contextPath, text);
         preserveReviewContextCopy(options, text);
         assert.equal(fs.readFileSync(copy, 'utf8'), text);
@@ -44,6 +44,9 @@ test('a context copy needs its external digest, the canonical destination and un
         assert.equal(fs.readFileSync(contextPath, 'utf8'), 'damage');
         fs.unlinkSync(copy);
         assert.equal(restoreReviewContextCopy(options, digest, damaged), false);
+        const legacy = path.join(repoRoot, 'runtime', 'tmp', '.review-context-cache', digest);
+        fs.writeFileSync(legacy, text);
+        assert.equal(restoreReviewContextCopy(options, digest, damaged), true, 'an older open task can still use its verified copy');
     } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
 });
 
@@ -74,7 +77,7 @@ test('only a verified native event pins a copy; old events without a hash and br
         appendTaskEvent(repoRoot, taskId, 'REVIEWER_LAUNCH_PREPARED', 'INFO', 'launch',
             { task_id: taskId, review_type: 'code', review_context_sha256: sha, routing_event_sha256: routingSha256 }, { actor: 'orchestrator' });
         assert.deepEqual(findRestorableReviewContexts(options).map(entry => entry.sha256), [sha]);
-        fs.unlinkSync(path.join(repoRoot, 'runtime', 'tmp', '.review-context-cache', sha));
+        fs.unlinkSync(path.join(repoRoot, 'runtime', 'tmp', '.review-context-cache', taskId, sha));
         assert.deepEqual(findReviewContextRecoveryCandidates(options).map(entry => ({
             sha256: entry.sha256, copyAvailable: entry.copyAvailable, launchPrepared: entry.launchPrepared
         })), [{ sha256: sha, copyAvailable: false, launchPrepared: true }], 'an older task without copies still identifies the lost review');

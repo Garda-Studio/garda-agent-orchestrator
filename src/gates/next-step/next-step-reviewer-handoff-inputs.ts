@@ -8,7 +8,7 @@ import {
     restoreProvenLaneReviewerInputs,
     restoreProvenReviewerHandoffInputs
 } from '../review/review-prompt-artifact';
-import { fileSha256 } from '../shared/helpers';
+import { fileSha256, normalizePath } from '../shared/helpers';
 import { safeReadJson } from '../task-audit/task-audit-summary-collectors';
 import { withNextStepReviewEvidenceSnapshot } from './next-step-review-timeline-evidence';
 import { buildReviewDependencyDiagnostics } from '../review/review-dependencies';
@@ -37,6 +37,11 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 function laneOf(event: Readonly<Record<string, unknown>>): string {
     const details = isPlainRecord(event.details) ? event.details : {};
     return String(details.review_type ?? details.reviewType ?? '').trim().toLowerCase();
+}
+
+/** Compare exactly the spelling stored by the dependency gate, including UNC normalization. */
+export function matchesRecordedUpstreamContextPath(recorded: unknown, contextPath: string): boolean {
+    return recorded === normalizePath(contextPath);
 }
 
 function readLatestHandoffInputRejection(
@@ -113,7 +118,7 @@ export function findRecordedReviewerHandoffInputRefusal(options: {
         const upstreamContextPath = path.join(path.dirname(options.dependencyOptions.preflightPath),
             `${options.taskId}-${upstreamReviewType}-review-context.json`);
         // Check the native binding before diagnostics, including the old legacy reader's possible backfill.
-        if (details.review_context_path !== upstreamContextPath.replace(/\\/gu, '/')
+        if (!matchesRecordedUpstreamContextPath(details.review_context_path, upstreamContextPath)
             || !/^[0-9a-f]{64}$/u.test(rejectedContextSha256) || fileSha256(upstreamContextPath) !== rejectedContextSha256) return null;
         const diagnostics = buildReviewDependencyDiagnostics({ ...options.dependencyOptions,
             taskId: options.taskId, reviewType: options.reviewType,

@@ -160,6 +160,7 @@ export interface ReviewArtifactState {
         | 'stale-validation-evidence'
         | 'review-validation-rejected'
         | 'review-correction-transport-selection-required'
+        | 'review-correction-wait-original-reviewer'
         | 'review-correction-full-review-required'
         | null;
     failureReason: string | null;
@@ -2126,7 +2127,13 @@ export function readReviewArtifactState(
                     failureKind = 'review-correction-full-review-required';
                     failureReason = correction.artifact.recovery.reason;
                 } else if (correction.artifact.state === 'REVIEW_OUTPUT_CORRECTION_REQUIRED'
-                    && !correction.artifact.binding.findings_semantic_fingerprint) {
+                    && correction.artifact.recovery.selected_transport === 'wait_for_original_reviewer') {
+                    failureKind = 'review-correction-wait-original-reviewer';
+                    failureReason = correction.artifact.recovery.reason;
+                } else if (correction.artifact.state === 'REVIEW_OUTPUT_CORRECTION_REQUIRED'
+                    && !correction.artifact.binding.findings_semantic_fingerprint
+                    && !['live_reviewer_continuation', 'api_conversation_continuation']
+                        .includes(correction.artifact.recovery.selected_transport)) {
                     failureKind = 'review-correction-full-review-required';
                     failureReason = 'The original findings are not pinned; a fresh reviewer is required.';
                 } else if (correction.artifact.state === 'REVIEW_OUTPUT_CORRECTION_REQUIRED') {

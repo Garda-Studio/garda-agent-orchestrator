@@ -247,7 +247,7 @@ describe('review output correction contract', () => {
     });
 
     for (const transport of ['live_reviewer_continuation', 'api_conversation_continuation', 'correction_only_invocation'] as const)
-        it('requires a fresh review for a malformed report without findings through ' + transport, () => {
+        it('authenticates a malformed report without findings through ' + transport, () => {
         const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-review-correction-no-findings-'));
         try {
             const reviewsRoot = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'reviews');
@@ -272,13 +272,33 @@ describe('review output correction contract', () => {
                 validationArtifactPath: validationPath,
                 validationArtifactSha256: fileSha256(validationPath)!,
                 violations: ['review output must be a JSON object.'],
-                capabilities: { [transport]: true }
+                capabilities: { [transport]: true },
+                providerInvocationId: 'original-invocation'
             });
 
             assert.equal(artifact.binding.findings_semantic_fingerprint, null);
-            assert.equal(artifact.state, 'FULL_REVIEW_REQUIRED');
-            assert.equal(artifact.recovery.selected_transport, 'full_reviewer_relaunch');
-            const verification = verifyCorrectedReviewOutput({
+            const continuation = transport !== 'correction_only_invocation';
+            assert.equal(artifact.state, 'REVIEW_OUTPUT_CORRECTION_REQUIRED');
+            assert.equal(artifact.recovery.selected_transport, continuation ? transport : 'wait_for_original_reviewer');
+            if (transport === 'live_reviewer_continuation') {
+                assert.throws(() => buildReviewOutputCorrectionTransportSelection({
+                    artifactPath: path.join(reviewsRoot, 'T-1-code-output-correction.json'),
+                    artifact, sessionAvailability: 'closed', reviewerIdentity: 'agent:/root/code-review',
+                    providerInvocationId: 'original-invocation',
+                    attestationSource: REVIEW_OUTPUT_CORRECTION_FAIL_CLOSED_ATTESTATION_SOURCE
+                }), /wait for the original reviewer/iu);
+                assert.equal(artifact.state, 'REVIEW_OUTPUT_CORRECTION_REQUIRED');
+            }
+            if (!continuation) {
+                const persisted = persistReviewOutputCorrection({ repoRoot,
+                    reviewArtifactPath: path.join(reviewsRoot, 'T-1-code.md'),
+                    rawOutput: fs.readFileSync(rejectedOutputPath, 'utf8'), artifact });
+                assert.equal(persisted.artifact.state, 'REVIEW_OUTPUT_CORRECTION_REQUIRED');
+                assert.equal(persisted.artifact.recovery.handoff?.target_reviewer_identity, 'agent:/root/code-review');
+                assert.equal(persisted.artifact.recovery.handoff?.provider_action, 'wait_for_original_reviewer');
+                assert.deepEqual(readReviewOutputCorrectionArtifact(persisted.artifactPath).violations, []);
+            }
+            const verificationOptions: Parameters<typeof verifyCorrectedReviewOutput>[0] = {
                 artifact,
                 correctedOutput: findingsOutput(),
                 reviewContextSha256: SHA_A,
@@ -309,10 +329,21 @@ describe('review output correction contract', () => {
                     delegation_started_provider_invocation_id: 'correction-invocation-1',
                     correction_launch_artifact_sha256: SHA_B
                 }
-            });
+            };
+            const verification = verifyCorrectedReviewOutput(verificationOptions);
             assert.equal(verification.requires_full_review, true);
-            assert.match(artifact.recovery.reason, /Rejected review output has no semantic findings fingerprint/iu);
-            assert.match(verification.violations.join(' '), /semantic findings fingerprint/iu);
+            if (continuation) {
+                assert.match(verification.violations.join(' '), /original reviewer identity/iu);
+                assert.doesNotMatch(verification.violations.join(' '), /semantic findings fingerprint/iu);
+            } else {
+                assert.match(artifact.recovery.reason, /wait for the original reviewer/iu);
+                assert.match(verification.violations.join(' '), /semantic findings fingerprint/iu);
+                assert.match(verification.violations.join(' '), /continuation must be authenticated/iu);
+                const pinned = { ...artifact, binding: { ...artifact.binding,
+                    findings_semantic_fingerprint: computeReviewFindingsSemanticFingerprint(findingsOutput()) } };
+                assert.match(verifyCorrectedReviewOutput({ ...verificationOptions, artifact: pinned }).violations.join(' '),
+                    /continuation must be authenticated/iu);
+            }
         } finally {
             fs.rmSync(repoRoot, { recursive: true, force: true });
         }
@@ -325,8 +356,58 @@ describe('review output correction contract', () => {
         assert.equal(resolveReviewOutputCorrectionTransport({ ...input, findingsSemanticFingerprint: SHA_A }).transport,
             'correction_only_invocation');
         const missing = resolveReviewOutputCorrectionTransport({ ...input, findingsSemanticFingerprint: null });
-        assert.equal(missing.transport, 'full_reviewer_relaunch');
-        assert.equal(missing.reason, 'Rejected review output has no semantic findings fingerprint; correction cannot prove findings preservation.');
+        assert.equal(missing.transport, 'wait_for_original_reviewer');
+        assert.doesNotMatch(missing.available.join(' '), /full_reviewer_relaunch|correction_only_invocation/u);
+        assert.equal(resolveReviewOutputCorrectionTransport({ ...input, findingsSemanticFingerprint: null,
+            capabilities: { ...input.capabilities, live_reviewer_continuation: true },
+            sessionAvailability: 'closed' }).transport, 'wait_for_original_reviewer');
+    });
+
+    it('continues the original reviewer for authentic malformed output but rejects untrusted bytes', () => {
+        for (const rejectedOutputContent of ['not JSON', '{"findings":', '{"findings":{},}', '{"findings":[]}']) {
+            const input = { taskId: 'T-1', reviewType: 'code', rejectedOutputPath: 'rejected.md',
+                rejectedOutputSha256: SHA_A, rejectedOutputContent, reviewContextPath: 'context.json',
+                reviewContextSha256: SHA_A, reviewTreeStateSha256: SHA_B, reviewerIdentity: 'agent:/root/code-review',
+                reviewerAttemptId: 'attempt-1', reviewerInvocationEventSha256: SHA_D,
+                validationArtifactPath: 'validation.json', validationArtifactSha256: SHA_C,
+                violations: ['review output must be a JSON object.'], capabilities: { live_reviewer_continuation: true } };
+            const authentic = buildReviewOutputCorrectionArtifact(input);
+            assert.equal(authentic.binding.findings_semantic_fingerprint, null);
+            assert.equal(authentic.state, 'REVIEW_OUTPUT_CORRECTION_REQUIRED');
+            assert.equal(authentic.recovery.selected_transport, 'live_reviewer_continuation');
+            const untrusted = buildReviewOutputCorrectionArtifact({ ...input, findingsUntrusted: true });
+            assert.equal(untrusted.state, 'FULL_REVIEW_REQUIRED');
+            assert.equal(untrusted.recovery.selected_transport, 'full_reviewer_relaunch');
+        }
+    });
+
+    it('keeps already credited findings while waiting after a malformed correction', () => {
+        const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-review-correction-pinned-wait-'));
+        try {
+            const reviewsRoot = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'reviews');
+            fs.mkdirSync(reviewsRoot, { recursive: true });
+            const reviewArtifactPath = path.join(reviewsRoot, 'T-1-code.md');
+            const rejectedOutputPath = path.join(reviewsRoot, 'rejected.md');
+            const validationPath = path.join(reviewsRoot, 'validation.json');
+            const original = findingsOutput();
+            fs.writeFileSync(rejectedOutputPath, original);
+            fs.writeFileSync(validationPath, '{}');
+            const base = { taskId: 'T-1', reviewType: 'code', rejectedOutputPath,
+                rejectedOutputSha256: fileSha256(rejectedOutputPath)!, reviewContextPath: path.join(reviewsRoot, 'context.json'),
+                reviewContextSha256: SHA_A, reviewTreeStateSha256: SHA_B, reviewerIdentity: 'agent:/root/code-review',
+                reviewerAttemptId: 'attempt-1', reviewerInvocationEventSha256: SHA_D,
+                validationArtifactPath: validationPath, validationArtifactSha256: fileSha256(validationPath)!,
+                violations: ['review output must be a JSON object.'], capabilities: { correction_only_invocation: true } };
+            const first = persistReviewOutputCorrection({ repoRoot, reviewArtifactPath, rawOutput: original,
+                artifact: buildReviewOutputCorrectionArtifact({ ...base, rejectedOutputContent: original }) });
+            assert.ok(first.artifact.binding.findings_semantic_fingerprint);
+            const malformed = '{ malformed correction';
+            const second = persistReviewOutputCorrection({ repoRoot, reviewArtifactPath, rawOutput: malformed,
+                artifact: buildReviewOutputCorrectionArtifact({ ...base, rejectedOutputContent: malformed, correctionAttempt: 2 }) });
+            assert.equal(second.artifact.recovery.selected_transport, 'wait_for_original_reviewer');
+            assert.equal(second.artifact.binding.findings_semantic_fingerprint, first.artifact.binding.findings_semantic_fingerprint);
+            assert.deepEqual(readReviewOutputCorrectionArtifact(second.artifactPath).violations, []);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
     });
 
     it('selects live, API, bounded correction-only, and full-review fallback deterministically', () => {
@@ -652,11 +733,6 @@ describe('review output correction contract', () => {
             });
             const loaded = readReviewOutputCorrectionArtifact(persisted.artifactPath);
             assert.deepEqual(loaded.violations, []);
-            if (missingFindings) {
-                assert.equal(loaded.artifact?.state, 'FULL_REVIEW_REQUIRED');
-                assert.equal(loaded.artifact?.binding.findings_semantic_fingerprint, null);
-                return;
-            }
             assert.equal(loaded.artifact?.recovery.selected_transport, 'api_conversation_continuation');
             assert.equal(loaded.artifact?.transport_binding?.session_availability, 'stateless');
             assert.equal(loaded.artifact?.transport_binding?.availability_attestation, null);
@@ -1156,7 +1232,7 @@ describe('review output correction contract', () => {
         }
     });
 
-    it('does not adopt findings supplied after an unparsable report', () => {
+    it('locks the first parseable findings after an unparsable report and rejects dropping them', () => {
         const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-review-correction-lineage-'));
         try {
             const reviewsRoot = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'reviews');
@@ -1214,13 +1290,40 @@ describe('review output correction contract', () => {
                 correctionAttempt: 2,
                 capabilities: { live_reviewer_continuation: true }
             });
-            assert.throws(() => persistReviewOutputCorrection({
+            const secondPersisted = persistReviewOutputCorrection({
                 repoRoot,
                 reviewArtifactPath,
                 rawOutput: secondRejectedOutput,
                 artifact: secondArtifact
-            }), /cannot preserve the authenticated original rejected-output binding/u);
+            });
+
+            assert.notEqual(secondPersisted.rejectedOutputPath, firstPersisted.rejectedOutputPath);
+            assert.equal(secondPersisted.artifact.binding.original_output_path, firstBinding.original_output_path);
+            assert.equal(secondPersisted.artifact.binding.original_output_sha256, firstBinding.original_output_sha256);
+            assert.equal(
+                secondPersisted.artifact.binding.correction_input_path,
+                secondPersisted.rejectedOutputPath.replace(/\\/gu, '/')
+            );
+            assert.equal(
+                secondPersisted.artifact.binding.correction_input_sha256,
+                fileSha256(secondPersisted.rejectedOutputPath)
+            );
+            assert.equal(
+                secondPersisted.artifact.binding.findings_semantic_fingerprint,
+                computeReviewFindingsSemanticFingerprint(secondRejectedOutput)
+            );
+            assert.ok(secondPersisted.artifact.binding.findings_semantic_fingerprint);
+            assert.notEqual(secondPersisted.artifact.binding.findings_semantic_fingerprint,
+                computeReviewFindingsSemanticFingerprint(findingsOutput({ findings: { critical: [], high: [], medium: [], low: [] } })));
             assert.equal(fs.readFileSync(firstBinding.original_output_path, 'utf8'), firstRejectedOutput);
+            assert.equal(fs.readFileSync(secondPersisted.rejectedOutputPath, 'utf8'), secondRejectedOutput);
+            assert.deepEqual(readReviewOutputCorrectionArtifact(secondPersisted.artifactPath).violations, []);
+
+            fs.appendFileSync(secondPersisted.rejectedOutputPath, 'tampered', 'utf8');
+            assert.match(
+                readReviewOutputCorrectionArtifact(secondPersisted.artifactPath).violations.join(' '),
+                /latest input binding.*tampered/iu
+            );
         } finally {
             fs.rmSync(repoRoot, { recursive: true, force: true });
         }

@@ -147,8 +147,12 @@ test('a tampered or missing copy of a recorded review input repeats only that re
         const baseline = WALK_SCENARIOS.find(entry => entry.id === 'clean-pass');
         assert.ok(baseline);
         const copies = (repoRoot: string) => path.join(repoRoot, 'garda-agent-orchestrator/runtime/tmp/.reviewer-input-cache/T-WALK');
+        const extraCopies = (repoRoot: string, task: string) => ['.reviewer-output-cache', '.review-context-cache']
+            .map(name => path.join(repoRoot, 'garda-agent-orchestrator/runtime/tmp', name, task));
         const changed = new Set<string>();
         const observed = new Map<string, boolean[]>();
+        const observedExtra = new Map<string, boolean[][]>();
+        const otherCopies = new Map<string, boolean[]>();
         const variants: WalkScenario[] = (['tampered', 'missing'] as const).map(copy => ({
             ...baseline, id: 'review-recovery-recorded-input-copy-' + copy, expectedReviews: {}, expectedModes: [],
             injection: { seed: 1785881697, baseline: baseline.id, step: 26, gate: 'required-reviews-check',
@@ -157,7 +161,13 @@ test('a tampered or missing copy of a recorded review input repeats only that re
             prepare: async (repoRoot, steps, run) => {
                 await baseline.prepare?.(repoRoot, steps, run);
                 observed.set(copy, [...observed.get(copy) ?? [], fs.existsSync(copies(repoRoot))]);
+                observedExtra.set(copy, [...observedExtra.get(copy) ?? [], extraCopies(repoRoot, 'T-WALK').map(dir => fs.existsSync(dir))]);
+                otherCopies.set(copy, extraCopies(repoRoot, 'T-OTHER').map(dir => fs.existsSync(path.join(dir, 'shared'))));
                 if (steps.length !== 26 || changed.has(copy)) return;
+                for (const dir of extraCopies(repoRoot, 'T-OTHER')) {
+                    fs.mkdirSync(dir, { recursive: true });
+                    fs.writeFileSync(path.join(dir, 'shared'), 'another active task');
+                }
                 const context = JSON.parse(fs.readFileSync(path.join(repoRoot,
                     'garda-agent-orchestrator/runtime/reviews/T-WALK-test-review-context.json'), 'utf8'));
                 const cache = path.join(copies(repoRoot), String(context.rule_context.artifact_sha256));
@@ -182,6 +192,10 @@ test('a tampered or missing copy of a recorded review input repeats only that re
                 const seen = observed.get(variant.id.endsWith('tampered') ? 'tampered' : 'missing') ?? [];
                 assert.ok(seen.includes(true), 'copies existed while the task was open');
                 assert.equal(seen.at(-1), false, 'final closeout removed this task\'s copies');
+                const extra = observedExtra.get(variant.id.endsWith('tampered') ? 'tampered' : 'missing') ?? [];
+                assert.ok(extra.some(states => states.every(Boolean)), 'output and context copies existed while open');
+                assert.deepEqual(extra.at(-1), [false, false], 'final closeout removed output and context copies');
+                assert.deepEqual(otherCopies.get(variant.id.endsWith('tampered') ? 'tampered' : 'missing'), [true, true]);
             });
         } finally { removeWalkDirectory(template); }
     });

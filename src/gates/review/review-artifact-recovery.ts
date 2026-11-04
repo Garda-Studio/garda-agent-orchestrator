@@ -167,18 +167,21 @@ function hasCanonicalParent(file: string, repoRoot: string): boolean {
     } catch { return false; }
 }
 
-function copyPaths(options: ContextCopyOptions, sha256: string): { context: string; copy: string } | null {
+function copyPaths(options: ContextCopyOptions, sha256: string): { context: string; copy: string; legacy: string } | null {
     if (!/^[a-f0-9]{64}$/u.test(sha256) || !/^[a-z0-9][a-z0-9_-]*$/iu.test(options.reviewType)
         || !/^[a-z0-9][a-z0-9_-]*$/iu.test(options.taskId)) return null;
     const reviewsRoot = joinOrchestratorPath(options.repoRoot, 'runtime/reviews');
     const context = getCanonicalReviewContextPath(reviewsRoot, options.taskId, options.reviewType);
-    const copy = joinOrchestratorPath(options.repoRoot, `runtime/tmp/.review-context-cache/${sha256}`);
+    const copy = joinOrchestratorPath(options.repoRoot, `runtime/tmp/.review-context-cache/${options.taskId}/${sha256}`);
+    const legacy = joinOrchestratorPath(options.repoRoot, `runtime/tmp/.review-context-cache/${sha256}`);
     if (path.resolve(options.contextPath) !== path.resolve(context)
         || !isPathRealpathInsideRoot(context, options.repoRoot, { allowMissing: true })
         || !isPathRealpathInsideRoot(context, reviewsRoot, { allowMissing: true })
         || !isPathRealpathInsideRoot(copy, options.repoRoot, { allowMissing: true })
-        || !hasCanonicalParent(context, options.repoRoot) || !hasCanonicalParent(copy, options.repoRoot)) return null;
-    return { context, copy };
+        || !isPathRealpathInsideRoot(legacy, options.repoRoot, { allowMissing: true })
+        || !hasCanonicalParent(context, options.repoRoot) || !hasCanonicalParent(copy, options.repoRoot)
+        || !hasCanonicalParent(legacy, options.repoRoot)) return null;
+    return { context, copy, legacy };
 }
 
 function matchingBytes(file: string, sha256: string): Buffer | null {
@@ -202,7 +205,8 @@ export function preserveReviewContextCopy(options: ContextCopyOptions, text: str
 /** Inspect a copy only against a digest supplied by the authenticated task timeline. */
 export function canRestoreReviewContextCopy(options: ContextCopyOptions, expectedSha256: string): boolean {
     const paths = copyPaths(options, expectedSha256);
-    return Boolean(paths && !matchingBytes(paths.context, expectedSha256) && matchingBytes(paths.copy, expectedSha256));
+    return Boolean(paths && !matchingBytes(paths.context, expectedSha256)
+        && (matchingBytes(paths.copy, expectedSha256) || matchingBytes(paths.legacy, expectedSha256)));
 }
 
 /** Read cached bytes under an externally authenticated digest without changing the live context. */
@@ -225,7 +229,7 @@ export function restoreReviewContextCopy(options: ContextCopyOptions, expectedSh
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
         }
         if (currentSha256 !== damagedSha256 || currentSha256 === expectedSha256) return false;
-        const bytes = matchingBytes(currentPaths.copy, expectedSha256);
+        const bytes = matchingBytes(currentPaths.copy, expectedSha256) || matchingBytes(currentPaths.legacy, expectedSha256);
         if (!bytes || !Buffer.from(bytes.toString('utf8'), 'utf8').equals(bytes)) return false;
         writeArtifactFileAtomically(currentPaths.context, bytes.toString('utf8'));
         return true;

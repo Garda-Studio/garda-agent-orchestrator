@@ -28,12 +28,18 @@ test('retained reviewer bytes are digest-bound and restored only to the task-own
         const unboundOutput = path.join(directory, 'other.md');
         fs.writeFileSync(unboundOutput, original);
         assert.equal(preserveReviewerOutput({ ...input, outputPath: unboundOutput }), null);
-        const cache = path.join(repoRoot, 'garda-agent-orchestrator/runtime/tmp/.reviewer-output-cache', copy.sha256);
+        const cache = path.join(repoRoot, 'garda-agent-orchestrator/runtime/tmp/.reviewer-output-cache', input.taskId, copy.sha256);
         fs.writeFileSync(cache, 'tampered');
         fs.unlinkSync(outputPath);
         assert.equal(hasReviewerOutputCopy({ ...input, sha256: copy.sha256 }), false);
         assert.equal(restoreReviewerOutput({ ...input, sha256: copy.sha256 }), 'lost');
         assert.equal(fs.existsSync(outputPath), false);
+
+        // Older open tasks may still need a verified copy written before task-scoped storage existed.
+        const legacy = path.join(repoRoot, 'garda-agent-orchestrator/runtime/tmp/.reviewer-output-cache', copy.sha256);
+        fs.writeFileSync(legacy, original);
+        assert.equal(restoreReviewerOutput({ ...input, sha256: copy.sha256 }), 'restored');
+        assert.deepEqual(fs.readFileSync(outputPath), original);
     } finally {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     }

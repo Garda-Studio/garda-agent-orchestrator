@@ -51,7 +51,7 @@ test('a lost context restores its authenticated copy, or repeats only that revie
                     if (id.startsWith('json-')) original = fs.readFileSync(context, 'utf8');
                     if (copy === 'valid') return;
                     const sha = crypto.createHash('sha256').update(fs.readFileSync(context)).digest('hex');
-                    const cache = path.join(root, 'tmp', '.review-context-cache');
+                    const cache = path.join(root, 'tmp', '.review-context-cache', 'T-WALK');
                     const cached = path.join(cache, sha);
                     assert.ok(fs.existsSync(cached), 'the real build and routing preserved the reviewed context');
                     if (copy === 'tampered') fs.writeFileSync(cached, 'tampered');
@@ -109,7 +109,7 @@ test('a parseable corruption of the finished test context restores its copy or r
                     original = fs.readFileSync(context, 'utf8');
                     if (copy === 'missing') {
                         const sha = crypto.createHash('sha256').update(original).digest('hex');
-                        fs.unlinkSync(path.join(root, 'tmp', '.review-context-cache', sha));
+                        fs.unlinkSync(path.join(root, 'tmp', '.review-context-cache', 'T-WALK', sha));
                     }
                 },
                 injection: { seed: 0, baseline: baseline.id, step: 25, gate: 'record-review-result', economy: CLEAN,
@@ -149,7 +149,7 @@ test('a lost context without a copy after the review gate repeats only its revie
                 const root = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime');
                 const context = path.join(root, 'reviews', 'T-WALK-code-review-context.json');
                 const sha = crypto.createHash('sha256').update(fs.readFileSync(context)).digest('hex');
-                fs.unlinkSync(path.join(root, 'tmp', '.review-context-cache', sha));
+                fs.unlinkSync(path.join(root, 'tmp', '.review-context-cache', 'T-WALK', sha));
             },
             injection: { seed: 0, baseline: baseline.id, step: 28, gate: 'doc-impact-gate', economy: CLEAN,
                 disturbances: [{ kind: 'delete-artifact', artifact: {
@@ -183,7 +183,7 @@ test('a finished test is recorded before recovering a lost code context without 
                 const root = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime');
                 const context = path.join(root, 'reviews', 'T-WALK-code-review-context.json');
                 const sha = crypto.createHash('sha256').update(fs.readFileSync(context)).digest('hex');
-                fs.unlinkSync(path.join(root, 'tmp', '.review-context-cache', sha));
+                fs.unlinkSync(path.join(root, 'tmp', '.review-context-cache', 'T-WALK', sha));
             },
             injection: { seed: 0, baseline: baseline.id, step: 25, gate: 'record-review-result', economy: CLEAN,
                 disturbances: [{ kind: 'corrupt-artifact', artifact: {
@@ -217,7 +217,7 @@ test('an older authenticated history without context copies keeps the finished o
             prepare: async (repoRoot, steps) => {
                 if (removed || steps.length !== 25) return;
                 removed = true;
-                const cache = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp', '.review-context-cache');
+                const cache = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp', '.review-context-cache', 'T-WALK');
                 for (const file of fs.readdirSync(cache)) fs.unlinkSync(path.join(cache, file));
                 restoreCurrentTelemetry();
             },
