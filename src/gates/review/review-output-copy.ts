@@ -27,16 +27,19 @@ function hasNoLinks(file: string): boolean {
 }
 
 function paths(repoRoot: string, taskId: string, reviewType: string, outputPath: string, sha256: string) {
-    if (!/^[a-f0-9]{64}$/u.test(sha256)) return null;
+    if (!/^[a-f0-9]{64}$/u.test(sha256) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(taskId)
+        || taskId.length > 128) return null;
     const directory = path.resolve(resolveReviewScratchRoot(repoRoot), taskId, reviewType);
     const output = resolvePathInsideRepo(outputPath, repoRoot, { allowMissing: true, enforceInside: true });
     if (!output || comparable(path.dirname(output)) !== comparable(directory)
         || !/^review-output(?:-[a-f0-9]{16})?\.md$/u.test(path.basename(output))) return null;
     // Do not write through a symlink or junction, including one that stays in the repo.
     if (!fs.existsSync(directory) || !hasNoLinks(output)) return null;
-    const cache = resolvePathInsideRepo(path.join(resolveReviewScratchRoot(repoRoot), '..', '.reviewer-output-cache', sha256),
+    const cacheRoot = path.join(resolveReviewScratchRoot(repoRoot), '..', '.reviewer-output-cache');
+    const cache = resolvePathInsideRepo(path.join(cacheRoot, taskId, sha256),
         repoRoot, { allowMissing: true, enforceInside: true });
-    return cache && hasNoLinks(cache) ? { output, cache } : null;
+    const legacy = resolvePathInsideRepo(path.join(cacheRoot, sha256), repoRoot, { allowMissing: true, enforceInside: true });
+    return cache && legacy && hasNoLinks(cache) && hasNoLinks(legacy) ? { output, cache, legacy } : null;
 }
 
 function bytesMatching(file: string, sha256: string): Buffer | null {
@@ -51,7 +54,7 @@ export function hasReviewerOutputCopy(options: {
     repoRoot: string; taskId: string; reviewType: string; outputPath: string; sha256: string;
 }): boolean {
     const entry = paths(options.repoRoot, options.taskId, options.reviewType, options.outputPath, options.sha256);
-    return !!entry && !!bytesMatching(entry.cache, options.sha256);
+    return !!entry && !!(bytesMatching(entry.cache, options.sha256) || bytesMatching(entry.legacy, options.sha256));
 }
 
 /** Capture exact bytes at launch completion; the completed launch binds their digest. */
@@ -79,7 +82,7 @@ export function restoreReviewerOutput(options: {
     const entry = paths(options.repoRoot, options.taskId, options.reviewType, options.outputPath, options.sha256);
     if (!entry) return 'lost';
     if (bytesMatching(entry.output, options.sha256)) return 'intact';
-    const bytes = bytesMatching(entry.cache, options.sha256);
+    const bytes = bytesMatching(entry.cache, options.sha256) || bytesMatching(entry.legacy, options.sha256);
     if (!bytes) return 'lost';
     writeFileAtomically(entry.output, bytes);
     return 'restored';

@@ -2,6 +2,11 @@
 
 ## 1.4.4
 
+- An authenticated malformed report stays with its original reviewer, including while its continuation is unavailable.
+- A full task audit checks every committed review snapshot, including earlier results of the same review.
+- New reviewer output and review context copies are kept per task and removed on reset or closeout without removing another task's copies.
+- Recording a review result avoids repeated reads of long task histories.
+- Recovery from a lost upstream review input now recognizes the recorded refusal on Windows network and WSL paths.
 - Recovering lost review evidence can keep other completed reviews through several recoveries when their verified order still applies.
 - A lost or damaged reviewer report can be restored from its verified copy; otherwise the review is repeated if its findings cannot be proven. A report with known findings can still be corrected by the open reviewer.
 - Fixes in production folders named integration or e2e now repeat code review, including when those folders contain setup or helpers.
@@ -9,7 +14,7 @@
 - A small fix carried through another review restart can keep its DELTA review against the tree that reviewer actually saw.
 - Lost or damaged review files now lead to recovery for the affected review instead of repeated gate failures.
 - A reviewer prompt, role prompt or rule file that changes after the reviewer was started is no longer silently restored and accepted: the reviewer may have read the damaged file, so only that review repeats. Garda restores such a file from its saved copy only when the review's recorded result already showed it intact.
-- A lost or changed saved copy of a review report or receipt no longer stops the task for the operator or sends it to `task-reset`. The review-cycle limit counts that review from its recorded verdict (as failed when the verdict is unknown), and only that review repeats when the task still relies on it; a lost copy of an earlier, already repeated result no longer blocks the final task check.
+- A lost or changed saved copy of a review report or receipt can be recovered during an active review cycle. The review-cycle limit counts that review from its recorded verdict (as failed when the verdict is unknown), and only that review repeats when the task still relies on it.
 - `required-reviews-check` now restores a lost reviewer input from its exact saved copy under the same rule as the review-order check, so both keep or repeat the same review.
 - Saved copies of reviewer inputs are now kept per task and removed by `task-reset` and when the task is closed, so they no longer pile up.
 

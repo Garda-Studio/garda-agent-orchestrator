@@ -205,6 +205,16 @@ function bindRecordResultOutputPath(command: string, reviewOutputPath: string): 
 export function resolveFailedReviewRemediationRoute(
     options: FailedReviewRemediationRouteOptions
 ): ReviewReuseRoutingRoute | null {
+    if (options.failureKind === 'review-correction-wait-original-reviewer') {
+        return {
+            status: 'BLOCKED',
+            nextGate: 'wait-for-original-reviewer',
+            title: `Wait for the original '${options.reviewType}' reviewer to correct its report.`,
+            reason: `${options.failureReason || 'The original reviewer continuation is unavailable.'} ` +
+                'Keep the same reviewer open and restore its authenticated continuation; do not launch another reviewer.',
+            commands: []
+        };
+    }
     if (options.failureKind === 'review-correction-full-review-required') {
         return {
             status: 'BLOCKED',

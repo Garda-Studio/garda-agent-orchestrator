@@ -8,6 +8,16 @@ import { WALK_SCENARIOS } from '../../synthetic/engine/walk-scenarios';
 import { createTempRepo, getOrchestratorRoot } from '../../cli/commands/gate-test-helpers';
 import { appendTaskEvent } from '../../../../src/gate-runtime/task-events';
 import { findReviewGateStaleUpstreamRecovery } from '../../../../src/gates/next-step/next-step-review-evidence';
+import { matchesRecordedUpstreamContextPath } from '../../../../src/gates/next-step/next-step-reviewer-handoff-inputs';
+import { normalizePath } from '../../../../src/gates/shared/helpers';
+
+test('an upstream refusal binds the same normalized UNC path that the dependency gate records', () => {
+    const context = '\\\\wsl.localhost\\Ubuntu\\repo\\runtime\\reviews\\T-WALK-code-review-context.json';
+    const recorded = '/wsl.localhost/Ubuntu/repo/runtime/reviews/T-WALK-code-review-context.json';
+    assert.equal(normalizePath(context), recorded);
+    assert.equal(matchesRecordedUpstreamContextPath(recorded, context), true);
+    assert.equal(matchesRecordedUpstreamContextPath(recorded + '.other', context), false);
+});
 
 test('an authenticated dependency-order failure requires a new cycle, and a newer compile clears that recovery', () => {
     const repoRoot = createTempRepo();

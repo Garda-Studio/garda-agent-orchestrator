@@ -1079,6 +1079,8 @@ function writeRejectedFindingsValidationReviewEvidence(
         preserveStaleReceipt?: boolean;
         apiCorrectionProviderInvocationId?: string;
         currentSkillBinding?: boolean;
+        malformed?: boolean;
+        noContinuation?: boolean;
     } = {}
 ): void {
     writeReviewEvidence(repoRoot, taskId, reviewType, {
@@ -1098,7 +1100,7 @@ function writeRejectedFindingsValidationReviewEvidence(
     const reviewTreeStateSha256 = String((reviewContext.tree_state as Record<string, unknown> | undefined)?.tree_state_sha256 || '');
     const metrics = preflight.metrics as Record<string, unknown> | undefined;
     const scopeSha256 = String(metrics?.scope_sha256 || metrics?.changed_files_sha256 || '').trim().toLowerCase() || null;
-    const artifactText = `${JSON.stringify({
+    const artifactText = options.malformed ? '{ malformed reviewer output\n' : `${JSON.stringify({
         schema_version: 2,
         task_id: taskId,
         review_type: reviewType,
@@ -1187,7 +1189,7 @@ function writeRejectedFindingsValidationReviewEvidence(
         validationArtifactSha256: fileSha256(validationArtifactPath),
         violations: validation.violations,
         capabilities: {
-            live_reviewer_continuation: !options.apiCorrectionProviderInvocationId,
+            live_reviewer_continuation: !options.apiCorrectionProviderInvocationId && !options.noContinuation,
             api_conversation_continuation: Boolean(options.apiCorrectionProviderInvocationId),
             correction_only_invocation: true
         },
@@ -1640,6 +1642,35 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.match(result.title, /Execute the bound 'code' correction handoff/);
         assert.ok(result.commands[0].command.includes('--reviewer-identity "agent:code-reviewer"'));
         assert.equal(result.commands[0].command.includes('restart-review-cycle'), false);
+    });
+
+    it('routes an authentic malformed report to the same reviewer instead of a fresh review', () => {
+        const repoRoot = makeTempRepo({ currentSkillBinding: true });
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, security: true });
+        seedCompilePass(repoRoot, TASK_ID);
+        writeRejectedFindingsValidationReviewEvidence(repoRoot, TASK_ID, 'code', { currentSkillBinding: true, malformed: true });
+
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(result.status, 'BLOCKED');
+        assert.equal(result.next_gate, 'record-review-result');
+        assert.match(result.title, /Execute the bound 'code' correction handoff/);
+        assert.doesNotMatch(result.commands[0].command, /restart-review-cycle/u);
+    });
+
+    it('waits for the original reviewer when malformed findings have no authenticated continuation', () => {
+        const repoRoot = makeTempRepo({ currentSkillBinding: true });
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, security: true });
+        seedCompilePass(repoRoot, TASK_ID);
+        writeRejectedFindingsValidationReviewEvidence(repoRoot, TASK_ID, 'code',
+            { currentSkillBinding: true, malformed: true, noContinuation: true });
+
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(result.status, 'BLOCKED');
+        assert.equal(result.next_gate, 'wait-for-original-reviewer');
+        assert.deepEqual(result.commands, []);
+        assert.match(result.reason, /do not launch another reviewer/iu);
     });
 
     it('rejects a correction transport provider invocation that is not bound to the authenticated reviewer event', () => {

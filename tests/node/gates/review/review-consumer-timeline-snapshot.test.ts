@@ -6,6 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { withTaskTimelineReadSnapshot } from '../../../../src/gate-runtime/timeline/task-events';
+import { readDependencyTimelineEvents } from '../../../../src/cli/commands/gate-review-handlers/result/review-dependency-timeline';
 import { readReviewDependencyTimelineEvents } from '../../../../src/gates/required-reviews/required-reviews-check-dependencies';
 import { getReviewLifecycleGuard } from '../../../../src/gates/review/review-lifecycle-guard';
 import { collectOrderedTimelineEvents } from '../../../../src/gates/rule-pack/rule-pack-timeline';
@@ -63,6 +64,8 @@ test('review lifecycle consumers share one authenticated timeline capture', () =
 
     const assertConsumers = () => {
         assert.equal(readReviewDependencyTimelineEvents(fixture.timelinePath).length, 4);
+        // record-review-result must reuse the guard's snapshot for output-copy authentication.
+        assert.equal(readDependencyTimelineEvents(fixture.timelinePath, { fromSnapshot: true }).length, 4);
         const rulePackViolations: string[] = [];
         assert.equal(collectOrderedTimelineEvents(fixture.timelinePath, rulePackViolations).length, 4);
         assert.deepEqual(rulePackViolations, []);

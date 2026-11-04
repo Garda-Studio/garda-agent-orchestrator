@@ -31,6 +31,7 @@ import { reconcileTimelineSummaryForTask } from '../../../../gate-runtime/timeli
 import * as gateHelpers from '../../../../gates/shared/helpers';
 import { resolveReviewScratchRoots } from '../../../../gates/review/review-scratch-paths';
 import { removeTaskReviewerInputCopies, resolveTaskReviewerInputCopiesDirectory } from '../../../../gates/review/review-prompt-artifact';
+import { removeTaskReviewCopies, resolveTaskReviewCopyDirectories } from '../../../../gates/review/review-copy-cleanup';
 import {
     readTaskQueueStatus,
     syncTaskQueueStatusDetailed,
@@ -384,7 +385,7 @@ export function resolveTaskResetScope(options: {
         }
     }
 
-    for (const candidateReviewTempDir of reviewTempDirs) {
+    for (const candidateReviewTempDir of [...reviewTempDirs, ...resolveTaskReviewCopyDirectories(repoRoot, taskId)]) {
         if (pathExists(candidateReviewTempDir)) {
             artifacts.push({ path: candidateReviewTempDir, type: 'review-temp-dir' });
         }
@@ -821,6 +822,7 @@ function runTaskResetWithoutOneAction(options: RunTaskResetOptions, oneActionAut
             deleteDirectoryIfExists(reviewTempDir);
         }
         removeTaskReviewerInputCopies({ repoRoot, taskId });
+        removeTaskReviewCopies({ repoRoot, taskId });
         return { syncResult: syncTaskQueueStatusDetailed(repoRoot, taskId, targetStatus), removedPendingFollowUpTaskIds };
     }).result;
 

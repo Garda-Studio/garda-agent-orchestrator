@@ -1,19 +1,22 @@
 import * as fs from 'node:fs';
+import { readTaskTimelineJsonlEntries } from '../../../../gate-runtime/timeline/task-events-helpers';
 import { rememberReviewTimelineSource } from '../../../../gates/review/review-artifact-recovery';
 import {
     type ReviewDependencyTimelineEvent
 } from '../../../../gates/review/review-dependencies';
 
-export function readDependencyTimelineEvents(timelinePath: string): ReviewDependencyTimelineEvent[] {
+export function readDependencyTimelineEvents(timelinePath: string, options?: { fromSnapshot: boolean }): ReviewDependencyTimelineEvent[] {
     if (!fs.existsSync(timelinePath) || !fs.statSync(timelinePath).isFile()) {
         return [];
     }
-    const events = fs.readFileSync(timelinePath, 'utf8')
-        .split('\n')
-        .filter((line) => line.trim().length > 0)
-        .flatMap((line, sequence) => {
+    const records: Array<Readonly<Record<string, unknown>> | null> = options?.fromSnapshot
+        ? readTaskTimelineJsonlEntries(timelinePath).filter(entry => entry.rawLine.trim().length > 0).map(entry => entry.record)
+        : fs.readFileSync(timelinePath, 'utf8').split('\n').filter(line => line.trim().length > 0).map(line => {
+            try { return JSON.parse(line) as Record<string, unknown>; } catch { return null; }
+        });
+    const events = records.flatMap((parsed, sequence) => {
+            if (parsed === null) return [];
             try {
-                const parsed = JSON.parse(line) as Record<string, unknown>;
                 const details = parsed.details && typeof parsed.details === 'object' && !Array.isArray(parsed.details)
                     ? parsed.details as Record<string, unknown>
                     : null;

@@ -43,7 +43,7 @@ test('real review gates keep the unaffected result and restore a corrupt output'
                             'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/test/reviewer-launch.json'), 'utf8')) as {
                                 review_output_sha256: string; review_output_path: string;
                             };
-                        const copy = path.join(root, 'garda-agent-orchestrator/runtime/tmp/.reviewer-output-cache', launch.review_output_sha256);
+                        const copy = path.join(root, 'garda-agent-orchestrator/runtime/tmp/.reviewer-output-cache/T-WALK', launch.review_output_sha256);
                         // Model a previous restoration followed by a retry: the file's new mtime is not its original authorship time.
                         fs.copyFileSync(copy, launch.review_output_path);
                         const retouched = new Date(Date.now() + 60_000);
@@ -63,7 +63,7 @@ test('real review gates keep the unaffected result and restore a corrupt output'
                         const launch = JSON.parse(fs.readFileSync(path.join(root,
                             'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/test/reviewer-launch.json'), 'utf8')) as { review_output_sha256: string };
                         assert.match(launch.review_output_sha256, /^[a-f0-9]{64}$/u);
-                        const copy = path.join(root, 'garda-agent-orchestrator/runtime/tmp/.reviewer-output-cache', launch.review_output_sha256);
+                        const copy = path.join(root, 'garda-agent-orchestrator/runtime/tmp/.reviewer-output-cache/T-WALK', launch.review_output_sha256);
                         if (kind === 'missing') fs.unlinkSync(copy); else fs.writeFileSync(copy, 'tampered');
                     }
                     return false;

@@ -818,15 +818,18 @@ describe('runTaskResetCommand — RESET_COMPLETE', () => {
         }
     });
 
-    it('removes only this task\'s reviewer-input copies and keeps another active task\'s copies', () => {
+    it('removes this task\'s reviewer copies and keeps another active task\'s copies', () => {
         const { repoRoot, eventsRoot, reviewsRoot, taskId } = buildFakeRepo({ hasEventsFile: true });
         const cacheRoot = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp', '.reviewer-input-cache');
         const digest = 'b'.repeat(64);
         const own = path.join(cacheRoot, taskId, digest);
         const other = path.join(cacheRoot, 'T-OTHER', digest);
         const unscoped = path.join(cacheRoot, digest);
+        const extraRoots = ['.reviewer-output-cache', '.review-context-cache'].map(name => path.join(path.dirname(cacheRoot), name));
+        const extraOwn = extraRoots.map(root => path.join(root, taskId, digest));
+        const extraOther = extraRoots.map(root => path.join(root, 'T-OTHER', digest));
         try {
-            for (const file of [own, other, unscoped]) {
+            for (const file of [own, other, unscoped, ...extraOwn, ...extraOther]) {
                 fs.mkdirSync(path.dirname(file), { recursive: true });
                 fs.writeFileSync(file, 'copy\n', 'utf8');
             }
@@ -837,6 +840,8 @@ describe('runTaskResetCommand — RESET_COMPLETE', () => {
             assert.ok(!fs.existsSync(path.dirname(own)), 'this task\'s copies are removed');
             assert.ok(fs.existsSync(other), 'another task keeps its copies');
             assert.ok(!fs.existsSync(unscoped), 'unscoped copies of the earlier layout belong to no task and are removed');
+            for (const file of extraOwn) assert.ok(!fs.existsSync(file), 'this task\'s output and context copies are removed');
+            for (const file of extraOther) assert.ok(fs.existsSync(file), 'another task keeps its output and context copies');
         } finally {
             cleanup(repoRoot);
         }
