@@ -279,6 +279,11 @@ async function restartAfterSharedHelperFix(task: ReadyTask): Promise<void> {
     const restarted = await runRestartReviewCycleCommand({ repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath,
         changedFiles: FILES, reviewType: 'test', emitMetrics: false, impactAnalysis: FIX_IMPACT_ANALYSIS });
     assert.equal(restarted.exitCode, 0, restarted.outputLines.join('\n'));
+    const refreshed = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as {
+        effective_review_snapshot: { inputs: { task_intent: string } };
+    };
+    assert.equal(refreshed.effective_review_snapshot.inputs.task_intent, 'Update the displayed total',
+        'the restart keeps the classified intent even when the TASK.md title differs');
 }
 
 async function rejectReport(task: ReadyTask, lane: string): Promise<{
@@ -450,6 +455,7 @@ describe('cli/commands/gates – evidence-only review restart', () => {
                 const route = resolveNextStepAfterEffects(task.taskId, task.repoRoot);
                 assertEvidenceOnlyRoute(route, 'test');
                 assert.match(route.reason, /repeats only 'test', preserving passed receipts/u);
+                assert.match(route.commands[0].command, /--task-intent ["']Update the displayed total["']/u);
                 await runOfferedRestart(task, route.commands[0].command);
 
                 const cycle = readCycle(task);

@@ -1233,9 +1233,10 @@ function loadPostPreflightRulePack(
     preflightPath: string,
     ensurePreflightClassified = true,
     artifactPath = '',
-    taskModePath = ''
+    taskModePath = '',
+    options: { synchronizeScope?: boolean } = {}
 ) {
-    synchronizePreflightWithMaterializedScope(repoRoot, preflightPath);
+    if (options.synchronizeScope !== false) synchronizePreflightWithMaterializedScope(repoRoot, preflightPath);
     if (ensurePreflightClassified) {
         appendPreflightClassifiedEvent(repoRoot, taskId, preflightPath);
     }

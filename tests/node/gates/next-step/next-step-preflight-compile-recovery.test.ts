@@ -281,6 +281,7 @@ function writePreflight(
         reviewPolicyMode?: string;
         changedFiles?: string[];
         includeDomainScopeFingerprints?: boolean;
+        taskIntent?: string;
     } = {}
 ): string {
     const preflightPath = path.join(reviewsRoot(repoRoot), `${taskId}-preflight.json`);
@@ -297,6 +298,7 @@ function writePreflight(
     const reviewPolicyMode = options.reviewPolicyMode || 'code_first_optional';
     writeJson(preflightPath, {
         task_id: taskId,
+        ...(options.taskIntent ? { task_intent: options.taskIntent } : {}),
         detection_source: snapshot.detection_source,
         mode: 'FULL_PATH',
         scope_category: 'code',
@@ -940,12 +942,12 @@ describe('gates/next-step preflight compile recovery', () => {
     it('routes refreshed preflight after a closed cycle to restart-coherent-cycle before downstream gates', () => {
         const repoRoot = makeTempRepo();
         seedStartedTask(repoRoot, TASK_ID);
-        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS }, { taskIntent: 'Classified coherent-cycle task' });
         seedCompilePass(repoRoot, TASK_ID);
         seedReviewGatePass(repoRoot, TASK_ID);
         seedDocImpactPass(repoRoot, TASK_ID);
 
-        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS }, { taskIntent: 'Classified coherent-cycle task' });
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
 
@@ -955,9 +957,9 @@ describe('gates/next-step preflight compile recovery', () => {
         assert.ok(result.commands[0].command.includes('gate restart-coherent-cycle'));
         assert.ok(result.commands[0].command.includes('--preflight-path'));
         assert.ok(result.commands[0].command.includes(
-            "--task-intent 'Make next-step output executable in tests'"
-        ));
-        assert.ok(!result.commands[0].command.includes("--task-intent 'Seeded next-step task'"));
+            "--task-intent 'Classified coherent-cycle task'"
+        ), result.commands[0].command);
+        assert.ok(!result.commands[0].command.includes("--task-intent 'Make next-step output executable in tests'"));
     });
 
     it('prints operator confirmation placeholders for protected coherent-cycle restart commands', () => {
@@ -977,19 +979,19 @@ describe('gates/next-step preflight compile recovery', () => {
             orchestratorWork: true,
             plannedChangedFiles: ['src/app.ts']
         }));
-        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS }, { taskIntent: 'Classified coherent-cycle task' });
         seedCompilePass(repoRoot, TASK_ID);
         seedReviewGatePass(repoRoot, TASK_ID);
         seedDocImpactPass(repoRoot, TASK_ID);
 
-        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS }, { taskIntent: 'Classified coherent-cycle task' });
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
         const command = result.commands[0].command;
 
         assert.equal(result.next_gate, 'restart-coherent-cycle');
         assert.ok(command.includes('gate restart-coherent-cycle'));
-        assert.ok(command.includes("--task-intent 'Make next-step output executable in tests'"));
+        assert.ok(command.includes("--task-intent 'Classified coherent-cycle task'"), command);
         assert.ok(!command.includes("--task-intent 'Restart protected coherent cycle'"));
         assert.ok(command.includes('--operator-confirmed yes'));
         assert.ok(command.includes("--operator-confirmed-at-utc '<ISO-8601 timestamp>'"));

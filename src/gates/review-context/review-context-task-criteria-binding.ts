@@ -1,29 +1,38 @@
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { cloneFrozenJson } from '../../core/immutable-json';
+import { readTaskQueueEntries } from '../../core/task-queue-read';
 import { createInvocationReadMemoKey, memoizeInvocationRead } from '../../core/invocation-read-observation';
 import { TASK_QUEUE_FILENAME } from '../../core/orchestration-constants';
 import { parseTaskMdTableRow } from '../../core/task-md-table';
 import { stringSha256 } from '../../gate-runtime/hash';
 import { readReviewTaskCard } from './review-context-task-card';
+import { listTaskOperatorDecisionLines } from './review-context-task-decisions';
+import { taskCriteriaNotes } from './review-context-workflow-notes';
 import { readReviewValidationBytes } from './review-validation-invocation';
 
 /**
  * The task criteria a review was judged against: the task's own TASK.md row text (title and notes, every
- * row with the task id), the task intent the preflight was classified with, and the acceptance criteria of
- * the task card the row links. Status, owner, dates and other tasks' rows are workflow bookkeeping, not
- * criteria. Text keeps its case; only whitespace (line endings, runs, padding) and Unicode composition are
- * normalized, so a reworded, re-cased or moved criterion always changes the fingerprint.
+ * row with the task id), the task intent the preflight was classified with, the whole task-card section the
+ * row links (the reviewer is given that section, whatever form its criteria take) and this task's own
+ * operator-decision entries in TASK.md. Status, owner, dates, other tasks' rows and decisions are workflow
+ * bookkeeping, not criteria. Authenticated follow-up and repair-handoff notes written by Garda are also
+ * bookkeeping. Text keeps its case; only whitespace (line endings, runs, padding) and Unicode
+ * composition are normalized, so a reworded, re-cased or moved criterion always changes the fingerprint.
  */
 export interface TaskCriteriaBinding {
     schema: typeof TASK_CRITERIA_BINDING_SCHEMA;
     task_id: string;
     task_rows: Array<{ title: string; notes: string }>;
     task_intent: string;
-    task_card_acceptance_criteria: string[];
+    /** The linked task-card section: its path and the sha256 of its whitespace-normalized text. */
+    task_card: { path: string; section_sha256: string } | null;
+    /** This task's operator-decision lines, whitespace-normalized, in TASK.md order. */
+    task_operator_decisions: Array<{ text: string; in_section: boolean }>;
     sha256: string;
 }
 
-export const TASK_CRITERIA_BINDING_SCHEMA = 'garda.task-criteria-binding.v1';
+export const TASK_CRITERIA_BINDING_SCHEMA = 'garda.task-criteria-binding.v2';
 
 export function normalizeTaskCriteriaText(value: unknown): string {
     return String(value ?? '').normalize('NFC').replace(/\s+/gu, ' ').trim();
@@ -35,45 +44,95 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function digestTaskCriteria(binding: Omit<TaskCriteriaBinding, 'sha256'>): string {
     return stringSha256(JSON.stringify([
-        binding.schema, binding.task_id, binding.task_rows.map((row) => [row.title, row.notes]),
-        binding.task_intent, binding.task_card_acceptance_criteria
+        binding.schema, binding.task_id, binding.task_rows.map((row) => [row.title, row.notes]), binding.task_intent,
+        binding.task_card ? [binding.task_card.path, binding.task_card.section_sha256] : null,
+        binding.task_operator_decisions.map((entry) => [entry.text, entry.in_section])
     ]))!;
 }
 
-/** The intent a preflight was classified with (`classify-change --task-intent`). */
-export function resolvePreflightTaskIntent(preflight: Record<string, unknown> | null | undefined): string {
+/** The original classified text is needed when classifying the restart again. */
+function readPreflightTaskIntent(preflight: Record<string, unknown> | null | undefined): string {
     const snapshot = isRecord(preflight?.effective_review_snapshot) ? preflight.effective_review_snapshot : null;
     const inputs = isRecord(snapshot?.inputs) ? snapshot.inputs : null;
-    return normalizeTaskCriteriaText(inputs?.task_intent ?? preflight?.task_intent ?? preflight?.taskIntent ?? '');
+    return String(inputs?.task_intent ?? preflight?.task_intent ?? preflight?.taskIntent ?? '').trim();
 }
 
-function readTaskCriteriaRows(repoRoot: string, taskId: string): TaskCriteriaBinding['task_rows'] {
-    let text: string;
+/** The normalized classified intent used by the criteria fingerprint. */
+export function resolvePreflightTaskIntent(preflight: Record<string, unknown> | null | undefined): string {
+    return normalizeTaskCriteriaText(readPreflightTaskIntent(preflight));
+}
+
+/**
+ * Preserve the intent of the existing preflight on restart. The task title and summary are fallbacks for
+ * cases without a readable classified intent; neither may replace an intent already used by the reviews.
+ */
+export function resolveRestartTaskIntent(options: {
+    repoRoot: string;
+    taskId: string;
+    preflight?: Record<string, unknown> | null;
+    taskMode?: { task_summary?: unknown } | null;
+}): string {
+    const classifiedIntent = readPreflightTaskIntent(options.preflight);
+    if (classifiedIntent) return classifiedIntent;
+    let title = '';
     try {
-        text = readReviewValidationBytes(path.join(repoRoot, TASK_QUEUE_FILENAME)).toString('utf8');
+        title = String(readTaskQueueEntries(options.repoRoot).get(options.taskId)?.title || '').trim();
+    } catch {
+        title = '';
+    }
+    return title || String(options.taskMode?.task_summary || '').trim();
+}
+
+/** `resolveRestartTaskIntent` for a preflight known by path; an unreadable preflight is skipped. */
+export function resolveRestartTaskIntentFromPreflightPath(repoRoot: string, taskId: string, preflightPath: string | null | undefined,
+    taskMode?: { task_summary?: unknown } | null): string {
+    let preflight: Record<string, unknown> | null = null;
+    try {
+        const parsed: unknown = preflightPath ? JSON.parse(fs.readFileSync(path.resolve(repoRoot, preflightPath), 'utf8')) : null;
+        preflight = isRecord(parsed) ? parsed : null;
+    } catch {
+        preflight = null;
+    }
+    return resolveRestartTaskIntent({ repoRoot, taskId, preflight, taskMode });
+}
+
+function readTaskQueueText(repoRoot: string): string | null {
+    try {
+        return readReviewValidationBytes(path.join(repoRoot, TASK_QUEUE_FILENAME)).toString('utf8');
     } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
         throw error;
     }
+}
+
+function readTaskCriteriaRows(repoRoot: string, text: string, taskId: string): TaskCriteriaBinding['task_rows'] {
     return text.split(/\r?\n/u)
         .map((line) => parseTaskMdTableRow(line))
         .filter((cells) => cells.length >= 9 && cells[0].trimmed === taskId)
-        .map((cells) => ({ title: normalizeTaskCriteriaText(cells[4].trimmed), notes: normalizeTaskCriteriaText(cells[8].trimmed) }))
+        .map((cells) => ({ title: normalizeTaskCriteriaText(cells[4].trimmed),
+            notes: normalizeTaskCriteriaText(taskCriteriaNotes(repoRoot, taskId, cells[8].trimmed)) }))
         .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
 }
 
-interface TaskCriteriaSources { task_rows: TaskCriteriaBinding['task_rows']; task_card_acceptance_criteria: string[] }
-const TASK_CRITERIA_SOURCES = createInvocationReadMemoKey<TaskCriteriaSources>('task-criteria-sources-v1');
+type TaskCriteriaSources = Pick<TaskCriteriaBinding, 'task_rows' | 'task_card' | 'task_operator_decisions'>;
+const TASK_CRITERIA_SOURCES = createInvocationReadMemoKey<TaskCriteriaSources>('task-criteria-sources-v2');
 
-/** TASK.md rows and linked-card acceptance criteria, read once per observed invocation. */
+/** TASK.md rows and decisions and the linked task-card section, read once per observed invocation. */
 function readTaskCriteriaSources(repoRoot: string, taskId: string): TaskCriteriaSources {
-    const sources = memoizeInvocationRead(TASK_CRITERIA_SOURCES, JSON.stringify([path.resolve(repoRoot), taskId]), () => cloneFrozenJson({
-        task_rows: taskId ? readTaskCriteriaRows(repoRoot, taskId) : [],
-        task_card_acceptance_criteria: (readReviewTaskCard(repoRoot, taskId || null)?.acceptance_criteria ?? []).map(normalizeTaskCriteriaText)
-    })).value;
+    const sources = memoizeInvocationRead(TASK_CRITERIA_SOURCES, JSON.stringify([path.resolve(repoRoot), taskId]), () => {
+        const queueText = taskId ? readTaskQueueText(repoRoot) : null;
+        const card = readReviewTaskCard(repoRoot, taskId || null);
+        return cloneFrozenJson({
+            task_rows: queueText === null ? [] : readTaskCriteriaRows(repoRoot, queueText, taskId),
+            task_card: card ? { path: card.path, section_sha256: stringSha256(normalizeTaskCriteriaText(card.section))! } : null,
+            task_operator_decisions: queueText === null ? [] : listTaskOperatorDecisionLines(queueText, taskId)
+                .map((entry) => ({ text: normalizeTaskCriteriaText(entry.line), in_section: entry.in_section }))
+        });
+    }).value;
     return {
         task_rows: sources.task_rows.map((row) => ({ title: row.title, notes: row.notes })),
-        task_card_acceptance_criteria: [...sources.task_card_acceptance_criteria]
+        task_card: sources.task_card ? { path: sources.task_card.path, section_sha256: sources.task_card.section_sha256 } : null,
+        task_operator_decisions: sources.task_operator_decisions.map((entry) => ({ text: entry.text, in_section: entry.in_section }))
     };
 }
 
@@ -90,23 +149,29 @@ export function computeTaskCriteriaBinding(options: {
         task_id: taskId,
         task_rows: sources.task_rows,
         task_intent: resolvePreflightTaskIntent(options.preflight),
-        task_card_acceptance_criteria: sources.task_card_acceptance_criteria
+        task_card: sources.task_card,
+        task_operator_decisions: sources.task_operator_decisions
     };
     return { ...unsigned, sha256: digestTaskCriteria(unsigned) };
 }
 
-/** A recorded binding whose digest matches its own fields, or null for a missing or altered one. */
+/** A recorded binding whose digest matches its own fields, or null for a missing, older-schema or altered one. */
 export function readTaskCriteriaBinding(value: unknown): TaskCriteriaBinding | null {
     if (!isRecord(value) || value.schema !== TASK_CRITERIA_BINDING_SCHEMA || typeof value.task_id !== 'string'
         || typeof value.task_intent !== 'string' || !Array.isArray(value.task_rows)
-        || !Array.isArray(value.task_card_acceptance_criteria) || typeof value.sha256 !== 'string') return null;
+        || !Array.isArray(value.task_operator_decisions) || typeof value.sha256 !== 'string') return null;
     const rows = value.task_rows.map((row) => isRecord(row) && typeof row.title === 'string' && typeof row.notes === 'string'
         ? { title: row.title, notes: row.notes } : null);
-    const acceptance = value.task_card_acceptance_criteria;
-    if (rows.some((row) => !row) || acceptance.some((entry) => typeof entry !== 'string')) return null;
+    const decisions = value.task_operator_decisions.map((entry) => isRecord(entry) && typeof entry.text === 'string'
+        && typeof entry.in_section === 'boolean' ? { text: entry.text, in_section: entry.in_section } : null);
+    const card = value.task_card === null ? null
+        : isRecord(value.task_card) && typeof value.task_card.path === 'string' && typeof value.task_card.section_sha256 === 'string'
+            ? { path: value.task_card.path, section_sha256: value.task_card.section_sha256 } : undefined;
+    if (rows.some((row) => !row) || decisions.some((entry) => !entry) || card === undefined) return null;
     const unsigned: Omit<TaskCriteriaBinding, 'sha256'> = {
         schema: TASK_CRITERIA_BINDING_SCHEMA, task_id: value.task_id, task_intent: value.task_intent,
-        task_rows: rows as TaskCriteriaBinding['task_rows'], task_card_acceptance_criteria: acceptance as string[]
+        task_rows: rows as TaskCriteriaBinding['task_rows'], task_card: card,
+        task_operator_decisions: decisions as TaskCriteriaBinding['task_operator_decisions']
     };
     return digestTaskCriteria(unsigned) === value.sha256.toLowerCase() ? { ...unsigned, sha256: value.sha256.toLowerCase() } : null;
 }
@@ -141,8 +206,8 @@ export function getReviewContextTaskCriteriaViolation(options: {
         return `Task criteria for '${options.taskId}' cannot be read: ${error instanceof Error ? error.message : String(error)}`;
     }
     if (!hasTaskCriteriaChanged(options.reviewContext.task_criteria_binding, current)) return null;
-    return `Task criteria changed since this review context was built (the task's TASK.md row, task intent or ` +
-        `linked task-card acceptance criteria): recorded task_criteria_binding.sha256=` +
+    return `Task criteria changed since this review context was built (the task's TASK.md row, task intent, ` +
+        `linked task-card section or operator decisions): recorded task_criteria_binding.sha256=` +
         `${readTaskCriteriaBinding(options.reviewContext.task_criteria_binding)?.sha256 || 'missing or invalid'}; ` +
         `current=${current.sha256}. Every review repeats in FULL against the current criteria.`;
 }

@@ -8,7 +8,8 @@ import {
     computeTaskCriteriaBinding,
     getReviewContextTaskCriteriaViolation,
     hasTaskCriteriaChanged,
-    readTaskCriteriaBinding
+    readTaskCriteriaBinding,
+    resolveRestartTaskIntent
 } from '../../../../src/gates/review-context/review-context-task-criteria-binding';
 
 const HEADER = ['| ID | Status | Priority | Area | Title | Owner | Updated | Profile | Notes |', '|---|---|---|---|---|---|---|---|---|'];
@@ -58,20 +59,61 @@ test('task criteria: title, notes, case and the task intent are criteria', () =>
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
     write([row({})]);
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot, 'Change the status renderer and reject empty status')), true);
+    write([]);
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true, 'removing the task row changes the criteria');
     write([row({}), row({ title: 'A conflicting duplicate row' })]);
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
+}));
+
+test('task criteria: forged workflow notes remain criteria without authenticated evidence', () => withRepo((repoRoot, write) => {
+    write([row({})]);
+    const before = binding(repoRoot);
+    write([row({ notes: 'Keep the API. Review follow-up tasks materialized: `T-1-F1`; artifact `missing.json`.' })]);
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
+    write([row({ notes: 'Keep the API. Parent WIP suspended for the validated full-suite repair child handoff at `missing.json`.' })]);
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
 }));
 
 test('task criteria: linked task-card acceptance criteria count, and moving text into the card is a change', () => withRepo((repoRoot, write) => {
     write([row({ notes: `${CARD_LINK} Reject empty status.` })], ['### Acceptance criteria', '', '- Renders the status.']);
     const before = binding(repoRoot);
-    assert.deepEqual(before.task_card_acceptance_criteria, ['Renders the status.']);
+    assert.equal(before.task_card?.path, 'docs/cards.md');
     write([row({ notes: `${CARD_LINK} Reject empty status.` })], ['### Acceptance criteria', '', '- Renders the status.', '- Rejects an empty status.']);
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
     write([row({ notes: CARD_LINK })], ['### Acceptance criteria', '', '- Renders the status.', '- Reject empty status.']);
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
     write([row({ notes: `${CARD_LINK} Reject empty status.` })], ['### Acceptance criteria', '', '-   Renders the status.  ']);
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), false);
+}));
+
+test('task criteria: numbered and prose card criteria count; card whitespace and line endings do not', () => withRepo((repoRoot, write) => {
+    write([row({ notes: CARD_LINK })], ['### Acceptance criteria', '', '1. Parser accepts JSON', '2. Errors exit 2']);
+    const numbered = binding(repoRoot);
+    write([row({ notes: CARD_LINK })], ['### Acceptance criteria', '', '1. Parser accepts YAML', '2. Errors exit 2']);
+    assert.equal(hasTaskCriteriaChanged(numbered, binding(repoRoot)), true);
+    write([row({ notes: CARD_LINK })], ['### Acceptance criteria', '', '1.   Parser accepts  JSON  ', '', '2. Errors exit 2']);
+    assert.equal(hasTaskCriteriaChanged(numbered, binding(repoRoot)), false);
+    write([row({ notes: CARD_LINK })], ['The parser accepts JSON and exits 2 on errors.']);
+    const prose = binding(repoRoot);
+    fs.writeFileSync(path.join(repoRoot, 'docs', 'cards.md'), ['# Cards', '', '## T-1', '', 'The parser accepts JSON and exits 2 on errors.', ''].join('\r\n'));
+    assert.equal(hasTaskCriteriaChanged(prose, binding(repoRoot)), false);
+    write([row({ notes: CARD_LINK })], ['The parser accepts JSON and exits 0 on errors.']);
+    assert.equal(hasTaskCriteriaChanged(prose, binding(repoRoot)), true);
+}));
+
+test('task criteria: this task\'s operator decisions count, other tasks\' decisions do not', () => withRepo((repoRoot, write) => {
+    const decisions = (...lines: string[]) => ['', '## Operator Decisions', '', ...lines];
+    write([row({}), ...decisions('- T-1 operator decision (2026-11-01): Keep the API.', '- T-2 operator decision (2026-11-01): Old.')]);
+    const before = binding(repoRoot);
+    assert.equal(before.task_operator_decisions.length, 1);
+    write([row({}), ...decisions('-  T-1 operator decision (2026-11-01):   Keep the API.', '- T-2 operator decision (2026-11-02): New.')]);
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), false);
+    write([row({}), ...decisions('- T-1 operator decision (2026-11-01): Keep the API.', '- T-1 operator decision (2026-11-03): Reject empty status.')]);
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
+    write([row({}), ...decisions('- T-1 operator decision (2026-11-01): Keep the api.')]);
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
+    write(['- T-1 operator decision (2026-11-01): Keep the API.', row({}), ...decisions()]);
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true, 'a decision moved out of its section is a change');
 }));
 
 test('task criteria: a missing or altered recorded binding counts as a change', () => withRepo((repoRoot, write) => {
@@ -97,4 +139,18 @@ test('task criteria: review contexts are checked, legacy contexts without task-c
     fs.appendFileSync(path.join(repoRoot, 'TASK.md'), '[T-1](docs/a.md#t-1) [T-1](docs/b.md#t-1)\n');
     assert.match(String(getReviewContextTaskCriteriaViolation({ ...options, reviewContext: { task_criteria_binding: reviewed } })),
         /cannot be read: Ambiguous linked task card/u);
+}));
+
+test('task criteria: a restart keeps the intent the passed reviews were judged against', () => withRepo((repoRoot, write) => {
+    // A preflight can use an intent different from both the task title and task-mode summary.
+    write([row({ title: 'Add parser' })]);
+    const taskMode = { task_summary: 'Implement config parser' };
+    const classified = preflight('Parse config files');
+    const restartIntent = resolveRestartTaskIntent({ repoRoot, taskId: 'T-1', preflight: classified, taskMode });
+    assert.equal(restartIntent, 'Parse config files');
+    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, 'Parse config files'), binding(repoRoot, restartIntent)), false);
+    assert.equal(resolveRestartTaskIntent({ repoRoot, taskId: 'T-1', preflight: null, taskMode }), 'Add parser');
+    // Without a TASK.md row: the preflight intent, then the task-mode summary.
+    assert.equal(resolveRestartTaskIntent({ repoRoot, taskId: 'T-9', preflight: preflight('Custom  intent'), taskMode }), 'Custom  intent');
+    assert.equal(resolveRestartTaskIntent({ repoRoot, taskId: 'T-9', preflight: null, taskMode }), 'Implement config parser');
 }));

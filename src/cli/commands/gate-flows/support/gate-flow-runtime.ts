@@ -14,6 +14,7 @@ import {
     type StartupEvidenceRecovery
 } from '../../../../gates/diagnostics/startup-evidence-recovery';
 import { buildCoherentCycleRestartCommand } from '../../../../gates/completion/completion-reporting';
+import { resolveRestartTaskIntentFromPreflightPath } from '../../../../gates/review-context/review-context-task-criteria-binding';
 import { buildGateCommandPrefix } from '../task-mode/task-mode-command-format';
 import { buildNextStepRecoveryCommand } from '../compile/compile-flow-shared-evidence';
 import { forEachJsonlLine } from '../../../../gate-runtime/task-events';
@@ -174,7 +175,8 @@ function formatStartupEvidenceRecoveryCommands(
     const preflightPath = String(params.preflightPath || '').trim();
     return preflightPath
         ? ` Command: ${buildCoherentCycleRestartCommand(params.repoRoot, params.taskId, gateHelpers.normalizePath(preflightPath),
-            String(params.taskModePath || '').trim() || null, null, null)}`
+            String(params.taskModePath || '').trim() || null, null, null,
+            { taskIntent: resolveRestartTaskIntentFromPreflightPath(params.repoRoot, params.taskId, preflightPath) })}`
         : ` Run ${buildNextStepRecoveryCommand(params.repoRoot, params.taskId)} for the exact restart-coherent-cycle command.`;
 }
 

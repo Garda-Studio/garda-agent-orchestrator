@@ -18,6 +18,7 @@ import type { ReviewRemediationDeltaClassification } from '../../../../../../src
 import { buildDefaultReviewRemediationModePolicy } from '../../../../../../src/policy/review-remediation-mode-policy';
 import { buildDefaultReviewRemediationRerunPolicy } from '../../../../../../src/policy/review-remediation-rerun-policy';
 import { DEFAULT_REVIEW_TRIGGER_POLICY } from '../../../../../../src/policy/review-trigger-policy';
+import { computeTaskCriteriaBinding } from '../../../../../../src/gates/review-context/review-context-task-criteria-binding';
 import { buildLeafTestDeltaClassification } from '../../../../gates/next-step/next-step-benchmark-remediation-fixture';
 
 // Reviewed task-scope files that stay byte-identical after the failed review.
@@ -51,8 +52,14 @@ function runRemediationScenario(options: {
     preflightTriggers: Record<string, unknown>;
     corruptPathsConfig?: boolean;
     invalidSecurityRegex?: boolean;
+    /** Writes task criteria sources and returns the review context the failed review ran against. */
+    reviewedContext?: (repoRoot: string) => Record<string, unknown>;
+    /** Edits made after the failed review, before the restart decides DELTA or FULL. */
+    afterFailedReview?: (repoRoot: string) => void;
+    taskCriteria?: { authenticated: string; current: string; currentTaskIntent?: string };
 }): ScenarioResult {
     const repoRoot = createTempRepo();
+    const reviewContext = options.reviewedContext?.(repoRoot);
     // The shared review-cycle fixture treats every file as a security trigger; use the shipped triggers instead.
     fs.copyFileSync(
         path.resolve('template/config/paths.json'),
@@ -84,7 +91,8 @@ function runRemediationScenario(options: {
         preflightPath,
         preflightSha256,
         profilePolicySnapshot,
-        unchangedScopeFiles: options.unchangedScopeFiles
+        unchangedScopeFiles: options.unchangedScopeFiles,
+        reviewContext
     });
     if (options.corruptPathsConfig) {
         fs.writeFileSync(path.join(getOrchestratorRoot(repoRoot), 'live', 'config', 'paths.json'), '{ "triggers": ', 'utf8');
@@ -109,6 +117,7 @@ function runRemediationScenario(options: {
         remediation_baseline_snapshot_path: immutableBaselinePath,
         remediation_baseline_snapshot_sha256: baselineSha256
     });
+    options.afterFailedReview?.(repoRoot);
     const decision = resolveRuntimeDecisionInputs({
         repoRoot,
         taskId: options.taskId,
@@ -125,8 +134,9 @@ function runRemediationScenario(options: {
         reviewTriggerPolicy: TRIGGER_POLICY,
         allowAuthenticatedDelta: true,
         preflightPayload,
-        authenticatedTaskCriteria: 'Fix the invoice rounding defect.',
-        currentTaskCriteria: 'Fix the invoice rounding defect.'
+        authenticatedTaskCriteria: options.taskCriteria?.authenticated ?? 'Fix the invoice rounding defect.',
+        currentTaskCriteria: options.taskCriteria?.current ?? 'Fix the invoice rounding defect.',
+        currentTaskIntent: options.taskCriteria?.currentTaskIntent
     });
     return { repoRoot, taskId: options.taskId, reviewType: options.reviewType, requiredReviews: options.requiredReviews, decision };
 }
@@ -383,4 +393,99 @@ for (const broken of ['unreadable', 'invalid-regex'] as const) test('documents-o
             requiredReviews: result.requiredReviews, reviewExecutionPolicyMode: 'strict_sequential' });
         assert.ok(decision.lane_decisions.every((lane) => lane.invalidated && lane.mode === 'FULL'));
     } finally { cleanup(result); }
+});
+
+// After a failed review, task criteria follow the one rule of the passed-review path: the binding recorded in the
+// review context the failed review ran against, compared with the current criteria under the restart's intent.
+const CRITERIA_TASK_TITLE = 'Fix the invoice rounding';
+const CRITERIA_TASK_SUMMARY = 'Implement invoice rounding fix';
+
+function writeCriteriaSources(repoRoot: string, taskId: string, criteria: string[] | null): void {
+    fs.writeFileSync(path.join(repoRoot, 'TASK.md'), [
+        '| ID | Status | Priority | Area | Title | Owner | Updated | Profile | Notes |',
+        '|---|---|---|---|---|---|---|---|---|',
+        `| ${taskId} | IN_PROGRESS | P1 | billing | ${CRITERIA_TASK_TITLE} | me | 2026-11-04 | default | ${criteria ? `[${taskId}](docs/cards.md#${taskId.toLowerCase()})` : 'Keep two decimals.'} |`,
+        ''
+    ].join('\n'), 'utf8');
+    if (!criteria) return;
+    fs.mkdirSync(path.join(repoRoot, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(repoRoot, 'docs', 'cards.md'), ['# Cards', '', `## ${taskId}`, '', ...criteria, ''].join('\n'), 'utf8');
+}
+
+function criteriaScenario(taskId: string, options: {
+    recordBinding: boolean;
+    afterFailedReview?: (repoRoot: string) => void;
+    taskCriteria?: { authenticated: string; current: string };
+}): ScenarioResult {
+    return runRemediationScenario({
+        taskId,
+        reviewType: 'code',
+        remediatedFile: 'src/invoice.ts',
+        requiredReviews: { code: true, test: true },
+        preflightTriggers: {},
+        reviewedContext: (repoRoot) => {
+            // Contexts from before the binding field are exercised without a linked card, as such tasks had none.
+            writeCriteriaSources(repoRoot, taskId, options.recordBinding
+                ? ['### Acceptance criteria', '', '1. Rounds half up', '2. Keeps two decimals'] : null);
+            return options.recordBinding
+                ? { task_criteria_binding: computeTaskCriteriaBinding({ repoRoot, taskId, preflight: { task_intent: CRITERIA_TASK_TITLE } }) }
+                : { task_criteria: { task_intent: { source: 'preflight' } } };
+        },
+        afterFailedReview: options.afterFailedReview,
+        // The restart reclassifies with the intent the failed review's preflight was classified with.
+        taskCriteria: { ...(options.taskCriteria ?? { authenticated: CRITERIA_TASK_SUMMARY, current: CRITERIA_TASK_TITLE }),
+            currentTaskIntent: CRITERIA_TASK_TITLE }
+    });
+}
+
+const changeNumberedCriteria = (repoRoot: string) => fs.writeFileSync(path.join(repoRoot, 'docs', 'cards.md'),
+    fs.readFileSync(path.join(repoRoot, 'docs', 'cards.md'), 'utf8').replace('Rounds half up', 'Rounds half even'), 'utf8');
+
+test('after a failed review, unchanged recorded criteria keep DELTA even when the task-mode summary differs from the intent', () => {
+    const result = criteriaScenario('T-criteria-failed-unchanged', { recordBinding: true });
+    try {
+        assertDelta(result);
+        assert.equal(result.decision.modePolicyValidationInputs?.taskCriteriaChanged, false);
+    } finally {
+        cleanup(result);
+    }
+});
+
+test('after a failed review, changed numbered card criteria repeat every review in FULL', () => {
+    const result = criteriaScenario('T-criteria-failed-changed', { recordBinding: true, afterFailedReview: changeNumberedCriteria });
+    try {
+        assertFull(result, /task_criteria_or_policy|task criteria/iu);
+        assert.equal(result.decision.modePolicyValidationInputs?.taskCriteriaChanged, true);
+    } finally {
+        cleanup(result);
+    }
+});
+
+test('after a failed review, whitespace-only card edits keep DELTA', () => {
+    const result = criteriaScenario('T-criteria-failed-whitespace', {
+        recordBinding: true,
+        afterFailedReview: (repoRoot) => fs.writeFileSync(path.join(repoRoot, 'docs', 'cards.md'),
+            fs.readFileSync(path.join(repoRoot, 'docs', 'cards.md'), 'utf8').replace('1. Rounds half up', '1.  Rounds   half up  ')
+                .replace(/\n/gu, '\r\n'), 'utf8')
+    });
+    try {
+        assertDelta(result);
+    } finally {
+        cleanup(result);
+    }
+});
+
+test('after a failed review, a context without a criteria binding keeps the older comparison', () => {
+    const summaryChanged = criteriaScenario('T-criteria-failed-legacy-summary', { recordBinding: false });
+    const unchanged = criteriaScenario('T-criteria-failed-legacy-unchanged', {
+        recordBinding: false, taskCriteria: { authenticated: CRITERIA_TASK_SUMMARY, current: CRITERIA_TASK_SUMMARY }
+    });
+    try {
+        // The older comparison: the task-mode summary against the restart's intent.
+        assertFull(summaryChanged, /task_criteria_or_policy|task criteria/iu);
+        assertDelta(unchanged);
+    } finally {
+        cleanup(summaryChanged);
+        cleanup(unchanged);
+    }
 });

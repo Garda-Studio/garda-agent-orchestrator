@@ -9,11 +9,11 @@
 - A small fix carried through another review restart can keep its DELTA review against the tree that reviewer actually saw.
 - Lost or damaged review files now lead to recovery for the affected review instead of repeated gate failures. Recoverable reviewer inputs keep the same reviewer; damaged immutable history gives the operator exact repair or reset guidance.
 
-- Corrupt preflight evidence now produces a recoverable gate refusal. A lost or damaged startup check file (handshake or shell smoke) is rebuilt by Garda: before change classification by repeating the startup checks, after it through `restart-coherent-cycle`, which keeps passed reviews. Only a damaged task history still needs the operator.
+- Corrupt preflight evidence now produces a recoverable gate refusal. A lost or damaged startup check file (handshake or shell smoke) is rebuilt by Garda: before change classification by repeating the startup checks, after it through `restart-coherent-cycle`, which keeps passed reviews. Every restart command now names the task intent the change was classified with, so a restart no longer repeats passed reviews when the task-mode summary differs from the `TASK.md` title. Only a damaged task history still needs the operator.
 
 - Restoring or syncing unchanged review files no longer interrupts a review cycle when their timestamps change. Changed or missing review evidence still blocks the task.
 
-- When a task's criteria change after its reviews passed (its `TASK.md` row, the task intent, or the acceptance criteria of its linked task card), every review now runs again in full instead of keeping the old results. Edits to other tasks' rows and whitespace-only changes keep the passed reviews.
+- When a task's criteria change after its reviews passed or after a review failed (its `TASK.md` row, the task intent, its operator decisions in `TASK.md`, or the text of its linked task card, whether the criteria there are bullets, a numbered list or plain prose), every review now runs again in full instead of keeping the old results. Edits to other tasks' rows, decisions or cards and whitespace-only changes keep the passed reviews.
 
 ### More languages and build tools
 

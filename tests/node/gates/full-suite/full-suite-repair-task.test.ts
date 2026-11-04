@@ -21,6 +21,7 @@ import { withTaskTimelineFileReadSnapshot } from '../../../../src/gate-runtime/t
 import { assertFullSuiteRepairParentWipPreserved } from '../../../../src/gates/parent-audit/parent-audit-full-suite-wip';
 import { readParentEvents } from '../../../../src/gates/parent-audit/parent-audit-auth';
 import { parentEventHash } from '../../../../src/gates/parent-audit/parent-audit-contract';
+import { computeTaskCriteriaBinding, hasTaskCriteriaChanged } from '../../../../src/gates/review-context/review-context-task-criteria-binding';
 import {
     acquireFilesystemLock,
     releaseFilesystemLock
@@ -316,6 +317,8 @@ describe('full-suite repair task materialization', () => {
 
     it('suspends staged, unstaged, and task-owned ignored scratch, then restores them', () => {
         const { repoRoot, preflightPath, fullSuitePath } = makeRepo();
+        const criteria = () => computeTaskCriteriaBinding({ repoRoot, taskId: TASK_ID, preflight: { task_intent: 'Repair the suite' } });
+        const beforeHandoff = criteria();
         const appPath = path.join(repoRoot, 'src', 'app.ts');
         fs.writeFileSync(appPath, 'export const value = 2;\n', 'utf8');
         runGit(repoRoot, ['add', 'src/app.ts']);
@@ -338,6 +341,16 @@ describe('full-suite repair task materialization', () => {
         assert.equal(materialized.status, 'MATERIALIZED', materialized.output_lines.join('\n'));
         assertOperatorNextActionOutput(materialized.output_lines, 'FULL_SUITE_REPAIR_TASK_MATERIALIZED');
         assert.ok(materialized.wip_manifest_path);
+        assert.equal(hasTaskCriteriaChanged(beforeHandoff, criteria()), false, 'the authenticated WIP note is bookkeeping');
+        const materializationBefore = fs.readFileSync(materialized.artifact_path, 'utf8');
+        try {
+            const altered = JSON.parse(materializationBefore) as Record<string, unknown>;
+            altered.wip_manifest_sha256 = '0'.repeat(64);
+            writeJson(materialized.artifact_path, altered);
+            assert.equal(hasTaskCriteriaChanged(beforeHandoff, criteria()), true, 'a changed handoff artifact fails closed');
+        } finally {
+            fs.writeFileSync(materialized.artifact_path, materializationBefore);
+        }
         assert.equal(normalizeNewlines(fs.readFileSync(appPath, 'utf8')), 'export const value = 1;\n');
         assert.equal(runGit(repoRoot, ['diff', '--name-only']).trim(), '');
         assert.equal(runGit(repoRoot, ['diff', '--name-only', '--cached']).trim(), '');

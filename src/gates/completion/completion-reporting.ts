@@ -81,7 +81,8 @@ export function buildReviewCycleRestartCommand(
     preflightPath: string,
     taskModePath: string | null,
     commandsPath: string | null,
-    outputFiltersPath: string | null
+    outputFiltersPath: string | null,
+    taskIntent: string | null = null
 ): string {
     const cliPrefix = isOrchestratorSourceCheckout(repoRoot)
         ? getSourceCliCommand()
@@ -93,6 +94,10 @@ export function buildReviewCycleRestartCommand(
         `--preflight-path ${quotePowerShellCliValue(preflightPath)}`,
         `--impact-analysis ${quotePowerShellCliValue(REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE)}`
     ];
+    const restartTaskIntent = String(taskIntent || '').trim();
+    if (restartTaskIntent) {
+        parts.push(`--task-intent ${quotePowerShellCliValue(restartTaskIntent)}`);
+    }
     if (taskModePath) {
         parts.push(`--task-mode-path ${quotePowerShellCliValue(taskModePath)}`);
     }

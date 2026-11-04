@@ -1,3 +1,4 @@
+import { resolveRestartTaskIntentFromPreflightPath } from '../review-context/review-context-task-criteria-binding';
 import * as path from 'node:path';
 import {
     computeProtectedSnapshotDigest,
@@ -87,7 +88,6 @@ import {
     resolveCompletionReviewTrustSummary
 } from './completion-required-review-evidence';
 import { collectFullSuiteValidationEvidence } from './completion-full-suite-evidence';
-import { readTaskQueueEntries } from '../../core/task-queue-read';
 
 export { detectCodeChanged, preflightRequiresAnyReview } from '../preflight';
 
@@ -650,8 +650,10 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
 
     const status = errors.length > 0 ? 'FAILED' : 'PASSED';
     const outcome = errors.length > 0 ? 'FAIL' : 'PASS';
+    // The intent next-step classifies the task with: a restart then keeps the passed reviews' criteria binding.
     const currentTaskIntent = resolvedTaskId
-        ? readTaskQueueEntries(repoRoot).get(resolvedTaskId)?.title || taskModeEvidence.task_summary
+        ? resolveRestartTaskIntentFromPreflightPath(repoRoot, resolvedTaskId, preflightPath, taskModeEvidence)
+            || taskModeEvidence.task_summary
         : taskModeEvidence.task_summary;
     const coherentCycleRestartCommand = (stageSequence.violations.length > 0
         || startupEvidenceRecovery?.nextGate === 'restart-coherent-cycle') && resolvedTaskId
@@ -697,7 +699,8 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
             normalizePath(preflightPath),
             taskModeEvidence.evidence_path,
             compileCommandsPath,
-            compileOutputFiltersPath
+            compileOutputFiltersPath,
+            currentTaskIntent
         )
         : null;
 

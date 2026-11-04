@@ -1,3 +1,4 @@
+import { resolveRestartTaskIntent } from '../../../../gates/review-context/review-context-task-criteria-binding';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { FileRoleBindings } from '../../../../core/file-role-bindings';
@@ -212,7 +213,10 @@ export function resolveRuntimeReviewRemediationModeGuards(options: {
     remediationProductionChanged?: boolean;
     authenticatedTaskCriteria?: string | null;
     currentTaskCriteria?: string | null;
+    /** Task criteria changed: the shared binding rule, or the older card comparison when no binding was recorded. */
     linkedTaskCardChanged?: boolean;
+    /** The failed review's context recorded a criteria binding, which already compared the task intent. */
+    taskCriteriaBindingRecorded?: boolean;
 }): RuntimeReviewRemediationModeGuards {
     const protectedBoundarySignals = collectReviewRemediationProtectedBoundarySignals({
         changedFiles: options.remediationDeltaFiles,
@@ -222,8 +226,9 @@ export function resolveRuntimeReviewRemediationModeGuards(options: {
         protectedBoundarySignals.push('secret');
         protectedBoundarySignals.sort();
     }
-    const criteriaComparisonRequested = options.authenticatedTaskCriteria !== undefined
-        || options.currentTaskCriteria !== undefined;
+    // The older summary comparison stays only for a failed review whose context records no criteria binding.
+    const criteriaComparisonRequested = options.taskCriteriaBindingRecorded !== true
+        && (options.authenticatedTaskCriteria !== undefined || options.currentTaskCriteria !== undefined);
     const authenticatedTaskCriteria = String(options.authenticatedTaskCriteria || '').trim();
     const currentTaskCriteria = String(options.currentTaskCriteria || '').trim();
     const criteriaBindingChanged = criteriaComparisonRequested
@@ -271,6 +276,8 @@ export function resolveRuntimeDecisionInputs(options: {
     preflightPayload?: unknown;
     authenticatedTaskCriteria?: string | null;
     currentTaskCriteria?: string | null;
+    /** The intent the new preflight is classified with; enables the shared task-criteria binding rule. */
+    currentTaskIntent?: string | null;
     carriedInvalidatedReviewTypes?: readonly string[];
 }): {
     currentReviewType: string;
@@ -382,7 +389,8 @@ export function resolveRuntimeDecisionInputs(options: {
             );
             let deltaModeGuards: RuntimeReviewRemediationModeGuards | null = null;
             const resolveDeltaModeGuards = (remediationDeltaFiles: readonly string[], remediationDeltaLines: readonly string[],
-                fileDeltas: readonly ReviewRemediationFileDelta[] = [], redactedChangedLine = false, linkedTaskCardChanged = false) => {
+                fileDeltas: readonly ReviewRemediationFileDelta[] = [], redactedChangedLine = false, linkedTaskCardChanged = false,
+                taskCriteriaBindingRecorded = false) => {
                 const deltaTriggers = resolveRemediationDeltaReviewTriggers({
                     repoRoot: options.repoRoot,
                     remediationDeltaFiles,
@@ -401,7 +409,8 @@ export function resolveRuntimeDecisionInputs(options: {
                     ),
                     authenticatedTaskCriteria: options.authenticatedTaskCriteria,
                     currentTaskCriteria: options.currentTaskCriteria,
-                    linkedTaskCardChanged
+                    linkedTaskCardChanged,
+                    taskCriteriaBindingRecorded
                 });
                 if (deltaTriggers.classified) {
                     if (fileDeltas.length && fileDeltas.every((entry) => entry.operation === 'added' && entry.category === 'leaf_test')) {
@@ -423,6 +432,7 @@ export function resolveRuntimeDecisionInputs(options: {
                 structuralTestChangedLinesThreshold:
                     options.reviewTriggerPolicy.test_refactor_changed_lines_threshold,
                 isOrdinaryDocument: resolveOrdinaryDocumentTest(options.repoRoot, options.profilePolicySnapshot),
+                currentTaskIntent: options.currentTaskIntent,
                 modePolicy: modePolicyResolution.policy,
                 modePolicyLegacyFallback: modePolicyResolution.legacy_fallback,
                 consecutiveDeltaReviews,
@@ -658,10 +668,15 @@ export async function runRestartReviewCycleCommand(
         }
     );
     let remediationImpactAnalysis: ReviewRemediationImpactAnalysis;
-    const taskSummary = String(options.taskIntent || previousTaskMode.task_summary || '').trim();
+    // Reclassify with the current preflight's intent unless the agent names a new one.
+    const taskSummary = String(options.taskIntent || resolveRestartTaskIntent({
+        repoRoot, taskId: resolvedTaskId, preflight: previousPreflight.preflight, taskMode: previousTaskMode
+    }) || '').trim();
     if (!taskSummary) {
         throw new Error('Task intent could not be resolved for review-cycle restart.');
     }
+    // The older criteria comparison (failed-review contexts without a criteria binding) keeps its own inputs.
+    const legacyTaskCriteria = String(options.taskIntent || previousTaskMode.task_summary || '').trim();
     try {
         const orchestratorRoot = resolveOrchestratorRoot(repoRoot);
         const optionalSkillActivationSnapshot = readRestartOptionalSkillActivationSnapshot(
@@ -1099,7 +1114,8 @@ export async function runRestartReviewCycleCommand(
             remediationFixClassification, profilePolicySnapshot: previousTaskMode.profile_policy_snapshot,
             currentChangedFiles: scopeBoundary.currentChangedFiles, reviewTriggerPolicy,
             allowAuthenticatedDelta: true, preflightPayload: previousPreflight.preflight,
-            authenticatedTaskCriteria: previousTaskMode.task_summary, currentTaskCriteria: taskSummary
+            authenticatedTaskCriteria: previousTaskMode.task_summary, currentTaskCriteria: legacyTaskCriteria,
+            currentTaskIntent: taskSummary
         });
         const remediationRequiredReviewTypes = preflightDecisionInputs.classification.source === 'delta'
             ? preflightDecisionInputs.classification.delta.mode_policy_assessment?.full_review_types ?? [] : [];
@@ -1205,7 +1221,8 @@ export async function runRestartReviewCycleCommand(
             allowAuthenticatedDelta: true,
             preflightPayload: refreshedPreflight.preflight,
             authenticatedTaskCriteria: previousTaskMode.task_summary,
-            currentTaskCriteria: taskSummary,
+            currentTaskCriteria: legacyTaskCriteria,
+            currentTaskIntent: taskSummary,
             carriedInvalidatedReviewTypes
         });
         const preliminaryAuthoritativeDecisionWithoutPreflight = requireReadyAuthoritativeDecision(
