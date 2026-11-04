@@ -22,9 +22,11 @@ const TEST_ONLY_REVIEWS = {
 };
 
 /** A passed test review, then a TASK.md edit, then the review context is rebuilt for the current preflight. */
-async function rebuildAfterTaskQueueEdit(taskId: string, edit: (taskQueue: string) => string) {
+async function rebuildAfterTaskQueueEdit(taskId: string, edit: (taskQueue: string) => string,
+    options: { setup?: (repoRoot: string) => void; editRepo?: (repoRoot: string) => void } = {}) {
     const repoRoot = createTempRepo();
     seedTaskQueue(repoRoot, taskId);
+    options.setup?.(repoRoot);
     seedInitAnswers(repoRoot, 'Qwen');
     fs.mkdirSync(path.join(repoRoot, 'tests'), { recursive: true });
     fs.writeFileSync(path.join(repoRoot, 'tests', 'app.test.ts'), 'it("works", () => {});\n', 'utf8');
@@ -38,6 +40,7 @@ async function rebuildAfterTaskQueueEdit(taskId: string, edit: (taskQueue: strin
 
     const taskQueuePath = path.join(repoRoot, 'TASK.md');
     fs.writeFileSync(taskQueuePath, edit(fs.readFileSync(taskQueuePath, 'utf8')), 'utf8');
+    options.editRepo?.(repoRoot);
     const preflightPath = writePreflight(repoRoot, taskId, {
         changed_files: ['tests/app.test.ts'], metrics: { changed_lines_total: 3 }, required_reviews: TEST_ONLY_REVIEWS
     });
@@ -87,5 +90,74 @@ describe('cli/commands/gates - review reuse after a task criteria change', () =>
         const result = await rebuildAfterTaskQueueEdit('T-criteria-case', (text) => text.replace('| fixture |', '| FIXTURE |'));
         assert.equal(result.build.reusedReviewEvidence, false, result.build.outputLines.join('\n'));
         assert.equal(result.reviewedContextViolations.length, 1);
+    });
+
+    it('keeps the passed review when another task\'s operator decision changes', async () => {
+        const decisions = '\n\n## Operator Decisions\n\n- T-criteria-other-decision operator decision (2026-11-01): Keep the API.\n'
+            + '- T-other operator decision (2026-11-01): Accept the old format.\n';
+        const result = await rebuildAfterTaskQueueEdit('T-criteria-other-decision',
+            (text) => text.replace('Accept the old format.', 'Reject the old format.'),
+            { setup: (repoRoot) => fs.appendFileSync(path.join(repoRoot, 'TASK.md'), decisions) });
+        assert.equal(result.build.reusedReviewEvidence, true, result.build.outputLines.join('\n'));
+        assert.deepEqual(result.reviewedContextViolations, []);
+    });
+
+    it('repeats the review when this task gets a new operator decision', async () => {
+        const result = await rebuildAfterTaskQueueEdit('T-criteria-own-decision',
+            (text) => text + '- T-criteria-own-decision operator decision (2026-11-03): Also reject an empty status.\n',
+            { setup: (repoRoot) => fs.appendFileSync(path.join(repoRoot, 'TASK.md'),
+                '\n\n## Operator Decisions\n\n- T-criteria-own-decision operator decision (2026-11-01): Keep the API.\n') });
+        assert.equal(result.build.reusedReviewEvidence, false, result.build.outputLines.join('\n'));
+        assert.equal(result.reviewedContextViolations.length, 1);
+        assert.match(result.reviewedContextViolations[0], /Every review repeats in FULL/u);
+    });
+});
+
+/** A task whose TASK.md row links a task card; the card is edited after the passed review. */
+function withCard(taskId: string, card: string[]) {
+    const cardPath = (repoRoot: string) => path.join(repoRoot, 'docs', 'cards.md');
+    return {
+        setup: (repoRoot: string) => {
+            fs.mkdirSync(path.dirname(cardPath(repoRoot)), { recursive: true });
+            fs.writeFileSync(cardPath(repoRoot), ['# Cards', '', `## ${taskId}`, '', ...card, '', '## T-next', '', 'Other card.', ''].join('\n'), 'utf8');
+            const queue = path.join(repoRoot, 'TASK.md');
+            fs.writeFileSync(queue, fs.readFileSync(queue, 'utf8')
+                .replace('| fixture |', `| [${taskId}](docs/cards.md#${taskId.toLowerCase()}) fixture |`), 'utf8');
+        },
+        editCard: (change: (text: string) => string) => (repoRoot: string) =>
+            fs.writeFileSync(cardPath(repoRoot), change(fs.readFileSync(cardPath(repoRoot), 'utf8')), 'utf8')
+    };
+}
+
+describe('cli/commands/gates - review reuse after a linked task-card change', () => {
+    it('repeats the review when numbered card criteria change', async () => {
+        const card = withCard('T-card-numbered', ['### Acceptance criteria', '', '1. Parser accepts JSON', '2. Errors exit 2']);
+        const result = await rebuildAfterTaskQueueEdit('T-card-numbered', (text) => text, {
+            setup: card.setup, editRepo: card.editCard((text) => text.replace('accepts JSON', 'accepts YAML').replace('exit 2', 'exit 0'))
+        });
+        assert.equal(result.build.reusedReviewEvidence, false, result.build.outputLines.join('\n'));
+        assert.equal(result.reviewedContextViolations.length, 1);
+        assert.match(result.reviewedContextViolations[0], /Every review repeats in FULL/u);
+    });
+
+    it('repeats the review when prose card criteria change', async () => {
+        const card = withCard('T-card-prose', ['The parser accepts JSON and exits 2 on errors.']);
+        const result = await rebuildAfterTaskQueueEdit('T-card-prose', (text) => text, {
+            setup: card.setup, editRepo: card.editCard((text) => text.replace('exits 2', 'exits 0'))
+        });
+        assert.equal(result.build.reusedReviewEvidence, false, result.build.outputLines.join('\n'));
+        assert.equal(result.reviewedContextViolations.length, 1);
+    });
+
+    it('keeps the passed review for whitespace-only card edits and edits of another card', async () => {
+        const card = withCard('T-card-whitespace', ['### Acceptance criteria', '', '1. Parser accepts JSON', '2. Errors exit 2']);
+        const result = await rebuildAfterTaskQueueEdit('T-card-whitespace', (text) => text, {
+            setup: card.setup,
+            editRepo: card.editCard((text) => text.replace('1. Parser accepts JSON', '1.   Parser  accepts\tJSON  ')
+                .replace('Other card.', 'Another task changed its card.').replace(/\n/gu, '\r\n'))
+        });
+        assert.equal(result.build.reusedReviewEvidence, true, result.build.outputLines.join('\n'));
+        assert.deepEqual(result.reviewedContextViolations, []);
+        assert.notEqual((result.reviewedContext.task_criteria_binding as Record<string, unknown>).task_card, null);
     });
 });

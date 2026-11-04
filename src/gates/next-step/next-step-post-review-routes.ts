@@ -1,3 +1,4 @@
+import { resolveRestartTaskIntent } from '../review-context/review-context-task-criteria-binding';
 import * as path from 'node:path';
 import { buildCoherentCycleRestartCommand } from '../completion/completion-reporting';
 
@@ -221,6 +222,10 @@ function resolveDownstreamDependencyRebindDecisionRoute(
 function resolveStaleUpstreamRecoveryDecisionRoute(
     options: PostReviewLifecycleStateOptions
 ): PostReviewRoute | null {
+    // Restarts name the intent next-step classifies the task with, so passed reviews keep their criteria binding.
+    const restartTaskIntent = (): string => resolveRestartTaskIntent({
+        repoRoot: options.repoRoot, taskId: options.taskId, preflight: options.preflight, taskMode: options.taskMode
+    }) || options.taskId;
     const recovery = options.reviewGateAlreadyPassed
         ? null
         : findReviewGateStaleUpstreamRecovery({
@@ -237,7 +242,7 @@ function resolveStaleUpstreamRecoveryDecisionRoute(
     }
     if (recovery.kind === 'lost-review-evidence' && recovery.reviewType && options.preflight) {
         const reviewType = recovery.reviewType;
-        const taskIntent = String(options.taskMode?.task_summary || options.taskId);
+        const taskIntent = restartTaskIntent();
         const restart = (reviewEvidenceOnly: boolean) => buildCommand('Recover lost review evidence', buildRestartReviewCycleCommand(
             options.repoRoot, options.cliPrefix, options.taskId, taskIntent,
             options.preflightCommandPath, options.taskModePath, [],
@@ -267,7 +272,8 @@ function resolveStaleUpstreamRecoveryDecisionRoute(
                     + 'do not reconstruct lost receipt-bound evidence or repeat an unrelated upstream context rebind.',
             commands: [buildCommand('Restart coherent cycle', buildCoherentCycleRestartCommand(
                 options.repoRoot, options.taskId, options.preflightCommandPath, options.taskModePath, null, null,
-                { requiresOperatorConfirmation: options.taskMode?.orchestrator_work === true || options.taskMode?.workflow_config_work === true }
+                { requiresOperatorConfirmation: options.taskMode?.orchestrator_work === true || options.taskMode?.workflow_config_work === true,
+                    taskIntent: restartTaskIntent() }
             ))]
         };
     }

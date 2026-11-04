@@ -98,6 +98,7 @@ import {
     validateRepairChildChangedFiles
 } from '../full-suite/full-suite-repair-child-scope';
 import { buildDeclaredReviewCoverageContract } from '../review-context/review-context-coverage';
+import { resolveRestartTaskIntent } from '../review-context/review-context-task-criteria-binding';
 import {
     readRecoverableFullSuiteValidationRunMarker,
     resolveFullSuiteValidationRunMarkerPath
@@ -458,7 +459,6 @@ import {
     getEffectiveDepthForPostPreflightRules,
     getPostPreflightRuleFileNames,
     getPreflightRefreshChangedFiles,
-    getStringField,
     getTaskModeDirtyWorkspaceBaselineCommandChangedFiles,
     getTaskModeDirtyWorkspaceBaselineChangedFiles,
     getTaskModeDirtyWorkspaceBaselineFileHashes,
@@ -2768,6 +2768,11 @@ export function resolveNextStepDecisionRoute(
     const markdownWorkingPlan = readOptionalMarkdownWorkingPlan(repoRoot, taskId);
     const taskEntries = readTaskQueueEntries(repoRoot);
     const taskEntry = taskEntries.get(taskId) || null;
+    // Every restart command names the intent next-step classifies the task with, so a restart keeps the
+    // task-criteria binding of the passed reviews (resolveRestartTaskIntent).
+    const restartTaskIntent = resolveRestartTaskIntent({
+        repoRoot, taskId, preflight: preflight as unknown as Record<string, unknown> | null, taskMode
+    }) || taskId;
     const taskIdCaseMismatch = taskEntry ? null : resolveTaskQueueCaseMismatch(taskEntries, taskId);
     let taskRequiredReviewDeclarationError: string | null = null;
     let taskRequiredReviewUnavailable = false;
@@ -3263,7 +3268,7 @@ export function resolveNextStepDecisionRoute(
             commands: [buildCommand('Restart coherent cycle', buildCoherentCycleRestartCommand(
                 repoRoot, taskId, preflightCommandPath, taskModePath, null, null, {
                     requiresOperatorConfirmation: taskMode?.orchestrator_work === true || taskMode?.workflow_config_work === true,
-                    taskIntent: taskEntry?.title || getStringField(taskMode, 'task_summary', taskId)
+                    taskIntent: restartTaskIntent
                 }))]
         };
     };
@@ -3272,7 +3277,7 @@ export function resolveNextStepDecisionRoute(
     const startupEvidenceRestartCommand = (): string => buildCoherentCycleRestartCommand(
         repoRoot, taskId, preflightCommandPath, taskModePath, null, null, {
             requiresOperatorConfirmation: taskMode?.orchestrator_work === true || taskMode?.workflow_config_work === true,
-            taskIntent: taskEntry?.title || getStringField(taskMode, 'task_summary', taskId)
+            taskIntent: restartTaskIntent
         });
     // classify-change, compile-gate and completion-gate verify the startup evidence files. Lost or corrupt startup
     // evidence is rebuilt by Garda instead of letting that gate refuse (operator decision 2026-11-04). Evaluated only
@@ -4004,7 +4009,7 @@ export function resolveNextStepDecisionRoute(
         taskId,
         preflightPath,
         taskModePath,
-        taskEntry?.title || getStringField(taskMode, 'task_summary', taskId)
+        restartTaskIntent
     );
     const postPreflightRulePackReadiness = readPostPreflightRulePackReadiness(
         repoRoot,
@@ -4117,7 +4122,7 @@ export function resolveNextStepDecisionRoute(
         repoRoot,
         cliPrefix,
         taskId,
-        taskEntry?.title || getStringField(taskMode, 'task_summary', taskId),
+        restartTaskIntent,
         preflightCommandPath,
         taskModePath,
         (getPreflightRefreshCommandChangedFiles({
@@ -4144,7 +4149,7 @@ export function resolveNextStepDecisionRoute(
                 ),
                 // restart-coherent-cycle refuses a write after REVIEW_GATE_PASSED without the user's approval.
                 requiresReviewRestartApproval: reviewGateAlreadyPassed && !preGuardWorkspaceReadiness.ready,
-                taskIntent: taskEntry?.title || getStringField(taskMode, 'task_summary', taskId),
+                taskIntent: restartTaskIntent,
                 changedFiles: getPreflightRefreshCommandChangedFiles({
                     repoRoot, preflight, taskMode,
                     includeFullFailedReviewRemediationScope: Boolean(failedCurrentReviewStateForPreflight),
@@ -4239,7 +4244,7 @@ export function resolveNextStepDecisionRoute(
                     repoRoot,
                     cliPrefix,
                     taskId,
-                    taskEntry?.title || getStringField(taskMode, 'task_summary', taskId),
+                    restartTaskIntent,
                     preflightCommandPath,
                     taskModePath,
                     [
@@ -4967,7 +4972,7 @@ export function resolveNextStepDecisionRoute(
                 dependencyOptions: preflight ? { preflightPath, preflightPayload: preflight, taskModePath } : undefined });
             if (refusal && typeof refusal !== 'string') {
                 const upstreamReviewType = refusal.upstreamReviewType;
-                const taskIntent = taskEntry?.title || getStringField(taskMode, 'task_summary', taskId);
+                const taskIntent = restartTaskIntent;
                 return finalizeReviewEvidenceOnlyRestartRoute({ status: 'BLOCKED', nextGate: 'restart-review-cycle',
                     title: `Recover lost '${upstreamReviewType}' reviewer evidence.`,
                     reason: `${refusal.refusal} The upstream gate still refuses these inputs. Repeat only '${upstreamReviewType}'.`,
@@ -5092,7 +5097,7 @@ export function resolveNextStepDecisionRoute(
             if (!state?.failed) {
                 return null;
             }
-            const taskIntent = taskEntry?.title || getStringField(taskMode, 'task_summary', taskId);
+            const taskIntent = restartTaskIntent;
             const downstreamReviewTypes = getDownstreamReviewTypesFor(
                 reviewType,
                 requiredReviewTypes,
@@ -5515,7 +5520,7 @@ export function resolveNextStepDecisionRoute(
         const stateViolations = state.violations.length > 0
             ? state.violations.join('; ')
             : 'review artifact or receipt is missing';
-        const reviewCycleTaskIntent = taskEntry?.title || getStringField(taskMode, 'task_summary', taskId);
+        const reviewCycleTaskIntent = restartTaskIntent;
         const recoverFailedLaunchCommand = buildCommand(
             'Restart/supersede failed delegated reviewer launch',
             buildRestartReviewCycleCommand(

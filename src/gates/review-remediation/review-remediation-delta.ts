@@ -14,6 +14,7 @@ import {
 import { isDocumentationLikePath, isProjectInstructionPath } from '../preflight/classify-change-doc-safety';
 import { fileSha256 } from '../../gate-runtime/hash';
 import { readReviewTaskCard } from '../review-context/review-context-task-card';
+import { resolveFailedReviewTaskCriteriaChange } from './review-remediation-task-criteria';
 import { DEFAULT_REVIEW_TRIGGER_POLICY } from '../../policy/review-trigger-policy';
 import type { ReviewRemediationDeltaCategory } from '../../policy/review-remediation-rerun-policy';
 import {
@@ -137,6 +138,11 @@ export interface ClassifyReviewRemediationDeltaOptions {
     structuralTestChangedLinesThreshold?: number;
     /** Documents never reach a review: preflight's own test for an ordinary document decides. */
     isOrdinaryDocument?: (filePath: string) => boolean;
+    /**
+     * The intent the new preflight is classified with. When given, task criteria are compared by the shared
+     * rule: the binding recorded in the failed review's context against the current one.
+     */
+    currentTaskIntent?: string | null;
     modePolicy?: ReviewRemediationModePolicy;
     modePolicyLegacyFallback?: boolean;
     consecutiveDeltaReviews?: number;
@@ -147,7 +153,7 @@ export interface ClassifyReviewRemediationDeltaOptions {
      * Derives the protected-boundary, task-criteria and policy guards from the
      * classified delta files. When present it replaces the three static inputs above.
      */
-    resolveModeGuards?: (deltaChangedFiles: readonly string[], deltaChangedLines: readonly string[], fileDeltas: readonly ReviewRemediationFileDelta[], redactedChangedLine: boolean, linkedTaskCardChanged: boolean) => {
+    resolveModeGuards?: (deltaChangedFiles: readonly string[], deltaChangedLines: readonly string[], fileDeltas: readonly ReviewRemediationFileDelta[], redactedChangedLine: boolean, taskCriteriaChanged: boolean, taskCriteriaBindingRecorded: boolean) => {
         protectedBoundarySignals: readonly ReviewRemediationProtectedBoundarySignal[];
         scopeReviewTypes?: readonly string[] | null;
         taskCriteriaChanged: boolean;
@@ -207,7 +213,10 @@ function sha256Text(value: string): string {
     return createHash('sha256').update(value).digest('hex');
 }
 
-/** Compare the same linked card and section that supplied the authenticated coverage contract. */
+/**
+ * Older comparison, kept only for a failed review whose context records no task-criteria binding: compare the
+ * same linked card and section that supplied the authenticated coverage contract.
+ */
 function linkedTaskCardChanged(repoRoot: string, taskId: string, baseline: ReviewRemediationBaselineArtifact,
     currentChangedFiles: readonly string[]): boolean {
     const card = readReviewTaskCard(repoRoot, taskId);
@@ -774,8 +783,13 @@ export function classifyReviewRemediationDelta(
     if (!options.modePolicy) {
         return delta;
     }
-    const taskCardChanged = linkedTaskCardChanged(options.repoRoot, options.taskId, baselineValidation.artifact,
-        options.currentChangedFiles);
+    // One rule with the passed-review path: the failed review's recorded criteria binding against the current one.
+    const recordedCriteriaChange = typeof options.currentTaskIntent === 'string'
+        ? resolveFailedReviewTaskCriteriaChange({ repoRoot: options.repoRoot, taskId: options.taskId,
+            baseline: baselineValidation.artifact, currentTaskIntent: options.currentTaskIntent })
+        : null;
+    const taskCardChanged = recordedCriteriaChange ?? linkedTaskCardChanged(options.repoRoot, options.taskId,
+        baselineValidation.artifact, options.currentChangedFiles);
     const changedLineEvidence = delta.documents_only ? { lines: [], redactedChangedLine: false }
         : collectReviewRemediationChangedLineEvidence(delta.readable_diff);
     const secretChanged = changedLineEvidence.redactedChangedLine && !delta.file_deltas.every((entry) =>
@@ -786,7 +800,8 @@ export function classifyReviewRemediationDelta(
             changedLineEvidence.lines,
             delta.documents_only ? [] : delta.file_deltas,
             secretChanged,
-            taskCardChanged
+            taskCardChanged,
+            recordedCriteriaChange !== null
         )
         : options;
     const assessment = evaluateReviewRemediationMode({

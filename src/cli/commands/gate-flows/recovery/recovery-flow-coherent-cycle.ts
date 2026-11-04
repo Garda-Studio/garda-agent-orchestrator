@@ -1,3 +1,4 @@
+import { resolveRestartTaskIntent } from '../../../../gates/review-context/review-context-task-criteria-binding';
 import { EXIT_GATE_FAILURE } from '../../../exit-codes';
 import { getPreflightContext } from '../../../../gates/compile/compile-gate';
 import {
@@ -105,7 +106,11 @@ export async function runRestartCoherentCycleCommand(
         }
         : {};
     const replayScope = resolveReplayScope(options, previousPreflight);
-    const taskSummary = String(options.taskIntent || previousTaskMode.task_summary || '').trim();
+    // Reclassify with the intent next-step classifies the task with unless the agent names a new one: a
+    // restart for lost evidence then keeps the task-criteria binding of every passed review.
+    const taskSummary = String(options.taskIntent || resolveRestartTaskIntent({
+        repoRoot, taskId: resolvedTaskId, preflight: previousPreflight.preflight, taskMode: previousTaskMode
+    }) || '').trim();
     if (!taskSummary) {
         throw new Error('Task intent could not be resolved for coherent-cycle restart.');
     }

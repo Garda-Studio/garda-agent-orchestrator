@@ -178,3 +178,36 @@ test('real CLI keeps the operator handoff when the task timeline cannot prove th
         assert.equal(fs.readFileSync(handshake, 'utf8'), '{broken');
     } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
 });
+
+// A restart for lost startup evidence after classification reclassifies with the intent the current preflight was
+// classified with, not the task-mode summary: an unchanged intent keeps the task-criteria binding of passed reviews.
+test('real CLI names the classified task intent in every restart command for lost startup evidence', { timeout: 300_000 }, () => {
+    const repoRoot = createTempRepo();
+    try {
+        fs.writeFileSync(path.join(repoRoot, '.gitignore'), 'TASK.md\ngarda-agent-orchestrator/runtime/\n');
+        seedInitAnswers(repoRoot);
+        initializeGitRepo(repoRoot);
+        seedTaskQueue(repoRoot, TASK_ID);
+        const entry = runEnterTaskMode({ repoRoot, taskId: TASK_ID, taskSummary: 'Implement the app flow change',
+            plannedChangedFiles: ['src/app.ts'] });
+        assert.equal(entry.exitCode, 0, entry.outputLines.join('\n'));
+        assert.equal(loadTaskEntryRulePack(repoRoot, TASK_ID).exitCode, 0);
+        runHandshakeForTask(repoRoot, TASK_ID);
+        runShellSmokeForTask(repoRoot, TASK_ID);
+        fs.appendFileSync(path.join(repoRoot, 'src/app.ts'), '\nexport const changed = true;\n');
+        const preflight = path.join(getReviewsRoot(repoRoot), `${TASK_ID}-preflight.json`);
+        runClassifyChangeCommand({ repoRoot, taskId: TASK_ID, taskIntent: 'Update app flow',
+            changedFiles: ['src/app.ts'], outputPath: preflight, emitMetrics: false });
+        fs.rmSync(path.join(getReviewsRoot(repoRoot), `${TASK_ID}-handshake.json`));
+        const restart = /gate restart-coherent-cycle[^\n]*--task-intent ['"]Update app flow['"]/u;
+        // classify-change prints the command through the same startup-evidence check compile-gate uses.
+        const classify = runCli(repoRoot, ['classify-change', '--task-id', TASK_ID, '--changed-file', 'src/app.ts',
+            '--task-intent', 'Update app flow']);
+        assert.notEqual(classify.code, 0, classify.output);
+        assert.match(classify.output, restart, classify.output);
+        assert.doesNotMatch(classify.output, /Implement the app flow change/u);
+        const decision = nextStep(repoRoot);
+        assert.equal(decision.next_gate, 'restart-coherent-cycle', decision.reason);
+        assert.match(decision.commands[0].command, restart);
+    } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+});
