@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
+import { splitCommandLine } from '../../../../../../src/core/command-line';
 import { runClassifyChangeCommand } from '../../../../../../src/cli/commands/gates';
 import { appendTaskEvent } from '../../../../../../src/gate-runtime/task-events';
 import { resolveNextStep } from '../../../../../../src/gates/next-step';
@@ -11,7 +12,7 @@ import { createTempRepo, getOrchestratorRoot, initializeGitRepo, loadTaskEntryRu
     readTaskTimelineEvents, runEnterTaskMode, runHandshakeForTask, runShellSmokeForTask,
     seedInitAnswers, seedTaskQueue } from './gates-preflight-fixtures';
 
-function fixture() {
+function fixture(intent = 'Update app flow') {
     const repoRoot = createTempRepo();
     const taskId = 'T-preflight-restoration';
     fs.writeFileSync(path.join(repoRoot, '.gitignore'), 'TASK.md\ngarda-agent-orchestrator/runtime/\n');
@@ -25,11 +26,47 @@ function fixture() {
     runShellSmokeForTask(repoRoot, taskId);
     fs.appendFileSync(path.join(repoRoot, 'src/app.ts'), '\nexport const changed = true;\n');
     const preflightPath = path.join(getOrchestratorRoot(repoRoot), 'runtime/reviews', `${taskId}-preflight.json`);
-    const options = { repoRoot, taskId, taskIntent: 'Update app flow', changedFiles: ['src/app.ts'],
+    const options = { repoRoot, taskId, taskIntent: intent, changedFiles: ['src/app.ts'],
         outputPath: preflightPath, emitMetrics: false };
     runClassifyChangeCommand(options);
     return { repoRoot, taskId, preflightPath, options };
 }
+
+test('next-step rebuilds lost preflight with its authenticated classified intent', () => {
+    const intent = 'Preserve the custom classified task intent';
+    const f = fixture(intent);
+    try {
+        const original = fs.readFileSync(f.preflightPath, 'utf8');
+        for (const loss of ['delete', 'corrupt', 'stale']) {
+            if (loss === 'delete') fs.unlinkSync(f.preflightPath);
+            else if (loss === 'corrupt') fs.writeFileSync(f.preflightPath, '{broken');
+            else {
+                const stale = JSON.parse(original) as { task_intent: string; generated_utc: string;
+                    effective_review_snapshot: { inputs: { task_intent: string } } };
+                stale.task_intent = 'untrusted';
+                stale.effective_review_snapshot.inputs.task_intent = 'untrusted';
+                stale.generated_utc = '2000';
+                fs.writeFileSync(f.preflightPath, JSON.stringify(stale));
+                // A forged inner snapshot must still fail its own integrity check. Once removed,
+                // the independently authenticated preflight snapshot can be restored normally.
+                assert.throws(() => resolveNextStep({ repoRoot: f.repoRoot, taskId: f.taskId }),
+                    /Effective review snapshot.*hash mismatch/u);
+                fs.unlinkSync(f.preflightPath);
+            }
+            const route = resolveNextStep({ repoRoot: f.repoRoot, taskId: f.taskId });
+            assert.equal(route.next_gate, 'classify-change', `${loss}: ${route.reason}`);
+            const argv = splitCommandLine(route.commands[0].command);
+            const taskIntent = argv[argv.indexOf('--task-intent') + 1];
+            assert.equal(taskIntent, intent, `${loss}: ${route.commands[0].command}`);
+            const changedFiles = argv.flatMap((arg, index) => arg === '--changed-file' ? [argv[index + 1]] : []);
+            runClassifyChangeCommand({ ...f.options, taskIntent, changedFiles });
+            assert.equal(fs.readFileSync(f.preflightPath, 'utf8'), original, loss);
+        }
+        const events = readTaskTimelineEvents(f.repoRoot, f.taskId);
+        assert.equal(events.filter(event => event.event_type === 'PREFLIGHT_CLASSIFIED').length, 1);
+        assert.equal(events.filter(event => event.event_type === 'PREFLIGHT_EVIDENCE_RESTORED').length, 3);
+    } finally { fs.rmSync(f.repoRoot, { recursive: true, force: true }); }
+});
 
 test('lost or corrupt preflight restores the authenticated classification for the same tree', () => {
     const f = fixture();

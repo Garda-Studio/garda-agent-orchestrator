@@ -2032,7 +2032,8 @@ describe('gates/next-step preflight routing', () => {
         assert.equal(result.next_gate, 'classify-change');
         assert.ok(command.includes('--changed-file "docs/cli-reference.md"'));
         assert.ok(command.includes('--changed-file "src/app.ts"'));
-        assert.ok(command.includes('--task-intent "Make next-step output executable in tests"'));
+        assert.ok(command.includes('--task-intent "Exercise next-step preflight routing"'));
+        assert.ok(!command.includes('--task-intent "Make next-step output executable in tests"'));
         assert.ok(!command.includes('--task-intent "Refresh a scoped next-step preflight"'));
         assert.ok(!command.includes('<path>'));
     });
@@ -2437,7 +2438,8 @@ describe('gates/next-step preflight routing', () => {
 
         assert.equal(result.next_gate, 'classify-change', result.reason);
         assert.match(result.reason, /Preflight evidence is older than the latest TASK_MODE_ENTERED/);
-        assert.ok(command.includes('--task-intent "Child checkpoint"'), command);
+        assert.ok(command.includes('--task-intent "Exercise next-step preflight routing"'), command);
+        assert.ok(!command.includes('--task-intent "Child checkpoint"'), command);
         assert.ok(!command.includes('--task-intent "Seeded next-step task"'), command);
         assert.ok(command.includes(`--detection-source "${checkpoint.detectionSource}"`), command);
         assert.ok(command.includes('--changed-file "src/app.ts"'), command);

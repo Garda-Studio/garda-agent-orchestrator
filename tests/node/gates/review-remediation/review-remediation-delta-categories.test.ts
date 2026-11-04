@@ -311,6 +311,17 @@ test('source code in a config package below a source root is production code on 
     }
 });
 
+test('ambiguous suite names do not turn source config packages into test configuration', () => {
+    for (const folder of ['integration', 'acceptance', 'qa', 'e2e']) {
+        const file = `src/main/java/com/acme/${folder}/config/RestConfig.java`;
+        assert.equal(categoryOf(file), 'production', file);
+        assert.equal(categoryOf(file, 'added'), 'production', file);
+        assert.equal(categoryOf(`src/test/java/com/acme/${folder}/config/RestConfigTest.java`), 'leaf_test', folder);
+    }
+    assert.equal(categoryOf('src/integration/config/application.yml'), 'global');
+    assert.equal(categoryOf('tests/integration/config/env.ts'), 'shared_test_helper_or_harness');
+});
+
 test('a config folder at the repository or package root stays configuration whatever the file type', () => {
     for (const file of [
         'config/routes.rb', 'config/application.rb', 'config/initializers/stripe.rb', 'config/environments/production.rb',

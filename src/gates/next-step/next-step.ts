@@ -2494,8 +2494,8 @@ function buildAuthenticatedScopeClassifyChangeCommand(params: {
     taskIntent?: string | null;
     taskQueueEntries: ReadonlyMap<string, TaskQueueEntry>;
 }): string {
-    const authenticatedTaskIntent = params.taskQueueEntries.get(params.taskId)?.title
-        || params.taskIntent;
+    const authenticatedTaskIntent = params.taskIntent
+        || params.taskQueueEntries.get(params.taskId)?.title;
     const classifyParams = {
         ...params,
         taskIntent: authenticatedTaskIntent
@@ -3808,7 +3808,7 @@ export function resolveNextStepDecisionRoute(
         && hasAuthenticatedZeroDiffAuditScope(repoRoot, preflight, workspaceSnapshotRequest)) {
         const refreshCommand = buildClassifyChangeCommand({
             repoRoot, cliPrefix, taskId, taskMode, taskModePath, preflightCommandPath,
-            includePlannedScope: false, changedFiles: []
+            includePlannedScope: false, changedFiles: [], taskIntent: restartTaskIntent
         }).replace(' gate classify-change ', ' gate classify-change --use-staged ');
         return buildDecisionRouteResult({
             status: 'BLOCKED', nextGate: 'classify-change',
@@ -3899,6 +3899,11 @@ export function resolveNextStepDecisionRoute(
         && isTaskQueueActiveStatus(taskEntry?.status ?? null)
         && (!preflight || !effectiveStrictPreGuardWorkspaceReadiness.ready || preflightBytesChanged)
         ? readLostPreflightSnapshot(repoRoot, taskId, preflightPath) : null;
+    // A lost or stale preflight must use the authenticated snapshot's classified intent, not the task title
+    // or the bytes of the untrusted replacement, so an unchanged classification can be restored exactly.
+    const classifyTaskIntent = lostPreflight
+        ? resolveRestartTaskIntent({ repoRoot, taskId, preflight: lostPreflight.payload, taskMode }) || restartTaskIntent
+        : restartTaskIntent;
     const taskEntryRulePackCommand = buildTaskEntryRulePackCommand(repoRoot, cliPrefix, taskId, taskMode, taskModePath);
     const startupCycleReadiness = !lostPreflight && pendingPreflightRefresh?.nextGate === 'load-rule-pack' ? {
         ready: false,
@@ -4039,6 +4044,7 @@ export function resolveNextStepDecisionRoute(
                 preflightCommandPath,
                 includePlannedScope: !filteredNoPreflightChangedFiles,
                 changedFiles: filteredNoPreflightChangedFiles,
+                taskIntent: classifyTaskIntent,
                 taskQueueEntries: taskEntries
             });
         }
@@ -4056,7 +4062,7 @@ export function resolveNextStepDecisionRoute(
         taskModePath,
         preflightCommandPath,
         includePlannedScope: false,
-        taskIntent: taskEntry?.title || null,
+        taskIntent: classifyTaskIntent,
         taskQueueEntries: taskEntries,
         changedFiles: getPreflightRefreshCommandChangedFiles({
             repoRoot,
@@ -4265,7 +4271,7 @@ export function resolveNextStepDecisionRoute(
     const scopeChangeAfterReviewRecovery = resolveScopeChangeAfterReviewRecovery();
     const workspaceRefreshCommand = buildAuthenticatedScopeClassifyChangeCommand({
         repoRoot, cliPrefix, taskId, taskMode, taskModePath, preflightCommandPath,
-        includePlannedScope: false, taskQueueEntries: taskEntries,
+        includePlannedScope: false, taskQueueEntries: taskEntries, taskIntent: classifyTaskIntent,
         changedFiles: getPreflightRefreshCommandChangedFiles({
             repoRoot, preflight, taskMode,
             includeFullFailedReviewRemediationScope: Boolean(failedCurrentReviewStateForPreflight),
@@ -4291,6 +4297,7 @@ export function resolveNextStepDecisionRoute(
             taskModePath,
             preflightCommandPath,
             includePlannedScope: false,
+            taskIntent: classifyTaskIntent,
             taskQueueEntries: taskEntries,
             changedFiles: getPreflightRefreshCommandChangedFiles({
                 repoRoot,
@@ -4877,6 +4884,7 @@ export function resolveNextStepDecisionRoute(
                     taskModePath,
                     preflightCommandPath,
                     includePlannedScope: false,
+                    taskIntent: classifyTaskIntent,
                     taskQueueEntries: taskEntries,
                     changedFiles: getPreflightRefreshCommandChangedFiles({
                         repoRoot,
@@ -5927,21 +5935,15 @@ export function resolveNextStepDecisionRoute(
             state?.failed ? 'failed-review' : 'normal',
             activeReviewLifecycleDecisionRoute
         );
-        const activeReviewDecision = selectedActiveReviewDecision && closedReviewCycleRoute(selectedActiveReviewDecision);
-        if (activeReviewDecision && activeReviewDecision !== selectedActiveReviewDecision) return buildDecisionRouteResult(activeReviewDecision);
-        if (activeReviewDecision) {
+        if (selectedActiveReviewDecision) {
             const semanticResumePrefix = semanticResumeReusable
                 ? `${semanticCycleResume.reason} Accepted unchanged review lanes: ${
                     semanticCycleResume.accepted_review_types.join(', ') || 'none'
                 }. `
                 : '';
-            return buildResult({
-                ...resultBase,
-                status: activeReviewDecision.status,
-                nextGate: activeReviewDecision.nextGate,
-                title: activeReviewDecision.title,
-                reason: semanticResumePrefix + activeReviewDecision.reason,
-                commands: activeReviewDecision.commands
+            return buildDecisionRouteResult({
+                ...selectedActiveReviewDecision,
+                reason: semanticResumePrefix + selectedActiveReviewDecision.reason
             });
         }
     }

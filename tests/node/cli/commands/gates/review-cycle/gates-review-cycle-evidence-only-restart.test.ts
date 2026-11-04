@@ -1006,6 +1006,30 @@ describe('cli/commands/gates – evidence-only review restart', () => {
         });
     }
 
+    it('restores lost preflight with its classified intent and keeps a passed review', { concurrency: false }, async () => {
+        const task = await seedTask('T-959-lost-preflight-intent');
+        try {
+            await passFreshReview(task, 'code');
+            const preflight = fs.readFileSync(task.preflightPath, 'utf8');
+            const receiptPath = path.join(task.reviewsRoot, `${task.taskId}-code-receipt.json`);
+            const receipt = fs.readFileSync(receiptPath, 'utf8');
+            const restarts = restartCount(task);
+            fs.unlinkSync(task.preflightPath);
+            const route = resolveNextStepAfterEffects(task.taskId, task.repoRoot);
+            assert.equal(route.next_gate, 'classify-change', route.reason);
+            const argv = splitCommandLine(route.commands[0].command);
+            const taskIntent = argv[argv.indexOf('--task-intent') + 1];
+            assert.equal(taskIntent, 'Update the displayed total', route.commands[0].command);
+            const changedFiles = argv.flatMap((arg, index) => arg === '--changed-file' ? [argv[index + 1]] : []);
+            runClassifyChangeCommand({ repoRoot: task.repoRoot, taskId: task.taskId, taskIntent, changedFiles,
+                outputPath: task.preflightPath, emitMetrics: false });
+            assert.equal(fs.readFileSync(task.preflightPath, 'utf8'), preflight);
+            assert.equal(fs.readFileSync(receiptPath, 'utf8'), receipt);
+            assert.equal(restartCount(task), restarts);
+            assert.equal(passedReceiptRetained(await buildContext(task, 'code')), true);
+        } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
+    });
+
     it('leaves a correction package no event recorded through a restart that changes state', { concurrency: false }, async () => {
         const task = await seedTask('T-958-unrecorded-package');
         try {

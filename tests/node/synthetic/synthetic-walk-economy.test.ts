@@ -661,3 +661,21 @@ test('a reviewer input lost after the handoff and before the launch is counted a
     assert.equal(bound(16, [template], 'code', handedOff), '0  not-run');
     assert.equal(bound(18, [template], 'code'), '0  not-run');
 });
+
+test('a lost prepared prompt cannot hide a required first FULL review', () => {
+    const facts: EconomyFacts = { ...CLEAN, reviews: [{ ...CLEAN.reviews[0], prepared: 16 }, CLEAN.reviews[1]] };
+    const prompt = artifact('T-WALK-code-prompt-template.md');
+    const disturbance = 'delete-artifact:' + prompt;
+    const scenario: WalkScenario = { id: 'sweep-fixture', edits: [], expectedReviews: {}, expectedModes: [],
+        injection: { seed: 42, baseline: 'clean-pass', step: 17, gate: 'implementation',
+            disturbances: [{ kind: 'delete-artifact', artifact: { path: prompt, kind: 'report' } }], economy: facts } };
+    const incomplete = run(17, [disturbance], ['test:FULL'], facts);
+    assert.deepEqual(judgeReviewEconomy(incomplete)!.missed.map(entry => [entry.lane, entry.requiredMode]), [['code', 'FULL']]);
+    assert.deepEqual(compareWalk(scenario, incomplete).map(entry => entry.id), ['walk:economy:missed-review:code:sweep-fixture']);
+    assert.deepEqual(verdict(17, [disturbance], ['code:FULL', 'test:FULL'], facts).missed, []);
+    assert.deepEqual(verdict(17, [disturbance], ['code:FULL', 'code:FULL', 'test:FULL'], facts).excess, []);
+    assert.deepEqual(verdict(17, [disturbance], ['code:DELTA', 'test:FULL'], facts).missed.map(entry => entry.lane), ['code']);
+    assert.deepEqual(verdict(17, [disturbance], ['test:FULL'], facts, 'blocked').missed, []);
+    const earlierPassed: EconomyFacts = { ...facts, reviews: [{ lane: 'code', mode: 'FULL', launched: 1, recorded: 2 }, ...facts.reviews] };
+    assert.deepEqual(verdict(17, [disturbance], ['test:FULL'], earlierPassed).missed, [], 'An earlier passed review may be kept');
+});

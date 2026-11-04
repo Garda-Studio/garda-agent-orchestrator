@@ -186,6 +186,25 @@ test('code remediation of one production file stays DELTA when protected files e
     }
 });
 
+test('a small production config-package fix follows ordinary scope and DELTA rules', () => {
+    const result = runRemediationScenario({
+        taskId: 'T-CONFIG-PACKAGE', reviewType: 'code',
+        remediatedFile: 'src/main/java/com/acme/integration/config/RestConfig.java',
+        requiredReviews: { code: true, security: true, test: true }, preflightTriggers: {}
+    });
+    try {
+        assertDelta(result);
+        assert.equal(deltaOf(result).category, 'production');
+        const decision = resolveAuthoritativeReviewRemediationDecision({
+            taskId: result.taskId, currentReviewType: result.decision.currentReviewType,
+            classification: result.decision.classification, modePolicyValidationInputs: result.decision.modePolicyValidationInputs,
+            requiredReviews: result.requiredReviews, reviewExecutionPolicyMode: 'strict_sequential'
+        });
+        assert.equal(decision.lane_decisions.find(lane => lane.review_type === 'code')?.mode, 'DELTA');
+        assert.equal(decision.lane_decisions.find(lane => lane.review_type === 'security')?.invalidated, false);
+    } finally { cleanup(result); }
+});
+
 test('security remediation in a task that requires security review stays DELTA for an ordinary source fix', () => {
     const result = runRemediationScenario({
         taskId: 'T-R7-1-security-ordinary-fix',

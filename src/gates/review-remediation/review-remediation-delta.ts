@@ -365,10 +365,10 @@ function categorizeFile(options: {
     // Source code in a `config` package below a source root (`src/config/limits.ts`, Java `com/acme/config/`)
     // is production code; test paths keep the configuration handling below.
     const configurationFolder = CONFIGURATION_FOLDER_PATTERN.test(options.filePath)
-        && (testLike || namesTestCode(folder) || !isSourceCodeInConfigPackage(options.filePath));
+        && (testLike || namesStructuralTestCode(folder) || !isSourceCodeInConfigPackage(options.filePath));
     const configuration = configurationFile || configurationFolder;
     // The folder decides for configuration: `config/test-setup.yml` configures the application.
-    if (configuration && !testLike && !namesTestCode(folder)) {
+    if (configuration && !testLike && !namesStructuralTestCode(folder)) {
         return { category: 'global', reason: 'path is runtime or tool configuration' };
     }
     if (testLike && options.operation === 'added') {
