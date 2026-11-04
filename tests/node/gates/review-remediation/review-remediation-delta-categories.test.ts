@@ -139,7 +139,7 @@ test('unowned configuration requires FULL while protected manifests and infrastr
         'config/orders.php', 'orders/settings.py', 'vite.config.ts', '.eslintrc.js', '.env.production',
         'mix.exs', 'Package.swift', 'build.gradle.kts', 'setup.py', 'Cargo.toml', 'karma.conf.js', 'jest.config.js',
         'config/setup.yml', '.github/workflows/setup.yml', 'packages/test-helpers/package.json',
-        'apps/shop/config/environments/production.rb', 'src/config/database.ts', 'project/settings/production.py',
+        'apps/shop/config/environments/production.rb', 'src/config/app.yml', 'project/settings/production.py',
         'cypress/package.json', 'tests/package.json', '.github/workflows/test.yml', 'api/openapi.yaml', '.env.example'
     ]) {
         const protectedFile = /(?:csproj|mix\.exs|Package\.swift|build\.gradle\.kts|setup\.py|Cargo\.toml|package\.json|\.github\/workflows|\.env\.|api\/openapi\.yaml)/u.test(file);
@@ -273,6 +273,49 @@ test('the folder decides whether configuration belongs to the application or to 
     for (const file of ['src/test/java/com/acme/config/InvoiceTest.java', 'tests/config/test_parser.py']) {
         assert.equal(categoryOf(file), 'leaf_test', file);
     }
+});
+
+test('source code in a config package below a source root is production code on every stack', () => {
+    for (const file of [
+        'src/config/limits.ts', 'src/app/config/database.ts', 'src/main/java/com/acme/config/SecurityConfig.java',
+        'src/main/kotlin/com/acme/configs/Beans.kt', 'internal/config/loader.go', 'lib/acme/config/parser.ex',
+        'app/services/config/reader.rb', 'packages/billing/src/config/rates.ts'
+    ]) {
+        assert.equal(categoryOf(file), 'production', file);
+        assert.equal(categoryOf(file, 'added'), 'production', file);
+    }
+});
+
+test('a config folder at the repository or package root stays configuration whatever the file type', () => {
+    for (const file of [
+        'config/routes.rb', 'config/application.rb', 'config/initializers/stripe.rb', 'config/environments/production.rb',
+        'config/app.php', 'config/config.exs', 'config/runtime.exs', 'packages/web/config/webpack.js',
+        'config/src/loader.ts', 'config/lib/settings_loader.rb'
+    ]) {
+        assert.equal(categoryOf(file), 'global', file);
+        assert.equal(categoryOf(file, 'added'), 'global', file);
+    }
+});
+
+test('configuration files stay configuration also in a config package below a source root', () => {
+    for (const file of [
+        'src/config/app.yml', 'src/main/resources/config/application.properties', 'src/config/settings.json',
+        'src/config/vite.config.ts', 'config/settings.py'
+    ]) {
+        assert.equal(categoryOf(file), 'global', file);
+    }
+    // Owned configuration (`.env`, `database.yml`) is classified before the folder is looked at, here as at the root.
+    for (const file of ['src/config/.env', 'src/config/database.yml']) {
+        assert.equal(categoryOf(file), categoryOf(file.replace(/^src\//u, '')), file);
+        assert.equal(categoryOf(file), 'production', file);
+    }
+});
+
+test('test files in a config package below a source root keep their test category', () => {
+    assert.equal(categoryOf('src/config/limits.test.ts'), 'leaf_test');
+    assert.equal(categoryOf('src/config/limits.test.ts', 'added'), 'leaf_test');
+    assert.equal(categoryOf('src/test/java/com/acme/config/SecurityConfigTest.java'), 'leaf_test');
+    assert.equal(categoryOf('src/config/__mocks__/loader.ts'), 'shared_test_helper_or_harness');
 });
 
 test('test data manifests stay test data while real test packages keep their manifests', () => {
