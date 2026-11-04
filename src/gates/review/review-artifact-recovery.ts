@@ -7,8 +7,9 @@ import { joinOrchestratorPath, normalizePath, isPathRealpathInsideRoot } from '.
 import { readReviewArtifactFileSha256, withReviewArtifactLock, writeArtifactFileAtomically } from '../../gate-runtime/review-artifacts';
 import { readInvocationVerifiedTaskEventTimeline, readTaskTimelineRouteQuery } from '../../gate-runtime/timeline/task-events-integrity';
 import { routePreparedAfter } from '../../gate-runtime/timeline/task-route-query';
-import { isAuthenticatedReviewRestartBoundary } from '../../gate-runtime/review/review-restart-boundary';
+import { isAuthenticatedReviewRestartBoundary, isAuthenticatedReviewRestartEvent } from '../../gate-runtime/review/review-restart-boundary';
 import { getCanonicalReviewContextPath } from '../review-context/review-context-paths';
+import { readRestartReviewClassification } from '../review-remediation/review-remediation-classification-evidence';
 import type { ReviewDependencyTimelineEvent } from './review-dependencies';
 
 const reviewTimelineSources = new WeakMap<object, string>();
@@ -265,7 +266,27 @@ export function findReviewContextRecoveryCandidates(options: {
             expected.clear(); prepared.clear(); launched.clear(); routing.clear(); invalidated.clear(); return;
         }
         if (type === 'COHERENT_CYCLE_RESTARTED' || type === 'REVIEW_CYCLE_RESTARTED') {
-            for (const lane of lanes) if (isAuthenticatedReviewRestartBoundary(event as Record<string, unknown>, options.taskId, lane)) {
+            let legacyUnclassifiedScope = false;
+            if (type === 'REVIEW_CYCLE_RESTARTED' && isAuthenticatedReviewRestartEvent(event as Record<string, unknown>, options.taskId)) {
+                try {
+                    const classification = readRestartReviewClassification({ reviewsRoot: path.dirname(states[0].contextPath),
+                        taskId: options.taskId, details });
+                    const record = classification && typeof classification === 'object' && !Array.isArray(classification)
+                        ? classification as Record<string, unknown> : null;
+                    const delta = record?.delta && typeof record.delta === 'object' && !Array.isArray(record.delta)
+                        ? record.delta as Record<string, unknown> : null;
+                    const assessment = delta?.mode_policy_assessment && typeof delta.mode_policy_assessment === 'object'
+                        && !Array.isArray(delta.mode_policy_assessment) ? delta.mode_policy_assessment as Record<string, unknown> : null;
+                    legacyUnclassifiedScope = record?.source === 'delta' && !!assessment
+                        && assessment.scope_review_types === undefined && assessment.full_review_types === undefined;
+                } catch {
+                    // An unreadable classification does not establish a new pin or weaken the normal validation.
+                }
+            }
+            // Legacy unclassified scopes repeat every lane in FULL, even if their old invalidated list was narrower.
+            // This only discards older pins; the fresh context and its restart authority are still validated normally.
+            for (const lane of lanes) if (legacyUnclassifiedScope
+                || isAuthenticatedReviewRestartBoundary(event as Record<string, unknown>, options.taskId, lane)) {
                 expected.delete(lane); prepared.delete(lane); launched.delete(lane); routing.delete(lane); invalidated.add(lane);
             }
             return;

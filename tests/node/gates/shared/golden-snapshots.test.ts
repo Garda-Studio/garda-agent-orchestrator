@@ -65,7 +65,7 @@ describe('golden: collectOrderedTimelineEvents', () => {
 
     it('parses well-formed JSONL into ordered entries', () => {
         const lines = [
-            JSON.stringify({ event_type: 'TASK_MODE_ENTERED', timestamp_utc: '2026-01-01T00:00:00Z', details: { task_id: 'T-001' } }),
+            JSON.stringify({ event_type: 'TASK_MODE_ENTERED', task_id: ' T-001 ', actor: ' gate ', timestamp_utc: '2026-01-01T00:00:00Z', details: { task_id: 'T-001' } }),
             JSON.stringify({ event_type: 'RULE_PACK_LOADED', timestamp_utc: '2026-01-01T00:00:01Z', details: { stage: 'TASK_ENTRY' } }),
             JSON.stringify({ event_type: 'PREFLIGHT_CLASSIFIED', timestamp_utc: '2026-01-01T00:00:02Z', details: null })
         ];
@@ -79,10 +79,14 @@ describe('golden: collectOrderedTimelineEvents', () => {
 
             assert.equal(events[0].event_type, 'TASK_MODE_ENTERED');
             assert.equal(events[0].sequence, 0);
+            assert.equal(events[0].task_id, 'T-001');
+            assert.equal(events[0].actor, 'gate');
             assert.deepEqual(events[0].details, { task_id: 'T-001' });
 
             assert.equal(events[1].event_type, 'RULE_PACK_LOADED');
             assert.equal(events[1].sequence, 1);
+            assert.equal(events[1].task_id, undefined);
+            assert.equal(events[1].actor, undefined);
 
             assert.equal(events[2].event_type, 'PREFLIGHT_CLASSIFIED');
             assert.equal(events[2].sequence, 2);
@@ -91,7 +95,7 @@ describe('golden: collectOrderedTimelineEvents', () => {
             // Entry shape contract
             for (const entry of events) {
                 assert.deepEqual(Object.keys(entry).sort(), [
-                    'details', 'event_type', 'integrity', 'outcome', 'sequence', 'timestamp_utc'
+                    'actor', 'details', 'event_type', 'integrity', 'outcome', 'sequence', 'task_id', 'timestamp_utc'
                 ]);
             }
         } finally {

@@ -2,6 +2,7 @@
 
 ## 1.4.4
 
+- Tasks restarted by Garda 1.4.3 can continue with fresh full reviews after updating, even when the old restart did not classify review scopes by lane.
 - Recovering lost review evidence can keep other completed reviews through several recoveries when their verified order still applies.
 - A lost or damaged reviewer report can be restored from its verified copy; otherwise the review is repeated if its findings cannot be proven. A report with known findings can still be corrected by the open reviewer.
 - Fixes in production folders named integration or e2e now repeat code review, including when those folders contain setup or helpers.

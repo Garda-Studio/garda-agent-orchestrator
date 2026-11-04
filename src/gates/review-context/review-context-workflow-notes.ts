@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { isPlainRecord } from '../../core/records';
+import { inspectTaskEventFile } from '../../gate-runtime/timeline/task-events-integrity';
+import * as repairSchemas from '../full-suite/full-suite-repair-contracts';
+import { normalizeReviewReceiptEvidenceFields } from '../review/review-evidence-contract';
+import { followUpArtifactMatchesCurrentTaskQueue } from '../review/review-follow-up-queue';
+import { validateHistoricalReviewRecordedTelemetryEventMatch } from '../review-reuse/review-reuse-telemetry';
+import { pathsEqual } from '../review-reuse/review-reuse-telemetry-normalization';
 import { isPathRealpathInsideRoot, joinOrchestratorPath, resolvePathInsideRepo } from '../shared/path-utils';
 import { readReviewValidationBytes } from './review-validation-invocation';
 
@@ -30,7 +36,6 @@ function hash(value: unknown): string {
 function verifiedTaskEvents(repoRoot: string, taskId: string): Readonly<Record<string, unknown>>[] | null {
     const events: Readonly<Record<string, unknown>>[] = [];
     const timeline = joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${taskId}.jsonl`));
-    const { inspectTaskEventFile } = require('../../gate-runtime/timeline/task-events-integrity') as typeof import('../../gate-runtime/timeline/task-events-integrity');
     const inspection = inspectTaskEventFile(timeline, taskId, { onIntegrityEvent: (event) => events.push(event) });
     return ['PASS', 'PASS_WITH_LEGACY_PREFIX'].includes(inspection.status) ? events : null;
 }
@@ -39,8 +44,6 @@ function verifiedTaskEvents(repoRoot: string, taskId: string): Readonly<Record<s
 function isMaterializedRepairNote(repoRoot: string, taskId: string, manifestPath: string): boolean {
     const events = verifiedTaskEvents(repoRoot, taskId);
     if (!events) return false;
-    const { pathsEqual } = require('../review-reuse/review-reuse-telemetry-normalization') as typeof import('../review-reuse/review-reuse-telemetry-normalization');
-    const repairSchemas = require('../full-suite/full-suite-repair-contracts') as typeof import('../full-suite/full-suite-repair-contracts');
     for (const event of events.reverse()) {
         const details = isPlainRecord(event.details) ? event.details : null;
         if (event.actor !== 'orchestrator' || event.event_type !== 'FULL_SUITE_REPAIR_TASK_MATERIALIZED'
@@ -96,12 +99,6 @@ function isMaterializedNote(repoRoot: string, taskId: string, childIds: string[]
 
     const events = verifiedTaskEvents(repoRoot, taskId);
     if (!events) return false;
-    // These readers depend on review-context validation. Load them only after the modules have initialized,
-    // and only for an actual follow-up suffix, to avoid a circular initialization of reuse materialization.
-    const { normalizeReviewReceiptEvidenceFields } = require('../review/review-evidence-contract') as typeof import('../review/review-evidence-contract');
-    const { followUpArtifactMatchesCurrentTaskQueue } = require('../next-step/next-step-review-artifact-readers') as typeof import('../next-step/next-step-review-artifact-readers');
-    const { validateHistoricalReviewRecordedTelemetryEventMatch } = require('../review-reuse/review-reuse-telemetry') as typeof import('../review-reuse/review-reuse-telemetry');
-    const { pathsEqual } = require('../review-reuse/review-reuse-telemetry-normalization') as typeof import('../review-reuse/review-reuse-telemetry-normalization');
     for (const event of events.reverse()) {
         const details = isPlainRecord(event.details) ? event.details : null;
         if (event.actor !== 'gate' || event.event_type !== 'REVIEW_RECORDED' || event.outcome !== 'PASS'

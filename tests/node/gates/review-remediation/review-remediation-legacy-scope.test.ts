@@ -12,6 +12,7 @@ import { resolveAuthoritativeReviewRemediationDecision }
     from '../../../../src/gates/review-remediation/review-remediation-recovery-routing';
 import { getRemediationContractClassificationBindingViolations }
     from '../../../../src/gates/review-remediation/review-remediation-review-contract';
+import { findReviewContextRecoveryCandidates } from '../../../../src/gates/review/review-artifact-recovery';
 import { resolvePersistedRemediationReviewExecutionAuthority }
     from '../../../../src/gates/review-remediation/review-remediation-execution-authority';
 import { buildDefaultReviewRemediationModePolicy, evaluateReviewRemediationMode, getReviewRemediationModeAssessmentViolations }
@@ -140,9 +141,16 @@ for (const legacyMode of ['FULL', 'DELTA'] as const) test(
         const bundleRoot = path.join(repoRoot, 'garda-agent-orchestrator');
         appendTaskEvent(bundleRoot, taskId, 'REVIEW_CYCLE_RESTARTED', 'PASS', 'Legacy review cycle restarted.', {
             task_id: taskId, event_type: 'REVIEW_CYCLE_RESTARTED', status: 'PASSED', preflight_sha256: preflightSha256,
+            // Older events can list only the originally invalidated lane, while the legacy fallback now repeats all lanes.
+            ...(legacyMode === 'DELTA' ? { invalidated_review_types: ['code'] } : {}),
             authoritative_review_decision: decision, authoritative_review_classification: classification
-        });
+        }, { actor: 'orchestrator' });
         const timelinePath = path.join(bundleRoot, 'runtime/task-events', taskId + '.jsonl');
+        const contextStates = ['code', 'security', 'test'].map((reviewType) => ({ reviewType,
+            contextPath: path.join(getReviewsRoot(repoRoot), taskId + '-' + reviewType + '-review-context.json') }));
+        const recoveryOptions = { repoRoot, eventsRoot: path.dirname(timelinePath), taskId, states: contextStates };
+        assert.deepEqual(findReviewContextRecoveryCandidates(recoveryOptions), [],
+            'no context pinned before the legacy restart is accepted as a fresh attempt');
         const timelineBefore = fs.readFileSync(timelinePath, 'utf8');
         const events = timelineBefore.trim().split(/\r?\n/u).map((line) => JSON.parse(line) as Record<string, unknown>);
         const before = resolveNextStep({ repoRoot, taskId });
@@ -167,6 +175,11 @@ for (const legacyMode of ['FULL', 'DELTA'] as const) test(
             assert.match(getRemediationContractClassificationBindingViolations({ ...context.review_execution, mode: 'DELTA' },
                 decision, classification).join(' '), /unclassified remediation review scopes require FULL/u);
         }
+        const freshPins = findReviewContextRecoveryCandidates(recoveryOptions);
+        assert.equal(freshPins.length, contextStates.length, 'each FULL context is pinned by its new preparation event');
+        for (const state of contextStates) {
+            assert.equal(freshPins.find((pin) => pin.state.reviewType === state.reviewType)?.sha256, fileSha256(state.contextPath));
+        }
         const after = resolveNextStep({ repoRoot, taskId });
         assert.ok(['record-review-routing', 'prepare-reviewer-launch'].includes(String(after.next_gate)), after.reason);
         assert.ok(fs.readFileSync(timelinePath, 'utf8').startsWith(timelineBefore), 'stored restart events remain unchanged');
@@ -184,7 +197,7 @@ for (const legacyMode of ['FULL', 'DELTA'] as const) test(
             appendTaskEvent(bundleRoot, taskId, 'REVIEW_CYCLE_RESTARTED', 'PASS', 'Evidence-only R2.', {
                 task_id: taskId, event_type: 'REVIEW_CYCLE_RESTARTED', status: 'PASSED', preflight_sha256: preflightSha256,
                 authoritative_review_decision: preservedDecision, authoritative_review_classification: preservedClassification
-            });
+            }, { actor: 'orchestrator' });
             const reviewsRoot = getReviewsRoot(repoRoot);
             const reviewContextPath = path.join(reviewsRoot, taskId + '-code-review-context.json');
             const receiptPath = path.join(reviewsRoot, taskId + '-code-receipt.json');
