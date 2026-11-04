@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { rememberReviewTimelineSource } from '../../../../gates/review/review-artifact-recovery';
 import {
     type ReviewDependencyTimelineEvent
 } from '../../../../gates/review/review-dependencies';
@@ -7,7 +8,7 @@ export function readDependencyTimelineEvents(timelinePath: string): ReviewDepend
     if (!fs.existsSync(timelinePath) || !fs.statSync(timelinePath).isFile()) {
         return [];
     }
-    return fs.readFileSync(timelinePath, 'utf8')
+    const events = fs.readFileSync(timelinePath, 'utf8')
         .split('\n')
         .filter((line) => line.trim().length > 0)
         .flatMap((line, sequence) => {
@@ -53,4 +54,6 @@ export function readDependencyTimelineEvents(timelinePath: string): ReviewDepend
                 return [];
             }
         });
+    rememberReviewTimelineSource(events, timelinePath);
+    return events;
 }

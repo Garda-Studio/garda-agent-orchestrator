@@ -218,14 +218,20 @@ export function resolveDelegatedReviewReadinessRoute(
         }
 
         if (options.launchArtifactState === 'orphaned') {
-            const completedLaunchMissingOutput = options.launchArtifactOrphanedReason === 'completed_launch_missing_review_output';
+            const orphanedReason = options.launchArtifactOrphanedReason;
             return {
                 status: 'BLOCKED',
                 nextGate: 'restart-review-cycle',
                 title: `Recover orphaned '${options.reviewType}' delegated reviewer launch.`,
                 reason:
-                    (completedLaunchMissingOutput
+                    (orphanedReason === 'completed_launch_missing_review_output'
                         ? `Required review '${options.reviewType}' has completed reviewer launch evidence, but the completed reviewer launch has no bound review output. `
+                        : orphanedReason === 'review_context_changed_before_launch_completed'
+                        ? `Required review '${options.reviewType}' has an open reviewer launch attempt that never completed, but its review context was rebuilt afterwards, so the attempt can no longer complete and routing refuses while it is open. `
+                        : orphanedReason === 'review_context_changed_after_launch_completed'
+                        ? `Required review '${options.reviewType}' has completed reviewer launch evidence, but its original review context was lost or replaced before recording the result. The output cannot be authenticated against the replacement context. `
+                        : orphanedReason === 'launch_input_changed_before_launch_completed'
+                        ? `Required review '${options.reviewType}' has an open reviewer launch attempt that never completed, but its reviewer launch input artifact is missing or no longer matches its authenticated pin. `
                         : `Required review '${options.reviewType}' has delegated reviewer start evidence, but the current run appears to be a resumed controller session and the prepared review output artifact is still missing. `) +
                     `Treat this as an abandoned delegated reviewer launch: do not complete the old launch, do not reuse the lost reviewer session, and do not fabricate review output. ` +
                     `Restart or supersede the review cycle so a fresh delegated reviewer gets new launch/input evidence. ` +

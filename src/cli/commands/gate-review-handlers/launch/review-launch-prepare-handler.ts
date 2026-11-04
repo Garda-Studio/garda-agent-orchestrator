@@ -245,14 +245,17 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
     const preflightSha256 = fileSha256(preflightPath);
     const timelinePath = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${taskId}.jsonl`));
     const timelineEvents = readDependencyTimelineEvents(timelinePath);
-    assertPrepareReviewerLaunchDependencyReadiness({
+    await bindReviewerHandoffInputsOrRecordRejection({
+        repoRoot, taskId, reviewType, contextPath, gateName: 'prepare-reviewer-launch',
+        contextSha256: () => fileSha256(contextPath) || ''
+    }, () => assertPrepareReviewerLaunchDependencyReadiness({
         taskId,
         preflightPath,
         preflightPayload,
         reviewType,
         timelineEvents,
         taskModePath: String(options.taskModePath || '').trim()
-    });
+    }));
     assertReviewContextContractOrThrow({
         taskId,
         reviewType,
@@ -469,7 +472,8 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         reviewType,
         contextPath,
         contextSha256,
-        gateName: 'prepare-reviewer-launch'
+        gateName: 'prepare-reviewer-launch',
+        reviewContext: parsedReviewContext
     }, () => {
         const bindingOptions = { repoRoot, contextPath, reviewContext: parsedReviewContext, gateName: 'prepare-reviewer-launch' };
         return {
@@ -587,7 +591,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         if (!eventArtifact) {
             throw new Error(
                 `Current reviewer launch telemetry references a missing or malformed control artifact: ` +
-                `${normalizePath(eventArtifactPath)}. Restore or fail the recorded attempt before preparing another.`
+                `${normalizePath(eventArtifactPath)}. ${LOST_LAUNCH_CONTROL_RECOVERY}`
             );
         }
         const eventActiveState = getActiveLaneArtifactState(eventArtifactPath, eventArtifact);
@@ -601,7 +605,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         if (!eventArtifactExists) {
             throw new Error(
                 `Current reviewer launch telemetry references a missing control artifact: ` +
-                `${normalizePath(eventArtifactPath)}.`
+                `${normalizePath(eventArtifactPath)}. ${LOST_LAUNCH_CONTROL_RECOVERY}`
             );
         }
     }

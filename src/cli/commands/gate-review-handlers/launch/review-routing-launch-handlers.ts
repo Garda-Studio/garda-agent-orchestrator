@@ -300,7 +300,7 @@ async function handleRecordReviewRouting(gateArgv: string[]): Promise<void> {
                     `Reviewer launch control artifact is ${launchArtifactExists ? 'malformed' : 'missing'} for ` +
                     `recorded ${latestLaunchEvent?.eventType || 'lane reservation'} attempt ` +
                     `'${latestLaunchEvent?.attemptId || 'unknown'}': ${normalizePath(launchArtifactPath)}. ` +
-                    'Restore or fail the recorded attempt before rerouting.'
+                    LOST_LAUNCH_CONTROL_RECOVERY
                 );
             }
             continue;

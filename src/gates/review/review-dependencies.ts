@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { TaskEventIntegrity } from '../../gate-runtime/task-events';
+import { emitMandatoryLifecycleEvent, LIFECYCLE_EVENT_TYPES } from '../../gate-runtime/lifecycle-events';
 import { type ReviewReceipt } from '../../gate-runtime/review-context';
 import {
     readReviewArtifactFileSha256,
@@ -31,6 +32,8 @@ import {
 import { isEmptyReviewCoverageContract, type ReviewCoverageContract } from './review-coverage-ledger';
 import type { ReviewRemediationReviewContract } from '../review-remediation/review-remediation-review-contract';
 import { resolveRuntimeReviewerIdentity, type RuntimeReviewerIdentity } from './reviewer-routing';
+import { restoreReviewerHandoffInputs } from './review-prompt-artifact';
+import { findLostReviewGateEvidence } from './review-artifact-recovery';
 
 export interface ReviewDependencyTimelineEvent {
     event_type: string;
@@ -550,11 +553,43 @@ export function assertRequiredUpstreamReviewDependencies(options: {
     taskModePath?: string | null;
     runtimeReviewerIdentity?: RuntimeReviewerIdentity | null;
 }): void {
-    const dependencyDiagnostics = buildReviewDependencyDiagnostics(options);
+    let dependencyDiagnostics = buildReviewDependencyDiagnostics(options);
+    let restored = false;
+    for (const status of dependencyDiagnostics.statuses) {
+        if (!status.dependencyEdge || status.ready) continue;
+        const contextPath = path.join(path.dirname(options.preflightPath), `${options.taskId}-${status.reviewType}-review-context.json`);
+        try {
+            const reviewContext = readReviewArtifactJsonFile(contextPath) as Record<string, unknown>;
+            restored = restoreReviewerHandoffInputs({ repoRoot: resolveRepoRootFromPreflightPath(options.preflightPath),
+                contextPath, reviewContext }) || restored;
+        } catch { /* Unavailable copies retain the original dependency refusal. */ }
+    }
+    if (restored) dependencyDiagnostics = buildReviewDependencyDiagnostics(options);
     const dependencyStatuses = dependencyDiagnostics.statuses.filter((status) => status.dependencyEdge);
     const blockedDependencies = dependencyStatuses.filter((status) => !status.ready);
     if (blockedDependencies.length === 0) {
         return;
+    }
+
+    const lostInputs = blockedDependencies.find(status => findLostReviewGateEvidence([status.reason]));
+    if (lostInputs) {
+        const contextPath = path.join(path.dirname(options.preflightPath), `${options.taskId}-${lostInputs.reviewType}-review-context.json`);
+        const contextSha256 = readReviewArtifactFileSha256(contextPath);
+        if (contextSha256) {
+            // An old task may have no disposable input copy. Record the actual gate's refusal even when the
+            // downstream context does not exist yet; next-step must recover this upstream lane, not retry build.
+            emitMandatoryLifecycleEvent(gateHelpers.joinOrchestratorPath(resolveRepoRootFromPreflightPath(options.preflightPath), ''),
+                options.taskId, LIFECYCLE_EVENT_TYPES.REVIEWER_HANDOFF_INPUTS_REJECTED, 'FAIL',
+                `Upstream reviewer inputs rejected for '${options.reviewType}'.`, {
+                    task_id: options.taskId,
+                    review_type: options.reviewType,
+                    gate: 'upstream-review-dependency',
+                    upstream_review_type: lostInputs.reviewType,
+                    review_context_path: gateHelpers.normalizePath(contextPath),
+                    review_context_sha256: contextSha256,
+                    reason: lostInputs.reason.slice(0, 2000)
+                });
+        }
     }
 
     const dependencyList = blockedDependencies.map((status) => status.reviewType).join(', ');

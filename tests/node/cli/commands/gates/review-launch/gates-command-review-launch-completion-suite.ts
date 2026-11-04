@@ -474,7 +474,7 @@ describe('cli/commands/gates review launch completion', () => {
         assert.ok(!command.includes('--reviewer-identity "'));
     });
 
-    it('complete-reviewer-launch rejects stale reviewer prompt artifacts after preparation', async () => {
+    it('complete-reviewer-launch restores the pinned prompt but still requires authenticated delegation start', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-265-stale-prompt-complete';
         const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
@@ -485,6 +485,8 @@ describe('cli/commands/gates review launch completion', () => {
             launchArtifactPath: fixture.launchArtifactPath
         });
 
+        const originalPrompt = fs.readFileSync(fixture.reviewerPromptPath);
+        const originalLaunch = fs.readFileSync(fixture.launchArtifactPath);
         fs.writeFileSync(fixture.reviewerPromptPath, 'stale reviewer prompt payload before completion\n', 'utf8');
         const complete = await runCliWithCapturedOutput([
             'gate',
@@ -502,11 +504,13 @@ describe('cli/commands/gates review launch completion', () => {
 
         assert.notEqual(complete.exitCode, 0);
         assert.ok(
-            complete.errors.some((line) => line.includes('complete-reviewer-launch cannot continue because reviewer prompt artifact is stale')),
+            complete.errors.some((line) => line.includes('attestation_state must be one of: delegation_started')),
             complete.errors.join('\n')
         );
         const launchArtifact = JSON.parse(fs.readFileSync(fixture.launchArtifactPath, 'utf8')) as Record<string, unknown>;
         assert.equal(launchArtifact.attestation_state, 'prepared');
+        assert.deepEqual(fs.readFileSync(fixture.reviewerPromptPath), originalPrompt);
+        assert.deepEqual(fs.readFileSync(fixture.launchArtifactPath), originalLaunch);
 
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });

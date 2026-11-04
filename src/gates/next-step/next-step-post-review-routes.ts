@@ -9,7 +9,8 @@ import {
     toRepoDisplayPath
 } from './next-step-command-formatters';
 import {
-    buildScopedDiffCommand
+    buildScopedDiffCommand,
+    buildRestartReviewCycleCommand
 } from './next-step-review-command-builders';
 import {
     buildRequiredReviewsCheckCommand,
@@ -44,6 +45,8 @@ import {
 import type {
     NextStepDecisionRoutePayload
 } from './next-step-decision-route-groups';
+import { finalizeReviewEvidenceOnlyRestartRoute } from './next-step-review-evidence-only-restart';
+import { resolveCompiledReviewDependencyGraphFromPreflight } from '../../core/review-dependency-graph';
 
 type PostReviewRoute = NextStepDecisionRoutePayload;
 type PostReviewRouteResolver = () => PostReviewRoute | null;
@@ -231,6 +234,26 @@ function resolveStaleUpstreamRecoveryDecisionRoute(
         });
     if (!recovery) {
         return null;
+    }
+    if (recovery.kind === 'lost-review-evidence' && recovery.reviewType && options.preflight) {
+        const reviewType = recovery.reviewType;
+        const taskIntent = String(options.taskMode?.task_summary || options.taskId);
+        const restart = (reviewEvidenceOnly: boolean) => buildCommand('Recover lost review evidence', buildRestartReviewCycleCommand(
+            options.repoRoot, options.cliPrefix, options.taskId, taskIntent,
+            options.preflightCommandPath, options.taskModePath, [],
+            { includeChangedFileScope: false, reviewType, reviewEvidenceOnly }
+        ));
+        return finalizeReviewEvidenceOnlyRestartRoute({
+            status: 'BLOCKED' as const,
+            nextGate: 'restart-review-cycle',
+            title: `Recover lost '${reviewType}' review evidence.`,
+            reason: `${recovery.violation} Repeat the review whose receipt-bound evidence is lost; do not reconstruct it by hand.`,
+            commands: [restart(true)]
+        }, () => ({
+            ...options, reviewType, preflight: options.preflight!, requiredReviewTypes: options.requiredReviewTypes,
+            dependencyGraph: resolveCompiledReviewDependencyGraphFromPreflight(options.preflight!, options.reviewPolicyMode),
+            ordinaryRestart: restart(false)
+        }));
     }
     if (recovery.kind !== 'stale-upstream') {
         return {

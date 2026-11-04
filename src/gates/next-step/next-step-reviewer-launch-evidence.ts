@@ -1,7 +1,8 @@
 import { readTaskTimelineRouteQuery } from '../../gate-runtime/timeline/task-events-integrity';
-import { routeInvocationCandidates, bindRouteEntryView, routeQueryForEntries, routeEventIndexBySha, routePreparedLaunchIndices, routeArtifactBindingIndices, routeLaunchDiscoveryIndices, routeLaunchInputPinIndices } from '../../gate-runtime/timeline/task-route-query';
+import { routeInvocationCandidates, bindRouteEntryView, routeQueryForEntries, routeEventIndexBySha, routePreparedLaunchIndices, routeArtifactBindingIndices, routeLaunchDiscoveryIndices, routeLaunchInputPinIndices, routeLatestLaneEvent } from '../../gate-runtime/timeline/task-route-query';
 import { countNextStepWork } from '../../core/next-step-measurement';
 import * as path from 'node:path';
+import { readAuthenticatedCompileReplay } from '../review/review-artifact-recovery';
 
 import {
     readTaskTimelineJsonlEntries,
@@ -784,7 +785,10 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
             if (artifactState === 'missing_or_invalid') {
                 continue;
             }
-            if (invocationCandidate.stale && artifactState !== 'launched') {
+            // An attempt that never completed blocks routing and preparation for the lane until it is closed.
+            const wasPreparedAttempt = artifactState === 'prepared';
+            const unfinishedAttempt = wasPreparedAttempt || artifactState === 'delegation_started';
+            if (invocationCandidate.stale && artifactState !== 'launched' && !unfinishedAttempt) {
                 continue;
             }
             const reviewOutputPath = resolveReviewerLaunchArtifactPathFromTelemetry(
@@ -893,6 +897,27 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
             } else if (artifactDeclaresProviderFailure) {
                 continue;
             }
+            let recordedResultUnauthenticated = state.recordedResultUnauthenticated === true;
+            if (!recordedResultUnauthenticated && artifactState === 'launched'
+                && state.receiptExists && state.receiptContractCurrent === false && state.contextCurrent) {
+                // A well-formed but altered receipt can fail its contract too. Only a signed result for this exact
+                // context may identify the lost bytes; context rebinding or an implementation edit alone cannot.
+                let recorded = launchQuery ? routeLatestLaneEvent(launchQuery, 'REVIEW_RECORDED', state.reviewType) : null;
+                if (!launchQuery) for (const index of nativeReverseEntryIndices(lines)) {
+                    countNextStepWork('visit:lost_recorded_receipt_candidate');
+                    const event = lines[index].record;
+                    if (event?.event_type === 'REVIEW_RECORDED' && isPlainRecord(event.details)
+                        && event.details.review_type === state.reviewType) { recorded = event; break; }
+                }
+                const recordedDetails = recorded && isPlainRecord(recorded.details) ? recorded.details : null;
+                const recordedIntegrity = recorded && isPlainRecord(recorded.integrity) ? recorded.integrity : null;
+                const receiptPin = String(recordedDetails?.receipt_snapshot_sha256 || '').trim().toLowerCase();
+                if (recorded?.actor === 'gate' && recordedIntegrity?.event_sha256
+                    && recordedDetails?.task_id === taskId && recordedDetails?.review_context_sha256 === matchedReviewContextSha256
+                    && /^[0-9a-f]{64}$/u.test(receiptPin)) {
+                    recordedResultUnauthenticated = fileSha256(state.receiptPath) !== receiptPin;
+                }
+            }
             if (artifactState === 'delegation_started' && reviewOutputPath && !fileExists(reviewOutputPath)) {
                 if (hasControllerResumeAfterSequence(lines, matchingDelegationStarted?.taskSequence ?? null)) {
                     artifactState = 'orphaned';
@@ -902,10 +927,26 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
                 artifactState === 'launched'
                 && reviewOutputPath
                 && !fileExists(reviewOutputPath)
-                && !(state.artifactExists && state.receiptExists)
+                // A present report or receipt that the recorded result does not authenticate is lost, like a missing one.
+                && (!(state.artifactExists && state.receiptExists) || recordedResultUnauthenticated)
             ) {
                 artifactState = 'orphaned';
                 orphanedReason = 'completed_launch_missing_review_output';
+            }
+            if (invocationCandidate.stale && unfinishedAttempt
+                && (artifactState === 'prepared' || artifactState === 'delegation_started'
+                    || artifactState === 'delegation_start_recovery')) {
+                // Its review context was rebuilt (lost or changed) after the attempt was prepared: the attempt can
+                // never complete for the current context, and routing refuses while it is open.
+                artifactState = 'orphaned';
+                orphanedReason = 'review_context_changed_before_launch_completed';
+            }
+            if (invocationCandidate.stale && artifactState === 'launched'
+                && !(state.artifactExists && state.receiptExists)) {
+                // The completed output cannot be recorded against a replacement context. Keep the authenticated
+                // attempt available to the existing lane-only recovery instead of trying to route over it.
+                artifactState = 'orphaned';
+                orphanedReason = 'review_context_changed_after_launch_completed';
             }
             if (invocationCandidate.stale && artifactState !== 'orphaned') {
                 continue;
@@ -948,14 +989,29 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
                 launchBindingSha256,
                 reviewerLaunchAttemptId
             });
+            // The reviewer-facing launch input of an attempt that never completed is lost or changed: the attempt
+            // cannot be started or completed, and preparation refuses while it is open, so it is closed instead.
+            const unfinishedAttemptWithLostLaunchInput = (): CurrentReviewerLaunchArtifactEvidence | null => (
+                unfinishedAttempt && artifactState !== 'provider_failed'
+                    ? {
+                        ...missing,
+                        state: 'orphaned',
+                        path: launchArtifactPath,
+                        sha256: launchArtifactSha256 || null,
+                        reviewerIdentity: artifactReviewerIdentity || null,
+                        reviewContextSha256: matchedReviewContextSha256 || null,
+                        orphanedReason: 'launch_input_changed_before_launch_completed'
+                    }
+                    : null
+            );
             if (
                 !authenticatedInputPin
                 || !controlInputArtifactPath
                 || !reviewerLaunchEvidencePathsEqual(controlInputArtifactPath, authenticatedInputPin.path)
-                || !fileExists(authenticatedInputPin.path)
             ) {
                 continue;
             }
+            const launchInputExists = fileExists(authenticatedInputPin.path);
             const controlInputArtifactSha256 = getArtifactStringField(
                 launchArtifact,
                 'reviewer_launch_input_artifact_sha256',
@@ -970,8 +1026,22 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
                 launchArtifact.reviewer_launch_input_pinned_event_task_sequence
                 ?? launchArtifact.reviewerLaunchInputPinnedEventTaskSequence
             );
+            // Lost reviewer-facing bytes do not authorize repair of launch-control authority.
+            if (controlInputArtifactSha256 !== authenticatedInputPin.sha256
+                || controlInputPinnedEventSha256 !== authenticatedInputPin.eventSha256
+                || controlInputPinnedEventTaskSequence !== authenticatedInputPin.eventTaskSequence) continue;
+            if (!launchInputExists) {
+                const lostLaunchInput = unfinishedAttemptWithLostLaunchInput();
+                if (lostLaunchInput) return lostLaunchInput;
+                continue;
+            }
             launchInputArtifactPath = authenticatedInputPin.path;
             launchInputArtifactSha256 = fileSha256(authenticatedInputPin.path);
+            if (!launchInputArtifactSha256 || launchInputArtifactSha256 !== authenticatedInputPin.sha256) {
+                const lostLaunchInput = unfinishedAttemptWithLostLaunchInput();
+                if (lostLaunchInput) return lostLaunchInput;
+                continue;
+            }
             const authenticatedInputArtifact = safeReadJson(authenticatedInputPin.path);
             const authenticatedCopyPastePrompt = authenticatedInputArtifact
                 ? getArtifactStringField(
@@ -993,18 +1063,13 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
                 'copyPasteReviewerLaunchPromptSha256'
             ).toLowerCase();
             if (
-                !launchInputArtifactSha256
-                || controlInputArtifactSha256 !== authenticatedInputPin.sha256
-                || launchInputArtifactSha256 !== authenticatedInputPin.sha256
-                || controlInputPinnedEventSha256 !== authenticatedInputPin.eventSha256
-                || controlInputPinnedEventTaskSequence !== authenticatedInputPin.eventTaskSequence
-                || !/^[0-9a-f]{64}$/.test(authenticatedCopyPastePromptSha256)
+                !/^[0-9a-f]{64}$/.test(authenticatedCopyPastePromptSha256)
                 || stringSha256(authenticatedCopyPastePrompt) !== authenticatedCopyPastePromptSha256
                 || controlCopyPastePromptSha256 !== authenticatedCopyPastePromptSha256
             ) {
                 continue;
             }
-            if (artifactState !== 'prepared') {
+            if (!wasPreparedAttempt) {
                 const persistedLaunchInputMode = getArtifactStringField(
                     launchArtifact,
                     'launch_input_mode',
@@ -1196,8 +1261,12 @@ function timelineHasDelegatedReviewInvocationForCurrentContextFromSnapshot(
         const taskSequence = typeof integrity?.task_sequence === 'number'
             ? integrity.task_sequence
             : Number(integrity?.task_sequence);
-        if (!Number.isInteger(taskSequence) || taskSequence <= latestCompileSequence) {
+        if (!Number.isInteger(taskSequence)) {
             continue;
+        }
+        if (taskSequence <= latestCompileSequence) {
+            const replay = readAuthenticatedCompileReplay(timelinePath, taskId);
+            if (!replay || replay.latestSequence !== latestCompileSequence || taskSequence <= replay.firstSequence) continue;
         }
         routingSequence = taskSequence;
         break;
@@ -1215,7 +1284,7 @@ function timelineHasDelegatedReviewInvocationForCurrentContextFromSnapshot(
         const taskSequence = typeof integrity?.task_sequence === 'number'
             ? integrity.task_sequence
             : Number(integrity?.task_sequence);
-        if (!Number.isInteger(taskSequence) || taskSequence <= routingSequence) {
+        if (!Number.isInteger(taskSequence) || taskSequence <= routingSequence || taskSequence <= latestCompileSequence) {
             continue;
         }
         const details = isPlainRecord(event.details) ? event.details : {};

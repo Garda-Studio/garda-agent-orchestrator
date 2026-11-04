@@ -226,7 +226,7 @@ describe('cli/commands/gates review launch invocation', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
-    it('record-review-invocation rejects stale reviewer prompt artifacts after preparation', async () => {
+    it('record-review-invocation rejects stale reviewer prompts when the exact recovery copy is also lost', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-265-stale-prompt-invocation';
         const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
@@ -238,6 +238,8 @@ describe('cli/commands/gates review launch invocation', () => {
         });
         completeReviewerLaunchArtifactForTest(fixture.launchArtifactPath);
 
+        fs.unlinkSync(path.join(getOrchestratorRoot(repoRoot), 'runtime', 'tmp', '.reviewer-input-cache',
+            fileSha256ForTest(fixture.reviewerPromptPath)));
         fs.writeFileSync(fixture.reviewerPromptPath, 'stale reviewer prompt payload before invocation\n', 'utf8');
         const invocation = await runCliWithCapturedOutput([
             'gate',

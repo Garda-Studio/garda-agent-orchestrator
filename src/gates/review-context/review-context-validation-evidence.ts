@@ -8,6 +8,7 @@ import { type FullSuiteValidationPlacement } from '../../core/workflow-config';
 import { isFullSuiteNotRequiredForDocsOnlyScope } from '../full-suite/full-suite-validation-results';
 import { collectOrderedTimelineEvents } from '../completion/completion-evidence';
 import { inspectTaskEventFile } from '../../gate-runtime/task-events';
+import { readAuthenticatedCompileReplay } from '../review/review-artifact-recovery';
 import {
     loadFullSuiteValidationConfig,
     type FullSuiteValidationResult
@@ -189,23 +190,40 @@ function isEquivalentRebuiltFullSuite(options: {
         || previous.enabled !== true || current.enabled !== true
         || previous.placement !== current.placement
         || !previous.cycle_binding || !current.cycle_binding
-        || !isDeepStrictEqual(previous.cycle_binding, current.cycle_binding)
         || !isDeepStrictEqual(previous.violations, current.violations)
         || !isDeepStrictEqual(previous.warnings, current.warnings)) {
         return false;
     }
     const timelinePath = joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${taskId}.jsonl`));
+    const sameCycle = isDeepStrictEqual(previous.cycle_binding, current.cycle_binding);
+    if (!sameCycle) {
+        if (previous.cycle_binding.preflight_path !== current.cycle_binding.preflight_path
+            || !previous.cycle_binding.preflight_sha256
+            || previous.cycle_binding.preflight_sha256 !== current.cycle_binding.preflight_sha256
+            || !taskCycleScopeBindingsMatch(previous.cycle_binding, current.cycle_binding)) return false;
+        const replay = readAuthenticatedCompileReplay(timelinePath, taskId);
+        if (!replay?.timestamps.includes(previous.cycle_binding.compile_gate_timestamp || '')
+            || replay.timestamps.at(-1) !== current.cycle_binding.compile_gate_timestamp) return false;
+    }
     let latest: Readonly<Record<string, unknown>> | null = null;
+    let previousNativeResult = false;
     const inspection = inspectTaskEventFile(timelinePath, taskId, {
         onIntegrityEvent: event => {
             if (/^FULL_SUITE_VALIDATION_(?:PASSED|WARNED|FAILED|SKIPPED)$/u.test(String(event.event_type))) {
                 latest = event;
             }
+            const details = asPlainRecord(event.details);
+            if (event.event_type === 'FULL_SUITE_VALIDATION_PASSED' && event.actor === 'gate' && event.outcome === 'PASS'
+                && details?.artifact_sha256 === previous.artifact_sha256
+                && normalizeNullablePath(details.artifact_path) === previous.artifact_path
+                && details.command === previous.command && details.exit_code === 0 && details.timed_out === false
+                && isDeepStrictEqual(details.cycle_binding, previous.cycle_binding)) previousNativeResult = true;
         }
     });
     const event = latest as Readonly<Record<string, unknown>> | null;
     const details = asPlainRecord(event?.details);
     return inspection.status === 'PASS'
+        && (sameCycle || previousNativeResult)
         && event?.event_type === 'FULL_SUITE_VALIDATION_PASSED'
         && event.outcome === 'PASS'
         && details?.artifact_sha256 === current.artifact_sha256

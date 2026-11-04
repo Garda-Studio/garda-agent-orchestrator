@@ -171,6 +171,27 @@ export function resolveReviewCycleGuardDecisionRoute(options: {
         return { route: null, warnings };
     }
 
+    if (evaluation.violations.some(violation => violation.metric === 'timeline_integrity')) {
+        const reviewCycleBlock = options.buildOperatorBlock();
+        return {
+            warnings: [],
+            route: {
+                status: 'BLOCKED',
+                nextGate: 'review-cycle-attempt-guard',
+                title: 'Ask the operator to repair authenticated review history.',
+                reason: evaluation.summary_line,
+                commands: [],
+                reviewCycleBlock: { ...reviewCycleBlock, reason: evaluation.summary_line, auto_split_enabled: false,
+                    operator_decision_required: true, wait_for_operator: true,
+                    choices: ['restore_authenticated_history', 'task_reset'],
+                    operator_choice_guidance: [evaluation.summary_line] },
+                missingArtifacts: options.defaultMissingArtifacts,
+                presentArtifacts: options.presentArtifacts,
+                finalReport: null
+            }
+        };
+    }
+
     const continuationEvidence = options.assessContinuation(
         options.getPendingRequiredReviewTypes()
     );

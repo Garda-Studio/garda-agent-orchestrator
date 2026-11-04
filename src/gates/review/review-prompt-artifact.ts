@@ -1,4 +1,8 @@
 import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { createHash } from 'node:crypto';
+import { writeArtifactFileAtomically } from '../../gate-runtime/review-artifacts';
+import { buildReviewContextHandoffArtifactPaths } from '../review-context/review-context-artifacts';
 import { reviewerPromptRecovery } from './review-artifact-recovery';
 
 import { fileSha256, isPathInsideRoot, normalizePath, resolvePathInsideRepo, toPlainRecord } from '../shared/helpers';
@@ -310,16 +314,81 @@ export function resolveReviewerHandoffArtifactBindings(options: ReviewerLaunchIn
 }
 
 /**
- * The launch-input check of prepare-reviewer-launch and record-reviewer-delegation-started, in their order:
+ * The launch-input check of prepare-reviewer-launch, record-reviewer-delegation-started and complete-reviewer-launch, in their order:
  * the bound reviewer prompt, then every handoff artifact. Returns that gate's refusal, or null when it accepts.
  * Next-step routes with this same check, so it never names a gate that this check refuses.
  */
 export function findReviewerLaunchInputRefusal(options: ReviewerLaunchInputOptions): string | null {
     try {
         resolveReviewerPromptArtifactBinding(options);
-        resolveReviewerHandoffArtifactBindings(options);
+        if (options.gateName !== 'record-review-result' && options.gateName !== 'record-review-receipt') {
+            resolveReviewerHandoffArtifactBindings(options);
+        }
         return null;
     } catch (error: unknown) {
         return error instanceof Error ? error.message : String(error);
     }
+}
+
+interface HandoffCacheOptions {
+    repoRoot: string;
+    contextPath: string;
+    reviewContext: Record<string, unknown>;
+}
+
+function entries(options: HandoffCacheOptions): Array<{ file: string; sha256: string; cache: string }> {
+    const paths = buildReviewContextHandoffArtifactPaths(options.contextPath);
+    const rule = toPlainRecord(options.reviewContext.rule_context);
+    const handoff = toPlainRecord(options.reviewContext.reviewer_handoff);
+    const candidates = [
+        [paths.ruleContextArtifactPath, rule?.artifact_sha256, rule?.artifact_path],
+        ...([
+            [paths.rolePromptArtifactPath, handoff?.role_prompt],
+            [paths.promptTemplateArtifactPath, handoff?.prompt_template],
+            [paths.outputTemplateArtifactPath, handoff?.output_template],
+            [paths.evidenceManifestArtifactPath, handoff?.evidence_manifest]
+        ] as const).map(([file, binding]) => [file, toPlainRecord(binding)?.artifact_sha256, toPlainRecord(binding)?.artifact_path])
+    ];
+    return candidates.flatMap(([file, digest, boundPath]) => {
+        const sha256 = String(digest || '').trim().toLowerCase();
+        // Custom/legacy prompt locations remain valid but are not writable recovery destinations.
+        if (!/^[0-9a-f]{64}$/u.test(sha256) || typeof boundPath !== 'string'
+            || path.resolve(options.repoRoot, boundPath) !== path.resolve(String(file))) return [];
+        const resolved = resolvePathInsideRepo(String(file), options.repoRoot, { allowMissing: true, enforceInside: true });
+        const cache = resolvePathInsideRepo(path.join(path.dirname(options.contextPath), '..', 'tmp', '.reviewer-input-cache', sha256),
+            options.repoRoot, { allowMissing: true, enforceInside: true });
+        return resolved && cache ? [{ file: resolved, sha256, cache }] : [];
+    });
+}
+
+function authenticatedBytes(file: string, sha256: string): Buffer | null {
+    try {
+        const bytes = fs.readFileSync(file);
+        return createHash('sha256').update(bytes).digest('hex') === sha256 ? bytes : null;
+    } catch { return null; }
+}
+
+/** Disposable byte copies, never launch authority. Only the context/launch-pinned digest authenticates them. */
+export function preserveReviewerHandoffInputs(options: HandoffCacheOptions): void {
+    for (const entry of entries(options)) {
+        const bytes = authenticatedBytes(entry.file, entry.sha256);
+        if (!bytes) throw new Error(`Cannot preserve unauthenticated reviewer input '${entry.file}'.`);
+        if (!authenticatedBytes(entry.cache, entry.sha256)) {
+            fs.mkdirSync(path.dirname(entry.cache), { recursive: true });
+            writeArtifactFileAtomically(entry.cache, bytes.toString('utf8'));
+        }
+    }
+}
+
+/** Called only after a binding refusal; the caller must rerun every original binding and authentication check. */
+export function restoreReviewerHandoffInputs(options: HandoffCacheOptions): boolean {
+    let restored = false;
+    for (const entry of entries(options)) {
+        if (authenticatedBytes(entry.file, entry.sha256)) continue;
+        const bytes = authenticatedBytes(entry.cache, entry.sha256);
+        if (!bytes) continue;
+        writeArtifactFileAtomically(entry.file, bytes.toString('utf8'));
+        restored = true;
+    }
+    return restored;
 }

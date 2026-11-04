@@ -9,6 +9,7 @@ import {
 import { buildPlannedReviewerIdentity } from '../../gate-runtime/review/reviewer-identity-contract';
 import { type ReviewDependencyTimelineEvent } from '../review/review-dependencies';
 import { normalizeSha256String } from './required-reviews-check-evidence';
+import { resolveReviewCompileFloorSequence } from '../review/review-artifact-recovery';
 
 function timestampProvenanceMatchesEventDetails(
     details: Record<string, unknown> | null | undefined,
@@ -99,10 +100,10 @@ export function findMatchingRoutingEvent(
     allowHistoricalEvidence = false
 ): ReviewDependencyTimelineEvent | null {
     const normalizedReviewType = String(reviewType || '').trim().toLowerCase();
-    const latestCompilePassSequence = findLatestTimelineSequence(
+    const latestCompilePassSequence = resolveReviewCompileFloorSequence(timelineEvents, findLatestTimelineSequence(
         timelineEvents,
         (entry) => entry.event_type === 'COMPILE_GATE_PASSED'
-    );
+    ));
     const latestReviewPhaseSequence = findLatestTimelineSequence(
         timelineEvents,
         (entry) => (
@@ -212,10 +213,10 @@ export function findLatestRoutingEventForReviewType(
     reviewType: string
 ): ReviewDependencyTimelineEvent | null {
     const normalizedReviewType = String(reviewType || '').trim().toLowerCase();
-    const latestCompilePassSequence = findLatestTimelineSequence(
+    const latestCompilePassSequence = resolveReviewCompileFloorSequence(timelineEvents, findLatestTimelineSequence(
         timelineEvents,
         (entry) => entry.event_type === 'COMPILE_GATE_PASSED'
-    );
+    ));
     const latestReviewPhaseSequence = findLatestTimelineSequence(
         timelineEvents,
         (entry) => (

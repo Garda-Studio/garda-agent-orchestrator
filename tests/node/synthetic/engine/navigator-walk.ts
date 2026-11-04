@@ -712,13 +712,15 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
     for (let index = from; index < MAX_WALK_STEPS; index += 1) {
         if (index === stopAt) return { outcome: 'agent_stuck', detail: 'Synthetic checkpoint before step ' + index };
         const preparation: NonNullable<WalkStep['preparation']> = [];
-        for (let i = pendingArtifacts.length - 1; i >= 0; i--) {
-            const disturbance = pendingArtifacts[i];
-            if (!('artifact' in disturbance) || !resolveSweepArtifact(repoRoot, disturbance.artifact)) continue;
-            mutateSweepFile(repoRoot, disturbance);
-            context.applied.push(disturbanceId(disturbance));
-            preparation.push({ command: 'apply deferred ' + disturbanceId(disturbance), output: 'Applied after reset recreated the input.' });
-            pendingArtifacts.splice(i, 1);
+        // A reset may recreate handshake before preflight. Apply the whole scheduled batch together so an early
+        // corrupted input cannot stop the new cycle before the other scheduled disturbances have taken place.
+        if (pendingArtifacts.length && pendingArtifacts.every(disturbance =>
+            'artifact' in disturbance && resolveSweepArtifact(repoRoot, disturbance.artifact))) {
+            for (const disturbance of pendingArtifacts.splice(0)) {
+                mutateSweepFile(repoRoot, disturbance);
+                context.applied.push(disturbanceId(disturbance));
+                preparation.push({ command: 'apply deferred ' + disturbanceId(disturbance), output: 'Applied after reset recreated all inputs.' });
+            }
         }
         await context.scenario.prepare?.(repoRoot, steps, async argv => {
             const run = await runGate(argv);
@@ -845,9 +847,8 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
                     if (reset.exitCode || !isCompletedSweepReset(reset.output)) throw new Error('Operator-authorized task reset failed: ' + reset.output);
                     context.preservedImplementation = context.implemented;
                     context.implemented = false; context.fixPending = false; context.reviewerLaunchCommands = {};
-                } else if ('artifact' in disturbance && ordered.some(entry => entry.kind === 'reset-task')
-                    && !resolveSweepArtifact(repoRoot, disturbance.artifact)) {
-                    // Reset removed this input. Disturb it when the new cycle actually recreates it.
+                } else if ('artifact' in disturbance && ordered.some(entry => entry.kind === 'reset-task')) {
+                    // Reset combinations are one batch, including inputs that survived the reset.
                     pendingArtifacts.push(disturbance);
                     continue;
                 } else mutateSweepFile(repoRoot, disturbance);

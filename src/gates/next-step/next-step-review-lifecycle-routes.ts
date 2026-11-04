@@ -238,6 +238,34 @@ export function resolveReviewerHandoffInputRebuildLifecycleRoute(options: {
     };
 }
 
+/**
+ * A launch gate refused the reviewer handoff inputs of an attempt that already exists for the current context.
+ * The attempt can never complete: its prompt or template changed after it was prepared, so what the reviewer
+ * received cannot be authenticated. It is closed through the failed-launch recovery, the review-evidence-only
+ * restart, which supersedes the attempt and repeats only this review with a fresh reviewer and regenerated inputs.
+ */
+export function resolveReviewerHandoffInputAttemptRecoveryLifecycleRoute(options: {
+    reviewType: string;
+    refusedGate: string;
+    refusal: string;
+    reviewerReadinessChain: string;
+    recoverFailedLaunchCommand: ReviewLifecycleCommand;
+}): ReviewLifecycleRoute {
+    return {
+        status: 'BLOCKED',
+        nextGate: 'restart-review-cycle',
+        title: `Recover the '${options.reviewType}' reviewer launch: its reviewer handoff inputs changed.`,
+        reason:
+            `${options.refusedGate} refused the reviewer handoff inputs of the current '${options.reviewType}' launch attempt `
+            + `and would refuse again: ${options.refusal} The attempt cannot be completed because what its reviewer `
+            + 'received can no longer be authenticated. Treat it as a failed delegated reviewer launch: do not complete it, '
+            + 'do not restore or reuse the changed prompt or template files, and do not fabricate review output. '
+            + 'Restart the review evidence of this lane so a fresh reviewer gets regenerated inputs. '
+            + options.reviewerReadinessChain,
+        commands: [options.recoverFailedLaunchCommand]
+    };
+}
+
 type DelegatedReviewDecisionOptions = Parameters<typeof resolveDelegatedReviewDecisionRoute>[0];
 
 export function resolveDelegatedReadinessLifecycleRoute(options: {

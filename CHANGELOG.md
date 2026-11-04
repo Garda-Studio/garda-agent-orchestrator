@@ -5,6 +5,7 @@
 - Fixes in production folders named integration or e2e now repeat code review, including when those folders contain setup or helpers.
 - Changing the linked task card's acceptance criteria now repeats the required reviews in full, even when the fix also changes code.
 - A small fix carried through another review restart can keep its DELTA review against the tree that reviewer actually saw.
+- Lost or damaged review files now lead to recovery for the affected review instead of repeated gate failures. Recoverable reviewer inputs keep the same reviewer; damaged immutable history gives the operator exact repair or reset guidance.
 
 - Corrupt preflight evidence now produces a recoverable gate refusal, and a corrupt startup handshake no longer traps navigation in repeated shell-smoke failures.
 

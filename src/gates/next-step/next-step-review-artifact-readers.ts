@@ -132,6 +132,12 @@ export interface ReviewArtifactState {
     contextCurrent: boolean;
     artifactExists: boolean;
     receiptExists: boolean;
+    /**
+     * The report, receipt or findings validation is present, but its bytes are not the ones the recorded result
+     * pins (an unreadable receipt, or a report or validation file that changed after recording). Such a file is
+     * never trusted: recovery treats the recorded result as lost, exactly like a missing file.
+     */
+    recordedResultUnauthenticated?: boolean;
     receiptContractCurrent?: boolean;
     passToken: string;
     failToken: string;
@@ -2006,6 +2012,8 @@ export function readReviewArtifactState(
     let reviewResultRecordedAtUtc: string | null = null;
     let recordedAtUtc: string | null = null;
     let reviewOutputSourceMtimeUtc: string | null = null;
+    // A present report, receipt or findings validation whose bytes the recorded result does not authenticate.
+    let recordedResultUnauthenticated = false;
 
     if (!contextExists) {
         violations.push('review context artifact is missing');
@@ -2192,6 +2200,7 @@ export function readReviewArtifactState(
         receipt = safeReadJson(receiptPath);
         if (!receipt) {
             violations.push('review receipt is invalid JSON');
+            recordedResultUnauthenticated = true;
         }
     }
 
@@ -2222,6 +2231,10 @@ export function readReviewArtifactState(
         });
         const evidenceFields = evidenceContract.fields;
         violations.push(...evidenceContract.violations);
+        // The receipt pins the recorded report bytes; a present report with other bytes is not that result.
+        if (!artifactHash || evidenceFields.reviewArtifactSha256 !== artifactHash) {
+            recordedResultUnauthenticated = true;
+        }
         receiptContractCurrent = contextCurrent && evidenceContract.violations.length === 0;
         reviewerIdentity = evidenceFields.reviewerIdentity;
         reusedExistingReview = evidenceFields.reusedExistingReview;
@@ -2301,6 +2314,11 @@ export function readReviewArtifactState(
                 requireAccepted: true
             });
             reviewFindingsValidationArtifactPath = validationArtifact.reference?.artifact_path || null;
+            // The receipt pins the findings validation it accepted; a missing or changed file is not that validation.
+            if (validationArtifact.reference
+                && validationArtifact.artifact_sha256 !== validationArtifact.reference.artifact_sha256) {
+                recordedResultUnauthenticated = true;
+            }
             reviewFindingsValidationAccepted = validationArtifact.accepted;
             violations.push(...validationArtifact.violations);
             receiptCurrent = receiptContractCurrent
@@ -2713,6 +2731,7 @@ export function readReviewArtifactState(
         contextCurrent,
         artifactExists,
         receiptExists,
+        recordedResultUnauthenticated,
         receiptContractCurrent,
         passToken,
         failToken,

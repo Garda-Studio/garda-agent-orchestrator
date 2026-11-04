@@ -7,12 +7,24 @@ import { findReviewerLaunchInputRefusal } from '../review/review-prompt-artifact
 import { fileSha256 } from '../shared/helpers';
 import { safeReadJson } from '../task-audit/task-audit-summary-collectors';
 import { withNextStepReviewEvidenceSnapshot } from './next-step-review-timeline-evidence';
+import { buildReviewDependencyDiagnostics } from '../review/review-dependencies';
+import { findLostReviewGateEvidence } from '../review/review-artifact-recovery';
+import { readDependencyTimelineEvents } from '../../cli/commands/gate-review-handlers/result/review-dependency-timeline';
 
 /**
- * The gate that binds a review context's reviewer handoff inputs while no launch attempt exists for the lane,
- * so a rebuilt context loses nothing. Later launch gates recover through their own attempt (see their refusals).
+ * The launch gates that bind a review context's reviewer handoff inputs. prepare-reviewer-launch binds them while no
+ * launch attempt exists, so a rebuilt context loses nothing; the later gates bind them for an existing attempt,
+ * which then has to be closed as a failed launch before a fresh one is prepared.
  */
-const REVIEWER_HANDOFF_INPUT_GATE = 'prepare-reviewer-launch';
+const REVIEWER_HANDOFF_INPUT_PREPARE_GATE = 'prepare-reviewer-launch';
+export const REVIEWER_HANDOFF_INPUT_ATTEMPT_GATES: readonly string[] = Object.freeze([
+    'record-reviewer-delegation-started',
+    'complete-reviewer-launch',
+    'record-review-invocation',
+    'record-review-result',
+    'record-review-receipt'
+]);
+const REVIEWER_HANDOFF_INPUT_GATES = new Set([REVIEWER_HANDOFF_INPUT_PREPARE_GATE, ...REVIEWER_HANDOFF_INPUT_ATTEMPT_GATES]);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
     return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -62,8 +74,10 @@ export function findRecordedReviewerHandoffInputRefusal(options: {
     reviewType: string;
     contextPath: string;
     gateName: string;
-}): string | null {
-    if (options.gateName !== REVIEWER_HANDOFF_INPUT_GATE) {
+    upstreamOnly?: boolean;
+    dependencyOptions?: { preflightPath: string; preflightPayload: Record<string, unknown>; taskModePath?: string | null };
+}): string | { upstreamReviewType: string; refusal: string } | null {
+    if (!options.upstreamOnly && !REVIEWER_HANDOFF_INPUT_GATES.has(options.gateName)) {
         return null;
     }
     const rejection = readLatestHandoffInputRejection(options.eventsRoot, options.taskId, options.reviewType);
@@ -72,6 +86,29 @@ export function findRecordedReviewerHandoffInputRefusal(options: {
     }
     const details = isPlainRecord(rejection.details) ? rejection.details : {};
     const rejectedContextSha256 = String(details.review_context_sha256 || '').trim().toLowerCase();
+    const upstreamReviewType = String(details.upstream_review_type || '').trim();
+    if (upstreamReviewType && options.dependencyOptions) {
+        if (rejection.actor !== 'gate' || rejection.outcome !== 'FAIL' || details.task_id !== options.taskId
+            || details.gate !== 'upstream-review-dependency' || !isPlainRecord(rejection.integrity)
+            || !rejection.integrity.event_sha256) return null;
+        const requiredReviews = isPlainRecord(options.dependencyOptions.preflightPayload.required_reviews)
+            ? options.dependencyOptions.preflightPayload.required_reviews : {};
+        if (!Object.hasOwn(requiredReviews, upstreamReviewType) || requiredReviews[upstreamReviewType] !== true
+            || /[\\/]/u.test(upstreamReviewType)) return null;
+        const upstreamContextPath = path.join(path.dirname(options.dependencyOptions.preflightPath),
+            `${options.taskId}-${upstreamReviewType}-review-context.json`);
+        // Check the native binding before diagnostics, including the old legacy reader's possible backfill.
+        if (details.review_context_path !== upstreamContextPath.replace(/\\/gu, '/')
+            || !/^[0-9a-f]{64}$/u.test(rejectedContextSha256) || fileSha256(upstreamContextPath) !== rejectedContextSha256) return null;
+        const diagnostics = buildReviewDependencyDiagnostics({ ...options.dependencyOptions,
+            taskId: options.taskId, reviewType: options.reviewType,
+            timelineEvents: readDependencyTimelineEvents(path.join(options.eventsRoot, `${options.taskId}.jsonl`)) });
+        const lost = diagnostics.statuses.find(status => status.dependencyEdge && status.reviewType === upstreamReviewType
+            && !status.ready && findLostReviewGateEvidence([status.reason]));
+        if (!lost) return null;
+        return { upstreamReviewType: lost.reviewType, refusal: lost.reason };
+    }
+    if (options.upstreamOnly && !String(details.reason || '').startsWith(`ReviewType '${options.reviewType}' is blocked until upstream reviews`)) return null;
     if (!/^[0-9a-f]{64}$/u.test(rejectedContextSha256) || fileSha256(options.contextPath) !== rejectedContextSha256) {
         return null;
     }
@@ -79,6 +116,18 @@ export function findRecordedReviewerHandoffInputRefusal(options: {
     if (!reviewContext) {
         return null;
     }
+    if (String(details.reason || '').startsWith(`ReviewType '${options.reviewType}' is blocked until upstream reviews`)
+        && options.dependencyOptions) {
+        const diagnostics = buildReviewDependencyDiagnostics({
+            ...options.dependencyOptions,
+            taskId: options.taskId,
+            reviewType: options.reviewType,
+            timelineEvents: readDependencyTimelineEvents(path.join(options.eventsRoot, `${options.taskId}.jsonl`))
+        });
+        const lost = diagnostics.statuses.find(status => !status.ready && findLostReviewGateEvidence([status.reason]));
+        if (lost) return { upstreamReviewType: lost.reviewType, refusal: lost.reason };
+    }
+    if (options.upstreamOnly) return null;
     return findReviewerLaunchInputRefusal({
         repoRoot: options.repoRoot,
         contextPath: options.contextPath,
