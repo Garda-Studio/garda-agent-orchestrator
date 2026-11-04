@@ -742,6 +742,14 @@ function synchronizePreflightWithMaterializedScope(repoRoot: string, preflightPa
         return;
     }
     prepareCanonicalReviewDiffFixture(repoRoot, preflightPath);
+    // A preflight the real classify gate wrote is bound by its PREFLIGHT_CLASSIFIED hash: rewriting it here
+    // would make the navigator treat it as a replaced preflight.
+    const taskId = path.basename(preflightPath).replace(/-preflight\.json$/u, '');
+    const currentSha256 = createHash('sha256').update(fs.readFileSync(preflightPath)).digest('hex');
+    if (readTaskTimelineEvents(repoRoot, taskId).some((event) => event.event_type === 'PREFLIGHT_CLASSIFIED'
+        && (event.details as Record<string, unknown> | undefined)?.output_sha256 === currentSha256)) {
+        return;
+    }
     const preflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>;
     const changedFiles = Array.isArray(preflight.changed_files)
         ? preflight.changed_files.map((entry) => String(entry || '').trim()).filter(Boolean)
