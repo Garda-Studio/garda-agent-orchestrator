@@ -180,7 +180,8 @@ const TEST_CODE_CAMEL_PATTERN = /[a-z0-9](?:Tests?|Specs?|Mocks?|Fixtures?)(?=[/
 const DEFAULT_STRUCTURAL_PATTERN_SOURCES = new Set(
     DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES.map((pattern) => new RegExp(pattern, 'iu').source)
 );
-// Runtime and tool configuration, including configuration kept under source roots.
+// Runtime and tool configuration, including configuration files kept under source roots; source code in
+// a `config` package below a source root is not configuration (see `isSourceCodeInConfigPackage`).
 const CONFIGURATION_FOLDER_PATTERN = /(?:^|\/)configs?\//iu;
 const CONFIGURATION_FILE_PATTERN = new RegExp([
     '\\.(?:ya?ml|toml|ini|cfg|conf|properties|config|plist)$',
@@ -327,8 +328,12 @@ function categorizeFile(options: {
         return { category: 'global', reason: 'path is documentation' };
     }
     const configurationFile = CONFIGURATION_FILE_PATTERN.test(options.filePath);
-    const configuration = configurationFile || CONFIGURATION_FOLDER_PATTERN.test(options.filePath);
     const folder = options.filePath.slice(0, options.filePath.lastIndexOf('/') + 1);
+    // Source code in a `config` package below a source root (`src/config/limits.ts`, Java `com/acme/config/`)
+    // is production code; test paths keep the configuration handling below.
+    const configurationFolder = CONFIGURATION_FOLDER_PATTERN.test(options.filePath)
+        && (testLike || namesTestCode(folder) || !isSourceCodeInConfigPackage(options.filePath));
+    const configuration = configurationFile || configurationFolder;
     // The folder decides for configuration: `config/test-setup.yml` configures the application.
     if (configuration && !testLike && !namesTestCode(folder)) {
         return { category: 'global', reason: 'path is runtime or tool configuration' };
@@ -412,6 +417,14 @@ function isBuildOutput(filePath: string, insideTests: (folder: string) => boolea
     return !insideTests(container)
         && !INSIDE_SOURCE_FOLDER_PATTERN.test(container)
         && !STARTS_SOURCE_FOLDER_PATTERN.test(filePath.slice(output.index + output[0].length));
+}
+
+function isSourceCodeInConfigPackage(filePath: string): boolean {
+    // A `config/` folder at the repository or package root (Rails `config/initializers/`, Laravel `config/app.php`)
+    // configures the application; below a source folder (`src/`, `app/`, `internal/`, `lib/`) it is a module.
+    const configFolder = CONFIGURATION_FOLDER_PATTERN.exec(filePath);
+    return configFolder !== null && CODE_FILE_PATTERN.test(filePath)
+        && INSIDE_SOURCE_FOLDER_PATTERN.test(filePath.slice(0, configFolder.index + 1));
 }
 
 function isDocumentation(filePath: string, documentationFolder: RegExpExecArray | null): boolean {
