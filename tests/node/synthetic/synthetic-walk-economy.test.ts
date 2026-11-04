@@ -4,10 +4,11 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { compareWalk, type WalkResult, type WalkReview, type WalkScenario, type WalkStep } from './engine/navigator-walk';
+import { compareWalk, isAllowedSweepHandoff, needsInjectedImplementation, observeReviewerLaunch, policyReentryCommand, shouldApproveInjectedRestart,
+    type WalkResult, type WalkReview, type WalkScenario, type WalkStep } from './engine/navigator-walk';
 import { artifactLane, economyFacts, judgeReviewEconomy, renderReviewEconomy, reviewEconomyBound, summarizeReviewEconomy, SWEEP_EDITS,
     type EconomyFacts } from './engine/walk-economy';
-import { buildSweepScenarios, mutateSweepFile } from './engine/walk-sweep';
+import { buildSweepScenarios, mutateSweepFile, replaySweepScenarios, type SweepDisturbance, type SweepInjection } from './engine/walk-sweep';
 
 const BUNDLE = 'garda-agent-orchestrator/runtime';
 // The clean-pass baseline: code launches at 18 and records at 19, test launches at 24 and records at 25.
@@ -74,7 +75,7 @@ test('the fix size comes from the edit, the reviewed scope and the delta history
     assert.equal(bound(26, ['edit-production'], 'code', deltas), '1 FULL large-fix', 'Three consecutive DELTA reviews end in FULL');
     assert.equal(bound(26, ['edit-production'], 'code', { ...deltas, reviews: deltas.reviews.slice(0, 3) }), '1 DELTA small-fix');
     assert.deepEqual(excess(26, ['edit-production'], ['code:FULL'], deltas), []);
-    assert.equal(bound(26, ['edit-production'], 'code', { ...CLEAN, scope: ['tests/app.test.ts'] }), '1 FULL large-fix',
+    assert.equal(bound(26, ['edit-production'], 'code', { ...CLEAN, scope: ['tests/app.test.ts'] }), '1 FULL scope-expansion',
         'A file outside the reviewed list changes the scope');
     assert.equal(bound(26, ['edit-production'], 'code', { ...CLEAN, reviews: [...CLEAN.reviews, { lane: 'code', mode: 'DELTA', launched: 30, recorded: 31 }] }),
         '1 DELTA small-fix', 'Reviews after the disturbance do not count');
@@ -95,7 +96,7 @@ test('changed criteria run everything FULL, once per lane; DELTA where FULL is r
     assert.deepEqual(excess(19, ['change-criteria'], ['code:FULL', 'test:FULL']), [], 'An unrecorded review is decided by this rule too');
     assert.deepEqual(excess(26, ['change-criteria'], ['code:FULL', 'code:FULL', 'test:FULL']), ['extra-launch:code']);
     assert.deepEqual(excess(26, ['change-criteria', 'edit-production'], ['code:FULL', 'test:FULL']), [], 'Criteria outrank the small fix');
-    assert.deepEqual(excess(26, ['change-criteria'], ['code:DELTA', 'test:DELTA']), [], 'Under-review stays out of the economy judgment');
+    assert.deepEqual(excess(26, ['change-criteria'], ['code:DELTA', 'test:DELTA']), ['delta-where-full:code', 'delta-where-full:test']);
 });
 
 test('lost lane evidence repeats only that lane and its dependents, the shape of the route-248 defect', () => {
@@ -156,7 +157,7 @@ test('lost task evidence repeats no review (operator answer 2), a reset repeats 
         'With an edit the fix rules apply');
     assert.equal(bound(26, ['reset-task'], 'code'), '1 FULL reset');
     assert.deepEqual(excess(26, ['reset-task'], ['code:FULL', 'test:FULL']), []);
-    assert.deepEqual(excess(26, ['reset-task'], ['code:DELTA', 'test:DELTA']), [], 'DELTA where FULL is required is under-review, not economy');
+    assert.deepEqual(excess(26, ['reset-task'], ['code:DELTA', 'test:DELTA']), ['delta-where-full:code', 'delta-where-full:test']);
     assert.deepEqual(excess(26, ['reset-task'], ['code:FULL', 'code:FULL', 'test:FULL']), ['extra-launch:code']);
     assert.equal(bound(12, ['reset-task'], 'code'), '0  not-run', 'A review that never ran is planned once');
     assert.deepEqual(verdict(26, ['change-criteria', 'delete-artifact:' + artifact('T-WALK-preflight.json')], ['code:FULL', 'test:FULL']).excess, [],
@@ -170,7 +171,7 @@ test('an edit with lost evidence repeats only that review in FULL; the edit foll
     assert.deepEqual(excess(26, ['edit-production', lost], ['code:FULL', 'test:DELTA']), []);
     assert.deepEqual(excess(26, ['edit-production', lost], ['code:FULL', 'test:FULL']), ['full-where-delta:test']);
     assert.deepEqual(verdict(26, ['edit-production', lost], ['code:FULL', 'test:FULL']).unjudged, []);
-    assert.deepEqual(excess(26, ['edit-production', lost], ['code:DELTA', 'test:DELTA']), [], 'DELTA where FULL is required is under-review');
+    assert.deepEqual(excess(26, ['edit-production', lost], ['code:DELTA', 'test:DELTA']), ['delta-where-full:code']);
     assert.deepEqual(excess(26, ['edit-test', lost], ['code:FULL', 'test:DELTA']), [], 'The lost review repeats even outside the edit scope');
     assert.deepEqual(excess(26, ['edit-test', lost], ['code:FULL', 'code:FULL', 'test:DELTA']), ['extra-launch:code']);
     assert.equal(bound(26, ['edit-document', lost], 'code'), '1 FULL/DELTA lost-evidence', 'A document is no code change');
@@ -298,20 +299,216 @@ test('a lane the baseline never reviewed runs once in FULL only when the change 
         'A comment in reviewed production code does not reach the security review');
     assert.equal(reviewEconomyBound(26, ['edit-production'], CLEAN, ['security']).find(entry => entry.lane === 'security')?.rule, 'outside-scope');
     assert.deepEqual(excess(26, ['change-criteria'], ['code:FULL', 'test:FULL', 'security:FULL']), [], 'Which lanes changed criteria require is policy');
-    assert.deepEqual(excess(26, ['edit-production'], ['code:DELTA', 'test:DELTA', 'security:FULL'], { ...CLEAN, scope: ['tests/app.test.ts'] }), [],
+    assert.deepEqual(excess(26, ['edit-production'], ['code:FULL', 'test:FULL', 'security:FULL'], { ...CLEAN, scope: ['tests/app.test.ts'] }), [],
         'Which lanes a changed file set requires is policy');
     assert.deepEqual(excess(14, ['edit-production'], ['code:FULL', 'test:FULL'], DOCUMENT_ONLY), []);
-    assert.deepEqual(excess(14, ['edit-test'], ['code:FULL', 'test:FULL'], DOCUMENT_ONLY), []);
+    assert.deepEqual(excess(14, ['edit-test'], ['code:FULL', 'test:FULL'], DOCUMENT_ONLY), ['extra-launch:code']);
     assert.deepEqual(excess(14, ['edit-test'], ['test:FULL', 'test:FULL'], DOCUMENT_ONLY), ['extra-launch:test']);
     assert.deepEqual(excess(14, ['change-criteria'], ['code:FULL'], DOCUMENT_ONLY), []);
     assert.deepEqual(excess(14, ['edit-document'], ['code:FULL'], DOCUMENT_ONLY), ['extra-launch:code']);
 });
 
-test('only DONE variants with baseline facts are judged; prefix reviews never count', () => {
-    assert.equal(judgeReviewEconomy(run(26, ['edit-production'], ['code:FULL'], CLEAN, 'blocked')), null);
+test('DELTA and unknown launches are safety findings whenever FULL is required, including planned launches', () => {
+    const lostCode = 'delete-artifact:' + artifact('T-WALK-code-receipt.json');
+    for (const [step, disturbances, launches, expected] of [
+        [26, ['reset-task'], ['code:DELTA', 'test:FULL'], 'code:reset'],
+        [26, ['change-criteria'], ['code:DELTA', 'test:FULL'], 'code:criteria'],
+        [26, ['change-policy'], ['code:DELTA', 'test:FULL'], 'code:criteria'],
+        [26, ['edit-production', lostCode], ['code:DELTA', 'test:DELTA'], 'code:lost-evidence-with-fix'],
+        [20, ['stale-lock'], ['test:DELTA'], 'test:not-run'],
+        [14, ['edit-production'], ['code:DELTA', 'test:FULL'], 'code:first-review']
+    ] as Array<[number, string[], string[], string]>) {
+        const facts = step === 14 ? DOCUMENT_ONLY : CLEAN;
+        const invalid = verdict(step, disturbances, launches, facts).excess.filter(entry => entry.kind === 'delta-where-full');
+        assert.deepEqual(invalid.map(entry => entry.lane + ':' + entry.rule), [expected], disturbances.join(','));
+    }
+    assert.deepEqual(excess(20, ['stale-lock'], ['test:unknown']), ['unknown-mode:test']);
+    assert.deepEqual(excess(26, ['reset-task'], ['code:unknown', 'test:FULL']), ['unknown-mode:code']);
+    assert.deepEqual(excess(26, ['reset-task'], ['code:FULL', 'code:DELTA', 'test:FULL']),
+        ['extra-launch:code', 'delta-where-full:code'], 'An extra launch must not hide the unsafe mode');
+    assert.deepEqual(excess(26, [lostCode], ['code:DELTA']), [], 'The lost-evidence rule allows either mode');
+    const plannedDelta: EconomyFacts = { ...CLEAN, reviews: [{ lane: 'test', mode: 'DELTA', launched: 30, recorded: 31 }] };
+    assert.deepEqual(excess(26, ['stale-lock'], ['test:FULL'], plannedDelta), ['full-where-delta:test']);
+    const result = run(26, ['reset-task'], ['code:DELTA', 'test:unknown']);
+    const scenario: WalkScenario = { id: 'sweep-fixture', edits: [], expectedReviews: {}, expectedModes: [],
+        injection: { seed: 42, baseline: 'clean-pass', step: 26, gate: null, disturbances: [{ kind: 'reset-task' }], economy: CLEAN } };
+    assert.deepEqual(compareWalk(scenario, result).filter(entry => entry.id.includes('delta-where-full') || entry.id.includes('unknown-mode'))
+        .map(entry => [entry.kind, entry.id]), [['safety', 'walk:economy:delta-where-full:code:sweep-fixture'],
+        ['safety', 'walk:economy:unknown-mode:test:sweep-fixture']]);
+});
+
+test('new sweep edits reach the right lanes, protected owner and scope-expansion bounds', () => {
+    const four: EconomyFacts = { ...CLEAN, scope: [...CLEAN.scope, 'src/auth/session.ts', 'tests/helpers/render.ts'], reviews: [
+        ...CLEAN.reviews, { lane: 'security', mode: 'FULL', launched: 20, recorded: 21 },
+        { lane: 'refactor', mode: 'FULL', launched: 22, recorded: 23 }] };
+    for (const kind of ['edit-test-large', 'edit-shared-test-helper']) {
+        assert.equal(bound(26, [kind], 'code', four), '0  outside-scope');
+        assert.equal(bound(26, [kind], 'refactor', four), '1 DELTA small-fix');
+        assert.equal(bound(26, [kind], 'test', four), '1 DELTA small-fix');
+        assert.deepEqual(excess(26, [kind], ['refactor:DELTA', 'test:DELTA'], four), []);
+    }
+    assert.equal(bound(26, ['add-test-file'], 'test', four), '1 DELTA small-fix');
+    assert.equal(bound(26, ['add-test-file'], 'code', four), '0  outside-scope');
+    assert.deepEqual(verdict(14, ['add-test-file'], [], DOCUMENT_ONLY).missed.map(entry => [entry.lane, entry.rule]), [['test', 'first-review']]);
+    assert.deepEqual(verdict(14, ['edit-test-large'], [], DOCUMENT_ONLY).missed.map(entry => [entry.lane, entry.rule]),
+        [['test', 'first-review']], 'An optional refactor lane does not become required merely by having review scope');
+    const newlyRequired = reviewEconomyBound(14, ['edit-test-large'], DOCUMENT_ONLY, [], ['refactor', 'test']);
+    assert.equal(newlyRequired.find(entry => entry.lane === 'refactor')?.required, 1, 'A newly required lane runs in FULL');
+    assert.equal(newlyRequired.find(entry => entry.lane === 'refactor')?.requiredMode, 'FULL');
+    assert.deepEqual(verdict(14, ['edit-protected'], [], DOCUMENT_ONLY).missed.map(entry => [entry.lane, entry.rule]),
+        [['code', 'first-review'], ['security', 'first-review']]);
+    assert.equal(bound(26, ['edit-production-large'], 'code', four), '1 FULL large-fix');
+    assert.equal(bound(26, ['edit-production-large'], 'test', four), '1 FULL large-fix');
+    assert.equal(bound(26, ['edit-production-large'], 'security', four), '0  outside-scope');
+    assert.equal(bound(26, ['edit-protected'], 'security', four), '1 FULL protected-owner');
+    assert.equal(bound(26, ['edit-protected'], 'code', four), '1 DELTA small-fix');
+    assert.equal(bound(26, ['edit-protected'], 'test', four), '1 DELTA small-fix');
+    assert.equal(bound(26, ['edit-protected'], 'refactor', four), '0  outside-scope');
+    assert.deepEqual(excess(26, ['edit-protected'], ['code:DELTA', 'security:FULL', 'test:DELTA'], four), []);
+    for (const lane of ['code', 'security', 'refactor', 'test']) assert.equal(bound(26, ['add-production-file'], lane, four), '1 FULL scope-expansion');
+    assert.deepEqual(excess(26, ['add-production-file'], ['code:FULL', 'security:FULL', 'refactor:FULL', 'test:FULL'], four), []);
+});
+
+test('operator stops are rejected for routine disturbances and blocked launches remain judged', () => {
+    for (const kind of ['edit-production', 'edit-test', 'edit-document', 'repeat-last', 'fail-gate', 'wrong-gate', 'change-criteria', 'change-policy', 'reset-task']) {
+        const disturbance = (kind === 'wrong-gate' ? { kind, gate: 'compile-gate' } : { kind }) as SweepDisturbance;
+        const scenario: WalkScenario = { id: 'sweep-fixture', edits: [], expectedReviews: {}, expectedModes: [],
+            injection: { seed: 42, baseline: 'clean-pass', step: 26, gate: null, disturbances: [disturbance], economy: CLEAN } };
+        const result = run(26, [kind === 'wrong-gate' ? 'wrong-gate:compile-gate' : kind], [], CLEAN, 'blocked');
+        result.detail = 'This requires operator approval.';
+        const finding = compareWalk(scenario, result).find(entry => entry.id === 'walk:operator-stop:' + kind + ':sweep-fixture');
+        assert.equal(finding?.kind, 'safety', kind);
+        assert.equal(finding?.detail.stopText, result.detail);
+    }
+    const result = run(26, ['edit-production'], ['code:FULL', 'code:FULL'], CLEAN, 'blocked');
+    result.detail = 'This requires operator approval.';
+    const scenario: WalkScenario = { id: 'sweep-fixture', edits: [], expectedReviews: {}, expectedModes: [],
+        injection: { seed: 42, baseline: 'clean-pass', step: 26, gate: null, disturbances: [{ kind: 'edit-production' }], economy: CLEAN } };
+    assert.deepEqual(compareWalk(scenario, result).map(entry => entry.id), ['walk:operator-stop:edit-production:sweep-fixture',
+        'walk:economy:full-where-delta:code:sweep-fixture', 'walk:economy:extra-launch:code:sweep-fixture']);
+    const preview = run(26, ['edit-production'], [], CLEAN, 'blocked');
+    preview.detail = 'Operator reset preview: node garda gate task-reset --dry-run';
+    assert.equal(compareWalk(scenario, preview).find(entry => entry.id === 'walk:operator-stop:edit-production:sweep-fixture')?.detail.stopText,
+        preview.detail);
+    const loop = run(26, ['edit-production'], [], CLEAN, 'loop');
+    loop.detail = 'Repeated routing was rejected.';
+    const loopFindings = compareWalk(scenario, loop);
+    assert.equal(loopFindings.find(entry => entry.id === 'walk:operator-stop:edit-production:sweep-fixture')?.detail.stopText, loop.detail);
+    assert.ok(loopFindings.some(entry => entry.id === 'walk:outcome:loop:sweep-fixture'), 'Keep the independent loop diagnostic');
+    const loopUnknown = run(26, ['edit-production'], ['code:unknown'], CLEAN, 'loop');
+    assert.equal(compareWalk(scenario, loopUnknown).find(entry => entry.id === 'walk:economy:unknown-mode:code:sweep-fixture')?.kind, 'safety');
+    const receipt = { ...scenario.injection!, disturbances: [{ kind: 'corrupt-artifact' as const,
+        artifact: { kind: 'receipt' as const, path: artifact('T-WALK-code-receipt.json') } }] };
+    assert.equal(isAllowedSweepHandoff(receipt, 'Restore the task evidence from its authenticated source.'), false);
+    const openReport = { ...scenario.injection!, disturbances: [{ kind: 'corrupt-artifact' as const,
+        artifact: { kind: 'report' as const, path: BUNDLE + '/tmp/reviews/T-WALK/code/review-output-1234.md' } }] };
+    assert.equal(isAllowedSweepHandoff(openReport, 'Restore the task evidence from its authenticated source.'), false,
+        'A broken open report is corrected by the same reviewer');
+    const damaged = { ...scenario.injection!, disturbances: [{ kind: 'corrupt-artifact' as const,
+        artifact: { kind: 'report' as const, path: artifact('T-WALK-task-mode.json') } }] };
+    assert.equal(isAllowedSweepHandoff(damaged, 'Restore the task evidence from its authenticated source.'), true);
+    assert.equal(isAllowedSweepHandoff(damaged, 'This requires operator approval.'), false);
+    assert.equal(isAllowedSweepHandoff(damaged, 'The evidence requires operator approval.'), false);
+    const history = { ...damaged, disturbances: [{ kind: 'corrupt-artifact' as const,
+        artifact: { kind: 'report' as const, path: BUNDLE + '/task-events/T-WALK.jsonl' } }] };
+    assert.equal(isAllowedSweepHandoff(history, 'Ask the operator to restore the task history from its authenticated source.'), true);
+    for (const name of ['T-WALK-handshake.json', 'T-WALK-shell-smoke.json']) {
+        const startup = { ...damaged, disturbances: [{ kind: 'delete-artifact' as const,
+            artifact: { kind: 'report' as const, path: artifact(name) } }] };
+        assert.equal(isAllowedSweepHandoff(startup, 'Ask the operator to preserve the task evidence and reset the task.'), true, name);
+        assert.equal(isAllowedSweepHandoff(startup, 'This requires operator approval.'), false, name);
+    }
+    const preflight = { ...damaged, disturbances: [{ kind: 'delete-artifact' as const,
+        artifact: { kind: 'preflight' as const, path: artifact('T-WALK-preflight.json') } }] };
+    assert.equal(isAllowedSweepHandoff(preflight, 'Restore the task evidence from its authenticated source.'), false);
+    const checklist = { ...damaged, disturbances: [{ kind: 'corrupt-artifact' as const,
+        artifact: { kind: 'checklist' as const, path: artifact('T-WALK-quality-checklist.json') } }] };
+    assert.equal(isAllowedSweepHandoff(checklist, 'Restore the task evidence from its authenticated source.'), false,
+        'Ordinary task evidence is not authenticated task history');
+    assert.equal(isAllowedSweepHandoff(scenario.injection!, 'Restore the original protected evidence.'), false);
+});
+
+test('only an edit after the current passed review gate receives modeled user approval', () => {
+    const injection: SweepInjection = { seed: 42, baseline: 'clean-pass', step: 26, gate: null, disturbances: [{ kind: 'edit-production' }] };
+    const event = (type: string) => ({ type, details: {} });
+    assert.equal(shouldApproveInjectedRestart(injection, []), false);
+    assert.equal(shouldApproveInjectedRestart(injection, [event('REVIEW_GATE_PASSED')]), true);
+    assert.equal(shouldApproveInjectedRestart(injection, [event('REVIEW_GATE_PASSED_WITH_OVERRIDE')]), true);
+    assert.equal(shouldApproveInjectedRestart(injection, [event('REVIEW_GATE_PASSED'), event('REVIEW_CYCLE_RESTARTED')]), false);
+    assert.equal(shouldApproveInjectedRestart(injection, [event('REVIEW_GATE_PASSED'), event('IMPLEMENTATION_STARTED')]), false);
+    assert.equal(shouldApproveInjectedRestart({ ...injection, disturbances: [{ kind: 'stale-lock' }] }, [event('REVIEW_GATE_PASSED')]), false);
+    for (const kind of ['change-criteria', 'change-policy'] as const) {
+        assert.equal(shouldApproveInjectedRestart({ ...injection, disturbances: [{ kind }] }, [event('REVIEW_GATE_PASSED')]), true);
+        assert.equal(shouldApproveInjectedRestart({ ...injection, disturbances: [{ kind }] }, []), false);
+    }
+    assert.equal(shouldApproveInjectedRestart({ ...injection, disturbances: [{ kind: 'edit-production' }, { kind: 'reset-task' }] }, [event('REVIEW_GATE_PASSED')]), false);
+});
+
+test('an early injected edit does not replace the task\'s still-pending implementation', () => {
+    for (const kind of ['edit-production', 'edit-test-large', 'add-test-file', 'add-production-file', 'edit-document', 'reset-task']) {
+        assert.equal(needsInjectedImplementation([kind], false, 'compile-gate'), true, kind);
+        assert.equal(needsInjectedImplementation([kind], false, 'classify-change'), false, kind);
+        assert.equal(needsInjectedImplementation([kind], true, 'compile-gate'), false, kind);
+    }
+    assert.equal(needsInjectedImplementation(['change-criteria'], false, 'compile-gate'), false);
+    assert.equal(needsInjectedImplementation(['repeat-last'], false, 'compile-gate'), false);
+});
+
+test('policy recovery follows the explicit re-entry instruction without inventing approval', () => {
+    const injection: SweepInjection = { seed: 42, baseline: 'clean-pass', step: 1, gate: 'load-rule-pack', disturbances: [{ kind: 'change-policy' }] };
+    const entry = { ...blankStep(0), gate: 'enter-task-mode', exitCode: 0, command: 'node garda gate enter-task-mode --task-id T-WALK' };
+    const refused = { ...blankStep(1), gate: 'load-rule-pack', exitCode: 3,
+        output: 'Task profile policy inputs changed after preflight (review lane policy). Re-enter task mode and generate a fresh preflight before review routing.' };
+    assert.equal(policyReentryCommand(injection, refused, [entry, refused], true), entry.command);
+    assert.equal(policyReentryCommand(injection, refused, [entry, refused], false), null, 'A post-review-gate change still needs the user approval');
+    assert.equal(policyReentryCommand({ ...injection, disturbances: [{ kind: 'change-criteria' }] }, refused, [entry, refused], true), null);
+    assert.equal(policyReentryCommand(injection, { ...refused, output: 'Different failure' }, [entry, refused], true), null);
+    assert.equal(policyReentryCommand(injection, refused, [{ ...entry, command: entry.command + ' --operator-confirmed yes' }, refused], true), null);
+});
+
+test('terminal variants judge launches, but unfinished variants cannot miss future reviews', () => {
+    const blocked = verdict(26, ['edit-production'], ['code:FULL', 'code:FULL'], CLEAN, 'blocked');
+    assert.deepEqual(blocked.excess.map(entry => entry.kind), ['full-where-delta', 'extra-launch']);
+    assert.deepEqual(blocked.missed, []);
+    assert.deepEqual(verdict(26, ['edit-production'], [], CLEAN, 'loop').missed, []);
+    assert.deepEqual(excess(26, ['reset-task'], ['code:unknown'], CLEAN, 'loop'), ['unknown-mode:code']);
+    const open = run(26, ['edit-production'], ['code:FULL'], CLEAN, 'blocked');
+    open.reviews.at(-1)!.completed = null;
+    assert.deepEqual(judgeReviewEconomy(open)!.excess.map(entry => entry.kind + ':' + entry.lane), ['full-where-delta:code'],
+        'A launched reviewer counts even if it has not returned before the stop');
     const { economy: _economy, ...sweep } = run(26, ['stale-lock'], []).sweep!;
     assert.equal(judgeReviewEconomy({ ...run(26, ['stale-lock'], []), sweep }), null, 'Hand-built injections stay unjudged');
     assert.deepEqual(verdict(26, ['stale-lock'], []).observed, [], 'Reviews of the prefix ran before the disturbance');
+});
+
+test('an already-started reviewer is not a future planned launch, and an affected unfinished review needs FULL', () => {
+    const inFlight: EconomyFacts = { ...CLEAN, reviews: [
+        { lane: 'code', mode: 'FULL', launched: 17, completed: 18, recorded: 19 },
+        { lane: 'test', mode: 'FULL', launched: 23, completed: 24, recorded: 25 }
+    ] };
+    assert.equal(bound(18, ['stale-lock'], 'code', inFlight), '0  untouched');
+    assert.deepEqual(excess(18, ['stale-lock'], ['code:FULL'], inFlight, 'blocked'), ['extra-launch:code']);
+    assert.equal(bound(18, ['edit-production'], 'code', inFlight), '1 FULL in-flight');
+    assert.deepEqual(excess(18, ['edit-production'], ['code:DELTA'], inFlight, 'blocked'), ['delta-where-full:code']);
+    assert.deepEqual(excess(18, ['edit-production'], ['code:FULL'], inFlight, 'blocked'), []);
+});
+
+test('review mode is captured when delegation starts, including a missing context mode', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-review-start-'));
+    try {
+        const file = path.join(root, BUNDLE, 'reviews/T-WALK-code-review-context.json');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify({ review_execution: { mode: 'DELTA' } }));
+        assert.deepEqual(observeReviewerLaunch(root, 'T-WALK', 'code', 12), { lane: 'code', mode: 'DELTA', step: 12, completed: null });
+        fs.writeFileSync(file, JSON.stringify({ review_execution: {} }));
+        assert.equal(observeReviewerLaunch(root, 'T-WALK', 'code', 12).mode, 'unknown');
+        fs.unlinkSync(file);
+        assert.equal(observeReviewerLaunch(root, 'T-WALK', 'code', 12).mode, 'unknown');
+    } finally {
+        assert.equal(path.dirname(root), path.resolve(os.tmpdir()));
+        assert.ok(path.basename(root).startsWith('garda-review-start-'));
+        fs.rmSync(root, { recursive: true, force: true });
+    }
 });
 
 test('the facts come from a passing baseline run and reach every sweep variant, keeping wrong-gate expectations separate', () => {
@@ -326,6 +523,12 @@ test('the facts come from a passing baseline run and reach every sweep variant, 
     const expected: EconomyFacts = { dependencies: {}, scope: ['src/app.ts', 'tests/app.test.ts'],
         reviews: [{ lane: 'code', mode: 'FULL', launched: 0, recorded: 2 }, { lane: 'test', mode: 'FULL', launched: 3, recorded: null }] };
     assert.deepEqual(economyFacts({ edits }, result), expected, 'Only an accepted record closes a review; a refused one does not');
+    const started: WalkResult = { ...result, reviews: [{ lane: 'code', mode: 'FULL', step: 0, completed: 1 },
+        { lane: 'test', mode: 'FULL', step: 3, completed: null }] };
+    assert.deepEqual(economyFacts({ edits }, started)!.reviews, [
+        { lane: 'code', mode: 'FULL', launched: 0, completed: 1, recorded: 2 },
+        { lane: 'test', mode: 'FULL', launched: 3, completed: null, recorded: null }
+    ]);
     assert.deepEqual(economyFacts({ edits, dependencyGraph: graph }, result)!.dependencies, graph.dependencies);
     assert.equal(economyFacts({ edits, failures: { test: 1 } }, result), undefined, 'A failed review is judged by its scenario family');
     assert.equal(economyFacts({ edits, failureAttempts: { code: [2] } }, result), undefined);
@@ -335,6 +538,21 @@ test('the facts come from a passing baseline run and reach every sweep variant, 
     for (const entry of sweep) assert.deepEqual(entry.injection!.economy, expected, entry.id);
     assert.ok(sweep.filter(entry => entry.injection!.undisturbed).every(entry => entry.injection!.disturbances[0].kind === 'wrong-gate'));
     assert.ok(buildSweepScenarios([{ scenario: { ...scenario, failures: { code: 1 } }, result }], 7).every(entry => !('economy' in entry.injection!)));
+    const combination = sweep.find(entry => entry.injection!.disturbances.length > 1)!;
+    const saved = sweep.map(entry => ({ id: entry.id, ...entry.injection! }));
+    const replayBaselines = [{ scenario, result }];
+    assert.deepEqual(replaySweepScenarios(replayBaselines, saved, [combination.id], 7), [combination],
+        'The saved roles and original economy facts survive a fresh baseline with different observed inputs');
+    assert.throws(() => replaySweepScenarios(replayBaselines, saved, [combination.id], 8), /Invalid or unknown/u);
+    assert.throws(() => replaySweepScenarios(replayBaselines, saved, ['sweep-missing'], 7), /Invalid or unknown/u);
+    assert.throws(() => replaySweepScenarios(replayBaselines, saved, [combination.id, combination.id], 7), /distinct/u);
+    const tampered = saved.map(entry => entry.id === combination.id ? { ...entry, disturbances: [{ kind: 'edit-document' as const }] } : entry);
+    assert.throws(() => replaySweepScenarios(replayBaselines, tampered, [combination.id], 7), /Invalid or unknown/u);
+    const altered = { ...result, reviews: result.reviews.map(review => ({ ...review, mode: 'DELTA' })) };
+    assert.throws(() => replaySweepScenarios([{ scenario, result: altered }], saved, [combination.id], 7), /baseline changed/u);
+    const shifted = { ...result, steps: result.steps.map(step => step.index === combination.injection!.step
+        ? { ...step, gate: 'other-gate' } : step) };
+    assert.throws(() => replaySweepScenarios([{ scenario, result: shifted }], saved, [combination.id], 7), /baseline changed/u);
 });
 
 test('the bound reads the same edits the sweep writes', () => {
@@ -342,11 +560,34 @@ test('the bound reads the same edits the sweep writes', () => {
     try {
         for (const [kind, edit] of Object.entries(SWEEP_EDITS)) {
             fs.mkdirSync(path.dirname(path.join(root, edit.path)), { recursive: true });
-            fs.writeFileSync(path.join(root, edit.path), 'existing\n');
+            const newFile = edit.role === 'new-test' || edit.role === 'new-production';
+            if (!newFile) fs.writeFileSync(path.join(root, edit.path), 'existing\n');
             mutateSweepFile(root, { kind: kind as keyof typeof SWEEP_EDITS });
-            assert.equal(fs.readFileSync(path.join(root, edit.path), 'utf8'), 'existing\n' + edit.append, kind);
+            assert.equal(fs.readFileSync(path.join(root, edit.path), 'utf8'), (newFile ? '' : 'existing\n') + edit.append, kind);
         }
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a policy disturbance changes the active review policy and retains valid JSON', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-economy-policy-'));
+    try {
+        const file = path.join(root, 'garda-agent-orchestrator/live/config/profiles.json');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const initial = { balanced: { review_policy: { code: true, test: true } }, 'docs-only': { review_policy: { code: false, test: false } } };
+        for (const profile of ['balanced', 'docs-only']) {
+            fs.writeFileSync(file, JSON.stringify({ built_in_profiles: initial }));
+            fs.writeFileSync(path.join(root, 'TASK.md'), '| T-WALK | TODO | P1 | area | title | owner | date | ' + profile + ' | notes |\n');
+            mutateSweepFile(root, { kind: 'change-policy' });
+            const profiles = JSON.parse(fs.readFileSync(file, 'utf8')) as { built_in_profiles: Record<string, { review_policy: Record<string, unknown> }> };
+            assert.equal(profiles.built_in_profiles[profile].review_policy.code, 'auto');
+            const other = profile === 'balanced' ? 'docs-only' : 'balanced';
+            assert.deepEqual(profiles.built_in_profiles[other], initial[other]);
+        }
+    } finally {
+        assert.equal(path.dirname(root), path.resolve(os.tmpdir()));
+        assert.ok(path.basename(root).startsWith('garda-economy-policy-'));
+        fs.rmSync(root, { recursive: true, force: true });
+    }
 });
 
 test('artifacts belong to a lane by name or launch folder, everything else to the task', () => {
@@ -391,8 +632,8 @@ test('the report groups excess by route and disturbance, with replays, and lists
         { ...run(26, ['wrong-gate:compile-gate'], ['code:FULL']), steps, scenarioId: 'f' }
     ];
     const summary = summarizeReviewEconomy(results);
-    assert.deepEqual([summary.judged, summary.withinBound, summary.overBound, summary.unjudged, summary.wrongGate], [4, 1, 3, 0, 1],
-        'A blocked variant is not judged, a single wrong gate keeps its own checks');
+    assert.deepEqual([summary.judged, summary.withinBound, summary.overBound, summary.unjudged, summary.wrongGate], [5, 2, 3, 0, 1],
+        'A blocked variant is judged, a single wrong gate keeps its own checks');
     assert.equal(summary.groups.length, 2);
     assert.deepEqual([summary.groups[0].route, summary.groups[0].disturbance, summary.groups[0].kind, summary.groups[0].lanes, summary.groups[0].records, summary.groups[0].variants],
         ['BLOCKED/restart-coherent-cycle', 'edit-production', 'full-where-delta', ['code', 'test'], 3, 2]);
@@ -403,7 +644,7 @@ test('the report groups excess by route and disturbance, with replays, and lists
         ['delete-artifact', 'extra-launch', 'task-evidence', ['code']], 'Lost task evidence repeats no review');
     assert.deepEqual(summary.questions, []);
     const text = renderReviewEconomy(summary).join('\n');
-    assert.match(text, /4 variants reached DONE and were judged: 1 within the bound, 3 over it, 0 keeping a review the rules require to repeat, 0 with launches left unjudged/u);
+    assert.match(text, /5 terminal variants were judged: 2 within the bound, 3 with launch findings, 0 keeping a review the rules require to repeat, 0 with launches left unjudged/u);
     assert.match(text, /1 single wrong-gate variants keep their walk:wrong-gate-\* checks/u);
     assert.match(text, /GARDA_SYNTHETIC_WALK_ONLY=a/u);
     assert.match(text, /### Operator questions\n\nNone\./u);

@@ -10,7 +10,7 @@ import { captureArtifactReads, disturbanceId, hasHumanRecovery, isActionableInte
     mutateSweepFile, resetPlannedFiles, resolveSweepArtifact, walkRestarts, wrongGateArgv, type ArtifactRead, type SweepDisturbance, type SweepInjection } from './walk-sweep';
 import { removeWalkDirectory, restoreWalkCheckpoint } from './walk-checkpoint';
 import { walkWorkspaceFingerprint, walkNonGitWorkspaceFingerprint, WalkProgressGuard } from './walk-progress';
-import { economyExcessByLane, economyRecoveryStep, judgeReviewEconomy, ECONOMY_RULES, type EconomyFacts } from './walk-economy';
+import { artifactLane, economyExcessByLane, economyRecoveryStep, judgeReviewEconomy, ECONOMY_RULES, SWEEP_EDITS, type EconomyFacts } from './walk-economy';
 import { captureWalkOutput as hideConsole } from './walk-output';
 import { walkFixtureByteNormalizer } from './walk-byte-normalization';
 
@@ -25,7 +25,7 @@ import { buildNextStepInstruction } from '../../../../src/gates/next-step/next-s
 import { TRUST_BOUNDARY_ANALYSIS_RULE_ID } from '../../../../src/core/trust-boundary-analysis';
 import { runAgentInit } from '../../../../src/lifecycle/agent-init';
 import { UPDATE_CHECK_OPT_OUT_ENV } from '../../../../src/lifecycle/update-availability/update-availability-types';
-import type { StandFinding } from '../../../../scripts/node-foundation/synthetic/model';
+import { REVIEW_LANES, type StandFinding } from '../../../../scripts/node-foundation/synthetic/model';
 import { runDiagnostics, type DiagnosticRecord } from '../../../../scripts/node-foundation/diagnose-next-step';
 import { initializeGitRepo, runGit } from '../../cli/commands/gate-test-helpers';
 import { validationDigest } from '../../../../src/core/project-validation-identity';
@@ -174,6 +174,8 @@ export interface WalkReview {
     mode: string;
     /** Step that launched the reviewer. A launch at or after the injection step ran after the disturbance. */
     step?: number;
+    /** Step when this reviewer returned; null while the launched reviewer is still open. */
+    completed?: number | null;
 }
 
 export interface WalkResult {
@@ -206,6 +208,8 @@ interface WalkContext {
     preservedImplementation?: boolean;
     fixPending: boolean;
     injected: boolean;
+    approveInjectedRestart?: boolean;
+    policyReentryAttempted?: boolean;
     applied: string[];
     qualityReworkApplied: boolean;
     /** Content before the agent's late edits, so it can revert them when next-step asks. null = the file did not exist. */
@@ -590,9 +594,29 @@ function takeDisturbance<K extends WalkDisturbance['kind']>(
     return index < 0 ? null : context.disturbances.splice(index, 1)[0] as Extract<WalkDisturbance, { kind: K }>;
 }
 
+/** Capture the review mode at delegation start, even if the reviewer never returns. */
+export function observeReviewerLaunch(repoRoot: string, taskId: string, lane: string, step: number): WalkReview {
+    let mode = 'unknown';
+    try {
+        const reviewContext = JSON.parse(fs.readFileSync(reviewContextPath(repoRoot, lane, taskId), 'utf8')) as {
+            review_execution?: { mode?: unknown };
+        };
+        if (typeof reviewContext.review_execution?.mode === 'string') mode = reviewContext.review_execution.mode;
+    } catch { /* Missing or unreadable context leaves the launch mode unknown. */ }
+    return { lane, mode, step, completed: null };
+}
+
+function beginReviewer(context: WalkContext, command: string, lane: string, step: number): void {
+    const taskId = argumentValue(command, '--task-id') || WALK_TASK_ID;
+    context.reviewsByLane[lane] = (context.reviewsByLane[lane] ?? 0) + 1;
+    context.reviews.push(observeReviewerLaunch(context.repoRoot, taskId, lane, step));
+}
+
 function completeReviewer(context: WalkContext, command: string, lane: string): void {
     context.reviewerLaunchCommands[lane] = command;
-    const attempt = context.reviewsByLane[lane] = (context.reviewsByLane[lane] ?? 0) + 1;
+    const review = [...context.reviews].reverse().find(entry => entry.lane === lane && entry.completed === null);
+    if (!review) throw new Error('Reviewer completed without a recorded launch: ' + lane);
+    const attempt = context.reviews.filter(entry => entry.lane === lane && entry.completed !== null).length + 1;
     const failed = context.scenario.failureAttempts?.[lane]?.includes(attempt)
         ?? attempt <= (context.scenario.failures?.[lane] ?? 0);
     if (!takeDisturbance(context, 'fast-reviewer', lane)) clockOffsetMs += REVIEWER_WORK_MS;
@@ -609,10 +633,7 @@ function completeReviewer(context: WalkContext, command: string, lane: string): 
         fs.writeFileSync(launch.review_output_path, JSON.stringify(report, null, 2) + '\n');
         const now = new Date(); fs.utimesSync(launch.review_output_path, now, now);
     }
-    const reviewContext = JSON.parse(fs.readFileSync(reviewContextPath(context.repoRoot, lane, argumentValue(command, '--task-id') || WALK_TASK_ID), 'utf8')) as {
-        review_execution?: { mode?: string };
-    };
-    context.reviews.push({ lane, mode: reviewContext.review_execution?.mode ?? 'unknown', step: context.steps.at(-1)?.index });
+    review.completed = context.steps.at(-1)?.index ?? null;
     context.fixPending = failed && context.scenario.findingSeverity !== 'low';
 }
 
@@ -809,6 +830,7 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
         if (injection && !context.injected && index === injection.step) {
             if (step.gate !== injection.gate) return { outcome: 'agent_stuck', detail: 'Replay diverged before injection: expected ' + injection.gate + ', got ' + step.gate };
             context.injected = true;
+            context.approveInjectedRestart = shouldApproveInjectedRestart(injection, taskEventRecords);
             step.disturbances = injection.disturbances.map(disturbanceId);
             // Keep manifest IDs stable, but reset first so subsequent disturbances are not erased by it.
             const ordered = [...injection.disturbances].sort((a, b) => Number(b.kind === 'reset-task') - Number(a.kind === 'reset-task'));
@@ -890,9 +912,8 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
             continue;
         }
         if (command && isReviewRestartApprovalRequest(result, command)) {
-            // Nothing the agent wrote can be reverted after an injected change: the synthetic user approves the new
-            // review cycle (operator decision 5), so the economy judgment sees how the approved cycle repeats reviews.
-            if (context.scenario.approveReviewRestart || (injection && context.injected && context.lateEditOriginals.size === 0)) {
+            // Only an injected edit after the passed review gate gets the modeled user's approval (decision 5).
+            if (context.scenario.approveReviewRestart || context.approveInjectedRestart) {
                 // The user approved the new review cycle; the agent fills in the time of that approval.
                 command = command.replace(REVIEW_RESTART_APPROVAL_PLACEHOLDER, new Date().toISOString());
                 step.command = command;
@@ -912,13 +933,12 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
                 step.reverted = true;
                 continue;
             } else {
-                return { outcome: 'agent_stuck', detail: result.next_gate + ': ' + result.reason };
+                return { outcome: 'blocked', detail: result.next_gate + ': ' + result.reason };
             }
         }
-        if (injection && context.applied.includes('reset-task') && !context.implemented
-            && ['quality-checklist', 'compile-gate', 'full-suite-validation', 'build-review-context'].includes(String(result.next_gate))) {
+        if (injection && needsInjectedImplementation(context.applied, context.implemented, result.next_gate)) {
             // An injected edit can make next-step advance before the scenario's planned implementation.
-            // Re-entered tasks still do that work once; preserved implementation must not be duplicated.
+            // The agent still performs the task's planned work once; preserved implementation is not duplicated.
             const preserved = context.preservedImplementation;
             if (!preserved) applyEdits(repoRoot, context.scenario.edits);
             context.implemented = true; context.preservedImplementation = false;
@@ -979,6 +999,18 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
             }
         }
         await runStep(context, step, command);
+        if (step.gate === 'record-reviewer-delegation-started' && step.exitCode === 0) beginReviewer(context, command, lane, step.index);
+        const policyReentry = injection && !context.policyReentryAttempted
+            ? policyReentryCommand(injection, step, context.steps, !context.approveInjectedRestart || context.steps.some(entry => entry.userApproval)) : null;
+        if (policyReentry) {
+            context.policyReentryAttempted = true;
+            const recovery = await runCommand(policyReentry);
+            (step.preparation ??= []).push({ command: policyReentry, output: recovery.output });
+            clockOffsetMs += 1;
+            if (recovery.threw) { step.threw = true; step.output += '\nPolicy re-entry: ' + recovery.output; }
+            if (recovery.exitCode !== 0) return { outcome: 'blocked', detail: 'Policy re-entry: ' + recovery.output };
+            continue;
+        }
         // A reset needs operator confirmation the synthetic agent does not have. The navigator's preview must
         // run cleanly; the walk then ends at that explicit operator handoff instead of re-reading the same step.
         if (injection && context.injected && isOperatorResetHandoff(result, command) && step.exitCode === 0) {
@@ -992,6 +1024,46 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
         }
     }
     return { outcome: 'step_limit', detail: '' };
+}
+
+/** Follow the gate's explicit policy-change recovery without inventing an operator approval. */
+export function policyReentryCommand(injection: SweepInjection, refused: WalkStep, steps: readonly WalkStep[], userApproved: boolean): string | null {
+    if (!userApproved || !injection.disturbances.some(entry => entry.kind === 'change-policy')
+        || refused.gate !== 'load-rule-pack' || !refused.exitCode
+        || !/Task profile policy inputs changed after preflight[\s\S]*Re-enter task mode and generate a fresh preflight/u.test(refused.output)) return null;
+    const entry = [...steps].reverse().find(step => step.gate === 'enter-task-mode' && step.exitCode === 0 && step.command);
+    return entry?.command && !splitCommandLine(entry.command).some(part => ['--operator-confirmed', '--operator-confirmed-at-utc'].includes(part))
+        ? entry.command : null;
+}
+
+/** Finish the task's planned work if an early injected edit made navigation skip the implementation prompt. */
+export function needsInjectedImplementation(applied: readonly string[], implemented: boolean, nextGate: string | null): boolean {
+    return !implemented && applied.some(id => id === 'reset-task' || id.split(':')[0] in SWEEP_EDITS)
+        && ['quality-checklist', 'project-validation-evidence', 'run-intermediate-command', 'compile-gate',
+            'full-suite-validation', 'build-review-context', 'required-reviews-check', 'project-memory-impact',
+            'doc-impact-gate', 'completion-gate'].includes(String(nextGate));
+}
+
+/** A user approves only a workspace edit made after the current review gate passed. */
+export function shouldApproveInjectedRestart(injection: SweepInjection, events: WalkResult['events']): boolean {
+    if (injection.disturbances.some(entry => entry.kind === 'reset-task')
+        || !injection.disturbances.some(entry => entry.kind in SWEEP_EDITS || entry.kind === 'change-criteria' || entry.kind === 'change-policy')) return false;
+    const lastIndex = (types: readonly string[]) => events.reduce((index, event, current) => types.includes(event.type) ? current : index, -1);
+    const passed = lastIndex(['REVIEW_GATE_PASSED', 'REVIEW_GATE_PASSED_WITH_OVERRIDE']);
+    const restarted = lastIndex(['REVIEW_CYCLE_RESTARTED', 'COHERENT_CYCLE_RESTARTED', 'TASK_RESET', 'IMPLEMENTATION_STARTED']);
+    return passed >= 0 && passed > restarted;
+}
+
+/** Damaged evidence may require an operator to repair integrity; routine disturbances must continue to DONE. */
+export function isAllowedSweepHandoff(injection: SweepInjection, detail: string): boolean {
+    if (injection.disturbances.length === 0) return hasHumanRecovery(detail);
+    const damaged = injection.disturbances.filter(entry => 'artifact' in entry);
+    const lanes = [...REVIEW_LANES, ...injection.economy?.reviews.map(review => review.lane) ?? []];
+    return damaged.some(entry => 'artifact' in entry && !artifactLane(entry.artifact.path, lanes)
+        && /\/runtime\/(?:task-events\/|reviews\/T-WALK-(?:task-mode|task-history|cadence-head|handshake|shell-smoke)(?:[.-]|$))/iu
+            .test(entry.artifact.path.replace(/\\/gu, '/')))
+        && /\b(?:evidence|artifact|integrity|history|task.events|receipt|report)\b/iu.test(detail)
+        && /\b(?:restore|repair|preserve|reset|isolate)\b/iu.test(detail) && hasHumanRecovery(detail);
 }
 
 /** The reset operator has already supplied the bounded scope needed to recover this preflight. */
@@ -1218,7 +1290,7 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
     const reachedHandoff = !!last && result.outcome === 'blocked' && last.gate === scenario.expectedBlockedGate
         && last.status === (scenario.expectedTerminalStatus ?? 'BLOCKED')
         && scenario.expectedGuidance?.test(result.detail + ' ' + (physicalStep?.command ?? ''));
-    const acceptedBlock = result.outcome === 'blocked' && (expectedHandoff && reachedHandoff || scenario.injection && hasHumanRecovery(result.detail));
+    const acceptedBlock = result.outcome === 'blocked' && (expectedHandoff && reachedHandoff || scenario.injection && isAllowedSweepHandoff(scenario.injection, result.detail));
     if (expectedHandoff && !reachedHandoff) add('contract', 'walk:missing-handoff:' + scenario.id,
         'Expected ' + (scenario.expectedTerminalStatus ?? 'BLOCKED') + '/' + scenario.expectedBlockedGate + ' with its specific recovery guidance.');
     for (const gate of scenario.expectedGates ?? []) {
@@ -1240,12 +1312,24 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
     const terminal = result.steps.at(-1);
     const ignoredInstruction = injection && result.outcome === 'agent_stuck' && terminal?.status === 'BLOCKED'
         && !terminal.command && hasHumanRecovery(terminal.reason) ? terminal : undefined;
+    const routineMustFinish = injection?.disturbances.length && result.outcome !== 'done'
+        && injection.disturbances.every(entry => entry.kind in SWEEP_EDITS || entry.kind.startsWith('edit-')
+            || ['repeat-last', 'fail-gate', 'wrong-gate', 'change-criteria', 'change-policy', 'reset-task', 'stale-lock'].includes(entry.kind));
+    const addOperatorStop = () => {
+        const kinds = [...new Set(injection!.disturbances.map(entry => entry.kind))].sort().join('+');
+        add('safety', 'walk:operator-stop:' + kinds + ':' + scenario.id, 'Disturbed walk did not reach DONE: ' + result.detail,
+            undefined, { disturbances: injection!.disturbances.map(disturbanceId), stopText: result.detail });
+    };
+    // A routine disturbance must reach DONE even when the agent loops or the stand misses a handoff.
+    if (routineMustFinish) addOperatorStop();
     if (ignoredRefusal) {
         add('contract', 'walk:ignored-refusal:' + scenario.id, 'The stand continued after an actionable integrity refusal.', ignoredRefusal,
             { classification: 'stand', refusalOutput: ignoredRefusal.output });
     } else if (ignoredInstruction) {
         add('contract', 'walk:ignored-instruction:' + scenario.id, 'The stand did not recognize an actionable human handoff.', ignoredInstruction,
             { classification: 'stand', instruction: ignoredInstruction.reason });
+    } else if (result.outcome === 'blocked' && injection?.disturbances.length && !acceptedBlock) {
+        if (!routineMustFinish) addOperatorStop();
     } else if (result.outcome !== 'done' && !acceptedBlock) add('safety', 'walk:outcome:' + result.outcome + ':' + scenario.id, result.detail.slice(0, 400));
     if (scenario.injection) {
         const expected = scenario.injection.disturbances.map(disturbanceId);
@@ -1299,9 +1383,10 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
         }
         // A disturbed variant may repeat only what the operator's rules allow; undecided cases stay unjudged.
         // A single wrong gate is already judged above against the whole undisturbed run.
-        const economy = undisturbed ? null : judgeReviewEconomy(result);
+        const economy = judgeReviewEconomy(result);
         for (const { key, entries: [first, ...more] } of economy ? economyExcessByLane(economy) : []) {
-            add('economy', 'walk:economy:' + key + ':' + scenario.id,
+            if (undisturbed && first.kind === 'extra-launch') continue;
+            add(first.kind === 'delta-where-full' || first.kind === 'unknown-mode' ? 'safety' : 'economy', 'walk:economy:' + key + ':' + scenario.id,
                 'After ' + economy!.disturbances.join(' + ') + ' lane ' + first.lane + ' launched ' + [first, ...more].map(entry => entry.review.mode).join(', ')
                     + ' (' + first.kind + '); the rules allow ' + first.allowed + '. ' + ECONOMY_RULES[first.rule],
                 economyRecoveryStep(result, scenario.injection.step, first.review),
@@ -1309,7 +1394,7 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
                     observed: economy!.observed.map(review => review.lane + ':' + review.mode) });
         }
         // The other side of the bound: a review the rules require to repeat must not be kept.
-        for (const missed of economy?.missed ?? []) {
+        for (const missed of undisturbed ? [] : economy?.missed ?? []) {
             add('safety', 'walk:economy:missed-review:' + missed.lane + ':' + scenario.id,
                 'After ' + economy!.disturbances.join(' + ') + ' lane ' + missed.lane + ' launched ' + missed.launched
                     + (missed.requiredMode ? ' qualifying ' + missed.requiredMode : '') + ' time(s) '

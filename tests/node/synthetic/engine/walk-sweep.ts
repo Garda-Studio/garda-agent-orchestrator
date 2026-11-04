@@ -23,7 +23,7 @@ export const WALK_MILESTONES: readonly string[] = Object.freeze(['COMPILE_GATE_P
     'FULL_SUITE_VALIDATION_SKIPPED', 'REVIEW_GATE_PASSED', 'COMPLETION_GATE_PASSED']);
 
 export type SweepDisturbance =
-    | { kind: 'edit-production' | 'edit-test' | 'edit-document' | 'repeat-last' | 'fail-gate' | 'stale-lock' | 'change-criteria' | 'reset-task' }
+    | { kind: keyof typeof SWEEP_EDITS | 'repeat-last' | 'fail-gate' | 'stale-lock' | 'change-criteria' | 'change-policy' | 'reset-task' }
     | { kind: 'delete-artifact' | 'corrupt-artifact' | 'stale-artifact'; artifact: ArtifactRead }
     | { kind: 'wrong-gate'; gate: WrongGate };
 export interface SweepInjection {
@@ -199,12 +199,15 @@ export function isUncaughtGateError(output: string): boolean {
     return /^(?:TypeError|ReferenceError|RangeError|SyntaxError|AssertionError|EvalError|URIError)\b|\bCannot read propert(?:y|ies) of (?:undefined|null)\b|Maximum call stack size exceeded/mu.test(output);
 }
 
-export function applicableDisturbances(step: WalkStep, previous?: WalkStep, wrongGateCheckpoint = false): SweepDisturbance[] {
+export function applicableDisturbances(step: WalkStep, previous?: WalkStep, wrongGateCheckpoint = false, scopedExtraEdits = false): SweepDisturbance[] {
     if (step.status === 'DONE') return [];
     const disturbances: SweepDisturbance[] = [
         { kind: 'edit-production' }, { kind: 'edit-test' }, { kind: 'edit-document' },
-        { kind: 'stale-lock' }, { kind: 'change-criteria' }, { kind: 'reset-task' }
+        { kind: 'stale-lock' }, { kind: 'change-criteria' }, { kind: 'reset-task' },
+        { kind: 'edit-test-large' }, { kind: 'edit-production-large' }, { kind: 'add-test-file' }, { kind: 'add-production-file' }, { kind: 'change-policy' }
     ];
+    // These files exist in the specialized baseline only after its implementation step writes them.
+    if (scopedExtraEdits) disturbances.push({ kind: 'edit-shared-test-helper' }, { kind: 'edit-protected' });
     if (previous?.command && previous.exitCode !== null) disturbances.push({ kind: 'repeat-last' });
     // The fixture has executable failure flags for these gates. Other gates have no generic safe failure injection;
     // their real artifact rejection paths are enumerated independently below, never simulated with a fake result.
@@ -217,6 +220,38 @@ export function applicableDisturbances(step: WalkStep, previous?: WalkStep, wron
 
 export function disturbanceId(disturbance: SweepDisturbance): string {
     return disturbance.kind + ('artifact' in disturbance ? ':' + disturbance.artifact.path : 'gate' in disturbance ? ':' + disturbance.gate : '');
+}
+
+/** Stable replay identity, independent of fresh digest-named artifacts. */
+function sweepScenarioId(baseline: string, step: number, disturbances: readonly SweepDisturbance[], seed: number): string {
+    const digest = createHash('sha256').update(JSON.stringify(disturbances.map(disturbanceId)
+        .map(id => id.replace(/[a-f0-9]{16,64}/gu, '<digest>')))).digest('hex').slice(0, 12);
+    return 'sweep-' + baseline + '-s' + step + '-d' + digest + '-seed' + seed;
+}
+
+/** Restore exact selected variants from a retained manifest even if a fresh baseline observes different inputs. */
+export function replaySweepScenarios(baselines: readonly { scenario: WalkScenario; result: WalkResult }[], saved: readonly (SweepInjection & { id: string })[],
+    only: readonly string[], seed: number): WalkScenario[] {
+    if (!only.length || new Set(only).size !== only.length) throw new Error('Manifest replay requires distinct selected sweep IDs');
+    const entries = new Map<string, SweepInjection & { id: string }>();
+    for (const entry of saved) {
+        if (entries.has(entry.id)) throw new Error('Duplicate sweep manifest ID: ' + entry.id);
+        entries.set(entry.id, entry);
+    }
+    return only.map(id => {
+        const entry = entries.get(id), baseline = baselines.find(candidate => candidate.scenario.id === entry?.baseline);
+        if (!entry || !baseline || entry.seed !== seed || !Number.isSafeInteger(entry.step) || entry.step < 0
+            || !Array.isArray(entry.disturbances) || !entry.disturbances.length
+            || sweepScenarioId(entry.baseline, entry.step, entry.disturbances, seed) !== id) {
+            throw new Error('Invalid or unknown selected sweep manifest ID: ' + id);
+        }
+        if (baseline.result.steps[entry.step]?.gate !== entry.gate
+            || JSON.stringify(economyFacts(baseline.scenario, baseline.result)) !== JSON.stringify(entry.economy)) {
+            throw new Error('Sweep baseline changed since the retained manifest: ' + id);
+        }
+        const { id: _id, ...injection } = entry;
+        return { ...baseline.scenario, id, injection, expectedReviews: {}, expectedModes: [] };
+    });
 }
 
 /** Task-owned files known to the synthetic operator when a reset re-enters the same task. */
@@ -237,8 +272,10 @@ export function isCompletedSweepReset(output: string): boolean {
 
 export function sweepApplicability(result: WalkResult): Array<{ step: number; gate: string | null; applicable: string[]; omitted: string[] }> {
     const checkpoints = wrongGateCheckpoints(result);
+    const implementation = result.steps.find(step => step.gate === 'implementation')?.index ?? Number.MAX_SAFE_INTEGER;
     return result.steps.map(step => {
-        const applicable = applicableDisturbances(step, result.steps[step.index - 1], checkpoints.includes(step.index)).map(disturbanceId);
+        const scoped = result.scenarioId === 'security-refactor-pass' && step.index > implementation;
+        const applicable = applicableDisturbances(step, result.steps[step.index - 1], checkpoints.includes(step.index), scoped).map(disturbanceId);
         const omitted = (['preflight', 'context', 'report', 'receipt', 'launch', 'checklist'] as const)
             .filter(kind => !step.reads?.some(read => read.kind === kind)).map(kind => kind + ': no existing input of this kind observed in the next action');
         if (!applicable.includes('fail-gate')) omitted.push('fail-gate: no failing external-command fixture for this gate; artifact rejection variants are enumerated separately');
@@ -256,11 +293,14 @@ export function buildSweepScenarios(baselines: readonly { scenario: WalkScenario
     for (const { scenario, result } of baselines) for (const step of result.steps) {
         const economy = economyFacts(scenario, result);
         const checkpoints = wrongGateCheckpoints(result);
-        const applicable = applicableDisturbances(step, result.steps[step.index - 1], checkpoints.includes(step.index));
+        const implementation = result.steps.find(entry => entry.gate === 'implementation')?.index ?? Number.MAX_SAFE_INTEGER;
+        const scoped = scenario.id === 'security-refactor-pass' && step.index > implementation;
+        const applicable = applicableDisturbances(step, result.steps[step.index - 1], checkpoints.includes(step.index), scoped);
         const variants = applicable.map(entry => [entry]);
         // Wrong gates are single variants only. Combinations draw from the other disturbances, so adding
         // wrong gates neither changes existing combinations nor consumes the seeded generator.
-        const combinable = applicable.filter(entry => entry.kind !== 'wrong-gate');
+        const addedSingles = ['edit-test-large', 'edit-production-large', 'add-test-file', 'edit-shared-test-helper', 'add-production-file', 'edit-protected', 'change-policy'];
+        const combinable = applicable.filter(entry => entry.kind !== 'wrong-gate' && !addedSingles.includes(entry.kind));
         if (combinable.length >= 2) {
             const shuffled = [...combinable];
             for (let index = shuffled.length - 1; index > 0; index--) {
@@ -277,9 +317,7 @@ export function buildSweepScenarios(baselines: readonly { scenario: WalkScenario
                 .sort((a, b) => Number(a.kind === 'reset-task') - Number(b.kind === 'reset-task')));
         }
         variants.forEach(disturbances => scenarios.push({ ...scenario,
-            id: 'sweep-' + scenario.id + '-s' + step.index + '-d' + createHash('sha256')
-                .update(JSON.stringify(disturbances.map(disturbanceId).map(id => id.replace(/[a-f0-9]{16,64}/gu, '<digest>'))))
-                .digest('hex').slice(0, 12) + '-seed' + seed,
+            id: sweepScenarioId(scenario.id, step.index, disturbances, seed),
             injection: { seed, baseline: scenario.id, step: step.index, gate: step.gate, disturbances, ...(economy ? { economy } : {}),
                 ...(disturbances.length === 1 && disturbances[0].kind === 'wrong-gate'
                     ? { undisturbed: { reviews: { ...result.reviewsByLane }, milestones: walkMilestones(result.events),
@@ -339,7 +377,10 @@ export function mutateSweepFile(root: string, disturbance: SweepDisturbance): vo
     }
     if (disturbance.kind in SWEEP_EDITS) {
         const edit = SWEEP_EDITS[disturbance.kind as keyof typeof SWEEP_EDITS];
-        fs.appendFileSync(path.join(root, edit.path), edit.append);
+        const file = path.join(root, edit.path);
+        if ((edit.role === 'new-test' || edit.role === 'new-production') && fs.existsSync(file)) throw new Error('Sweep new file already exists: ' + edit.path);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.appendFileSync(file, edit.append);
         // The edit happens now on the stand's clock, the clock the modeled reviewer's output and the gates use; the
         // file system would otherwise stamp the machine's clock, which lags behind the reviewer's simulated work.
         const now = new Date();
@@ -347,6 +388,15 @@ export function mutateSweepFile(root: string, disturbance: SweepDisturbance): vo
     } else if (disturbance.kind === 'change-criteria') {
         const file = path.join(root, 'TASK.md');
         fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('Change the status renderer', 'Change the status renderer and reject empty status'));
+    } else if (disturbance.kind === 'change-policy') {
+        const file = path.join(root, 'garda-agent-orchestrator/live/config/profiles.json');
+        const profiles = JSON.parse(fs.readFileSync(file, 'utf8')) as { built_in_profiles: Record<string, { review_policy: Record<string, unknown> }> };
+        const taskRow = fs.readFileSync(path.join(root, 'TASK.md'), 'utf8').split(/\r?\n/u).find(line => /^\|\s*T-WALK\s*\|/u.test(line));
+        const profile = taskRow?.split('|')[8]?.trim();
+        const policy = profile && profiles.built_in_profiles[profile]?.review_policy;
+        if (!policy) throw new Error('Cannot change the task\'s active review policy: ' + (profile ?? 'task profile not found'));
+        policy.code = policy.code === 'auto' ? true : 'auto';
+        fs.writeFileSync(file, JSON.stringify(profiles, null, 2) + '\n');
     } else if (disturbance.kind === 'stale-lock') {
         const lock = path.join(root, 'garda-agent-orchestrator/runtime/task-events/.T-WALK.lock');
         fs.mkdirSync(lock, { recursive: true });
