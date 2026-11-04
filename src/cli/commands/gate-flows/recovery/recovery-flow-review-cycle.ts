@@ -644,7 +644,7 @@ export async function runRestartReviewCycleCommand(
         }
     );
     let remediationImpactAnalysis: ReviewRemediationImpactAnalysis;
-    // Reclassify with the intent next-step classifies the task with unless the agent names a new one.
+    // Reclassify with the current preflight's intent unless the agent names a new one.
     const taskSummary = String(options.taskIntent || resolveRestartTaskIntent({
         repoRoot, taskId: resolvedTaskId, preflight: previousPreflight.preflight, taskMode: previousTaskMode
     }) || '').trim();

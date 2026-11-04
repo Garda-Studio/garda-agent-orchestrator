@@ -1659,7 +1659,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.match(result.reason, /cannot safely continue|provenance or semantic binding is unavailable/u);
         assert.ok(result.commands[0].command.includes('--review-type "code"'));
         assert.ok(result.commands[0].command.includes(
-            '--task-intent "Make next-step output executable in tests"'
+            '--task-intent "Exercise failed review routing"'
         ));
         assert.ok(!result.commands[0].command.includes('--task-intent "Seeded next-step task"'));
         assert.ok(result.commands[0].command.includes('--review-evidence-only'));
@@ -3767,7 +3767,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.ok(result.commands[0].command.includes('gate restart-review-cycle'));
         assert.ok(result.commands[0].command.includes('--review-type "code"'));
         assert.ok(result.commands[0].command.includes(
-            '--task-intent "Make next-step output executable in tests"'
+            '--task-intent "Exercise failed review routing"'
         ));
         assert.ok(!result.commands[0].command.includes('--task-intent "Seeded next-step task"'));
         assert.ok(result.commands[0].command.includes(`--preflight-path "garda-agent-orchestrator/runtime/reviews/${TASK_ID}-preflight.json"`));
@@ -3797,7 +3797,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.equal(result.status, 'BLOCKED');
         assert.equal(result.next_gate, 'restart-coherent-cycle', result.reason);
         assert.ok(command.includes('gate restart-coherent-cycle'), command);
-        assert.ok(command.includes("--task-intent 'Make next-step output executable in tests'"), command);
+        assert.ok(command.includes("--task-intent 'Exercise failed review routing'"), command);
         assert.ok(!command.includes("--task-intent 'Seeded next-step task'"), command);
     });
 

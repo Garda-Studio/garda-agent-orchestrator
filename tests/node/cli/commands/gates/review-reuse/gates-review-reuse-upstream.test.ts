@@ -665,6 +665,8 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
             taskId,
             {
                 detection_source: 'explicit_changed_files',
+                // The later real classification describes the same task; keep the fixture's intent identical.
+                task_intent: 'Reuse code review evidence when only test scope changes',
                 mode: 'FULL_PATH',
                 changed_files: ['src/app.ts'],
                 metrics: { changed_lines_total: 3 },

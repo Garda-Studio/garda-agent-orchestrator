@@ -2768,7 +2768,7 @@ export function resolveNextStepDecisionRoute(
     const markdownWorkingPlan = readOptionalMarkdownWorkingPlan(repoRoot, taskId);
     const taskEntries = readTaskQueueEntries(repoRoot);
     const taskEntry = taskEntries.get(taskId) || null;
-    // Every restart command names the intent next-step classifies the task with, so a restart keeps the
+    // Every restart command names the current preflight's intent, so a restart keeps the
     // task-criteria binding of the passed reviews (resolveRestartTaskIntent).
     const restartTaskIntent = resolveRestartTaskIntent({
         repoRoot, taskId, preflight: preflight as unknown as Record<string, unknown> | null, taskMode

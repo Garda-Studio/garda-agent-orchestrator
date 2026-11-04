@@ -106,7 +106,7 @@ export async function runRestartCoherentCycleCommand(
         }
         : {};
     const replayScope = resolveReplayScope(options, previousPreflight);
-    // Reclassify with the intent next-step classifies the task with unless the agent names a new one: a
+    // Reclassify with the current preflight's intent unless the agent names a new one: a
     // restart for lost evidence then keeps the task-criteria binding of every passed review.
     const taskSummary = String(options.taskIntent || resolveRestartTaskIntent({
         repoRoot, taskId: resolvedTaskId, preflight: previousPreflight.preflight, taskMode: previousTaskMode

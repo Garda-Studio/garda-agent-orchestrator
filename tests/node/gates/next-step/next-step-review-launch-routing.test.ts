@@ -1894,7 +1894,7 @@ describe('gates/next-step', () => {
         assert.equal(result.commands[0].label, 'Restart/supersede failed delegated reviewer launch');
         assert.ok(result.commands[0].command.includes('gate restart-review-cycle'));
         assert.ok(result.commands[0].command.includes(
-            '--task-intent "Make next-step output executable in tests"'
+            '--task-intent "Exercise next-step reviewer launch routing"'
         ));
         assert.ok(!result.commands[0].command.includes('--task-intent "Seeded next-step task"'));
         assert.ok(result.commands[0].command.includes(`--preflight-path "garda-agent-orchestrator/runtime/reviews/${TASK_ID}-preflight.json"`));
@@ -2008,7 +2008,7 @@ describe('gates/next-step', () => {
         assert.equal(result.commands[0].label, 'Restart/supersede orphaned delegated reviewer launch');
         assert.ok(result.commands[0].command.includes('gate restart-review-cycle'));
         assert.ok(result.commands[0].command.includes(
-            '--task-intent "Make next-step output executable in tests"'
+            '--task-intent "Exercise next-step reviewer launch routing"'
         ));
         assert.ok(!result.commands[0].command.includes('--task-intent "Seeded next-step task"'));
         assert.ok(result.commands[0].command.includes(`--preflight-path "garda-agent-orchestrator/runtime/reviews/${TASK_ID}-preflight.json"`));
@@ -3471,7 +3471,7 @@ describe('gates/next-step', () => {
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
 
-        assert.equal(result.next_gate, 'build-review-context');
+        assert.equal(result.next_gate, 'build-review-context', result.reason);
         assert.ok(result.reason.includes('stale for the current preflight'));
         assert.ok(result.commands[0].command.includes('--review-type "code"'));
     });

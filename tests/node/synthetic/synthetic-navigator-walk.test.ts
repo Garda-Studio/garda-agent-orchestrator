@@ -28,7 +28,9 @@ function retainRunInputs(): void {
         'tests/node/synthetic/known-uncovered-routes.json',
         ...EXTERNAL_NAVIGATION_SOURCES,
         ...fs.readdirSync('tests/node/synthetic/engine').filter(file => file.endsWith('.ts')).map(file => 'tests/node/synthetic/engine/' + file),
-        ...execFileSync('git', ['diff', '--name-only', '--', 'src'], { encoding: 'utf8', windowsHide: true }).trim().split(/\r?\n/u).filter(Boolean)];
+        ...execFileSync('git', ['diff', '--name-only', '--', 'src'], { encoding: 'utf8', windowsHide: true }).trim().split(/\r?\n/u).filter(Boolean),
+        ...execFileSync('git', ['ls-files', '--others', '--exclude-standard', '-z', '--', 'src'],
+            { encoding: 'utf8', windowsHide: true }).split('\0').filter(Boolean)];
     const digests: Record<string, string> = {};
     for (const file of files) {
         const bytes = fs.readFileSync(file), output = path.join(REPORT_ROOT, 'run-inputs', file);

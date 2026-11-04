@@ -8,6 +8,7 @@ import { parseTaskMdTableRow } from '../../core/task-md-table';
 import { stringSha256 } from '../../gate-runtime/hash';
 import { readReviewTaskCard } from './review-context-task-card';
 import { listTaskOperatorDecisionLines } from './review-context-task-decisions';
+import { taskCriteriaNotes } from './review-context-workflow-notes';
 import { readReviewValidationBytes } from './review-validation-invocation';
 
 /**
@@ -15,7 +16,8 @@ import { readReviewValidationBytes } from './review-validation-invocation';
  * row with the task id), the task intent the preflight was classified with, the whole task-card section the
  * row links (the reviewer is given that section, whatever form its criteria take) and this task's own
  * operator-decision entries in TASK.md. Status, owner, dates, other tasks' rows and decisions are workflow
- * bookkeeping, not criteria. Text keeps its case; only whitespace (line endings, runs, padding) and Unicode
+ * bookkeeping, not criteria. Authenticated follow-up and repair-handoff notes written by Garda are also
+ * bookkeeping. Text keeps its case; only whitespace (line endings, runs, padding) and Unicode
  * composition are normalized, so a reworded, re-cased or moved criterion always changes the fingerprint.
  */
 export interface TaskCriteriaBinding {
@@ -48,18 +50,21 @@ function digestTaskCriteria(binding: Omit<TaskCriteriaBinding, 'sha256'>): strin
     ]))!;
 }
 
-/** The intent a preflight was classified with (`classify-change --task-intent`). */
-export function resolvePreflightTaskIntent(preflight: Record<string, unknown> | null | undefined): string {
+/** The original classified text is needed when classifying the restart again. */
+function readPreflightTaskIntent(preflight: Record<string, unknown> | null | undefined): string {
     const snapshot = isRecord(preflight?.effective_review_snapshot) ? preflight.effective_review_snapshot : null;
     const inputs = isRecord(snapshot?.inputs) ? snapshot.inputs : null;
-    return normalizeTaskCriteriaText(inputs?.task_intent ?? preflight?.task_intent ?? preflight?.taskIntent ?? '');
+    return String(inputs?.task_intent ?? preflight?.task_intent ?? preflight?.taskIntent ?? '').trim();
+}
+
+/** The normalized classified intent used by the criteria fingerprint. */
+export function resolvePreflightTaskIntent(preflight: Record<string, unknown> | null | undefined): string {
+    return normalizeTaskCriteriaText(readPreflightTaskIntent(preflight));
 }
 
 /**
- * The task intent every printed restart command and the restart itself use: the one next-step classifies a
- * preflight with (the task's TASK.md title), else the intent the current preflight was classified with, else
- * the task-mode summary. A restart then reclassifies with the intent the passed reviews were judged against,
- * never with a task-mode summary that differs from it, so a restart for lost evidence repeats no review.
+ * Preserve the intent of the existing preflight on restart. The task title and summary are fallbacks for
+ * cases without a readable classified intent; neither may replace an intent already used by the reviews.
  */
 export function resolveRestartTaskIntent(options: {
     repoRoot: string;
@@ -67,13 +72,15 @@ export function resolveRestartTaskIntent(options: {
     preflight?: Record<string, unknown> | null;
     taskMode?: { task_summary?: unknown } | null;
 }): string {
+    const classifiedIntent = readPreflightTaskIntent(options.preflight);
+    if (classifiedIntent) return classifiedIntent;
     let title = '';
     try {
         title = String(readTaskQueueEntries(options.repoRoot).get(options.taskId)?.title || '').trim();
     } catch {
         title = '';
     }
-    return title || resolvePreflightTaskIntent(options.preflight) || String(options.taskMode?.task_summary || '').trim();
+    return title || String(options.taskMode?.task_summary || '').trim();
 }
 
 /** `resolveRestartTaskIntent` for a preflight known by path; an unreadable preflight is skipped. */
@@ -98,11 +105,12 @@ function readTaskQueueText(repoRoot: string): string | null {
     }
 }
 
-function readTaskCriteriaRows(text: string, taskId: string): TaskCriteriaBinding['task_rows'] {
+function readTaskCriteriaRows(repoRoot: string, text: string, taskId: string): TaskCriteriaBinding['task_rows'] {
     return text.split(/\r?\n/u)
         .map((line) => parseTaskMdTableRow(line))
         .filter((cells) => cells.length >= 9 && cells[0].trimmed === taskId)
-        .map((cells) => ({ title: normalizeTaskCriteriaText(cells[4].trimmed), notes: normalizeTaskCriteriaText(cells[8].trimmed) }))
+        .map((cells) => ({ title: normalizeTaskCriteriaText(cells[4].trimmed),
+            notes: normalizeTaskCriteriaText(taskCriteriaNotes(repoRoot, taskId, cells[8].trimmed)) }))
         .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
 }
 
@@ -115,7 +123,7 @@ function readTaskCriteriaSources(repoRoot: string, taskId: string): TaskCriteria
         const queueText = taskId ? readTaskQueueText(repoRoot) : null;
         const card = readReviewTaskCard(repoRoot, taskId || null);
         return cloneFrozenJson({
-            task_rows: queueText === null ? [] : readTaskCriteriaRows(queueText, taskId),
+            task_rows: queueText === null ? [] : readTaskCriteriaRows(repoRoot, queueText, taskId),
             task_card: card ? { path: card.path, section_sha256: stringSha256(normalizeTaskCriteriaText(card.section))! } : null,
             task_operator_decisions: queueText === null ? [] : listTaskOperatorDecisionLines(queueText, taskId)
                 .map((entry) => ({ text: normalizeTaskCriteriaText(entry.line), in_section: entry.in_section }))

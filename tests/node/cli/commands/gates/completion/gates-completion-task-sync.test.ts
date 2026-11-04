@@ -1,10 +1,11 @@
-import test, { describe } from 'node:test';
+import test, { describe, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { writeBudgetOutputFilters } from '../../gate-test-helpers';
 
 import { handleCompletionGate } from '../../../../../../src/cli/commands/gate-task-handlers';
+import * as taskQueueSync from '../../../../../../src/cli/commands/gate-flows/task/task-queue-sync';
 import {
     runCompileGateCommand,
     runDocImpactGateCommand
@@ -686,20 +687,33 @@ describe('cli/commands/gates', () => {
         });
         assert.equal(docImpactResult.exitCode, 0);
 
-        fs.writeFileSync(path.join(repoRoot, 'TASK.md'), [
-            '| ID | Status | Priority | Area | Title | Assignee | Updated | Profile | Notes |',
-            '| --- | --- | --- | --- | --- | --- | --- | --- | --- |'
-        ].join('\n'), 'utf8');
-
-        const error = await captureExpectedAsyncError(async () => {
-            await handleCompletionGate([
-                '--preflight-path', preflightPath,
-                '--task-id', taskId,
-                '--repo-root', repoRoot
-            ]);
+        // Simulate the row disappearing after criteria validation but before finalization sync.
+        const originalSync = taskQueueSync.syncTaskQueueStatusDetailed;
+        let removedRow = false;
+        mock.method(taskQueueSync, 'syncTaskQueueStatusDetailed', (...args: Parameters<typeof originalSync>) => {
+            if (!removedRow && path.resolve(args[0]) === path.resolve(repoRoot)) {
+                removedRow = true;
+                fs.writeFileSync(path.join(repoRoot, 'TASK.md'), [
+                    '| ID | Status | Priority | Area | Title | Assignee | Updated | Profile | Notes |',
+                    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |'
+                ].join('\n'), 'utf8');
+            }
+            return originalSync(...args);
         });
-        assert.match(error.message, /TASK\.md queue state could not be reconciled to DONE/i);
-        assert.match(error.message, /gate completion-gate/i);
+        try {
+            const error = await captureExpectedAsyncError(async () => {
+                await handleCompletionGate([
+                    '--preflight-path', preflightPath,
+                    '--task-id', taskId,
+                    '--repo-root', repoRoot
+                ]);
+            });
+            assert.match(error.message, /TASK\.md queue state could not be reconciled to DONE/i);
+            assert.match(error.message, /gate completion-gate/i);
+        } finally {
+            mock.restoreAll();
+        }
+        assert.equal(removedRow, true);
 
         const failedAttemptEvents = readTaskTimelineEvents(repoRoot, taskId);
         assert.equal(

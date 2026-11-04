@@ -222,7 +222,7 @@ function resolveDownstreamDependencyRebindDecisionRoute(
 function resolveStaleUpstreamRecoveryDecisionRoute(
     options: PostReviewLifecycleStateOptions
 ): PostReviewRoute | null {
-    // Restarts name the intent next-step classifies the task with, so passed reviews keep their criteria binding.
+    // Restarts name the current preflight's intent, so passed reviews keep their criteria binding.
     const restartTaskIntent = (): string => resolveRestartTaskIntent({
         repoRoot: options.repoRoot, taskId: options.taskId, preflight: options.preflight, taskMode: options.taskMode
     }) || options.taskId;

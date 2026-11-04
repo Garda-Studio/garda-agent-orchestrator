@@ -41,7 +41,9 @@ async function prepareValidatedCompletion(repoRoot: string, parentTaskId?: strin
     fs.appendFileSync(path.join(repoRoot, 'src/app.ts'), '\nexport const reviewedChange = 1;\n');
     runClassifyChangeCommand({ repoRoot, taskId, taskIntent: 'Finalization retry regression',
         changedFiles: ['src/app.ts'], outputPath: preflightPath, emitMetrics: false });
-    loadPostPreflightRulePack(repoRoot, taskId, preflightPath);
+    const classifiedPreflight = fs.readFileSync(preflightPath);
+    // Real classify-change already bound these bytes in the timeline; do not rewrite its result as a fixture.
+    loadPostPreflightRulePack(repoRoot, taskId, preflightPath, true, '', '', { synchronizeScope: false });
     const outputFiltersPath = writeBudgetOutputFilters(repoRoot);
     const compile = await runCompileGateCommand({ repoRoot, taskId, preflightPath, outputFiltersPath, emitMetrics: false });
     assert.equal(compile.exitCode, 0, compile.outputLines.join('\n'));
@@ -57,6 +59,7 @@ async function prepareValidatedCompletion(repoRoot: string, parentTaskId?: strin
     assert.equal(runDocImpactGateCommand({ repoRoot, taskId, preflightPath,
         decision: 'NO_DOC_UPDATES', behaviorChanged: false, changelogUpdated: false,
         rationale: 'No public behavior changes in this isolated lifecycle fixture.', emitMetrics: false }).exitCode, 0);
+    assert.deepEqual(fs.readFileSync(preflightPath), classifiedPreflight, 'the classified preflight must remain byte-identical');
     return preflightPath;
 }
 

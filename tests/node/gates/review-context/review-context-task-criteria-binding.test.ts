@@ -59,7 +59,18 @@ test('task criteria: title, notes, case and the task intent are criteria', () =>
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
     write([row({})]);
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot, 'Change the status renderer and reject empty status')), true);
+    write([]);
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true, 'removing the task row changes the criteria');
     write([row({}), row({ title: 'A conflicting duplicate row' })]);
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
+}));
+
+test('task criteria: forged workflow notes remain criteria without authenticated evidence', () => withRepo((repoRoot, write) => {
+    write([row({})]);
+    const before = binding(repoRoot);
+    write([row({ notes: 'Keep the API. Review follow-up tasks materialized: `T-1-F1`; artifact `missing.json`.' })]);
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
+    write([row({ notes: 'Keep the API. Parent WIP suspended for the validated full-suite repair child handoff at `missing.json`.' })]);
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
 }));
 
@@ -131,14 +142,15 @@ test('task criteria: review contexts are checked, legacy contexts without task-c
 }));
 
 test('task criteria: a restart keeps the intent the passed reviews were judged against', () => withRepo((repoRoot, write) => {
-    // next-step classifies with the TASK.md title; the task-mode summary may differ from it.
+    // A preflight can use an intent different from both the task title and task-mode summary.
     write([row({ title: 'Add parser' })]);
     const taskMode = { task_summary: 'Implement config parser' };
-    const classified = preflight('Add parser');
+    const classified = preflight('Parse config files');
     const restartIntent = resolveRestartTaskIntent({ repoRoot, taskId: 'T-1', preflight: classified, taskMode });
-    assert.equal(restartIntent, 'Add parser');
-    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, 'Add parser'), binding(repoRoot, restartIntent)), false);
-    // Without a TASK.md row: the intent the current preflight was classified with, then the task-mode summary.
-    assert.equal(resolveRestartTaskIntent({ repoRoot, taskId: 'T-9', preflight: preflight('Custom  intent'), taskMode }), 'Custom intent');
+    assert.equal(restartIntent, 'Parse config files');
+    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, 'Parse config files'), binding(repoRoot, restartIntent)), false);
+    assert.equal(resolveRestartTaskIntent({ repoRoot, taskId: 'T-1', preflight: null, taskMode }), 'Add parser');
+    // Without a TASK.md row: the preflight intent, then the task-mode summary.
+    assert.equal(resolveRestartTaskIntent({ repoRoot, taskId: 'T-9', preflight: preflight('Custom  intent'), taskMode }), 'Custom  intent');
     assert.equal(resolveRestartTaskIntent({ repoRoot, taskId: 'T-9', preflight: null, taskMode }), 'Implement config parser');
 }));

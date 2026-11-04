@@ -412,7 +412,7 @@ describe('cli/commands/gates', () => {
         assert.match(restartCommand, /restart-coherent-cycle/);
         assert.match(restartCommand, new RegExp(escapeRegExp(taskId)));
         assert.match(restartCommand, new RegExp(escapeRegExp(outputFiltersPath.replace(/\\/g, '/'))));
-        assert.ok(restartCommand.includes("--task-intent 'Update app flow'"), restartCommand);
+        assert.ok(restartCommand.includes(`--task-intent 'Seed reusable review evidence for ${taskId}'`), restartCommand);
         assert.ok(!restartCommand.includes("--task-intent 'Recover a later coherent completion cycle'"), restartCommand);
 
         fs.rmSync(repoRoot, { recursive: true, force: true });

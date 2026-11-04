@@ -2341,7 +2341,7 @@ export function bindFixtureEffectiveReviewSnapshot(
             || legacyCompatibilityBinding!.profile_snapshot_sha256,
         legacyRequiredReviews: requiredReviews,
         scopeCategory: String(preflight.scope_category || 'code'),
-        taskIntent: `Seed reusable review evidence for ${taskId}`,
+        taskIntent: String(preflight.task_intent || `Seed reusable review evidence for ${taskId}`),
         changedFiles,
         taskTriggers: preflight.triggers || {},
         zeroDiffBaselineOnly: changedFiles.length === 0,

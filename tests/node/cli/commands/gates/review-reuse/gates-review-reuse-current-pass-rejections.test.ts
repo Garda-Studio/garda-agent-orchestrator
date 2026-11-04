@@ -42,6 +42,7 @@ import {
     validateReviewFindingsContract
 } from '../../../../../../src/gates/review/review-findings-artifact-verdict';
 import { resolveReviewContextExecutionEvidenceBindings } from '../../../../../../src/gates/review/review-evidence-contract';
+import { getReviewContextTaskCriteriaViolation } from '../../../../../../src/gates/review-context/review-context-task-criteria-binding';
 import { REVIEW_FINDINGS_SCHEMA_VERSION } from '../../../../../../src/gates/review/review-findings-schema';
 import type { ReviewRemediationReviewContract } from '../../../../../../src/gates/review-remediation/review-remediation-review-contract';
 
@@ -770,12 +771,36 @@ describe('cli/commands/gates - current-cycle review reuse rejections', () => {
             includeNonBlockingFinding: true
         });
 
+        const reviewContext = JSON.parse(fs.readFileSync(reviewContextPath, 'utf8')) as Record<string, unknown>;
+        const preflightPayload = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>;
+        const criteriaViolation = () => getReviewContextTaskCriteriaViolation({ repoRoot, taskId, preflight: preflightPayload, reviewContext });
+        assert.equal(criteriaViolation(), null, 'Garda’s authenticated follow-up note is bookkeeping');
+        const queuePath = path.join(repoRoot, 'TASK.md');
+        const queue = fs.readFileSync(queuePath, 'utf8');
+        assert.match(queue, /Review follow-up tasks materialized:/u);
+        const artifactPath = queue.match(/Review follow-up tasks materialized:.*?; artifact `([^`]+)`\./u)?.[1];
+        assert.ok(artifactPath);
+        const artifactBefore = fs.readFileSync(artifactPath, 'utf8');
+        try {
+            fs.writeFileSync(queuePath, queue.replace('Review follow-up tasks materialized:',
+                'Also reject empty payloads. Review follow-up tasks materialized:'));
+            assert.match(String(criteriaViolation()), /Every review repeats in FULL/u, 'a real criterion beside the note is retained');
+            fs.writeFileSync(queuePath, queue);
+            const artifact = JSON.parse(artifactBefore) as { source_receipt: { receipt_sha256: string } };
+            artifact.source_receipt.receipt_sha256 = '0'.repeat(64);
+            writeJson(artifactPath, artifact);
+            assert.match(String(criteriaViolation()), /Every review repeats in FULL/u, 'an unauthenticated note fails closed');
+        } finally {
+            fs.writeFileSync(queuePath, queue);
+            fs.writeFileSync(artifactPath, artifactBefore);
+        }
+
         const result = tryAcceptCurrentPassReviewEvidence({
             repoRoot,
             taskId,
             reviewType: 'code',
             preflightPath,
-            preflightPayload: JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>,
+            preflightPayload,
             reviewContextPath
         });
 
