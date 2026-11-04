@@ -415,7 +415,7 @@ test('operator stops are rejected for routine disturbances and blocked launches 
     for (const name of ['T-WALK-handshake.json', 'T-WALK-shell-smoke.json']) {
         const startup = { ...damaged, disturbances: [{ kind: 'delete-artifact' as const,
             artifact: { kind: 'report' as const, path: artifact(name) } }] };
-        assert.equal(isAllowedSweepHandoff(startup, 'Ask the operator to preserve the task evidence and reset the task.'), true, name);
+        assert.equal(isAllowedSweepHandoff(startup, 'Ask the operator to preserve the task evidence and reset the task.'), false, name);
         assert.equal(isAllowedSweepHandoff(startup, 'This requires operator approval.'), false, name);
     }
     const preflight = { ...damaged, disturbances: [{ kind: 'delete-artifact' as const,
@@ -426,6 +426,78 @@ test('operator stops are rejected for routine disturbances and blocked launches 
     assert.equal(isAllowedSweepHandoff(checklist, 'Restore the task evidence from its authenticated source.'), false,
         'Ordinary task evidence is not authenticated task history');
     assert.equal(isAllowedSweepHandoff(scenario.injection!, 'Restore the original protected evidence.'), false);
+});
+
+test('a code-review safety floor accepts only its actual refusal and both named ways out', () => {
+    const scenario: WalkScenario = { id: 'floor', edits: [], expectedReviews: {}, expectedModes: [], profile: 'docs-only',
+        injection: { seed: 42, baseline: 'document-only', step: 2, gate: 'handshake-diagnostics',
+            disturbances: [{ kind: 'edit-production' }] } };
+    const output = 'The code-review safety floor cannot be satisfied because the configured code-review lane is inactive. '
+        + 'The change touches code that requires a code review, and the task profile does not include one. '
+        + 'Revert the code edit so the task stays within its profile, or ask the operator to reset the task '
+        + '(garda gate task-reset) and enter it again with a profile whose review policy includes the code review.';
+    const last = { ...blankStep(3), gate: 'classify-change', exitCode: 1, output };
+    const stop: WalkResult = { ...run(2, ['edit-production'], [], DOCUMENT_ONLY, 'blocked'), steps: [last], detail: output };
+    assert.deepEqual(compareWalk(scenario, stop).map(entry => entry.id), []);
+    const incomplete = [output.replace('Revert the code edit so the task stays within its profile', 'Resolve the edit'),
+        output.replace('with a profile whose review policy includes the code review', 'with a different profile')];
+    const impostors: WalkResult[] = [
+        ...incomplete.map(detail => ({ ...stop, detail, steps: [{ ...last, output: detail }] })),
+        { ...stop, steps: [{ ...last, gate: 'compile-gate' }] },
+        { ...stop, steps: [{ ...last, exitCode: 0 }] },
+        { ...stop, detail: 'This requires operator approval.' },
+        { ...stop, outcome: 'loop' }
+    ];
+    for (const candidate of impostors) {
+        assert.ok(compareWalk(scenario, candidate).some(entry => entry.id === 'walk:operator-stop:edit-production:floor'));
+    }
+    const documents: WalkScenario = { ...scenario, injection: { ...scenario.injection!, disturbances: [{ kind: 'edit-document' }] } };
+    const noCode = { ...stop, sweep: { ...stop.sweep!, disturbances: ['edit-document'], applied: ['edit-document'] } };
+    assert.ok(compareWalk(documents, noCode).some(entry => entry.id === 'walk:operator-stop:edit-document:floor'),
+        'An invented safety floor must not hide a stop when no code was changed');
+    const notApplied = { ...stop, sweep: { ...stop.sweep!, applied: [] } };
+    assert.ok(compareWalk(scenario, notApplied).some(entry => entry.id === 'walk:operator-stop:edit-production:floor'));
+    const plannedCode = { ...documents, edits: [{ path: 'src/app.ts', append: '// planned code\n' }] };
+    const afterImplementation = { ...noCode, steps: [{ ...blankStep(2), gate: 'implementation' }, last] };
+    assert.deepEqual(compareWalk(plannedCode, afterImplementation).map(entry => entry.id), [],
+        'Code in the implemented task scope can also trigger the floor');
+});
+
+test('only lost launch authority with an exact reset handoff is an honest lane-owned stop', () => {
+    const guidance = 'Ask the operator to reset this task with task-reset and enter it again. '
+        + 'Do not reconstruct missing or corrupt launch-control or lane-reservation evidence.';
+    for (const [lane, suffix] of [['code', ''], ['code', '.lane-reservation.json'],
+        ['custom-quality', ''], ['custom-quality', '.lane-reservation.json']]) {
+        const file = BUNDLE + '/tmp/reviews/T-WALK/' + lane + '/reviewer-launch.json' + suffix;
+        const disturbance: SweepDisturbance = { kind: 'delete-artifact', artifact: { kind: 'launch', path: file } };
+        const scenario: WalkScenario = { id: 'authority', edits: [], expectedReviews: {}, expectedModes: [],
+            injection: { seed: 42, baseline: 'clean-pass', step: 20, gate: 'record-review-result', disturbances: [disturbance] } };
+        const stop = run(20, ['delete-artifact:' + file], [], CLEAN, 'blocked');
+        stop.detail = guidance;
+        assert.deepEqual(compareWalk(scenario, stop).map(entry => entry.id), [], lane + suffix);
+        for (const detail of ['This requires operator approval.', 'Ask the operator to reset this task with task-reset and enter it again.',
+            'Do not reconstruct missing or corrupt launch-control or lane-reservation evidence.']) {
+            assert.ok(compareWalk(scenario, { ...stop, detail }).some(entry => entry.id === 'walk:operator-stop:delete-artifact:authority'));
+        }
+        const report = { ...scenario.injection!, disturbances: [{ kind: 'delete-artifact' as const,
+            artifact: { kind: 'report' as const, path: BUNDLE + '/tmp/reviews/T-WALK/code/review-output-1234.md' } }] };
+        assert.equal(isAllowedSweepHandoff(report, guidance), false);
+        const input = { ...scenario.injection!, disturbances: [{ kind: 'delete-artifact' as const,
+            artifact: { kind: 'launch' as const, path: BUNDLE + '/tmp/reviews/T-WALK/code/reviewer-launch-input.json' } }] };
+        assert.equal(isAllowedSweepHandoff(input, guidance), false, 'A reviewer input is not launch authority');
+    }
+});
+
+test('lost startup evidence before preflight cannot be hidden by an operator reset', () => {
+    for (const name of ['T-WALK-handshake.json', 'T-WALK-shell-smoke.json']) {
+        const file = artifact(name);
+        const scenario: WalkScenario = { id: 'startup', edits: [], expectedReviews: {}, expectedModes: [],
+            injection: { seed: 42, baseline: 'clean-pass', step: 3, gate: 'classify-change',
+                disturbances: [{ kind: 'delete-artifact', artifact: { kind: 'report', path: file } }] } };
+        const stop = run(3, ['delete-artifact:' + file], [], CLEAN, 'blocked');
+        stop.detail = 'Ask the operator to preserve the task evidence and reset the task.';
+        assert.ok(compareWalk(scenario, stop).some(entry => entry.id === 'walk:operator-stop:delete-artifact:startup'), name);
+    }
 });
 
 test('only an edit after the current passed review gate receives modeled user approval', () => {

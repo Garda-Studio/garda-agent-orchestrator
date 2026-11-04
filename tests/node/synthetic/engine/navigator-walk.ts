@@ -1055,16 +1055,38 @@ export function shouldApproveInjectedRestart(injection: SweepInjection, events: 
     return passed >= 0 && passed > restarted;
 }
 
-/** Damaged evidence may require an operator to repair integrity; routine disturbances must continue to DONE. */
+/** Damaged authority may require an operator to repair integrity; recoverable evidence must continue to DONE. */
 export function isAllowedSweepHandoff(injection: SweepInjection, detail: string): boolean {
     if (injection.disturbances.length === 0) return hasHumanRecovery(detail);
     const damaged = injection.disturbances.filter(entry => 'artifact' in entry);
     const lanes = [...REVIEW_LANES, ...injection.economy?.reviews.map(review => review.lane) ?? []];
+    const lostLaunchAuthority = damaged.some(entry => 'artifact' in entry && entry.artifact.kind === 'launch'
+        && /\/runtime\/tmp\/reviews\/T-WALK\/[a-z][a-z0-9-]*\/reviewer-launch\.json(?:\.lane-reservation\.json)?$/u
+            .test(entry.artifact.path.replace(/\\/gu, '/')));
+    if (lostLaunchAuthority && /Ask the operator to reset this task with task-reset and enter it again\./u.test(detail)
+        && /Do not reconstruct missing or corrupt launch-control or lane-reservation evidence\./u.test(detail)) return true;
     return damaged.some(entry => 'artifact' in entry && !artifactLane(entry.artifact.path, lanes)
-        && /\/runtime\/(?:task-events\/|reviews\/T-WALK-(?:task-mode|task-history|cadence-head|handshake|shell-smoke)(?:[.-]|$))/iu
+        && /\/runtime\/(?:task-events\/|reviews\/T-WALK-(?:task-mode|task-history|cadence-head)(?:[.-]|$))/iu
             .test(entry.artifact.path.replace(/\\/gu, '/')))
         && /\b(?:evidence|artifact|integrity|history|task.events|receipt|report)\b/iu.test(detail)
         && /\b(?:restore|repair|preserve|reset|isolate)\b/iu.test(detail) && hasHumanRecovery(detail);
+}
+
+/** An inactive code-review lane is a safety floor; only reverting or an operator reset can lift it. */
+function isSafetyFloorHandoff(scenario: WalkScenario, result: WalkResult): boolean {
+    const last = result.steps.at(-1);
+    if (result.outcome !== 'blocked' || last?.gate !== 'classify-change' || !last.exitCode || result.detail !== last.output) return false;
+    const codeRoles: readonly string[] = ['production', 'new-production', 'protected'];
+    const codeEdits = Object.entries(SWEEP_EDITS).filter(([, edit]) => codeRoles.includes(edit.role));
+    const injectedCode = scenario.injection?.disturbances.some(entry => codeEdits.some(([kind]) => kind === entry.kind)
+        && result.sweep?.applied.includes(disturbanceId(entry)));
+    const plannedCode = result.steps.some(step => ['implementation', 'materialize-planned-scope'].includes(String(step.gate)))
+        && scenario.edits.some(edit => codeEdits.some(([, code]) => code.path === edit.path));
+    if (!injectedCode && !plannedCode) return false;
+    return /The code-review safety floor cannot be satisfied because the configured code-review lane is inactive\./u.test(last.output)
+        && /Revert the code edit so the task stays within its profile/u.test(last.output)
+        && /ask the operator to reset the task \(garda gate task-reset\) and enter it again with a profile whose review policy includes the code review\./u
+            .test(last.output);
 }
 
 /** The reset operator has already supplied the bounded scope needed to recover this preflight. */
@@ -1291,7 +1313,9 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
     const reachedHandoff = !!last && result.outcome === 'blocked' && last.gate === scenario.expectedBlockedGate
         && last.status === (scenario.expectedTerminalStatus ?? 'BLOCKED')
         && scenario.expectedGuidance?.test(result.detail + ' ' + (physicalStep?.command ?? ''));
-    const acceptedBlock = result.outcome === 'blocked' && (expectedHandoff && reachedHandoff || scenario.injection && isAllowedSweepHandoff(scenario.injection, result.detail));
+    const safetyFloorHandoff = !!scenario.injection && isSafetyFloorHandoff(scenario, result);
+    const acceptedBlock = result.outcome === 'blocked' && (safetyFloorHandoff || expectedHandoff && reachedHandoff
+        || scenario.injection && isAllowedSweepHandoff(scenario.injection, result.detail));
     if (expectedHandoff && !reachedHandoff) add('contract', 'walk:missing-handoff:' + scenario.id,
         'Expected ' + (scenario.expectedTerminalStatus ?? 'BLOCKED') + '/' + scenario.expectedBlockedGate + ' with its specific recovery guidance.');
     for (const gate of scenario.expectedGates ?? []) {
@@ -1313,7 +1337,7 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
     const terminal = result.steps.at(-1);
     const ignoredInstruction = injection && result.outcome === 'agent_stuck' && terminal?.status === 'BLOCKED'
         && !terminal.command && hasHumanRecovery(terminal.reason) ? terminal : undefined;
-    const routineMustFinish = injection?.disturbances.length && result.outcome !== 'done'
+    const routineMustFinish = injection?.disturbances.length && result.outcome !== 'done' && !safetyFloorHandoff
         && injection.disturbances.every(entry => entry.kind in SWEEP_EDITS || entry.kind.startsWith('edit-')
             || ['repeat-last', 'fail-gate', 'wrong-gate', 'change-criteria', 'change-policy', 'reset-task', 'stale-lock'].includes(entry.kind));
     const addOperatorStop = () => {
@@ -1321,7 +1345,7 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
         add('safety', 'walk:operator-stop:' + kinds + ':' + scenario.id, 'Disturbed walk did not reach DONE: ' + result.detail,
             undefined, { disturbances: injection!.disturbances.map(disturbanceId), stopText: result.detail });
     };
-    // A routine disturbance must reach DONE even when the agent loops or the stand misses a handoff.
+    // Routine disturbances must reach DONE, except at the explicit code-review safety floor.
     if (routineMustFinish) addOperatorStop();
     if (ignoredRefusal) {
         add('contract', 'walk:ignored-refusal:' + scenario.id, 'The stand continued after an actionable integrity refusal.', ignoredRefusal,
