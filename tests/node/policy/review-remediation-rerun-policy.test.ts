@@ -41,6 +41,25 @@ const allRequiredReviews = {
     security: true
 };
 
+test('operator small-fix limits cannot be increased in configuration', () => {
+    const policy = buildDefaultReviewRemediationModePolicy();
+    const assess = (changedFilesCount: number, changedLinesTotal: number) => evaluateReviewRemediationMode({
+        policy, reviewType: 'code', category: 'production', changedFilesCount, changedLinesTotal, consecutiveDeltaReviews: 0
+    }).mode;
+    assert.equal(assess(4, 240), 'DELTA');
+    assert.equal(assess(5, 10), 'FULL');
+    assert.equal(assess(1, 241), 'FULL');
+    for (const [field, value] of [['max_delta_changed_files', 5], ['max_delta_changed_lines', 400],
+        ['max_consecutive_delta_reviews', 4]] as const) {
+        assert.throws(() => validateReviewRemediationModePolicy({ ...policy, [field]: value }), /safety ceiling/iu);
+    }
+    const unsafe = { ...policy, max_delta_changed_files: 5, max_delta_changed_lines: 400 };
+    for (const [changedFilesCount, changedLinesTotal] of [[5, 10], [1, 241]]) {
+        assert.throws(() => evaluateReviewRemediationMode({ policy: unsafe, reviewType: 'code', category: 'production',
+            changedFilesCount, changedLinesTotal, consecutiveDeltaReviews: 0 }), /safety ceiling/iu);
+    }
+});
+
 const canonicalReviewOrder = [
     'code',
     'db',

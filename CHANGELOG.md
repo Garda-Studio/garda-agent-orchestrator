@@ -2,6 +2,11 @@
 
 ## 1.4.4
 
+- A review context changed after the reviewer starts is restored only with authenticated post-run proof; otherwise only that review repeats.
+- A refused reviewer-launch preparation no longer restores a damaged prompt that an active reviewer may have read.
+- Changing task criteria still requires full reviews when the failed review's context is lost.
+- Task criteria fingerprints preserve meaningful spaces, indentation and line structure.
+- Remediation settings cannot raise small-fix limits above four files or 240 changed lines.
 - Tasks restarted by Garda 1.4.3 can continue with fresh full reviews after updating, even when the old restart did not classify review scopes by lane.
 - Recovering lost review evidence can keep other completed reviews through several recoveries when their verified order still applies.
 - A lost or damaged reviewer report can be restored from its verified copy; otherwise the review is repeated if its findings cannot be proven. A report with known findings can still be corrected by the open reviewer.
@@ -18,7 +23,7 @@
 
 - Restoring or syncing unchanged review files no longer interrupts a review cycle when their timestamps change. Changed or missing review evidence still blocks the task.
 
-- When a task's criteria change after its reviews passed or after a review failed (its `TASK.md` row, the task intent, its operator decisions in `TASK.md`, or the text of its linked task card, whether the criteria there are bullets, a numbered list or plain prose), every review now runs again in full instead of keeping the old results. Edits to other tasks' rows, decisions or cards and whitespace-only changes keep the passed reviews.
+- When a task's criteria change after its reviews passed or after a review failed (its `TASK.md` row, the task intent, its operator decisions in `TASK.md`, or the text of its linked task card, whether the criteria there are bullets, a numbered list or plain prose), every review now runs again in full instead of keeping the old results. Edits to other tasks' rows, decisions or cards, line endings and trailing spaces keep the passed reviews.
 
 ### More languages and build tools
 

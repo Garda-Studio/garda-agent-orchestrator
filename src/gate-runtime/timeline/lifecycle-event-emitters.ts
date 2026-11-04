@@ -396,7 +396,8 @@ export async function emitReviewerDelegationRoutedEventAsync(
     executionMode: 'delegated_subagent',
     reviewerSessionId: string,
     fallbackReason: string | null = null,
-    options: AutoEmitOptions & { reviewContextSha256?: string | null } = {}
+    options: AutoEmitOptions & { reviewContextSha256?: string | null; taskCriteriaBindingSha256?: string | null;
+        taskCriteriaBindingSchema?: string | null } = {}
 ) {
     return emitLifecycleEventAsync(
         repoRoot,
@@ -410,7 +411,10 @@ export async function emitReviewerDelegationRoutedEventAsync(
             reviewer_session_id: reviewerSessionId,
             delegation_used: executionMode === 'delegated_subagent',
             reviewer_fallback_reason: fallbackReason,
-            ...(options.reviewContextSha256 ? { review_context_sha256: options.reviewContextSha256 } : {})
+            ...(options.reviewContextSha256 ? { review_context_sha256: options.reviewContextSha256 } : {}),
+            ...(options.taskCriteriaBindingSha256 && options.taskCriteriaBindingSchema
+                ? { task_criteria_binding_sha256: options.taskCriteriaBindingSha256,
+                    task_criteria_binding_schema: options.taskCriteriaBindingSchema } : {})
         },
         { ...options, actor: options.actor || 'orchestrator' }
     );

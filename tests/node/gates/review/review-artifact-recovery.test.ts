@@ -132,7 +132,7 @@ test('lost gate evidence selects the exact lane and only its replacement clears 
 for (const [gateName, recovery] of [
     ['prepare-reviewer-launch', /Run build-review-context/u],
     ['record-reviewer-delegation-started', /Run build-review-context/u],
-    ['complete-reviewer-launch', /Run record-reviewer-launch-failed/u],
+    ['complete-reviewer-launch', /Run next-step:.*record-reviewer-launch-failed/u],
     ['record-review-result', /Run next-step.*review-evidence-only/u],
     ['record-review-receipt', /Run next-step.*review-evidence-only/u],
     ['record-review-invocation', /Run next-step.*review-evidence-only/u],

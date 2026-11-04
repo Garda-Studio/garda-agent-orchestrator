@@ -205,6 +205,12 @@ export function canRestoreReviewContextCopy(options: ContextCopyOptions, expecte
     return Boolean(paths && !matchingBytes(paths.context, expectedSha256) && matchingBytes(paths.copy, expectedSha256));
 }
 
+/** Read cached bytes under an externally authenticated digest without changing the live context. */
+export function readPreservedReviewContextCopy(options: ContextCopyOptions, expectedSha256: string): Buffer | null {
+    const paths = copyPaths(options, expectedSha256);
+    return paths ? matchingBytes(paths.copy, expectedSha256) : null;
+}
+
 /** Recheck the digest and destination under the artifact lock immediately before writing. */
 export function restoreReviewContextCopy(options: ContextCopyOptions, expectedSha256: string, damagedSha256: string | null): boolean {
     const paths = copyPaths(options, expectedSha256);
@@ -240,6 +246,37 @@ export function sameReviewContextPath(left: string, right: string, platform: Nod
     return platform === 'win32' ? first.toLowerCase() === second.toLowerCase() : first === second;
 }
 
+/** A prepare retry may restore inputs only when the verified lane history proves no handoff has occurred. */
+export function canRestoreReviewerInputsBeforeHandoff(options: {
+    repoRoot: string; taskId: string; reviewType: string; contextPath: string; contextSha256: string;
+}): boolean {
+    const timeline = joinOrchestratorPath(options.repoRoot, `runtime/task-events/${options.taskId}.jsonl`);
+    let prepared = false;
+    let handedOff = false;
+    const inspection = inspectTaskEventFile(timeline, options.taskId, { onIntegrityEvent: event => {
+        const type = String(event.event_type || '');
+        if (['TASK_MODE_ENTERED', 'TASK_RESET', 'TASK_DISCARDED'].includes(type)
+            || isAuthenticatedReviewRestartBoundary(event as Record<string, unknown>, options.taskId, options.reviewType)) {
+            prepared = false; handedOff = false; return;
+        }
+        const details = event.details && typeof event.details === 'object' && !Array.isArray(event.details)
+            ? event.details as Record<string, unknown> : {};
+        if (String(details.review_type || details.reviewType || '').trim().toLowerCase() !== options.reviewType) return;
+        if (type === 'REVIEW_PHASE_STARTED' && event.actor === 'gate' && event.outcome === 'INFO'
+            && sameReviewContextPath(path.resolve(options.repoRoot, String(details.output_path || '')), options.contextPath)) {
+            prepared = true;
+        } else if (type === 'REVIEWER_DELEGATION_ROUTED' && event.actor === 'orchestrator' && event.outcome === 'INFO'
+            && /^[0-9a-f]{64}$/u.test(options.contextSha256) && details.review_context_sha256 === options.contextSha256
+            && !handedOff) {
+            prepared = true;
+        } else if (['REVIEWER_DELEGATION_STARTED', 'REVIEWER_LAUNCH_COMPLETED', 'REVIEWER_INVOCATION_ATTESTED', 'REVIEW_RECORDED']
+            .includes(type)) {
+            handedOff = true;
+        }
+    } });
+    return ['PASS', 'PASS_WITH_LEGACY_PREFIX'].includes(inspection.status) && prepared && !handedOff;
+}
+
 /** Find only copies pinned by the current lane's verified native events; never use the copy as its own authority. */
 export function findReviewContextRecoveryCandidates(options: {
     repoRoot: string;
@@ -255,6 +292,8 @@ export function findReviewContextRecoveryCandidates(options: {
     const expected = new Map<string, string>();
     const prepared = new Set<string>();
     const launched = new Set<string>();
+    const handedOff = new Set<string>();
+    const postRunProof = new Map<string, string>();
     const routing = new Map<string, string>();
     const invalidated = new Set<string>();
     const lanes = new Set(states.map(state => state.reviewType));
@@ -263,7 +302,7 @@ export function findReviewContextRecoveryCandidates(options: {
         const details = event.details && typeof event.details === 'object' && !Array.isArray(event.details)
             ? event.details as Record<string, unknown> : {};
         if (['TASK_MODE_ENTERED', 'TASK_RESET', 'TASK_DISCARDED'].includes(type)) {
-            expected.clear(); prepared.clear(); launched.clear(); routing.clear(); invalidated.clear(); return;
+            expected.clear(); prepared.clear(); launched.clear(); handedOff.clear(); postRunProof.clear(); routing.clear(); invalidated.clear(); return;
         }
         if (type === 'COHERENT_CYCLE_RESTARTED' || type === 'REVIEW_CYCLE_RESTARTED') {
             let legacyUnclassifiedScope = false;
@@ -287,7 +326,8 @@ export function findReviewContextRecoveryCandidates(options: {
             // This only discards older pins; the fresh context and its restart authority are still validated normally.
             for (const lane of lanes) if (legacyUnclassifiedScope
                 || isAuthenticatedReviewRestartBoundary(event as Record<string, unknown>, options.taskId, lane)) {
-                expected.delete(lane); prepared.delete(lane); launched.delete(lane); routing.delete(lane); invalidated.add(lane);
+                expected.delete(lane); prepared.delete(lane); launched.delete(lane); handedOff.delete(lane);
+                postRunProof.delete(lane); routing.delete(lane); invalidated.add(lane);
             }
             return;
         }
@@ -296,20 +336,32 @@ export function findReviewContextRecoveryCandidates(options: {
         const state = states.find(entry => entry.reviewType === lane)!;
         const digest = String(details.review_context_sha256 || details.reviewContextSha256 || '').trim().toLowerCase();
         const validDigest = /^[a-f0-9]{64}$/u.test(digest);
+        if (prepared.has(lane) && (!validDigest || !expected.has(lane) || expected.get(lane) === digest)
+            && ['REVIEWER_DELEGATION_STARTED', 'REVIEWER_LAUNCH_COMPLETED',
+            'REVIEWER_INVOCATION_ATTESTED', 'REVIEW_RECORDED'].includes(type)) {
+            // Even malformed later telemetry is not evidence that the reviewer never received the context.
+            handedOff.add(lane);
+            postRunProof.delete(lane);
+        } else if (prepared.has(lane) && ['REVIEWER_LAUNCH_PREPARED', 'REVIEWER_LAUNCH_INPUT_PINNED',
+            'REVIEWER_LAUNCH_FAILED'].includes(type)) {
+            postRunProof.delete(lane);
+        }
         if (type === 'REVIEW_PHASE_STARTED' && event.actor === 'gate' && event.outcome === 'INFO') {
             const output = String(details.output_path || details.outputPath || '');
             if (!sameReviewContextPath(path.resolve(options.repoRoot, output), state.contextPath)) {
-                expected.delete(lane); prepared.delete(lane); launched.delete(lane); routing.delete(lane); return;
+                expected.delete(lane); prepared.delete(lane); launched.delete(lane);
+                postRunProof.delete(lane); routing.delete(lane); return;
             }
             prepared.add(lane);
             launched.delete(lane);
+            postRunProof.delete(lane);
             routing.delete(lane);
             if (validDigest) expected.set(lane, digest); else expected.delete(lane);
         } else if (prepared.has(lane) && type === 'REVIEWER_DELEGATION_ROUTED') {
             // A later route supersedes an earlier receipt or launch pin, even when that route cannot itself
             // authenticate a replacement. Otherwise recovery could restore a previous reviewer's context
             // over the context of a newer attempt.
-            expected.delete(lane); routing.delete(lane); launched.delete(lane);
+            expected.delete(lane); routing.delete(lane); launched.delete(lane); postRunProof.delete(lane);
             if (event.actor !== 'orchestrator' || event.outcome !== 'INFO') return;
             const integrity = event.integrity && typeof event.integrity === 'object' && !Array.isArray(event.integrity)
                 ? event.integrity as Record<string, unknown> : {};
@@ -327,6 +379,9 @@ export function findReviewContextRecoveryCandidates(options: {
             && (!expected.has(lane) || expected.get(lane) === digest)
             && sameReviewContextPath(path.resolve(options.repoRoot, String(details.review_context_path || '')), state.contextPath)) {
             expected.set(lane, digest);
+            const proof = details.reviewer_input_proof && typeof details.reviewer_input_proof === 'object'
+                && !Array.isArray(details.reviewer_input_proof) ? details.reviewer_input_proof as Record<string, unknown> : null;
+            if (proof?.review_context_sha256 === digest && Array.isArray(proof.inputs)) postRunProof.set(lane, digest);
             if (details.reused_existing_review !== true) invalidated.delete(lane);
         }
     };
@@ -343,11 +398,13 @@ export function findReviewContextRecoveryCandidates(options: {
         if (!sha256) return [];
         const damaged = readReviewArtifactFileSha256(state.contextPath) !== sha256;
         return damaged || invalidated.has(state.reviewType)
-            ? [{ state, sha256, damaged, launchPrepared: launched.has(state.reviewType) }] : [];
+            ? [{ state, sha256, damaged, launchPrepared: launched.has(state.reviewType),
+                restoreAllowed: !handedOff.has(state.reviewType) || postRunProof.get(state.reviewType) === sha256 }] : [];
     });
     if (!candidates.length || path.resolve(options.eventsRoot) !== path.resolve(joinOrchestratorPath(options.repoRoot, 'runtime/task-events'))) return [];
-    return candidates.map(({ state, sha256, damaged, launchPrepared }) => ({ state, sha256, launchPrepared,
-        copyAvailable: damaged && canRestoreReviewContextCopy({ ...options, reviewType: state.reviewType, contextPath: state.contextPath }, sha256) }));
+    return candidates.map(({ state, sha256, damaged, launchPrepared, restoreAllowed }) => ({ state, sha256, launchPrepared,
+        copyAvailable: damaged && restoreAllowed
+            && canRestoreReviewContextCopy({ ...options, reviewType: state.reviewType, contextPath: state.contextPath }, sha256) }));
 }
 
 export function findRestorableReviewContexts(

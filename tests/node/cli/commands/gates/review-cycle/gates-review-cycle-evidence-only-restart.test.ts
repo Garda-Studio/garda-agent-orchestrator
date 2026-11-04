@@ -13,6 +13,7 @@ import {
 } from '../../../../../../src/gates/review-remediation/review-remediation-recovery-routing';
 import type { ReviewRemediationAuthoritativeDecisionBinding } from '../../../../../../src/gates/review-remediation/review-remediation-review-contract';
 import { buildDefaultReviewRemediationModePolicy } from '../../../../../../src/policy/review-remediation-mode-policy';
+import { preserveReviewContextCopy } from '../../../../../../src/gates/review/review-artifact-recovery';
 import {
     collectRemediationOriginCandidates,
     resolveRemediationOriginReviewType
@@ -266,10 +267,15 @@ async function seedTask(taskId: string, options: SeedTaskOptions = {}): Promise<
 }
 
 /** Everything but test passed, test failed, and a shared test helper fix reopened security, refactor and test. */
-async function restartAfterSharedHelperFix(task: ReadyTask): Promise<void> {
+async function restartAfterSharedHelperFix(task: ReadyTask, preserveCodeContext = false): Promise<void> {
     const { repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath } = task;
     for (const lane of ['code', 'security', 'refactor']) {
         await passFreshReview(task, lane);
+        if (preserveCodeContext && lane === 'code') {
+            // The native routing gate retains these bytes; this fixture writes routing telemetry directly.
+            const contextPath = path.join(task.reviewsRoot, `${taskId}-code-review-context.json`);
+            preserveReviewContextCopy({ repoRoot, taskId, reviewType: 'code', contextPath }, fs.readFileSync(contextPath, 'utf8'));
+        }
     }
     writeReceiptBackedReviewArtifact(repoRoot, taskId, 'test', 'TEST REVIEW FAILED',
         ['The helper in tests/helpers/render.ts:1 hides a failed assertion.'],
@@ -671,6 +677,61 @@ describe('cli/commands/gates – evidence-only review restart', () => {
         });
     }
 
+    it('requires FULL when criteria changed and the failed review context was deleted', { concurrency: false }, async () => {
+        const task = await seedTask('T-criteria-lost-context', { modePolicy: true, matchingTaskTitle: true });
+        try {
+            await passFreshReview(task, 'code', {
+                failure: { finding: 'The total in src/total.ts:1 rounds incorrectly.', file: FILES[0] }
+            });
+            const contextPath = path.join(task.reviewsRoot, `${task.taskId}-code-review-context.json`);
+            preserveReviewContextCopy({ repoRoot: task.repoRoot, taskId: task.taskId, reviewType: 'code', contextPath },
+                fs.readFileSync(contextPath, 'utf8'));
+            fs.appendFileSync(path.join(task.repoRoot, FILES[0]), '// correct rounding\n');
+            const queue = path.join(task.repoRoot, 'TASK.md');
+            fs.writeFileSync(queue, fs.readFileSync(queue, 'utf8').replace(
+                'Required reviews: code, security, refactor, test.',
+                'Required reviews: code, security, refactor, test. Reject negative totals as well.'));
+            fs.unlinkSync(contextPath);
+            const restarted = await runRestartReviewCycleCommand({ repoRoot: task.repoRoot, taskId: task.taskId,
+                preflightPath: task.preflightPath, commandsPath: task.commandsPath, outputFiltersPath: task.outputFiltersPath,
+                changedFiles: FILES, reviewType: 'code', emitMetrics: false, impactAnalysis: FIX_IMPACT_ANALYSIS });
+            assert.equal(restarted.exitCode, 0, restarted.outputLines.join('\n'));
+            const cycle = readCycleAuthority(task);
+            assert.equal(cycle.authoritative_review_classification.source, 'delta');
+            if (cycle.authoritative_review_classification.source === 'delta') {
+                assert.equal(cycle.authoritative_review_classification.delta.mode_policy_assessment?.mode, 'FULL');
+            }
+            assert.ok(cycle.authoritative_review_decision.lane_decisions.every(lane => lane.invalidated && lane.mode === 'FULL'));
+            await buildContext(task, 'code');
+            assert.equal(contextMode(task, 'code').mode, 'FULL');
+        } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
+    });
+
+    it('uses a signed context copy to retain DELTA when the lost context criteria are unchanged', { concurrency: false }, async () => {
+        const task = await seedTask('T-criteria-unchanged-copy', { modePolicy: true, matchingTaskTitle: true });
+        try {
+            await passFreshReview(task, 'code', {
+                failure: { finding: 'The total in src/total.ts:1 rounds incorrectly.', file: FILES[0] }
+            });
+            const contextPath = path.join(task.reviewsRoot, `${task.taskId}-code-review-context.json`);
+            preserveReviewContextCopy({ repoRoot: task.repoRoot, taskId: task.taskId, reviewType: 'code', contextPath },
+                fs.readFileSync(contextPath, 'utf8'));
+            fs.appendFileSync(path.join(task.repoRoot, FILES[0]), '// correct rounding\n');
+            fs.unlinkSync(contextPath);
+            const restarted = await runRestartReviewCycleCommand({ repoRoot: task.repoRoot, taskId: task.taskId,
+                preflightPath: task.preflightPath, commandsPath: task.commandsPath, outputFiltersPath: task.outputFiltersPath,
+                changedFiles: FILES, reviewType: 'code', emitMetrics: false, impactAnalysis: FIX_IMPACT_ANALYSIS });
+            assert.equal(restarted.exitCode, 0, restarted.outputLines.join('\n'));
+            const cycle = readCycleAuthority(task);
+            assert.equal(cycle.authoritative_review_classification.source, 'delta');
+            if (cycle.authoritative_review_classification.source === 'delta') {
+                assert.equal(cycle.authoritative_review_classification.delta.mode_policy_assessment?.mode, 'DELTA');
+            }
+            await buildContext(task, 'code');
+            assert.equal(contextMode(task, 'code').mode, 'DELTA');
+        } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
+    });
+
     for (const edit of ['linked card', 'linked card only', 'ordinary document', 'no document'] as const) {
         it(`applies task-criteria FULL rules when the fix edits ${edit}`, { concurrency: false }, async () => {
             const card = 'docs/tasks/card.md';
@@ -824,7 +885,7 @@ describe('cli/commands/gates – evidence-only review restart', () => {
         const task = await seedTask('T-958-kept-origin', { modePolicy: true });
         const { repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath } = task;
         try {
-            await restartAfterSharedHelperFix(task);
+            await restartAfterSharedHelperFix(task, true);
             // The restart kept the code review: rebuilding its context records it through REUSE.
             assert.equal(passedReceiptRetained(await buildContext(task, 'code')), true);
             const required = ['code', 'security', 'refactor', 'test'];

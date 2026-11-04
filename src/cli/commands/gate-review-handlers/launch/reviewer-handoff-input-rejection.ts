@@ -8,6 +8,7 @@ import {
     restoreProvenReviewerHandoffInputs,
     restoreReviewerHandoffInputsBeforeHandoff
 } from '../../../../gates/review/review-prompt-artifact';
+import { canRestoreReviewerInputsBeforeHandoff } from '../../../../gates/review/review-artifact-recovery';
 
 /**
  * Bind the reviewer prompt and handoff artifacts of a review context in a launch gate. A refusal is unchanged, and it
@@ -35,6 +36,8 @@ export async function bindReviewerHandoffInputsOrRecordRejection<T>(options: {
         } catch (error) {
             const cacheOptions = options.reviewContext ? { ...options, reviewContext: options.reviewContext } : null;
             const restored = cacheOptions && (options.gateName === 'prepare-reviewer-launch'
+                && canRestoreReviewerInputsBeforeHandoff({ ...options,
+                    contextSha256: typeof options.contextSha256 === 'function' ? options.contextSha256() : options.contextSha256 })
                 ? restoreReviewerHandoffInputsBeforeHandoff(cacheOptions)
                 : restoreProvenReviewerHandoffInputs(cacheOptions));
             if (!restored) throw error;

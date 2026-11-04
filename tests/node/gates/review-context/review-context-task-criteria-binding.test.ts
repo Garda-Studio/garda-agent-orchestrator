@@ -46,8 +46,8 @@ test('task criteria: row bookkeeping, other rows and whitespace do not change th
     const before = binding(repoRoot);
     write([row({ status: 'IN_PROGRESS', owner: 'someone', updated: '2026-11-04' }), row({ id: 'T-2', title: 'Other task' })]);
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), false);
-    fs.writeFileSync(path.join(repoRoot, 'TASK.md'), [...HEADER, row({ title: '  Change   the\tstatus renderer ' }), ''].join('\r\n'));
-    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot, ' Change the  status renderer\r\n')), false);
+    fs.writeFileSync(path.join(repoRoot, 'TASK.md'), [...HEADER, row({ title: '  Change the status renderer ' }), ''].join('\r\n'));
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot, 'Change the status renderer  ')), false);
 }));
 
 test('task criteria: title, notes, case and the task intent are criteria', () => withRepo((repoRoot, write) => {
@@ -82,7 +82,7 @@ test('task criteria: linked task-card acceptance criteria count, and moving text
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
     write([row({ notes: CARD_LINK })], ['### Acceptance criteria', '', '- Renders the status.', '- Reject empty status.']);
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
-    write([row({ notes: `${CARD_LINK} Reject empty status.` })], ['### Acceptance criteria', '', '-   Renders the status.  ']);
+    write([row({ notes: `${CARD_LINK} Reject empty status.` })], ['### Acceptance criteria', '', '- Renders the status.  ']);
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), false);
 }));
 
@@ -91,11 +91,13 @@ test('task criteria: numbered and prose card criteria count; card whitespace and
     const numbered = binding(repoRoot);
     write([row({ notes: CARD_LINK })], ['### Acceptance criteria', '', '1. Parser accepts YAML', '2. Errors exit 2']);
     assert.equal(hasTaskCriteriaChanged(numbered, binding(repoRoot)), true);
-    write([row({ notes: CARD_LINK })], ['### Acceptance criteria', '', '1.   Parser accepts  JSON  ', '', '2. Errors exit 2']);
+    write([row({ notes: CARD_LINK })], ['### Acceptance criteria', '', '1. Parser accepts JSON  ', '2. Errors exit 2']);
     assert.equal(hasTaskCriteriaChanged(numbered, binding(repoRoot)), false);
     write([row({ notes: CARD_LINK })], ['The parser accepts JSON and exits 2 on errors.']);
     const prose = binding(repoRoot);
     fs.writeFileSync(path.join(repoRoot, 'docs', 'cards.md'), ['# Cards', '', '## T-1', '', 'The parser accepts JSON and exits 2 on errors.', ''].join('\r\n'));
+    assert.equal(hasTaskCriteriaChanged(prose, binding(repoRoot)), false);
+    fs.writeFileSync(path.join(repoRoot, 'docs', 'cards.md'), ['# Cards', '', '## T-1', '', 'The parser accepts JSON and exits 2 on errors.', ''].join('\r'));
     assert.equal(hasTaskCriteriaChanged(prose, binding(repoRoot)), false);
     write([row({ notes: CARD_LINK })], ['The parser accepts JSON and exits 0 on errors.']);
     assert.equal(hasTaskCriteriaChanged(prose, binding(repoRoot)), true);
@@ -106,7 +108,7 @@ test('task criteria: this task\'s operator decisions count, other tasks\' decisi
     write([row({}), ...decisions('- T-1 operator decision (2026-11-01): Keep the API.', '- T-2 operator decision (2026-11-01): Old.')]);
     const before = binding(repoRoot);
     assert.equal(before.task_operator_decisions.length, 1);
-    write([row({}), ...decisions('-  T-1 operator decision (2026-11-01):   Keep the API.', '- T-2 operator decision (2026-11-02): New.')]);
+    write([row({}), ...decisions('- T-1 operator decision (2026-11-01): Keep the API.  ', '- T-2 operator decision (2026-11-02): New.')]);
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), false);
     write([row({}), ...decisions('- T-1 operator decision (2026-11-01): Keep the API.', '- T-1 operator decision (2026-11-03): Reject empty status.')]);
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
@@ -123,6 +125,27 @@ test('task criteria: a missing or altered recorded binding counts as a change', 
     assert.equal(hasTaskCriteriaChanged({ ...current, task_intent: 'Something else' }, current), true);
     assert.equal(readTaskCriteriaBinding({ ...current, task_rows: [] }), null);
     assert.equal(hasTaskCriteriaChanged(current, JSON.parse(JSON.stringify(current))), false);
+    assert.equal(hasTaskCriteriaChanged({ ...current, schema: 'garda.task-criteria-binding.v2' }, current), true,
+        'the older normalization discarded meaningful whitespace');
+}));
+
+test('task criteria: internal spaces, indentation and line structure change the binding', () => withRepo((repoRoot, write) => {
+    write([row({ notes: 'Output exactly `hello world`.' })]);
+    const literal = binding(repoRoot);
+    write([row({ notes: 'Output exactly `hello  world`.' })]);
+    assert.equal(hasTaskCriteriaChanged(literal, binding(repoRoot)), true);
+    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, '    echo hello'), binding(repoRoot, '   echo hello')), true);
+    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, 'one\nline'), binding(repoRoot, 'one line')), true);
+    write([row({ notes: CARD_LINK })], ['### Acceptance criteria', '', '    echo hello', '- first', '  - nested', 'one line']);
+    const card = binding(repoRoot);
+    for (const changed of [
+        ['### Acceptance criteria', '', '   echo hello', '- first', '  - nested', 'one line'],
+        ['### Acceptance criteria', '', '    echo hello', '- first', '- nested', 'one line'],
+        ['### Acceptance criteria', '', '    echo hello', '- first', '  - nested', 'one', 'line']
+    ]) {
+        write([row({ notes: CARD_LINK })], changed);
+        assert.equal(hasTaskCriteriaChanged(card, binding(repoRoot)), true);
+    }
 }));
 
 test('task criteria: review contexts are checked, legacy contexts without task-card criteria are not', () => withRepo((repoRoot, write) => {
