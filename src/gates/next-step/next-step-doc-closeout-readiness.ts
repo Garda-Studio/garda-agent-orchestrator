@@ -156,13 +156,15 @@ export function isProjectMemoryEvidenceCurrentForCloseout(input: {
     taskId: string;
     docImpactPath: string;
     evidenceCurrent: boolean;
+    fullSuiteValidationEnabled?: boolean;
     timelineSnapshot?: NextStepCloseoutTimelineSnapshot;
 }): boolean {
     if (!input.evidenceCurrent) {
         return false;
     }
     const docImpact = readPassedDocImpactArtifact(input.docImpactPath);
-    if (!docImpact || docImpactClaimsProjectMemoryEvidence(docImpact)) {
+    const requiresDocOrder = Boolean(docImpact && !docImpactClaimsProjectMemoryEvidence(docImpact));
+    if (!input.fullSuiteValidationEnabled && !requiresDocOrder) {
         return true;
     }
     const events = collectCloseoutTimelineEvents(
@@ -170,10 +172,22 @@ export function isProjectMemoryEvidenceCurrentForCloseout(input: {
         input.taskId,
         input.timelineSnapshot
     );
-    const latestProjectMemoryImpact = findLatestTimelineEvent(
-        events,
-        (entry) => entry.event_type === PROJECT_MEMORY_IMPACT_ASSESSED_EVENT
-    );
+    // An evidence-only restart can rerun compile after a passed review gate, making previously current
+    // project-memory evidence older than the full-suite validation that follows it.
+    const latestReviewRestart = input.fullSuiteValidationEnabled ? findLatestTimelineEvent(events, 'REVIEW_CYCLE_RESTARTED') : null;
+    const requiresFullSuiteOrder = latestReviewRestart?.details?.detection_source === 'review_evidence_only';
+    if (!requiresFullSuiteOrder && !requiresDocOrder) return true;
+    const latestProjectMemoryImpact = findLatestTimelineEvent(events, PROJECT_MEMORY_IMPACT_ASSESSED_EVENT);
+    if (requiresFullSuiteOrder) {
+        const fullSuiteEvents = ['FULL_SUITE_VALIDATION_PASSED', 'FULL_SUITE_VALIDATION_WARNED', 'FULL_SUITE_VALIDATION_SKIPPED']
+            .map((eventType) => findLatestTimelineEvent(events, eventType))
+            .filter((event): event is TimelineEventEntry => Boolean(event));
+        const latestFullSuite = fullSuiteEvents.reduce<TimelineEventEntry | null>(
+            (latest, event) => !latest || event.sequence > latest.sequence ? event : latest, null
+        );
+        if (!latestFullSuite || !latestProjectMemoryImpact || latestProjectMemoryImpact.sequence <= latestFullSuite.sequence) return false;
+    }
+    if (!requiresDocOrder) return true;
     const latestDocImpact = findLatestTimelineEvent(
         events,
         'DOC_IMPACT_ASSESSED'

@@ -39,6 +39,10 @@ import {
     describeReviewEvidenceOnlyRestartRepeats
 } from '../../../../gates/review-remediation/review-evidence-only-restart-scope';
 import { readReviewEvidenceOnlyRestartReadiness } from '../../../../gates/next-step/next-step-review-evidence-only-restart';
+import { findReviewContextRecoveryCandidates } from '../../../../gates/review/review-artifact-recovery';
+import type { ReviewArtifactState } from '../../../../gates/next-step/next-step-review-artifact-readers';
+import { hasAuthenticatedPassedReceiptForLostContext } from '../../../../gates/review-remediation/reviewed-tree-upstream-reviews';
+import { getReviewLifecycleGuard } from '../../../../gates/review/review-lifecycle-guard';
 import { resolveRemediationOriginReviewType } from '../../../../gates/review-remediation/review-remediation-origin';
 import { resolveReviewRestartApproval } from './recovery-flow-review-restart-approval';
 import {
@@ -585,6 +589,26 @@ export async function runRestartReviewCycleCommand(
     }
     const reviewEvidenceOnly = options.reviewEvidenceOnly === true;
     const remediationReviewType = String(options.reviewType || '').trim().toLowerCase();
+    const verifiedClosedContextRecovery = (): boolean => {
+        if (!reviewEvidenceOnly || !remediationReviewType || reviewRestartApproval.required
+            || !['REVIEW_GATE_PASSED', 'REVIEW_GATE_PASSED_WITH_OVERRIDE'].includes(reviewRestartApproval.blockingEvent || '')) return false;
+        const lifecycle = getReviewLifecycleGuard(repoRoot, resolvedTaskId, 'restart-review-cycle', 'review_gate');
+        if (lifecycle.status !== 'BLOCK' || lifecycle.blocking_event !== reviewRestartApproval.blockingEvent) return false;
+        const required = collectRequiredReviewTypes(previousPreflight.preflight.required_reviews as Record<string, boolean>);
+        if (!required.includes(remediationReviewType)) return false;
+        const reviewsRoot = path.dirname(resolveDefaultReviewsPath(repoRoot, `${resolvedTaskId}-compile-gate.json`));
+        const contextPath = path.join(reviewsRoot, `${resolvedTaskId}-${remediationReviewType}-review-context.json`);
+        const candidate = findReviewContextRecoveryCandidates({ repoRoot,
+            eventsRoot: gateHelpers.joinOrchestratorPath(repoRoot, 'runtime/task-events'), taskId: resolvedTaskId,
+            states: [{ reviewType: remediationReviewType, contextPath } as ReviewArtifactState] })[0];
+        return Boolean(candidate && !candidate.copyAvailable && gateHelpers.fileSha256(contextPath) !== candidate.sha256
+            && hasAuthenticatedPassedReceiptForLostContext({ repoRoot, reviewsRoot, taskId: resolvedTaskId,
+                reviewType: remediationReviewType, contextSha256: candidate.sha256 })
+            && readReviewEvidenceOnlyRestartReadiness({ repoRoot, reviewsRoot,
+                eventsRoot: gateHelpers.joinOrchestratorPath(repoRoot, 'runtime/task-events'), taskId: resolvedTaskId,
+                reviewType: remediationReviewType, preflight: previousPreflight.preflight, preflightPath: resolvedPreflightPath,
+                taskMode: previousTaskMode as unknown as Record<string, unknown> }).ready);
+    };
     const replayScope = resolveReviewCycleReplayScope(options, previousPreflight, previousTaskMode);
     const previousChangedFiles = normalizeChangedFiles(previousPreflight.changed_files as unknown[]);
     let currentRemediationChangedFiles = reviewEvidenceOnly
@@ -654,8 +678,10 @@ export async function runRestartReviewCycleCommand(
             options.preflightOutputPath || resolvedPreflightPath,
             'PreflightOutputPath'
         );
+        const closedContextRecovery = verifiedClosedContextRecovery();
         const prePreflightRefreshPlan = getReviewCyclePrePreflightRefreshPlan(repoRoot, resolvedTaskId, {
-            reviewGateReopenApproved: reviewRestartApproval.required
+            reviewGateReopenApproved: reviewRestartApproval.required,
+            verifiedLostReviewContextRecovery: closedContextRecovery
         });
         try {
             remediationImpactAnalysis = resolveReviewRemediationImpactAnalysis(
@@ -865,6 +891,18 @@ export async function runRestartReviewCycleCommand(
             if (!restartReadiness.ready) {
                 throw new Error(`review-evidence-only restart is blocked: ${restartReadiness.reason}`);
             }
+            // A passed review gate still protects against late review writes. For a verified lost context,
+            // refresh compile under the existing rules before the narrow restart opens the review stage again.
+            let compileRefreshedAfterReviewGate = false;
+            if (closedContextRecovery) {
+                if (!verifiedClosedContextRecovery()) throw new Error('The lost review-context recovery evidence changed. Rerun next-step.');
+                const compile = await runCompileGateCommand({ repoRoot, taskId: resolvedTaskId,
+                    taskModePath: resolvedTaskModePath || undefined, preflightPath: resolvedPreflightPath,
+                    commandsPath: options.commandsPath, outputFiltersPath: options.outputFiltersPath,
+                    failTailLines: options.failTailLines, emitMetrics: options.emitMetrics } as CompileGateCommandOptions);
+                ensureStepPassed('compile-gate', compile);
+                compileRefreshedAfterReviewGate = true;
+            }
             const currentPreflightSha256 = requireArtifactSha256(resolvedPreflightPath, 'preflight');
             const carriedReviewTypes = collectUnpassedRestartInvalidatedReviewTypes({
                 reviewsRoot,
@@ -942,7 +980,7 @@ export async function runRestartReviewCycleCommand(
                 refresh_points: {
                     preflight: 'reused_current',
                     post_preflight_rule_pack: 'reused_current',
-                    compile: 'reused_current',
+                    compile: compileRefreshedAfterReviewGate ? 'rerun_after_review_gate' : 'reused_current',
                     review_contexts: 'deferred_to_navigator'
                 },
                 review_reuse: {
@@ -1021,7 +1059,7 @@ export async function runRestartReviewCycleCommand(
                     refreshPoints: {
                         preflight: 'reused_current',
                         postPreflightRulePack: 'reused_current',
-                        compile: 'reused_current'
+                        compile: compileRefreshedAfterReviewGate ? 'rerun_after_review_gate' : 'reused_current'
                     }
                 }),
                 exitCode: 0

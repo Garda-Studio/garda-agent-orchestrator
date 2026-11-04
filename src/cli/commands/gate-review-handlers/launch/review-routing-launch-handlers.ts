@@ -1,4 +1,4 @@
-import { LOST_LAUNCH_CONTROL_RECOVERY } from '../../../../gates/review/review-artifact-recovery';
+import { LOST_LAUNCH_CONTROL_RECOVERY, preserveReviewContextCopy } from '../../../../gates/review/review-artifact-recovery';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
@@ -405,13 +405,15 @@ async function handleRecordReviewRouting(gateArgv: string[]): Promise<void> {
             reviewerSessionId: reviewerIdentity,
             fallbackReason: reviewerFallbackReason
         });
+        preserveReviewContextCopy({ repoRoot, taskId, reviewType, contextPath }, fs.readFileSync(contextPath, 'utf8'));
         const routedEvent = await emitReviewerDelegationRoutedEventAsync(
             orchestratorRoot,
             taskId,
             reviewType,
             reviewerExecutionMode,
             reviewerIdentity,
-            reviewerFallbackReason
+            reviewerFallbackReason,
+            { reviewContextSha256: routingUpdate.contextSha256 }
         );
         if (!routedEvent || taskEventAppendHasBlockingFailure(routedEvent, false)) {
             routingError = new Error(

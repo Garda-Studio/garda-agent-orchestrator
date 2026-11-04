@@ -196,6 +196,18 @@ test('only a declared graph brings dependents and the description names exactly 
     const onlyAffected = resolveReviewEvidenceOnlyRestartScope({ reviewType: 'security', requiredReviewTypes: required, dependencyGraph: implied });
     assert.deepEqual(onlyAffected, { reviewTypes: ['security'], carriedReviewTypes: [], dependentReviewTypes: [] });
     assert.equal(describeReviewEvidenceOnlyRestartRepeats('security', onlyAffected), "only 'security'");
+    for (const mode of ['parallel_all', 'test_after_code', 'code_first_optional'] as const) {
+        const modeImplied = compileReviewDependencyGraph({
+            catalogLaneIds: required, activeLaneIds: required, requiredReviewIds: required, mode
+        });
+        const modeDeclared = compileReviewDependencyGraph({
+            catalogLaneIds: required, activeLaneIds: required, requiredReviewIds: required, mode, declaration
+        });
+        assert.deepEqual(resolveReviewEvidenceOnlyRestartScope({ reviewType: 'security', requiredReviewTypes: required,
+            dependencyGraph: modeImplied }).reviewTypes, ['security'], mode + ': launch order alone does not invalidate dependents');
+        assert.deepEqual(resolveReviewEvidenceOnlyRestartScope({ reviewType: 'security', requiredReviewTypes: required,
+            dependencyGraph: modeDeclared }).reviewTypes, ['security', 'refactor', 'test'], mode + ': the declared graph still applies');
+    }
 
     const dependents = resolveReviewEvidenceOnlyRestartScope({ reviewType: 'security', requiredReviewTypes: required, dependencyGraph: declared });
     assert.deepEqual(dependents.dependentReviewTypes, ['refactor', 'test']);

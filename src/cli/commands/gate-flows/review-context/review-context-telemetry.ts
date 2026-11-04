@@ -297,6 +297,7 @@ export async function emitGeneratedReviewContextPreparationTelemetry(options: {
                 depth: options.depth,
                 preflight_path: gateHelpers.normalizePath(options.preflightPath),
                 output_path: options.outputPath,
+                review_context_sha256: gateHelpers.fileSha256(options.outputPath),
                 review_context_artifact_path: options.ruleContextArtifactPath
             },
             telemetryAppendOptions
