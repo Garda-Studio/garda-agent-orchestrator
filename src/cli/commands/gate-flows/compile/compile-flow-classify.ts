@@ -944,7 +944,7 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 taskId: resolvedTaskId,
                 taskModePath: options.taskModePath || '',
                 timelinePath,
-                stage: 'before-preflight'
+                preflightPath: resolveClassifyChangeOutputPath(repoRoot, resolvedTaskId || null, options.outputPath)
             }));
         }
         const hasExplicitScopeIsolation = explicitChangedFilesProvided || options.useStaged === true;

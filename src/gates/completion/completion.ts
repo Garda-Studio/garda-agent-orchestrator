@@ -27,6 +27,7 @@ import {
     getShellSmokeEvidence,
     getShellSmokeEvidenceViolations
 } from '../diagnostics';
+import { readStartupEvidenceRecovery } from '../diagnostics/startup-evidence-recovery';
 import { getRulePackEvidence, getRulePackEvidenceViolations } from '../rule-pack';
 import {
     resolveRuntimeReviewerIdentity,
@@ -376,8 +377,19 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
     ensurePassedArtifactStatus(docImpactEvidence, 'Doc impact gate', errors);
     errors.push(...getTaskModeEvidenceViolations(taskModeEvidence));
     errors.push(...getRulePackEvidenceViolations(rulePackEvidence));
-    errors.push(...getHandshakeEvidenceViolations(handshakeEvidence));
-    errors.push(...getShellSmokeEvidenceViolations(shellSmokeEvidence));
+    const startupEvidenceViolations = [
+        ...getHandshakeEvidenceViolations(handshakeEvidence),
+        ...getShellSmokeEvidenceViolations(shellSmokeEvidence)
+    ];
+    errors.push(...startupEvidenceViolations);
+    // Lost or corrupt startup evidence binds no review: name Garda's rebuild (or the operator handoff) explicitly.
+    const startupEvidenceRecovery = startupEvidenceViolations.length > 0 && resolvedTaskId && timelinePath
+        ? readStartupEvidenceRecovery({
+            repoRoot, taskId: resolvedTaskId, taskModePath: options.taskModePath || '', timelinePath,
+            handshakeEvidence, shellSmokeEvidence
+        })
+        : null;
+    if (startupEvidenceRecovery) errors.push(startupEvidenceRecovery.guidance);
     errors.push(...dirtyWorkspaceProtectionEvidence.violations);
 
     // Post-task isolation mode enforcement complements the protected drift check above.
@@ -641,7 +653,8 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
     const currentTaskIntent = resolvedTaskId
         ? readTaskQueueEntries(repoRoot).get(resolvedTaskId)?.title || taskModeEvidence.task_summary
         : taskModeEvidence.task_summary;
-    const coherentCycleRestartCommand = stageSequence.violations.length > 0 && resolvedTaskId
+    const coherentCycleRestartCommand = (stageSequence.violations.length > 0
+        || startupEvidenceRecovery?.nextGate === 'restart-coherent-cycle') && resolvedTaskId
         ? buildCoherentCycleRestartCommand(
             repoRoot,
             resolvedTaskId,

@@ -2,7 +2,7 @@
 
 ## 1.4.4
 
-- Corrupt preflight evidence now produces a recoverable gate refusal, and a corrupt startup handshake no longer traps navigation in repeated shell-smoke failures.
+- Corrupt preflight evidence now produces a recoverable gate refusal. A lost or damaged startup check file (handshake or shell smoke) is rebuilt by Garda: before change classification by repeating the startup checks, after it through `restart-coherent-cycle`, which keeps passed reviews. Only a damaged task history still needs the operator.
 
 - Restoring or syncing unchanged review files no longer interrupts a review cycle when their timestamps change. Changed or missing review evidence still blocks the task.
 

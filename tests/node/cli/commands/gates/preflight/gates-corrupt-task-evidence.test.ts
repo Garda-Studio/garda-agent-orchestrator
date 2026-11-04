@@ -94,23 +94,87 @@ test('real CLI refuses corrupt preflight for downstream gates and next-step sele
     } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
 });
 
-test('real CLI stops repeated shell-smoke retries when passed handshake evidence is corrupt', { timeout: 120_000 }, () => {
-    for (const content of ['{broken', 'null', '[]']) {
-        const repoRoot = fixture();
-        try {
-            const handshake = path.join(getReviewsRoot(repoRoot), `${TASK_ID}-handshake.json`);
-            fs.writeFileSync(handshake, content);
-            const smoke = runCli(repoRoot, ['shell-smoke-preflight', '--task-id', TASK_ID]);
-            assert.equal(smoke.code, EXIT_GATE_FAILURE, smoke.output);
-            assert.match(smoke.output, /Handshake diagnostics evidence (?:is invalid JSON|is not a JSON object)/u);
-            const next = runCli(repoRoot, ['next-step', '--task-id', TASK_ID, '--as-json']);
-            assert.equal(next.code, 0, next.output);
-            const decision = JSON.parse(next.output) as { status: string; next_gate: string; reason: string; commands: unknown[] };
-            assert.equal(decision.status, 'BLOCKED');
-            assert.equal(decision.next_gate, 'startup-evidence-recovery', decision.reason);
-            assert.match(decision.reason, /Ask the operator to preserve the task evidence and source work, reset the task/iu);
-            assert.deepEqual(decision.commands, []);
-            assert.equal(fs.readFileSync(handshake, 'utf8'), content);
-        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+interface Decision { status: string; next_gate: string; reason: string; commands: Array<{ command: string }> }
+
+function nextStep(repoRoot: string): Decision {
+    const next = runCli(repoRoot, ['next-step', '--task-id', TASK_ID, '--as-json']);
+    assert.equal(next.code, 0, next.output);
+    return JSON.parse(next.output) as Decision;
+}
+
+function damageHandshake(handshake: string, content: string | null): void {
+    if (content === null) fs.rmSync(handshake);
+    else fs.writeFileSync(handshake, content);
+}
+
+// Operator decision 2026-11-04: lost or corrupt startup evidence binds no review. Before preflight Garda repeats the
+// startup checks through the real gates (new evidence, new authenticated events) instead of asking for task-reset.
+test('real CLI rebuilds lost or corrupt handshake evidence before preflight through the startup gates', { timeout: 300_000 }, () => {
+    for (const smokeFirst of [false, true]) {
+        for (const content of ['{broken', 'null', '[]', null]) {
+            const label = `${smokeFirst ? 'after' : 'before'} shell smoke, ${content === null ? 'deleted' : content}`;
+            const repoRoot = fixture();
+            try {
+                // The real handshake gate rebuilds the evidence; it checks the shared start-task router.
+                fs.appendFileSync(path.join(repoRoot, '.git', 'info', 'exclude'), '.agents/\n');
+                fs.mkdirSync(path.join(repoRoot, '.agents', 'workflows'), { recursive: true });
+                fs.writeFileSync(path.join(repoRoot, '.agents', 'workflows', 'start-task.md'), '# Start task\n');
+                if (smokeFirst) runShellSmokeForTask(repoRoot, TASK_ID);
+                const handshake = path.join(getReviewsRoot(repoRoot), `${TASK_ID}-handshake.json`);
+                damageHandshake(handshake, content);
+                if (!smokeFirst) {
+                    const smoke = runCli(repoRoot, ['shell-smoke-preflight', '--task-id', TASK_ID]);
+                    assert.equal(smoke.code, EXIT_GATE_FAILURE, smoke.output);
+                    assert.match(smoke.output,
+                        /Handshake diagnostics evidence (?:is invalid JSON|is not a JSON object|missing)/u, label);
+                }
+                const recovery = nextStep(repoRoot);
+                assert.equal(recovery.status, 'BLOCKED', label);
+                assert.equal(recovery.next_gate, 'handshake-diagnostics', `${label}: ${recovery.reason}`);
+                assert.doesNotMatch(recovery.reason, /task-reset/u, label);
+                assert.equal(recovery.commands.length, 1, label);
+                assert.match(recovery.commands[0].command, /gate handshake-diagnostics/u, label);
+                if (smokeFirst) {
+                    // The gate the walk would have run refuses with the same route and exact commands.
+                    const classify = runCli(repoRoot, ['classify-change', '--task-id', TASK_ID, '--changed-file', 'src/app.ts',
+                        '--task-intent', 'Update app flow']);
+                    assert.notEqual(classify.code, 0, classify.output);
+                    assert.doesNotMatch(classify.output, /SyntaxError|TypeError/u);
+                    assert.match(classify.output, /Run handshake-diagnostics again, then shell-smoke-preflight[\s\S]*gate handshake-diagnostics/u);
+                    assert.doesNotMatch(classify.output, /task-reset/u, label);
+                }
+
+                const rerun = runCli(repoRoot, ['handshake-diagnostics', '--task-id', TASK_ID]);
+                assert.equal(rerun.code, 0, `${label}: ${rerun.output}`);
+                assert.notEqual(fs.readFileSync(handshake, 'utf8'), content, label);
+                assert.equal(nextStep(repoRoot).next_gate, 'shell-smoke-preflight', label);
+                // This fixture is not a materialized bundle, so the real shell-smoke probes cannot pass here; the fixture
+                // records a passed shell smoke bound to the new handshake (the walk test drives the real gate).
+                runShellSmokeForTask(repoRoot, TASK_ID);
+                assert.equal(nextStep(repoRoot).next_gate, 'classify-change', label);
+            } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+        }
     }
+});
+
+test('real CLI keeps the operator handoff when the task timeline cannot prove the startup sequence', { timeout: 120_000 }, () => {
+    const repoRoot = fixture();
+    try {
+        runShellSmokeForTask(repoRoot, TASK_ID);
+        const handshake = path.join(getReviewsRoot(repoRoot), `${TASK_ID}-handshake.json`);
+        fs.writeFileSync(handshake, '{broken');
+        // Rewrite the authenticated handshake event in place: the timeline no longer verifies.
+        const timeline = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'task-events', `${TASK_ID}.jsonl`);
+        const lines = fs.readFileSync(timeline, 'utf8').split(/\n/u);
+        const index = lines.findIndex(line => line.includes('"HANDSHAKE_DIAGNOSTICS_RECORDED"'));
+        assert.ok(index >= 0);
+        lines[index] = lines[index].replace('Handshake diagnostics passed', 'Handshake diagnostics passed (edited)');
+        fs.writeFileSync(timeline, lines.join('\n'));
+        const decision = nextStep(repoRoot);
+        assert.equal(decision.status, 'BLOCKED');
+        assert.equal(decision.next_gate, 'startup-evidence-recovery', decision.reason);
+        assert.match(decision.reason, /Ask the operator to preserve the task evidence and source work, reset the task/iu);
+        assert.deepEqual(decision.commands, []);
+        assert.equal(fs.readFileSync(handshake, 'utf8'), '{broken');
+    } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
 });
