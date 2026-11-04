@@ -33,7 +33,7 @@ export async function handleNextStep(gateArgv: string[]): Promise<void> {
             readNotice?.cancel();
         }
     }, {
-        parseConfig: { allowPositionals: true, maxPositionals: 1 },
+        parseConfig: { allowPositionals: true, maxPositionals: 1, allowResetPreflight: true },
         mapOptions: ({ options, positionals }) => ({ ...options, positionals: [...positionals] }),
         formatOutput: (result, { options }) => {
             const repoRoot = path.resolve(String(options.repoRoot || '.'));

@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Mode, OpenMode, PathLike } from 'node:fs';
+import { loadIndex, loadTaskIndex } from '../../../../src/gate-runtime/reviews-index';
 import * as fx from './next-step-review-cycle-fixtures';
 import {
     normalizeReviewCycleGuardConfig
@@ -1377,6 +1378,57 @@ describe('gates/next-step review cycle guard attempts', () => {
         assert.equal(result.attempts.length, 1);
         assert.equal(result.attempts[0]?.failed, false);
         assert.equal(result.attempts[0]?.passed, false);
+    });
+
+    it('continues after a snapshot timestamp changes but blocks changed snapshot bytes', () => {
+        const repoRoot = makeTempRepo();
+        writeJson(path.join(repoRoot, 'garda-agent-orchestrator', 'live', 'config', 'workflow-config.json'), {
+            full_suite_validation: { enabled: false },
+            review_execution_policy: { mode: 'code_first_optional' },
+            review_cycle_guard: {
+                enabled: true,
+                action: 'BLOCK_FOR_OPERATOR_DECISION',
+                max_failed_non_test_reviews: 1,
+                max_total_non_test_reviews: 15,
+                excluded_review_types: ['test'],
+                auto_split_enabled: false
+            }
+        });
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true });
+        const artifactPath = path.join(reviewsRoot(repoRoot), `${TASK_ID}-code.md`);
+        const content = '# code review\n\nCODE REVIEW PASSED\n';
+        const digest = sha256Text(content);
+        const snapshotName = `${TASK_ID}-code-artifact-${digest}.md`;
+        const snapshotPath = path.join(reviewsRoot(repoRoot), snapshotName);
+        fs.writeFileSync(artifactPath, content);
+        fs.writeFileSync(snapshotPath, content);
+        appendEvent(repoRoot, TASK_ID, 'REVIEW_RECORDED', 'PASS', {
+            review_type: 'code',
+            reviewer_identity: 'agent:timestamp-review',
+            review_context_sha256: sha256Text('timestamp-review-context'),
+            review_artifact_path: artifactPath,
+            review_artifact_snapshot_path: snapshotPath,
+            review_artifact_snapshot_sha256: digest
+        });
+        loadIndex(reviewsRoot(repoRoot));
+        const originalMtime = fs.statSync(snapshotPath).mtimeMs;
+        fs.utimesSync(snapshotPath, new Date(originalMtime - 120_000), new Date(originalMtime - 120_000));
+        const taskIndex = loadTaskIndex(reviewsRoot(repoRoot), TASK_ID);
+        assert.equal(taskIndex.source, 'cache');
+        assert.notEqual(taskIndex.index.entries.find(entry => entry.fileName === snapshotName)?.mtimeMs,
+            fs.statSync(snapshotPath).mtimeMs);
+
+        const unchanged = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(unchanged.next_gate, 'compile-gate');
+        assert.equal(unchanged.review_cycle_block, null);
+
+        const changed = content.replace('PASSED', 'FAILED');
+        assert.equal(changed.length, content.length);
+        fs.writeFileSync(snapshotPath, changed);
+        const tampered = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(tampered.next_gate, 'review-cycle-attempt-guard');
+        assert.ok(tampered.reason.includes('timeline_integrity=1>0'));
     });
 
     it('keeps historical PASS verdict from immutable snapshot when mutable review artifact is later overwritten', () => {

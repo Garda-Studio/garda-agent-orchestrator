@@ -211,6 +211,9 @@ export function resolveReviewCycleGuardDecisionRoute(options: {
     let splitRequiredLatch: SplitRequiredLatchResult | null = null;
     if (autoSplitEnabled) {
         splitRequiredLatch = options.materializeLatch();
+        // Complete the inspected effect plan even if status publication failed. The native callback
+        // records the second effect as a no-op in that case; it must not publish a split prompt.
+        const autoSplitPrompt = options.materializeAutoSplitPrompt(splitRequiredLatch);
         if (
             splitRequiredLatch.status_sync.outcome !== 'updated'
             && splitRequiredLatch.status_sync.outcome !== 'already_synced'
@@ -233,7 +236,7 @@ export function resolveReviewCycleGuardDecisionRoute(options: {
                 }
             };
         }
-        reviewCycleBlock.auto_split_prompt = options.materializeAutoSplitPrompt(splitRequiredLatch);
+        reviewCycleBlock.auto_split_prompt = autoSplitPrompt;
     }
 
     return {

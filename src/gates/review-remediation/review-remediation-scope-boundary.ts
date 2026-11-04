@@ -1,5 +1,19 @@
 import { normalizePath } from '../shared/helpers';
-import { isTestScopePath, type FileRoleBindings } from '../../core/file-role-bindings';
+import { declaredFileRole, isTestScopePath, type FileRoleBindings } from '../../core/file-role-bindings';
+import { DEFAULT_DEPENDENCY_TRIGGER_REGEXES } from '../../policy/default-path-regexes';
+
+const FIXTURE_DATA_PATTERN = /(?:^|\/)(?:__fixtures__|fixtures?|testdata)\/|(?:^|\/)tests?\/(?:[^/]+\/)*?(?:data|resources)\//iu;
+const DEPENDENCY_MANIFEST_PATTERNS = DEFAULT_DEPENDENCY_TRIGGER_REGEXES.map((pattern) => new RegExp(pattern, 'iu'));
+
+export function isReviewRemediationFixtureDataPath(filePath: string): boolean {
+    return FIXTURE_DATA_PATTERN.test(normalizePath(filePath));
+}
+
+export function isReviewRemediationDependencyManifestPath(filePath: string, fileRoles?: FileRoleBindings): boolean {
+    const normalized = normalizePath(filePath);
+    return declaredFileRole(normalized, fileRoles) !== 'test' && !isReviewRemediationFixtureDataPath(normalized)
+        && DEPENDENCY_MANIFEST_PATTERNS.some((pattern) => pattern.test(normalized));
+}
 
 export interface ReviewRemediationScopeBoundary {
     fileRoles?: FileRoleBindings;
@@ -9,6 +23,7 @@ export interface ReviewRemediationScopeBoundary {
     expandedFiles: string[];
     expandedNonTestFiles: string[];
     allowedTestOnlyExpansionFiles: string[];
+    allowedDocumentExpansionFiles?: string[];
 }
 
 export function normalizeReviewRemediationChangedFiles(values: readonly unknown[]): string[] {
@@ -16,7 +31,8 @@ export function normalizeReviewRemediationChangedFiles(values: readonly unknown[
 }
 
 export function isTestLikeRemediationPath(relativePath: string, testTriggerRegexes: readonly string[], fileRoles?: FileRoleBindings): boolean {
-    return isTestScopePath(normalizePath(relativePath), testTriggerRegexes, fileRoles);
+    return isTestScopePath(normalizePath(relativePath), testTriggerRegexes, fileRoles)
+        && !isReviewRemediationDependencyManifestPath(relativePath, fileRoles);
 }
 
 export function getTaskManualValidationBoundaryFiles(taskId: string, currentChangedFiles: readonly string[]): string[] {
@@ -39,14 +55,18 @@ export function assessReviewRemediationScopeBoundary(
     currentChangedFiles: readonly string[],
     allowedBoundaryFiles: readonly string[] = [],
     testTriggerRegexes: readonly string[] = [],
-    fileRoles?: FileRoleBindings
+    fileRoles?: FileRoleBindings,
+    isOrdinaryDocument: (filePath: string) => boolean = () => false
 ): ReviewRemediationScopeBoundary {
     const previous = normalizeReviewRemediationChangedFiles(previousChangedFiles);
     const current = normalizeReviewRemediationChangedFiles(currentChangedFiles);
     const previousSet = new Set(previous);
     const allowedSet = new Set(normalizeReviewRemediationChangedFiles([...previous, ...allowedBoundaryFiles]));
     const expandedFiles = current.filter((entry) => !previousSet.has(entry));
-    const unplannedExpandedFiles = current.filter((entry) => !allowedSet.has(entry));
+    // A new document widens no review, so it needs no restart of the whole cycle.
+    const unplannedFiles = current.filter((entry) => !allowedSet.has(entry));
+    const allowedDocumentExpansionFiles = unplannedFiles.filter((entry) => isOrdinaryDocument(entry));
+    const unplannedExpandedFiles = unplannedFiles.filter((entry) => !isOrdinaryDocument(entry));
     const expandedNonTestFiles = unplannedExpandedFiles.filter((entry) => !isTestLikeRemediationPath(entry, testTriggerRegexes, fileRoles));
     const allowedTestOnlyExpansionFiles = unplannedExpandedFiles.filter((entry) => isTestLikeRemediationPath(entry, testTriggerRegexes, fileRoles));
     return {
@@ -56,6 +76,7 @@ export function assessReviewRemediationScopeBoundary(
         currentChangedFiles: current,
         expandedFiles,
         expandedNonTestFiles,
-        allowedTestOnlyExpansionFiles
+        allowedTestOnlyExpansionFiles,
+        allowedDocumentExpansionFiles
     };
 }

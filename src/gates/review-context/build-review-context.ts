@@ -37,6 +37,7 @@ import {
     resolveAuthenticatedSplitCheckpointPreflightScope
 } from '../split-required/split-checkpoint-scope';
 import { buildDomainScopeFingerprints } from '../scope/domain-scope-fingerprints';
+import { writeReviewedTreeDeltaBase } from '../review-remediation/reviewed-tree-delta-base';
 import { getClassificationConfig } from '../preflight/classify-change';
 import { validateReviewTriggerPolicy } from '../../policy/review-trigger-policy';
 import { resolveRuntimeReviewerIdentity, type RuntimeReviewerIdentity } from '../review/reviewer-routing';
@@ -729,6 +730,15 @@ export function buildReviewContext(options: BuildReviewContextOptions) {
             reviewContextPayload: result
         });
     });
+    if (taskId) {
+        writeReviewedTreeDeltaBase({
+            repoRoot,
+            taskId,
+            reviewType,
+            changedFiles: Array.isArray(preflight.changed_files) ? preflight.changed_files : [],
+            reviewContext: result as unknown as Record<string, unknown>
+        });
+    }
 
     return result;
 }

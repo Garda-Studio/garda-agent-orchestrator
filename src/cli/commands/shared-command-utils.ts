@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { traceUpdateProgress } from '../../lifecycle/update/update-progress';
 import {
     LIFECYCLE_COMMANDS
 } from '../../core/constants';
@@ -313,6 +314,7 @@ export function buildUpdateLifecycleRunner(bundlePath: string, fallbackDryRun: b
         } catch (error) {
             throw new Error('Updated bundle handoff entry is missing or escapes the contained bundle.', { cause: error });
         }
+        traceUpdateProgress('handoff:spawn');
         const child = spawnSync(process.execPath, [
             '--require', path.join(__dirname, 'update-runtime-loader-guard.js'), entryPath
         ], {
@@ -328,6 +330,7 @@ export function buildUpdateLifecycleRunner(bundlePath: string, fallbackDryRun: b
             windowsHide: true,
             maxBuffer: 16 * 1024 * 1024
         });
+        traceUpdateProgress('handoff:returned');
         const responseText = child.output?.[3];
         let response: { result?: UpdateLifecycleResult; error?: string } | null = null;
         try {

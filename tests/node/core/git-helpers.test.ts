@@ -8,6 +8,25 @@ import * as path from 'node:path';
 import { runGit, runGitBinary, splitNulList } from '../../../src/core/git-helpers';
 
 const tempRoots: string[] = [];
+const TRANSIENT_CLEANUP_CODES = new Set(['EBUSY', 'ENOTEMPTY', 'EPERM', 'EACCES']);
+const CLEANUP_RETRY_DELAYS_MS = [50, 100, 200, 400, 800, 1_600, 3_200];
+
+// A git killed for buffer exhaustion on Windows can leave its re-launched child holding the
+// repository as its working directory for a moment. On Node 22 that EBUSY on the root rmdir
+// escaped rmSync's own short maxRetries window, so the hook also retries the whole removal.
+function removeTempRoot(tempRoot: string, retryDelaysMs: readonly number[] = CLEANUP_RETRY_DELAYS_MS,
+    rmSync: typeof fs.rmSync = fs.rmSync): void {
+    for (let attempt = 0; ; attempt += 1) {
+        try {
+            rmSync(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+            return;
+        } catch (error: unknown) {
+            const code = (error as NodeJS.ErrnoException | undefined)?.code ?? '';
+            if (!TRANSIENT_CLEANUP_CODES.has(code) || attempt >= retryDelaysMs.length) throw error;
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, retryDelaysMs[attempt]);
+        }
+    }
+}
 
 function makeRepo(): string {
     const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-core-git-helpers-'));
@@ -24,9 +43,23 @@ function makeRepo(): string {
 describe('git helpers', () => {
     afterEach(() => {
         mock.restoreAll();
-        for (const tempRoot of tempRoots.splice(0)) {
-            fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-        }
+        for (const tempRoot of tempRoots.splice(0)) removeTempRoot(tempRoot);
+    });
+
+    it('cleanup retries a temporary root whose handle is still closing and rethrows other errors', () => {
+        let calls = 0;
+        const busyTwice = ((_target: fs.PathLike, options?: fs.RmOptions) => {
+            calls += 1;
+            assert.equal(options?.maxRetries, 5);
+            if (calls <= 2) throw Object.assign(new Error('still closing'), { code: 'EBUSY' });
+        }) as typeof fs.rmSync;
+        removeTempRoot('unused-root', [0, 0, 0], busyTwice);
+        assert.equal(calls, 3);
+
+        const alwaysBusy = (() => { throw Object.assign(new Error('held open'), { code: 'EBUSY' }); }) as typeof fs.rmSync;
+        assert.throws(() => removeTempRoot('unused-root', [0, 0], alwaysBusy), /held open/);
+        const denied = (() => { throw Object.assign(new Error('not transient'), { code: 'EINVAL' }); }) as typeof fs.rmSync;
+        assert.throws(() => removeTempRoot('unused-root', [0, 0], denied), /not transient/);
     });
 
     it('runs git text commands and rejects undeclared command failures', () => {

@@ -26,7 +26,7 @@ Non-selected entrypoint files must only redirect to the selected source-of-truth
 - Do not use start-marker presence or exact text as hard evidence for task-mode, compile, review, completion, or task-audit gates.
 - Reviewer agents, sub-agents, sidecars, and resumed cycles that already passed the start-banner step must not repeat it.
 - Mandatory required reviewer launches must spawn a new clean-context delegated reviewer for the current review context; do not create, reserve, hold, or complete a reviewer before launch input exists, and do not reuse an existing reviewer session.
-- After the review receipt is persisted, close or release the reviewer sub-agent session.
+- After the review receipt is persisted, close or release the reviewer sub-agent session. Keep it open until the result is accepted and the receipt is persisted. If the report is rejected, ask the same open reviewer to correct it through the bound correction flow.
 - Active profile selection comes from `garda-agent-orchestrator/live/config/profiles.json` and the `TASK.md` `Profile` column; do not present `depth=<1|2|3>` as normal user task-start guidance.
 - If the workspace already contains modified files before task-mode entry and the run is not isolated through staged or explicit scope, stop and treat the start as invalid.
 - After opening downstream workflow files (`40-commands.md`, `80-task-workflow.md`, `90-skill-catalog.md`, and any risk-specific rule pack), record them via `node garda-agent-orchestrator/bin/garda.js gate load-rule-pack ...`.

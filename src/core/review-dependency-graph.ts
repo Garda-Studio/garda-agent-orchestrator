@@ -96,6 +96,14 @@ export function bindFullSuiteValidationBarrier<
 }
 
 /**
+ * Implied graphs say when reviews may start. Only a declared profile graph also
+ * says which reviews depend on a re-opened review.
+ */
+export function reviewDependenciesInvalidateDownstream(dependencyGraph: CompiledReviewDependencyGraph): boolean {
+    return dependencyGraph.source === 'profile';
+}
+
+/**
  * Expands changed review lanes through the immutable dependency DAG.
  * Dependencies point from a downstream lane to its direct upstream lanes, so
  * invalidation walks the reverse edge direction and returns graph-order output.

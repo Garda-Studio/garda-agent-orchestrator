@@ -1,3 +1,4 @@
+import { findLostReviewGateEvidence, reviewerPromptRecovery } from '../../../../gates/review/review-artifact-recovery';
 import { TASK_QUEUE_FILENAME } from '../../../../core/orchestration-constants';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -178,6 +179,18 @@ function failPreflightPathEscapedRepo(preflightPath: string): { outputLines: str
     };
 }
 
+/** Why the preflight cannot be read as a JSON object, or null when it can. Assessment itself judges its content. */
+function readUnreadableDocImpactPreflight(preflightPath: string): string | null {
+    let text: string;
+    try { text = fs.readFileSync(preflightPath, 'utf8'); } catch { return 'missing or unreadable'; }
+    try {
+        const parsed: unknown = JSON.parse(text);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? null : 'not a JSON object (corrupt)';
+    } catch {
+        return 'corrupt (invalid JSON)';
+    }
+}
+
 export function runDocImpactGateCommand(options: DocImpactGateCommandOptions): { outputLines: string[]; exitCode: number } {
     const repoRoot = path.resolve(String(options.repoRoot || '.'));
     const orchestratorRoot = resolveOrchestratorRoot(repoRoot);
@@ -185,6 +198,21 @@ export function runDocImpactGateCommand(options: DocImpactGateCommandOptions): {
         gateHelpers.resolvePathInsideRepo(String(options.preflightPath || '').trim(), repoRoot),
         'PreflightPath'
     );
+    const unreadablePreflight = readUnreadableDocImpactPreflight(resolvedPreflightPath);
+    if (unreadablePreflight) {
+        // Lost or corrupt preflight evidence is never rebuilt here; next-step names its one recovery.
+        const taskText = String(options.taskId || '').trim();
+        return {
+            exitCode: EXIT_GATE_FAILURE,
+            outputLines: [
+                'DOC_IMPACT_GATE_REFUSED',
+                ...(taskText ? [`TaskId: ${taskText}`] : []),
+                `PreflightPath: ${gateHelpers.normalizePath(resolvedPreflightPath)}`,
+                `Reason: Preflight artifact is ${unreadablePreflight}. Nothing was recorded and the preflight was not rebuilt.`,
+                `Recovery: run next-step${taskText ? ` for task '${taskText}'` : ''} and follow the recovery it names for this preflight.`
+            ]
+        };
+    }
     const docsUpdated = expandValueList(options.docsUpdated, { splitDelimiters: false });
     const docImpactOptions = {
         preflightPath: resolvedPreflightPath,
@@ -299,6 +327,9 @@ export function runRequiredReviewsCheckCommand(options: RequiredReviewsCheckComm
         ? getReviewLifecycleGuard(repoRoot, resolvedTaskId, 'required-reviews-check', 'review_gate')
         : null;
     if (reviewLifecycleGuard?.status === 'BLOCK') {
+        const recoveryInstruction = reviewLifecycleGuard.blocking_event
+            ? `Recovery after ${reviewLifecycleGuard.blocking_event}: run next-step to continue closing or obtain the required fresh-cycle recovery. Do not repeat required-reviews-check in place.`
+            : 'Ask the operator to repair task timeline integrity before running next-step again.';
         const failureOutputLines = [
             'REVIEW_GATE_FAILED',
             `Mode: ${validatedPreflight.mode}`,
@@ -308,7 +339,7 @@ export function runRequiredReviewsCheckCommand(options: RequiredReviewsCheckComm
         const filteredFailureOutput = applyOutputFilterProfile(failureOutputLines, outputFiltersPath, 'review_gate_failure_console', {
             budgetTokens: reviewBudgetTokens
         });
-        const failureTelemetry = buildOutputTelemetry(failureOutputLines, filteredFailureOutput.lines, {
+        const failureTelemetry = buildOutputTelemetry([...failureOutputLines, recoveryInstruction], [...filteredFailureOutput.lines, recoveryInstruction], {
             filterMode: filteredFailureOutput.filter_mode,
             fallbackMode: filteredFailureOutput.fallback_mode,
             parserMode: filteredFailureOutput.parser_mode,
@@ -327,7 +358,9 @@ export function runRequiredReviewsCheckCommand(options: RequiredReviewsCheckComm
             violations: reviewLifecycleGuard.violations,
             ...failureTelemetry
         }, parseBooleanOption(options.emitMetrics, true));
-        const outputLines = [...filteredFailureOutput.lines];
+        // Recovery instructions are required output, not budgeted diagnostics. Even a very small console
+        // profile must not leave the caller with only a truncated refusal and no executable way forward.
+        const outputLines = [...filteredFailureOutput.lines, recoveryInstruction];
         if (failureVisibleSavingsLine) {
             outputLines.push(failureVisibleSavingsLine);
         }
@@ -697,7 +730,10 @@ export function runRequiredReviewsCheckCommand(options: RequiredReviewsCheckComm
         const filteredFailureOutput = applyOutputFilterProfile(failureOutputLines, outputFiltersPath, 'review_gate_failure_console', {
             budgetTokens: reviewBudgetTokens
         });
-        const failureTelemetry = buildOutputTelemetry(failureOutputLines, filteredFailureOutput.lines, {
+        const lostEvidence = findLostReviewGateEvidence(allViolations);
+        // Keep the complete object name and recovery outside console truncation, just like lifecycle refusals.
+        const recoveryLines = lostEvidence ? ['Recovery: ' + lostEvidence + ' ' + reviewerPromptRecovery('required-reviews-check')] : [];
+        const failureTelemetry = buildOutputTelemetry([...failureOutputLines, ...recoveryLines], [...filteredFailureOutput.lines, ...recoveryLines], {
             filterMode: filteredFailureOutput.filter_mode,
             fallbackMode: filteredFailureOutput.fallback_mode,
             parserMode: filteredFailureOutput.parser_mode,
@@ -748,7 +784,7 @@ export function runRequiredReviewsCheckCommand(options: RequiredReviewsCheckComm
             }
         }
 
-        const outputLines = [...filteredFailureOutput.lines];
+        const outputLines = [...filteredFailureOutput.lines, ...recoveryLines];
         if (failureVisibleSavingsLine) {
             outputLines.push(failureVisibleSavingsLine);
         }

@@ -22,6 +22,15 @@ import {
     readOptionalSkillSelectionPolicyConfig
 } from '../../runtime/optional-skill-selection';
 import * as gateHelpers from '../../gates/shared/helpers';
+import { EXIT_GATE_FAILURE } from '../exit-codes';
+import {
+    formatOutOfOrderRefusal,
+    POST_COMPILE_GATES,
+    POST_REVIEW_GATES,
+    readNavigatorRoute,
+    REVIEW_LAUNCH_GATES,
+    routesIntactCycleElsewhere
+} from './gate-flows/support/out-of-order-gate-guard';
 import { resolveGateExecutionPath } from '../../gates/isolation/isolation-sandbox';
 import {
     runClassifyChangeCommand,
@@ -34,11 +43,11 @@ import {
     type BuildReviewContextCommandResult
 } from './gate-flows/review-context/review-context-flow';
 import {
-    parseOptions,
     normalizePathValue,
     ensureDirectoryExists,
     parseRequiredText
 } from './cli-helpers';
+import { parseGateOptions as parseOptions } from './gate-reset-preflight';
 import {
     buildKeyValueOutputLines,
     formatKeyValueOutput,
@@ -95,7 +104,13 @@ export async function handleCompileGate(gateArgv: string[]): Promise<void> {
         '--allow-full-test-compile-command-reason': { key: 'allowFullTestCompileCommandReason', type: 'string' },
         '--repo-root': { key: 'repoRoot', type: 'string' }
     };
-    const { options } = parseOptions(gateArgv, defs);
+    const { options } = parseOptions(gateArgv, defs, { defaultPreflightForTask: true });
+    const outOfOrder = readOutOfOrderCompile(options);
+    if (outOfOrder) {
+        process.stdout.write(outOfOrder.join('\n') + '\n');
+        process.exitCode = EXIT_GATE_FAILURE;
+        return;
+    }
     const result = await runCompileGateCommand(options);
     process.stdout.write(`${result.outputLines.join('\n')}\n`);
     if (result.exitCode !== 0) {
@@ -177,8 +192,70 @@ export async function handleBuildReviewContext(gateArgv: string[]): Promise<void
         '--repo-root': { key: 'repoRoot', type: 'string' }
     };
     const { options: rawOptions } = parseOptions(gateArgv, defs);
+    const outOfOrder = readOutOfOrderReviewContext(rawOptions);
+    if (outOfOrder) {
+        process.stdout.write(outOfOrder.join('\n') + '\n');
+        process.exitCode = EXIT_GATE_FAILURE;
+        return;
+    }
     const result = await runBuildReviewContextCommand(rawOptions as BuildReviewContextCommandOptions);
     process.stdout.write(`${result.outputLines.join('\n')}\n`);
+}
+
+/**
+ * compile-gate run after the cycle's compile already passed would invalidate the full-suite, review-context and
+ * review evidence bound to it; run before implementation it compiles a baseline without the change. Refused
+ * before any state change when next-step routes the intact cycle elsewhere.
+ */
+function readOutOfOrderCompile(options: ParsedOptionsRecord): string[] | null {
+    const taskId = String(options.taskId || '').trim();
+    if (!taskId) {
+        return null;
+    }
+    const route = readNavigatorRoute(path.resolve(String(options.repoRoot || '.')), taskId);
+    if (!routesIntactCycleElsewhere(route, 'compile-gate', ['implementation', ...POST_COMPILE_GATES])) {
+        return null;
+    }
+    return ['COMPILE_GATE_REFUSED', `TaskId: ${taskId}`, formatOutOfOrderRefusal('compile-gate', taskId, route,
+        route.nextGate === 'implementation'
+            ? 'Compiling before the implementation would bind the cycle to a baseline without the change.'
+            : 'The current compile pass is still valid; compiling again would invalidate the full-suite and review evidence bound to it.')];
+}
+
+/**
+ * Rebuilding a lane's review context while its reviewer launch is in progress, or after every required review was
+ * recorded, invalidates that launch or receipt. Refused before any state change when next-step routes there.
+ */
+function readOutOfOrderReviewContext(options: ParsedOptionsRecord): string[] | null {
+    const reviewType = String(options.reviewType || '').trim().toLowerCase();
+    const repoRoot = path.resolve(String(options.repoRoot || '.'));
+    let taskId = '';
+    try {
+        const preflightPath = gateHelpers.resolvePathInsideRepo(String(options.preflightPath || ''), repoRoot, { allowMissing: true });
+        const preflight = preflightPath && fs.existsSync(preflightPath)
+            ? JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as { task_id?: unknown }
+            : null;
+        taskId = String(preflight?.task_id || '').trim();
+    } catch {
+        return null;
+    }
+    if (!taskId || !reviewType) {
+        return null;
+    }
+    const route = readNavigatorRoute(repoRoot, taskId);
+    if (!route) {
+        return null;
+    }
+    const inFlight = route.lane.toLowerCase() === reviewType
+        && routesIntactCycleElsewhere(route, 'build-review-context', REVIEW_LAUNCH_GATES);
+    const recorded = routesIntactCycleElsewhere(route, 'build-review-context', POST_REVIEW_GATES);
+    if (!inFlight && !recorded) {
+        return null;
+    }
+    return ['REVIEW_CONTEXT_REFUSED', `TaskId: ${taskId}`, `ReviewType: ${reviewType}`,
+        formatOutOfOrderRefusal('build-review-context', taskId, route, inFlight
+            ? `The '${reviewType}' reviewer launch is in progress; a new context would invalidate it and cost a new review.`
+            : 'Every required review is recorded; a new context would invalidate its receipt and cost a new review.')];
 }
 
 async function runActivateOptionalSkillCommand(options: ParsedOptionsRecord) {

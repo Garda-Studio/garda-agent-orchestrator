@@ -1,8 +1,11 @@
-import { describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import '../isolate-compile-cache';
+import * as filesystem from '../../../src/core/filesystem';
+import { getLifecycleOperationLockPath } from '../../../src/lifecycle/common';
 
 import {
     runDailyRetentionMaintenance,
@@ -16,6 +19,13 @@ import { writeRollbackRecords } from '../../../src/lifecycle/common';
 import { appendTaskEvent } from '../../../src/gate-runtime/task-events';
 import { buildDefaultWorkflowConfig, type WorkflowConfigData } from '../../../src/core/workflow-config';
 import { readRuntimeRetentionPolicyDocument } from '../../../src/lifecycle/runtime-retention-policy';
+import * as compileCachePath from '../../../src/bin/garda/node-compile-cache-path';
+
+beforeEach(() => {
+    // Existing maintenance fixtures must never prune the developer's real cache.
+    mock.method(compileCachePath, 'resolveNodeCompileCacheRoot', () => path.join(os.tmpdir(), `garda-missing-cache-${process.pid}`));
+});
+afterEach(() => mock.restoreAll());
 
 function makeWorkspace(prefix: string): { targetRoot: string; bundleRoot: string; cleanup: () => void } {
     const targetRoot = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -201,6 +211,184 @@ function createHealthyDoneRetentionCandidate(
 }
 
 describe('daily retention maintenance', () => {
+    it('prunes and reports the shared compile cache under the lifecycle lock across projects', (t) => {
+        const first = makeWorkspace('daily-compile-cache-first-');
+        const second = makeWorkspace('daily-compile-cache-second-');
+        try {
+            const cacheRoot = path.join(first.targetRoot, 'compile-cache');
+            const activeDirectory = path.join(cacheRoot, 'v24-active');
+            const stale = path.join(cacheRoot, 'v22-old');
+            fs.mkdirSync(activeDirectory, { recursive: true });
+            fs.mkdirSync(stale);
+            fs.writeFileSync(path.join(stale, 'entry'), 'old');
+            const now = new Date(2026, 10, 2, 12);
+            writeRuntimeRetentionConfig(first.bundleRoot, { enabled: true, purgeRequireConfirm: false });
+            writeRuntimeRetentionConfig(second.bundleRoot, { enabled: true, purgeRequireConfirm: false });
+            const nativeFs = require('node:fs') as typeof fs;
+            const originalRename = nativeFs.renameSync;
+            let renameObserved = false;
+            t.mock.method(nativeFs, 'renameSync', (...args: Parameters<typeof fs.renameSync>) => {
+                if (path.dirname(String(args[0])) === cacheRoot) {
+                    renameObserved = true;
+                    assert.ok(fs.existsSync(getLifecycleOperationLockPath(first.targetRoot)));
+                }
+                return Reflect.apply(originalRename, nativeFs, args);
+            });
+            const result = runDailyRetentionMaintenance({
+                ...first, now, compileCache: { cacheRoot }
+            });
+            assert.equal(result.status, 'SUCCESS');
+            assert.equal(result.lock_acquired, true);
+            assert.ok(renameObserved);
+            assert.deepEqual(result.compile_cache, {
+                renamed_directory_count: 2, removed_entry_count: 3, removed_directory_count: 2,
+                removed_logical_bytes: 3, skipped_reason: null, errors: [], error_count: 0, warning_errors: []
+            });
+            const report = JSON.parse(fs.readFileSync(result.report_path, 'utf8'));
+            assert.deepEqual(report.compile_cache, result.compile_cache);
+            fs.mkdirSync(stale);
+            const otherProject = runDailyRetentionMaintenance({
+                ...second, now, compileCache: { cacheRoot }
+            });
+            assert.equal(otherProject.status, 'SUCCESS');
+            assert.equal(otherProject.compile_cache?.skipped_reason, 'already_ran_this_week');
+            assert.ok(fs.existsSync(stale));
+        } finally {
+            first.cleanup();
+            second.cleanup();
+        }
+    });
+
+    it('writes a small successful daily report when many cache errors have huge messages', (t) => {
+        const workspace = makeWorkspace('daily-compile-cache-capped-errors-');
+        try {
+            const cacheRoot = path.join(workspace.targetRoot, 'compile-cache');
+            const activeDirectory = path.join(cacheRoot, 'v24-active');
+            fs.mkdirSync(activeDirectory, { recursive: true });
+            for (let index = 0; index < 25; index++) {
+                const build = path.join(cacheRoot, `old-${index}`);
+                fs.mkdirSync(build);
+            }
+            const nativeFs = require('node:fs') as typeof fs;
+            const originalRename = nativeFs.renameSync;
+            t.mock.method(nativeFs, 'renameSync', (...args: Parameters<typeof fs.renameSync>) => {
+                if (path.dirname(String(args[0])) === cacheRoot) throw new Error('x'.repeat(100000));
+                return Reflect.apply(originalRename, nativeFs, args);
+            });
+            writeRuntimeRetentionConfig(workspace.bundleRoot, { enabled: true, purgeRequireConfirm: false });
+            const result = runDailyRetentionMaintenance({
+                ...workspace, now: new Date('2026-11-02T12:00:00Z'), compileCache: { cacheRoot }
+            });
+            assert.equal(result.status, 'SUCCESS');
+            assert.equal(result.compile_cache?.error_count, 26);
+            assert.equal(result.compile_cache?.errors.length, 10);
+            assert.ok(result.compile_cache?.errors.every(error => error.length <= 512));
+            const report = fs.readFileSync(result.report_path, 'utf8');
+            assert.ok(Buffer.byteLength(report) < 15000);
+            assert.deepEqual(JSON.parse(report).compile_cache, result.compile_cache);
+        } finally { workspace.cleanup(); }
+    });
+
+    it('preserves success and its sentinel when writing cache diagnostics fails', (t) => {
+        const workspace = makeWorkspace('daily-compile-cache-report-failure-');
+        try {
+            writeRuntimeRetentionConfig(workspace.bundleRoot, { enabled: true, purgeRequireConfirm: false });
+            const originalWrite = filesystem.writeFileAtomically;
+            let diagnosticsRejected = false;
+            t.mock.method(filesystem, 'writeFileAtomically', (...args: Parameters<typeof filesystem.writeFileAtomically>) => {
+                if (String(args[1]).includes('"compile_cache"')) {
+                    diagnosticsRejected = true;
+                    throw Object.assign(new Error('report full'), { code: 'ENOSPC' });
+                }
+                return originalWrite(...args);
+            });
+            const result = runDailyRetentionMaintenance({ ...workspace, now: new Date('2026-11-02T12:00:00Z') });
+            assert.ok(diagnosticsRejected);
+            assert.equal(result.status, 'SUCCESS');
+            assert.equal(result.error, null);
+            assert.ok(result.compile_cache);
+            const report = JSON.parse(fs.readFileSync(result.report_path, 'utf8'));
+            assert.equal(report.status, 'SUCCESS');
+            assert.equal(report.compile_cache, undefined);
+            assert.equal(runDailyRetentionMaintenance({ ...workspace, now: new Date('2026-11-02T12:00:00Z') }).status, 'SKIPPED_ALREADY_RAN');
+        } finally { workspace.cleanup(); }
+    });
+
+    it('continues trash removal on the same day under the lock without another reset or daily GC', (t) => {
+        const workspace = makeWorkspace('daily-compile-cache-resume-');
+        try {
+            writeRuntimeRetentionConfig(workspace.bundleRoot, { enabled: true, purgeRequireConfirm: false });
+            const cacheRoot = path.join(workspace.targetRoot, 'compile-cache');
+            const build = path.join(cacheRoot, 'build');
+            fs.mkdirSync(build, { recursive: true });
+            fs.writeFileSync(path.join(build, 'entry'), 'data');
+            const now = new Date('2026-11-02T12:00:00Z');
+            const first = runDailyRetentionMaintenance({ ...workspace, now, compileCache: { cacheRoot, budgetMs: 0 } });
+            assert.equal(first.status, 'SUCCESS');
+            assert.equal(first.compile_cache?.renamed_directory_count, 1);
+            const report = fs.readFileSync(first.report_path, 'utf8');
+            fs.mkdirSync(build);
+            const nativeFs = require('node:fs') as typeof fs;
+            const originalUnlink = nativeFs.unlinkSync;
+            t.mock.method(nativeFs, 'unlinkSync', (candidate: fs.PathLike) => {
+                if (String(candidate).includes('.garda-trash-')) {
+                    assert.ok(fs.existsSync(getLifecycleOperationLockPath(workspace.targetRoot)));
+                }
+                return originalUnlink(candidate);
+            });
+            const second = runDailyRetentionMaintenance({ ...workspace, now, compileCache: { cacheRoot } });
+            assert.equal(second.status, 'SKIPPED_ALREADY_RAN');
+            assert.equal(second.lock_acquired, true);
+            assert.equal(second.gc_result, undefined);
+            assert.equal(second.compile_cache?.renamed_directory_count, 0);
+            assert.equal(second.compile_cache?.removed_entry_count, 2);
+            assert.ok(fs.existsSync(build), 'same-day retry must not reset builds');
+            assert.equal(fs.readdirSync(cacheRoot).some(name => name.startsWith('.garda-trash-')), false);
+            assert.equal(fs.readFileSync(first.report_path, 'utf8'), report);
+            // A busy lock keeps the sentinel outcome and leaves trash for a later call.
+            const trash = path.join(cacheRoot, '.garda-trash-blocked');
+            fs.mkdirSync(trash);
+            fs.writeFileSync(path.join(trash, 'entry'), 'data');
+            const lockPath = getLifecycleOperationLockPath(workspace.targetRoot);
+            assert.ok(lockPath.startsWith(workspace.targetRoot + path.sep));
+            fs.mkdirSync(lockPath);
+            fs.writeFileSync(path.join(lockPath, 'owner.json'), JSON.stringify({
+                lock_id: 'cache-contention-test', pid: process.pid, hostname: os.hostname(),
+                operation: 'other-operation', acquired_at_utc: new Date().toISOString(),
+                heartbeat_at_utc: new Date().toISOString()
+            }));
+            try {
+                const blocked = runDailyRetentionMaintenance({ ...workspace, now, compileCache: { cacheRoot } });
+                assert.equal(blocked.status, 'SKIPPED_ALREADY_RAN');
+                assert.equal(blocked.lock_acquired, false);
+                assert.equal(blocked.compile_cache, undefined);
+                assert.ok(fs.existsSync(trash));
+            } finally { fs.rmSync(lockPath, { recursive: true, force: true }); }
+            const later = runDailyRetentionMaintenance({ ...workspace, now, compileCache: { cacheRoot } });
+            assert.equal(later.compile_cache?.removed_entry_count, 2);
+        } finally { workspace.cleanup(); }
+    });
+
+    it('reports compile cache errors without failing maintenance and skips deletion in preview', () => {
+        const workspace = makeWorkspace('daily-compile-cache-error-');
+        try {
+            const cacheRoot = path.join(workspace.targetRoot, 'not-a-directory');
+            fs.writeFileSync(cacheRoot, 'file');
+            writeRuntimeRetentionConfig(workspace.bundleRoot, { enabled: true, purgeRequireConfirm: false });
+            const result = runDailyRetentionMaintenance({
+                ...workspace, now: new Date(2026, 10, 2, 12), compileCache: { cacheRoot }
+            });
+            assert.equal(result.status, 'SUCCESS');
+            assert.equal(result.error, null);
+            assert.equal(result.compile_cache?.errors.length, 1);
+            writeRuntimeRetentionConfig(workspace.bundleRoot, { enabled: true, dryRun: true });
+            const preview = runDailyRetentionMaintenance({
+                ...workspace, now: new Date(2026, 10, 3, 12), compileCache: { cacheRoot }
+            });
+            assert.equal(preview.status, 'DRY_RUN');
+            assert.equal(preview.compile_cache?.skipped_reason, 'dry_run');
+        } finally { workspace.cleanup(); }
+    });
     it('applies new-install defaults while explicit preview preserves eligible evidence', () => {
         for (const preview of [false, true]) {
             const workspace = makeWorkspace('daily-retention-default-mode-');
@@ -260,7 +448,7 @@ describe('daily retention maintenance', () => {
                 now
             });
             assert.equal(second.status, 'SKIPPED_ALREADY_RAN');
-            assert.equal(second.lock_acquired, false);
+            assert.equal(second.lock_acquired, true);
         } finally {
             workspace.cleanup();
         }

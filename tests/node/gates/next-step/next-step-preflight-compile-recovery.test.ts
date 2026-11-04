@@ -1061,6 +1061,22 @@ describe('gates/next-step preflight compile recovery', () => {
         assert.equal(result.next_gate, 'required-reviews-check', result.reason);
     });
 
+    it('does not reuse an older compile anchor after preflight artifact recovery', () => {
+        const repoRoot = makeTempRepo();
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        appendEvent(repoRoot, TASK_ID, 'IMPLEMENTATION_STARTED', 'INFO');
+        seedCompilePass(repoRoot, TASK_ID);
+        appendEvent(repoRoot, TASK_ID, 'HANDSHAKE_DIAGNOSTICS_RECORDED');
+        appendEvent(repoRoot, TASK_ID, 'SHELL_SMOKE_PREFLIGHT_RECORDED');
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(result.next_gate, 'restart-coherent-cycle', result.reason);
+        assert.match(result.reason, /no compile pass belongs to the refreshed preflight cycle/u);
+        assert.match(result.commands[0].command, /gate restart-coherent-cycle/u);
+    });
+
     it('requires a restart receipt after re-entry even when the earlier boundary was only implementation', () => {
         const repoRoot = makeTempRepo();
         seedStartedTask(repoRoot, TASK_ID);

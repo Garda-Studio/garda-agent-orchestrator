@@ -245,13 +245,17 @@ describe('gates/next-step post-review navigation invariants', () => {
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
         const command = commandText(result);
 
+        // The skipped lane stays unsatisfied. build-review-context would be refused by the review lifecycle guard
+        // after REVIEW_GATE_PASSED_WITH_OVERRIDE, so the route is the coherent restart to fresh ordered reviews.
         assert.equal(result.review.next_review_type, 'code', result.reason);
-        assert.equal(result.next_gate, 'build-review-context', result.reason);
-        assert.ok(command.includes('--review-type "code"'), command);
-        assertNoUnexpectedReviewWork(result, { allowBuildReviewContext: true });
+        assert.equal(result.status, 'BLOCKED', result.reason);
+        assert.equal(result.next_gate, 'restart-coherent-cycle', result.reason);
+        assert.match(result.reason, /REVIEW_GATE_PASSED_WITH_OVERRIDE, so 'build-review-context' would refuse/u);
+        assert.match(result.reason, /Required review 'code'/u);
+        assert.ok(command.includes('gate restart-coherent-cycle'), command);
     });
 
-    it('restarts the coherent cycle before classifying expanded non-test remediation scope', () => {
+    it('keeps expanded non-test scope on the authenticated all-FULL review restart', () => {
         const repoRoot = makeTempRepo();
         initGitRepo(repoRoot);
         seedStartedTask(repoRoot, TASK_ID);
@@ -266,13 +270,13 @@ describe('gates/next-step post-review navigation invariants', () => {
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
         const command = commandText(result);
 
-        assert.equal(result.next_gate, 'restart-coherent-cycle', result.reason);
-        assert.match(result.title, /expanded 'code' remediation scope/);
-        assert.match(result.reason, /restart-review-cycle would fail its scope-boundary guard/);
-        assert.match(command, /gate restart-coherent-cycle/u);
+        assert.equal(result.next_gate, 'restart-review-cycle', result.reason);
+        assert.match(result.title, /Restart failed 'code' review remediation cycle/);
+        assert.match(result.reason, /requires every review in FULL/);
+        assert.match(command, /gate restart-review-cycle/u);
         assert.match(command, /--changed-file ['"]src\/app\.ts['"]/u);
         assert.match(command, /--changed-file ['"]src\/extra\.ts['"]/u);
-        assertNoUnexpectedReviewWork(result);
+        assertNoUnexpectedReviewWork(result, { allowRestartReviewCycle: true });
     });
 
     it('routes test-only remediation with upstream lane reuse to rebind without launching fresh reviewers', () => {

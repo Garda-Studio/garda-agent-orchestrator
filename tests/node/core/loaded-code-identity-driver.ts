@@ -97,12 +97,24 @@ try {
         assert.equal(inside.work.loaded_code_retained_content_identity_check, undefined);
         assert.equal(inside.value, outside.value.sha256);
         const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+        // Some win32 Node releases (22.13 on current runners) return path stats without the volume id while
+        // descriptor stats carry it. Only the real win32 branch completes that identity, so a POSIX emulation
+        // on such a host must fail closed instead of measuring a POSIX run.
+        const incompletePathStats = process.platform === 'win32' && fs.statSync(dependency).dev === 0;
         let posix: { value: string; work: Record<string, number> } | undefined;
+        let posixError: unknown;
         Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
         try { posix = measured(observedCapture); }
+        catch (error) { posixError = error; }
         finally { Object.defineProperty(process, 'platform', platform); }
-        // process.platform is part of the binding digest, so only the identity() path is compared here.
-        assert.equal(probes(posix.work), 2 * files, 'Other platforms keep both identity() checks under observation.');
+        if (incompletePathStats) {
+            assert.equal(posix, undefined, 'POSIX emulation must not accept a path stat without a volume id.');
+            assert.match(String((posixError as Error | undefined)?.message), /Invocation descriptor does not match observed file/);
+        } else {
+            if (posixError !== undefined) throw posixError;
+            // process.platform is part of the binding digest, so only the identity() path is compared here.
+            assert.equal(probes(posix!.work), 2 * files, 'Other platforms keep both identity() checks under observation.');
+        }
     } else if (scenario === 'observed-same-size-mtime-replaced') {
         pinnedPolicy();
         const original = fs.readFileSync(dependency, 'utf8');

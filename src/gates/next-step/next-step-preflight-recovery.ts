@@ -836,6 +836,8 @@ function isOriginalEntryImplementationRefresh(events: TimelineEventEntry[], pref
 export function readPendingPreflightRefresh(eventsRoot: string, taskId: string): {
     nextGate: 'load-rule-pack' | 'handshake-diagnostics' | 'shell-smoke-preflight' | 'classify-change' | 'restart-coherent-cycle';
     reason: string;
+    /** The latest coherent-cycle boundary; REVIEW_PHASE_STARTED means reviews of this cycle are under way. */
+    boundaryEventType?: string;
 } | null {
     const errors: string[] = [];
     const events = readOrderedRouteEvents(path.join(eventsRoot, `${taskId}.jsonl`), errors);
@@ -844,6 +846,7 @@ export function readPendingPreflightRefresh(eventsRoot: string, taskId: string):
     if (!boundary) return null;
     if (!isOriginalEntryImplementationRefresh(events, events[events.length - 1].sequence + 1)) {
         return {
+            boundaryEventType: boundary.event_type,
             nextGate: 'restart-coherent-cycle',
             reason: 'The pending workspace refresh follows a review, completion or re-entry boundary. Rebuild its diagnostic prefix and durable restart evidence together before reclassification.'
         };
@@ -947,6 +950,26 @@ export function readCoherentCycleReadiness(
             events,
             (entry) => entry.event_type === 'COMPILE_GATE_PASSED' && entry.sequence > latestPreflight.sequence
         );
+        if (latestBoundary?.event_type === 'IMPLEMENTATION_STARTED' && !latestCompilePass) {
+            // Reclassification can preserve a scope-equivalent compile artifact. Its old lifecycle anchor
+            // still cannot satisfy completion after the newer preflight. Recover through the real restart
+            // flow before spending more review work on a cycle completion will necessarily reject.
+            const compileEvidence = safeReadJson(path.join(reviewsRoot, `${taskId}-compile-gate.json`));
+            const taskModePayload = taskModePath ? safeReadJson(taskModePath) : null;
+            return {
+                ready: false,
+                reason: `Latest PREFLIGHT_CLASSIFIED (seq ${latestPreflight.sequence}) follows IMPLEMENTATION_STARTED ` +
+                    `(seq ${latestBoundary.sequence}), but no compile pass belongs to the refreshed preflight cycle. ` +
+                    'Run restart-coherent-cycle to rebuild ordered implementation and compile evidence before reviews or completion.',
+                command: buildCoherentCycleRestartCommand(repoRoot, taskId, normalizePath(preflightPath), taskModePath,
+                    typeof compileEvidence?.commands_path === 'string' && compileEvidence.commands_path.trim()
+                        ? compileEvidence.commands_path.trim() : getDefaultCommandsPath(repoRoot),
+                    typeof compileEvidence?.output_filters_path === 'string' && compileEvidence.output_filters_path.trim()
+                        ? compileEvidence.output_filters_path.trim() : getDefaultOutputFiltersPath(repoRoot),
+                    { requiresOperatorConfirmation: isPlainRecord(taskModePayload)
+                        && (taskModePayload.orchestrator_work === true || taskModePayload.workflow_config_work === true), taskIntent })
+            };
+        }
         if (latestBoundary && latestCompilePass && !isOriginalEntryImplementationRefresh(events, latestPreflight.sequence)) {
             const restartCompletedEvent = findLatestTimelineEvent(
                 events,

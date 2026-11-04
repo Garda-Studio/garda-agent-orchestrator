@@ -68,6 +68,39 @@ describe('ordinary documentation file safety', () => {
         }
     });
 
+    it('excludes dependency requirements, executable MDX and project instructions from ordinary documents', () => {
+        const config = makeConfig({ ordinary_doc_paths: ['**/*.txt', '**/*.mdx', '**/*.md'] });
+        for (const file of ['requirements/base.txt', 'requirements.txt', 'requirements-dev.txt',
+            'packages/api/requirements/prod.txt', 'src/page.mdx', 'packages/web/src/page.mdx',
+            'pages/blog.mdx', 'components/Intro.mdx', 'examples/demo.mdx', 'pages/security.mdx',
+            'src/docs/guide.mdx',
+            'AGENTS.md', 'CLAUDE.md', 'docs/agent-rules/reviews.md']) {
+            assert.equal(isSafeOrdinaryDocumentationPath(file, config), false, file);
+        }
+        for (const file of ['docs/page.mdx', 'doc/page.mdx', 'documentation/page.mdx', 'docs/guide.txt', 'src/README.md']) {
+            assert.equal(isSafeOrdinaryDocumentationPath(file, config), true, file);
+        }
+    });
+
+    it('routes MDX outside documentation folders to code review even with an ordinary-doc override', () => {
+        const mdxConfig = makeConfig({ ordinary_doc_paths: [
+            'pages/**', 'components/**', 'examples/**', 'docs/**', 'doc/**', 'documentation/**'
+        ] });
+        for (const file of ['pages/blog.mdx', 'components/Intro.mdx', 'examples/demo.mdx', 'pages/security.mdx']) {
+            const result = classifyChange({ normalizedFiles: [file], taskIntent: 'Change behavior', changedLinesTotal: 5,
+                classificationConfig: mdxConfig, reviewCapabilities: defaultCapabilities });
+            assert.equal(result.scope_category, 'code', file);
+            assert.equal(result.required_reviews.code, true, file);
+            assert.deepEqual(result.triggers.ordinary_doc_path_matched_files, [], file);
+        }
+        for (const file of ['docs/page.mdx', 'doc/page.mdx', 'documentation/page.mdx']) {
+            const result = classifyChange({ normalizedFiles: [file], taskIntent: 'Change documentation', changedLinesTotal: 5,
+                classificationConfig: mdxConfig, reviewCapabilities: defaultCapabilities });
+            assert.equal(result.scope_category, 'docs-only', file);
+            assert.equal(isSafeOrdinaryDocumentationPath(file, mdxConfig), true, file);
+        }
+    });
+
     for (const stem of [
         'docs/worker', 'doc/worker', 'packages/help/docs/worker', 'README',
         'README/index', 'CHANGELOG', 'examples/worker', 'custom-notes/worker'
@@ -172,7 +205,7 @@ describe('ordinary documentation file safety', () => {
     });
 });
 
-function prepareNativePreflight(profile: string) {
+function prepareNativePreflight(profile: string, apiEnabled = defaultCapabilities.api) {
     const repoRoot = createTempRepo();
     const taskId = `T-170-doc-safety-${profile}`;
     const orchestratorRoot = getOrchestratorRoot(repoRoot);
@@ -182,7 +215,7 @@ function prepareNativePreflight(profile: string) {
     profiles.active_profile = profile;
     fs.writeFileSync(path.join(configRoot, 'profiles.json'), JSON.stringify(profiles));
     fs.writeFileSync(path.join(configRoot, 'paths.json'), JSON.stringify({ ordinary_doc_paths: ordinaryDocPaths }));
-    fs.writeFileSync(path.join(configRoot, 'review-capabilities.json'), JSON.stringify(defaultCapabilities));
+    fs.writeFileSync(path.join(configRoot, 'review-capabilities.json'), JSON.stringify({ ...defaultCapabilities, api: apiEnabled }));
     seedTaskQueue(repoRoot, taskId, 'TODO', profile, 'fixture', 'Classify a single file');
     seedInitAnswers(repoRoot);
     fs.writeFileSync(path.join(repoRoot, 'VERSION'), '0.0.0-test\n');
@@ -201,6 +234,22 @@ function prepareNativePreflight(profile: string) {
 }
 
 describe('native documentation safety decisions', () => {
+    it('keeps active reached lanes when a remediation owner capability is disabled in the frozen snapshot', () => {
+        const { repoRoot, taskId } = prepareNativePreflight('balanced', false);
+        try {
+            fs.mkdirSync(path.join(repoRoot, 'src/routes'), { recursive: true });
+            fs.writeFileSync(path.join(repoRoot, 'src/routes/user.ts'), 'export const user = true;\n');
+            const result = runClassifyChangeCommand({ repoRoot, taskId, changedFiles: ['src/routes/user.ts'],
+                remediationRequiredReviewTypes: ['code', 'test', 'api'], taskIntent: 'Fix the user route',
+                outputPath: path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews', taskId + '-preflight.json'),
+                emitMetrics: false });
+            const payload = JSON.parse(result.outputText);
+            assert.equal(payload.required_reviews.api, false);
+            assert.equal(payload.required_reviews.code, true);
+            assert.equal(payload.required_reviews.test, true);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
     for (const profile of ['balanced', 'fast', 'strict']) {
         it(`keeps tests with ordinary docs in the final ${profile} test-review scope`, () => {
             const { repoRoot, taskId } = prepareNativePreflight(profile);

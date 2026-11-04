@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import '../isolate-compile-cache';
 
 import { readRuntimeMutationGeneration, RuntimeMutationGenerationError } from '../../../src/gate-runtime/runtime-mutation-generation';
 import {
@@ -281,6 +282,14 @@ const NON_CANONICAL_MUTATION_CAPABILITIES = Object.freeze({
         sourceMarker: 'mkdtempSync(',
         boundary: 'temporary acquired update source outside the six toxin roots'
     },
+    'src/lifecycle/runtime-policy/node-compile-cache-maintenance.ts': {
+        sourceMarker: 'resolveNodeCompileCacheRoot(',
+        boundary: 'contained renames and removals in the user Node compile cache outside the six toxin roots'
+    },
+    'src/lifecycle/update-availability/update-availability-source.ts': {
+        sourceMarker: 'readCurrentBundleVersionOrThrow(',
+        boundary: 'read-only transitive installed bundle version read; mutation entrypoints are classified separately'
+    },
     'src/lifecycle/cleanup/cleanup-review-artifact-ownership.ts': {
         sourceMarker: 'fs.constants.O_RDONLY',
         boundary: 'read-only transitive artifact identity inspection; constants are not filesystem writes'
@@ -324,6 +333,10 @@ const NON_CANONICAL_MUTATION_CAPABILITIES = Object.freeze({
     'src/lifecycle/update/update-execution.ts': {
         sourceMarker: 'readPreservableCompileGateCommandFromFile(',
         boundary: 'read-only transitive dependency plus project-tree update stages outside the six toxin roots'
+    },
+    'src/lifecycle/update/update-progress.ts': {
+        sourceMarker: 'fs.writeSync(2,',
+        boundary: 'opt-in diagnostic writes to caller-controlled stderr fd 2; runtime artifact writers are classified separately'
     },
     'src/lifecycle/update/update-git.ts': {
         sourceMarker: 'mkdtempSync(',
@@ -388,7 +401,11 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // Install mode/text and update reporting retain their existing writer and generation owners.
 // 2026-10-27 A+B audit: Q4 private-cache writer removed; verified index adds no writers.
 // 2026-10-28 independent rule-refresh audit: 115 bounded files / 27 edges; new report store owns backup/report writes.
-const BOUNDED_MUTATION_SURFACE_SHA256 = '3695664c8255303447eff565405fce6c97c2e0026fd0b928439632b8135db283';
+// 2026-11-03 compile cache audit: 116 bounded files / 27 edges; the weekly Node compile cache reset writes only the user cache;
+// update-availability-source only reads the bundle version from the now mutation-capable bundle sync module.
+// 2026-11-03 update diagnostics and cache audit: 117 bounded files / 27 edges; progress writes only to stderr;
+// busy cache rename errors remain advisory and update reporting excludes them from console warnings.
+const BOUNDED_MUTATION_SURFACE_SHA256 = '915051b7cd0dddc4a8b1314f8cd130e16cfc1a8fd086d5357946f8c77d9ec515';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',

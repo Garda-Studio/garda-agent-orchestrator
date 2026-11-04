@@ -14,7 +14,6 @@ export const REVIEW_OUTPUT_CORRECTION_REQUIRED = 'REVIEW_OUTPUT_CORRECTION_REQUI
 export const DEFAULT_REVIEW_OUTPUT_CORRECTION_LIMIT = 2;
 export const REVIEW_OUTPUT_CORRECTION_FAIL_CLOSED_ATTESTATION_SOURCE =
     'garda_fail_closed_no_provider_session_receipt';
-
 const MISSING_FINDINGS_FINGERPRINT_REASON =
     'Rejected review output has no semantic findings fingerprint; correction-only recovery cannot prove findings preservation.';
 
@@ -332,8 +331,9 @@ export function buildReviewOutputCorrectionHandoff(options: {
             fork_context: null,
             instruction:
                 'Continue the named delegated reviewer with only ReviewerCorrectionInputArtifactPath. ' +
-                'The reviewer must apply the bound validator diagnostics without changing findings, return exactly one corrected JSON object, ' +
-                'and stop; then pipe that object to the navigator-provided record-review-result command.'
+                'The reviewer must apply the bound validator diagnostics, preserve any existing findings, and return exactly one corrected JSON object. ' +
+                'Keep the same reviewer session open until the result is accepted and its receipt is persisted; then close or release it. ' +
+                'Pipe the returned object to the navigator-provided record-review-result command.'
         };
     }
     if (options.transport === 'api_conversation_continuation') {
@@ -344,7 +344,8 @@ export function buildReviewOutputCorrectionHandoff(options: {
             fork_context: null,
             instruction:
                 'Continue the bound provider conversation with only ReviewerCorrectionInputArtifactPath. ' +
-                'Return exactly one corrected JSON object without changing findings, then pipe it to the navigator-provided record-review-result command.'
+                'Return exactly one corrected JSON object preserving any existing findings, then pipe it to the navigator-provided record-review-result command. ' +
+                'Keep the conversation available for correction until the result is accepted and its receipt is persisted.'
         };
     }
     if (options.transport === 'correction_only_invocation') {
@@ -361,7 +362,7 @@ export function buildReviewOutputCorrectionHandoff(options: {
             instruction:
                 'Launch one clean-context correction-only reviewer with only ReviewerCorrectionInputArtifactPath. ' +
                 'The reviewer must read the latest rejected review JSON from binding.correction_input_path, apply only the bound diagnostics, ' +
-                'and preserve the findings object exactly. It must write exactly one corrected review JSON object, without a wrapper or prose, ' +
+                'and preserve any existing findings object exactly. It must write exactly one corrected review JSON object, without a wrapper or prose, ' +
                 'to recovery.handoff.provider_response_output_path, return those same bytes, and stop. ' +
                 'The reviewer must not run Garda, invoke workflow gates, or modify any other source, task, review, receipt, or control artifact. ' +
                 'The main agent must wait for the reviewer, rerun next-step, and use the navigator-provided commands; ' +
@@ -492,6 +493,7 @@ export function resolveReviewOutputCorrectionTransport(options: {
     maxCorrectionAttempts?: number;
     forceFullReviewReasons?: readonly string[];
     sessionAvailability?: ReviewOutputCorrectionSessionAvailability;
+    findingsSemanticFingerprint?: string | null;
 }): { transport: ReviewOutputCorrectionTransport; reason: string; available: ReviewOutputCorrectionTransport[] } {
     const limit = options.maxCorrectionAttempts ?? DEFAULT_REVIEW_OUTPUT_CORRECTION_LIMIT;
     const available: ReviewOutputCorrectionTransport[] = [];
@@ -513,7 +515,7 @@ export function resolveReviewOutputCorrectionTransport(options: {
     }
     const mechanicalOnly = options.diagnostics.length > 0
         && options.diagnostics.every((diagnostic) => diagnostic.mechanically_correctable);
-    if (mechanicalOnly && options.capabilities.gate_normalization) {
+    if (options.findingsSemanticFingerprint !== null && mechanicalOnly && options.capabilities.gate_normalization) {
         return { transport: 'gate_normalization', reason: 'All violations are mechanically derivable bindings.', available };
     }
     if (
@@ -530,6 +532,9 @@ export function resolveReviewOutputCorrectionTransport(options: {
     }
     if (options.capabilities.api_conversation_continuation) {
         return { transport: 'api_conversation_continuation', reason: 'The provider supports bound conversation continuation.', available };
+    }
+    if (options.findingsSemanticFingerprint === null) {
+        return { transport: 'full_reviewer_relaunch', reason: MISSING_FINDINGS_FINGERPRINT_REASON, available };
     }
     if (options.capabilities.correction_only_invocation) {
         return { transport: 'correction_only_invocation', reason: 'Use one bounded correction-only invocation.', available };
@@ -643,9 +648,7 @@ export function buildReviewOutputCorrectionArtifact(options: {
         correctionAttempt,
         maxCorrectionAttempts,
         sessionAvailability,
-        forceFullReviewReasons: findingsSemanticFingerprint
-            ? []
-            : [MISSING_FINDINGS_FINGERPRINT_REASON]
+        findingsSemanticFingerprint
     });
     const timestamp = options.now || new Date().toISOString();
     const artifact: Omit<ReviewOutputCorrectionArtifact, 'artifact_sha256'> = {
@@ -812,7 +815,8 @@ export function buildReviewOutputCorrectionTransportSelection(options: {
         capabilities,
         correctionAttempt: options.artifact.recovery.correction_attempt,
         maxCorrectionAttempts: options.artifact.recovery.max_correction_attempts,
-        sessionAvailability: options.sessionAvailability
+        sessionAvailability: options.sessionAvailability,
+        findingsSemanticFingerprint: options.artifact.binding.findings_semantic_fingerprint
     });
     const timestamp = options.now || new Date().toISOString();
     const correctionInputPath = options.artifact.binding.correction_input_path
@@ -1169,7 +1173,7 @@ export function persistReviewOutputCorrection(options: {
         ? previousArtifact.binding.original_output_sha256
         : rawOutputSha256;
     const findingsSemanticFingerprint = preservesPreviousAttempt && previousArtifact
-        ? previousArtifact.binding.findings_semantic_fingerprint
+        ? previousArtifact.binding.findings_semantic_fingerprint ?? computeReviewFindingsSemanticFingerprint(options.rawOutput)
         : computeReviewFindingsSemanticFingerprint(options.rawOutput);
     writeFileAtomically(rejectedOutputPath, options.rawOutput, { encoding: 'utf8' });
     artifactWithoutHash.binding = {
@@ -1180,6 +1184,12 @@ export function persistReviewOutputCorrection(options: {
         correction_input_sha256: rawOutputSha256,
         findings_semantic_fingerprint: findingsSemanticFingerprint
     };
+    if (!findingsSemanticFingerprint && !['live_reviewer_continuation', 'api_conversation_continuation']
+        .includes(artifactWithoutHash.recovery.selected_transport)) {
+        artifactWithoutHash.state = 'FULL_REVIEW_REQUIRED';
+        artifactWithoutHash.recovery = { ...artifactWithoutHash.recovery,
+            selected_transport: 'full_reviewer_relaunch', reason: MISSING_FINDINGS_FINGERPRINT_REASON };
+    }
     artifactWithoutHash.recovery = {
         ...artifactWithoutHash.recovery,
         handoff: buildReviewOutputCorrectionHandoff({
@@ -1189,20 +1199,6 @@ export function persistReviewOutputCorrection(options: {
             correctionAttempt: artifactWithoutHash.recovery.correction_attempt
         })
     };
-    if (!findingsSemanticFingerprint) {
-        artifactWithoutHash.state = 'FULL_REVIEW_REQUIRED';
-        artifactWithoutHash.recovery = {
-            ...artifactWithoutHash.recovery,
-            selected_transport: 'full_reviewer_relaunch',
-            reason: MISSING_FINDINGS_FINGERPRINT_REASON,
-            handoff: buildReviewOutputCorrectionHandoff({
-                transport: 'full_reviewer_relaunch',
-                reviewerIdentity: artifactWithoutHash.binding.reviewer_identity,
-                correctionArtifactPath: artifactPath,
-                correctionAttempt: artifactWithoutHash.recovery.correction_attempt
-            })
-        };
-    }
     const artifact = withArtifactSha256(artifactWithoutHash);
     persistVersionedCorrectionPackage(artifactPath, artifact);
     const preparedLaunchArtifactPath = writePreparedCorrectionOnlyLaunchArtifact({
@@ -1686,9 +1682,13 @@ export function verifyCorrectedReviewOutput(options: {
         violations.push('Bounded review output correction attempts are exhausted.');
     }
     const correctedFingerprint = computeReviewFindingsSemanticFingerprint(options.correctedOutput);
-    if (!binding.findings_semantic_fingerprint) {
+    if (!binding.findings_semantic_fingerprint && !['live_reviewer_continuation', 'api_conversation_continuation']
+        .includes(options.artifact.recovery.selected_transport)) {
         violations.push(MISSING_FINDINGS_FINGERPRINT_REASON);
-    } else if (correctedFingerprint !== binding.findings_semantic_fingerprint) {
+    }
+    if (!correctedFingerprint) {
+        violations.push('Corrected output must contain a findings object.');
+    } else if (binding.findings_semantic_fingerprint && correctedFingerprint !== binding.findings_semantic_fingerprint) {
         violations.push('Corrected output changed the semantic findings fingerprint.');
     }
     return {
@@ -1716,6 +1716,7 @@ async function executeReviewOutputCorrectionWithAdapterUnlocked(options: {
         correctionAttempt: options.artifact.recovery.correction_attempt,
         maxCorrectionAttempts: options.artifact.recovery.max_correction_attempts,
         sessionAvailability,
+        findingsSemanticFingerprint: options.artifact.binding.findings_semantic_fingerprint,
         forceFullReviewReasons: options.artifact.state === 'FULL_REVIEW_REQUIRED'
             ? [options.artifact.recovery.reason]
             : []

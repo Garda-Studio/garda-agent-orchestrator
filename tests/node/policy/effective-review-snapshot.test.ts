@@ -291,6 +291,8 @@ test('declared validation rejects missing or incapable mandatory semantic review
     assert.deepEqual(resolve(buildProfileActivityFixture('test', true, true).snapshot), ['test']);
     assert.throws(() => resolve(buildProfileActivityFixture('test', true, false).snapshot), /capable.*mandatory/u);
     assert.throws(() => resolve(buildSnapshot(false, { legacyRequiredReviews: {} })), /capable.*mandatory/u);
+    assert.throws(() => resolve(buildSnapshot(false, { legacyRequiredReviews: {} })),
+        /Task\/validation contract conflict:.*docs-only.*Ask the operator to resolve the task scope or validation contract.*reset the task.*Changing the profile alone/u);
     const explicit = buildProfileActivityFixture('test', false, true);
     assert.deepEqual(resolve(buildEffectiveReviewSnapshot({ ...explicit.options, taskRequiredReviewIds: ['test'] })), ['test']);
     const forged = JSON.parse(JSON.stringify(explicit.snapshot));

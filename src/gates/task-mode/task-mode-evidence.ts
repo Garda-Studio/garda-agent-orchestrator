@@ -534,6 +534,10 @@ function deriveTaskModeEvidence(captured: CapturedTaskModeEvidence): TaskModeEvi
 
 export function getTaskModeEvidenceViolations(result: TaskModeEvidenceResult): string[] {
     const evidencePath = result.evidence_path || '<missing>';
+    const recovery = result.timeline_declares_profile_policy_snapshot
+        ? 'Preserve the remaining evidence and ask the operator to reset the task, then enter task mode again. '
+            + 'Do not regenerate the pinned policy or rerun enter-task-mode before the reset.'
+        : 'Run enter-task-mode before preflight/compile/review/completion gates.';
     switch (result.evidence_status) {
         case 'PASS':
             return [];
@@ -542,10 +546,10 @@ export function getTaskModeEvidenceViolations(result: TaskModeEvidenceResult): s
         case 'EVIDENCE_FILE_MISSING':
             return [
                 `Task-mode entry evidence missing: file not found at '${evidencePath}'. ` +
-                'Run enter-task-mode before preflight/compile/review/completion gates.'
+                recovery
             ];
         case 'EVIDENCE_INVALID_JSON':
-            return [`Task-mode entry evidence is invalid JSON at '${evidencePath}'. Re-run enter-task-mode.`];
+            return [`Task-mode entry evidence is invalid JSON at '${evidencePath}'. ${recovery}`];
         case 'EVIDENCE_PLAN_METADATA_INVALID':
             return ['Task-mode plan attachment metadata is malformed; original attachment cannot be verified.'];
         case 'EVIDENCE_PLAN_BINDING_MISSING':
@@ -582,7 +586,7 @@ export function getTaskModeEvidenceViolations(result: TaskModeEvidenceResult): s
                 `TASK_MODE_ENTERED timeline banner '${result.timeline_start_banner || 'missing'}'.`
             ];
         case 'EVIDENCE_CANONICAL_SOURCE_OF_TRUTH_INVALID':
-            return ['Task-mode entry evidence is missing canonical_source_of_truth. Re-run enter-task-mode.'];
+            return ['Task-mode entry evidence is missing canonical_source_of_truth. ' + recovery];
         case 'EVIDENCE_EXECUTION_PROVIDER_SOURCE_INVALID':
             return [
                 `Task-mode entry evidence must record an explicit execution_provider_source (` +
@@ -596,7 +600,7 @@ export function getTaskModeEvidenceViolations(result: TaskModeEvidenceResult): s
         case 'EVIDENCE_RUNTIME_IDENTITY_NOT_RESOLVED':
             return [
                 `Task-mode entry evidence must record runtime_identity_status='resolved', got '${result.runtime_identity_status}'. ` +
-                'Re-run enter-task-mode with explicit runtime identity; legacy fallback and contradictory runtime identity are invalid.'
+                'Legacy fallback and contradictory runtime identity are invalid. ' + recovery
             ];
         case 'EVIDENCE_RUNTIME_IDENTITY_VIOLATIONS_PRESENT':
             return [
@@ -615,30 +619,30 @@ export function getTaskModeEvidenceViolations(result: TaskModeEvidenceResult): s
         case 'EVIDENCE_PROFILE_POLICY_SNAPSHOT_MISSING':
             return [
                 'Task-mode entry evidence is missing the required profile policy snapshot. ' +
-                'Re-run enter-task-mode so the effective review policy is locked before preflight.'
+                recovery
             ];
         case 'EVIDENCE_PROFILE_POLICY_SNAPSHOT_INVALID':
             return [
                 'Task-mode entry evidence has an invalid profile policy snapshot: ' +
-                (result.profile_policy_snapshot_violations.join(' ') || 'snapshot validation failed.')
+                (result.profile_policy_snapshot_violations.join(' ') || 'snapshot validation failed.') + ' ' + recovery
             ];
         case 'EVIDENCE_PROFILE_POLICY_SNAPSHOT_TIMELINE_HASH_MISSING':
             return [
                 'Task-mode entry evidence profile policy snapshot is not bound to the latest TASK_MODE_ENTERED timeline: ' +
-                'profile_policy_snapshot_hash is missing from the timeline event. Re-run enter-task-mode so the frozen policy snapshot is recorded in immutable task history.'
+                'profile_policy_snapshot_hash is missing from the timeline event. ' + recovery
             ];
         case 'EVIDENCE_PROFILE_POLICY_SNAPSHOT_STALE':
             return [
                 `Task-mode entry evidence profile policy snapshot hash '${result.profile_policy_snapshot_hash || 'missing'}' ` +
                 `does not match the latest TASK_MODE_ENTERED timeline hash '${result.timeline_profile_policy_snapshot_hash || 'missing'}'. ` +
-                'Re-run downstream gates with the current task-mode artifact.'
+                recovery
             ];
         case 'EVIDENCE_NOT_PASS':
             return [
                 `Task-mode entry evidence must be PASSED/PASS, got status='${result.evidence_status}', outcome='${result.evidence_outcome}'.`
             ];
         default:
-            return ['Task-mode entry evidence is missing or invalid. Re-run enter-task-mode.'];
+            return ['Task-mode entry evidence is missing or invalid. ' + recovery];
     }
 }
 

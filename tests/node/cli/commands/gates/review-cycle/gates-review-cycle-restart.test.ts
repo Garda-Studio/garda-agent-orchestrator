@@ -426,6 +426,9 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
             preflightPath,
             commandsPath,
             outputFiltersPath,
+            // Decision 3: reopening a passed review with workspace drift needs separate user consent.
+            reviewRestartApproved: 'yes',
+            reviewRestartApprovedAtUtc: new Date().toISOString(),
             operatorConfirmed: 'yes',
             operatorConfirmedAtUtc: new Date().toISOString(),
             emitMetrics: false
@@ -1361,6 +1364,9 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
             preflightPath,
             commandsPath,
             outputFiltersPath,
+            // Decision 3: reopening a passed review with workspace drift needs separate user consent.
+            reviewRestartApproved: 'yes',
+            reviewRestartApprovedAtUtc: new Date().toISOString(),
             operatorConfirmed: 'yes',
             operatorConfirmedAtUtc: new Date().toISOString(),
             emitMetrics: false
@@ -1394,6 +1400,9 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
             preflightPath: fixture.preflightPath,
             commandsPath: fixture.commandsPath,
             outputFiltersPath: fixture.outputFiltersPath,
+            // Decision 3: reopening a passed review with workspace drift needs separate user consent.
+            reviewRestartApproved: 'yes',
+            reviewRestartApprovedAtUtc: new Date().toISOString(),
             operatorConfirmed: 'yes',
             operatorConfirmedAtUtc: new Date().toISOString(),
             emitMetrics: false
@@ -1429,6 +1438,9 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
             preflightPath: fixture.preflightPath,
             commandsPath: fixture.commandsPath,
             outputFiltersPath: fixture.outputFiltersPath,
+            // Decision 3: reopening a passed review with workspace drift needs separate user consent.
+            reviewRestartApproved: 'yes',
+            reviewRestartApprovedAtUtc: new Date().toISOString(),
             operatorConfirmed: 'yes',
             operatorConfirmedAtUtc: new Date().toISOString(),
             emitMetrics: false
@@ -1459,6 +1471,9 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
             preflightPath: fixture.preflightPath,
             commandsPath: fixture.commandsPath,
             outputFiltersPath: fixture.outputFiltersPath,
+            // Decision 3: reopening a passed review with workspace drift needs separate user consent.
+            reviewRestartApproved: 'yes',
+            reviewRestartApprovedAtUtc: new Date().toISOString(),
             operatorConfirmed: 'yes',
             operatorConfirmedAtUtc: new Date().toISOString(),
             emitMetrics: false
@@ -3294,7 +3309,7 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
         const output = restartResult.outputLines.join('\n');
         assert.match(output, /DetectionSource: git_auto_current_workspace/);
         assert.match(output, /ReviewRemediationCycleArtifact:/);
-        assert.match(output, /RemediationFixClassification: test_coverage_only; invalidated_review_types=refactor, test; preserved_review_types=code, security/);
+        assert.match(output, /RemediationFixClassification: test_coverage_only; invalidated_review_types=code, security, refactor, test; preserved_review_types=none/);
         assert.match(output, /ScopeBoundary: OK; previous=1; current=2; expanded_non_test=none/);
         assert.match(output, /RefreshPoints: preflight=refreshed; post_preflight_rule_pack=reloaded; compile=rerun/);
         assert.match(output, /ReuseBoundaries: non_test_changes_must_stay_within_previous_preflight_scope/);
@@ -3321,11 +3336,11 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
         );
         assert.deepEqual(
             (remediationArtifact.remediation_fix_classification as Record<string, unknown>).invalidated_review_types,
-            ['refactor', 'test']
+            ['test']
         );
         assert.deepEqual(
             (remediationArtifact.remediation_fix_classification as Record<string, unknown>).preserved_review_types,
-            ['code', 'security']
+            ['code', 'security', 'refactor']
         );
         assert.deepEqual(
             (remediationArtifact.remediation_scope as Record<string, unknown>).allowed_test_only_expansion_files,

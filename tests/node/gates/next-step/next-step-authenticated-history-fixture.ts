@@ -55,6 +55,15 @@ function retainBaseline(state: AuthenticatedHistoryFixture, lane: string): strin
     fs.copyFileSync(prefix + '-review-context.json', prefix + '-review-context-' + fixture.fileSha256(prefix + '-review-context.json') + '.json');
     assert.equal(validateReviewRemediationBaselineArtifact({ artifactPath: retained, expectedTaskId: state.taskId,
         expectedReviewType: lane, expectedArtifactSha256: fixture.fileSha256(retained) }).valid, true);
+    const recorded = [...fixture.readTaskTimelineEvents(state.repoRoot, state.taskId)].reverse().find(event =>
+        event.event_type === 'REVIEW_RECORDED' && (event.details as Record<string, unknown> | undefined)?.review_type === lane);
+    const recordedDetails = recorded?.details as Record<string, unknown> | undefined;
+    assert.equal(recordedDetails?.receipt_sha256, fixture.fileSha256(receiptPath));
+    fixture.appendTaskEvent(fixture.getOrchestratorRoot(state.repoRoot), state.taskId, 'REVIEW_RECORDED', 'PASS',
+        'Bind the retained failed-review baseline to its original receipt.', {
+            ...recordedDetails, remediation_baseline_path: mutable,
+            remediation_baseline_snapshot_path: retained, remediation_baseline_snapshot_sha256: fixture.fileSha256(retained)
+        });
     state.historicalArtifacts.push(baseline.bindings.receipt.snapshot_path, baseline.bindings.review_artifact.snapshot_path,
         baseline.bindings.findings_validation.snapshot_path, baseline.bindings.findings_disposition.snapshot_path, retained);
     return retained;

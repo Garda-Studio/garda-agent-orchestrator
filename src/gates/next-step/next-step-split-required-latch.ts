@@ -1,5 +1,7 @@
 import type { TimelineEventEntry } from '../completion/completion-evidence';
 import { readRouteOrderedWitnesses } from './next-step-route-query-readers';
+import { withInvocationReadObservation } from '../../core/invocation-read-observation';
+import { readInvocationVerifiedTaskEventTimeline } from '../../gate-runtime/timeline/task-events-integrity';
 import { countNextStepWork, countNextStepArrayCopy } from '../../core/next-step-measurement';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -1290,6 +1292,54 @@ function materializeSplitRequiredLatchTransaction(
             latchEventRecorded: persistedEventState.latchEventRecorded,
             wipCapture: persistedWipCapture
         }, false, params.faultInjection);
+    });
+}
+
+/** A completed native WIP restore clears only its own timeout-repair latch. It does not
+ * accept the parent: classify, compile, full-suite validation and reviews remain required. */
+export function hasFullSuiteRepairRestoreClearedEvidence(params: {
+    eventsRoot: string; taskId: string; latchEvidence: SplitRequiredLatchEvidence;
+}): boolean {
+    const latch = params.latchEvidence;
+    if (!latch.valid || latch.guard_kind !== 'full_suite_repair' || !latch.artifact_sha256) return false;
+    return withInvocationReadObservation(() => {
+        const artifact = safeReadJson(latch.artifact_path);
+        if (!isPlainRecord(artifact) || fileSha256(latch.artifact_path) !== latch.artifact_sha256) return false;
+        const guard = isPlainRecord(artifact.guard_details) ? artifact.guard_details : null;
+        const manifestPath = typeof guard?.wip_manifest_path === 'string' ? normalizePath(guard.wip_manifest_path) : '';
+        const children = Array.isArray(guard?.repair_child_task_ids) ? guard.repair_child_task_ids : [];
+        if (!manifestPath || children.length < 2 || children.some(id => typeof id !== 'string')
+            || new Set(children).size !== children.length) return false;
+        const sameChildren = (value: unknown): boolean => Array.isArray(value) && value.length === children.length
+            && new Set(value).size === children.length && children.every(id => value.includes(id));
+        // Never fall back to unauthenticated parsed JSON: legacy prefixes cannot authorize clearance.
+        // The canonical verified capture also exists during effect execution. The optional indexed
+        // projection may have been omitted by an earlier reader outside an invocation observation.
+        const verified = readInvocationVerifiedTaskEventTimeline(path.join(params.eventsRoot, params.taskId + '.jsonl'), params.taskId);
+        if (!verified?.result.status.startsWith('PASS')) return false;
+        const timeline = verified.events.map(({ event, lineNumber }) => ({
+            event_type: event.event_type, sequence: lineNumber, outcome: event.outcome,
+            details: isPlainRecord(event.details) ? event.details : null
+        }));
+        const latchPath = normalizePath(latch.artifact_path);
+        const latched = [...timeline].reverse().find(event => event.event_type === 'SPLIT_REQUIRED_LATCHED'
+            && event.details?.guard_kind === 'full_suite_repair' && event.details?.artifact_sha256 === latch.artifact_sha256
+            && normalizePath(String(event.details?.artifact_path || '')) === latchPath);
+        if (!latched) return false;
+        const materialized = timeline.find(event => event.sequence > latched.sequence
+            && event.event_type === 'FULL_SUITE_REPAIR_TASK_MATERIALIZED'
+            && normalizePath(String(event.details?.split_required_artifact_path || '')) === latchPath
+            && normalizePath(String(event.details?.wip_manifest_path || '')) === manifestPath
+            && sameChildren(event.details?.child_task_ids));
+        if (!materialized) return false;
+        return timeline.some(event => {
+            const details = event.details;
+            const resumed = isPlainRecord(details?.parent_status_sync) ? details.parent_status_sync : null;
+            return event.sequence > materialized.sequence && event.event_type === 'FULL_SUITE_REPAIR_WIP_RESTORED'
+                && event.outcome === 'PASS' && normalizePath(String(details?.manifest_path || '')) === manifestPath
+                && sameChildren(details?.child_task_ids) && resumed?.task_id === params.taskId
+                && resumed.next_status === 'IN_PROGRESS' && ['updated', 'already_synced'].includes(String(resumed.outcome));
+        });
     });
 }
 

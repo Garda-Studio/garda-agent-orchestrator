@@ -1,5 +1,5 @@
 import { registerInvocationDependency, isInvocationReadObservationActive, createInvocationReadMemoKey, memoizeInvocationRead } from '../../core/invocation-read-observation';
-import { countNextStepWork } from '../../core/next-step-measurement';
+import { countNextStepTimelineBytes, countNextStepWork } from '../../core/next-step-measurement';
 import { createHash, type Hash } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as fs from 'node:fs';
@@ -603,7 +603,7 @@ function captureTaskTimelineRead(snapshot: ActiveTaskTimelineReadSnapshot): Cach
         ) {
             return invalidCachedRead();
         }
-        countNextStepWork('timeline_bytes', content.length);
+        countNextStepTimelineBytes(content);
         const sha256State = createHash('sha256').update(content);
         return {
             state: 'valid',

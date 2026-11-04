@@ -6,7 +6,25 @@ import * as path from 'node:path';
 import { appendTaskEvent, readTaskTimelineBoundedJsonlTail, withTaskTimelineReadSnapshot } from '../../../src/gate-runtime/task-events';
 import { readOrderedTaskEvents } from '../../../src/gates/task-audit/task-audit-summary-lifecycle';
 import { reviewCorrectionWasSuperseded } from '../../../src/gates/next-step/next-step-review-correction-supersession';
-import { measureNextStepPhase, countNextStepArrayCopy, withNextStepMeasurement, type NextStepMeasurement } from '../../../src/core/next-step-measurement';
+import { measureNextStepPhase, countNextStepArrayCopy, countNextStepTimelineBytes, withNextStepMeasurement, type NextStepMeasurement } from '../../../src/core/next-step-measurement';
+
+test('timeline byte projections keep raw counts and cannot alter the authenticated buffer', () => {
+    const content = Buffer.from('abcdef');
+    let measurement: NextStepMeasurement | undefined;
+    withNextStepMeasurement(() => {
+        countNextStepTimelineBytes(content);
+        countNextStepTimelineBytes(content);
+    }, value => { measurement = value; }, { normalizeTimelineBytes: copy => { copy.fill(0); return 4; } });
+    assert.equal(content.toString(), 'abcdef');
+    assert.equal(measurement?.work.timeline_bytes, 12);
+    assert.equal(measurement?.work.timeline_bytes_normalized, 8);
+    withNextStepMeasurement(() => countNextStepTimelineBytes(content), value => { measurement = value; },
+        { normalizeTimelineBytes: () => { throw new Error('diagnostic failure'); } });
+    assert.equal(measurement?.work.timeline_bytes, 6);
+    assert.equal(measurement?.work.timeline_bytes_normalization_failed, 1);
+    withNextStepMeasurement(() => countNextStepTimelineBytes(content), value => { measurement = value; });
+    assert.equal(measurement?.work.timeline_bytes_normalized, undefined, 'The projection does not leak into the next invocation');
+});
 
 test('measurement counts actual direct and helper process boundaries and restores native functions', () => {
     const native = require('node:child_process') as typeof import('node:child_process');
@@ -30,6 +48,23 @@ test('measurement counts actual direct and helper process boundaries and restore
     for (const name of ['spawnSync', 'execFileSync', 'execSync'] as const) assert.equal(native[name], original[name]);
 });
 
+
+test('a subprocess stopped by its own timeout is counted as a timeout as well as a call', () => {
+    const native = require('node:child_process') as typeof import('node:child_process');
+    let result: NextStepMeasurement | undefined;
+    withNextStepMeasurement(() => {
+        const slow = native.spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { timeout: 200 });
+        assert.equal((slow.error as NodeJS.ErrnoException | undefined)?.code, 'ETIMEDOUT');
+        assert.throws(() => native.execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { timeout: 200 }),
+            error => (error as NodeJS.ErrnoException).code === 'ETIMEDOUT');
+        assert.equal(native.spawnSync(process.execPath, ['--version'], { timeout: 10000 }).status, 0);
+    }, value => { result = value; });
+    const label = Object.keys(result!.work).find(key => key.startsWith('subprocess_timeout:'));
+    assert.ok(label, 'A timed-out subprocess must be recorded');
+    assert.equal(result!.work[label], 2, 'Both the spawnSync result and the thrown execFileSync timeout count; the finished call does not');
+    assert.equal(Object.entries(result!.work).filter(([key]) => key.startsWith('process:')).reduce((sum, [, count]) => sum + count, 0), 3,
+        'Every attempt still counts as a subprocess call');
+});
 
 test('process diagnostics do not invoke environment accessors or serialization hooks', () => {
     const native = require('node:child_process') as typeof import('node:child_process');

@@ -1,11 +1,13 @@
 import * as fs from 'node:fs';
 import { getFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
 import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { inspectFullSuiteReports, type FullSuiteReportAttempt } from '../full-suite/full-suite-report-evidence';
 import { readBoundedTaskPlanFile } from '../../core/task-plan-read';
 import { type FullSuiteValidationPlacement } from '../../core/workflow-config';
 import { isFullSuiteNotRequiredForDocsOnlyScope } from '../full-suite/full-suite-validation-results';
 import { collectOrderedTimelineEvents } from '../completion/completion-evidence';
+import { inspectTaskEventFile } from '../../gate-runtime/task-events';
 import {
     loadFullSuiteValidationConfig,
     type FullSuiteValidationResult
@@ -166,6 +168,52 @@ function formatFullSuiteEvidenceReference(
         `status=${evidence.status || 'missing'}, freshness=${evidence.artifact_freshness || 'missing'}, ` +
         `cycle_binding_valid=${evidence.cycle_binding_valid == null ? 'unknown' : String(evidence.cycle_binding_valid)}` +
         `${evidence.mismatch_reason ? `, mismatch_reason='${evidence.mismatch_reason}'` : ''}`;
+}
+
+/** Accept changed suite bytes only when the new passing result was published by the gate. */
+function isEquivalentRebuiltFullSuite(options: {
+    repoRoot: string;
+    taskId: string | null;
+    previous: ReviewContextFullSuiteValidationEvidence;
+    current: ReviewContextFullSuiteValidationEvidence;
+}): boolean {
+    const { previous, current, repoRoot, taskId } = options;
+    if (!taskId || previous.status !== 'PASSED' || current.status !== 'PASSED'
+        || previous.exit_code !== 0 || current.exit_code !== 0
+        || previous.timed_out !== false || current.timed_out !== false
+        || !previous.available || !current.available
+        || previous.artifact_freshness !== 'current' || current.artifact_freshness !== 'current'
+        || previous.cycle_binding_valid !== true || current.cycle_binding_valid !== true
+        || !previous.artifact_sha256 || !current.artifact_sha256
+        || !previous.command || previous.command !== current.command
+        || previous.enabled !== true || current.enabled !== true
+        || previous.placement !== current.placement
+        || !previous.cycle_binding || !current.cycle_binding
+        || !isDeepStrictEqual(previous.cycle_binding, current.cycle_binding)
+        || !isDeepStrictEqual(previous.violations, current.violations)
+        || !isDeepStrictEqual(previous.warnings, current.warnings)) {
+        return false;
+    }
+    const timelinePath = joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${taskId}.jsonl`));
+    let latest: Readonly<Record<string, unknown>> | null = null;
+    const inspection = inspectTaskEventFile(timelinePath, taskId, {
+        onIntegrityEvent: event => {
+            if (/^FULL_SUITE_VALIDATION_(?:PASSED|WARNED|FAILED|SKIPPED)$/u.test(String(event.event_type))) {
+                latest = event;
+            }
+        }
+    });
+    const event = latest as Readonly<Record<string, unknown>> | null;
+    const details = asPlainRecord(event?.details);
+    return inspection.status === 'PASS'
+        && event?.event_type === 'FULL_SUITE_VALIDATION_PASSED'
+        && event.outcome === 'PASS'
+        && details?.artifact_sha256 === current.artifact_sha256
+        && normalizeNullablePath(details.artifact_path) === current.artifact_path
+        && details.command === current.command
+        && details.exit_code === 0
+        && details.timed_out === false
+        && isDeepStrictEqual(details.cycle_binding, current.cycle_binding);
 }
 
 export function readCurrentCompileGateEvidence(repoRoot: string, taskId: string | null): CurrentCompileGateEvidence {
@@ -378,7 +426,9 @@ export function getReviewContextFullSuiteValidationViolations(options: {
     }
     if (currentRequiresPreReviewBinding && !contextEvidence.artifact_sha256) {
         staleReasons.push('context full-suite artifact sha256 is missing');
-    } else if (currentRequiresPreReviewBinding && currentEvidence && contextEvidence.artifact_sha256 !== currentEvidence.artifact_sha256) {
+    } else if (currentRequiresPreReviewBinding && currentEvidence && contextEvidence.artifact_sha256 !== currentEvidence.artifact_sha256
+        && !isEquivalentRebuiltFullSuite({ repoRoot: options.repoRoot, taskId: options.taskId,
+            previous: contextEvidence, current: currentEvidence })) {
         staleReasons.push('context full-suite artifact sha256 does not match the current full-suite artifact');
     }
     const contextArtifactPath = contextEvidence.artifact_path == null

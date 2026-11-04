@@ -9,11 +9,15 @@ import {
     path
 } from './gates-review-cycle-fixtures';
 import test from 'node:test';
-import { resolveRuntimeDecisionInputs } from '../../../../../../src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle';
+import {
+    resolveRemediationDeltaReviewTriggers,
+    resolveRuntimeDecisionInputs
+} from '../../../../../../src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle';
 import { resolveAuthoritativeReviewRemediationDecision } from '../../../../../../src/gates/review-remediation/review-remediation-recovery-routing';
 import type { ReviewRemediationDeltaClassification } from '../../../../../../src/gates/review-remediation/review-remediation-delta';
 import { buildDefaultReviewRemediationModePolicy } from '../../../../../../src/policy/review-remediation-mode-policy';
 import { buildDefaultReviewRemediationRerunPolicy } from '../../../../../../src/policy/review-remediation-rerun-policy';
+import { DEFAULT_REVIEW_TRIGGER_POLICY } from '../../../../../../src/policy/review-trigger-policy';
 import { buildLeafTestDeltaClassification } from '../../../../gates/next-step/next-step-benchmark-remediation-fixture';
 
 // Reviewed task-scope files that stay byte-identical after the failed review.
@@ -45,7 +49,8 @@ function runRemediationScenario(options: {
     unchangedScopeFiles?: Readonly<Record<string, string>>;
     requiredReviews: Record<string, boolean>;
     preflightTriggers: Record<string, unknown>;
-    corruptClassificationConfig?: boolean;
+    corruptPathsConfig?: boolean;
+    invalidSecurityRegex?: boolean;
 }): ScenarioResult {
     const repoRoot = createTempRepo();
     // The shared review-cycle fixture treats every file as a security trigger; use the shipped triggers instead.
@@ -81,6 +86,15 @@ function runRemediationScenario(options: {
         profilePolicySnapshot,
         unchangedScopeFiles: options.unchangedScopeFiles
     });
+    if (options.corruptPathsConfig) {
+        fs.writeFileSync(path.join(getOrchestratorRoot(repoRoot), 'live', 'config', 'paths.json'), '{ "triggers": ', 'utf8');
+    }
+    if (options.invalidSecurityRegex) {
+        const pathsPath = path.join(getOrchestratorRoot(repoRoot), 'live', 'config', 'paths.json');
+        const pathsConfig = JSON.parse(fs.readFileSync(pathsPath, 'utf8')) as { triggers: Record<string, string[]> };
+        pathsConfig.triggers.security = ['(unclosed'];
+        fs.writeFileSync(pathsPath, JSON.stringify(pathsConfig), 'utf8');
+    }
     const mutableBaselinePath = path.join(reviewsRoot, `${options.taskId}-${options.reviewType}-remediation-baseline.json`);
     const baselineSha256 = fileSha256(mutableBaselinePath);
     assert.ok(baselineSha256);
@@ -95,9 +109,6 @@ function runRemediationScenario(options: {
         remediation_baseline_snapshot_path: immutableBaselinePath,
         remediation_baseline_snapshot_sha256: baselineSha256
     });
-    if (options.corruptClassificationConfig) {
-        fs.writeFileSync(path.join(getOrchestratorRoot(repoRoot), 'live', 'config', 'paths.json'), '{invalid');
-    }
     const decision = resolveRuntimeDecisionInputs({
         repoRoot,
         taskId: options.taskId,
@@ -180,7 +191,7 @@ test('security remediation in a task that requires security review stays DELTA f
     }
 });
 
-test('remediation that edits an authentication file still requires FULL review', () => {
+test('an authentication fix requires FULL only for its security owner', () => {
     const result = runRemediationScenario({
         taskId: 'T-R7-1-auth-fix',
         reviewType: 'code',
@@ -189,13 +200,15 @@ test('remediation that edits an authentication file still requires FULL review',
         preflightTriggers: { security: true }
     });
     try {
-        assertFull(result, /protected boundary signal 'auth_or_permission'/u);
+        assert.equal(deltaOf(result).full_review_required, false);
+        assert.deepEqual(deltaOf(result).mode_policy_assessment?.full_review_types, ['security']);
+        assert.ok(deltaOf(result).mode_policy_assessment?.delta_eligible_review_types.includes('code'));
     } finally {
         cleanup(result);
     }
 });
 
-test('remediation that edits a dependency manifest still requires FULL review', () => {
+test('a dependency manifest fix requires FULL only for its dependency owner', () => {
     const result = runRemediationScenario({
         taskId: 'T-R7-1-dependency-fix',
         reviewType: 'code',
@@ -204,7 +217,9 @@ test('remediation that edits a dependency manifest still requires FULL review', 
         preflightTriggers: { dependency: true }
     });
     try {
-        assertFull(result, /protected boundary signal 'dependency'/u);
+        assert.equal(deltaOf(result).full_review_required, false);
+        assert.deepEqual(deltaOf(result).mode_policy_assessment?.full_review_types, ['dependency']);
+        assert.ok(deltaOf(result).mode_policy_assessment?.delta_eligible_review_types.includes('code'));
     } finally {
         cleanup(result);
     }
@@ -222,6 +237,7 @@ test('remediation that edits task criteria or review policy sources still requir
         taskId: 'T-R7-1-policy-source-fix',
         reviewType: 'code',
         remediatedFile: 'src/policy/review-remediation-mode-policy.ts',
+        unchangedScopeFiles: { 'package.json': '{ "name": "garda-agent-orchestrator" }\n' },
         requiredReviews: { code: true, test: true },
         preflightTriggers: {}
     });
@@ -231,6 +247,101 @@ test('remediation that edits task criteria or review policy sources still requir
     } finally {
         cleanup(taskFile);
         cleanup(policySource);
+    }
+});
+
+test('an unreadable paths.json keeps the task-wide preflight triggers instead of default domain triggers', () => {
+    const repoRoot = createTempRepo();
+    try {
+        const pathsConfig = path.join(getOrchestratorRoot(repoRoot), 'live', 'config', 'paths.json');
+        fs.mkdirSync(path.dirname(pathsConfig), { recursive: true });
+        fs.writeFileSync(pathsConfig, '{ "triggers": ', 'utf8');
+        const preflightPayload = { changed_files: ['src/invoice.ts'], triggers: { security: true }, required_reviews: { code: true } };
+        const resolved = resolveRemediationDeltaReviewTriggers({
+            repoRoot,
+            remediationDeltaFiles: ['src/invoice.ts'],
+            profilePolicySnapshot: { review_trigger_policy: DEFAULT_REVIEW_TRIGGER_POLICY },
+            preflightPayload
+        });
+        assert.equal(resolved.triggersPayload, preflightPayload);
+        assert.equal(resolved.classified, false);
+    } finally {
+        fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+});
+
+test('remediation falls back to FULL when the delta cannot be classified, even with no protected preflight signal', () => {
+    const result = runRemediationScenario({
+        taskId: 'T-R7-1-unclassified-delta',
+        reviewType: 'code',
+        remediatedFile: 'src/invoice.ts',
+        requiredReviews: { code: true, test: true },
+        preflightTriggers: {},
+        corruptPathsConfig: true
+    });
+    try {
+        assert.equal(result.decision.classification.source, 'runtime_fix');
+        assert.equal(result.decision.modePolicyValidationInputs, null);
+        const decision = resolveAuthoritativeReviewRemediationDecision({
+            taskId: result.taskId,
+            currentReviewType: result.decision.currentReviewType,
+            classification: result.decision.classification,
+            modePolicyValidationInputs: result.decision.modePolicyValidationInputs,
+            requiredReviews: result.requiredReviews,
+            reviewExecutionPolicyMode: 'strict_sequential'
+        });
+        assert.equal(decision.status, 'READY', JSON.stringify(decision));
+        assert.ok(decision.lane_decisions.every((entry) => entry.mode === 'FULL' && entry.invalidated),
+            JSON.stringify(decision.lane_decisions));
+    } finally {
+        cleanup(result);
+    }
+});
+
+test('remediation falls back to FULL when a protected trigger regex is invalid', () => {
+    const result = runRemediationScenario({
+        taskId: 'T-R7-10-invalid-trigger-regex',
+        reviewType: 'code',
+        remediatedFile: 'src/invoice.ts',
+        requiredReviews: { code: true, test: true },
+        preflightTriggers: {},
+        invalidSecurityRegex: true
+    });
+    try {
+        assert.equal(result.decision.classification.source, 'runtime_fix');
+        const decision = resolveAuthoritativeReviewRemediationDecision({ taskId: result.taskId,
+            currentReviewType: result.decision.currentReviewType, classification: result.decision.classification,
+            requiredReviews: result.requiredReviews, reviewExecutionPolicyMode: 'strict_sequential' });
+        assert.ok(decision.lane_decisions.every((lane) => lane.invalidated && lane.mode === 'FULL'));
+    } finally {
+        cleanup(result);
+    }
+});
+
+test('without an authenticated baseline every required review re-opens, whatever the impact analysis claims', () => {
+    const repoRoot = createTempRepo();
+    try {
+        const inputs = resolveRuntimeDecisionInputs({
+            repoRoot,
+            taskId: 'T-R7-10-missing-baseline',
+            remediationReviewType: 'test',
+            requiredReviewTypes: ['code', 'refactor', 'test'],
+            remediationFixClassification: {
+                category: 'test_coverage_only',
+                reason: 'the agent reports a test-only fix',
+                blocked_before_reuse: false,
+                invalidated_review_types: ['refactor', 'test']
+            },
+            profilePolicySnapshot: {},
+            currentChangedFiles: ['tests/helpers/render.ts'],
+            reviewTriggerPolicy: DEFAULT_REVIEW_TRIGGER_POLICY,
+            allowAuthenticatedDelta: true
+        });
+        const classification = inputs.classification as { classification: { reason: string; invalidated_review_types: string[] } };
+        assert.match(classification.classification.reason, /baseline is unavailable/u);
+        assert.deepEqual(classification.classification.invalidated_review_types, ['code', 'refactor', 'test']);
+    } finally {
+        fs.rmSync(repoRoot, { recursive: true, force: true });
     }
 });
 
@@ -261,31 +372,15 @@ test('the delta-scoped assessment validates on authoritative remediation routing
     }
 });
 
-
-test('classification failure cannot silently authorize DELTA from empty task-wide triggers', () => {
-    const result = runRemediationScenario({
-        taskId: 'T-R7-1-classification-failure',
-        reviewType: 'code',
-        remediatedFile: 'src/custom-boundary.ts',
-        requiredReviews: { code: true, test: true },
-        preflightTriggers: {},
-        corruptClassificationConfig: true
-    });
+for (const broken of ['unreadable', 'invalid-regex'] as const) test('documents-only fix falls back to all FULL with ' + broken + ' paths config', () => {
+    const result = runRemediationScenario({ taskId: 'T-DOC-FALLBACK-' + broken, reviewType: 'code',
+        remediatedFile: 'docs/guide.md', requiredReviews: { code: true, security: true, test: true }, preflightTriggers: {},
+        corruptPathsConfig: broken === 'unreadable', invalidSecurityRegex: broken === 'invalid-regex' });
     try {
         assert.equal(result.decision.classification.source, 'runtime_fix');
-        assert.equal(result.decision.modePolicyValidationInputs, null);
-        const decision = resolveAuthoritativeReviewRemediationDecision({
-            taskId: result.taskId,
-            currentReviewType: result.decision.currentReviewType,
-            classification: result.decision.classification,
-            modePolicyValidationInputs: result.decision.modePolicyValidationInputs,
-            requiredReviews: result.requiredReviews,
-            reviewExecutionPolicyMode: 'strict_sequential'
-        });
-        assert.equal(decision.status, 'READY', JSON.stringify(decision));
-        assert.equal(decision.lane_decisions.find(entry => entry.review_type === 'code')?.mode, 'FULL',
-            JSON.stringify(decision.lane_decisions));
-    } finally {
-        cleanup(result);
-    }
+        const decision = resolveAuthoritativeReviewRemediationDecision({ taskId: result.taskId,
+            currentReviewType: result.decision.currentReviewType, classification: result.decision.classification,
+            requiredReviews: result.requiredReviews, reviewExecutionPolicyMode: 'strict_sequential' });
+        assert.ok(decision.lane_decisions.every((lane) => lane.invalidated && lane.mode === 'FULL'));
+    } finally { cleanup(result); }
 });

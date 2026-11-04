@@ -1,4 +1,7 @@
 import { getAllShimmedGateNames } from '../../compat/shim-registry';
+import { EXIT_GATE_FAILURE } from '../exit-codes';
+import { findInvalidDefaultPreflight, InvalidPreflightError, MissingPreflightError } from './gate-reset-preflight';
+import { buildGateCommandBase } from './gate-flows/task-mode/task-mode-command-format';
 
 import {
     buildGateCommandOverviewText,
@@ -6,6 +9,20 @@ import {
     buildTaskIdSyntaxRemediationMessage,
     hasStandaloneGateHelpFlag
 } from './gate-command-help';
+
+const IMPLICIT_REVIEW_PREFLIGHT_GATES = new Set([
+    'record-review-routing', 'prepare-reviewer-launch', 'record-review-invocation',
+    'record-reviewer-delegation-started', 'record-reviewer-launch-failed', 'complete-reviewer-launch'
+]);
+
+function lastOptionValue(argv: string[], name: string): string {
+    let value = '';
+    for (let index = 0; index < argv.length; index += 1) {
+        if (argv[index] === name) value = argv[++index] || '';
+        else if (argv[index].startsWith(`${name}=`)) value = argv[index].slice(name.length + 1);
+    }
+    return value;
+}
 
 export async function handleGate(commandArgv: string[]): Promise<void> {
     if (commandArgv[0] === 'help') {
@@ -37,6 +54,37 @@ export async function handleGate(commandArgv: string[]): Promise<void> {
         throw new Error(taskIdRemediationMessage);
     }
 
+    try {
+        // These review launch gates resolve the canonical preflight internally.
+        // Inspect it before the handler can materialize or record any evidence.
+        if (IMPLICIT_REVIEW_PREFLIGHT_GATES.has(gateName)) {
+            const invalid = findInvalidDefaultPreflight(
+                lastOptionValue(gateArgv, '--repo-root') || '.', lastOptionValue(gateArgv, '--task-id')
+            );
+            if (invalid) throw invalid;
+        }
+        await dispatchGate(gateName, gateArgv);
+    } catch (error: unknown) {
+        if (!(error instanceof MissingPreflightError) && !(error instanceof InvalidPreflightError)) throw error;
+        const preflightError = error;
+        const marker = `${gateName.toUpperCase().replace(/-/gu, '_')}_REFUSED`;
+        const command = buildGateCommandBase(preflightError.repoRoot, preflightError.taskId || '<task-id>', 'next-step').join(' ');
+        process.stdout.write([
+            marker,
+            ...(preflightError.taskId ? [`TaskId: ${preflightError.taskId}`] : []),
+            `PreflightPath: ${preflightError.preflightPath.replace(/\\/gu, '/')}`,
+            preflightError instanceof InvalidPreflightError
+                ? `Reason: This preflight is ${preflightError.reason}. Nothing was changed.`
+                : preflightError.removedByReset
+                ? `Reason: Task '${preflightError.taskId}' was reset and this preflight no longer exists (missing). Nothing was changed.`
+                : 'Reason: This preflight is missing or not found. Nothing was changed.',
+            `Recovery: Run next-step and follow the gate it names: ${command}`
+        ].join('\n') + '\n');
+        process.exitCode = EXIT_GATE_FAILURE;
+    }
+}
+
+async function dispatchGate(gateName: string, gateArgv: string[]): Promise<void> {
     switch (gateName) {
         case 'parent-audit':
             return (await import('./gate-parent-audit-handlers')).handleParentAudit(gateArgv);

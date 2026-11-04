@@ -41,6 +41,18 @@ function removeTempRoot(repoRoot: string): void {
 }
 
 describe('workflow config work module boundaries', () => {
+    it('refuses missing baseline authority with navigation/reset guidance instead of self-refusing re-entry', () => {
+        const violations = getWorkflowConfigWorkViolations({
+            changedFiles: [], taskModeEvidence: { task_id: 'T-lost-policy' }, phaseLabel: 'full-suite validation',
+            baselineFileHashes: {}, currentFileHashes: { [LIVE_CONFIG_PATH]: 'a'.repeat(64) }
+        });
+        assert.equal(violations.length, 1);
+        assert.match(violations[0], /baseline hashes are missing before full-suite validation/u);
+        assert.match(violations[0], /Run next-step to resolve task-mode policy/u);
+        assert.match(violations[0], /reset the task with task-reset and enter it again/u);
+        assert.match(violations[0], /do not regenerate its baseline hashes in place/u);
+    });
+
     it('keeps the compatibility facade bound to the extracted operations', () => {
         assert.equal(facade.getWorkflowConfigControlPlanePaths, getWorkflowConfigControlPlanePaths);
         assert.equal(facade.getCurrentWorkflowConfigFileHashes, getCurrentWorkflowConfigFileHashes);

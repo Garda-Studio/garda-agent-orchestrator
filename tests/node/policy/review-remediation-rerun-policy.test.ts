@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import { compileReviewDependencyGraph } from '../../../src/core/review-dependency-graph';
+import { withNextStepMeasurement } from '../../../src/core/next-step-measurement';
 import {
     resolveRuntimeReviewRemediationModeGuards
 } from '../../../src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle';
@@ -74,11 +78,10 @@ test('maps every remediation delta category to the snapshotted minimal affected-
     ]);
 
     const shared = resolve('shared_test_helper_or_harness');
-    assert.deepEqual(shared.ordered_rerun_lanes, ['code', 'refactor', 'test']);
+    assert.deepEqual(shared.ordered_rerun_lanes, ['refactor', 'test']);
     assert.deepEqual(shared.dependency_edges, [
-        { review_type: 'code', depends_on: [] },
-        { review_type: 'refactor', depends_on: ['code'] },
-        { review_type: 'test', depends_on: ['code', 'refactor'] }
+        { review_type: 'refactor', depends_on: [] },
+        { review_type: 'test', depends_on: ['refactor'] }
     ]);
 
     const production = resolve('production', 'code');
@@ -89,6 +92,54 @@ test('maps every remediation delta category to the snapshotted minimal affected-
         assert.deepEqual(broad.ordered_rerun_lanes, canonicalReviewOrder, category);
         assert.match(broad.reason, /every currently required review lane/iu, category);
     }
+});
+
+test('always re-opens the failed review even when the category rule names other lanes', () => {
+    const shared = resolve('shared_test_helper_or_harness', 'infra');
+    assert.deepEqual(shared.ordered_rerun_lanes, ['refactor', 'infra', 'test']);
+    assert.deepEqual(shared.dependency_edges.find((edge) => edge.review_type === 'infra'),
+        { review_type: 'infra', depends_on: ['refactor'] });
+
+    const structural = resolve('structural_test', 'code');
+    assert.deepEqual(structural.ordered_rerun_lanes, ['code', 'refactor', 'test']);
+
+    const notRequired = resolveReviewRemediationRerunLanes({
+        policy: buildDefaultReviewRemediationRerunPolicy(),
+        category: 'structural_test',
+        currentReviewType: 'code',
+        requiredReviews: { code: false, refactor: true, test: true },
+        reviewExecutionPolicyMode: 'strict_sequential'
+    });
+    assert.deepEqual(notRequired.ordered_rerun_lanes, ['refactor', 'test']);
+
+    const noConfiguredLaneRequired = resolveReviewRemediationRerunLanes({
+        policy: buildDefaultReviewRemediationRerunPolicy(),
+        category: 'structural_test',
+        currentReviewType: 'code',
+        requiredReviews: { code: true, security: true, refactor: false, test: false },
+        reviewExecutionPolicyMode: 'strict_sequential'
+    });
+    assert.deepEqual(noConfiguredLaneRequired.ordered_rerun_lanes, ['code']);
+    assert.equal(noConfiguredLaneRequired.fallback_to_all_required, false);
+});
+
+test('a passed baseline review is not re-opened by its own rule; only configured lanes and the fix scope decide', () => {
+    const passed = (category: ReviewRemediationDeltaCategory, currentReviewType: string,
+        requiredReviews: Record<string, boolean> = allRequiredReviews) => resolveReviewRemediationRerunLanes({
+        policy: buildDefaultReviewRemediationRerunPolicy(),
+        category,
+        currentReviewType,
+        requiredReviews,
+        reviewExecutionPolicyMode: 'strict_sequential',
+        originReviewPassed: true
+    });
+    assert.deepEqual(passed('production', 'code').ordered_rerun_lanes, [], 'No failed review owes a rerun');
+    assert.match(passed('production', 'code').reason, /passed; only reviews the fix reaches repeat/u);
+    assert.deepEqual(passed('leaf_test', 'test').ordered_rerun_lanes, []);
+    assert.deepEqual(passed('structural_test', 'code').ordered_rerun_lanes, ['refactor', 'test'], 'The passed code review is kept');
+    assert.deepEqual(passed('global', 'code').ordered_rerun_lanes, canonicalReviewOrder, 'Broad changes still reach every lane');
+    assert.deepEqual(passed('structural_test', 'code', { code: true, security: true, refactor: false, test: false }).ordered_rerun_lanes, []);
+    assert.deepEqual(resolve('production', 'code').ordered_rerun_lanes, ['code'], 'A failed baseline review still always repeats');
 });
 
 test('combines stricter frozen rules from every compatible test category', () => {
@@ -187,7 +238,7 @@ test('allows every configured lane to use bounded DELTA while preserving per-lan
     assert.match(periodicFull.full_review_reasons.join(' '), /periodic FULL/iu);
 });
 
-test('rejects protected scope evidence into FULL and never treats path keywords as allow evidence', () => {
+test('assigns protected scope FULL to its owning reviews while keeping other lanes DELTA', () => {
     const policy = buildDefaultReviewRemediationModePolicy();
     const signals = collectReviewRemediationProtectedBoundarySignals({
         changedFiles: ['src/auth/permission-contract.ts', 'package-lock.json'],
@@ -212,8 +263,10 @@ test('rejects protected scope evidence into FULL and never treats path keywords 
         consecutiveDeltaReviews: 0,
         protectedBoundarySignals: signals
     });
-    assert.equal(assessment.mode, 'FULL');
-    assert.match(assessment.full_review_reasons.join(' '), /protected boundary signal/iu);
+    assert.equal(assessment.mode, 'DELTA');
+    assert.deepEqual(assessment.full_review_types, ['api', 'dependency', 'security']);
+    assert.ok(assessment.delta_eligible_review_types.includes('code'));
+    assert.ok(!assessment.delta_eligible_review_types.includes('security'));
 });
 
 test('detects protected implementation paths without relying on preflight review flags', () => {
@@ -242,31 +295,123 @@ test('detects protected implementation paths without relying on preflight review
         consecutiveDeltaReviews: 0,
         protectedBoundarySignals: signals
     });
-    assert.equal(assessment.mode, 'FULL');
+    assert.equal(assessment.mode, 'DELTA');
+    assert.deepEqual(assessment.full_review_types, ['api', 'db', 'dependency', 'security']);
     assert.equal(assessment.protected_boundary_signals.length, 4);
 });
 
-test('detects review policy implementation and frozen configuration sources', () => {
-    assert.equal(hasReviewRemediationPolicySourceChange([
-        'src/policy/review-remediation-mode-policy.ts'
-    ]), true);
-    assert.equal(hasReviewRemediationPolicySourceChange([
-        'src/core/review-dependency-graph.ts'
-    ]), true);
-    assert.equal(hasReviewRemediationPolicySourceChange([
-        'garda-agent-orchestrator/live/config/profiles.json'
-    ]), true);
-    assert.equal(hasReviewRemediationPolicySourceChange([
-        'template/config/profiles.json'
-    ]), true);
-    assert.equal(hasReviewRemediationPolicySourceChange([
-        'src/services/review-summary.ts',
-        'tests/node/policy/review-remediation-rerun-policy.test.ts'
-    ]), false);
+test('environment configuration carries its secret owner signal without requiring a second separator', () => {
+    for (const file of ['.env', '.env.example', '.env.production', 'app/.env.local']) {
+        assert.deepEqual(collectReviewRemediationProtectedBoundarySignals({ changedFiles: [file] }), ['secret'], file);
+    }
 });
 
-test('recovery mode guards force the policyChanged input for policy-source remediation', () => {
+test('task criteria and policy path signals match only repository control files', () => {
+    const configs = ['profiles.json', 'paths.json', 'review-capabilities.json', 'workflow-config.json'];
+    for (const file of ['TASK.md', ...configs.map((name) => 'garda-agent-orchestrator/live/config/' + name)]) {
+        assert.ok(collectReviewRemediationProtectedBoundarySignals({ changedFiles: [file] })
+            .includes('task_criteria_or_policy'), file);
+    }
+    for (const file of ['docs/TASK.md', ...configs, ...configs.map((name) => 'tests/fixtures/' + name),
+        'nested/garda-agent-orchestrator/live/config/profiles.json',
+        'garda-agent-orchestrator/live/config/nested/profiles.json']) {
+        assert.ok(!collectReviewRemediationProtectedBoundarySignals({ changedFiles: [file] })
+            .includes('task_criteria_or_policy'), file);
+    }
+});
+
+test('detects review policy implementation only in Garda and live configuration in every project', (t) => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-policy-source-'));
+    t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+    const sourceFiles = [
+        'src/policy/review-service.ts',
+        'src/policy/review-remediation-mode-policy.ts',
+        'src/policy/profile-resolver.ts',
+        'src/policy/task-profile-policy-snapshot.ts',
+        'src/policy/effective-review-snapshot.ts',
+        'src/policy/default-path-regexes.ts',
+        'src/core/review-catalog.ts',
+        'src/core/review-dependency-graph.ts',
+        'src/core/review-execution-policy.ts',
+        'template/config/profiles.json'
+    ];
+    const liveConfigFiles = ['profiles', 'paths', 'review-capabilities', 'workflow-config']
+        .map((name) => 'garda-agent-orchestrator/live/config/' + name + '.json');
+    for (const name of ['another-project', 'garda-agent-orchestrator']) {
+        fs.writeFileSync(path.join(repoRoot, 'package.json'), JSON.stringify({ name }));
+        for (const file of [...sourceFiles, ...liveConfigFiles]) {
+            const expected = name === 'garda-agent-orchestrator' || liveConfigFiles.includes(file);
+            for (const rootFile of [file, './' + file, file.toUpperCase().replace(/\//gu, '\\')]) {
+                assert.equal(hasReviewRemediationPolicySourceChange([rootFile], repoRoot), expected, name + ': ' + rootFile);
+                assert.equal(resolveRuntimeReviewRemediationModeGuards({ repoRoot, remediationDeltaFiles: [rootFile] })
+                    .policyChanged, expected, name + ': ' + rootFile);
+            }
+        }
+        for (const file of ['template/config/profiles.json', ...liveConfigFiles]) {
+            for (const nestedFile of ['nested/' + file, 'tests/fixtures/' + file]) {
+                assert.equal(hasReviewRemediationPolicySourceChange([nestedFile], repoRoot), false, nestedFile);
+                assert.equal(resolveRuntimeReviewRemediationModeGuards({ repoRoot, remediationDeltaFiles: [nestedFile] })
+                    .policyChanged, false, nestedFile);
+            }
+        }
+        assert.equal(hasReviewRemediationPolicySourceChange([
+            'src/services/review-summary.ts',
+            'src/policy/offline-mode.ts',
+            'tests/node/policy/review-remediation-rerun-policy.test.ts'
+        ], repoRoot), false);
+    }
+});
+
+test('missing or unreadable root package metadata does not enable Garda policy source patterns', (t) => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-policy-source-'));
+    t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+    const packagePath = path.join(repoRoot, 'package.json');
+    const assertProjectPatterns = (root: string | undefined): void => {
+        assert.equal(hasReviewRemediationPolicySourceChange(['src/policy/review-service.ts'], root), false);
+        assert.equal(hasReviewRemediationPolicySourceChange(['template/config/profiles.json'], root), false);
+        assert.equal(hasReviewRemediationPolicySourceChange(['garda-agent-orchestrator/live/config/profiles.json'], root), true);
+    };
+    assertProjectPatterns(undefined);
+    assertProjectPatterns(repoRoot);
+    for (const content of ['{invalid', 'null', '[]', '{}', '{"name":"Garda-Agent-Orchestrator"}']) {
+        fs.writeFileSync(packagePath, content);
+        assertProjectPatterns(repoRoot);
+    }
+    fs.unlinkSync(packagePath);
+    fs.mkdirSync(packagePath);
+    assertProjectPatterns(repoRoot);
+});
+
+test('reads package metadata only for potential Garda policy source paths', (t) => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-policy-source-'));
+    t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+    const packagePath = path.join(repoRoot, 'package.json');
+    const measure = (files: string[]): { result: boolean; reads: number } => {
+        let reads = 0;
+        const result = withNextStepMeasurement(
+            () => hasReviewRemediationPolicySourceChange(files, repoRoot),
+            measurement => { reads = measurement.work['payload_read:' + packagePath] ?? 0; }
+        );
+        return { result, reads };
+    };
+    fs.writeFileSync(packagePath, JSON.stringify({ name: 'other-project' }));
+    assert.deepEqual(measure([]), { result: false, reads: 0 });
+    assert.deepEqual(measure(['src/app.ts', 'tests/app.test.ts']), { result: false, reads: 0 });
+    assert.deepEqual(measure(['garda-agent-orchestrator/live/config/paths.json']), { result: true, reads: 0 });
+    const candidates = ['src/policy/review-service.ts', 'src/core/review-catalog.ts'];
+    assert.deepEqual(measure(candidates), { result: false, reads: 1 });
+    fs.writeFileSync(packagePath, JSON.stringify({ name: 'garda-agent-orchestrator' }));
+    assert.deepEqual(measure(candidates), { result: true, reads: 1 });
+    fs.writeFileSync(packagePath, '{invalid');
+    assert.deepEqual(measure(candidates), { result: false, reads: 1 });
+});
+
+test('recovery mode guards force the policyChanged input for Garda policy-source remediation', (t) => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-policy-source-'));
+    t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(repoRoot, 'package.json'), JSON.stringify({ name: 'garda-agent-orchestrator' }));
     const policySource = resolveRuntimeReviewRemediationModeGuards({
+        repoRoot,
         remediationDeltaFiles: ['src/policy/review-remediation-mode-policy.ts'],
         remediationDeltaTriggers: { triggers: {}, required_reviews: { code: true } }
     });
@@ -274,6 +419,7 @@ test('recovery mode guards force the policyChanged input for policy-source remed
     assert.equal(policySource.taskCriteriaChanged, false);
 
     const ordinarySource = resolveRuntimeReviewRemediationModeGuards({
+        repoRoot,
         remediationDeltaFiles: ['src/services/review-summary.ts'],
         remediationDeltaTriggers: { triggers: {}, required_reviews: { code: true } }
     });
@@ -496,6 +642,45 @@ test('expands remediation seeds through a frozen custom graph while preserving i
     ]);
     assert.equal(selection.ordered_rerun_lanes.includes('security'), false);
     assert.match(selection.reason, /expands through affected downstream graph lanes/u);
+});
+
+test('implied launch orders re-open no downstream lanes in any mode', () => {
+    const lanes = ['code', 'security', 'refactor', 'test'];
+    const requiredReviews = Object.fromEntries(lanes.map((lane) => [lane, true]));
+    const resolve = (mode: 'strict_sequential' | 'parallel_all' | 'code_first_optional' | 'test_after_code', category: 'leaf_test' | 'shared_test_helper_or_harness', currentReviewType: string): string[] =>
+        resolveReviewRemediationRerunLanes({
+            policy: buildDefaultReviewRemediationRerunPolicy(),
+            category,
+            currentReviewType,
+            requiredReviews,
+            reviewExecutionPolicyMode: mode,
+            reviewDependencyGraph: compileReviewDependencyGraph({
+                catalogLaneIds: lanes, activeLaneIds: lanes, requiredReviewIds: lanes, mode
+            })
+        }).ordered_rerun_lanes;
+
+    assert.deepEqual(resolve('strict_sequential', 'leaf_test', 'code'), ['code']);
+    assert.deepEqual(resolve('strict_sequential', 'shared_test_helper_or_harness', 'test'), ['refactor', 'test']);
+    for (const mode of ['parallel_all', 'test_after_code', 'code_first_optional'] as const) {
+        assert.deepEqual(resolve(mode, 'leaf_test', 'code'), ['code']);
+        assert.deepEqual(resolve(mode, 'shared_test_helper_or_harness', 'test'), ['refactor', 'test']);
+    }
+});
+
+test('a declared graph expands remediation even in strict_sequential mode', () => {
+    const lanes = ['code', 'security', 'test'];
+    const selection = resolveReviewRemediationRerunLanes({
+        policy: buildDefaultReviewRemediationRerunPolicy(),
+        category: 'leaf_test',
+        currentReviewType: 'code',
+        requiredReviews: Object.fromEntries(lanes.map((lane) => [lane, true])),
+        reviewExecutionPolicyMode: 'strict_sequential',
+        reviewDependencyGraph: compileReviewDependencyGraph({
+            catalogLaneIds: lanes, activeLaneIds: lanes, requiredReviewIds: lanes, mode: 'strict_sequential',
+            declaration: { preparation_order: lanes, dependencies: { test: ['code'] } }
+        })
+    });
+    assert.deepEqual(selection.ordered_rerun_lanes, ['code', 'test']);
 });
 
 test('resolves legacy snapshots conservatively to all required lanes for every category', () => {

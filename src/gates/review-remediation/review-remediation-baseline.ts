@@ -152,6 +152,11 @@ export interface BuildReviewRemediationBaselineOptions {
     profilePolicySnapshot: unknown;
     deltaBase?: ReviewRemediationDeltaBase;
     originCoverageContract?: ReviewCoverageContract;
+    /**
+     * A review without fix-now findings records its baseline too, so a later fix measures what changed after
+     * that review. Its baseline has no fix-now items; a review with fix-now findings never takes this path.
+     */
+    withoutFixNowItems?: boolean;
 }
 
 export interface ReviewRemediationBaselineValidationOptions {
@@ -411,8 +416,13 @@ export function buildReviewRemediationBaselineArtifact(
 
     const inventory = acceptedInventory(options.validationArtifact);
     const fixNowItems = buildFixNowItems(options.dispositionArtifact, inventory.findings, inventory.residualRisks);
-    if (fixNowItems.length === 0) {
-        throw new Error('Review remediation baseline requires at least one fix_now disposition.');
+    if (options.withoutFixNowItems === true ? fixNowItems.length > 0 : fixNowItems.length === 0) {
+        throw new Error(options.withoutFixNowItems === true
+            ? 'A review baseline without fix-now findings cannot contain a fix_now disposition.'
+            : 'Review remediation baseline requires at least one fix_now disposition.');
+    }
+    if (options.withoutFixNowItems === true && !options.deltaBase) {
+        throw new Error('A review baseline without fix-now findings requires delta_base evidence.');
     }
     const pathLineInventory = buildPathLineInventory(fixNowItems);
     const receiptSha256 = requireHash(options.receiptSha256, 'receipt hash');
@@ -1027,7 +1037,8 @@ function validateBaselineConsistency(
             reviewTreeStateSha256: artifact.bindings.tree?.review_tree_state_sha256
         }));
     }
-    if (artifact.fix_now_items.length === 0) {
+    // A review without fix-now findings binds its delta base only; its disposition must agree (checked below).
+    if (artifact.fix_now_items.length === 0 && !artifact.delta_base) {
         violations.push('fix_now_items must contain at least one item.');
     }
     const acceptedItems = buildAcceptedItemContracts(artifact, violations);

@@ -2,9 +2,7 @@ import {
     runDocImpactGateCommand,
     runRequiredReviewsCheckCommand
 } from '../../gates';
-import {
-    parseOptions
-} from '../../cli-helpers';
+import { parseGateOptions as parseOptions } from '../../gate-reset-preflight';
 
 export async function handleRequiredReviewsCheck(gateArgv: string[]): Promise<void> {
     const defs = {

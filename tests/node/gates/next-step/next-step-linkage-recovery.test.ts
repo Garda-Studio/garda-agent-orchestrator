@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { handleCompletionGate } from '../../../../src/cli/commands/gate-task-handlers';
-import { runClassifyChangeCommand, runCompileGateCommand, runDocImpactGateCommand } from '../../../../src/cli/commands/gates';
+import { runClassifyChangeCommand, runCompileGateCommand, runDocImpactGateCommand, runLoadRulePackCommand } from '../../../../src/cli/commands/gates';
 import { appendTaskEvent } from '../../../../src/gate-runtime/task-events';
 import * as taskEvents from '../../../../src/gate-runtime/timeline/task-events-io';
 import * as compactLifecycle from '../../../../src/core/compact/lifecycle';
@@ -16,7 +16,7 @@ import { writeBudgetOutputFilters } from '../../cli/commands/gate-test-helpers';
 import {
     createTempRepo, initializeGitRepo, seedTaskQueue, seedInitAnswers,
     runEnterTaskMode, loadTaskEntryRulePack, runHandshakeForTask, runShellSmokeForTask,
-    loadPostPreflightRulePack, writeCleanReviewArtifact, runRequiredReviewsCheckCommand,
+    writeCleanReviewArtifact, runRequiredReviewsCheckCommand,
     getOrchestratorRoot, getReviewsRoot, readTaskTimelineEvents
 } from '../../cli/commands/gates/completion/gates-completion-fixtures';
 
@@ -47,7 +47,12 @@ async function seedFailedCloseout(problemRecordId = taskId, crossReference = fal
     const classified = runClassifyChangeCommand({ repoRoot, taskId, taskIntent: 'Closeout linkage regression',
         changedFiles: ['src/app.ts'], outputPath: preflightPath, emitMetrics: false });
     assert.equal((JSON.parse(classified.outputText) as { task_id: string }).task_id, taskId);
-    loadPostPreflightRulePack(repoRoot, taskId, preflightPath);
+    // The real classification is already bound to its event; do not use the
+    // fixture helper that rewrites preflight scope after that event was recorded.
+    const rules = runLoadRulePackCommand({ repoRoot, taskId, stage: 'POST_PREFLIGHT', preflightPath,
+        loadedRuleFiles: ['00-core.md', '15-project-memory.md', '35-strict-coding-rules.md', '40-commands.md',
+            '50-structure-and-docs.md', '70-security.md', '80-task-workflow.md', '90-skill-catalog.md'], emitMetrics: false });
+    assert.equal(rules.exitCode, 0, rules.outputLines.join('\n'));
     const outputFiltersPath = writeBudgetOutputFilters(repoRoot);
     const compile = await runCompileGateCommand({ repoRoot, taskId, preflightPath, outputFiltersPath, emitMetrics: false });
     assert.equal(compile.exitCode, 0, compile.outputLines.join('\n'));

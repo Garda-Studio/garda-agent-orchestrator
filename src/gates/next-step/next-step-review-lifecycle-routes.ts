@@ -213,6 +213,31 @@ export function resolveContextPreparationLifecycleRoute(options: {
     };
 }
 
+/**
+ * The launch gate this route would name refused the current reviewer handoff inputs and would refuse again.
+ * No reviewer has started for the lane, so rebuilding its context loses no review; the changed files are
+ * regenerated, never reused.
+ */
+export function resolveReviewerHandoffInputRebuildLifecycleRoute(options: {
+    reviewType: string;
+    refusedGate: string;
+    refusal: string;
+    reviewerReadinessChain: string;
+    buildReviewContextCommand: ReviewLifecycleCommand;
+}): ReviewLifecycleRoute {
+    return {
+        status: 'BLOCKED',
+        nextGate: 'build-review-context',
+        title: `Rebuild '${options.reviewType}' review context: its reviewer handoff inputs changed.`,
+        reason:
+            `${options.refusedGate} refused the current '${options.reviewType}' reviewer handoff inputs and would refuse again: ` +
+            `${options.refusal} No reviewer has started for this lane, so rebuilding the review context loses no review. ` +
+            'Do not restore or reuse the changed prompt or template files; build-review-context regenerates them, ' +
+            `then next-step prepares a fresh reviewer launch. ${options.reviewerReadinessChain}`,
+        commands: [options.buildReviewContextCommand]
+    };
+}
+
 type DelegatedReviewDecisionOptions = Parameters<typeof resolveDelegatedReviewDecisionRoute>[0];
 
 export function resolveDelegatedReadinessLifecycleRoute(options: {

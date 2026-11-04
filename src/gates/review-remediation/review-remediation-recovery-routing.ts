@@ -5,7 +5,8 @@ import {
     getReviewExecutionPreparationOrder,
     type EffectiveReviewExecutionPolicyMode
 } from '../../core/review-execution-policy';
-import type { CompiledReviewDependencyGraph } from '../../core/review-dependency-graph';
+import { reviewDependenciesInvalidateDownstream, resolveReviewDependencyDownstreamReachability,
+    type CompiledReviewDependencyGraph } from '../../core/review-dependency-graph';
 import { isPlainRecord } from '../../core/records';
 import { validateTaskProfilePolicySnapshot } from '../../policy/task-profile-policy-snapshot';
 import {
@@ -17,6 +18,7 @@ import {
     evaluateReviewRemediationMode,
     getReviewRemediationModeAssessmentViolations,
     resolveReviewRemediationModePolicyFromSnapshot,
+    resolveReviewRemediationScopeReviewTypes,
     type ReviewRemediationProtectedBoundarySignal
 } from '../../policy/review-remediation-mode-policy';
 import type { ReviewRemediationDeltaClassification } from './review-remediation-delta';
@@ -81,6 +83,18 @@ export interface ReviewRemediationLaneDecision {
     reason_sha256: string;
 }
 
+/** Interpret historical lane choices conservatively while retaining the original decision hashes. */
+export function resolvePersistedReviewRemediationLaneDecision(
+    classification: ReviewRemediationDecisionClassification | null | undefined,
+    lane: ReviewRemediationLaneDecision
+): ReviewRemediationLaneDecision {
+    const assessment = classification?.source === 'delta' ? classification.delta.mode_policy_assessment : null;
+    if (!assessment || Object.hasOwn(assessment, 'scope_review_types')) return lane;
+    return { ...lane, mode: 'FULL', invalidated: true, reuse_eligible: false, satisfied: false,
+        satisfaction_source: null, reason_code: 'unclassified_scope_requires_full',
+        reason: 'Legacy remediation scope cannot be classified by review lane; a fresh FULL review is required.' };
+}
+
 export interface AuthoritativeReviewRemediationDecision {
     schema_version: 1;
     status: 'READY' | 'BLOCKED';
@@ -112,11 +126,33 @@ export interface ResolveAuthoritativeReviewRemediationDecisionOptions {
     reviewDependencyGraph?: CompiledReviewDependencyGraph | null;
     reusableReceipts?: readonly ReviewRemediationReusableReceipt[];
     modePolicyValidationInputs?: ReviewRemediationModePolicyValidationInputs | null;
+    /**
+     * Reviews an earlier restart of this task entry invalidated that have not passed since. A later restart measures
+     * only its own fix, so it must not release them: they stay invalidated whatever the new fix reaches.
+     */
+    carriedInvalidatedReviewTypes?: readonly string[];
 }
+
+/** An evidence-only restart repeats such a lane in the mode the restart that invalidated it chose. */
+export const EVIDENCE_ONLY_CARRIED_LANE_REASON_CODE = 'evidence_only_carried_lane';
 
 export interface ReviewRemediationModePolicyValidationInputs {
     consecutiveDeltaReviews: number;
     protectedBoundarySignals: readonly ReviewRemediationProtectedBoundarySignal[];
+    /** Reviews whose scope the fix reached; null when the fix could not be classified. */
+    scopeReviewTypes?: readonly string[] | null;
+    /** Other reviews that passed on the tree the failed review saw, within the DELTA chain limit. */
+    deltaReadyReviewTypes?: readonly string[];
+    /**
+     * The baseline review itself passed (authenticated receipt, baseline without fix-now items). It then repeats
+     * only when the fix reaches its scope, like every other passed review.
+     */
+    originReviewPassed?: boolean;
+    /**
+     * Reviews whose recorded receipt or report is missing or damaged. Lost review evidence repeats that review in FULL
+     * whatever the fix reaches; the reviews depending on it follow the fix like every other review.
+     */
+    lostEvidenceReviewTypes?: readonly string[];
     taskCriteriaChanged: boolean;
     policyChanged: boolean;
     uncertainCrossFileImpact: boolean;
@@ -295,7 +331,7 @@ function normalizeSha256(value: unknown, label: string): string {
     return normalized;
 }
 
-function resolveProfilePolicySnapshotSha256(snapshot: unknown): string {
+export function resolveProfilePolicySnapshotSha256(snapshot: unknown): string {
     if (isPlainRecord(snapshot) && snapshot.snapshot_hash !== undefined) {
         const validation = validateTaskProfilePolicySnapshot(snapshot);
         if (validation.status !== 'PASS' || !validation.snapshot) {
@@ -500,6 +536,14 @@ export function resolveAuthoritativeReviewRemediationDecision(
     if (!requiredReviewTypes.includes(currentReviewType)) {
         blockedReasons.push(`current review type '${currentReviewType}' is not currently required.`);
     }
+    const carriedReviewTypes = requiredReviewTypes.filter((reviewType) => (
+        options.carriedInvalidatedReviewTypes?.includes(reviewType) === true
+    ));
+    // A runtime fix already repeats every review in FULL; a delta decision must not keep or DELTA a review whose evidence is lost.
+    const lostEvidenceReviewTypes = requiredReviewTypes.filter((reviewType) => (
+        options.classification.source === 'delta'
+        && options.modePolicyValidationInputs?.lostEvidenceReviewTypes?.includes(reviewType) === true
+    ));
 
     let category = 'unknown';
     let classificationSha256 = sha256RedactedJsonPayload(options.classification as unknown as Record<string, unknown>);
@@ -558,7 +602,8 @@ export function resolveAuthoritativeReviewRemediationDecision(
                     policy: modePolicyResolution.policy,
                     legacyFallback: modePolicyResolution.legacy_fallback,
                     expectedProtectedBoundarySignals: collectReviewRemediationProtectedBoundarySignals({
-                        changedFiles: delta.changed_files,
+                        changedFiles: delta.documents_only || delta.file_deltas.every((entry) =>
+                            entry.operation === 'added' && entry.category === 'leaf_test') ? [] : delta.changed_files,
                         preflight: {}
                     }),
                     reviewType: delta.review_type,
@@ -581,6 +626,7 @@ export function resolveAuthoritativeReviewRemediationDecision(
                         changedLinesTotal: delta.changed_lines_total,
                         consecutiveDeltaReviews: validationInputs.consecutiveDeltaReviews,
                         protectedBoundarySignals: validationInputs.protectedBoundarySignals,
+                        scopeReviewTypes: validationInputs.scopeReviewTypes,
                         taskCriteriaChanged: validationInputs.taskCriteriaChanged,
                         policyChanged: validationInputs.policyChanged,
                         scopeMembershipChanged: !delta.scope.membership_unchanged,
@@ -607,19 +653,40 @@ export function resolveAuthoritativeReviewRemediationDecision(
                     currentReviewType,
                     requiredReviews: options.requiredReviews,
                     reviewExecutionPolicyMode: options.reviewExecutionPolicyMode,
-                    reviewDependencyGraph: options.reviewDependencyGraph
+                    reviewDependencyGraph: options.reviewDependencyGraph,
+                    originReviewPassed: options.modePolicyValidationInputs?.originReviewPassed === true
                 });
-                invalidatedReviewTypes = selection.ordered_rerun_lanes;
-                if (delta.full_review_required || fullFallbackFromDelta) {
+                const scopeReviewTypes = resolveReviewRemediationScopeReviewTypes(delta.mode_policy_assessment);
+                invalidatedReviewTypes = requiredReviewTypes.filter((reviewType) => (
+                    selection.ordered_rerun_lanes.includes(reviewType) || scopeReviewTypes === null || scopeReviewTypes.includes(reviewType)
+                    || carriedReviewTypes.includes(reviewType)
+                ));
+                if (options.reviewDependencyGraph && reviewDependenciesInvalidateDownstream(options.reviewDependencyGraph)) {
+                    const reached = resolveReviewDependencyDownstreamReachability(options.reviewDependencyGraph, invalidatedReviewTypes);
+                    invalidatedReviewTypes = requiredReviewTypes.filter((reviewType) => reached.affected_review_ids.includes(reviewType));
+                }
+                const validationInputs = options.modePolicyValidationInputs;
+                if (modePolicyResolution.policy.force_full_categories.includes(delta.category)
+                    || scopeReviewTypes === null
+                    || !delta.scope.membership_unchanged || validationInputs?.taskCriteriaChanged
+                    || validationInputs?.policyChanged || validationInputs?.uncertainCrossFileImpact) {
+                    invalidatedReviewTypes = [...requiredReviewTypes];
+                }
+                // Added after the downstream reach: the loss repeats only the review it belongs to.
+                invalidatedReviewTypes = requiredReviewTypes.filter((reviewType) => (
+                    invalidatedReviewTypes.includes(reviewType) || lostEvidenceReviewTypes.includes(reviewType)
+                ));
+                if (delta.full_review_required || fullFallbackFromDelta || scopeReviewTypes === null) {
                     fullFallbackFromDelta = true;
                     fullFallbackReason = fullFallbackReason || delta.full_review_reasons.join('; ')
                         || 'authenticated remediation snapshot requires FULL review';
                 } else {
+                    const deltaReadyReviewTypes = options.modePolicyValidationInputs?.deltaReadyReviewTypes ?? [];
                     authenticatedDeltaEligibleReviewTypes = new Set(
-                        selection.ordered_rerun_lanes.filter((reviewType) => (
-                            reviewType === currentReviewType
-                            &&
-                            delta.mode_policy_assessment?.delta_eligible_review_types.includes(reviewType)
+                        invalidatedReviewTypes.filter((reviewType) => (
+                            (reviewType === currentReviewType || deltaReadyReviewTypes.includes(reviewType))
+                            && !lostEvidenceReviewTypes.includes(reviewType)
+                            && delta.mode_policy_assessment?.delta_eligible_review_types.includes(reviewType)
                         ))
                     );
                     authenticatedDelta = authenticatedDeltaEligibleReviewTypes.size > 0;
@@ -636,7 +703,9 @@ export function resolveAuthoritativeReviewRemediationDecision(
         category = runtimeFix.category || category;
         fullFallbackReason = runtimeFix.reason;
         classificationSha256 = runtimeFix.classificationSha256;
-        invalidatedReviewTypes = runtimeFix.invalidatedReviewTypes;
+        invalidatedReviewTypes = requiredReviewTypes.filter((reviewType) => (
+            runtimeFix.invalidatedReviewTypes.includes(reviewType) || carriedReviewTypes.includes(reviewType)
+        ));
         blockedReasons.push(...runtimeFix.violations);
         if (runtimeFix.blocked) {
             blockedReasons.push(runtimeFix.reason || 'runtime remediation classification blocked reuse.');
@@ -680,6 +749,13 @@ export function resolveAuthoritativeReviewRemediationDecision(
     }
 
     const invalidatedSet = new Set(invalidatedReviewTypes);
+    // The lane whose evidence was lost and the lanes depending on it repeat because of this restart; a carried lane
+    // repeats because of the earlier one and keeps that restart's mode.
+    const evidenceOnlyOwnReviewTypes = options.classification.source === 'runtime_fix' && category === 'review_evidence_only'
+        ? options.reviewDependencyGraph && reviewDependenciesInvalidateDownstream(options.reviewDependencyGraph)
+            ? resolveReviewDependencyDownstreamReachability(options.reviewDependencyGraph, [currentReviewType]).affected_review_ids
+            : [currentReviewType]
+        : null;
     const reusedReviewTypes: string[] = [];
     const satisfiedReviewTypes: string[] = [];
     const rejectedReuseReviewTypes: string[] = [];
@@ -715,6 +791,16 @@ export function resolveAuthoritativeReviewRemediationDecision(
                         : `Runtime remediation classification '${category}' invalidated '${reviewType}': `
                             + `${fullFallbackReason || 'authenticated DELTA authority is unavailable'}; `
                             + 'FULL review is required.';
+            if (evidenceOnlyOwnReviewTypes && !evidenceOnlyOwnReviewTypes.includes(reviewType)
+                && carriedReviewTypes.includes(reviewType)) {
+                reasonCode = EVIDENCE_ONLY_CARRIED_LANE_REASON_CODE;
+                reason = `An earlier restart invalidated '${reviewType}' and it has not passed since; it repeats in the mode `
+                    + 'that restart chose, or in FULL when that restart cannot be authenticated.';
+            } else if (lostEvidenceReviewTypes.includes(reviewType)) {
+                reasonCode = 'lost_review_evidence_requires_full';
+                reason = `The recorded receipt or report of '${reviewType}' is missing or damaged; lost review evidence repeats `
+                    + 'that review in FULL.';
+            }
             if (acceptedEvidence && evidenceKind === 'FRESH') {
                 satisfied = true;
                 satisfactionSource = 'FRESH';

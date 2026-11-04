@@ -11,6 +11,7 @@ import {
     buildTaskIdSyntaxRemediationMessage
 } from '../../../../../../src/cli/commands/gate-command-help';
 import { getAllShimmedGateNames } from '../../../../../../src/compat/shim-registry';
+import { REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE } from '../../../../../../src/gates/review-remediation/review-remediation-impact-template';
 import { splitCommandLine } from '../../../../../../src/cli/commands/gates';
 
 import {
@@ -361,6 +362,12 @@ describe('cli/commands/gates command help and syntax remediation', () => {
         assert.ok(!helpOutput.includes('--launch-input-artifact-sha256'));
         assert.ok(helpOutput.includes('complete-reviewer-launch only after the reviewer returns'));
         assertNoDefaultReviewerReservationGuidance(helpOutput);
+    });
+
+    it('shows every impact analysis field in the restart help and the CLI reference', () => {
+        const helpOutput = stripAnsi(buildGateHelpText('restart-review-cycle', path.resolve('.')));
+        assert.ok(helpOutput.includes(REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE));
+        assert.ok(fs.readFileSync('docs/cli-reference.md', 'utf8').includes(REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE));
     });
 
     it('explains one-shot reviewer launch as the default in prepare launch help', () => {

@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { resolveParentAuditNavigation } from '../parent-audit/parent-audit-navigation';
+import { hasRestoredParentAcceptanceEvidence } from '../parent-audit/parent-audit-restored-completion';
 
 import {
     isTaskQueueActiveStatus,
@@ -41,6 +42,7 @@ import {
     assessReviewCycleContinuationSplitLatchClearance,
     hasCompletedDecomposedParentAfterSplitRequiredClear,
     hasGateOwnedDecomposedParentCompletionEvidence,
+    hasFullSuiteRepairRestoreClearedEvidence,
     hasReviewCycleContinuationClearedEvidence,
     hasSplitRequiredClearedEvidence,
     readSplitRequiredLatchEvidence,
@@ -551,9 +553,6 @@ export function resolveTaskQueueTerminalDecisionRoute(options: {
             reviewsRoot: options.reviewsRoot,
             taskId: options.taskId
         });
-    const doneStatusHasAuthorizedTerminalEvidence = doneStatusHasCompletedClearedLatchEvidence
-        || doneStatusHasGateOwnedDecomposedParentCompletionEvidence
-        || doneStatusHasTerminalDiscardEvidence;
     const activeStatusHasClearedReviewCycleLatchEvidence =
         isTaskQueueActiveStatus(taskQueueStatus)
         && permanentSplitRequiredLatchEvidence?.valid === true
@@ -564,11 +563,24 @@ export function resolveTaskQueueTerminalDecisionRoute(options: {
             latchEvidence: permanentSplitRequiredLatchEvidence
         });
 
+    const resumedFullSuiteRepairLatch =
+        (isTaskQueueActiveStatus(taskQueueStatus) || isTaskQueueDoneStatus(taskQueueStatus))
+        && permanentSplitRequiredLatchEvidence?.valid === true
+        && hasFullSuiteRepairRestoreClearedEvidence({
+            eventsRoot: options.eventsRoot, taskId: options.taskId, latchEvidence: permanentSplitRequiredLatchEvidence
+        });
+    const doneStatusHasAuthorizedTerminalEvidence = doneStatusHasCompletedClearedLatchEvidence
+        || doneStatusHasGateOwnedDecomposedParentCompletionEvidence
+        || doneStatusHasTerminalDiscardEvidence
+        || (isTaskQueueDoneStatus(taskQueueStatus) && resumedFullSuiteRepairLatch
+            && hasRestoredParentAcceptanceEvidence(options.repoRoot, options.taskId));
+
     if (
         !splitRequiredStatusInTaskQueue
         && !decomposedStatusHasClearedLatchEvidence
         && !doneStatusHasAuthorizedTerminalEvidence
         && !activeStatusHasClearedReviewCycleLatchEvidence
+        && !resumedFullSuiteRepairLatch
         && permanentSplitRequiredLatchEvidence?.valid
     ) {
         const restoreResult = effects.run({

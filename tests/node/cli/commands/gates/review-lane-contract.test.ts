@@ -382,6 +382,23 @@ describe('authenticated review lane contract', () => {
         );
     });
 
+    it('validates superseded custom launch hashes against their authenticated prepared evidence', () => {
+        const preflight = buildPreflight(true);
+        const contract = resolveAuthenticatedReviewLaneContract({ preflight,
+            reviewContext: buildLaneReviewContext(preflight, 'architecture-boundary'), reviewType: 'architecture-boundary' });
+        const historicalEvidence = Object.fromEntries(Object.keys(contract.artifactEvidence).map((field) => [field, 'a'.repeat(64)]));
+        assert.throws(() => assertArtifactReviewLaneEvidence(historicalEvidence, contract, 'Old launch'), /immutable custom/u);
+        assert.doesNotThrow(() => assertArtifactReviewLaneEvidence(historicalEvidence, contract, 'Old launch', historicalEvidence));
+        for (const field of Object.keys(historicalEvidence)) {
+            assert.throws(() => assertArtifactReviewLaneEvidence({ ...historicalEvidence, [field]: 'b'.repeat(64) },
+                contract, 'Tampered old launch', historicalEvidence), /immutable custom/u);
+            const missingEvidence = { ...historicalEvidence };
+            delete missingEvidence[field];
+            assert.throws(() => assertArtifactReviewLaneEvidence(missingEvidence, contract, 'Incomplete old launch', missingEvidence),
+                /immutable custom/u);
+        }
+    });
+
     it('rejects missing or tampered custom lane hashes on downstream artifacts', () => {
         const preflight = buildPreflight(true);
         const contract = resolveAuthenticatedReviewLaneContract({

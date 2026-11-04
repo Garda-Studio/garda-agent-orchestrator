@@ -1073,7 +1073,8 @@ function correctionArtifactDerivesFromPredecessorPackage(options: {
     const binding = artifact.transport_binding;
     if (
         !binding
-        || !artifact.binding.findings_semantic_fingerprint
+        || (!artifact.binding.findings_semantic_fingerprint
+            && !['live_reviewer_continuation', 'api_conversation_continuation'].includes(artifact.recovery.selected_transport))
         || !isSha256(options.predecessorPackageSha256)
     ) {
         return false;
@@ -1086,6 +1087,7 @@ function correctionArtifactDerivesFromPredecessorPackage(options: {
         },
         correctionAttempt: artifact.recovery.correction_attempt,
         maxCorrectionAttempts: artifact.recovery.max_correction_attempts,
+        findingsSemanticFingerprint: artifact.binding.findings_semantic_fingerprint,
         sessionAvailability: 'pending'
     });
     const {
@@ -1453,7 +1455,10 @@ function validateHistoricalCorrectionTransport(
         && stringValue(accepted.correction_artifact_sha256) === snapshot.artifact_sha256
         && stringValue(accepted.correction_package_sha256) === options.correctionPackageSha256
         && isSha256(stringValue(accepted.original_output_sha256))
-        && isSha256(stringValue(accepted.findings_semantic_fingerprint))
+        && (isSha256(stringValue(accepted.findings_semantic_fingerprint))
+            || (snapshot.binding.findings_semantic_fingerprint === null
+                && accepted.findings_semantic_fingerprint === null
+                && ['live_reviewer_continuation', 'api_conversation_continuation'].includes(options.transport)))
         && stringValue(accepted.provider_id) === stringValue(options.details.provider_id)
         && stringValue(accepted.provider_capabilities_sha256)
             === stringValue(options.details.provider_capabilities_sha256)

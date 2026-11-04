@@ -114,7 +114,10 @@ export function resolveValidationSemanticReviewLanes(snapshot: EffectiveReviewSn
                     + '(the baseline `test-review` skill covers test; `garda init` restores it if missing), then run '
                     + `\`garda review-capabilities enable ${incapable.join(' ')}\`; the task's frozen review policy only `
                     + 'includes the lane after task mode is entered again.'
-                : '.'));
+                : '. Task/validation contract conflict: the frozen task policy selects no mandatory code/test lane '
+                    + '(docs-only rules suppress both), but case-bearing validation requires independent semantic review. '
+                    + 'Ask the operator to resolve the task scope or validation contract, then reset the task and enter it again. '
+                    + 'Changing the profile alone cannot override docs-only scope rules.'));
     }
     return lanes.map(lane => lane.id as 'code' | 'test').sort();
 }
@@ -236,7 +239,8 @@ export function deriveReviewPackageHints(changedFiles: readonly string[]): strin
     return [...hints].sort();
 }
 
-function matchConfiguredSignal(signalId: string, options: BuildEffectiveReviewSnapshotOptions): string | null {
+export function matchConfiguredReviewSignal(signalId: string, options: Pick<BuildEffectiveReviewSnapshotOptions,
+    'scopeCategory' | 'taskIntent' | 'changedFiles' | 'taskTriggers' | 'packageHints' | 'optionalSkillIds'>): string | null {
     const separatorIndexes = [signalId.indexOf(':'), signalId.indexOf('.')]
         .filter((index) => index > 0);
     const separatorIndex = separatorIndexes.length > 0 ? Math.min(...separatorIndexes) : -1;
@@ -335,7 +339,7 @@ function selectCustomLane(
         };
     }
     const matchedReasons = definition.trigger.signal_ids
-        .map((signalId) => matchConfiguredSignal(signalId, options))
+        .map((signalId) => matchConfiguredReviewSignal(signalId, options))
         .filter((reason): reason is string => Boolean(reason));
     return matchedReasons.length > 0
         ? { selection: 'required', trigger_reasons: matchedReasons, inactive_reasons: [] }
@@ -363,7 +367,10 @@ function selectBuiltInLane(
     }
     if (definition.id === 'code' && options.codeReviewSafetyFloor === true) {
         if (!profile.active || !profile.capability_enabled) {
-            throw new Error('The code-review safety floor cannot be satisfied because the configured code-review lane is inactive.');
+            throw new Error('The code-review safety floor cannot be satisfied because the configured code-review lane is inactive. '
+                + 'The change touches code that requires a code review, and the task profile does not include one. '
+                + 'Revert the code edit so the task stays within its profile, or ask the operator to reset the task '
+                + '(garda gate task-reset) and enter it again with a profile whose review policy includes the code review.');
         }
         return { selection: 'required', trigger_reasons: ['code_review_safety_floor'], inactive_reasons: [] };
     }

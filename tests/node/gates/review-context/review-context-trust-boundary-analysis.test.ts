@@ -1,4 +1,5 @@
 import { readValidationResult } from '../../../../src/gates/project-validation/evidence';
+import { authenticateRemediationReceiptFixture } from '../review-remediation/remediation-history-fixture';
 import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -542,6 +543,11 @@ describe('review-context trust-boundary handoff', () => {
             Object.assign(base.receipt, { review_findings_report_sha256:
                 ((base.receipt as unknown as Record<string, unknown>).review_output_contract as Record<string, unknown>).report_sha256 });
             write(base.receiptPath, base.receipt);
+            const recordBaseline = authenticateRemediationReceiptFixture({ repoRoot: f.repoRoot, taskId: f.taskId, reviewType,
+                receipt: base.receipt as unknown as Record<string, unknown>, receiptPath: base.receiptPath,
+                contextPath: path.join(reviewsRoot, `${f.taskId}-${reviewType}-review-context.json`),
+                artifactPath: base.artifactPath, validationPath: base.validationArtifactPath, dispositionPath,
+                fullReviewScope: initial.preflight.changed_files, validationArtifact, dispositionArtifact });
             const baseline = buildReviewRemediationBaselineArtifact({ taskId: f.taskId, reviewType,
                 reviewArtifactPath: base.artifactPath, reviewArtifactSha256: base.artifactSha256,
                 receiptPath: base.receiptPath, receiptSha256: fileSha256(base.receiptPath)!, receipt: base.receipt as unknown as Record<string, unknown>,
@@ -555,12 +561,13 @@ describe('review-context trust-boundary handoff', () => {
                 const binding = baseline.bindings[key]; fs.copyFileSync(binding.artifact_path, binding.snapshot_path);
             }
             const baselinePath = path.join(reviewsRoot, 'fixture-baseline.json'); write(baselinePath, baseline);
+            const authenticatedBaselinePath = recordBaseline(baselinePath);
             fs.appendFileSync(path.join(f.repoRoot, deltaFile), 'assert.equal(3, 3);\n');
             const modePolicy = resolveReviewRemediationModePolicyFromSnapshot(initial.policySnapshot);
-            const modePolicyValidationInputs = { consecutiveDeltaReviews: 0, protectedBoundarySignals: [],
+            const modePolicyValidationInputs = { consecutiveDeltaReviews: 0, protectedBoundarySignals: [], scopeReviewTypes: ['test'],
                 taskCriteriaChanged: false, policyChanged: false, uncertainCrossFileImpact: false };
             const delta = classifyReviewRemediationDelta({ repoRoot: f.repoRoot, taskId: f.taskId, reviewType,
-                baselineArtifactPath: baselinePath, baselineArtifactSha256: fileSha256(baselinePath)!,
+                baselineArtifactPath: authenticatedBaselinePath, baselineArtifactSha256: fileSha256(authenticatedBaselinePath)!,
                 currentChangedFiles: initial.preflight.changed_files, modePolicy: modePolicy.policy,
                 modePolicyLegacyFallback: modePolicy.legacy_fallback, ...modePolicyValidationInputs });
             assert.deepEqual(delta.scope.required_delta_targets, [deltaFile]);

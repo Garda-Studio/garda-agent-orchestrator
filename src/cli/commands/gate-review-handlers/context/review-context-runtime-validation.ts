@@ -2,6 +2,7 @@ import * as path from 'node:path';
 
 import { sha256RedactedJsonPayload } from '../../../../core/redaction';
 import { isPlainRecord } from '../../../../core/records';
+import { isAuthenticatedReviewRestartBoundary } from '../../../../gate-runtime/review/review-restart-boundary';
 import {
     normalizeCompatibilityReviewerExecutionMode
 } from '../../../../gate-runtime/review-context';
@@ -455,7 +456,8 @@ export function findMatchingRoutingEvent(
 
 function resolveReviewCycleFloorSequence(
     timelineEvents: readonly ReviewDependencyTimelineEvent[],
-    reviewType: string
+    reviewType: string,
+    taskId?: string
 ): number | null {
     const normalizedReviewType = String(reviewType || '').trim().toLowerCase();
     const latestCompilePassSequence = findLatestTimelineSequence(
@@ -469,21 +471,20 @@ function resolveReviewCycleFloorSequence(
             && String(entry.details?.review_type || entry.details?.reviewType || '').trim().toLowerCase() === normalizedReviewType
         )
     );
-    if (latestCompilePassSequence == null) {
-        return latestReviewPhaseSequence;
-    }
-    if (latestReviewPhaseSequence == null) {
-        return latestCompilePassSequence;
-    }
-    return Math.max(latestCompilePassSequence, latestReviewPhaseSequence);
+    const latestRestartSequence = taskId ? findLatestTimelineSequence(timelineEvents, (entry) =>
+        isAuthenticatedReviewRestartBoundary(entry as unknown as Record<string, unknown>, taskId, normalizedReviewType)) : null;
+    const sequences = [latestCompilePassSequence, latestReviewPhaseSequence, latestRestartSequence]
+        .filter((sequence): sequence is number => sequence !== null);
+    return sequences.length ? Math.max(...sequences) : null;
 }
 
 export function assertNoCurrentCycleReviewRecordedBeforeRouting(
     timelineEvents: readonly ReviewDependencyTimelineEvent[],
-    reviewType: string
+    reviewType: string,
+    taskId?: string
 ): void {
     const normalizedReviewType = String(reviewType || '').trim().toLowerCase();
-    const cycleFloorSequence = resolveReviewCycleFloorSequence(timelineEvents, normalizedReviewType);
+    const cycleFloorSequence = resolveReviewCycleFloorSequence(timelineEvents, normalizedReviewType, taskId);
     if (cycleFloorSequence == null) {
         return;
     }

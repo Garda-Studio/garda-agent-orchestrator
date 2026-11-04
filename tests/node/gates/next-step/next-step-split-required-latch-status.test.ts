@@ -1329,10 +1329,11 @@ describe('gates/next-step split-required latch status', () => {
 
         assert.equal(inspection.next_gate, 'next-step-effect', inspection.reason);
         assert.match(inspection.reason, /contains 2 ordered effect\(s\)/u);
-        assert.throws(
-            () => executeNextStepEffects({ taskId, repoRoot }, planSha256),
-            /executed 1 of 2 expected effects/iu
-        );
+        const refused = executeNextStepEffects({ taskId, repoRoot }, planSha256);
+        assert.equal(refused.status, 'BLOCKED');
+        assert.equal(refused.next_gate, 'split-required-latch');
+        assert.match(refused.reason, /TASK.md status sync failed.*task_not_found/iu);
+        assert.equal(fs.existsSync(path.join(reviewsRoot(repoRoot), `${taskId}-review-cycle-auto-split-prompt.md`)), false);
         const latch = JSON.parse(fs.readFileSync(path.join(reviewsRoot(repoRoot), `${taskId}-split-required.json`), 'utf8')) as Record<string, unknown>;
         assert.equal(latch.guard_kind, 'review_cycle');
         assert.deepEqual(latch.status_sync, {

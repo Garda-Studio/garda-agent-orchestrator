@@ -39,6 +39,7 @@ export interface DelegatedReviewReadinessRouteOptions {
     receiptExists: boolean;
     reviewFailed: boolean;
     stateReady: boolean;
+    recordedAttemptIsCurrent?: boolean;
     stateViolationsText: string;
     reviewerIdentity: string;
     contextReviewerIdentity: string;
@@ -79,6 +80,19 @@ export interface DelegatedReviewReadinessRouteOptions {
 export function resolveDelegatedReviewReadinessRoute(
     options: DelegatedReviewReadinessRouteOptions
 ): DelegatedReviewReadinessRoute | null {
+    if (options.hiddenTimingTrustRemediation && options.receiptExists && options.stateReady
+        && options.currentReviewContextInvocationAttested && options.recordedAttemptIsCurrent) {
+        return {
+            status: 'BLOCKED',
+            nextGate: 'restart-review-cycle',
+            title: `Replace '${options.reviewType}' timing-untrusted reviewer evidence.`,
+            reason: `Required review '${options.reviewType}' evidence is not sufficiently trustworthy. `
+                + `${options.hiddenTimingTrustRemediation} The recorded attempt cannot gain a trustworthy work window `
+                + 'by rebuilding its context or recording its output again. Restart through '
+                + 'review-evidence-only recovery, then launch a fresh reviewer and record its result.',
+            commands: [options.commands.recoverFailedLaunch]
+        };
+    }
     if (
         !options.currentReviewReuseRecorded
         && options.launchArtifactState !== 'orphaned'

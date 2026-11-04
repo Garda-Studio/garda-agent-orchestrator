@@ -16,6 +16,124 @@ import {
 } from '../../../../src/core/ordinary-doc-paths';
 import { defaultCapabilities, makeConfig } from './classify-change-test-support';
 
+describe('default feature and test support layouts', () => {
+    it('keeps production features and source directories in code review', () => {
+        for (const file of [
+            'features/support/SupportChat.tsx', 'features/support/api/tickets.ts', 'features/steps/Checkout.vue',
+            'client/features/support/index.ts', 'web/features/support/index.ts', 'packages/web/features/support/index.ts',
+            'client/features/steps/index.js', 'web/features/steps/Checkout.vue', 'features/steps/nested/checkout.py',
+            'features/steps/workflow.rb', 'features/support/setup.py', 'features/step/cart.js', 'features/support/testdata/view.ts',
+            'features/steps/testkit/view.ts', 'features/support/fixtures/presenter.ts', 'features/steps/fixtures/view.ts',
+            'client/features/support/qa/helpers/view.ts', 'features/catalog/features/support/fixtures/view.ts',
+            'features/catalog/spec/support/order.rb', 'features/catalog/Billing.Specs/Steps/Workflow.cs',
+            'packages/web/features/cart/cypress/plugins/index.ts',
+            'packages/cypress/features/cart/spec/support/order.rb', 'packages/spec/features/cart/cypress/plugins/index.ts',
+            'packages/Billing.Specs/features/cart/spec/support/order.rb',
+            'src/features/support/SupportChat.tsx', 'src/features/support/api/tickets.ts', 'src/features/support/TestService.ts',
+            'src/app/features/steps/Checkout.vue', 'lib/features/support/presentation/support_page.dart',
+            'apps/mobile/lib/features/steps/checkout.dart', 'Sources/App/features/support/View.swift',
+            'packages/web/src/features/step_definitions/Definition.ts', 'src/features/environment.py',
+            'app/models/spec/definition.rb', 'src/features/spec/fixtures/order.rb',
+            'src/features/cypress/tree.ts', 'packages/web/src/cypress/plugins/index.ts',
+            'src/features/Billing.Specs/formatter.cs', 'backend/features/steps/workflow.py',
+            'src/spec/support/order.rb', 'app/spec/fixtures/loader.rb', 'packages/web/lib/spec/models/order.rb',
+            'src/cypress/support/commands.js', 'app/cypress/plugins/index.js',
+            'lib/Billing.Spec/Steps/Flow.cs', 'packages/billing/src/Billing.Specs/Steps/Workflow.cs',
+            'internal/features/steps/workflow.go', 'src/main/java/com/shop/features/steps/Checkout.java',
+            'src/App/Features/Support/Ticket.cs', 'src/main/java/com/lab/TestCase.java',
+            'src/features/testdata/Dashboard.tsx', 'lib/features/testkit/presentation/test_kit.dart',
+            'apps/mobile/lib/features/test-support/Dashboard.dart', 'src/features/orders/testdata/Dashboard.tsx',
+            'lib/features/support/testkit/presentation/Kits.dart', 'packages/web/src/features/cart/testutils/format.ts',
+            'deep/module/src/features/support/Support.ts'
+        ]) {
+            const result = classifyChange({ normalizedFiles: [file], changedLinesTotal: 100,
+                taskIntent: 'Change behavior', classificationConfig: makeConfig(), reviewCapabilities: defaultCapabilities });
+            assert.equal(result.scope_category, 'code', file);
+            assert.equal(result.required_reviews.code, true, file);
+            assert.equal(result.triggers.test, false, file);
+        }
+    });
+
+    it('recognizes RSpec, Cypress and SpecFlow layouts at repository and package roots', () => {
+        for (const file of [
+            'spec/models/definition.rb', 'spec/support/order.rb',
+            'spec/features/support/world.rb', 'client/spec/support/order.rb', 'packages/web/spec/fixtures/loader.rb',
+            'cypress/tree.ts', 'cypress/support/commands.js', 'client/cypress/plugins/index.ts',
+            'Billing.Spec/format.cs', 'Billing.Specs/format.cs', 'packages/billing/Billing.Specs/Steps/Workflow.cs',
+            'packages/features/spec/support/order.rb', 'apps/features/cypress/plugins/index.js',
+            'services/features/Billing.Specs/Steps/Flow.cs'
+        ]) {
+            const result = classifyChange({ normalizedFiles: [file], changedLinesTotal: 5,
+                taskIntent: 'Change test support', classificationConfig: makeConfig(), reviewCapabilities: defaultCapabilities });
+            assert.equal(result.scope_category, 'test-only', file);
+            assert.equal(result.triggers.test, true, file);
+            assert.equal(result.required_reviews.test, true, file);
+            assert.equal(result.required_reviews.code, false, file);
+        }
+    });
+
+    it('recognizes configuration-shaped test fixtures while keeping configuration and domain protections', () => {
+        for (const file of [
+            'spec/fixtures/invoices.yml', 'packages/orders/spec/fixtures/invoices.yml',
+            'crates/features/spec/fixtures/invoices.yml', 'cypress/tsconfig.json'
+        ]) {
+            const result = classifyChange({ normalizedFiles: [file], changedLinesTotal: 5,
+                taskIntent: 'Change test support', classificationConfig: makeConfig(), reviewCapabilities: defaultCapabilities });
+            assert.equal(result.scope_category, 'config-only', file);
+            assert.equal(result.triggers.test, true, file);
+            assert.equal(result.required_reviews.test, true, file);
+        }
+        const contract = classifyChange({ normalizedFiles: ['spec/fixtures/openapi.yaml'], changedLinesTotal: 5,
+            taskIntent: 'Change API', classificationConfig: makeConfig(), reviewCapabilities: defaultCapabilities });
+        assert.equal(contract.required_reviews.test, true);
+        assert.equal(contract.required_reviews.api, true);
+    });
+
+    it('keeps non-Ruby spec contracts in their domain reviews', () => {
+        const result = classifyChange({ normalizedFiles: ['spec/openapi.yaml'], changedLinesTotal: 5,
+            taskIntent: 'Change API', classificationConfig: makeConfig(), reviewCapabilities: defaultCapabilities });
+        assert.notEqual(result.scope_category, 'test-only');
+        assert.equal(result.required_reviews.api, true);
+    });
+
+    it('keeps real Cucumber and behave layouts in test scope', () => {
+        for (const file of [
+            'features/support/env.rb', 'features/steps/login_steps.py', 'features/environment.py',
+            'features/support/hooks/world.rb', 'features/step_definitions/invoice_steps.rb',
+            'features/step-definitions/cart.js', 'features/step_definitions/cart.ts', 'packages/web/features/step_definitions/cart.ts',
+            'apps/api/features/steps/login.py', 'deep/packages/web/features/support/env.rb',
+            'src/features/support/SupportChat.test.tsx', 'src/features/cart/testutils/render.test.ts'
+        ]) {
+            const result = classifyChange({ normalizedFiles: [file], changedLinesTotal: 5,
+                taskIntent: 'Change behavior', classificationConfig: makeConfig(), reviewCapabilities: defaultCapabilities });
+            assert.equal(result.scope_category, 'test-only', file);
+            assert.equal(result.required_reviews.test, true, file);
+            assert.equal(result.required_reviews.code, false, file);
+        }
+    });
+
+    it('lets Cucumber-JS projects opt their support folder into test scope', () => {
+        const base = makeConfig();
+        const result = classifyChange({ normalizedFiles: ['client/features/support/env.ts'], changedLinesTotal: 5,
+            taskIntent: 'Change test support',
+            classificationConfig: makeConfig({ test_trigger_regexes: [...base.test_trigger_regexes, '(^|/)features/support/'] }),
+            reviewCapabilities: defaultCapabilities });
+        assert.equal(result.scope_category, 'test-only');
+        assert.equal(result.required_reviews.test, true);
+        assert.equal(result.required_reviews.code, false);
+    });
+
+    it('accepts project patterns for framework layouts under source roots', () => {
+        const base = makeConfig();
+        const testPatterns = [...base.test_trigger_regexes, '(^|/)spec/', '(^|/)cypress/', '(^|/)[^/]+\\.Specs/'];
+        for (const file of ['app/spec/support/money.rb', 'src/cypress/plugins/index.js', 'src/Billing.Specs/Steps/Flow.cs']) {
+            const result = classifyChange({ normalizedFiles: [file], changedLinesTotal: 5, taskIntent: 'Change test support',
+                classificationConfig: makeConfig({ test_trigger_regexes: testPatterns }), reviewCapabilities: defaultCapabilities });
+            assert.equal(result.scope_category, 'test-only', file);
+        }
+    });
+});
+
 describe('gates/classify-change', () => {
     it('rejects protected path downgrades while accepting explicit test roles for unconventional sources', () => {
         const source = 'custom/Оплата.case';

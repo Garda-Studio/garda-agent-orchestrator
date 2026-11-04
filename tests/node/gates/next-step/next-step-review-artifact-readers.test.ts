@@ -1028,6 +1028,7 @@ test('readReviewArtifactState rejects malformed findings JSON instead of derivin
     const readState = () => readReviewArtifactState(
         reviewsRoot, 'T-100', 'code', preflightPath, null, findingsPreflightPayload()
     );
+    assert.equal(readState().reviewOutputCorrectionState, null, 'An invalid package cannot supply a trusted correction state.');
     const restartDetails = {
         task_id: 'T-100', event_type: 'REVIEW_CYCLE_RESTARTED', status: 'PASSED',
         invalidated_review_types: ['code']

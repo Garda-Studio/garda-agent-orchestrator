@@ -1,5 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { DEFAULT_BUNDLE_NAME } from '../../../../core/constants';
+import { quoteCommandValue } from '../../../../core/command-quoting';
 import * as gateHelpers from '../../../../gates/shared/helpers';
 import { normalizePath } from '../../../../gates/shared/helpers';
 import {
@@ -69,7 +71,14 @@ export async function resolveReviewOutputInput(
             ? fs.statSync(resolvedReviewOutputPath)
             : null;
         if (!reviewOutputStat?.isFile()) {
-            throw new Error(`Review output not found: ${normalizePath(resolvedReviewOutputPath)}.`);
+            const navigatorCommand = `node ${quoteCommandValue(normalizePath(path.join(repoRoot, DEFAULT_BUNDLE_NAME, 'bin/garda.js')))} `
+                + `next-step ${quoteCommandValue(taskId)} --repo-root ${quoteCommandValue(normalizePath(repoRoot))}`;
+            throw new Error(
+                `Review output not found: ${normalizePath(resolvedReviewOutputPath)}. `
+                + 'Restore the original delegated review output artifact from its executing provider before retrying; do not fabricate or reconstruct it. '
+                + 'If a previous record-review-result already consumed this temporary output, inspect the existing authenticated task state instead of recording it again: '
+                + navigatorCommand + '.'
+            );
         }
         if (!gateHelpers.isPathRealpathInsideRoot(resolvedReviewOutputPath, repoRoot)) {
             throw new Error(

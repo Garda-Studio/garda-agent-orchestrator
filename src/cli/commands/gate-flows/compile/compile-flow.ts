@@ -299,7 +299,8 @@ export async function runCompileGateCommand(options: CompileGateCommandOptions):
                 repoRoot,
                 taskId: resolvedTaskId,
                 taskModePath: options.taskModePath || '',
-                timelinePath
+                timelinePath,
+                stage: 'after-preflight'
             });
             if (diagnosticsViolations.length > 0) {
                 exitCode = EXIT_GATE_FAILURE;

@@ -268,15 +268,20 @@ describe('next-step test-first expected-red routing', () => {
         assert.equal(red.exitCode, 0, red.outputLines.join('\n'));
         fs.writeFileSync(path.join(fixture.repoRoot, 'src/app.ts'), 'ready');
         if (!reentry) fs.appendFileSync(path.join(fixture.repoRoot, testPath), '\nreview finding correction\n');
+        if (reentry) {
+            // Re-enter the task after the RED, so that RED predates the current task entry. Nothing in this state
+            // requires a coherent-cycle restart (restart-coherent-cycle refuses an unrequired restart), so the
+            // fixture replays the same native entry steps itself.
+            runEnterTaskMode({ repoRoot: fixture.repoRoot, taskId: TASK_ID, entryMode: 'EXPLICIT_TASK_EXECUTION', requestedDepth: 2,
+                taskSummary: 'Expected-red declared recipe', provider: 'Codex', plannedChangedFiles: [testPath, 'src/app.ts'] });
+            loadTaskEntryRulePack(fixture.repoRoot, TASK_ID);
+            runHandshakeForTask(fixture.repoRoot, TASK_ID);
+            runShellSmokeForTask(fixture.repoRoot, TASK_ID);
+        }
         runClassifyChangeCommand({ ...fixture, taskId: TASK_ID, taskIntent: 'Fix production readiness and review finding',
             outputPath: fixture.preflightPath, changedFiles: [testPath, 'src/app.ts'], emitMetrics: false });
         runLoadRulePackCommand({ ...fixture, taskId: TASK_ID, stage: 'POST_PREFLIGHT',
             loadedRuleFiles: ['00-core.md', '15-project-memory.md', '40-commands.md', '80-task-workflow.md', '90-skill-catalog.md'], emitMetrics: false });
-        if (reentry) {
-            const restart = await runRestartCoherentCycleCommand({ ...fixture, taskId: TASK_ID,
-                taskIntent: 'Expected-red declared recipe', changedFiles: [testPath, 'src/app.ts'], emitMetrics: false });
-            assert.equal(restart.exitCode, 0, restart.outputLines.join('\n'));
-        }
         const green = await runIntermediateCommandCommand(runOptions);
         assert.equal(green.exitCode, 0, green.outputLines.join('\n'));
         const compile = await runCompileGateCommand({ ...fixture, taskId: TASK_ID, emitMetrics: false });

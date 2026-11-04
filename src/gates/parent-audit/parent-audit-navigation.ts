@@ -12,6 +12,8 @@ import { inspectParentCompletion } from './parent-audit-state';
 import { readParentValidations } from './parent-audit-validation';
 import type { ParentReviewInput } from './parent-audit-types';
 import { assertParentReviewInputCurrent, parentReviewerControllerTool, type ParentReviewerStart } from './parent-audit-inputs';
+import { assertFullSuiteRepairParentWipPreserved } from './parent-audit-full-suite-wip';
+import { completeRestoredParentAcceptance } from './parent-audit-restored-completion';
 
 export function resolveParentAuditNavigation(options: {
     repoRoot: string; taskId: string; taskEntry: TaskQueueEntry | null; taskEntries: Map<string, TaskQueueEntry>;
@@ -43,7 +45,16 @@ export function resolveParentAuditNavigation(options: {
     if (!contract) {
         const source = readDecomposedTaskProvenance(entry?.notes ?? null);
         const file = joinOrchestratorPath(root, `runtime/reviews/${taskId}-strict-decomposition-decision.json`);
-        const decision: unknown = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+        let decision: unknown = null;
+        try {
+            decision = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+        } catch {
+            return { ...route('Restore unreadable parent decomposition evidence.',
+                `Cannot read native parent decision '${path.relative(root, file)}': its JSON is corrupt or the file is unreadable. `
+                    + 'Restore its original authenticated bytes, or ask the operator to repair/reset the parent task. '
+                    + 'Do not regenerate decomposition evidence or qualify child SOURCE from unauthenticated data.', null),
+                status: 'BLOCKED' as const };
+        }
         if (source.source === 'manual-agent' || source.source === 'manual-operator' || hasBoundParentCompletionPolicy(root, taskId)) {
             if (!fs.existsSync(path.join(root, '.git'))) return { ...route('Restore native parent SOURCE prerequisites.',
                 'Parent acceptance requires a native Git workspace and authenticated child SOURCE; DONE rows cannot replace them.', null), status: 'BLOCKED' as const };
@@ -69,16 +80,29 @@ export function resolveParentAuditNavigation(options: {
     const inspection = inspectParentCompletion(root, taskId)!;
     if (inspection.violations.length) return { ...route('Resolve parent acceptance evidence.', inspection.violations.join(' '), null), status: 'BLOCKED' as const };
     if (inspection.ready) {
-        if (!isTaskQueueDoneStatus(entry?.status ?? null)) {
+        const alreadyDone = isTaskQueueDoneStatus(entry?.status ?? null);
+        const events = alreadyDone ? readParentEvents(root, taskId) : [];
+        const restoredParentAwaitingPublication = alreadyDone
+            && !events.some(event => event.event_type === 'DECOMPOSED_PARENT_COMPLETED')
+            && assertFullSuiteRepairParentWipPreserved(root, contract, events);
+        if (!alreadyDone || restoredParentAwaitingPublication) {
             const effects = options.effects ?? createNextStepEffectPlanner();
-            effects.run({ kind: 'complete-accepted-parent', summary: `Complete source-qualified parent ${taskId}`,
+            const publicationFailure = effects.run({ kind: 'complete-accepted-parent', summary: `Complete source-qualified parent ${taskId}`,
                 input: { task_id: taskId, contract_sha256: inspection.contractSha256, result_sha256: inspection.result ? parentRecordDigest(inspection.result) : null,
                     source_ids: inspection.childSources.map(item => [item.taskId, item.artifactSha256]) },
-                preview: () => null, execute: () => {
-                    const result = transitionDecomposedParentsToDone({ repoRoot: root, eventsRoot: options.eventsRoot, rootTaskId: taskId, taskIds: [taskId] });
-                    if (!['updated', 'unchanged'].includes(result.outcome)) throw new Error(result.error_message || 'Parent completion publication failed.');
-                    return null;
+                preview: () => null, execute: (): string | null => {
+                    try {
+                        if (restoredParentAwaitingPublication) { completeRestoredParentAcceptance(root, taskId); return null; }
+                        const result = transitionDecomposedParentsToDone({ repoRoot: root, eventsRoot: options.eventsRoot, rootTaskId: taskId, taskIds: [taskId] });
+                        if (!['updated', 'unchanged'].includes(result.outcome)) return result.error_message || 'Parent completion publication failed.';
+                        return null;
+                    } catch (error) { return error instanceof Error ? error.message : String(error); }
                 } });
+            if (publicationFailure) return { ...route('Accepted parent status publication failed.',
+                `Authenticated child SOURCE and aggregate acceptance remain required. Parent status publication failed: ${publicationFailure}. `
+                    + 'Repair TASK.md permissions or its task-queue lock, then rerun next-step to retry authenticated publication. '
+                    + 'Do not hand-edit status cells or skip parent acceptance.', null),
+                status: 'BLOCKED' as const, nextGate: 'task-status-sync' };
             return route('Complete accepted parent.', 'All required child SOURCE and aggregate correction obligations are accepted.', null);
         }
         return null;

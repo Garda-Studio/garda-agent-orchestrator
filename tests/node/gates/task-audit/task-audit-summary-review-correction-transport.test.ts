@@ -89,6 +89,7 @@ function reviewerInvocationEvent(options: {
 function writeSelectedCorrectionFixture(options: {
     repoRoot?: string;
     persistInitial?: boolean;
+    unparsable?: boolean;
     reviewsRoot: string;
     taskId: string;
     reviewType: string;
@@ -117,7 +118,7 @@ function writeSelectedCorrectionFixture(options: {
         options.reviewsRoot,
         `${options.taskId}-${options.reviewType}-output-correction.json`
     );
-    const rejectedOutputContent = `${JSON.stringify({
+    const rejectedOutputContent = options.unparsable ? 'not JSON' : `${JSON.stringify({
         findings: {
             critical: [],
             high: [{
@@ -182,9 +183,15 @@ function writeSelectedCorrectionFixture(options: {
         : initial.state === 'FULL_REVIEW_REQUIRED'
         ? initial
         : options.sessionAvailability === 'available'
-            ? buildReviewOutputCorrectionLiveContinuationAcceptance({
+            ? (options.capabilities.live_reviewer_continuation
+                ? buildReviewOutputCorrectionLiveContinuationAcceptance : buildReviewOutputCorrectionApiContinuationAcceptance)({
             artifactPath,
-            artifact: initial,
+            artifact: options.capabilities.live_reviewer_continuation ? initial : buildReviewOutputCorrectionTransportSelection({
+                artifactPath, artifact: initial, sessionAvailability: 'stateless', reviewerIdentity: options.reviewerIdentity,
+                providerInvocationId: options.providerInvocationId,
+                attestationSource: REVIEW_OUTPUT_CORRECTION_FAIL_CLOSED_ATTESTATION_SOURCE,
+                now: '2026-08-21T00:00:30.000Z'
+            }),
             reviewerIdentity: options.reviewerIdentity,
             providerInvocationId: options.providerInvocationId,
             providerInvocationEventSha256: options.reviewerInvocationEventSha256,
@@ -234,6 +241,7 @@ function writeSelectedCorrectionFixture(options: {
 }
 
 function buildHistoricalLiveCorrectionAttempt(options: {
+    unparsable?: boolean;
     reviewsRoot: string;
     taskId: string;
     correctionAttempt: number;
@@ -253,6 +261,7 @@ function buildHistoricalLiveCorrectionAttempt(options: {
         capabilities: options.capabilities
     });
     const persisted = writeSelectedCorrectionFixture({
+        unparsable: options.unparsable,
         reviewsRoot: options.reviewsRoot,
         taskId: options.taskId,
         reviewType: options.reviewType,
@@ -266,6 +275,8 @@ function buildHistoricalLiveCorrectionAttempt(options: {
         correctionAttempt: options.correctionAttempt,
         maxCorrectionAttempts: options.maxCorrectionAttempts
     });
+    const transport = options.capabilities.live_reviewer_continuation ? 'live_reviewer_continuation' : 'api_conversation_continuation';
+    const availability = transport === 'live_reviewer_continuation' ? 'available' : 'stateless';
     const artifact = readReviewOutputCorrectionArtifact(persisted.artifactPath).artifact!;
     return [
         correctionEvent('REVIEW_OUTPUT_CORRECTION_REQUIRED', {
@@ -281,7 +292,8 @@ function buildHistoricalLiveCorrectionAttempt(options: {
             provider_capabilities_sha256: capabilitiesSha256,
             reviewer_invocation_event_sha256: options.reviewerInvocationEventSha256
         }),
-        correctionEvent('REVIEW_OUTPUT_CORRECTION_LIVE_CONTINUATION', {
+        correctionEvent(transport === 'live_reviewer_continuation'
+            ? 'REVIEW_OUTPUT_CORRECTION_LIVE_CONTINUATION' : 'REVIEW_OUTPUT_CORRECTION_API_CONTINUATION', {
             task_id: options.taskId,
             review_type: options.reviewType,
             correction_attempt: options.correctionAttempt,
@@ -301,8 +313,8 @@ function buildHistoricalLiveCorrectionAttempt(options: {
             availability_provider_invocation_event_sha256:
                 options.reviewerInvocationEventSha256,
             availability_provider_response_sha256: '7'.repeat(64),
-            session_availability: 'available',
-            selected_transport: 'live_reviewer_continuation',
+            session_availability: availability,
+            selected_transport: transport,
             provider_capabilities: options.capabilities,
             provider_capabilities_sha256: capabilitiesSha256
         }),
@@ -318,11 +330,11 @@ function buildHistoricalLiveCorrectionAttempt(options: {
             attestation_source: 'codex_collaboration_followup_task',
             corrected_output_sha256: '7'.repeat(64),
             provider_response_event_sha256: '6'.repeat(64),
-            selected_transport: 'live_reviewer_continuation',
+            selected_transport: transport,
             correction_package_sha256: persisted.selectedFileSha256,
             provider_id: 'Codex',
             provider_capabilities_sha256: capabilitiesSha256,
-            session_availability: 'available'
+            session_availability: availability
         }),
         correctionEvent('REVIEW_OUTPUT_CORRECTION_ACCEPTED', {
             task_id: options.taskId,
@@ -334,7 +346,7 @@ function buildHistoricalLiveCorrectionAttempt(options: {
             attestation_source: 'codex_collaboration_followup_task',
             provider_response_event_sha256: '6'.repeat(64),
             corrected_output_sha256: '7'.repeat(64),
-            selected_transport: 'live_reviewer_continuation',
+            selected_transport: transport,
             correction_artifact_path: persisted.artifactPath,
             correction_artifact_sha256: persisted.artifactSha256,
             correction_package_sha256: persisted.selectedFileSha256,
@@ -342,7 +354,7 @@ function buildHistoricalLiveCorrectionAttempt(options: {
             findings_semantic_fingerprint: artifact.binding.findings_semantic_fingerprint,
             provider_id: 'Codex',
             provider_capabilities_sha256: capabilitiesSha256,
-            session_availability: 'available'
+            session_availability: availability
         })
     ];
 }
@@ -353,6 +365,29 @@ describe('gates/task-audit-summary review correction transport', () => {
     afterEach(() => {
         for (const tempRoot of tempRoots.splice(0)) {
             fs.rmSync(tempRoot, { recursive: true, force: true });
+        }
+    });
+
+    for (const api of [false, true]) it('accepts current and historical corrections without a findings fingerprint through ' + (api ? 'API' : 'live continuation'), () => {
+        const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-null-fingerprint-audit-'));
+        tempRoots.push(repoRoot);
+        const reviewsRoot = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews');
+        fs.mkdirSync(reviewsRoot, { recursive: true });
+        const taskId = 'T-NULL-FINGERPRINT', reviewerIdentity = 'agent:original-reviewer';
+        const invocation = reviewerInvocationEvent({ taskId, reviewType: 'code', reviewerIdentity, providerId: 'Codex',
+            providerInvocationId: '/root/original-reviewer', eventSha256: '8'.repeat(64) });
+        const attempt = buildHistoricalLiveCorrectionAttempt({ reviewsRoot, taskId, reviewType: 'code', correctionAttempt: 1,
+            reviewerIdentity, providerInvocationId: '/root/original-reviewer', reviewerInvocationEventSha256: '8'.repeat(64),
+            unparsable: true, capabilities: { live_reviewer_continuation: !api,
+                api_conversation_continuation: api, correction_only_invocation: false } });
+        for (const historical of [false, true]) {
+            const events = [invocation, ...attempt, ...(historical ? [correctionEvent('REVIEW_OUTPUT_CORRECTION_REQUIRED', {
+                ...attempt[0].details, correction_attempt: 2, correction_package_sha256: 'f'.repeat(64)
+            })] : [])];
+            const summary = buildReviewFindingsAuditSummary({ repoRoot, reviewsRoot, taskId,
+                requiredReviews: CORRECTION_REQUIRED_REVIEWS, currentPreflight: null, timelineEvents: events, reviewAttemptSummary: null });
+            const live = summary?.correction_transports?.find((entry) => entry.transport === (api ? 'api_conversation_continuation' : 'live_reviewer_continuation'));
+            assert.equal(live?.evidence_valid, true, JSON.stringify(summary?.correction_transports));
         }
     });
 

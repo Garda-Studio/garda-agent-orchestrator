@@ -1,6 +1,7 @@
 import { readTaskTimelineCadenceWindow } from '../../gate-runtime/timeline/task-events-integrity';
 import { selectReviewCadence } from '../review-attempts/review-cadence-window';
 import { countNextStepWork } from '../../core/next-step-measurement';
+import { resolveValidationSemanticReviewLanes, type EffectiveReviewSnapshot } from '../../policy/effective-review-snapshot';
 import type { ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -703,6 +704,14 @@ export function readQualityChecklistReadiness(options: {
             || readiness.status === 'ACTION_REQUIRED' || readiness.status === 'CONFIG_ERROR') return requiredReadiness;
         const analysis = readQualityValidationPhaseAnalysis({ repoRoot: options.repoRoot, taskId: options.taskId,
             preflight: options.preflight!, preflightSha256: options.preflightSha256, inspection: options.inspection });
+        if (analysis.status === 'current' && analysis.validation_phases?.obligations.length) {
+            try { resolveValidationSemanticReviewLanes(options.preflight!.effective_review_snapshot as EffectiveReviewSnapshot); }
+            catch (error) {
+                const reason = error instanceof Error ? error.message : String(error);
+                return { ...requiredReadiness, ready: false, status: 'CONFIG_ERROR', evidenceStatus: 'invalid',
+                    effect: 'invalid', reason, validationRejection: reason };
+            }
+        }
         if (analysis.status === 'current' && analysis.validation_phases) return { ...requiredReadiness,
             validationPhases: analysis.validation_phases, effect: 'validation_pending',
             reason: 'Current declared validation phases retain pending independent semantic obligations.' };

@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { findLostReviewGateEvidence } from '../../../../gates/review/review-artifact-recovery';
 
 import { matchAnyRegex } from '../../../../gate-runtime/text-utils';
 import type { ResolvedClassificationConfig } from '../../../../gates/preflight/classify-change';
@@ -254,6 +255,7 @@ export async function tryReuseReviewEvidence(options: {
     previousReviewContextReuseSha256?: string | null;
     timelineEventsSummary?: TimelineEventsSummaryResult | null;
     remediationPreservedScopeMismatchReason?: string | null;
+    remediationFixBaseTreeStateSha256s?: readonly string[] | null;
 }): Promise<ReviewReuseResult> {
     const reject = (reason: string): ReviewReuseResult => ({
         reused: false,
@@ -262,6 +264,9 @@ export async function tryReuseReviewEvidence(options: {
         reviewerIdentity: null,
         reason
     });
+    if (!options.previousReviewContextReuseSha256) {
+        return reject('prior authenticated review context is missing or corrupt; fresh ordered review is required, not reconstruction of historical bindings');
+    }
     const nonTestReviewScope = isNonTestReviewScope(options.reviewType);
     const classificationConfig = resolveReviewReuseClassificationConfig(
         options.preflightPayload,
@@ -301,6 +306,23 @@ export async function tryReuseReviewEvidence(options: {
 
     const timelinePath = gateHelpers.joinOrchestratorPath(options.repoRoot, path.join('runtime', 'task-events', `${options.taskId}.jsonl`));
     const timelineEvents = options.timelineEventsSummary?.events || readTimelineEventsSummary(timelinePath).events;
+    const latestLostEvidenceSequence = findLatestTimelineSequence(timelineEvents, entry => (
+        entry.event_type === 'REVIEW_GATE_FAILED'
+        && Array.isArray(entry.details?.violations)
+        && findLostReviewGateEvidence(entry.details.violations.filter((value): value is string => typeof value === 'string')) !== null
+    ) || (
+        // A coherent restart names the reviews whose recorded receipt or report it found lost.
+        entry.event_type === 'COHERENT_CYCLE_RESTARTED'
+        && Array.isArray(entry.details?.lost_review_evidence_types)
+        && entry.details.lost_review_evidence_types.some((value: unknown) => normalizeLowerText(value) === options.reviewType)
+    ));
+    if (latestLostEvidenceSequence != null && !timelineEvents.some(entry =>
+        entry.sequence > latestLostEvidenceSequence
+        && entry.event_type === 'REVIEW_RECORDED'
+        && normalizeLowerText(entry.details?.review_type ?? entry.details?.reviewType) === options.reviewType
+        && entry.details?.reused_existing_review !== true)) {
+        return reject('receipt-bound review evidence was lost; this lane requires a fresh ordered review before historical reuse');
+    }
     const latestCompilePassSequence = findLatestTimelineSequence(
         timelineEvents,
         (entry) => entry.event_type === 'COMPILE_GATE_PASSED'
@@ -405,7 +427,8 @@ export async function tryReuseReviewEvidence(options: {
             currentSchema3ContextReuseSha256,
             currentReviewContextContractBindings,
             allowTestOnlyDeltaContextMismatch: testOnlyDeltaReuseEligibility.allowed,
-            remediationPreservedScopeMismatchReason: options.remediationPreservedScopeMismatchReason || null
+            remediationPreservedScopeMismatchReason: options.remediationPreservedScopeMismatchReason || null,
+            remediationFixBaseTreeStateSha256s: options.remediationFixBaseTreeStateSha256s || null
         });
         if (!validation.accepted) {
             candidateRejections.push(`${candidate.sourceDescription}: ${validation.reason}`);

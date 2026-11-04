@@ -1,6 +1,7 @@
 import { DEFAULT_REVIEW_TRIGGER_POLICY } from '../../../../policy/review-trigger-policy';
 import {
     resolveReviewDependencyDownstreamReachability,
+    reviewDependenciesInvalidateDownstream,
     type CompiledReviewDependencyGraph
 } from '../../../../core/review-dependency-graph';
 import { normalizeChangedFiles } from './recovery-flow-shared';
@@ -8,6 +9,7 @@ import {
     getReviewRemediationSemanticSignals,
     groupReviewRemediationFiles
 } from './recovery-flow-remediation-semantics';
+import { resolveReviewEvidenceOnlyRestartScope } from '../../../../gates/review-remediation/review-evidence-only-restart-scope';
 import type {
     ReviewRemediationFixClassification,
     ReviewRemediationImpactAnalysis,
@@ -149,6 +151,9 @@ function expandInvalidatedReviewTypes(
     if (!dependencyGraph || normalizedSeeds.length === 0) {
         return normalizedSeeds.sort();
     }
+    if (!reviewDependenciesInvalidateDownstream(dependencyGraph)) {
+        return dependencyGraph.preparation_order.filter((reviewType) => normalizedSeeds.includes(reviewType));
+    }
     return resolveReviewDependencyDownstreamReachability(
         dependencyGraph,
         normalizedSeeds
@@ -178,7 +183,7 @@ function assessTestRefactorInvalidation(options: {
         .filter((file) => semanticChangedFiles.some((semanticFile) => pathsReferToSameRelativeFile(file, semanticFile)));
     if (expandedTestFiles.length > 0) {
         return {
-            invalidatesRefactor: true,
+            invalidatesRefactor: false,
             reason: 'new_test_file',
             triggerFiles: expandedTestFiles,
             changedLinesThreshold,
@@ -229,6 +234,8 @@ export function classifyReviewRemediationFix(
         changedFileStats?: unknown;
         reviewEvidenceOnly?: boolean;
         remediationReviewType?: string;
+        /** Reviews an earlier restart invalidated that have not passed since: evidence-only recovery cannot release them. */
+        carriedInvalidatedReviewTypes?: readonly string[];
         reviewDependencyGraph?: CompiledReviewDependencyGraph | null;
     } = {}
 ): ReviewRemediationFixClassification {
@@ -312,21 +319,24 @@ export function classifyReviewRemediationFix(
         const targetReviewType = normalizedRequiredReviewTypes.includes(remediationReviewType)
             ? remediationReviewType
             : '';
-        const invalidatedReviewTypes = targetReviewType
-            ? expandInvalidatedReviewTypes(
-                [targetReviewType],
-                normalizedRequiredReviewTypes,
-                options.reviewDependencyGraph
-            )
-            : normalizedRequiredReviewTypes;
+        const restartScope = targetReviewType
+            ? resolveReviewEvidenceOnlyRestartScope({
+                reviewType: targetReviewType,
+                requiredReviewTypes: normalizedRequiredReviewTypes,
+                carriedReviewTypes: options.carriedInvalidatedReviewTypes,
+                dependencyGraph: options.reviewDependencyGraph
+            })
+            : null;
+        const invalidatedReviewTypes = restartScope?.reviewTypes ?? normalizedRequiredReviewTypes;
+        const evidenceOnlyReason = !restartScope
+            ? `${semantic.rationale}; review type is missing or not required, so fail closed`
+            : restartScope.carriedReviewTypes.length > 0
+                ? `${semantic.rationale}; ${restartScope.carriedReviewTypes.join(', ')} stay invalidated by an earlier restart and have not passed since`
+                : semantic.rationale;
         return {
             ...base,
-            rationale: targetReviewType
-                ? semantic.rationale
-                : `${semantic.rationale}; review type is missing or not required, so fail closed`,
-            reason: targetReviewType
-                ? semantic.rationale
-                : `${semantic.rationale}; review type is missing or not required, so fail closed`,
+            rationale: evidenceOnlyReason,
+            reason: evidenceOnlyReason,
             non_test_review_reuse_candidate: Boolean(targetReviewType),
             test_review_reuse_candidate: Boolean(targetReviewType),
             blocked_before_reuse: false,

@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
+import '../../isolate-compile-cache';
 import { buildUpdateCommand, formatUpdateAvailabilityNotice } from '../../../../src/lifecycle/update-availability/update-availability-notice';
 import { createUpdateAvailabilityService } from '../../../../src/lifecycle/update-availability/update-availability-service';
 import { createTempRepo, initializeGitRepo, seedInitAnswers, seedTaskQueue, runEnterTaskMode, runCliWithCapturedOutput } from './gate-test-helpers';

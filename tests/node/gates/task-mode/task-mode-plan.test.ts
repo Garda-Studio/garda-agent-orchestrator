@@ -16,6 +16,8 @@ import {
     type TaskModePlanMetadata
 } from '../../../../src/gates/task-mode';
 import {runEnterTaskModeCommand} from '../../../../src/cli/commands/gates';
+import { handleEnterTaskMode } from '../../../../src/cli/commands/gate-task-handlers';
+import { EXIT_GATE_FAILURE } from '../../../../src/cli/exit-codes';
 import {serializeTaskPlan, validateTaskPlan} from '../../../../src/schemas/task-plan';
 import {formatCompletionGateResult} from '../../../../src/gates/completion';
 import {
@@ -1693,7 +1695,7 @@ test('runEnterTaskModeCommand reuses legacy strict finding-policy snapshots with
     }
 });
 
-test('runEnterTaskModeCommand fails closed when existing profile policy snapshot evidence is stripped before restart', () => {
+test('runEnterTaskModeCommand fails closed when existing profile policy snapshot evidence is stripped before restart', async () => {
     const tmpDir = makeTempDir();
     try {
         const bundleDir = path.join(tmpDir, 'garda-agent-orchestrator');
@@ -1778,6 +1780,7 @@ test('runEnterTaskModeCommand fails closed when existing profile policy snapshot
         assert.equal(missingEvidence.evidence_status, 'EVIDENCE_FILE_MISSING');
         assert.equal(missingEvidence.timeline_declares_profile_policy_snapshot, true);
         assert.equal(missingEvidence.timeline_profile_policy_snapshot_hash, firstSnapshotHash);
+        assert.match(getTaskModeEvidenceViolations(missingEvidence).join(' '), /ask the operator to reset the task/u);
         assert.throws(
             () => runEnterTaskModeWithDefaultRouting({
                 repoRoot: tmpDir,
@@ -1798,8 +1801,25 @@ test('runEnterTaskModeCommand fails closed when existing profile policy snapshot
                 taskSummary: 'Profile snapshot tamper test malformed restart',
                 emitMetrics: false
             }),
-            /could not be parsed/i
+            (error: unknown) => {
+                assert.ok(error instanceof Error);
+                assert.match(error.message, /could not be parsed/iu);
+                assert.match(error.message, /ask the operator to reset the task/u);
+                assert.ok(error.message.includes('T-100-task-mode.json'));
+                assert.doesNotMatch(error.message, /JSON at position|line 1 column/u);
+                return true;
+            }
         );
+        const output: string[] = [], originalWrite = process.stdout.write, originalExitCode = process.exitCode;
+        try {
+            process.stdout.write = ((chunk: string | Uint8Array) => { output.push(chunk.toString()); return true; }) as typeof process.stdout.write;
+            await handleEnterTaskMode(['--repo-root', tmpDir, '--task-id', 'T-100', '--entry-mode', 'EXPLICIT_TASK_EXECUTION',
+                '--task-summary', 'Profile snapshot tamper test malformed restart', '--provider', 'Codex', '--routed-to', 'AGENTS.md']);
+            assert.equal(process.exitCode, EXIT_GATE_FAILURE);
+            assert.match(output.join('\n'), /TASK_MODE_ENTRY_REFUSED/u);
+            assert.match(output.join('\n'), /ask the operator to reset the task/u);
+            assert.doesNotMatch(output.join('\n'), /\n\s+at /u);
+        } finally { process.stdout.write = originalWrite; process.exitCode = originalExitCode; }
     } finally {
         cleanupDir(tmpDir);
     }

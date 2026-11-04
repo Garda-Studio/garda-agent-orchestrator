@@ -34,6 +34,8 @@ import { resolveRuntimeReviewerIdentity, type RuntimeReviewerIdentity } from './
 
 export interface ReviewDependencyTimelineEvent {
     event_type: string;
+    task_id?: string;
+    actor?: string;
     outcome?: string;
     sequence: number;
     details: Record<string, unknown> | null;

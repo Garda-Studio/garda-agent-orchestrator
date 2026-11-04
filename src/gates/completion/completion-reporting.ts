@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import { getBundleCliCommand, getSourceCliCommand, resolveBundleName } from '../../core/constants';
 import { isOrchestratorSourceCheckout } from '../shared/helpers';
 import { buildReviewTrustSummaryFromCompatibilityArtifacts } from '../review/review-trust-summary';
+import { REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE } from '../review-remediation/review-remediation-impact-template';
 import {
     isRestartWorkflowConfigScopeAuthorized,
     omitWorkflowConfigChangedFiles,
@@ -21,6 +22,8 @@ export function buildCoherentCycleRestartCommand(
     outputFiltersPath: string | null,
     options: {
         requiresOperatorConfirmation?: boolean;
+        /** A write after REVIEW_GATE_PASSED: the new review cycle runs only after the user approves it. */
+        requiresReviewRestartApproval?: boolean;
         changedFiles?: readonly string[];
         taskIntent?: string | null;
     } = {}
@@ -65,6 +68,10 @@ export function buildCoherentCycleRestartCommand(
         parts.push('--operator-confirmed yes');
         parts.push(`--operator-confirmed-at-utc ${quotePowerShellCliValue('<ISO-8601 timestamp>')}`);
     }
+    if (options.requiresReviewRestartApproval === true) {
+        parts.push('--review-restart-approved yes');
+        parts.push(`--review-restart-approved-at-utc ${quotePowerShellCliValue('<ISO-8601 timestamp of the user approval>')}`);
+    }
     return parts.join(' ');
 }
 
@@ -84,7 +91,7 @@ export function buildReviewCycleRestartCommand(
         `--repo-root ${quotePowerShellCliValue(path.resolve(repoRoot))}`,
         `--task-id ${quotePowerShellCliValue(taskId)}`,
         `--preflight-path ${quotePowerShellCliValue(preflightPath)}`,
-        `--impact-analysis ${quotePowerShellCliValue('<replace with main-agent remediation impact analysis>')}`
+        `--impact-analysis ${quotePowerShellCliValue(REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE)}`
     ];
     if (taskModePath) {
         parts.push(`--task-mode-path ${quotePowerShellCliValue(taskModePath)}`);

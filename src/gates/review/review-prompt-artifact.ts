@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { reviewerPromptRecovery } from './review-artifact-recovery';
 
 import { fileSha256, isPathInsideRoot, normalizePath, resolvePathInsideRepo, toPlainRecord } from '../shared/helpers';
 
@@ -25,6 +26,20 @@ export interface ReviewHandoffArtifactBinding {
     artifactPath: string;
     artifactSha256: string;
     expectedArtifactSha256: string;
+}
+
+export interface ReviewerHandoffArtifactBindings {
+    rolePrompt: ReviewHandoffArtifactBinding | null;
+    promptTemplate: ReviewHandoffArtifactBinding;
+    outputTemplate: ReviewHandoffArtifactBinding;
+    evidenceManifest: ReviewHandoffArtifactBinding;
+}
+
+interface ReviewerLaunchInputOptions {
+    repoRoot: string;
+    contextPath: string;
+    reviewContext: Record<string, unknown>;
+    gateName: string;
 }
 
 export function getReviewContextRuleContext(reviewContext: Record<string, unknown>): Record<string, unknown> | null {
@@ -61,7 +76,8 @@ function resolveReviewerPromptPath(options: {
     if (!resolvedPromptPath || !fs.existsSync(resolvedPromptPath) || !fs.statSync(resolvedPromptPath).isFile()) {
         throw new Error(
             `${options.gateName} requires a readable reviewer prompt artifact for '${normalizePath(options.contextPath)}'. ` +
-            `Resolved prompt path '${normalizePath(resolvedPromptPath || reviewerPromptPath)}' could not be read.`
+            `Resolved prompt path '${normalizePath(resolvedPromptPath || reviewerPromptPath)}' could not be read. ` +
+            reviewerPromptRecovery(options.gateName)
         );
     }
     assertReviewerPromptRealpathInsideRepo({
@@ -182,7 +198,8 @@ export function resolveReviewerPromptArtifactBinding(options: {
     if (!reviewerPromptSha256) {
         throw new Error(
             `${options.gateName} requires a hashable reviewer prompt artifact for '${normalizePath(options.contextPath)}'. ` +
-            `Resolved prompt path '${normalizePath(promptResolution.promptPath)}' could not be read.`
+            `Resolved prompt path '${normalizePath(promptResolution.promptPath)}' could not be read. ` +
+            reviewerPromptRecovery(options.gateName)
         );
     }
     const expectedPromptSha256 = getExpectedReviewerPromptSha256({
@@ -243,7 +260,8 @@ export function resolveReviewerHandoffArtifactBinding(options: {
     if (!resolvedArtifactPath || !fs.existsSync(resolvedArtifactPath) || !fs.statSync(resolvedArtifactPath).isFile()) {
         throw new Error(
             `${options.gateName} requires a readable ${options.artifactLabel} artifact for '${normalizePath(options.contextPath)}'. ` +
-            `Resolved path '${normalizePath(resolvedArtifactPath || artifactPathValue)}' could not be read.`
+            `Resolved path '${normalizePath(resolvedArtifactPath || artifactPathValue)}' could not be read. ` +
+            reviewerPromptRecovery(options.gateName)
         );
     }
     assertReviewerHandoffRealpathInsideRepo({
@@ -257,7 +275,8 @@ export function resolveReviewerHandoffArtifactBinding(options: {
     if (!artifactSha256) {
         throw new Error(
             `${options.gateName} requires a hashable ${options.artifactLabel} artifact for '${normalizePath(options.contextPath)}'. ` +
-            `Resolved path '${normalizePath(resolvedArtifactPath)}' could not be read.`
+            `Resolved path '${normalizePath(resolvedArtifactPath)}' could not be read. ` +
+            reviewerPromptRecovery(options.gateName)
         );
     }
     if (artifactSha256 !== expectedArtifactSha256) {
@@ -272,4 +291,35 @@ export function resolveReviewerHandoffArtifactBinding(options: {
         artifactSha256,
         expectedArtifactSha256
     };
+}
+
+/** Every reviewer handoff artifact a reviewer launch binds to its review context. */
+export function resolveReviewerHandoffArtifactBindings(options: ReviewerLaunchInputOptions): ReviewerHandoffArtifactBindings {
+    const handoff = toPlainRecord(options.reviewContext.reviewer_handoff);
+    const bind = (handoffKey: string, artifactLabel: string) => resolveReviewerHandoffArtifactBinding({
+        ...options,
+        handoffKey,
+        artifactLabel
+    });
+    return {
+        rolePrompt: toPlainRecord(handoff?.role_prompt) ? bind('role_prompt', 'reviewer role prompt') : null,
+        promptTemplate: bind('prompt_template', 'reviewer prompt template'),
+        outputTemplate: bind('output_template', 'reviewer output template'),
+        evidenceManifest: bind('evidence_manifest', 'reviewer evidence manifest')
+    };
+}
+
+/**
+ * The launch-input check of prepare-reviewer-launch and record-reviewer-delegation-started, in their order:
+ * the bound reviewer prompt, then every handoff artifact. Returns that gate's refusal, or null when it accepts.
+ * Next-step routes with this same check, so it never names a gate that this check refuses.
+ */
+export function findReviewerLaunchInputRefusal(options: ReviewerLaunchInputOptions): string | null {
+    try {
+        resolveReviewerPromptArtifactBinding(options);
+        resolveReviewerHandoffArtifactBindings(options);
+        return null;
+    } catch (error: unknown) {
+        return error instanceof Error ? error.message : String(error);
+    }
 }
