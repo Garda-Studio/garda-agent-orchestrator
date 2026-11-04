@@ -2,6 +2,10 @@
 
 ## 1.4.4
 
+- Fixes in production folders named integration or e2e now repeat code review, including when those folders contain setup or helpers.
+- Changing the linked task card's acceptance criteria now repeats the required reviews in full, even when the fix also changes code.
+- A small fix carried through another review restart can keep its DELTA review against the tree that reviewer actually saw.
+
 - Corrupt preflight evidence now produces a recoverable gate refusal, and a corrupt startup handshake no longer traps navigation in repeated shell-smoke failures.
 
 - Restoring or syncing unchanged review files no longer interrupts a review cycle when their timestamps change. Changed or missing review evidence still blocks the task.

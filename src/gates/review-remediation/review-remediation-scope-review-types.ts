@@ -328,10 +328,13 @@ export function getReviewRemediationDeltaHistoryViolations(options: {
     delta: ReviewRemediationDeltaClassification;
     reviewType: string;
     profilePolicySnapshot: unknown;
+    timelineBoundaryClassificationSha256?: string;
+    requirePassedOrigin?: boolean;
 }): string[] {
     if (!options.delta.mode_policy_assessment) return [];
     const { integrity, lanes, timingEvents, trustedReceipts } = collectRemediationLaneHistory({
-        repoRoot: options.repoRoot, taskId: options.delta.task_id, untilClassificationSha256: options.delta.classification_sha256
+        repoRoot: options.repoRoot, taskId: options.delta.task_id,
+        untilClassificationSha256: options.timelineBoundaryClassificationSha256 ?? options.delta.classification_sha256
     });
     const originLane = lanes.get(options.delta.review_type);
     const originReached = originLane?.details.remediation_baseline_snapshot_sha256 === options.delta.baseline.artifact_sha256
@@ -341,7 +344,7 @@ export function getReviewRemediationDeltaHistoryViolations(options: {
         details: lane.details, timingEvents, trustedReceipts }) : null;
     const policy = resolveReviewRemediationModePolicyFromSnapshot(options.profilePolicySnapshot).policy;
     const origin = options.reviewType === options.delta.review_type;
-    return integrity.status === 'PASS' && originReached && receipt?.authenticated && lane
+    return integrity.status === 'PASS' && originReached && receipt?.authenticated && (!options.requirePassedOrigin || receipt.passed) && lane
         && (origin ? lane.depth === options.delta.mode_policy_assessment.delta_chain_depth : receipt.passed)
         && laneRecordCoversTree(lane, options.delta.baseline.review_tree_state_sha256) && lane.depth < policy.max_consecutive_delta_reviews ? []
         : ['DELTA lane has no authenticated prior review on the failed review tree within its per-lane DELTA bound.'];

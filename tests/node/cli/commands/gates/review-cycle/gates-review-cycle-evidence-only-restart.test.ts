@@ -1,6 +1,7 @@
 import { runBindRulePackToPreflightCommand, runClassifyChangeCommand } from '../../../../../../src/cli/commands/gates';
 import { handleRecordReviewResult } from '../../../../../../src/cli/commands/gate-review-handlers';
 import { splitCommandLine } from '../../../../../../src/core/command-line';
+import { sha256RedactedJsonPayload } from '../../../../../../src/core/redaction';
 import {
     bindAuthoritativeRemediationDecisionToPreflight,
     buildAuthenticatedRemediationReviewExecution
@@ -184,6 +185,7 @@ interface SeedTaskOptions {
     modePolicy?: boolean;
     /** Align the queued title and entered task summary when running the exact command next-step offers. */
     matchingTaskTitle?: boolean;
+    setupBeforePreflight?: (repoRoot: string, taskId: string) => void;
 }
 
 async function seedTask(taskId: string, options: SeedTaskOptions = {}): Promise<ReadyTask> {
@@ -237,6 +239,7 @@ async function seedTask(taskId: string, options: SeedTaskOptions = {}): Promise<
         fs.mkdirSync(path.dirname(path.join(repoRoot, file)), { recursive: true });
         fs.appendFileSync(path.join(repoRoot, file), '\n');
     }
+    options.setupBeforePreflight?.(repoRoot, taskId);
     const preflightPath = path.join(getReviewsRoot(repoRoot), `${taskId}-preflight.json`);
     if (options.gitAuto) {
         runClassifyChangeCommand({ repoRoot, taskId, taskIntent: 'Update the displayed total', outputPath: preflightPath, emitMetrics: false });
@@ -620,6 +623,195 @@ describe('cli/commands/gates – evidence-only review restart', () => {
                 'the choice does not depend on the order of the review list');
             assert.equal(resolveRemediationOriginReviewType({ repoRoot, taskId, requiredReviewTypes: required }), expected[0]);
         } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
+    for (const [label, changedFile] of [
+        ['TypeScript integration', 'src/integration/setup/stripe.ts'],
+        ['Java integration', 'src/main/java/com/acme/integration/support/MessageRouter.java'],
+        ['Ruby integration', 'app/integration/helpers/slack.rb'],
+        ['source e2e', 'src/e2e/setup/client.ts']
+    ] as const) {
+        it(`reopens code in DELTA for a production helper in ${label}`, { concurrency: false }, async () => {
+            const task = await seedTask(`T-961-${label.replace(/ /gu, '-')}`, {
+                modePolicy: true, matchingTaskTitle: true, extraFiles: [changedFile]
+            });
+            try {
+                for (const lane of ['code', 'security', 'refactor']) await passFreshReview(task, lane);
+                await passFreshReview(task, 'test', {
+                    failure: { finding: `The integration helper in ${changedFile}:1 produces an incorrect value.`, file: changedFile }
+                });
+                fs.appendFileSync(path.join(task.repoRoot, changedFile), '// correct the production value\n');
+                rebindRulePackIfOffered(task);
+                const route = resolveNextStepAfterEffects(task.taskId, task.repoRoot);
+                assert.equal(route.next_gate, 'restart-review-cycle', route.reason);
+                await runOfferedRestart(task, route.commands[0].command);
+                const cycle = readCycleAuthority(task);
+                const code = cycle.authoritative_review_decision.lane_decisions.find((lane) => lane.review_type === 'code');
+                assert.equal(code?.mode, 'DELTA', JSON.stringify(cycle.authoritative_review_decision.lane_decisions));
+                assert.equal(code?.reuse_eligible, false);
+                assert.equal(cycle.authoritative_review_decision.lane_decisions.find((lane) => lane.review_type === 'test')?.mode, 'DELTA');
+                assert.equal(cycle.authoritative_review_classification.source, 'delta');
+                if (cycle.authoritative_review_classification.source === 'delta') {
+                    assert.equal(cycle.authoritative_review_classification.delta.file_deltas.find((entry) => entry.path === changedFile)?.category,
+                        'production');
+                }
+                await buildContext(task, 'code');
+                assert.equal(contextMode(task, 'code').mode, 'DELTA');
+                const context = JSON.parse(fs.readFileSync(path.join(task.reviewsRoot, `${task.taskId}-code-review-context.json`), 'utf8')) as {
+                    review_execution: { delta: { required_delta_targets: string[] } };
+                };
+                assert.ok(context.review_execution.delta.required_delta_targets.includes(changedFile));
+            } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
+        });
+    }
+
+    for (const edit of ['linked card', 'linked card only', 'ordinary document', 'no document'] as const) {
+        it(`applies task-criteria FULL rules when the fix edits ${edit}`, { concurrency: false }, async () => {
+            const card = 'docs/tasks/card.md';
+            const ordinary = 'docs/guide.md';
+            const task = await seedTask(`T-962-${edit.replace(/ /gu, '-')}`, {
+                modePolicy: true, matchingTaskTitle: true, extraFiles: [card, ordinary],
+                setupBeforePreflight: (repoRoot, taskId) => {
+                    const queuePath = path.join(repoRoot, 'TASK.md');
+                    fs.writeFileSync(queuePath, fs.readFileSync(queuePath, 'utf8')
+                        .replace('Required reviews: code, security, refactor, test.',
+                            `Required reviews: code, security, refactor, test. [${taskId}](${card}#${taskId.toLowerCase()})`));
+                    fs.writeFileSync(path.join(repoRoot, card), `# ${taskId}\n\n## Acceptance criteria\n- Round totals down.\n`);
+                    fs.writeFileSync(path.join(repoRoot, ordinary), '# Guide\n');
+                }
+            });
+            try {
+                await passFreshReview(task, 'code', {
+                    failure: { finding: 'The total in src/total.ts:1 rounds incorrectly.', file: FILES[0] }
+                });
+                if (edit !== 'linked card only') fs.appendFileSync(path.join(task.repoRoot, FILES[0]), '// correct rounding\n');
+                if (edit === 'linked card' || edit === 'linked card only') {
+                    fs.writeFileSync(path.join(task.repoRoot, card), `# ${task.taskId}\n\n## Acceptance criteria\n- Round totals up.\n`);
+                } else if (edit === 'ordinary document') fs.appendFileSync(path.join(task.repoRoot, ordinary), 'Updated guide.\n');
+                rebindRulePackIfOffered(task);
+                const route = resolveNextStepAfterEffects(task.taskId, task.repoRoot);
+                assert.equal(route.next_gate, 'restart-review-cycle', route.reason);
+                await runOfferedRestart(task, route.commands[0].command);
+                const cycle = readCycleAuthority(task);
+                assert.equal(cycle.authoritative_review_classification.source, 'delta');
+                if (cycle.authoritative_review_classification.source === 'delta') {
+                    const delta = cycle.authoritative_review_classification.delta;
+                    assert.equal(delta.mode_policy_assessment?.mode, edit.startsWith('linked card') ? 'FULL' : 'DELTA');
+                    assert.equal(delta.full_review_reasons.some((reason) => reason.includes('task criteria changed')), edit.startsWith('linked card'));
+                }
+                if (edit.startsWith('linked card')) {
+                    assert.ok(cycle.authoritative_review_decision.lane_decisions.every((lane) => lane.invalidated && lane.mode === 'FULL'),
+                        JSON.stringify(cycle.authoritative_review_decision.lane_decisions));
+                } else {
+                    assert.equal(cycle.authoritative_review_decision.lane_decisions.find((lane) => lane.review_type === 'code')?.mode, 'DELTA');
+                }
+                await buildContext(task, 'code');
+                assert.equal(contextMode(task, 'code').mode, edit.startsWith('linked card') ? 'FULL' : 'DELTA');
+            } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
+        });
+    }
+
+    it('keeps the authenticated DELTA for a carried lane through a second ordinary restart', { concurrency: false }, async () => {
+        const task = await seedTask('T-958-carried-two-fixes', { modePolicy: true, matchingTaskTitle: true });
+        try {
+            for (const lane of ['code', 'security', 'refactor']) await passFreshReview(task, lane);
+            const refactorRecord = readTaskTimelineEvents(task.repoRoot, task.taskId).find((event) => event.event_type === 'REVIEW_RECORDED'
+                && (event.details as { review_type?: string } | undefined)?.review_type === 'refactor');
+            const refactorTree = (refactorRecord?.details as { review_tree_state_sha256?: string } | undefined)?.review_tree_state_sha256;
+            assert.match(String(refactorTree), /^[a-f0-9]{64}$/u);
+            await passFreshReview(task, 'test', {
+                failure: { finding: 'The helper in tests/helpers/render.ts:1 hides a failed assertion.', file: FILES[1] }
+            });
+            fs.appendFileSync(path.join(task.repoRoot, FILES[0]), '// first production fix\n');
+            fs.appendFileSync(path.join(task.repoRoot, FILES[1]), '// first helper fix\n');
+            rebindRulePackIfOffered(task);
+            let route = resolveNextStepAfterEffects(task.taskId, task.repoRoot);
+            assert.equal(route.next_gate, 'restart-review-cycle', route.reason);
+            await runOfferedRestart(task, route.commands[0].command);
+            const first = readCycleAuthority(task).authoritative_review_decision;
+            assert.equal(first.lane_decisions.find((lane) => lane.review_type === 'refactor')?.mode, 'DELTA',
+                JSON.stringify(first.lane_decisions));
+
+            await buildContext(task, 'code');
+            await passFreshReview(task, 'code', {
+                failure: { finding: 'The total in src/total.ts:1 still rounds down.', file: FILES[0] }
+            });
+            fs.appendFileSync(path.join(task.repoRoot, FILES[0]), '// second production fix\n');
+            rebindRulePackIfOffered(task);
+            route = resolveNextStepAfterEffects(task.taskId, task.repoRoot);
+            assert.equal(route.next_gate, 'restart-review-cycle', route.reason);
+            await runOfferedRestart(task, route.commands[0].command);
+            const secondCycle = readCycleAuthority(task);
+            const second = secondCycle.authoritative_review_decision;
+            assert.equal(second.lane_decisions.find((lane) => lane.review_type === 'refactor')?.mode, 'DELTA',
+                JSON.stringify(second.lane_decisions));
+            assert.equal(second.lane_decisions.find((lane) => lane.review_type === 'test')?.mode, 'FULL',
+                'the earlier failed lane is not treated as a passed carried review');
+            assert.equal(secondCycle.authoritative_review_classification.source, 'delta');
+            if (secondCycle.authoritative_review_classification.source === 'delta') {
+                const delta = secondCycle.authoritative_review_classification.delta;
+                const refactorDelta = delta.lane_deltas?.refactor;
+                assert.ok(refactorDelta);
+                assert.equal(refactorDelta.baseline.review_tree_state_sha256, refactorTree);
+                assert.notEqual(refactorDelta.baseline.review_tree_state_sha256, delta.baseline.review_tree_state_sha256);
+                assert.deepEqual(refactorDelta.changed_files, FILES);
+                const forged = structuredClone(secondCycle.authoritative_review_classification);
+                forged.delta.lane_deltas!.refactor.baseline.review_tree_state_sha256 = '0'.repeat(64);
+                const forgedLane = forged.delta.lane_deltas!.refactor;
+                const { classification_sha256: _laneHash, ...lanePayload } = forgedLane;
+                forgedLane.classification_sha256 = sha256RedactedJsonPayload(lanePayload);
+                const { classification_sha256: _parentHash, ...parentPayload } = forged.delta;
+                forged.delta.classification_sha256 = sha256RedactedJsonPayload(parentPayload);
+                const forgedDecision = structuredClone(second);
+                forgedDecision.classification_sha256 = forged.delta.classification_sha256;
+                const { decision_sha256: _decisionHash, ...decisionPayload } = forgedDecision;
+                forgedDecision.decision_sha256 = sha256RedactedJsonPayload(decisionPayload);
+                assert.throws(() => buildAuthenticatedRemediationReviewExecution({ taskId: task.taskId, reviewType: 'refactor',
+                    preflightSha256: fileSha256(task.preflightPath)!, fullReviewScope: delta.scope.full_review_scope,
+                    authoritativeDecision: forgedDecision, authoritativeClassification: forged,
+                    persistedDecisionSha256: forgedDecision.decision_sha256 }));
+            }
+            await buildContext(task, 'code');
+            await passFreshReview(task, 'code');
+            await buildContext(task, 'security');
+            await buildContext(task, 'refactor');
+            assert.equal(contextMode(task, 'refactor').mode, 'DELTA');
+            const context = JSON.parse(fs.readFileSync(path.join(task.reviewsRoot, `${task.taskId}-refactor-review-context.json`), 'utf8')) as {
+                review_execution: { base: { review_tree_state_sha256: string }; delta: { required_delta_targets: string[] } };
+            };
+            assert.equal(context.review_execution.base.review_tree_state_sha256, refactorTree);
+            assert.deepEqual(context.review_execution.delta.required_delta_targets, FILES);
+        } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
+    });
+
+    it('requires FULL for a carried lane when the cumulative changes exceed the DELTA bound', { concurrency: false }, async () => {
+        const task = await seedTask('T-958-carried-large-cumulative', { modePolicy: true, matchingTaskTitle: true });
+        try {
+            for (const lane of ['code', 'security', 'refactor']) await passFreshReview(task, lane);
+            await passFreshReview(task, 'test', {
+                failure: { finding: 'The helper in tests/helpers/render.ts:1 hides a failed assertion.', file: FILES[1] }
+            });
+            fs.appendFileSync(path.join(task.repoRoot, FILES[0]), '// first production fix\n');
+            fs.appendFileSync(path.join(task.repoRoot, FILES[1]), Array.from({ length: 120 }, (_, i) => `// helper change ${i}\n`).join(''));
+            rebindRulePackIfOffered(task);
+            let route = resolveNextStepAfterEffects(task.taskId, task.repoRoot);
+            assert.equal(route.next_gate, 'restart-review-cycle', route.reason);
+            await runOfferedRestart(task, route.commands[0].command);
+            assert.equal(readCycleAuthority(task).authoritative_review_decision.lane_decisions.find((lane) => lane.review_type === 'refactor')?.mode,
+                'DELTA');
+            await buildContext(task, 'code');
+            await passFreshReview(task, 'code', {
+                failure: { finding: 'The total in src/total.ts:1 still rounds down.', file: FILES[0] }
+            });
+            fs.appendFileSync(path.join(task.repoRoot, FILES[0]), Array.from({ length: 120 }, (_, i) => `// production change ${i}\n`).join(''));
+            rebindRulePackIfOffered(task);
+            route = resolveNextStepAfterEffects(task.taskId, task.repoRoot);
+            assert.equal(route.next_gate, 'restart-review-cycle', route.reason);
+            await runOfferedRestart(task, route.commands[0].command);
+            const decision = readCycleAuthority(task).authoritative_review_decision;
+            assert.equal(decision.lane_decisions.find((lane) => lane.review_type === 'code')?.mode, 'DELTA');
+            assert.equal(decision.lane_decisions.find((lane) => lane.review_type === 'refactor')?.mode, 'FULL');
+        } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
     });
 
     it('measures a later small fix against a review an earlier restart kept, in DELTA', { concurrency: false }, async () => {
