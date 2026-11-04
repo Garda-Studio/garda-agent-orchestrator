@@ -2,7 +2,7 @@ import { collectImmutableTimelineEvents as collectOrderedTimelineEvents } from '
 import * as path from 'node:path';
 
 import { buildTaskPlanDiagnostics } from '../diagnostics/task-plan-diagnostics';
-import { getHandshakeEvidence } from '../diagnostics/handshake-diagnostics';
+import { readStartupEvidenceRecovery } from '../diagnostics/startup-evidence-recovery';
 import type { TaskModeArtifact } from '../task-mode/task-mode-contracts';
 import {
     type TimelineEventEntry
@@ -18,7 +18,8 @@ import {
 
 export interface StartupCycleReadiness {
     ready: boolean;
-    nextGate: 'load-rule-pack' | 'handshake-diagnostics' | 'shell-smoke-preflight' | 'startup-evidence-recovery' | null;
+    nextGate: 'load-rule-pack' | 'handshake-diagnostics' | 'shell-smoke-preflight' | 'restart-coherent-cycle'
+        | 'startup-evidence-recovery' | null;
     title: string;
     reason: string;
 }
@@ -231,19 +232,17 @@ export function readStartupCycleReadiness(
         };
     }
     if (!isPassedStartupDiagnostic(latestShellSmoke)) {
-        // A shell-smoke failure caused by lost handshake bytes cannot be fixed by
-        // retrying shell-smoke. Preserve the evidence under the startup policy.
-        const handshakeEvidence = getHandshakeEvidence(repoRoot, taskId, { taskModePath, timelinePath });
-        if ([
-            'EVIDENCE_FILE_MISSING', 'EVIDENCE_INVALID_JSON', 'EVIDENCE_TASK_MISMATCH',
-            'EVIDENCE_SOURCE_INVALID', 'EVIDENCE_TIMELINE_UNBOUND'
-        ].includes(handshakeEvidence.evidence_status)) {
+        // A shell-smoke failure caused by lost handshake bytes cannot be fixed by retrying shell-smoke:
+        // Garda rebuilds the startup chain itself (or hands off when the timeline cannot prove it).
+        const recovery = readStartupEvidenceRecovery({ repoRoot, taskId, taskModePath, timelinePath });
+        if (recovery?.lostEvidence.includes('handshake')) {
             return {
                 ready: false,
-                nextGate: 'startup-evidence-recovery',
-                title: 'Recover lost or corrupt startup evidence with the operator.',
-                reason: `${handshakeEvidence.violations.join(' ')} ` +
-                    'Garda does not regenerate startup evidence silently. Ask the operator to preserve the task evidence and source work, reset the task (garda gate task-reset), then enter it again.'
+                nextGate: recovery.nextGate,
+                title: recovery.recoverable
+                    ? 'Rebuild lost or corrupt startup evidence.'
+                    : 'Recover lost or corrupt startup evidence with the operator.',
+                reason: `${recovery.violations.join(' ')} ${recovery.guidance}`
             };
         }
         return {

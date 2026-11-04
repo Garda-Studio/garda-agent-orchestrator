@@ -9,6 +9,13 @@ import {
     getShellSmokeEvidenceViolations
 } from '../../../../gates/diagnostics/shell-smoke-preflight';
 import * as gateHelpers from '../../../../gates/shared/helpers';
+import {
+    readStartupEvidenceRecovery,
+    type StartupEvidenceRecovery
+} from '../../../../gates/diagnostics/startup-evidence-recovery';
+import { buildCoherentCycleRestartCommand } from '../../../../gates/completion/completion-reporting';
+import { buildGateCommandPrefix } from '../task-mode/task-mode-command-format';
+import { buildNextStepRecoveryCommand } from '../compile/compile-flow-shared-evidence';
 import { forEachJsonlLine } from '../../../../gate-runtime/task-events';
 import {
     computeOptionalSkillTaskTextSha256,
@@ -122,8 +129,8 @@ export function evaluateGateFlowStartupDiagnostics(params: {
     taskId: string;
     taskModePath?: string;
     timelinePath: string;
-    /** Describe which part of the cycle was already bound to the lost startup evidence. */
-    stage?: 'before-preflight' | 'after-preflight';
+    /** The preflight a coherent-cycle restart starts from when the lost evidence is behind the current preflight. */
+    preflightPath?: string | null;
 }): string[] {
     const handshakeEvidence = getHandshakeEvidence(params.repoRoot, params.taskId, {
         taskModePath: params.taskModePath || '',
@@ -137,12 +144,38 @@ export function evaluateGateFlowStartupDiagnostics(params: {
         ...getShellSmokeEvidenceViolations(shellSmokeEvidence)
     ];
     if (violations.length === 0) return violations;
-    // Lost or corrupt startup evidence is never regenerated silently; name the one way out.
-    return [...violations, (params.stage === 'after-preflight'
-        ? 'The current preflight was classified against this startup evidence. '
-        : 'The startup sequence may already be recorded in this cycle; repeating handshake-diagnostics would invalidate its shell-smoke binding. ')
-        + 'Garda does not regenerate startup evidence silently. '
-        + 'Ask the operator to preserve the task evidence and source work, reset the task (garda gate task-reset), then enter it again.'];
+    const recovery = readStartupEvidenceRecovery({
+        repoRoot: params.repoRoot,
+        taskId: params.taskId,
+        taskModePath: params.taskModePath,
+        timelinePath: params.timelinePath,
+        handshakeEvidence,
+        shellSmokeEvidence
+    });
+    if (!recovery) return violations;
+    return [...violations, `${recovery.guidance}${formatStartupEvidenceRecoveryCommands(recovery, params)}`];
+}
+
+/** Exact commands for the route the shared startup-evidence check selected; the navigator names the same route. */
+function formatStartupEvidenceRecoveryCommands(
+    recovery: StartupEvidenceRecovery,
+    params: { repoRoot: string; taskId: string; taskModePath?: string; preflightPath?: string | null }
+): string {
+    if (!recovery.recoverable) return '';
+    const gateCommand = (gate: string): string => `${buildGateCommandPrefix(params.repoRoot)} gate ${gate} `
+        + `--task-id "${params.taskId}" --repo-root "."`;
+    if (recovery.nextGate === 'handshake-diagnostics') {
+        return ` Commands: ${gateCommand('handshake-diagnostics')} ; ${gateCommand('shell-smoke-preflight')} ; `
+            + `${buildNextStepRecoveryCommand(params.repoRoot, params.taskId)}`;
+    }
+    if (recovery.nextGate === 'shell-smoke-preflight') {
+        return ` Commands: ${gateCommand('shell-smoke-preflight')} ; ${buildNextStepRecoveryCommand(params.repoRoot, params.taskId)}`;
+    }
+    const preflightPath = String(params.preflightPath || '').trim();
+    return preflightPath
+        ? ` Command: ${buildCoherentCycleRestartCommand(params.repoRoot, params.taskId, gateHelpers.normalizePath(preflightPath),
+            String(params.taskModePath || '').trim() || null, null, null)}`
+        : ` Run ${buildNextStepRecoveryCommand(params.repoRoot, params.taskId)} for the exact restart-coherent-cycle command.`;
 }
 
 export function evaluateGateFlowOptionalSkillSelection(params: {

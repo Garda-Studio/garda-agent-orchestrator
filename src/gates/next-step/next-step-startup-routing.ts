@@ -247,6 +247,8 @@ export interface NextStepStartupRouteOptions {
     handshakeDiagnosticsCommand: string;
     shellSmokePreflightPassed: boolean;
     shellSmokePreflightCommand: string;
+    /** Built only when lost startup evidence after preflight routes the coherent-cycle restart. */
+    coherentCycleRestartCommand?: () => string;
     protectedManifestRecovery?: { recovered: boolean; reason: string; command: string } | null;
     failedPublicationRecovery?: { reason: string; command: string } | null;
     /** Evaluated only where re-entry would otherwise be recommended, so ordinary routing does no extra work. */
@@ -262,6 +264,9 @@ function commandForStartupCycleGate(
     }
     if (readiness.nextGate === 'handshake-diagnostics') {
         return buildCommand('Run handshake diagnostics', options.handshakeDiagnosticsCommand);
+    }
+    if (readiness.nextGate === 'restart-coherent-cycle' && options.coherentCycleRestartCommand) {
+        return buildCommand('Restart coherent cycle', options.coherentCycleRestartCommand());
     }
     return buildCommand('Run shell smoke preflight', options.shellSmokePreflightCommand);
 }

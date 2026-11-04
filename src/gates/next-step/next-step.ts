@@ -174,6 +174,10 @@ import {
     readStartupCycleReadiness
 } from './next-step-startup-readiness';
 import {
+    readStartupEvidenceRecovery,
+    startupEvidenceFileMayBeLost
+} from '../diagnostics/startup-evidence-recovery';
+import {
     buildNextStepTaskStartGuidance,
     type NextStepTaskStartGuidanceSummary
 } from './next-step-task-start-guidance';
@@ -420,6 +424,8 @@ const CLOSED_CYCLE_REVIEW_PHASE_GATES: ReadonlySet<string> = new Set([
     'build-review-context', 'record-review-routing', 'prepare-reviewer-launch', 'record-reviewer-delegation-started',
     'complete-reviewer-launch', 'record-reviewer-launch-failed', 'record-review-result', 'restart-review-cycle'
 ]);
+/** Gates that verify the startup evidence files (handshake and shell smoke) before they act. */
+const STARTUP_EVIDENCE_VERIFYING_GATES: ReadonlySet<string> = new Set(['classify-change', 'compile-gate', 'completion-gate']);
 export type { NextStepQualityChecklistSummary } from './next-step-quality-checklist-readiness';
 import {
     buildDocImpactCommandPlan,
@@ -3261,11 +3267,44 @@ export function resolveNextStepDecisionRoute(
                 }))]
         };
     };
+    const handshakeDiagnosticsCommand = `${cliPrefix} gate handshake-diagnostics --task-id "${taskId}" --repo-root "."`;
+    const shellSmokePreflightCommand = `${cliPrefix} gate shell-smoke-preflight --task-id "${taskId}" --repo-root "."`;
+    const startupEvidenceRestartCommand = (): string => buildCoherentCycleRestartCommand(
+        repoRoot, taskId, preflightCommandPath, taskModePath, null, null, {
+            requiresOperatorConfirmation: taskMode?.orchestrator_work === true || taskMode?.workflow_config_work === true,
+            taskIntent: taskEntry?.title || getStringField(taskMode, 'task_summary', taskId)
+        });
+    // classify-change, compile-gate and completion-gate verify the startup evidence files. Lost or corrupt startup
+    // evidence is rebuilt by Garda instead of letting that gate refuse (operator decision 2026-11-04). Evaluated only
+    // when one of these gates is about to be named, so other routes do no extra work.
+    const lostStartupEvidenceRoute = (route: NextStepDecisionRoutePayload): NextStepDecisionRoutePayload => {
+        if (!route.nextGate || !STARTUP_EVIDENCE_VERIFYING_GATES.has(route.nextGate)
+            || !startupEvidenceFileMayBeLost(reviewsRoot, taskId, taskEventsPath)) return route;
+        const recovery = readStartupEvidenceRecovery({ repoRoot, taskId, taskModePath, timelinePath: taskEventsPath });
+        if (!recovery) return route;
+        const reason = `${recovery.violations.join(' ')} ${recovery.guidance} `
+            + `('${route.nextGate}' would refuse on this startup evidence.)`;
+        if (!recovery.recoverable) {
+            return {
+                status: 'BLOCKED', nextGate: 'startup-evidence-recovery',
+                title: 'Recover lost or corrupt startup evidence with the operator.', reason, commands: []
+            };
+        }
+        const command = recovery.nextGate === 'restart-coherent-cycle'
+            ? buildCommand('Restart coherent cycle', startupEvidenceRestartCommand())
+            : recovery.nextGate === 'handshake-diagnostics'
+                ? buildCommand('Run handshake diagnostics', handshakeDiagnosticsCommand)
+                : buildCommand('Run shell smoke preflight', shellSmokePreflightCommand);
+        return {
+            status: 'BLOCKED', nextGate: recovery.nextGate,
+            title: 'Rebuild lost or corrupt startup evidence.', reason, commands: [command]
+        };
+    };
     const buildDecisionRouteResult = (
         candidate: NextStepDecisionRoutePayload,
         overrides: { qualityChecklist?: NextStepQualityChecklistSummary | null } = {}
     ): NextStepResult => {
-        const route = closedReviewCycleRoute(candidate);
+        const route = lostStartupEvidenceRoute(closedReviewCycleRoute(candidate));
         return buildResult({
         ...resultBase,
         status: route.status,
@@ -3766,8 +3805,6 @@ export function resolveNextStepDecisionRoute(
         && (!preflight || !effectiveStrictPreGuardWorkspaceReadiness.ready || preflightBytesChanged)
         ? readLostPreflightSnapshot(repoRoot, taskId, preflightPath) : null;
     const taskEntryRulePackCommand = buildTaskEntryRulePackCommand(repoRoot, cliPrefix, taskId, taskMode, taskModePath);
-    const handshakeDiagnosticsCommand = `${cliPrefix} gate handshake-diagnostics --task-id "${taskId}" --repo-root "."`;
-    const shellSmokePreflightCommand = `${cliPrefix} gate shell-smoke-preflight --task-id "${taskId}" --repo-root "."`;
     const startupCycleReadiness = !lostPreflight && pendingPreflightRefresh?.nextGate === 'load-rule-pack' ? {
         ready: false,
         nextGate: 'load-rule-pack' as const,
@@ -3796,7 +3833,8 @@ export function resolveNextStepDecisionRoute(
         handshakeDiagnosticsPassed: isGatePassed(summary, 'handshake-diagnostics'),
         handshakeDiagnosticsCommand,
         shellSmokePreflightPassed: isGatePassed(summary, 'shell-smoke-preflight'),
-        shellSmokePreflightCommand
+        shellSmokePreflightCommand,
+        coherentCycleRestartCommand: startupEvidenceRestartCommand
     });
     if (!startupRoute) {
         const attachedPlanFailure = readAttachedTaskPlanIntegrityFailure(repoRoot, taskId, taskMode);
@@ -5816,14 +5854,15 @@ export function resolveNextStepDecisionRoute(
             completionCommand: buildCompletionGateCommand(repoRoot, cliPrefix, taskId, preflightCommandPath, taskModePath)
         }
     });
-    const postReviewDecision = selectProjectedDecisionRoute(
+    const selectedPostReviewDecision = selectProjectedDecisionRoute(
         'post-review',
         'normal',
         postReviewLifecycleDecisionRoute
     );
-    if (!postReviewDecision) {
+    if (!selectedPostReviewDecision) {
         throw new Error('Post-review lifecycle decision route is required.');
     }
+    const postReviewDecision = lostStartupEvidenceRoute(selectedPostReviewDecision);
     return buildResult({
         ...resultBase,
         status: postReviewDecision.status,
