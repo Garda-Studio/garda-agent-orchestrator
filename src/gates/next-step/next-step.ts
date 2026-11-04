@@ -4652,7 +4652,7 @@ export function resolveNextStepDecisionRoute(
     // evidence of this review only, recovered by Garda through the evidence-only restart, never a task reset.
     const lostHistoryReviewType = requiredReviewTypes.find(reviewType => lostCurrentResultReviewTypes.includes(reviewType));
     if (lostHistoryReviewType && preflight) {
-        const lostHistoryTaskIntent = taskEntry?.title || getStringField(taskMode, 'task_summary', taskId);
+        const lostHistoryTaskIntent = restartTaskIntent;
         const lostHistoryRoute = finalizeReviewEvidenceOnlyRestartRoute({
             status: 'BLOCKED' as const,
             nextGate: 'restart-review-cycle',
@@ -5513,7 +5513,7 @@ export function resolveNextStepDecisionRoute(
                             + `Record that result before recovering the lost '${reviewType}' context.`,
                         commands: [buildCommand('Record the finished review', finished.command)]
                     };
-                    const taskIntent = taskEntry?.title || getStringField(taskMode, 'task_summary', taskId);
+                    const taskIntent = restartTaskIntent;
                     return finalizeReviewEvidenceOnlyRestartRoute({
                         status: 'BLOCKED', nextGate: 'restart-review-cycle',
                         title: `Recover the lost '${reviewType}' review context.`,

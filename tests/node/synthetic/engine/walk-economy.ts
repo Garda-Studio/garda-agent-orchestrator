@@ -8,18 +8,25 @@ import type { WalkResult, WalkReview, WalkScenario, WalkStep } from './navigator
  */
 
 export type ReviewMode = 'FULL' | 'DELTA';
-type LaneState = 'pending' | 'unrecorded' | 'passed';
+type LaneState = 'pending' | 'in-flight' | 'unrecorded' | 'passed';
 
 /** What a sweep edit disturbance writes. The bound derives the fix's files, lines and reach from it. */
 export const SWEEP_EDITS = Object.freeze({
     'edit-production': { path: 'src/app.ts', append: '\n// synthetic disturbance\n', role: 'production' },
+    'edit-production-large': { path: 'src/app.ts', append: '\n' + '// synthetic production change\n'.repeat(241), role: 'production' },
     'edit-test': { path: 'tests/app.test.ts', append: '\n// synthetic disturbance\n', role: 'test' },
-    'edit-document': { path: 'docs/guide.md', append: '\n// synthetic disturbance\n', role: 'document' }
+    'edit-document': { path: 'docs/guide.md', append: '\n// synthetic disturbance\n', role: 'document' },
+    'edit-test-large': { path: 'tests/app.test.ts', append: '\n' + '// synthetic test change\n'.repeat(51), role: 'test' },
+    'add-test-file': { path: 'tests/added.test.ts', append: 'import test from "node:test";\ntest("added coverage", () => undefined);\n', role: 'new-test' },
+    'edit-shared-test-helper': { path: 'tests/helpers/render.ts', append: '\n// synthetic helper change\n', role: 'test-helper' },
+    'add-production-file': { path: 'src/added.ts', append: 'export const added = true;\n', role: 'new-production' },
+    'edit-protected': { path: 'src/auth/session.ts', append: '\n// synthetic protected change\n', role: 'protected' }
 } as const);
 type SweepEditKind = keyof typeof SWEEP_EDITS;
 
 export const ECONOMY_RULES = Object.freeze({
     'not-run': 'Review has not run yet: FULL, as planned.',
+    'in-flight': 'The edit reached an unfinished review: its reviewed tree cannot yet be authenticated, so a fresh review is FULL.',
     'first-review': 'A review first required after a criteria change, a change of the task\'s files, or an edit that reaches its scope '
         + 'has not run yet: one FULL.',
     untouched: 'Nothing reached the review (no code, criteria or evidence of it changed): kept, not repeated.',
@@ -28,6 +35,8 @@ export const ECONOMY_RULES = Object.freeze({
         + 'task did not require stays unlaunched.',
     'small-fix': 'Passed review (or a finished one not yet recorded), small fix inside its scope: DELTA.',
     'large-fix': 'Passed review (or a finished one not yet recorded), large fix inside its scope: FULL.',
+    'scope-expansion': 'A non-test, non-document file enters the task scope: everything FULL.',
+    'protected-owner': 'A protected area changed: its owning review runs FULL; other reached reviews follow their own fix rules.',
     criteria: 'Task criteria or review policy changed: everything FULL.',
     'broken-report': 'Broken reviewer report: the same open reviewer corrects it; no new launch.',
     'lost-evidence': 'Lost or broken review evidence, no code change: only that lane and lanes depending on it repeat. The rule names no mode.',
@@ -63,7 +72,8 @@ const WIDEST_ANSWER = Object.freeze({ repeats: 1, modes: Object.freeze(['FULL', 
 
 export interface EconomyFacts {
     /** Every undisturbed review with the step that launched it and the step that recorded its result. */
-    reviews: Array<{ lane: string; mode: string; launched: number; recorded: number | null; prepared?: number | null }>;
+    reviews: Array<{ lane: string; mode: string; launched: number; completed?: number | null; recorded: number | null;
+        prepared?: number | null }>;
     /** Files the baseline's reviews covered: a fix that keeps this list can be small. */
     scope: string[];
     /** A declared graph only: an implied graph controls launch order and re-opens nothing. */
@@ -73,7 +83,7 @@ export interface EconomyFacts {
 export interface LaneBound {
     lane: string;
     state: LaneState;
-    /** Launches of this lane the baseline still plans from the injection on; their mode is not judged. */
+    /** Launches of this lane the baseline still plans from the injection on, including their expected modes. */
     planned: Array<{ mode: string }>;
     /** Launches the rules allow on top of the planned ones, and their modes. */
     repeats: number;
@@ -88,7 +98,7 @@ export interface LaneBound {
 }
 
 export interface EconomyExcess {
-    kind: 'extra-launch' | 'full-where-delta';
+    kind: 'extra-launch' | 'full-where-delta' | 'delta-where-full' | 'unknown-mode';
     lane: string;
     review: WalkReview;
     rule: EconomyRule;
@@ -125,12 +135,14 @@ export function economyFacts(scenario: Pick<WalkScenario, 'dependencyGraph' | 'e
         || Object.values(scenario.failureAttempts ?? {}).some(attempts => attempts.length > 0)) return undefined;
     const reviews = result.reviews.map(review => {
         const launched = review.step ?? -1;
-        const recorded = result.steps.find(step => step.index > launched && step.gate === 'record-review-result'
+        const completed = review.completed === undefined ? launched : review.completed;
+        const recorded = completed === null ? undefined : result.steps.find(step => step.index > completed && step.gate === 'record-review-result'
             && step.route?.endsWith('/' + review.lane) && !step.exitCode);
         // The step whose prepare-reviewer-launch handed the reviewer its inputs; from then on the reviewer reads them.
         const prepared = result.steps.filter(step => step.index < launched && step.gate === 'prepare-reviewer-launch'
             && step.route?.endsWith('/' + review.lane) && !step.exitCode).at(-1);
-        return { lane: review.lane, mode: review.mode, launched, recorded: recorded?.index ?? null,
+        return { lane: review.lane, mode: review.mode, launched,
+            ...(review.completed === undefined ? {} : { completed: review.completed }), recorded: recorded?.index ?? null,
             ...(prepared ? { prepared: prepared.index } : {}) };
     });
     return { reviews, scope: [...new Set([...scenario.edits, ...scenario.fix ?? []].map(edit => edit.path))].sort(),
@@ -148,7 +160,10 @@ function changedLines(text: string): number {
 function reachedLanes(kinds: readonly SweepEditKind[]): string[] {
     return [...new Set(kinds.flatMap(kind => {
         const edit = SWEEP_EDITS[kind];
-        if (edit.role === 'production') return ['code', 'test'];
+        if (edit.role === 'production' || edit.role === 'new-production') return ['code', 'test'];
+        if (edit.role === 'protected') return ['code', 'security', 'test'];
+        if (edit.role === 'test-helper') return ['refactor', 'test'];
+        if (edit.role === 'new-test') return ['test'];
         if (edit.role === 'test') return changedLines(edit.append) > CONTRACT.testRefactorChangedLinesThreshold ? ['refactor', 'test'] : ['test'];
         return [];
     }))];
@@ -156,10 +171,10 @@ function reachedLanes(kinds: readonly SweepEditKind[]): string[] {
 
 function isSmallFix(kinds: readonly SweepEditKind[], scope: readonly string[], consecutiveDeltas: number): boolean {
     const edits = kinds.map(kind => SWEEP_EDITS[kind]).filter(edit => edit.role !== 'document');
-    // Every sweep edit appends to a file that exists before the task, so "edits only" holds; documents never count.
     return new Set(edits.map(edit => edit.path)).size <= CONTRACT.maxDeltaChangedFiles
         && edits.reduce((sum, edit) => sum + changedLines(edit.append), 0) <= CONTRACT.maxDeltaChangedLines
-        && edits.every(edit => scope.includes(edit.path))
+        && edits.every(edit => edit.role === 'new-test' || edit.role === 'test-helper' || scope.includes(edit.path))
+        && edits.every(edit => edit.role !== 'new-production')
         && consecutiveDeltas < CONTRACT.maxConsecutiveDeltaReviews;
 }
 
@@ -201,6 +216,7 @@ function dependents(lane: string, dependencies: EconomyFacts['dependencies']): s
 function laneState(lane: string, step: number, facts: EconomyFacts): LaneState {
     const started = facts.reviews.filter(review => review.lane === lane && review.launched < step).at(-1);
     if (!started) return 'pending';
+    if (started.completed !== undefined && (started.completed === null || started.completed >= step)) return 'in-flight';
     return started.recorded !== null && started.recorded < step ? 'passed' : 'unrecorded';
 }
 
@@ -223,8 +239,11 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
     const fixKinds = parsed.flatMap(entry => entry.kind in SWEEP_EDITS && SWEEP_EDITS[entry.kind as SweepEditKind].role !== 'document'
         ? [entry.kind as SweepEditKind] : []);
     const reached = new Set(reachedLanes(fixKinds));
-    const scopeChanged = fixKinds.some(kind => !facts.scope.includes(SWEEP_EDITS[kind].path));
-    const criteria = parsed.some(entry => entry.kind === 'change-criteria');
+    const scopeChanged = fixKinds.some(kind => {
+        const edit = SWEEP_EDITS[kind];
+        return edit.role === 'new-production' || (edit.role === 'production' || edit.role === 'protected') && !facts.scope.includes(edit.path);
+    });
+    const criteria = parsed.some(entry => entry.kind === 'change-criteria' || entry.kind === 'change-policy');
     const onlyDocuments = parsed.some(entry => entry.kind === 'edit-document') && !fixKinds.length;
     const baselineLanes = [...new Set(facts.reviews.map(review => review.lane))];
     const lost = new Set<string>(), broken = new Set<string>(), lostRecorded = new Set<string>();
@@ -253,7 +272,11 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
             // Which lanes a changed file set or changed criteria require is review policy, not a repeat rule: such a
             // first review runs once in FULL. Within the reviewed files only an edit that reaches the lane can require it.
             return criteria || scopeChanged || reached.has(lane) ? { ...keep('first-review'), planned: [{ mode: 'FULL' }],
-                required: Number((firstRequired?.includes(lane) ?? false) || lane === 'code' && fixKinds.includes('edit-production')),
+                required: Number((firstRequired?.includes(lane) ?? false) || lane === 'code' && fixKinds.some(kind => {
+                    const role = SWEEP_EDITS[kind].role;
+                    return role === 'production' || role === 'new-production' || role === 'protected';
+                }) || lane === 'test' && fixKinds.some(kind => ['add-test-file', 'edit-test-large', 'edit-shared-test-helper'].includes(kind))
+                    || lane === 'security' && fixKinds.includes('edit-protected')),
                 requiredMode: 'FULL' }
                 : keep(fixKinds.length ? 'outside-scope' : 'untouched');
         }
@@ -268,6 +291,7 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
         const strict = ((): LaneBound => {
             if (criteria) return { ...keep('criteria'), repeats: 1, required: Number(stillRequired), requiredMode: 'FULL', modes: ['FULL'] };
             if (reset) return { ...keep('reset'), repeats: 1, required: Number(stillRequired), modes: ['FULL'] };
+            if (scopeChanged) return { ...keep('scope-expansion'), repeats: 1, required: 1, modes: ['FULL'] };
             const lostRequired = lostRecorded.has(lane) ? 1 : 0;
             if (lost.has(lane) && fixKinds.length) return { ...keep('lost-evidence-with-fix'), repeats: 1,
                 required: Math.max(lostRequired, Number(reached.has(lane))), modes: ['FULL'] };
@@ -276,6 +300,10 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
                 return { ...keep('lost-evidence'), repeats: 1, required: lostRequired, modes: ['FULL', 'DELTA'] };
             }
             if (reached.has(lane)) {
+                if (state === 'in-flight') return { ...keep('in-flight'), repeats: 1, required: 1, modes: ['FULL'] };
+                if (lane === 'security' && fixKinds.includes('edit-protected')) {
+                    return { ...keep('protected-owner'), repeats: 1, required: 1, modes: ['FULL'] };
+                }
                 const before = facts.reviews.filter(review => review.lane === lane && review.launched < step).reverse();
                 const deltas = before.findIndex(review => review.mode !== 'DELTA');
                 return isSmallFix(fixKinds, facts.scope, deltas < 0 ? before.length : deltas)
@@ -300,12 +328,11 @@ function describeAllowed(bound: LaneBound): string {
 }
 
 /**
- * Judges one DONE sweep variant; null when it carries no baseline facts or did not reach DONE.
- * Only an extra launch or a FULL where the rules allow DELTA is excess; DELTA where FULL is required is under-review.
+ * Judges launches in every terminal variant. Only a DONE walk can be missing a future required launch.
  */
 export function judgeReviewEconomy(result: Pick<WalkResult, 'outcome' | 'reviews' | 'sweep'> & Partial<Pick<WalkResult, 'events'>>): EconomyVerdict | null {
     const sweep = result.sweep;
-    if (!sweep?.economy || result.outcome !== 'done') return null;
+    if (!sweep?.economy) return null;
     const observed = result.reviews.filter(review => (review.step ?? -1) >= sweep.step);
     const classified = result.events?.filter(event => event.type === 'PREFLIGHT_CLASSIFIED'
         && event.details.required_reviews && typeof event.details.required_reviews === 'object'
@@ -321,18 +348,29 @@ export function judgeReviewEconomy(result: Pick<WalkResult, 'outcome' | 'reviews
         const launches = laneLaunches.slice(bound.planned.length);
         const requiredLaunches = bound.rule === 'not-run' || bound.rule === 'first-review' ? laneLaunches : launches;
         const qualifying = bound.requiredMode ? requiredLaunches.filter(review => review.mode === bound.requiredMode) : requiredLaunches;
-        if (qualifying.length < bound.required) {
+        if (result.outcome === 'done' && qualifying.length < bound.required) {
             missed.push({ kind: 'missed-review', lane: bound.lane, rule: bound.rule, required: bound.required, launched: qualifying.length,
                 ...(bound.requiredMode ? { requiredMode: bound.requiredMode } : {}) });
         }
         const open = bound.questions.length > 0;
         const widest = open ? WIDEST_ANSWER : bound;
         let undecided = 0;
+        laneLaunches.slice(0, bound.planned.length).forEach((review, index) => {
+            const expected = bound.planned[index].mode;
+            const kind = review.mode !== 'FULL' && review.mode !== 'DELTA' ? 'unknown-mode'
+                : review.mode === 'DELTA' && expected === 'FULL' ? 'delta-where-full'
+                    : review.mode === 'FULL' && expected === 'DELTA' ? 'full-where-delta' : null;
+            if (kind) excess.push({ kind, lane: bound.lane, review, rule: bound.rule, allowed: 'planned ' + expected + ' launch' });
+        });
         launches.forEach((review, index) => {
             const allowed = describeAllowed(bound);
+            if (review.mode !== 'FULL' && review.mode !== 'DELTA') excess.push({ kind: 'unknown-mode', lane: bound.lane, review, rule: bound.rule, allowed });
             if (index >= widest.repeats) excess.push({ kind: 'extra-launch', lane: bound.lane, review, rule: bound.rule, allowed });
-            else if (review.mode === 'FULL' && !widest.modes.includes('FULL')) excess.push({ kind: 'full-where-delta', lane: bound.lane, review, rule: bound.rule, allowed });
-            else if (open && (index >= bound.repeats || review.mode === 'FULL' && !bound.modes.includes('FULL'))) undecided += 1;
+            if (review.mode === 'DELTA' && widest.modes.length === 1 && widest.modes[0] === 'FULL') {
+                excess.push({ kind: 'delta-where-full', lane: bound.lane, review, rule: bound.rule, allowed });
+            } else if (index < widest.repeats && review.mode === 'FULL' && !widest.modes.includes('FULL')) {
+                excess.push({ kind: 'full-where-delta', lane: bound.lane, review, rule: bound.rule, allowed });
+            } else if (index < widest.repeats && open && (index >= bound.repeats || review.mode === 'FULL' && !bound.modes.includes('FULL'))) undecided += 1;
         });
         if (undecided) unjudged.push({ lane: bound.lane, questions: bound.questions, launches: undecided });
     }
@@ -379,11 +417,12 @@ export interface EconomyGroup {
 }
 export interface EconomyQuestionGroup { question: string; text: string; variants: number; examples: Array<{ scenario: string; disturbances: string; observed: string; replay: string }> }
 export interface EconomySummary {
-    /** Variants that reached DONE with baseline facts; only these are judged. */
+    /** Terminal variants with baseline facts. */
+    /** `overBound` also counts launches with an unsafe or unknown mode. */
     judged: number; withinBound: number; overBound: number; unjudged: number;
     /** Variants that kept a review the rules require to repeat. */
     missedReview: number;
-    /** Single wrong-gate variants that reached DONE: judged by walk:wrong-gate-* instead. */
+    /** Single wrong-gate variants: the report groups their whole-run checks separately. */
     wrongGate: number;
     groups: EconomyGroup[]; questions: EconomyQuestionGroup[];
     rules: typeof ECONOMY_RULES;
@@ -443,8 +482,8 @@ export function summarizeReviewEconomy(results: readonly WalkResult[]): EconomyS
 
 export function renderReviewEconomy(summary: EconomySummary): string[] {
     return ['## Review economy of disturbed variants', '',
-        summary.judged + ' variants reached DONE and were judged: ' + summary.withinBound + ' within the bound, ' + summary.overBound
-            + ' over it, ' + summary.missedReview + ' keeping a review the rules require to repeat, ' + summary.unjudged
+        summary.judged + ' terminal variants were judged: ' + summary.withinBound + ' within the bound, ' + summary.overBound
+            + ' with launch findings, ' + summary.missedReview + ' keeping a review the rules require to repeat, ' + summary.unjudged
             + ' with launches left unjudged by an operator question. ' + summary.wrongGate
             + ' single wrong-gate variants keep their walk:wrong-gate-* checks.', '',
         '| Recovery route | Disturbance | Finding | Lanes | Records | Variants | Steps | Rule | Example | Replay |', '|---|---|---|---|---:|---:|---|---|---|---|',

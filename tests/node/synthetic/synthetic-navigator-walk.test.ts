@@ -10,9 +10,9 @@ import type { StandFinding } from '../../../scripts/node-foundation/synthetic/mo
 import { compareWalk, createWalkTemplate, walkTask, walkTaskFamily, type WalkResult, type WalkScenario } from './engine/navigator-walk';
 import { buildWalkReport, renderWalkReport } from './engine/walk-report';
 import { anomalyFindings } from './engine/walk-metrics';
-import { buildSweepScenarios, sweepApplicability, type SweepInjection } from './engine/walk-sweep';
+import { buildSweepScenarios, replaySweepScenarios, sweepApplicability, type SweepInjection } from './engine/walk-sweep';
 import { WALK_SCENARIOS } from './engine/walk-scenarios';
-import { walkRunPlan } from './engine/walk-plan';
+import { matchesDisturbanceSelection, walkRunPlan } from './engine/walk-plan';
 import { EXTERNAL_NAVIGATION_SOURCES } from './engine/walk-routes';
 
 const REPORT_ROOT = path.resolve(process.env.GARDA_SYNTHETIC_WALK_REPORT || fs.mkdtempSync(path.join(os.tmpdir(), 'garda-walk-report-')));
@@ -132,7 +132,7 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
     const results = initial.results, findings = initial.findings;
     writeReport(results, findings);
     if (PLAN.runSweep) {
-        const baselineIds = ['clean-pass', 'document-only'];
+        const baselineIds = ['clean-pass', 'document-only', 'security-refactor-pass'];
         const missing = baselineIds.filter(id => !results.some(result => result.scenarioId === id));
         const extra = await execute(missing.map(baseline => ({ baseline })), jobs, 'baselines');
         results.push(...extra.results); findings.push(...extra.findings);
@@ -140,14 +140,21 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
         assert.ok(Number.isSafeInteger(seed) && seed >= 0 && seed <= 0xffffffff, 'Seed must be an unsigned 32-bit integer');
         const baselines = baselineIds.map(id => ({ scenario: WALK_SCENARIOS.find(entry => entry.id === id)!, result: results.find(result => result.scenarioId === id)! }));
         for (const baseline of baselines) assert.equal(baseline.result.outcome, 'done', 'Sweep baseline must reach DONE: ' + baseline.scenario.id);
-        const sweep = buildSweepScenarios(baselines, seed);
+        const retained = process.env.GARDA_SYNTHETIC_WALK_REPLAY_MANIFEST;
+        if (retained) assert.ok(only?.length && only.every(id => id.startsWith('sweep-')),
+            'A retained manifest requires an explicit selection of sweep IDs');
+        const sweep = retained ? replaySweepScenarios(baselines,
+            JSON.parse(fs.readFileSync(path.resolve(retained), 'utf8')) as Array<SweepInjection & { id: string }>, only!, seed)
+            : buildSweepScenarios(baselines, seed);
         fs.writeFileSync(path.join(REPORT_ROOT, 'sweep-applicability.json'), JSON.stringify(baselines.map(entry => ({ baseline: entry.scenario.id, steps: sweepApplicability(entry.result) })), null, 2));
         fs.writeFileSync(path.join(REPORT_ROOT, 'sweep-manifest.json'), JSON.stringify(sweep.map(entry => ({ id: entry.id, ...entry.injection })), null, 2));
+        const requestedKinds = PLAN.disturbance?.split(',') ?? [];
         const selected = sweep.filter(entry => (!only || only.includes(entry.id))
-            && (!PLAN.disturbance || entry.injection!.disturbances.some(disturbance => disturbance.kind === PLAN.disturbance)));
+            && matchesDisturbanceSelection(PLAN.disturbance, entry.injection!.disturbances.map(disturbance => disturbance.kind)));
         sweepPlanned = selected.length;
         assert.deepEqual(only?.filter(id => id.startsWith('sweep-') && !selected.some(entry => entry.id === id)) ?? [], [], 'Unknown sweep replay; use the seed and ID from its manifest');
-        assert.ok(!PLAN.disturbance || selected.length > 0, 'No sweep variant has disturbance ' + PLAN.disturbance);
+        for (const kind of requestedKinds) assert.ok(selected.some(entry => entry.injection!.disturbances.some(disturbance => disturbance.kind === kind)),
+            'No sweep variant has disturbance ' + kind);
         const families = new Map<string, WorkItem>();
         for (const entry of selected) {
             const injection = entry.injection!, key = injection.baseline + ':' + injection.step;

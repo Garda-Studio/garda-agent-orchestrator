@@ -17,7 +17,7 @@ import { restoreWalkCheckpoint } from '../synthetic/engine/walk-checkpoint';
 import { walkWorkspaceFingerprint, walkNonGitWorkspaceFingerprint, WalkProgressGuard } from '../synthetic/engine/walk-progress';
 import { admittedCounterState, compareWalk, fillProviderValues, inspectWalkTaskEvents, isExpectedWalkRefusal, isWalkEffectReinspection, scenarioDisturbanceLabels, WALK_PROVIDER } from '../synthetic/engine/navigator-walk';
 import { quoteProviderForCommand, usesPowerShellEnvironmentSyntax } from '../../../src/gates/next-step/next-step-lifecycle-command-builders';
-import { SAMPLE_WALK_SCENARIOS, walkRunPlan } from '../synthetic/engine/walk-plan';
+import { matchesDisturbanceSelection, SAMPLE_WALK_SCENARIOS, walkRunPlan } from '../synthetic/engine/walk-plan';
 import { WALK_SCENARIOS } from '../synthetic/engine/walk-scenarios';
 import { captureWalkOutput } from '../synthetic/engine/walk-output';
 // Loaded after navigator-walk: the guard imports next-step, which the route observer must instrument first.
@@ -503,20 +503,20 @@ test('a wrong gate may refuse, but DONE after it must keep reviews and final-cyc
         ['walk:wrong-gate-skipped:FULL_SUITE_VALIDATION_PASSED:wrong']);
     // A mistake must never cost a new review cycle, a rollback or a reset, whatever the terminal outcome.
     const blocked: WalkResult = { ...done, outcome: 'blocked', detail: 'Ask the operator to approve a new review cycle.' };
-    assert.deepEqual(ids({ ...blocked, reviewsByLane: { code: 2, test: 1 } }), ['walk:wrong-gate-extra-reviews:code:wrong']);
+    assert.deepEqual(ids({ ...blocked, reviewsByLane: { code: 2, test: 1 } }), ['walk:operator-stop:wrong-gate:wrong', 'walk:wrong-gate-extra-reviews:code:wrong']);
     assert.deepEqual(ids({ ...done, reviewsByLane: { code: 1, test: 1, security: 1 } }), ['walk:wrong-gate-extra-reviews:security:wrong']);
     assert.deepEqual(ids({ ...blocked, events: [...done.events, ...events('COHERENT_CYCLE_RESTARTED', 'TASK_RESET')] }),
-        ['walk:wrong-gate-restart:COHERENT_CYCLE_RESTARTED+TASK_RESET:wrong']);
+        ['walk:operator-stop:wrong-gate:wrong', 'walk:wrong-gate-restart:COHERENT_CYCLE_RESTARTED+TASK_RESET:wrong']);
     assert.deepEqual(ids({ ...done, events: [...events('REVIEW_CYCLE_RESTARTED'), ...done.events] }),
         ['walk:wrong-gate-restart:REVIEW_CYCLE_RESTARTED:wrong'], 'A restart beyond the baseline count is new');
     // Right after the wrong gate next-step must name the same step (or the step its legitimate work leads to).
     const elsewhere = { ...step(1), route: 'BLOCKED/load-rule-pack', gate: 'load-rule-pack' };
     assert.deepEqual(ids({ ...done, steps: [done.steps[0], elsewhere] }), ['walk:wrong-gate-not-returned:wrong']);
-    assert.deepEqual(ids({ ...blocked, steps: [done.steps[0]] }), ['walk:wrong-gate-not-returned:wrong']);
+    assert.deepEqual(ids({ ...blocked, steps: [done.steps[0]] }), ['walk:operator-stop:wrong-gate:wrong', 'walk:wrong-gate-not-returned:wrong']);
     assert.deepEqual(ids({ ...done, steps: [done.steps[0], { ...step(1), reusedPrefix: true }] }), ['walk:wrong-gate-not-returned:wrong'],
         'A shared prefix step is not the navigation after the wrong gate');
-    assert.deepEqual(ids({ ...done, reviewsByLane: { code: 1 }, outcome: 'blocked', detail: 'Ask the operator to approve a new review cycle.' }), [],
-        'Review and evidence counts are judged on DONE only; a valid refusal names its way out');
+    assert.deepEqual(ids({ ...done, reviewsByLane: { code: 1 }, outcome: 'blocked', detail: 'Ask the operator to approve a new review cycle.' }),
+        ['walk:operator-stop:wrong-gate:wrong'], 'A wrong gate must return to the workflow without asking the operator');
     const crash = { ...refused, uncaught: true, output: "TypeError: Cannot read properties of undefined (reading 'lanes')" };
     assert.deepEqual(ids({ ...done, steps: [{ ...step(0), wrongGate: crash }, step(1)] }), ['walk:wrong-gate-crashed:completion-gate:wrong:0']);
     assert.equal(isUncaughtGateError(crash.output), true);
@@ -662,7 +662,8 @@ test('a loop after reset with an already selected scope remains a loop finding',
         + 'Clean/stash unrelated changes, or rerun classify-change with --use-staged or explicit --changed-file scope after entering task mode.';
     const refused = { ...step(0), gate: 'classify-change', exitCode: 1, output };
     const loop: WalkResult = { ...result([refused]), outcome: 'loop', sweep: { ...scenario.injection!, disturbances: ['reset-task'], applied: ['reset-task'] } };
-    assert.deepEqual(compareWalk(scenario, loop).map(finding => finding.id), ['walk:outcome:loop:reset-loop']);
+    assert.deepEqual(compareWalk(scenario, loop).map(finding => finding.id),
+        ['walk:operator-stop:reset-task:reset-loop', 'walk:outcome:loop:reset-loop']);
 });
 
 test('a declared artifact loss accepts only its named refusal with a concrete operator recovery', () => {
@@ -825,6 +826,12 @@ test('a run without walk variables walks only the sample; full and sweep need an
     assert.equal(walkRunPlan({ GARDA_SYNTHETIC_WALK_ONLY: 'sweep-clean-pass-s1-dabc-seed1' }, ids).runSweep, true);
     const wrongGates = walkRunPlan({ GARDA_SYNTHETIC_WALK_DISTURBANCE: 'wrong-gate' }, ids);
     assert.deepEqual([wrongGates.disturbance, wrongGates.scenarioIds, wrongGates.runSweep], ['wrong-gate', [], true]);
+    const combined = walkRunPlan({ GARDA_SYNTHETIC_WALK_DISTURBANCE: 'edit-production,change-criteria' }, ids);
+    assert.equal(combined.disturbance, 'edit-production,change-criteria');
+    assert.equal(matchesDisturbanceSelection(combined.disturbance, ['stale-lock', 'change-criteria']), true);
+    assert.equal(matchesDisturbanceSelection(combined.disturbance, ['reset-task']), false);
+    assert.equal(matchesDisturbanceSelection(null, ['reset-task']), true);
+    assert.throws(() => walkRunPlan({ GARDA_SYNTHETIC_WALK_DISTURBANCE: 'edit-production,' }, ids), /Invalid GARDA_SYNTHETIC_WALK_DISTURBANCE/u);
     assert.equal(discovery.disturbance, null);
     assert.throws(() => walkRunPlan({ GARDA_SYNTHETIC_WALK_DISTURBANCE: 'Wrong Gate' }, ids), /Invalid GARDA_SYNTHETIC_WALK_DISTURBANCE/u);
     assert.throws(() => walkRunPlan({ GARDA_SYNTHETIC_WALK_LEVEL: 'everything' }, ids), /Invalid GARDA_SYNTHETIC_WALK_LEVEL/u);

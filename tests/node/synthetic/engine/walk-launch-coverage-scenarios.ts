@@ -54,7 +54,7 @@ export const LAUNCH_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
     {
         id: 'coverage-provider-failed-launch',
         edits: [{ path: 'src/app.ts', append: '// launch recovery\n' }, { path: 'tests/app.test.ts', append: '// launch recovery\n' }],
-        expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL'],
+        expectedReviews: { code: 2, test: 1 }, expectedModes: ['code:FULL', 'code:FULL', 'test:FULL'],
         expectedGates: ['restart-review-cycle'],
         disturbanceReason: 'Provider explicitly fails the first authenticated delegated launch before any review output exists.',
         prepare: async (_root, steps, run) => {

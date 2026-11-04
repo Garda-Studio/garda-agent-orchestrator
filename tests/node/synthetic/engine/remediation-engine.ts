@@ -167,7 +167,7 @@ export function expectScenario(scenario: EngineScenario): EngineExpectation {
         changedFiles: edits.length,
         changedLines,
         consecutiveDeltaReviews: 0,
-        protectedSignal: false,
+        protectedSignal: null,
         initialReview: false,
         taskCriteriaChanged: false,
         policyChanged: false,

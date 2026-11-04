@@ -10,6 +10,7 @@ import { compileReviewDependencyGraph } from '../../../src/core/review-dependenc
 import { REVIEW_LANES, createRandom, type LayerResult, type ReviewLane, type StandFinding } from './model';
 import {
     REMEDIATION_CATEGORIES,
+    PROTECTED_SIGNAL_OWNERS,
     expectedMode,
     expectedRerunLanes,
     type ModeCase,
@@ -28,7 +29,7 @@ const FLAG_NAMES = ['initialReview', 'taskCriteriaChanged', 'policyChanged', 'sc
 function* modeCases(): Generator<ModeCase> {
     for (const lane of REVIEW_LANES) for (const category of REMEDIATION_CATEGORIES)
         for (const changedFiles of FILE_COUNTS) for (const changedLines of LINE_COUNTS)
-            for (const consecutiveDeltaReviews of DELTA_DEPTHS) for (const protectedSignal of [false, true])
+            for (const consecutiveDeltaReviews of DELTA_DEPTHS) for (const protectedSignal of [null, ...Object.keys(PROTECTED_SIGNAL_OWNERS) as Array<keyof typeof PROTECTED_SIGNAL_OWNERS>])
                 for (let flags = 0; flags < 1 << FLAG_NAMES.length; flags += 1) {
                     const flag = (index: number) => (flags & (1 << index)) !== 0;
                     yield {
@@ -72,7 +73,7 @@ export function observeMode(input: ModeCase): 'FULL' | 'DELTA' {
         changedFilesCount: input.changedFiles,
         changedLinesTotal: input.changedLines,
         consecutiveDeltaReviews: input.consecutiveDeltaReviews,
-        protectedBoundarySignals: input.protectedSignal ? ['security'] : [],
+        protectedBoundarySignals: input.protectedSignal ? [input.protectedSignal] : [],
         initialReview: input.initialReview,
         taskCriteriaChanged: input.taskCriteriaChanged,
         policyChanged: input.policyChanged,

@@ -196,6 +196,12 @@ export const WALK_SCENARIOS: readonly WalkScenario[] = [
     },
     { id: 'clean-pass', edits: BASE_EDITS, expectedModes: ['code:FULL', 'test:FULL'], expectedReviews: { code: 1, test: 1 } },
     {
+        id: 'security-refactor-pass', edits: [...BASE_EDITS, SECURITY_EDIT,
+            { path: 'tests/helpers/render.ts', append: '// shared fixture change\n' }], requiredLanes: ['security', 'refactor'],
+        expectedModes: ['code:FULL', 'security:FULL', 'refactor:FULL', 'test:FULL'],
+        expectedReviews: { code: 1, security: 1, refactor: 1, test: 1 }
+    },
+    {
         id: 'test-failed-fixed-in-test', edits: BASE_EDITS, failures: { test: 1 }, fix: [TEST_FIX],
         expectedModes: ['code:FULL', 'test:FULL', 'test:DELTA'], expectedReviews: { code: 1, test: 2 }
     },
@@ -291,7 +297,7 @@ export const WALK_SCENARIOS: readonly WalkScenario[] = [
     {
         id: 'source-edit-after-reviews', edits: BASE_EDITS,
         disturbances: [{ kind: 'late-edit', gate: 'required-reviews-check', edit: SOURCE_FIX }],
-        expectedModes: ['code:FULL', 'test:FULL', 'code:FULL', 'test:FULL'], expectedReviews: { code: 2, test: 2 }
+        expectedModes: ['code:FULL', 'test:FULL', 'code:DELTA', 'test:DELTA'], expectedReviews: { code: 2, test: 2 }
     },
     {
         // A write after REVIEW_GATE_PASSED: next-step asks the agent to revert it and keep closing (decision 3).

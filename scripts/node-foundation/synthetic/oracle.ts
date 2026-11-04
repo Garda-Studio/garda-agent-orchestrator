@@ -31,6 +31,14 @@ export const DOMAIN_LANES = Object.freeze(['api', 'db', 'security', 'infra', 'de
 
 export type DomainLane = typeof DOMAIN_LANES[number];
 
+/** Independent list of protected signals and their owners from the operator's rules. */
+export const PROTECTED_SIGNAL_OWNERS = Object.freeze({
+    security: 'security', auth_or_permission: 'security', secret: 'security', api_contract: 'api',
+    database: 'db', schema_or_migration: 'db', dependency: 'dependency', lockfile: 'dependency', infrastructure: 'infra',
+    task_criteria_or_policy: null
+} as const);
+export type ProtectedSignal = keyof typeof PROTECTED_SIGNAL_OWNERS;
+
 /** Test-refactor threshold and FULL/DELTA bounds of the shipped balanced profile. */
 export const CONTRACT = Object.freeze({
     testRefactorChangedLinesThreshold: 50,
@@ -138,7 +146,7 @@ export interface ModeCase {
     changedFiles: number;
     changedLines: number | null;
     consecutiveDeltaReviews: number;
-    protectedSignal: boolean;
+    protectedSignal: ProtectedSignal | null;
     initialReview: boolean;
     taskCriteriaChanged: boolean;
     policyChanged: boolean;
@@ -155,7 +163,8 @@ export function expectedMode(input: ModeCase): 'FULL' | 'DELTA' {
         && input.changedLines !== null
         && input.changedLines <= CONTRACT.maxDeltaChangedLines
         && input.consecutiveDeltaReviews < CONTRACT.maxConsecutiveDeltaReviews
-        && !(input.protectedSignal && input.lane === 'security')
+        && !(input.protectedSignal && (PROTECTED_SIGNAL_OWNERS[input.protectedSignal] === null
+            || PROTECTED_SIGNAL_OWNERS[input.protectedSignal] === input.lane))
         && !input.taskCriteriaChanged
         && !input.policyChanged
         && !input.scopeMembershipChanged
