@@ -21,6 +21,7 @@ import {
     type ResolvedClassificationConfig
 } from '../preflight/classify-change';
 import type { ReviewTriggerPolicy } from '../../policy/review-trigger-policy';
+import { readTaskCriteriaBinding } from '../review-context/review-context-task-criteria-binding';
 import {
     normalizePath,
     stringSha256
@@ -1251,7 +1252,11 @@ function buildReviewContextReuseHashSnapshot(
             plan_guided: plan.plan_guided === true,
             plan_sha256: String(plan.plan_sha256 || '').trim().toLowerCase() || null,
             plan_summary: String(plan.plan_summary || '').trim() || null
-        }
+        },
+        // A review judged against other task criteria never matches (operator rule: criteria changed, all FULL).
+        ...(reviewContext.task_criteria_binding !== undefined
+            ? { task_criteria_binding_sha256: readTaskCriteriaBinding(reviewContext.task_criteria_binding)?.sha256 || 'invalid' }
+            : {})
     };
 }
 
