@@ -821,9 +821,10 @@ function runTaskResetWithoutOneAction(options: RunTaskResetOptions, oneActionAut
         for (const reviewTempDir of scope.reviewTempDirs) {
             deleteDirectoryIfExists(reviewTempDir);
         }
+        const syncResult = syncTaskQueueStatusDetailed(repoRoot, taskId, targetStatus);
         removeTaskReviewerInputCopies({ repoRoot, taskId });
-        removeTaskReviewCopies({ repoRoot, taskId });
-        return { syncResult: syncTaskQueueStatusDetailed(repoRoot, taskId, targetStatus), removedPendingFollowUpTaskIds };
+        removeTaskReviewCopies({ repoRoot, taskId, removeLegacy: ['updated', 'already_synced'].includes(syncResult.outcome) });
+        return { syncResult, removedPendingFollowUpTaskIds };
     }).result;
 
     // Remove task lines from aggregate log under aggregate lock

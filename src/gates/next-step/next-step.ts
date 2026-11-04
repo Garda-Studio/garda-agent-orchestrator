@@ -5306,7 +5306,8 @@ export function resolveNextStepDecisionRoute(
                 : null;
             const correctionRestartRecovery = state.failureKind === 'review-correction-full-review-required'
                 || state.failureKind === 'review-correction-transport-selection-required'
-                || (state.failureKind === 'review-validation-rejected' && !reviewerResultRecoveryIdentity?.ready);
+                || (state.failureKind === 'review-validation-rejected'
+                    && (!reviewerResultRecoveryIdentity?.ready || Boolean(state.reviewOutputCorrectionArtifactPath)));
             // A restart supersedes only a package an authenticated event records. Evidence-only recovery keeps the
             // rejected context, so an unrecorded package needs the ordinary restart, which rebuilds that context.
             const unrecordedCorrectionPackage = correctionRestartRecovery

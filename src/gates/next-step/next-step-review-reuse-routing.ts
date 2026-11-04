@@ -273,7 +273,7 @@ export function resolveFailedReviewRemediationRoute(
             reason:
                 `The '${options.reviewType}' correction package cannot use an authenticated live continuation response. ` +
                 'Record `closed`/`stateless` with canonical fail-closed evidence so Garda can choose the API or ' +
-                'correction-only fallback. A caller-provided source string can never authorize live continuation; live ' +
+                'a fresh full review. A caller-provided source string can never authorize live continuation; live ' +
                 'selection is frozen only when record-review-result accepts a corrected response bound to the original invocation.',
             commands: [options.commands.recordCorrectionTransport]
         };
@@ -329,9 +329,12 @@ export function resolveFailedReviewRemediationRoute(
                 `(${options.failureReason || 'review findings validation rejected'}). ` +
                 'This is review/report correction work, not an implementation defect. Execute exactly the persisted ' +
                 'ReviewerCorrectionHandoff through provider tools before running the command below. The handoff selects continuation ' +
-                'of the original reviewer, API conversation continuation, or one clean-context correction-only reviewer and binds its input. ' +
+                'of the original reviewer or its API conversation and binds its input. ' +
                 'Then pipe the returned corrected JSON to record-review-result before remediation or downstream reviews; ' +
-                'do not author findings in the main-agent session.',
+                'do not author findings in the main-agent session.' +
+                (options.commands.restartReviewCycle.command.includes('--review-evidence-only')
+                    ? ` If that continuation is gone and preflight and compile remain current, fill in the impact analysis and run: ${options.commands.restartReviewCycle.command}`
+                    : ''),
             commands: [buildAttestedCorrectionRecordResultCommand(options)]
         };
     }

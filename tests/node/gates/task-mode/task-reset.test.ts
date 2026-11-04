@@ -847,6 +847,34 @@ describe('runTaskResetCommand — RESET_COMPLETE', () => {
         }
     });
 
+    it('removes old shared output and context copies at reset when no other task is open', () => {
+        const { repoRoot, eventsRoot, reviewsRoot, taskId } = buildFakeRepo({ hasEventsFile: true });
+        const queue = ['## Active Queue', '', '| ID | Status | Priority | Area | Title | Owner | Updated | Profile | Notes |',
+            '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+            `| ${taskId} | IN_PROGRESS | P1 | code | Test task | agent | - | balanced | - |`, ''].join('\n');
+        fs.writeFileSync(path.join(repoRoot, 'TASK.md'), queue);
+        const tmp = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp');
+        const digest = 'a'.repeat(64);
+        const roots = ['.reviewer-output-cache', '.review-context-cache'].map(name => path.join(tmp, name));
+        const inputRoot = path.join(tmp, '.reviewer-input-cache');
+        try {
+            for (const root of roots) {
+                fs.mkdirSync(path.join(root, 'T-OTHER'), { recursive: true });
+                fs.writeFileSync(path.join(root, digest), 'legacy');
+                fs.writeFileSync(path.join(root, 'T-OTHER', digest), 'task-owned');
+            }
+            fs.mkdirSync(inputRoot, { recursive: true });
+            fs.writeFileSync(path.join(inputRoot, digest), 'legacy input');
+            const result = runTaskResetCommand({ taskId, repoRoot, eventsRoot, reviewsRoot, confirm: true, discard: true });
+            assert.equal(result.outcome, 'RESET_COMPLETE');
+            for (const root of roots) {
+                assert.equal(fs.existsSync(path.join(root, digest)), false);
+                assert.equal(fs.readFileSync(path.join(root, 'T-OTHER', digest), 'utf8'), 'task-owned');
+            }
+            assert.equal(fs.existsSync(inputRoot), false, 'the empty legacy input cache root is removed');
+        } finally { cleanup(repoRoot); }
+    });
+
     it('writes audit breadcrumb before deletion', () => {
         const { repoRoot, eventsRoot, reviewsRoot, taskId } = buildFakeRepo({ hasEventsFile: true });
         const resetReportPath = path.join(reviewsRoot, `${taskId}-reset-report.json`);

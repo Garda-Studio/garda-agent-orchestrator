@@ -4506,6 +4506,9 @@ async function handleRecordReviewOutputCorrectionInvocationUnlocked(gateArgv: st
         throw new Error('Correction-only invocation launch artifact is stale or does not match the correction package.');
     }
     const launchArtifactState = String(correctionLaunchArtifact.state || '');
+    if (launchArtifactState === 'prepared') {
+        throw new Error('A separate correction reviewer cannot be launched; restart this review in FULL.');
+    }
     const callerSuppliedLaunchProvenance = [
         options.correctionProducerIdentity,
         options.providerInvocationId,

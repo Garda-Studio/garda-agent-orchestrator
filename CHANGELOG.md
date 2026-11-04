@@ -8,9 +8,10 @@
 - Task criteria fingerprints preserve meaningful spaces, indentation and line structure.
 - Remediation settings cannot raise small-fix limits above four files or 240 changed lines.
 - Tasks restarted by Garda 1.4.3 can continue with fresh full reviews after updating, even when the old restart did not classify review scopes by lane.
-- An authenticated malformed report stays with its original reviewer, including while its continuation is unavailable.
-- A full task audit checks every committed review snapshot, including earlier results of the same review.
-- New reviewer output and review context copies are kept per task and removed on reset or closeout without removing another task's copies.
+- A corrected review report must preserve the original findings, including values hidden in redacted displays.
+- An authenticated malformed report stays with its original reviewer; if that continuation is gone, Garda offers a review-evidence-only restart for the affected lane.
+- A full task audit checks every committed review snapshot and accepts an exact recorded loss only after its review is repeated.
+- Reviewer copies are removed on reset or closeout; old shared copies are removed once no other open task may need them.
 - Recording a review result avoids repeated reads of long task histories.
 - Recovery from a lost upstream review input now recognizes the recorded refusal on Windows network and WSL paths.
 - Recovering lost review evidence can keep other completed reviews through several recoveries when their verified order still applies.
