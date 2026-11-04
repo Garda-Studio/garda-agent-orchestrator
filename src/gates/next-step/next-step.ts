@@ -4342,8 +4342,13 @@ export function resolveNextStepDecisionRoute(
         return buildDecisionRouteResult(scopeBudgetDecision);
     }
 
+    let lostCurrentResultReviewTypes: readonly string[] = [];
     const reviewCycleGuardResolution = resolveNextStepGuardDecisionWithWorkflowConfigBoundary({
-        readEvaluation: () => readReviewCycleGuardEvaluation(repoRoot, eventsRoot, taskId),
+        readEvaluation: () => {
+            const guardRead = readReviewCycleGuardEvaluation(repoRoot, eventsRoot, taskId);
+            lostCurrentResultReviewTypes = guardRead.lostCurrentResultReviewTypes ?? [];
+            return guardRead;
+        },
         resolveDecisionRoute: ({ evaluation, latestFailedReview }) => resolveReviewCycleGuardDecisionRoute({
             evaluation,
             getPendingRequiredReviewTypes: () => requiredReviewTypes.filter((reviewType) => {
@@ -4497,6 +4502,33 @@ export function resolveNextStepDecisionRoute(
     );
     if (reviewCycleDecision) {
         return buildDecisionRouteResult(reviewCycleDecision);
+    }
+    // The current result of a lane the task relies on lost its immutable report or receipt snapshot: that is lost
+    // evidence of this review only, recovered by Garda through the evidence-only restart, never a task reset.
+    const lostHistoryReviewType = requiredReviewTypes.find(reviewType => lostCurrentResultReviewTypes.includes(reviewType));
+    if (lostHistoryReviewType && preflight) {
+        const lostHistoryTaskIntent = taskEntry?.title || getStringField(taskMode, 'task_summary', taskId);
+        const lostHistoryRoute = finalizeReviewEvidenceOnlyRestartRoute({
+            status: 'BLOCKED' as const,
+            nextGate: 'restart-review-cycle',
+            title: `Recover lost '${lostHistoryReviewType}' review history evidence.`,
+            reason: `The current recorded '${lostHistoryReviewType}' result lost its immutable review report or receipt snapshot. `
+                + `It counts toward the review-cycle guard from its signed verdict, and only the '${lostHistoryReviewType}' review `
+                + 'whose evidence was lost repeats. Do not reconstruct the snapshot by hand.',
+            commands: [buildCommand('Recover lost review evidence', buildRestartReviewCycleCommand(
+                repoRoot, cliPrefix, taskId, lostHistoryTaskIntent, preflightCommandPath, taskModePath, [],
+                { includeChangedFileScope: false, reviewType: lostHistoryReviewType, reviewEvidenceOnly: true }
+            ))]
+        }, () => ({
+            repoRoot, reviewsRoot, eventsRoot, taskId, reviewType: lostHistoryReviewType, preflightPath, taskMode,
+            workspaceSnapshotRequest, preflight: preflight as Record<string, unknown>, requiredReviewTypes,
+            dependencyGraph: reviewDependencyGraph,
+            ordinaryRestart: buildCommand('Restart review cycle', buildRestartReviewCycleCommand(
+                repoRoot, cliPrefix, taskId, lostHistoryTaskIntent, preflightCommandPath, taskModePath, [],
+                { reviewType: lostHistoryReviewType }
+            ))
+        }));
+        if (lostHistoryRoute) return buildDecisionRouteResult(lostHistoryRoute);
     }
 
     const strictDecompositionBlock = buildStrictDecompositionContinuationBlock();

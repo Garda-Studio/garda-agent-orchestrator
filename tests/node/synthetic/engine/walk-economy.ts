@@ -63,7 +63,7 @@ const WIDEST_ANSWER = Object.freeze({ repeats: 1, modes: Object.freeze(['FULL', 
 
 export interface EconomyFacts {
     /** Every undisturbed review with the step that launched it and the step that recorded its result. */
-    reviews: Array<{ lane: string; mode: string; launched: number; recorded: number | null }>;
+    reviews: Array<{ lane: string; mode: string; launched: number; recorded: number | null; prepared?: number | null }>;
     /** Files the baseline's reviews covered: a fix that keeps this list can be small. */
     scope: string[];
     /** A declared graph only: an implied graph controls launch order and re-opens nothing. */
@@ -127,7 +127,11 @@ export function economyFacts(scenario: Pick<WalkScenario, 'dependencyGraph' | 'e
         const launched = review.step ?? -1;
         const recorded = result.steps.find(step => step.index > launched && step.gate === 'record-review-result'
             && step.route?.endsWith('/' + review.lane) && !step.exitCode);
-        return { lane: review.lane, mode: review.mode, launched, recorded: recorded?.index ?? null };
+        // The step whose prepare-reviewer-launch handed the reviewer its inputs; from then on the reviewer reads them.
+        const prepared = result.steps.filter(step => step.index < launched && step.gate === 'prepare-reviewer-launch'
+            && step.route?.endsWith('/' + review.lane) && !step.exitCode).at(-1);
+        return { lane: review.lane, mode: review.mode, launched, recorded: recorded?.index ?? null,
+            ...(prepared ? { prepared: prepared.index } : {}) };
     });
     return { reviews, scope: [...new Set([...scenario.edits, ...scenario.fix ?? []].map(edit => edit.path))].sort(),
         dependencies: scenario.dependencyGraph?.dependencies ?? {} };
@@ -252,6 +256,13 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
                 required: Number((firstRequired?.includes(lane) ?? false) || lane === 'code' && fixKinds.includes('edit-production')),
                 requiredMode: 'FULL' }
                 : keep(fixKinds.length ? 'outside-scope' : 'untouched');
+        }
+        // A reviewer handed its inputs (prepared) but not yet launched in the walk's count may have read a lost input:
+        // that is lost evidence of this review, which may repeat once (not required: an exact proven copy repeats nothing).
+        const handedOff = facts.reviews.some(review => review.lane === lane && review.prepared != null
+            && review.prepared < step && step <= review.launched);
+        if (state === 'pending' && lost.has(lane) && handedOff && !fixKinds.length && !criteria && !reset) {
+            return { ...keep('lost-evidence'), repeats: 1, required: 0, modes: ['FULL'] };
         }
         if (state === 'pending') return { ...keep('not-run'), required: Number(stillRequired), requiredMode: 'FULL' };
         const strict = ((): LaneBound => {

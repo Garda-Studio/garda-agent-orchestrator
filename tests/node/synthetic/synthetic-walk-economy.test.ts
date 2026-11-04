@@ -408,3 +408,15 @@ test('the report groups excess by route and disturbance, with replays, and lists
     assert.match(text, /GARDA_SYNTHETIC_WALK_ONLY=a/u);
     assert.match(text, /### Operator questions\n\nNone\./u);
 });
+
+test('a reviewer input lost after the handoff and before the launch is counted allows one repeat of that lane only', () => {
+    const handedOff: EconomyFacts = { ...CLEAN, reviews: [{ ...CLEAN.reviews[0], prepared: 16 }, { ...CLEAN.reviews[1], prepared: 22 }] };
+    const template = 'delete-artifact:' + artifact('T-WALK-code-prompt-template.md');
+    for (const step of [17, 18]) {
+        assert.equal(bound(step, [template], 'code', handedOff), '1 FULL lost-evidence', String(step));
+        assert.equal(bound(step, [template], 'test', handedOff), '0  not-run', String(step));
+    }
+    // Before the handoff (or without the prepared step) the copy restores and the planned FULL is no repeat.
+    assert.equal(bound(16, [template], 'code', handedOff), '0  not-run');
+    assert.equal(bound(18, [template], 'code'), '0  not-run');
+});

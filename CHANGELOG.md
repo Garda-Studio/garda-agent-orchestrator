@@ -5,7 +5,11 @@
 - Fixes in production folders named integration or e2e now repeat code review, including when those folders contain setup or helpers.
 - Changing the linked task card's acceptance criteria now repeats the required reviews in full, even when the fix also changes code.
 - A small fix carried through another review restart can keep its DELTA review against the tree that reviewer actually saw.
-- Lost or damaged review files now lead to recovery for the affected review instead of repeated gate failures. Recoverable reviewer inputs keep the same reviewer; damaged immutable history gives the operator exact repair or reset guidance.
+- Lost or damaged review files now lead to recovery for the affected review instead of repeated gate failures.
+- A reviewer prompt, role prompt or rule file that changes after the reviewer was started is no longer silently restored and accepted: the reviewer may have read the damaged file, so only that review repeats. Garda restores such a file from its saved copy only when the review's recorded result already showed it intact.
+- A lost or changed saved copy of a review report or receipt no longer stops the task for the operator or sends it to `task-reset`. The review-cycle limit counts that review from its recorded verdict (as failed when the verdict is unknown), and only that review repeats when the task still relies on it; a lost copy of an earlier, already repeated result no longer blocks the final task check.
+- `required-reviews-check` now restores a lost reviewer input from its exact saved copy under the same rule as the review-order check, so both keep or repeat the same review.
+- Saved copies of reviewer inputs are now kept per task and removed by `task-reset` and when the task is closed, so they no longer pile up.
 
 - Corrupt preflight evidence now produces a recoverable gate refusal, and a corrupt startup handshake no longer traps navigation in repeated shell-smoke failures.
 

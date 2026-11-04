@@ -30,6 +30,7 @@ import { loadIndex, removeEntries } from '../../../../gate-runtime/reviews-index
 import { reconcileTimelineSummaryForTask } from '../../../../gate-runtime/timeline-summary';
 import * as gateHelpers from '../../../../gates/shared/helpers';
 import { resolveReviewScratchRoots } from '../../../../gates/review/review-scratch-paths';
+import { removeTaskReviewerInputCopies, resolveTaskReviewerInputCopiesDirectory } from '../../../../gates/review/review-prompt-artifact';
 import {
     readTaskQueueStatus,
     syncTaskQueueStatusDetailed,
@@ -352,8 +353,11 @@ export function resolveTaskResetScope(options: {
     const taskLockPath = path.join(eventsRoot, `.${taskId}.lock`);
     const aggregatePath = path.join(eventsRoot, 'all-tasks.jsonl');
     const aggregateLockPath = path.join(eventsRoot, '.all-tasks.lock');
-    const reviewTempDirs = resolveReviewScratchRoots(repoRoot)
-        .map((reviewScratchRoot) => path.resolve(reviewScratchRoot, taskId));
+    const reviewerInputCopies = resolveTaskReviewerInputCopiesDirectory(repoRoot, taskId);
+    // task-reset keeps no passed review, so this task's disposable reviewer-input copies go with its review scratch.
+    const reviewTempDirs = [...resolveReviewScratchRoots(repoRoot)
+        .map((reviewScratchRoot) => path.resolve(reviewScratchRoot, taskId)),
+    ...(reviewerInputCopies ? [path.resolve(reviewerInputCopies)] : [])];
     const reviewTempDir = reviewTempDirs[0];
 
     const artifacts: TaskResetArtifact[] = [];
@@ -816,6 +820,7 @@ function runTaskResetWithoutOneAction(options: RunTaskResetOptions, oneActionAut
         for (const reviewTempDir of scope.reviewTempDirs) {
             deleteDirectoryIfExists(reviewTempDir);
         }
+        removeTaskReviewerInputCopies({ repoRoot, taskId });
         return { syncResult: syncTaskQueueStatusDetailed(repoRoot, taskId, targetStatus), removedPendingFollowUpTaskIds };
     }).result;
 

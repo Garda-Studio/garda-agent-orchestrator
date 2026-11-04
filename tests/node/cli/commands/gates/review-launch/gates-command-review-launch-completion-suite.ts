@@ -5,6 +5,7 @@ import {
     createTempRepo,
     describe,
     fileSha256ForTest,
+    getOrchestratorRoot,
     fs,
     it as nodeIt,
     launchArtifactInputArgsForTest,
@@ -474,7 +475,7 @@ describe('cli/commands/gates review launch completion', () => {
         assert.ok(!command.includes('--reviewer-identity "'));
     });
 
-    it('complete-reviewer-launch restores the pinned prompt but still requires authenticated delegation start', async () => {
+    it('complete-reviewer-launch never restores a prompt the launched reviewer may have read, even with an exact copy', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-265-stale-prompt-complete';
         const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
@@ -487,7 +488,11 @@ describe('cli/commands/gates review launch completion', () => {
 
         const originalPrompt = fs.readFileSync(fixture.reviewerPromptPath);
         const originalLaunch = fs.readFileSync(fixture.launchArtifactPath);
-        fs.writeFileSync(fixture.reviewerPromptPath, 'stale reviewer prompt payload before completion\n', 'utf8');
+        const damagedPrompt = 'stale reviewer prompt payload before completion\n';
+        const copyPath = path.join(getOrchestratorRoot(repoRoot), 'runtime', 'tmp', '.reviewer-input-cache', taskId,
+            fileSha256ForTest(fixture.reviewerPromptPath));
+        assert.deepEqual(fs.readFileSync(copyPath), originalPrompt, 'prepare keeps an exact per-task copy');
+        fs.writeFileSync(fixture.reviewerPromptPath, damagedPrompt, 'utf8');
         const complete = await runCliWithCapturedOutput([
             'gate',
             'complete-reviewer-launch',
@@ -504,12 +509,14 @@ describe('cli/commands/gates review launch completion', () => {
 
         assert.notEqual(complete.exitCode, 0);
         assert.ok(
-            complete.errors.some((line) => line.includes('attestation_state must be one of: delegation_started')),
+            complete.errors.some((line) => line.includes('complete-reviewer-launch cannot continue because reviewer prompt artifact is stale')),
             complete.errors.join('\n')
         );
         const launchArtifact = JSON.parse(fs.readFileSync(fixture.launchArtifactPath, 'utf8')) as Record<string, unknown>;
         assert.equal(launchArtifact.attestation_state, 'prepared');
-        assert.deepEqual(fs.readFileSync(fixture.reviewerPromptPath), originalPrompt);
+        // No recorded result proved the prompt intact after the run: the damaged file stays, only this review repeats.
+        assert.equal(fs.readFileSync(fixture.reviewerPromptPath, 'utf8'), damagedPrompt);
+        assert.deepEqual(fs.readFileSync(copyPath), originalPrompt);
         assert.deepEqual(fs.readFileSync(fixture.launchArtifactPath), originalLaunch);
 
         fs.rmSync(repoRoot, { recursive: true, force: true });

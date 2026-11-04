@@ -129,6 +129,62 @@ describe('gates/next-step review cycle guard attempts', () => {
         assert.equal(result.latestFailedReview?.summary, 'security retry failed');
     });
 
+    it('counts a lost immutable snapshot from its signed verdict and names only the relied-upon lane', () => {
+        const repoRoot = makeTempRepo();
+        const record = (reviewType: string, index: number, verdictToken: string | null, keepSnapshot: boolean,
+            extra: Record<string, unknown> = {}) => {
+            const content = `# ${reviewType} review ${index}\n`;
+            const sha = sha256Text(content);
+            const snapshot = path.join(reviewsRoot(repoRoot), `${TASK_ID}-${reviewType}-artifact-${sha}.md`);
+            if (keepSnapshot) fs.writeFileSync(snapshot, content, 'utf8');
+            appendEvent(repoRoot, TASK_ID, 'REVIEW_RECORDED', 'PASS', {
+                review_type: reviewType,
+                reviewer_identity: `agent:${reviewType}-${index}`,
+                review_context_sha256: sha256Text(`${reviewType}-context-${index}`),
+                review_artifact_path: path.join(reviewsRoot(repoRoot), `${TASK_ID}-${reviewType}.md`),
+                review_artifact_snapshot_path: snapshot,
+                review_artifact_snapshot_sha256: sha,
+                ...(verdictToken ? { verdict_token: verdictToken } : {}),
+                ...extra
+            });
+        };
+        fs.mkdirSync(reviewsRoot(repoRoot), { recursive: true });
+        record('code', 1, 'REVIEW FAILED', false); // superseded, snapshot lost, signed verdict FAILED
+        record('code', 2, null, false); // superseded, snapshot lost, unreadable verdict: counts as failed
+        record('code', 3, 'REVIEW PASSED', true); // the current code result keeps its snapshot
+        // A superseded security result lost its snapshot; its signed findings disposition still says it passed.
+        record('security', 1, null, false, { review_findings_disposition: { verdict: 'pass_no_findings' } });
+        record('security', 2, 'SECURITY REVIEW PASSED', true);
+        record('test', 1, 'TEST REVIEW PASSED', false); // the current test result lost its snapshot
+        const read = (excluded: string[]) => readReviewCycleGuardAttempts(
+            repoRoot,
+            path.join(eventsRoot(repoRoot), `${TASK_ID}.jsonl`),
+            TASK_ID,
+            normalizeReviewCycleGuardConfig({
+                enabled: true,
+                action: 'BLOCK_FOR_OPERATOR_DECISION',
+                max_failed_non_test_reviews: 5,
+                max_total_non_test_reviews: 15,
+                excluded_review_types: excluded,
+                auto_split_enabled: false
+            }),
+            null
+        );
+
+        const result = read(['test']);
+        assert.equal(result.timelineValid, true, 'a lost snapshot is lost review evidence, not a damaged timeline');
+        assert.deepEqual(result.attempts.map(attempt => [attempt.reviewType, attempt.failed]),
+            [['code', true], ['code', true], ['code', false], ['security', false], ['security', false]],
+            'the excluded test lane is not counted at all');
+        assert.deepEqual(result.lostCurrentResultReviewTypes, ['test']);
+
+        appendEvent(repoRoot, TASK_ID, 'REVIEW_CYCLE_RESTARTED', 'PASS', { invalidated_review_types: ['code'] });
+        assert.deepEqual(read(['test']).lostCurrentResultReviewTypes, ['test'],
+            'a restart that keeps the test result does not repeat it, so its lost evidence is still offered');
+        appendEvent(repoRoot, TASK_ID, 'REVIEW_CYCLE_RESTARTED', 'PASS', { invalidated_review_types: ['test'] });
+        assert.deepEqual(read(['test']).lostCurrentResultReviewTypes, [], 'a started repeat is not offered again');
+    });
+
     it('does not block closeout when successful non-test review attempts exceed the total limit', () => {
         const repoRoot = makeTempRepo();
         writeJson(
@@ -1380,7 +1436,7 @@ describe('gates/next-step review cycle guard attempts', () => {
         assert.equal(result.attempts[0]?.passed, false);
     });
 
-    it('continues after a snapshot timestamp changes but blocks changed snapshot bytes', () => {
+    it('continues after a snapshot timestamp changes and counts changed snapshot bytes as a failed attempt', () => {
         const repoRoot = makeTempRepo();
         writeJson(path.join(repoRoot, 'garda-agent-orchestrator', 'live', 'config', 'workflow-config.json'), {
             full_suite_validation: { enabled: false },
@@ -1427,8 +1483,10 @@ describe('gates/next-step review cycle guard attempts', () => {
         assert.equal(changed.length, content.length);
         fs.writeFileSync(snapshotPath, changed);
         const tampered = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        // Changed bytes are lost evidence of that review, not a damaged timeline: without a signed verdict it counts as failed.
         assert.equal(tampered.next_gate, 'review-cycle-attempt-guard');
-        assert.ok(tampered.reason.includes('timeline_integrity=1>0'));
+        assert.ok(tampered.reason.includes('failed_non_test_review_count=1>=1'), tampered.reason);
+        assert.ok(!tampered.reason.includes('timeline_integrity'), tampered.reason);
     });
 
     it('keeps historical PASS verdict from immutable snapshot when mutable review artifact is later overwritten', () => {
@@ -1576,7 +1634,7 @@ describe('gates/next-step review cycle guard attempts', () => {
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
 
         assert.equal(result.next_gate, 'review-cycle-attempt-guard');
-        assert.ok(result.reason.includes('timeline_integrity=1>0'));
+        assert.ok(!result.reason.includes('timeline_integrity'), result.reason);
         assert.ok(result.reason.includes('failed_non_test_review_count=2>=1'));
         assert.equal(
             result.review_cycle_block?.latest_failed_review?.summary,

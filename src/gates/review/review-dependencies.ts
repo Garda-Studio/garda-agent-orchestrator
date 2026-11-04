@@ -32,7 +32,7 @@ import {
 import { isEmptyReviewCoverageContract, type ReviewCoverageContract } from './review-coverage-ledger';
 import type { ReviewRemediationReviewContract } from '../review-remediation/review-remediation-review-contract';
 import { resolveRuntimeReviewerIdentity, type RuntimeReviewerIdentity } from './reviewer-routing';
-import { restoreReviewerHandoffInputs } from './review-prompt-artifact';
+import { restoreProvenLaneReviewerInputs } from './review-prompt-artifact';
 import { findLostReviewGateEvidence } from './review-artifact-recovery';
 
 export interface ReviewDependencyTimelineEvent {
@@ -557,12 +557,9 @@ export function assertRequiredUpstreamReviewDependencies(options: {
     let restored = false;
     for (const status of dependencyDiagnostics.statuses) {
         if (!status.dependencyEdge || status.ready) continue;
-        const contextPath = path.join(path.dirname(options.preflightPath), `${options.taskId}-${status.reviewType}-review-context.json`);
-        try {
-            const reviewContext = readReviewArtifactJsonFile(contextPath) as Record<string, unknown>;
-            restored = restoreReviewerHandoffInputs({ repoRoot: resolveRepoRootFromPreflightPath(options.preflightPath),
-                contextPath, reviewContext }) || restored;
-        } catch { /* Unavailable copies retain the original dependency refusal. */ }
+        // The upstream reviewer already ran: only inputs its recorded result proved intact may be restored.
+        restored = restoreProvenLaneReviewerInputs({ repoRoot: resolveRepoRootFromPreflightPath(options.preflightPath),
+            taskId: options.taskId, reviewType: status.reviewType, reviewsRoot: path.dirname(options.preflightPath) }) || restored;
     }
     if (restored) dependencyDiagnostics = buildReviewDependencyDiagnostics(options);
     const dependencyStatuses = dependencyDiagnostics.statuses.filter((status) => status.dependencyEdge);
