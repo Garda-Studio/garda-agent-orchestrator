@@ -786,7 +786,8 @@ export function classifyReviewRemediationDelta(
     // One rule with the passed-review path: the failed review's recorded criteria binding against the current one.
     const recordedCriteriaChange = typeof options.currentTaskIntent === 'string'
         ? resolveFailedReviewTaskCriteriaChange({ repoRoot: options.repoRoot, taskId: options.taskId,
-            baseline: baselineValidation.artifact, currentTaskIntent: options.currentTaskIntent })
+            baseline: baselineValidation.artifact, baselineSha256: baselineValidation.artifact_sha256,
+            currentTaskIntent: options.currentTaskIntent })
         : null;
     const taskCardChanged = recordedCriteriaChange ?? linkedTaskCardChanged(options.repoRoot, options.taskId,
         baselineValidation.artifact, options.currentChangedFiles);

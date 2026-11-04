@@ -1,6 +1,8 @@
 import { LOST_LAUNCH_CONTROL_RECOVERY, preserveReviewContextCopy } from '../../../../gates/review/review-artifact-recovery';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { stringSha256 } from '../../../../gate-runtime/hash';
+import { readTaskCriteriaBinding } from '../../../../gates/review-context/review-context-task-criteria-binding';
 import {
     applyReviewerRoutingMetadata,
     assertValidTaskId,
@@ -405,7 +407,17 @@ async function handleRecordReviewRouting(gateArgv: string[]): Promise<void> {
             reviewerSessionId: reviewerIdentity,
             fallbackReason: reviewerFallbackReason
         });
-        preserveReviewContextCopy({ repoRoot, taskId, reviewType, contextPath }, fs.readFileSync(contextPath, 'utf8'));
+        const routedContextText = fs.readFileSync(contextPath, 'utf8');
+        if (stringSha256(routedContextText) !== routingUpdate.contextSha256) {
+            throw new Error('Review context changed while binding reviewer routing.');
+        }
+        const routedContext = JSON.parse(routedContextText) as Record<string, unknown>;
+        const taskCriteria = readTaskCriteriaBinding(routedContext.task_criteria_binding);
+        const originalCriteria = readTaskCriteriaBinding(parsedReviewContext.task_criteria_binding);
+        if ((taskCriteria?.sha256 ?? null) !== (originalCriteria?.sha256 ?? null)) {
+            throw new Error('Task criteria changed while binding reviewer routing.');
+        }
+        preserveReviewContextCopy({ repoRoot, taskId, reviewType, contextPath }, routedContextText);
         const routedEvent = await emitReviewerDelegationRoutedEventAsync(
             orchestratorRoot,
             taskId,
@@ -413,7 +425,8 @@ async function handleRecordReviewRouting(gateArgv: string[]): Promise<void> {
             reviewerExecutionMode,
             reviewerIdentity,
             reviewerFallbackReason,
-            { reviewContextSha256: routingUpdate.contextSha256 }
+            { reviewContextSha256: routingUpdate.contextSha256, taskCriteriaBindingSha256: taskCriteria?.sha256,
+                taskCriteriaBindingSchema: taskCriteria?.schema }
         );
         if (!routedEvent || taskEventAppendHasBlockingFailure(routedEvent, false)) {
             routingError = new Error(

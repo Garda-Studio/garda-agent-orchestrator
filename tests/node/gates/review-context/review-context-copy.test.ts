@@ -4,7 +4,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { canRestoreReviewContextCopy, preserveReviewContextCopy, restoreReviewContextCopy,
+import { canRestoreReviewContextCopy, canRestoreReviewerInputsBeforeHandoff, preserveReviewContextCopy, restoreReviewContextCopy,
     findRestorableReviewContexts, findReviewContextRecoveryCandidates, sameReviewContextPath } from '../../../../src/gates/review/review-artifact-recovery';
 import type { ReviewArtifactState } from '../../../../src/gates/next-step/next-step-review-artifact-readers';
 import { appendTaskEvent } from '../../../../src/gate-runtime/task-events';
@@ -104,7 +104,8 @@ test('only a verified native event pins a copy; old events without a hash and br
         assert.deepEqual(findReviewContextRecoveryCandidates(options).map(entry => entry.sha256), [sha],
             'a matching fresh context stays pinned while the invalidated review is still open');
         appendTaskEvent(repoRoot, taskId, 'REVIEW_RECORDED', 'PASS', 'fresh receipt',
-            { task_id: taskId, review_type: 'code', review_context_sha256: sha, review_context_path: contextPath });
+            { task_id: taskId, review_type: 'code', review_context_sha256: sha, review_context_path: contextPath,
+                reviewer_input_proof: { review_context_sha256: sha, inputs: [] } });
         assert.deepEqual(findReviewContextRecoveryCandidates(options), [],
             'an intact freshly recorded review needs no recovery candidate');
         fs.unlinkSync(contextPath);
@@ -137,5 +138,50 @@ test('a redirected reviews directory is never a context recovery destination', (
         assert.equal(canRestoreReviewContextCopy(options, sha), false);
         assert.equal(restoreReviewContextCopy(options, sha, damaged), false);
         assert.equal(fs.readFileSync(outsideDestination, 'utf8'), 'leave this file alone');
+    } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+});
+
+test('context copies require post-run proof after a reviewer has started', () => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-context-handoff-'));
+    try {
+        const taskId = 'T-COPY';
+        const reviews = path.join(repoRoot, 'runtime', 'reviews');
+        const eventsRoot = path.join(repoRoot, 'runtime', 'task-events');
+        fs.mkdirSync(reviews, { recursive: true });
+        const contextPath = path.join(reviews, `${taskId}-code-review-context.json`);
+        const text = '{"criteria":"original"}\n';
+        const sha = crypto.createHash('sha256').update(text).digest('hex');
+        fs.writeFileSync(contextPath, text);
+        preserveReviewContextCopy({ repoRoot, taskId, reviewType: 'code', contextPath }, text);
+        const options = { repoRoot, eventsRoot, taskId, states: [{ reviewType: 'code', contextPath }] };
+        appendTaskEvent(repoRoot, taskId, 'REVIEW_PHASE_STARTED', 'INFO', 'context',
+            { review_type: 'code', output_path: contextPath, review_context_sha256: sha });
+        const route = appendTaskEvent(repoRoot, taskId, 'REVIEWER_DELEGATION_ROUTED', 'INFO', 'route',
+            { review_type: 'code', review_context_sha256: sha }, { actor: 'orchestrator', passThru: true });
+        const details = { task_id: taskId, review_type: 'code', review_context_sha256: sha,
+            routing_event_sha256: route!.integrity!.event_sha256 };
+        const handoff = { repoRoot, taskId, reviewType: 'code', contextPath, contextSha256: sha };
+        appendTaskEvent(repoRoot, taskId, 'REVIEWER_LAUNCH_PREPARED', 'INFO', 'prepared', details, { actor: 'orchestrator' });
+        assert.equal(canRestoreReviewerInputsBeforeHandoff(handoff), true);
+        fs.writeFileSync(contextPath, '{"criteria":"changed"}\n');
+        assert.equal(findRestorableReviewContexts(options).length, 1, 'before the handoff');
+        appendTaskEvent(repoRoot, taskId, 'REVIEWER_DELEGATION_STARTED', 'INFO', 'started', details, { actor: 'orchestrator' });
+        assert.equal(canRestoreReviewerInputsBeforeHandoff(handoff), false);
+        assert.equal(findRestorableReviewContexts(options).length, 0, 'the changed context is lost evidence');
+        appendTaskEvent(repoRoot, taskId, 'REVIEWER_DELEGATION_ROUTED', 'INFO', 'another route',
+            { review_type: 'code', review_context_sha256: sha }, { actor: 'orchestrator' });
+        assert.equal(findRestorableReviewContexts(options).length, 0, 'routing again does not cancel the open handoff');
+        appendTaskEvent(repoRoot, taskId, 'REVIEW_PHASE_STARTED', 'INFO', 'another preparation',
+            { review_type: 'code', output_path: contextPath, review_context_sha256: sha });
+        assert.equal(findRestorableReviewContexts(options).length, 0, 'only an authenticated restart supersedes the handoff');
+        assert.equal(canRestoreReviewerInputsBeforeHandoff(handoff), false);
+        appendTaskEvent(repoRoot, taskId, 'REVIEW_RECORDED', 'PASS', 'result without proof',
+            { ...details, review_context_path: contextPath });
+        assert.equal(findRestorableReviewContexts(options).length, 0, 'a result alone is not post-run proof');
+        appendTaskEvent(repoRoot, taskId, 'REVIEW_RECORDED', 'PASS', 'verified result',
+            { ...details, review_context_path: contextPath, reviewer_input_proof: { review_context_sha256: sha, inputs: [] } });
+        assert.equal(findRestorableReviewContexts(options).length, 1, 'gate-signed proof permits the original bytes');
+        appendTaskEvent(repoRoot, taskId, 'REVIEWER_DELEGATION_STARTED', 'INFO', 'new attempt', details, { actor: 'orchestrator' });
+        assert.equal(findRestorableReviewContexts(options).length, 0, 'an older result proves nothing about a new attempt');
     } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
 });

@@ -29,7 +29,7 @@ export function readReviewTaskCard(repoRoot: string, taskId: string | null): Rev
     if (!isPathRealpathInsideRoot(file, repoRoot) || readQualityArtifactStat(file).size > 256 * 1024)
         throw new Error('Missing, external or oversized linked task card for ' + taskId);
     const bytes = readReviewValidationBytes(file).toString('utf8');
-    const lines = bytes.split(/\r?\n/u);
+    const lines = bytes.split(/\r\n?|\n/u);
     const starts = lines.flatMap((line, index) => {
         const heading = /^(#{1,6})\s+(.+)$/u.exec(line);
         if (!heading) return [];

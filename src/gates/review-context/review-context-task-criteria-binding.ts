@@ -17,8 +17,8 @@ import { readReviewValidationBytes } from './review-validation-invocation';
  * row links (the reviewer is given that section, whatever form its criteria take) and this task's own
  * operator-decision entries in TASK.md. Status, owner, dates, other tasks' rows and decisions are workflow
  * bookkeeping, not criteria. Authenticated follow-up and repair-handoff notes written by Garda are also
- * bookkeeping. Text keeps its case; only whitespace (line endings, runs, padding) and Unicode
- * composition are normalized, so a reworded, re-cased or moved criterion always changes the fingerprint.
+ * bookkeeping. Text keeps its case, indentation, line structure and internal whitespace; only line endings
+ * and trailing horizontal whitespace are normalized.
  */
 export interface TaskCriteriaBinding {
     schema: typeof TASK_CRITERIA_BINDING_SCHEMA;
@@ -32,10 +32,11 @@ export interface TaskCriteriaBinding {
     sha256: string;
 }
 
-export const TASK_CRITERIA_BINDING_SCHEMA = 'garda.task-criteria-binding.v2';
+// v2 collapsed meaningful whitespace, so it cannot establish equivalence with a v3 binding.
+export const TASK_CRITERIA_BINDING_SCHEMA = 'garda.task-criteria-binding.v3';
 
 export function normalizeTaskCriteriaText(value: unknown): string {
-    return String(value ?? '').normalize('NFC').replace(/\s+/gu, ' ').trim();
+    return String(value ?? '').replace(/\r\n?/gu, '\n').replace(/[\t ]+$/gmu, '');
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -54,7 +55,7 @@ function digestTaskCriteria(binding: Omit<TaskCriteriaBinding, 'sha256'>): strin
 function readPreflightTaskIntent(preflight: Record<string, unknown> | null | undefined): string {
     const snapshot = isRecord(preflight?.effective_review_snapshot) ? preflight.effective_review_snapshot : null;
     const inputs = isRecord(snapshot?.inputs) ? snapshot.inputs : null;
-    return String(inputs?.task_intent ?? preflight?.task_intent ?? preflight?.taskIntent ?? '').trim();
+    return String(inputs?.task_intent ?? preflight?.task_intent ?? preflight?.taskIntent ?? '');
 }
 
 /** The normalized classified intent used by the criteria fingerprint. */
@@ -73,7 +74,7 @@ export function resolveRestartTaskIntent(options: {
     taskMode?: { task_summary?: unknown } | null;
 }): string {
     const classifiedIntent = readPreflightTaskIntent(options.preflight);
-    if (classifiedIntent) return classifiedIntent;
+    if (classifiedIntent.trim()) return classifiedIntent;
     let title = '';
     try {
         title = String(readTaskQueueEntries(options.repoRoot).get(options.taskId)?.title || '').trim();
@@ -106,7 +107,7 @@ function readTaskQueueText(repoRoot: string): string | null {
 }
 
 function readTaskCriteriaRows(repoRoot: string, text: string, taskId: string): TaskCriteriaBinding['task_rows'] {
-    return text.split(/\r?\n/u)
+    return text.split(/\r\n?|\n/u)
         .map((line) => parseTaskMdTableRow(line))
         .filter((cells) => cells.length >= 9 && cells[0].trimmed === taskId)
         .map((cells) => ({ title: normalizeTaskCriteriaText(cells[4].trimmed),
@@ -115,7 +116,7 @@ function readTaskCriteriaRows(repoRoot: string, text: string, taskId: string): T
 }
 
 type TaskCriteriaSources = Pick<TaskCriteriaBinding, 'task_rows' | 'task_card' | 'task_operator_decisions'>;
-const TASK_CRITERIA_SOURCES = createInvocationReadMemoKey<TaskCriteriaSources>('task-criteria-sources-v2');
+const TASK_CRITERIA_SOURCES = createInvocationReadMemoKey<TaskCriteriaSources>('task-criteria-sources-v3');
 
 /** TASK.md rows and decisions and the linked task-card section, read once per observed invocation. */
 function readTaskCriteriaSources(repoRoot: string, taskId: string): TaskCriteriaSources {
@@ -125,7 +126,7 @@ function readTaskCriteriaSources(repoRoot: string, taskId: string): TaskCriteria
         return cloneFrozenJson({
             task_rows: queueText === null ? [] : readTaskCriteriaRows(repoRoot, queueText, taskId),
             task_card: card ? { path: card.path, section_sha256: stringSha256(normalizeTaskCriteriaText(card.section))! } : null,
-            task_operator_decisions: queueText === null ? [] : listTaskOperatorDecisionLines(queueText, taskId)
+            task_operator_decisions: queueText === null ? [] : listTaskOperatorDecisionLines(queueText.replace(/\r\n?/gu, '\n'), taskId)
                 .map((entry) => ({ text: normalizeTaskCriteriaText(entry.line), in_section: entry.in_section }))
         });
     }).value;

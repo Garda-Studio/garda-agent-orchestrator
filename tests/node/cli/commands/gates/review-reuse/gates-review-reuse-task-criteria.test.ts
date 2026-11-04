@@ -57,6 +57,17 @@ async function rebuildAfterTaskQueueEdit(taskId: string, edit: (taskQueue: strin
 }
 
 describe('cli/commands/gates - review reuse after a task criteria change', () => {
+    it('rejects reuse when an exact-output criterion gains a meaningful space', async () => {
+        const result = await rebuildAfterTaskQueueEdit('T-criteria-literal-space', text => text.replace('hello world', 'hello  world'), {
+            setup: repoRoot => {
+                const queue = path.join(repoRoot, 'TASK.md');
+                fs.writeFileSync(queue, fs.readFileSync(queue, 'utf8').replace('| fixture |', '| Output exactly `hello world`. |'));
+            }
+        });
+        assert.equal(result.build.reusedReviewEvidence, false, result.build.outputLines.join('\n'));
+        assert.doesNotMatch(result.build.outputLines.join('\n'), /ReviewReuseDecision: accepted|CurrentPassReviewEvidence: True/u);
+        assert.equal(result.reviewedContextViolations.length, 1);
+    });
     it('keeps the passed review when the task criteria are unchanged', async () => {
         const result = await rebuildAfterTaskQueueEdit('T-criteria-unchanged', (text) => text);
         assert.equal(result.build.reusedReviewEvidence, true, result.build.outputLines.join('\n'));
@@ -73,7 +84,7 @@ describe('cli/commands/gates - review reuse after a task criteria change', () =>
 
     it('keeps the passed review for line-ending and padding changes of the task row', async () => {
         const result = await rebuildAfterTaskQueueEdit('T-criteria-whitespace', (text) =>
-            text.replace(/\n/gu, '\r\n').replace('| Update app flow |', '|   Update  app\tflow   |'));
+            text.replace(/\n/gu, '\r\n').replace('| Update app flow |', '|   Update app flow   |'));
         assert.equal(result.build.reusedReviewEvidence, true, result.build.outputLines.join('\n'));
         assert.deepEqual(result.reviewedContextViolations, []);
     });
@@ -153,7 +164,7 @@ describe('cli/commands/gates - review reuse after a linked task-card change', ()
         const card = withCard('T-card-whitespace', ['### Acceptance criteria', '', '1. Parser accepts JSON', '2. Errors exit 2']);
         const result = await rebuildAfterTaskQueueEdit('T-card-whitespace', (text) => text, {
             setup: card.setup,
-            editRepo: card.editCard((text) => text.replace('1. Parser accepts JSON', '1.   Parser  accepts\tJSON  ')
+            editRepo: card.editCard((text) => text.replace('1. Parser accepts JSON', '1. Parser accepts JSON  ')
                 .replace('Other card.', 'Another task changed its card.').replace(/\n/gu, '\r\n'))
         });
         assert.equal(result.build.reusedReviewEvidence, true, result.build.outputLines.join('\n'));
