@@ -3,7 +3,11 @@ import { LIFECYCLE_EVENT_TYPES } from '../../gate-runtime/timeline/lifecycle-eve
 import { inspectTaskEventFile, readTaskTimelineRouteQuery } from '../../gate-runtime/timeline/task-events-integrity';
 import { readTaskTimelineJsonlEntries } from '../../gate-runtime/timeline/task-events-helpers';
 import { routeLatestLaneEvent } from '../../gate-runtime/timeline/task-route-query';
-import { findReviewerLaunchInputRefusal } from '../review/review-prompt-artifact';
+import {
+    findReviewerLaunchInputRefusal,
+    restoreProvenLaneReviewerInputs,
+    restoreProvenReviewerHandoffInputs
+} from '../review/review-prompt-artifact';
 import { fileSha256 } from '../shared/helpers';
 import { safeReadJson } from '../task-audit/task-audit-summary-collectors';
 import { withNextStepReviewEvidenceSnapshot } from './next-step-review-timeline-evidence';
@@ -62,6 +66,17 @@ function readLatestHandoffInputRejection(
     });
 }
 
+/** The dependency gate would restore this upstream lane from a copy its recorded result proved intact. */
+function upstreamInputsRestorable(
+    options: { repoRoot: string; taskId: string; dependencyOptions?: { preflightPath: string } },
+    upstreamReviewType: string
+): boolean {
+    return Boolean(options.dependencyOptions) && restoreProvenLaneReviewerInputs({
+        repoRoot: options.repoRoot, taskId: options.taskId, reviewType: upstreamReviewType,
+        reviewsRoot: path.dirname(options.dependencyOptions?.preflightPath || ''), dryRun: true
+    });
+}
+
 /**
  * The refusal that a launch gate already recorded for the current review context and would repeat now, or null.
  * Only an authenticated REVIEWER_HANDOFF_INPUTS_REJECTED event bound to this exact review context starts the check,
@@ -105,7 +120,7 @@ export function findRecordedReviewerHandoffInputRefusal(options: {
             timelineEvents: readDependencyTimelineEvents(path.join(options.eventsRoot, `${options.taskId}.jsonl`)) });
         const lost = diagnostics.statuses.find(status => status.dependencyEdge && status.reviewType === upstreamReviewType
             && !status.ready && findLostReviewGateEvidence([status.reason]));
-        if (!lost) return null;
+        if (!lost || upstreamInputsRestorable(options, lost.reviewType)) return null;
         return { upstreamReviewType: lost.reviewType, refusal: lost.reason };
     }
     if (options.upstreamOnly && !String(details.reason || '').startsWith(`ReviewType '${options.reviewType}' is blocked until upstream reviews`)) return null;
@@ -125,9 +140,16 @@ export function findRecordedReviewerHandoffInputRefusal(options: {
             timelineEvents: readDependencyTimelineEvents(path.join(options.eventsRoot, `${options.taskId}.jsonl`))
         });
         const lost = diagnostics.statuses.find(status => !status.ready && findLostReviewGateEvidence([status.reason]));
-        if (lost) return { upstreamReviewType: lost.reviewType, refusal: lost.reason };
+        if (lost && !upstreamInputsRestorable(options, lost.reviewType)) {
+            return { upstreamReviewType: lost.reviewType, refusal: lost.reason };
+        }
     }
     if (options.upstreamOnly) return null;
+    // The gate restores an input after the handoff only when a recorded result proved it intact after the run.
+    if (options.gateName !== REVIEWER_HANDOFF_INPUT_PREPARE_GATE && restoreProvenReviewerHandoffInputs({
+        repoRoot: options.repoRoot, contextPath: options.contextPath, reviewContext, taskId: options.taskId,
+        reviewType: options.reviewType, dryRun: true
+    })) return null;
     return findReviewerLaunchInputRefusal({
         repoRoot: options.repoRoot,
         contextPath: options.contextPath,

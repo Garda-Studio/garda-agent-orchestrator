@@ -71,7 +71,8 @@ import {
     resolveReviewContextReuseContractBindings
 } from '../../../../gates/review-reuse/review-reuse';
 import {
-    resolveReviewerPromptArtifactBinding
+    resolveReviewerPromptArtifactBinding,
+    buildReviewerInputPostRunProof
 } from '../../../../gates/review/review-prompt-artifact';
 import { bindReviewerHandoffInputsOrRecordRejection } from '../launch/reviewer-handoff-input-rejection';
 import {
@@ -242,6 +243,16 @@ function evaluateReviewFindingsReportDispositionsFromPreflight(
         report,
         resolveLockedReviewFindingPolicyFromPreflight(preflight)
     );
+}
+
+function buildRecordedReviewerInputProof(repoRoot: string, taskId: string, contextPath: string): Record<string, unknown> | null {
+    try {
+        const reviewContext = JSON.parse(fs.readFileSync(contextPath, 'utf8')) as unknown;
+        if (!reviewContext || typeof reviewContext !== 'object' || Array.isArray(reviewContext)) return null;
+        return buildReviewerInputPostRunProof({ repoRoot, taskId, contextPath, reviewContext: reviewContext as Record<string, unknown> });
+    } catch {
+        return null;
+    }
 }
 
 function buildBoundedReviewRecordedTelemetryDetails(receipt: Record<string, unknown>): Record<string, unknown> {
@@ -2139,6 +2150,8 @@ async function writeReviewReceiptSnapshotsAndTelemetry(options: {
             review_artifact_snapshot_path: normalizePath(artifactSnapshotPath),
             review_artifact_snapshot_sha256: options.artifactSha256,
             review_context_path: normalizePath(options.contextPath),
+            // The reviewer's output is accepted here, so its run has ended: record which reviewer inputs are intact now.
+            reviewer_input_proof: buildRecordedReviewerInputProof(options.repoRoot, options.taskId, options.contextPath),
             ...(options.remediationBaselineEvidence
                 ? {
                     remediation_baseline_path: normalizePath(options.remediationBaselineEvidence.artifactPath),

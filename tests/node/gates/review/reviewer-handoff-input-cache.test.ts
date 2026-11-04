@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { preserveReviewerHandoffInputs, restoreReviewerHandoffInputs } from '../../../../src/gates/review/review-prompt-artifact';
+import { preserveReviewerHandoffInputs, restoreReviewerHandoffInputsBeforeHandoff as restoreReviewerHandoffInputs } from '../../../../src/gates/review/review-prompt-artifact';
 
 test('handoff recovery accepts only exact pinned bytes and never changes the review context or a valid input', () => {
     const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-handoff-cache-'));
@@ -18,9 +18,9 @@ test('handoff recovery accepts only exact pinned bytes and never changes the rev
         const contextText = JSON.stringify(reviewContext);
         fs.writeFileSync(contextPath, contextText);
         fs.writeFileSync(file, original);
-        const options = { repoRoot, contextPath, reviewContext };
+        const options = { repoRoot, taskId: 'T-CACHE', contextPath, reviewContext };
         preserveReviewerHandoffInputs(options);
-        const cache = path.join(repoRoot, 'tmp', '.reviewer-input-cache', digest);
+        const cache = path.join(repoRoot, 'tmp', '.reviewer-input-cache', 'T-CACHE', digest);
         for (const damaged of [null, 'corrupt input']) {
             if (damaged === null) fs.unlinkSync(file); else fs.writeFileSync(file, damaged);
             assert.equal(restoreReviewerHandoffInputs(options), true);

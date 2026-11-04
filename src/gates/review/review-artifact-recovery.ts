@@ -101,11 +101,15 @@ export function resolveReviewCompileFloorSequence(
 export const LOST_LAUNCH_CONTROL_RECOVERY = 'Ask the operator to reset this task with task-reset and enter it again. '
     + 'Do not reconstruct missing or corrupt launch-control or lane-reservation evidence.';
 
-/** A started launch can be failed using its authenticated control evidence even if its prompt was lost. */
+/**
+ * A started launch can be failed using its authenticated control evidence even if its prompt was lost. The reviewer
+ * already read its inputs, so this is lost evidence of this review only: next-step closes the attempt through the
+ * failed-launch recovery and names its own operator handoff only if the launch-control evidence is lost as well.
+ */
 export function reviewerPromptRecovery(gateName: string): string {
     if (gateName === 'complete-reviewer-launch') {
-        return 'Run record-reviewer-launch-failed for this authenticated started attempt, then run next-step for a fresh attempt. '
-            + 'If its launch-control evidence is also lost, ' + LOST_LAUNCH_CONTROL_RECOVERY;
+        return 'Run next-step: it closes this authenticated started attempt through record-reviewer-launch-failed and '
+            + 'repeats only this review with a fresh attempt. Do not restore or reconstruct the lost reviewer input.';
     }
     if (gateName === 'prepare-reviewer-launch' || gateName === 'record-reviewer-delegation-started') {
         return 'Run build-review-context to rebuild current review inputs, then run next-step to prepare a fresh reviewer attempt.';

@@ -181,8 +181,9 @@ export function evaluateReviewCycleGuard(
         summary_line: active
             ? violations.length > 0
                 ? `Review cycle guard: ${config.action} (${violationText})` + (!input.timelineValid
-                    ? '. Ask the operator to inspect the task timeline and its committed review report, receipt and findings-validation snapshots. '
-                        + 'Restore only the exact authenticated bytes from a trusted backup; if they are unavailable, the operator must reset this task with task-reset and enter it again. '
+                    ? '. The task timeline itself is damaged: a line is not valid JSON or a recorded review names no review type. '
+                        + 'Ask the operator to inspect the task timeline and restore only its exact authenticated bytes from a trusted backup; '
+                        + 'if they are unavailable, the operator must reset this task with task-reset and enter it again. '
                         + 'Do not reconstruct immutable review history, raise limits or approve another cycle to bypass this integrity failure.'
                     : '')
                 : 'Review cycle guard: within configured limits'

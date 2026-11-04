@@ -226,7 +226,7 @@ describe('cli/commands/gates review launch invocation', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
-    it('record-review-invocation rejects stale reviewer prompts when the exact recovery copy is also lost', async () => {
+    it('record-review-invocation rejects stale reviewer prompts after the handoff even with an exact copy', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-265-stale-prompt-invocation';
         const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
@@ -238,8 +238,9 @@ describe('cli/commands/gates review launch invocation', () => {
         });
         completeReviewerLaunchArtifactForTest(fixture.launchArtifactPath);
 
-        fs.unlinkSync(path.join(getOrchestratorRoot(repoRoot), 'runtime', 'tmp', '.reviewer-input-cache',
-            fileSha256ForTest(fixture.reviewerPromptPath)));
+        const copyPath = path.join(getOrchestratorRoot(repoRoot), 'runtime', 'tmp', '.reviewer-input-cache', taskId,
+            fileSha256ForTest(fixture.reviewerPromptPath));
+        assert.ok(fs.existsSync(copyPath), 'the exact copy exists, but the reviewer may have read the damaged file');
         fs.writeFileSync(fixture.reviewerPromptPath, 'stale reviewer prompt payload before invocation\n', 'utf8');
         const invocation = await runCliWithCapturedOutput([
             'gate',

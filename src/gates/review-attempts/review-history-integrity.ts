@@ -201,15 +201,27 @@ export function getReviewHistoryIntegrityViolations(options: {
     return withReviewArtifactReadBarrier(options.reviewsRoot, () => {
         const artifactIndex = createReviewAttemptArtifactIndex(options.reviewsRoot, options.taskId);
         const violations: string[] = [];
+        const recordDetails = (event: { details?: unknown }): Record<string, unknown> | null => (
+            event.details && typeof event.details === 'object' && !Array.isArray(event.details)
+                ? event.details as Record<string, unknown> : null);
+        const laneOf = (details: Record<string, unknown> | null): string => String(details?.review_type || details?.reviewType || '')
+            .trim().toLowerCase();
+        // The latest recorded result of each lane is what the task relies on. An earlier result that a later result of
+        // the same lane superseded is history only: the review-cycle guard counts it from its gate-signed event, so a
+        // lost or altered snapshot of it is lost evidence of that past attempt, not a reason to stop the task.
+        const latestRecordedSequenceByLane = new Map<string, number>();
+        for (const [sequence, event] of options.timelineEvents.entries()) {
+            if (event.event_type === 'REVIEW_RECORDED') latestRecordedSequenceByLane.set(laneOf(recordDetails(event)), sequence);
+        }
         for (const [sequence, event] of options.timelineEvents.entries()) {
             countNextStepWork('visit:review_history_integrity_event');
             if (event.event_type !== 'REVIEW_RECORDED') continue;
-            const details = event.details && typeof event.details === 'object' && !Array.isArray(event.details)
-                ? event.details as Record<string, unknown> : null;
+            const details = recordDetails(event);
             // Legacy attempts without an immutable snapshot commitment remain diagnostic-only.
             const snapshotPath = String(details?.review_artifact_snapshot_path || details?.reviewArtifactSnapshotPath || '').trim();
             if (!snapshotPath) continue;
-            const reviewType = String(details?.review_type || details?.reviewType || '').trim().toLowerCase();
+            const reviewType = laneOf(details);
+            if (reviewType && (latestRecordedSequenceByLane.get(reviewType) ?? -1) > sequence) continue;
             let invalid = !reviewType;
             try {
                 const artifact = resolveValidatedReviewCycleArtifactForVerdict({ artifactIndex,

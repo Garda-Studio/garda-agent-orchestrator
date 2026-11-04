@@ -818,6 +818,30 @@ describe('runTaskResetCommand — RESET_COMPLETE', () => {
         }
     });
 
+    it('removes only this task\'s reviewer-input copies and keeps another active task\'s copies', () => {
+        const { repoRoot, eventsRoot, reviewsRoot, taskId } = buildFakeRepo({ hasEventsFile: true });
+        const cacheRoot = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp', '.reviewer-input-cache');
+        const digest = 'b'.repeat(64);
+        const own = path.join(cacheRoot, taskId, digest);
+        const other = path.join(cacheRoot, 'T-OTHER', digest);
+        const unscoped = path.join(cacheRoot, digest);
+        try {
+            for (const file of [own, other, unscoped]) {
+                fs.mkdirSync(path.dirname(file), { recursive: true });
+                fs.writeFileSync(file, 'copy\n', 'utf8');
+            }
+            const scope = resolveTaskResetScope({ taskId, repoRoot, eventsRoot, reviewsRoot });
+            assert.ok(scope.artifacts.some(artifact => artifact.type === 'review-temp-dir'
+                && path.resolve(artifact.path) === path.resolve(path.dirname(own))), 'reset reports the task copies');
+            runTaskResetCommand({ taskId, repoRoot, eventsRoot, reviewsRoot, confirm: true, discard: true });
+            assert.ok(!fs.existsSync(path.dirname(own)), 'this task\'s copies are removed');
+            assert.ok(fs.existsSync(other), 'another task keeps its copies');
+            assert.ok(!fs.existsSync(unscoped), 'unscoped copies of the earlier layout belong to no task and are removed');
+        } finally {
+            cleanup(repoRoot);
+        }
+    });
+
     it('writes audit breadcrumb before deletion', () => {
         const { repoRoot, eventsRoot, reviewsRoot, taskId } = buildFakeRepo({ hasEventsFile: true });
         const resetReportPath = path.join(reviewsRoot, `${taskId}-reset-report.json`);

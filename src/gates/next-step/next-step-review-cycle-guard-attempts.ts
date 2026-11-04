@@ -115,6 +115,15 @@ function getTimelineReviewFailure(eventType: string, details: Record<string, unk
     return null;
 }
 
+/** The findings-disposition verdict the result gate signed into REVIEW_RECORDED, or null when absent. */
+function getSignedDispositionFailure(details: Record<string, unknown> | null): boolean | null {
+    const disposition = details?.review_findings_disposition;
+    const verdict = disposition && typeof disposition === 'object' && !Array.isArray(disposition)
+        ? String((disposition as Record<string, unknown>).verdict || '') : '';
+    if (verdict === 'fail_for_fix_now') return true;
+    return verdict === 'pass_no_findings' || verdict === 'pass_with_follow_up_or_ignored_findings' ? false : null;
+}
+
 function normalizeReviewCycleSha256(value: unknown): string | null {
     const normalized = String(value || '').trim().toLowerCase();
     return /^[0-9a-f]{64}$/u.test(normalized) ? normalized : null;
@@ -249,6 +258,11 @@ function buildLatestFailedReviewSummary(
     };
 }
 
+/** A restart or task entry after a result starts its repeat, so that result is no longer what the task relies on. */
+const REVIEW_HISTORY_RESTART_BOUNDARIES = new Set([
+    'REVIEW_CYCLE_RESTARTED', 'COHERENT_CYCLE_RESTARTED', 'TASK_MODE_ENTERED', 'TASK_RESET'
+]);
+
 function readReviewCycleGuardAttemptsUnlocked(
     repoRoot: string,
     timelinePath: string,
@@ -262,7 +276,8 @@ function readReviewCycleGuardAttemptsUnlocked(
         return {
             attempts: [],
             timelineValid: false,
-            latestFailedReview: null
+            latestFailedReview: null,
+            lostCurrentResultReviewTypes: []
         };
     }
 
@@ -280,11 +295,20 @@ function readReviewCycleGuardAttemptsUnlocked(
     const excludedReviewTypes = new Set(reviewCycleGuardConfig.excluded_review_types.map((entry) => entry.trim().toLowerCase()).filter(Boolean));
     let malformedReviewCycleEvent = false;
     let latestFailedReview: NextStepReviewCycleLatestFailedReview | null = null;
+    // A lost or altered immutable snapshot is lost evidence of that review only, never a damaged timeline.
+    const latestRecordedByLane = new Map<string, { sequence: number; lostSnapshot: boolean }>();
+    let latestAllLaneRestartSequence = -1;
+    const latestLaneRestartSequence = new Map<string, number>();
     let sequence = 0;
     let pending = '';
     const file = fs.openSync(resolvedPath, 'r');
     const buffer = Buffer.alloc(64 * 1024);
 
+    // Lanes whose latest recorded result lost its snapshot and that no later restart has already sent back to review.
+    const lostCurrentResultReviewTypes = (): string[] => [...latestRecordedByLane.entries()]
+        .filter(([lane, latest]) => latest.lostSnapshot && latest.sequence > latestAllLaneRestartSequence
+            && latest.sequence > (latestLaneRestartSequence.get(lane) ?? -1))
+        .map(([lane]) => lane);
     const handleLine = (rawLine: string): boolean => {
         const line = rawLine.trim();
         if (!line) {
@@ -298,6 +322,18 @@ function readReviewCycleGuardAttemptsUnlocked(
             return reviewCycleGuardConfig.action === 'BLOCK_FOR_OPERATOR_DECISION';
         } finally {
             sequence += 1;
+        }
+        if (event && REVIEW_HISTORY_RESTART_BOUNDARIES.has(event.event_type)) {
+            // A review-cycle restart repeats only the lanes it invalidated; a restart without that list, a coherent
+            // restart, a task entry or a reset repeats every lane.
+            const invalidated = event.event_type === 'REVIEW_CYCLE_RESTARTED' ? event.details?.invalidated_review_types : null;
+            if (Array.isArray(invalidated)) {
+                for (const lane of invalidated) {
+                    if (typeof lane === 'string' && lane.trim()) latestLaneRestartSequence.set(lane.trim().toLowerCase(), event.sequence);
+                }
+            } else {
+                latestAllLaneRestartSequence = event.sequence;
+            }
         }
         if (!event || event.event_type !== 'REVIEW_RECORDED') {
             return false;
@@ -322,10 +358,17 @@ function readReviewCycleGuardAttemptsUnlocked(
         const artifactVerdict = event.event_type === 'REVIEW_RECORDED' && hasArtifactEvidence
             ? getReviewCycleArtifactVerdict(artifactIndex, repoRoot, taskId, reviewType, event.details, verdictCache)
             : { failed: null, invalidSnapshot: false };
-        if (artifactVerdict.invalidSnapshot) {
-            malformedReviewCycleEvent = true;
+        const countedLane = reviewType.trim().toLowerCase();
+        latestRecordedByLane.set(countedLane, { sequence: event.sequence, lostSnapshot: artifactVerdict.invalidSnapshot });
+        if (artifactVerdict.invalidSnapshot && excludedReviewTypes.has(countedLane)) {
+            // Excluded review types never count toward the guard, so their lost history changes nothing here.
+            return false;
         }
-        const failed = timelineFailure ?? artifactVerdict.failed ?? false;
+        // Without its snapshot the attempt counts from the gate-signed verdict; an unreadable verdict counts as
+        // failed, which can only tighten the limit.
+        const failed = artifactVerdict.invalidSnapshot
+            ? timelineFailure ?? getSignedDispositionFailure(event.details) ?? true
+            : timelineFailure ?? artifactVerdict.failed ?? false;
         const hasReviewArtifactPath = Boolean(getTimelineDetailText(event.details, ['review_artifact_path', 'reviewArtifactPath']));
         const passed = !failed && (
             timelineFailure === false
@@ -374,7 +417,8 @@ function readReviewCycleGuardAttemptsUnlocked(
                     return {
                         attempts: countNextStepArrayCopy('visit:next-step-review-cycle-guard-attempts:copy:554', [...attemptsByKey.values()]).sort((left, right) => (countNextStepWork('visit:next-step-review-cycle-guard-attempts:event:554'), left.lastSequence - right.lastSequence)),
                         timelineValid: !malformedReviewCycleEvent,
-                        latestFailedReview
+                        latestFailedReview,
+                        lostCurrentResultReviewTypes: lostCurrentResultReviewTypes()
                     };
                 }
                 newlineIndex = pending.indexOf('\n');
@@ -384,7 +428,8 @@ function readReviewCycleGuardAttemptsUnlocked(
             return {
                 attempts: countNextStepArrayCopy('visit:next-step-review-cycle-guard-attempts:copy:564', [...attemptsByKey.values()]).sort((left, right) => (countNextStepWork('visit:next-step-review-cycle-guard-attempts:event:564'), left.lastSequence - right.lastSequence)),
                 timelineValid: !malformedReviewCycleEvent,
-                latestFailedReview
+                latestFailedReview,
+                lostCurrentResultReviewTypes: lostCurrentResultReviewTypes()
             };
         }
     } finally {
@@ -394,7 +439,8 @@ function readReviewCycleGuardAttemptsUnlocked(
     return {
         attempts: countNextStepArrayCopy('visit:next-step-review-cycle-guard-attempts:copy:574', [...attemptsByKey.values()]).sort((left, right) => (countNextStepWork('visit:next-step-review-cycle-guard-attempts:event:574'), left.lastSequence - right.lastSequence)),
         timelineValid: !malformedReviewCycleEvent,
-        latestFailedReview
+        latestFailedReview,
+        lostCurrentResultReviewTypes: lostCurrentResultReviewTypes()
     };
 }
 
