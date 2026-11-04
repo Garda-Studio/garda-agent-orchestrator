@@ -280,12 +280,12 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
                 requiredMode: 'FULL' }
                 : keep(fixKinds.length ? 'outside-scope' : 'untouched');
         }
-        // A reviewer handed its inputs (prepared) but not yet launched in the walk's count may have read a lost input:
-        // that is lost evidence of this review, which may repeat once (not required: an exact proven copy repeats nothing).
+        // A reviewer handed its inputs (prepared) but not yet launched in the walk's count may have read a lost input.
+        // Recovery may require one extra FULL, but the first required FULL must still happen.
         const handedOff = facts.reviews.some(review => review.lane === lane && review.prepared != null
             && review.prepared < step && step <= review.launched);
         if (state === 'pending' && lost.has(lane) && handedOff && !fixKinds.length && !criteria && !reset) {
-            return { ...keep('lost-evidence'), repeats: 1, required: 0, modes: ['FULL'] };
+            return { ...keep('lost-evidence'), repeats: 1, required: Number(stillRequired), requiredMode: 'FULL', modes: ['FULL'] };
         }
         if (state === 'pending') return { ...keep('not-run'), required: Number(stillRequired), requiredMode: 'FULL' };
         const strict = ((): LaneBound => {
@@ -346,7 +346,7 @@ export function judgeReviewEconomy(result: Pick<WalkResult, 'outcome' | 'reviews
     for (const bound of bounds) {
         const laneLaunches = observed.filter(review => review.lane === bound.lane);
         const launches = laneLaunches.slice(bound.planned.length);
-        const requiredLaunches = bound.rule === 'not-run' || bound.rule === 'first-review' ? laneLaunches : launches;
+        const requiredLaunches = bound.state === 'pending' ? laneLaunches : launches;
         const qualifying = bound.requiredMode ? requiredLaunches.filter(review => review.mode === bound.requiredMode) : requiredLaunches;
         if (result.outcome === 'done' && qualifying.length < bound.required) {
             missed.push({ kind: 'missed-review', lane: bound.lane, rule: bound.rule, required: bound.required, launched: qualifying.length,

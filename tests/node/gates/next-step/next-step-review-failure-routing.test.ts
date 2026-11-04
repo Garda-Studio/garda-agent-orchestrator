@@ -75,6 +75,7 @@ import {
     persistReviewOutputCorrection
 } from '../../../../src/gates/review/review-output-correction';
 import { initGitRepo } from '../git-fixtures';
+import { runHandshakeForTask, runShellSmokeForTask } from '../../cli/commands/gates/preflight/gates-preflight-fixtures';
 
 const TASK_ID = 'T-NEXT-1';
 const DEFAULT_APP_SOURCE = 'export const value = 1;\n';
@@ -3435,6 +3436,35 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.ok(result.commands[0].command.includes('gate compile-gate'));
         assert.ok(!result.commands[0].command.includes('record-review-result'));
         assert.ok(!result.commands[0].command.includes('gate next-step'));
+    });
+
+    it('recovers missing startup evidence before the failed-review compile refresh', () => {
+        for (const lost of ['handshake', 'shell-smoke']) {
+            const repoRoot = makeTempRepo();
+            // The provider entrypoint belongs to the fixture baseline, not the remediation scope.
+            fs.writeFileSync(path.join(repoRoot, 'AGENTS.md'), '# Fixture provider entrypoint\n');
+            fs.appendFileSync(path.join(repoRoot, '.git', 'info', 'exclude'), '\n/AGENTS.md\n');
+            seedStartedTask(repoRoot, TASK_ID);
+            runHandshakeForTask(repoRoot, TASK_ID);
+            runShellSmokeForTask(repoRoot, TASK_ID);
+            writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, test: true });
+            seedCompilePass(repoRoot, TASK_ID);
+            writeReviewEvidence(repoRoot, TASK_ID, 'code', {
+                verdict: 'fail', body: [
+                    '## Findings by Severity',
+                    '- High: The only blocker is stale full-suite validation evidence that no longer matches the current preflight.',
+                    '', '## Validation Notes',
+                    'No implementation defects were found; compile-gate and full-suite validation evidence must be fresh before meaningful code review can pass.', ''
+                ].join('\n')
+            });
+            const beforeLoss = resolveNextStep({ taskId: TASK_ID, repoRoot });
+            assert.equal(beforeLoss.next_gate, 'compile-gate', beforeLoss.reason);
+            fs.unlinkSync(path.join(reviewsRoot(repoRoot), `${TASK_ID}-${lost}.json`));
+            const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+            assert.equal(result.next_gate, 'restart-coherent-cycle', `${lost}: ${result.reason}`);
+            assert.match(result.reason, /compile-gate.*would refuse/u);
+            assert.match(result.commands[0].command, /gate restart-coherent-cycle/u);
+        }
     });
 
     it('routes reverse-order stale validation failures to compile refresh', () => {
