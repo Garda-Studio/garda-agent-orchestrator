@@ -364,7 +364,8 @@ export function buildCompletionReviewOrderBlocker(
     events: TaskAuditEvent[],
     currentCycle: TaskCycleBindingSnapshot | null,
     repoRoot: string,
-    reviewDependencyGraph: CompiledReviewDependencyGraph | null = null
+    reviewDependencyGraph: CompiledReviewDependencyGraph | null = null,
+    timelineVerified = false
 ): BlockerEntry | null {
     if (!Object.values(requiredReviews).some((required) => (countNextStepWork('visit:task-audit-summary-lifecycle:314'), required === true))) {
         return null;
@@ -378,10 +379,16 @@ export function buildCompletionReviewOrderBlocker(
             query?.ordered ? navigationDependencyWitnesses(query, reviewDependencyGraph) : events.map((event, index) => (countNextStepWork('visit:task-audit-summary-lifecycle:320'), ({
                 event_type: String(event.event_type || '').trim().toUpperCase(),
                 sequence: readTaskEventSequence(event) ?? index + 1,
+                task_id: String(event.task_id || '').trim() || undefined,
+                actor: String(event.actor || '').trim() || undefined,
+                outcome: String(event.outcome || '').trim() || undefined,
+                integrity: event.integrity && typeof event.integrity === 'object'
+                    ? event.integrity as { task_sequence: number; event_sha256: string } : null,
                 details: event.details && typeof event.details === 'object'
                     ? event.details as Record<string, unknown>
                     : null
-            })))
+            }))),
+            { verifiedTimeline: timelineVerified }
         )[0];
         if (dependencyOrderViolation) {
             return {

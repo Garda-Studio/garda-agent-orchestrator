@@ -797,7 +797,8 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
         lifecycleEvents,
         currentCycle,
         repoRoot,
-        reviewDependencyGraph
+        reviewDependencyGraph,
+        integrityStatus === 'PASS'
     );
     if (completionReviewOrderBlocker) {
         blockers.push(completionReviewOrderBlocker);

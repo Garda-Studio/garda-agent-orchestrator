@@ -62,6 +62,10 @@ export interface ReviewDependencyReachability {
 export interface ReviewDependencyTimelineEventLike {
     event_type: string;
     sequence: number;
+    task_id?: string;
+    actor?: string;
+    outcome?: string;
+    integrity?: { task_sequence: number; event_sha256?: string } | null;
     details?: Record<string, unknown> | null;
 }
 
@@ -77,6 +81,76 @@ export interface ReviewDependencyTimelineOrderViolation {
     upstream_review_id: string;
     downstream_phase_sequence: number;
     upstream_record_sequence: number | null;
+}
+
+/** The caller must verify the entire native timeline before using this proof. */
+export function isEvidenceOnlyPreservedReviewOrderValid(options: {
+    events: readonly ReviewDependencyTimelineEventLike[];
+    downstreamReviewId: string;
+    upstreamReviewId: string;
+    downstreamPhaseSequence: number;
+    verifiedTimeline: boolean;
+    dependencyGraph?: CompiledReviewDependencyGraph | null;
+}): boolean {
+    if (!options.verifiedTimeline) return false;
+    // A profile-declared edge also invalidates its downstream lane on restart.
+    if (options.dependencyGraph?.source === 'profile') return false;
+    const { events, downstreamReviewId, upstreamReviewId, downstreamPhaseSequence } = options;
+    const latest = (predicate: (event: ReviewDependencyTimelineEventLike) => boolean) =>
+        findLatestTimelineEventLike(events, predicate);
+    const restart = latest(event => event.event_type === 'REVIEW_CYCLE_RESTARTED');
+    const details = restart?.details;
+    const taskId = String(restart?.task_id || '').trim();
+    if (!restart || !taskId || restart.actor !== 'orchestrator' || restart.outcome !== 'PASS'
+        || details?.task_id !== taskId || details.event_type !== 'REVIEW_CYCLE_RESTARTED'
+        || details.status !== 'PASSED' || details.detection_source !== 'review_evidence_only'
+        || details.detected_changed_files_count !== 0
+        || !Array.isArray(details.invalidated_review_types)
+        || !details.invalidated_review_types.includes(upstreamReviewId)
+        || details.invalidated_review_types.includes(downstreamReviewId)
+        || !Array.isArray(details.preserved_review_types)
+        || !details.preserved_review_types.includes(downstreamReviewId)
+        || !restart.integrity || !SHA256_PATTERN.test(String(restart.integrity.event_sha256 || ''))) return false;
+    const laterBoundary = events.some(event => event.sequence > restart.sequence && (
+        event.event_type === 'COMPILE_GATE_PASSED' || event.event_type === 'TASK_MODE_ENTERED'
+        || event.event_type === 'TASK_RESET' || event.event_type === 'COHERENT_CYCLE_RESTARTED'
+    ));
+    if (laterBoundary) return false;
+    const downstream = latest(event => event.event_type === 'REVIEW_RECORDED'
+        && normalizeTimelineReviewId(event) === downstreamReviewId);
+    const upstream = latest(event => event.event_type === 'REVIEW_RECORDED'
+        && normalizeTimelineReviewId(event) === upstreamReviewId);
+    const previousUpstream = latest(event => event.event_type === 'REVIEW_RECORDED'
+        && normalizeTimelineReviewId(event) === upstreamReviewId && event.sequence < downstreamPhaseSequence);
+    const compile = latest(event => event.event_type === 'COMPILE_GATE_PASSED' && event.sequence < downstreamPhaseSequence);
+    if (!downstream || !upstream || !previousUpstream || !compile
+        || downstream.sequence <= downstreamPhaseSequence || downstream.sequence >= restart.sequence
+        || upstream.sequence <= restart.sequence || previousUpstream.sequence <= compile.sequence
+        || [downstream, upstream, previousUpstream].some(event =>
+            event.task_id !== taskId || event.actor !== 'gate' || event.outcome !== 'PASS')
+        || !isAcceptedReviewTimelineRecord(previousUpstream) || !isAcceptedReviewTimelineRecord(downstream)
+        || !isAcceptedReviewTimelineRecord(upstream) || !downstream.integrity) return false;
+    const recordHash = String(downstream.integrity.event_sha256 || '');
+    const receiptHash = String(downstream.details?.receipt_sha256 || '');
+    const contextHash = String(downstream.details?.review_context_sha256 || '');
+    const treeHash = String(downstream.details?.review_tree_state_sha256 || '');
+    const preflightHash = String(downstream.details?.preflight_sha256 || '');
+    if (![recordHash, receiptHash, contextHash, treeHash, preflightHash].every(hash => SHA256_PATTERN.test(hash))
+        || upstream.details?.review_tree_state_sha256 !== treeHash
+        || previousUpstream.details?.review_tree_state_sha256 !== treeHash
+        || upstream.details?.preflight_sha256 !== preflightHash
+        || previousUpstream.details?.preflight_sha256 !== preflightHash
+        || details.preflight_sha256 !== preflightHash) return false;
+    const accepted = latest(event => event.event_type === 'REVIEW_CONTEXT_REUSE_ACCEPTED'
+        && normalizeTimelineReviewId(event) === downstreamReviewId);
+    return !!accepted && accepted.sequence > restart.sequence && accepted.sequence > upstream.sequence
+        && accepted.task_id === taskId && accepted.actor === 'gate' && accepted.outcome === 'PASS' && !!accepted.integrity
+        && SHA256_PATTERN.test(String(accepted.integrity.event_sha256 || ''))
+        && accepted.details?.current_pass_review_evidence === true
+        && accepted.details?.review_recorded_event_sha256 === recordHash
+        && accepted.details?.receipt_sha256 === receiptHash
+        && accepted.details?.review_context_sha256 === contextHash
+        && accepted.details?.preflight_sha256 === preflightHash;
 }
 
 export function bindFullSuiteValidationBarrier<
@@ -208,7 +282,8 @@ export function isAcceptedReviewTimelineRecord(event: ReviewDependencyTimelineEv
  */
 export function getReviewDependencyTimelineOrderViolations(
     dependencyGraph: CompiledReviewDependencyGraph,
-    events: readonly ReviewDependencyTimelineEventLike[]
+    events: readonly ReviewDependencyTimelineEventLike[],
+    options: { verifiedTimeline?: boolean } = {}
 ): ReviewDependencyTimelineOrderViolation[] {
     const graphViolations = getCompiledReviewDependencyGraphViolations(dependencyGraph);
     if (graphViolations.length > 0) {
@@ -218,10 +293,11 @@ export function getReviewDependencyTimelineOrderViolations(
         events,
         (event) => event.event_type === 'COMPILE_GATE_PASSED'
     )?.sequence ?? null;
-    const latestReviewCycleRestartSequence = findLatestTimelineEventLike(
+    const latestReviewCycleRestart = findLatestTimelineEventLike(
         events,
         (event) => event.event_type === 'REVIEW_CYCLE_RESTARTED'
-    )?.sequence ?? null;
+    );
+    const latestReviewCycleRestartSequence = latestReviewCycleRestart?.sequence ?? null;
     const timelineOrderFloorSequence = Math.max(
         latestCompileSequence ?? Number.NEGATIVE_INFINITY,
         latestReviewCycleRestartSequence ?? Number.NEGATIVE_INFINITY
@@ -246,6 +322,32 @@ export function getReviewDependencyTimelineOrderViolations(
                 && latestUntypedReviewPhase.sequence >= timelineOrderFloorSequence
                 ? [latestUntypedReviewPhase]
                 : [];
+        // An evidence-only restart may keep a completed downstream lane. Check
+        // its original ordering and authenticated preservation with the same
+        // rule completion uses, instead of silently dropping its old phase.
+        if (downstreamPhases.length === 0
+            && latestReviewCycleRestart?.details?.detection_source === 'review_evidence_only'
+            && (latestCompileSequence == null || latestReviewCycleRestart.sequence >= latestCompileSequence)) {
+            const phase = findLatestTimelineEventLike(events, event => event.event_type === 'REVIEW_PHASE_STARTED'
+                && normalizeTimelineReviewId(event) === downstreamReviewId
+                && event.sequence < latestReviewCycleRestart.sequence);
+            const record = findLatestTimelineEventLike(events, event => event.event_type === 'REVIEW_RECORDED'
+                && normalizeTimelineReviewId(event) === downstreamReviewId);
+            if (phase && record && record.sequence < latestReviewCycleRestart.sequence) {
+                for (const upstreamReviewId of dependencyGraph.dependencies[downstreamReviewId] || []) {
+                    const upstream = findLatestTimelineEventLike(events, event => event.event_type === 'REVIEW_RECORDED'
+                        && normalizeTimelineReviewId(event) === upstreamReviewId);
+                    if (upstream && upstream.sequence > phase.sequence
+                        && !isEvidenceOnlyPreservedReviewOrderValid({ events, downstreamReviewId, upstreamReviewId,
+                            downstreamPhaseSequence: phase.sequence, verifiedTimeline: options.verifiedTimeline === true,
+                            dependencyGraph })) {
+                        violations.push({ code: 'downstream_started_early', downstream_review_id: downstreamReviewId,
+                            upstream_review_id: upstreamReviewId, downstream_phase_sequence: phase.sequence,
+                            upstream_record_sequence: upstream.sequence });
+                    }
+                }
+            }
+        }
         if (downstreamPhases.length === 0) {
             continue;
         }

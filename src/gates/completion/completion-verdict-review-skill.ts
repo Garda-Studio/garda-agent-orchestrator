@@ -15,11 +15,16 @@ import {
     DEFAULT_REVIEW_EXECUTION_POLICY_MODE,
     type EffectiveReviewExecutionPolicyMode
 } from '../../core/review-execution-policy';
-import type { CompiledReviewDependencyGraph } from '../../core/review-dependency-graph';
+import {
+    isEvidenceOnlyPreservedReviewOrderValid,
+    type CompiledReviewDependencyGraph
+} from '../../core/review-dependency-graph';
+import { isMatchingVerifiedTaskTimeline } from '../../gate-runtime/timeline/task-timeline-integrity-match';
 import { getReviewSkillCandidates } from '../../core/review-capabilities';
 import { REVIEW_TRIVIAL_OUTPUT_THRESHOLD_MESSAGE } from '../../core/orchestration-constants';
 import { normalizePath } from '../shared';
 import {
+    collectOrderedTimelineEvents,
     normalizeTimelineDetailString,
     getTimelineSkillId,
     getTimelineReferencePath,
@@ -295,6 +300,7 @@ export function validateReviewSkillEvidence(
     }
 
     const normalizedRequiredReviewRecord = normalizeRequiredReviewRecord(requiredReviews);
+    let verifiedPreservationTimeline: boolean | undefined;
     const upstreamRequiredReviewsByKey = new Map<string, string[]>();
     for (const key of requiredKeys) {
         upstreamRequiredReviewsByKey.set(
@@ -336,6 +342,19 @@ export function validateReviewSkillEvidence(
                     upstreamRecordedEvent.details?.reused_existing_review === true
                     && hasEarlierRecordedReview(events, upstreamKey, downstreamPhaseSequence)
                 )
+                && !(() => {
+                    if (verifiedPreservationTimeline === undefined) {
+                        verifiedPreservationTimeline = isMatchingVerifiedTaskTimeline({
+                            timelinePath, taskId: timelineTaskId || '', expectedEvents: events,
+                            readEvents: () => collectOrderedTimelineEvents(timelinePath, [])
+                        });
+                    }
+                    return isEvidenceOnlyPreservedReviewOrderValid({
+                        events, downstreamReviewId: key, upstreamReviewId: upstreamKey,
+                        downstreamPhaseSequence, verifiedTimeline: verifiedPreservationTimeline,
+                        dependencyGraph: reviewDependencyGraph
+                    });
+                })()
             ) {
                 result.violations.push(
                     `Required review '${key}' started before upstream review '${upstreamKey}' completed in '${normalizedTimelinePath}'. ` +
