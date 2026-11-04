@@ -40,6 +40,7 @@ import {
     describeReviewEvidenceOnlyRestartRepeats
 } from '../../../../gates/review-remediation/review-evidence-only-restart-scope';
 import { readReviewEvidenceOnlyRestartReadiness } from '../../../../gates/next-step/next-step-review-evidence-only-restart';
+import { captureLostReviewHistorySnapshots } from '../../../../gates/review-attempts/review-history-integrity';
 import { findReviewContextRecoveryCandidates } from '../../../../gates/review/review-artifact-recovery';
 import type { ReviewArtifactState } from '../../../../gates/next-step/next-step-review-artifact-readers';
 import { hasAuthenticatedPassedReceiptForLostContext } from '../../../../gates/review-remediation/reviewed-tree-upstream-reviews';
@@ -970,6 +971,9 @@ export async function runRestartReviewCycleCommand(
                 remediationReviewType,
                 carriedReviewTypes
             );
+            const lostReviewHistorySnapshots = captureLostReviewHistorySnapshots({
+                reviewsRoot, taskId: resolvedTaskId, reviewType: remediationReviewType
+            });
             const nextStep = evidenceOnlyRestartPlan.nextStep;
             const remediationArtifactPath = writeReviewRemediationCycleArtifact(repoRoot, resolvedTaskId, {
                 schema_version: 1,
@@ -1029,6 +1033,7 @@ export async function runRestartReviewCycleCommand(
                     affected_files_count: 0,
                     remediation_category: remediationFixClassification.category,
                     invalidated_review_types: authoritativeDecision.invalidated_review_types,
+                    lost_review_history_snapshots: lostReviewHistorySnapshots,
                     preserved_review_types: authoritativeDecision.preserved_review_types,
                     authoritative_review_decision: authoritativeDecision,
                     authoritative_review_classification: evidenceOnlyDecisionInputs.classification,

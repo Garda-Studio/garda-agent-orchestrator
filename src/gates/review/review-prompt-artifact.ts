@@ -374,6 +374,9 @@ export function removeTaskReviewerInputCopies(options: { repoRoot: string; taskI
         for (const entry of fs.readdirSync(cacheRoot, { withFileTypes: true })) {
             if (entry.isFile() && /^[0-9a-f]{64}$/u.test(entry.name)) fs.rmSync(path.join(cacheRoot, entry.name), { force: true });
         }
+        try { fs.rmdirSync(cacheRoot); } catch (error: unknown) {
+            if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(String((error as NodeJS.ErrnoException).code))) throw error;
+        }
     } catch { /* No cache root: nothing to remove. */ }
 }
 

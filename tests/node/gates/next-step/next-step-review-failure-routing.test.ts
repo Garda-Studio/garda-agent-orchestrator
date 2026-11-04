@@ -1651,27 +1651,31 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, security: true });
         seedCompilePass(repoRoot, TASK_ID);
         writeRejectedFindingsValidationReviewEvidence(repoRoot, TASK_ID, 'code', { currentSkillBinding: true, malformed: true });
+        recordCodeCorrectionPackage(repoRoot);
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
         assert.equal(result.status, 'BLOCKED');
         assert.equal(result.next_gate, 'record-review-result');
         assert.match(result.title, /Execute the bound 'code' correction handoff/);
         assert.doesNotMatch(result.commands[0].command, /restart-review-cycle/u);
+        assert.match(result.reason, /If that continuation is gone.*restart-review-cycle.*--review-type "code".*--review-evidence-only/u);
     });
 
-    it('waits for the original reviewer when malformed findings have no authenticated continuation', () => {
+    it('restarts only the affected lane when the original reviewer continuation is unavailable', () => {
         const repoRoot = makeTempRepo({ currentSkillBinding: true });
         seedStartedTask(repoRoot, TASK_ID);
         writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, security: true });
         seedCompilePass(repoRoot, TASK_ID);
         writeRejectedFindingsValidationReviewEvidence(repoRoot, TASK_ID, 'code',
             { currentSkillBinding: true, malformed: true, noContinuation: true });
+        recordCodeCorrectionPackage(repoRoot);
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
         assert.equal(result.status, 'BLOCKED');
-        assert.equal(result.next_gate, 'wait-for-original-reviewer');
-        assert.deepEqual(result.commands, []);
-        assert.match(result.reason, /do not launch another reviewer/iu);
+        assert.equal(result.next_gate, 'restart-review-cycle');
+        assert.match(result.commands[0].command, /--review-evidence-only/u);
+        assert.match(result.commands[0].command, /--review-type\s+["']?code/u);
+        assert.match(result.reason, /repeat|fresh full/iu);
     });
 
     it('rejects a correction transport provider invocation that is not bound to the authenticated reviewer event', () => {

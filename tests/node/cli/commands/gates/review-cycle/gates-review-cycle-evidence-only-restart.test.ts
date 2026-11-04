@@ -1,5 +1,5 @@
 import { runBindRulePackToPreflightCommand, runClassifyChangeCommand } from '../../../../../../src/cli/commands/gates';
-import { handleRecordReviewResult } from '../../../../../../src/cli/commands/gate-review-handlers';
+import { handleRecordReviewResult, handleRecordReviewOutputCorrectionTransport } from '../../../../../../src/cli/commands/gate-review-handlers';
 import { splitCommandLine } from '../../../../../../src/core/command-line';
 import { sha256RedactedJsonPayload } from '../../../../../../src/core/redaction';
 import {
@@ -330,7 +330,7 @@ async function rejectReportAndLoseIdentity(task: ReadyTask, lane: string, option
         validationArtifactPath: rejected.binding.validation_artifact_path,
         validationArtifactSha256: rejected.binding.validation_artifact_sha256,
         violations: ["report contains unknown field 'unexpected'"],
-        capabilities: { live_reviewer_continuation: false, correction_only_invocation: true },
+        capabilities: { live_reviewer_continuation: true, correction_only_invocation: true },
         providerId: 'Codex', providerInvocationId: launch.provider_invocation_id, sessionAvailability: 'pending'
     });
     const persisted = persistReviewOutputCorrection({ repoRoot, reviewArtifactPath: artifactPath, rawOutput: rejectedOutput, artifact: pending });
@@ -969,6 +969,27 @@ describe('cli/commands/gates – evidence-only review restart', () => {
             assert.doesNotMatch(route.reason, /depend/u);
             await runOfferedRestart(task, route.commands[0].command);
             assert.deepEqual(readCycle(task).authoritative_review_decision.invalidated_review_types, ['security']);
+        } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
+    });
+
+    it('repeats only the affected review after the original correction session is closed', { concurrency: false }, async () => {
+        const task = await seedTask('T-953-closed-correction');
+        try {
+            await passFreshReview(task, 'code');
+            const rejected = await rejectReport(task, 'security');
+            const correctionPath = getReviewOutputCorrectionArtifactPath(rejected.artifactPath);
+            await handleRecordReviewOutputCorrectionTransport(['--task-id', task.taskId, '--review-type', 'security',
+                '--correction-artifact-path', correctionPath, '--session-availability', 'closed',
+                '--reviewer-identity', rejected.launch.reviewer_identity,
+                '--provider-invocation-id', rejected.launch.provider_invocation_id, '--repo-root', task.repoRoot]);
+            const route = resolveNextStepAfterEffects(task.taskId, task.repoRoot);
+            assertEvidenceOnlyRoute(route, 'security');
+            await runOfferedRestart(task, route.commands[0].command);
+            assert.deepEqual(readCycle(task).authoritative_review_decision.invalidated_review_types, ['security']);
+            assert.equal(passedReceiptRetained(await buildContext(task, 'code')), true);
+            await buildContext(task, 'security');
+            await passFreshReview(task, 'security');
+            assert.notEqual(resolveNextStepAfterEffects(task.taskId, task.repoRoot).next_gate, 'restart-review-cycle');
         } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
     });
 
