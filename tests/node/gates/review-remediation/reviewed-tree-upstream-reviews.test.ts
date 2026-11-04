@@ -68,6 +68,22 @@ test('a reviewed file changed before the output was written fails closed', () =>
     });
 });
 
+test('a restored output uses its authenticated original timestamp when checking later edits', () => {
+    withRepo(root => {
+        const context = finishReview(root, T0);
+        const originalMtime = fs.statSync(path.join(root, OUTPUT)).mtimeMs;
+        edit(root, 'src/app.ts', AFTER);
+        const restoredAt = new Date(AFTER.getTime() + 60_000);
+        fs.utimesSync(path.join(root, OUTPUT), restoredAt, restoredAt);
+        const input = { repoRoot: root, reviewContext: context, reviewOutputPath: OUTPUT };
+        assert.equal(reviewerFinishedBeforeWorkspaceChange(input), false);
+        assert.equal(reviewerFinishedBeforeWorkspaceChange({ ...input, authenticatedOutputMtimeMs: originalMtime }), true);
+        edit(root, 'src/app.ts', BEFORE);
+        assert.equal(reviewerFinishedBeforeWorkspaceChange({ ...input, authenticatedOutputMtimeMs: originalMtime }), false);
+        assert.equal(reviewerFinishedBeforeWorkspaceChange({ ...input, authenticatedOutputMtimeMs: Number.NaN }), false);
+    });
+});
+
 test('a deleted reviewed file, a staged review tree, a missing output or an unreadable context fail closed', () => {
     withRepo((root) => {
         const context = finishReview(root, T0);

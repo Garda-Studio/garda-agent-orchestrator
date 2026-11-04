@@ -430,9 +430,10 @@ function rebindCompletedLaunchAttemptForTest(options: {
             getOrchestratorRoot(options.repoRoot),
             options.taskId,
             'REVIEWER_LAUNCH_COMPLETED',
-            'PASS',
+            'INFO',
             'Reviewer launch completion rebound by lifecycle regression fixture.',
-            reboundDetails
+            reboundDetails,
+            { actor: 'orchestrator' }
         );
     }
     appendTaskEvent(
@@ -2854,7 +2855,7 @@ describe('gates command review result - normalization', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
-    it('routes post-completion corrupt JSON back to the authenticated open reviewer', async () => {
+    it('requires a fresh reviewer when a legacy finished output is corrupt and has no copy', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-979-post-completion-corrupt';
         try {
@@ -2885,18 +2886,58 @@ describe('gates command review result - normalization', () => {
             const correctionPath = path.join(fixture.reviewsRoot, `${taskId}-code-output-correction.json`);
             const correction = readReviewOutputCorrectionArtifact(correctionPath);
             assert.deepEqual(correction.violations, []);
-            assert.equal(correction.artifact?.recovery.selected_transport, 'live_reviewer_continuation');
+            assert.equal(correction.artifact?.recovery.selected_transport, 'full_reviewer_relaunch');
             assert.equal(correction.artifact?.binding.reviewer_identity, fixture.reviewerIdentity);
             assert.equal(correction.artifact?.binding.findings_semantic_fingerprint, null);
             assert.equal(correction.artifact?.transport_binding?.session_availability, 'pending');
             assert.equal(JSON.parse(fs.readFileSync(fixture.launchArtifactPath, 'utf8')).attestation_state, 'launched');
             const events = readTaskTimelineEvents(repoRoot, taskId);
-            assert.equal(events.filter(entry => entry.event_type === 'REVIEW_OUTPUT_CORRECTION_REQUIRED').length, 1);
+            assert.equal(events.filter(entry => entry.event_type === 'REVIEW_OUTPUT_CORRECTION_FULL_REVIEW_REQUIRED').length, 1);
             assert.equal(events.filter(entry => entry.event_type === 'REVIEWER_LAUNCH_FAILED').length, 0);
             assert.equal(events.filter(entry => entry.event_type === 'REVIEW_RECORDED').length, 0);
+            fs.writeFileSync(outputPath, JSON.stringify(buildNoFindingsJsonReport(fixture.reviewContextPath, taskId)));
+            const substitution = await runCliWithCapturedOutput([
+                'gate', 'record-review-output-correction-response', '--task-id', taskId, '--review-type', 'code',
+                '--correction-artifact-path', correctionPath, '--review-output-path', outputPath,
+                '--reviewer-identity', fixture.reviewerIdentity, '--provider-invocation-id', 'corrupt-open-attempt',
+                '--attestation-source', 'codex_collaboration_spawn_agent', '--repo-root', repoRoot
+            ], { cwd: repoRoot });
+            assert.notEqual(substitution.exitCode, 0);
+            assert.match(substitution.errors.join('\n'), /unpinned findings/u);
+            assert.equal(readTaskTimelineEvents(repoRoot, taskId)
+                .filter(entry => entry.event_type === 'REVIEW_OUTPUT_CORRECTION_LIVE_CONTINUATION').length, 0);
         } finally {
             fs.rmSync(repoRoot, { recursive: true, force: true });
         }
+    });
+
+    it('requires a fresh reviewer when a completed legacy report is empty', async () => {
+        const repoRoot = createTempRepo();
+        const taskId = 'T-979-post-completion-empty';
+        try {
+            const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
+            attestReviewerInvocationForTest({ repoRoot, taskId, reviewType: 'code',
+                reviewContextPath: fixture.reviewContextPath, reviewerIdentity: fixture.reviewerIdentity });
+            const outputPath = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp',
+                'reviews', taskId, 'code', 'review-output.md');
+            fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+            fs.writeFileSync(outputPath, '');
+            rebindCompletedLaunchAttemptForTest({ repoRoot, taskId, reviewType: 'code',
+                reviewerIdentity: fixture.reviewerIdentity, reviewContextPath: fixture.reviewContextPath,
+                launchArtifactPath: fixture.launchArtifactPath, reviewerLaunchAttemptId: 'empty-attempt',
+                reviewOutputPath: outputPath, recordCompletion: true, provider: 'Codex' });
+            const result = await runCliWithCapturedOutput([
+                'gate', 'record-review-result', '--task-id', taskId, '--review-type', 'code',
+                '--preflight-path', fixture.preflightPath, '--review-output-path', outputPath,
+                '--repo-root', repoRoot, '--reviewer-execution-mode', 'delegated_subagent',
+                '--reviewer-identity', fixture.reviewerIdentity
+            ], { cwd: repoRoot });
+            assert.notEqual(result.exitCode, 0);
+            const correction = readReviewOutputCorrectionArtifact(path.join(fixture.reviewsRoot, `${taskId}-code-output-correction.json`));
+            assert.deepEqual(correction.violations, []);
+            assert.equal(correction.artifact?.state, 'FULL_REVIEW_REQUIRED');
+            assert.equal(correction.artifact?.binding.findings_semantic_fingerprint, null);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
     });
 
     it('record-review-result preserves the completed launch and requests correction when the first output is malformed JSON', async () => {

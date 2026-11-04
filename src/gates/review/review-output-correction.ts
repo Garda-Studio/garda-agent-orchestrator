@@ -15,7 +15,7 @@ export const DEFAULT_REVIEW_OUTPUT_CORRECTION_LIMIT = 2;
 export const REVIEW_OUTPUT_CORRECTION_FAIL_CLOSED_ATTESTATION_SOURCE =
     'garda_fail_closed_no_provider_session_receipt';
 const MISSING_FINDINGS_FINGERPRINT_REASON =
-    'Rejected review output has no semantic findings fingerprint; correction-only recovery cannot prove findings preservation.';
+    'Rejected review output has no semantic findings fingerprint; correction cannot prove findings preservation.';
 
 const REVIEW_OUTPUT_CORRECTION_TRANSPORT_EVENT_TYPES = new Set([
     'REVIEW_OUTPUT_CORRECTION_LIVE_CONTINUATION',
@@ -513,6 +513,9 @@ export function resolveReviewOutputCorrectionTransport(options: {
             available
         };
     }
+    if (options.findingsSemanticFingerprint === null) {
+        return { transport: 'full_reviewer_relaunch', reason: MISSING_FINDINGS_FINGERPRINT_REASON, available };
+    }
     const mechanicalOnly = options.diagnostics.length > 0
         && options.diagnostics.every((diagnostic) => diagnostic.mechanically_correctable);
     if (options.findingsSemanticFingerprint !== null && mechanicalOnly && options.capabilities.gate_normalization) {
@@ -532,9 +535,6 @@ export function resolveReviewOutputCorrectionTransport(options: {
     }
     if (options.capabilities.api_conversation_continuation) {
         return { transport: 'api_conversation_continuation', reason: 'The provider supports bound conversation continuation.', available };
-    }
-    if (options.findingsSemanticFingerprint === null) {
-        return { transport: 'full_reviewer_relaunch', reason: MISSING_FINDINGS_FINGERPRINT_REASON, available };
     }
     if (options.capabilities.correction_only_invocation) {
         return { transport: 'correction_only_invocation', reason: 'Use one bounded correction-only invocation.', available };
@@ -598,6 +598,7 @@ export function buildReviewOutputCorrectionArtifact(options: {
     rejectedOutputPath: string;
     rejectedOutputSha256: string;
     rejectedOutputContent?: string;
+    findingsUntrusted?: boolean;
     reviewContextPath: string;
     reviewContextSha256: string;
     reviewTreeStateSha256: string;
@@ -623,7 +624,7 @@ export function buildReviewOutputCorrectionArtifact(options: {
             ? fs.readFileSync(options.rejectedOutputPath, 'utf8')
             : ''
     );
-    const findingsSemanticFingerprint = rejectedContent
+    const findingsSemanticFingerprint = rejectedContent && !options.findingsUntrusted
         ? computeReviewFindingsSemanticFingerprint(rejectedContent)
         : null;
     const capabilities: ReviewOutputCorrectionCapabilities = {
@@ -684,7 +685,8 @@ export function buildReviewOutputCorrectionArtifact(options: {
                 providerId: options.providerId || null,
                 capabilities: providerCapabilities
             }),
-            session_availability: sessionAvailability,
+            session_availability: recovery.transport === 'full_reviewer_relaunch' && sessionAvailability === 'stateless'
+                ? 'pending' : sessionAvailability,
             availability_attestation: null
         },
         diagnostics,
@@ -1115,6 +1117,7 @@ export function persistReviewOutputCorrection(options: {
     repoRoot: string;
     reviewArtifactPath: string;
     rawOutput: string;
+    findingsUntrusted?: boolean;
     artifact: Omit<ReviewOutputCorrectionArtifact, 'artifact_sha256'> | ReviewOutputCorrectionArtifact;
 }): {
     artifactPath: string;
@@ -1172,8 +1175,8 @@ export function persistReviewOutputCorrection(options: {
     const preservedOriginalOutputSha256 = preservesPreviousAttempt && previousArtifact
         ? previousArtifact.binding.original_output_sha256
         : rawOutputSha256;
-    const findingsSemanticFingerprint = preservesPreviousAttempt && previousArtifact
-        ? previousArtifact.binding.findings_semantic_fingerprint ?? computeReviewFindingsSemanticFingerprint(options.rawOutput)
+    const findingsSemanticFingerprint = options.findingsUntrusted ? null : preservesPreviousAttempt && previousArtifact
+        ? previousArtifact.binding.findings_semantic_fingerprint
         : computeReviewFindingsSemanticFingerprint(options.rawOutput);
     writeFileAtomically(rejectedOutputPath, options.rawOutput, { encoding: 'utf8' });
     artifactWithoutHash.binding = {
@@ -1184,8 +1187,7 @@ export function persistReviewOutputCorrection(options: {
         correction_input_sha256: rawOutputSha256,
         findings_semantic_fingerprint: findingsSemanticFingerprint
     };
-    if (!findingsSemanticFingerprint && !['live_reviewer_continuation', 'api_conversation_continuation']
-        .includes(artifactWithoutHash.recovery.selected_transport)) {
+    if (!findingsSemanticFingerprint) {
         artifactWithoutHash.state = 'FULL_REVIEW_REQUIRED';
         artifactWithoutHash.recovery = { ...artifactWithoutHash.recovery,
             selected_transport: 'full_reviewer_relaunch', reason: MISSING_FINDINGS_FINGERPRINT_REASON };
@@ -1682,8 +1684,7 @@ export function verifyCorrectedReviewOutput(options: {
         violations.push('Bounded review output correction attempts are exhausted.');
     }
     const correctedFingerprint = computeReviewFindingsSemanticFingerprint(options.correctedOutput);
-    if (!binding.findings_semantic_fingerprint && !['live_reviewer_continuation', 'api_conversation_continuation']
-        .includes(options.artifact.recovery.selected_transport)) {
+    if (!binding.findings_semantic_fingerprint) {
         violations.push(MISSING_FINDINGS_FINGERPRINT_REASON);
     }
     if (!correctedFingerprint) {

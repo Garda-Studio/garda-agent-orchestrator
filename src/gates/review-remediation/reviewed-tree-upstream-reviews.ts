@@ -22,6 +22,8 @@ export function reviewerFinishedBeforeWorkspaceChange(options: {
     /** The parsed review context, or its path (an unreadable context proves nothing). */
     reviewContext: Record<string, unknown> | string;
     reviewOutputPath: string;
+    /** Only a completed launch authenticated against the timeline may supply this original timestamp. */
+    authenticatedOutputMtimeMs?: number | null;
 }): boolean {
     let reviewContext: unknown = options.reviewContext;
     if (typeof reviewContext === 'string') {
@@ -36,10 +38,15 @@ export function reviewerFinishedBeforeWorkspaceChange(options: {
         return false;
     }
     let outputMtimeMs: number;
-    try {
-        outputMtimeMs = fs.statSync(path.resolve(options.repoRoot, options.reviewOutputPath)).mtimeMs;
-    } catch {
-        return false;
+    if (options.authenticatedOutputMtimeMs != null) {
+        outputMtimeMs = options.authenticatedOutputMtimeMs;
+        if (!Number.isFinite(outputMtimeMs)) return false;
+    } else {
+        try {
+            outputMtimeMs = fs.statSync(path.resolve(options.repoRoot, options.reviewOutputPath)).mtimeMs;
+        } catch {
+            return false;
+        }
     }
     return treeState.entries.every((entry) => {
         if (!isPlainRecord(entry) || !isPlainRecord(entry.worktree)) {

@@ -368,7 +368,7 @@ describe('gates/task-audit-summary review correction transport', () => {
         }
     });
 
-    for (const api of [false, true]) it('accepts current and historical corrections without a findings fingerprint through ' + (api ? 'API' : 'live continuation'), () => {
+    for (const api of [false, true]) it('rejects current and historical corrections without a findings fingerprint through ' + (api ? 'API' : 'live continuation'), () => {
         const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-null-fingerprint-audit-'));
         tempRoots.push(repoRoot);
         const reviewsRoot = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews');
@@ -387,7 +387,7 @@ describe('gates/task-audit-summary review correction transport', () => {
             const summary = buildReviewFindingsAuditSummary({ repoRoot, reviewsRoot, taskId,
                 requiredReviews: CORRECTION_REQUIRED_REVIEWS, currentPreflight: null, timelineEvents: events, reviewAttemptSummary: null });
             const live = summary?.correction_transports?.find((entry) => entry.transport === (api ? 'api_conversation_continuation' : 'live_reviewer_continuation'));
-            assert.equal(live?.evidence_valid, true, JSON.stringify(summary?.correction_transports));
+            assert.notEqual(live?.evidence_valid, true, JSON.stringify(summary?.correction_transports));
         }
     });
 

@@ -48,6 +48,8 @@ import {
     taskEventAppendHasBlockingFailure
 } from '../../../../gate-runtime/task-events';
 import { inspectTaskEventFile } from '../../../../gate-runtime/task-events-integrity';
+import { isMatchingVerifiedTaskTimeline } from '../../../../gate-runtime/timeline/task-timeline-integrity-match';
+import { restoreReviewerOutput } from '../../../../gates/review/review-output-copy';
 import {
     buildDomainScopeFingerprints
 } from '../../../../gates/scope/domain-scope-fingerprints';
@@ -1171,6 +1173,7 @@ async function persistReviewOutputCorrectionRequired(options: {
     reviewerIdentity: string;
     reviewContextPath: string;
     rawReviewOutputContent: string;
+    findingsUntrusted?: boolean;
     reviewOutputSourcePath?: string | null;
     validationEvidence: ReviewFindingsValidationEvidence;
     persistValidationEvidence: () => Promise<void>;
@@ -1256,6 +1259,7 @@ async function persistReviewOutputCorrectionRequired(options: {
         rejectedOutputPath: provisionalRejectedPath,
         rejectedOutputSha256: computeRawReviewOutputSha256(options.rawReviewOutputContent),
         rejectedOutputContent: options.rawReviewOutputContent,
+        findingsUntrusted: options.findingsUntrusted,
         reviewContextPath: options.reviewContextPath,
         reviewContextSha256,
         reviewTreeStateSha256,
@@ -1292,6 +1296,7 @@ async function persistReviewOutputCorrectionRequired(options: {
             repoRoot: options.repoRoot,
             reviewArtifactPath,
             rawOutput: options.rawReviewOutputContent,
+            findingsUntrusted: options.findingsUntrusted,
             artifact: correctionArtifact
         });
     } catch (error) {
@@ -1448,6 +1453,7 @@ async function terminalizeCompletedLaunchAfterFindingsRejection(options: {
     preflightPath: string;
     reviewContextPath: string;
     rawReviewOutputContent: string;
+    findingsUntrusted?: boolean;
     reviewOutputSourcePath?: string | null;
     reviewOutputSourceMtimeUtc?: string | null;
     validationEvidence: ReviewFindingsValidationEvidence;
@@ -1676,6 +1682,7 @@ async function terminalizeCompletedLaunchAfterFindingsRejection(options: {
                 reviewerIdentity: options.reviewerIdentity,
                 reviewContextPath: options.reviewContextPath,
                 rawReviewOutputContent: options.rawReviewOutputContent,
+                findingsUntrusted: options.findingsUntrusted,
                 reviewOutputSourcePath: null,
                 validationEvidence: options.validationEvidence,
                 persistValidationEvidence: options.persistValidationEvidence
@@ -1715,7 +1722,7 @@ async function terminalizeCompletedLaunchAfterFindingsRejection(options: {
     if (
         !Number.isFinite(reviewOutputSourceMtimeMs)
         || !Number.isFinite(completionEventTimestampMs)
-        || (!malformedOutput && reviewOutputSourceMtimeMs
+        || (!malformedOutput && !options.findingsUntrusted && reviewOutputSourceMtimeMs
             > completionEventTimestampMs + REVIEW_OUTPUT_COMPLETION_TIMESTAMP_TOLERANCE_MS)
     ) {
         await options.persistValidationEvidence();
@@ -1744,6 +1751,7 @@ async function terminalizeCompletedLaunchAfterFindingsRejection(options: {
             reviewerIdentity: options.reviewerIdentity,
             reviewContextPath: options.reviewContextPath,
             rawReviewOutputContent: options.rawReviewOutputContent,
+            findingsUntrusted: options.findingsUntrusted,
             reviewOutputSourcePath: options.reviewOutputSourcePath,
             validationEvidence: options.validationEvidence,
             persistValidationEvidence: options.persistValidationEvidence
@@ -2727,6 +2735,66 @@ function validateFindingsOnlyReviewOutput(options: {
     return validation;
 }
 
+/** The launch artifact is authenticated by the completed event, not by the disposable copy. */
+function restoreCompletedReviewerOutput(options: {
+    repoRoot: string; taskId: string; reviewType: string; contextPath: string;
+    reviewArtifactPath: string; reviewerIdentity: string; requestedOutputPath: string;
+}): { sha256: string | null; lost: boolean; authenticatedMtimeUtc?: string; authenticatedMtimeMs?: number } | null {
+    const timelinePath = gateHelpers.joinOrchestratorPath(options.repoRoot,
+        path.join('runtime', 'task-events', `${options.taskId}.jsonl`));
+    const events = readDependencyTimelineEvents(timelinePath);
+    const contextSha256 = fileSha256(options.contextPath) || '';
+    const invocation = [...events].reverse().find(event => event.event_type === 'REVIEWER_INVOCATION_ATTESTED'
+        && getArtifactStringField(event.details || {}, 'task_id') === options.taskId
+        && getArtifactStringField(event.details || {}, 'review_type').toLowerCase() === options.reviewType
+        && getArtifactStringField(event.details || {}, 'reviewer_identity') === options.reviewerIdentity
+        && getArtifactStringField(event.details || {}, 'review_context_sha256').toLowerCase() === contextSha256);
+    const launchPathValue = getArtifactStringField(invocation?.details || {}, 'reviewer_launch_artifact_path');
+    if (!launchPathValue) return null;
+    const launchPath = resolveReviewerLaunchArtifactPathForWrite({ ...options, artifactPathValue: launchPathValue });
+    if (!fs.existsSync(launchPath)) return null;
+    let launch: Record<string, unknown>;
+    try { launch = JSON.parse(fs.readFileSync(launchPath, 'utf8')) as Record<string, unknown>; } catch { return null; }
+    const sha256 = getArtifactStringField(launch, 'review_output_sha256').toLowerCase();
+    const hasOutputDigest = /^[a-f0-9]{64}$/u.test(sha256);
+    const launchHash = fileSha256(launchPath) || '';
+    const completion = findCompletedReviewerLaunchAttempt(events, launch, launchPath, launchHash);
+    if (!completion || completion.task_id !== options.taskId || completion.actor !== 'orchestrator' || completion.outcome !== 'INFO'
+        || getArtifactStringField(invocation?.details || {}, 'reviewer_launch_artifact_sha256').toLowerCase() !== launchHash
+        || isCompletedReviewerLaunchAttemptConsumed(events, launch)
+        || !isMatchingVerifiedTaskTimeline({ timelinePath, taskId: options.taskId,
+            expectedEvents: events, readEvents: () => readDependencyTimelineEvents(timelinePath) })) {
+        if (hasOutputDigest) throw new Error('Cannot authenticate the completed reviewer output binding. Run next-step for recovery.');
+        return null;
+    }
+    if (!hasOutputDigest) return { sha256: null, lost: false }; // A legacy completed launch can still reject an empty report.
+    const correctionPath = getReviewOutputCorrectionArtifactPath(options.reviewArtifactPath);
+    if (fs.existsSync(correctionPath)) {
+        const correction = readReviewOutputCorrectionArtifact(correctionPath);
+        if (correction.violations.length === 0 && correction.artifact?.state === 'REVIEW_OUTPUT_CORRECTION_REQUIRED'
+            && correction.artifact.binding.findings_semantic_fingerprint
+            && correction.artifact.binding.reviewer_attempt_id === getArtifactStringField(launch, 'reviewer_launch_attempt_id')
+            && correction.artifact.binding.review_context_sha256 === contextSha256) return null;
+    }
+    const boundPath = getArtifactStringField(launch, 'review_output_path');
+    const requested = options.requestedOutputPath
+        ? gateHelpers.resolvePathInsideRepo(options.requestedOutputPath, options.repoRoot, { allowMissing: true }) : null;
+    const bound = boundPath ? gateHelpers.resolvePathInsideRepo(boundPath, options.repoRoot, { allowMissing: true }) : null;
+    if (!requested || !bound || normalizeArtifactPathForComparison(requested) !== normalizeArtifactPathForComparison(bound)) {
+        return { sha256, lost: false };
+    }
+    const sourceMtimeUtc = getArtifactStringField(launch, 'review_output_source_mtime_utc');
+    const sourceMtimeMs = launch.review_output_source_mtime_ms;
+    const authenticatedMtime = Number.isFinite(Date.parse(sourceMtimeUtc))
+        && typeof sourceMtimeMs === 'number' && Number.isFinite(sourceMtimeMs)
+        ? { authenticatedMtimeUtc: sourceMtimeUtc, authenticatedMtimeMs: sourceMtimeMs } : null;
+    const presentHash = fileSha256(bound);
+    if (presentHash === sha256) return { sha256, lost: false, ...authenticatedMtime };
+    if (!authenticatedMtime) return { sha256, lost: true };
+    const restored = restoreReviewerOutput({ ...options, outputPath: bound, sha256 });
+    return { sha256, lost: restored === 'lost', ...(restored !== 'lost' ? authenticatedMtime : {}) };
+}
+
 async function handleRecordReviewResultUnlocked(
     gateArgv: string[],
     dependencies: ReviewResultHandlersDependencies
@@ -2745,14 +2813,23 @@ async function handleRecordReviewResultUnlocked(
         options.preflightPath,
         options.reviewContextPath
     );
+    const requestedOutputPath = String(options.reviewOutputPath || '').trim();
+    const completedOutput = (options.reviewOutputStdin === true) !== Boolean(requestedOutputPath)
+        ? restoreCompletedReviewerOutput({ repoRoot, taskId, reviewType, contextPath,
+            reviewArtifactPath: artifactPath, reviewerIdentity: String(options.reviewerIdentity || '').trim(), requestedOutputPath })
+        : null;
     const reviewOutput = await resolveReviewOutputInput(
         options,
         repoRoot,
         path.dirname(preflightPath),
         taskId,
         reviewType,
-        dependencies.readReviewOutputFromStdin
+        dependencies.readReviewOutputFromStdin,
+        completedOutput !== null
     );
+    if (completedOutput?.authenticatedMtimeUtc) reviewOutput.reviewOutputSourceMtimeUtc = completedOutput.authenticatedMtimeUtc;
+    const findingsUntrusted = !!completedOutput?.sha256 && (completedOutput.lost
+        || createHash('sha256').update(reviewOutput.reviewContent, 'utf8').digest('hex') !== completedOutput.sha256);
     let reviewContent = reviewOutput.reviewContent;
     let reviewMaterializationFidelity = 'exact';
     const preflightPayload = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>;
@@ -3019,7 +3096,7 @@ async function handleRecordReviewResultUnlocked(
         )
     );
     const reviewContentLooksLikeFindingsJson = String(reviewContent || '').trim().startsWith('{');
-    if (strictFindingsOnlyOutput || (reviewContentLooksLikeFindingsJson && !verdictToken)) {
+    if (findingsUntrusted || strictFindingsOnlyOutput || (reviewContentLooksLikeFindingsJson && !verdictToken)) {
         let findingsValidation = validateFindingsOnlyReviewOutput({
             reviewContent,
             taskId,
@@ -3031,7 +3108,9 @@ async function handleRecordReviewResultUnlocked(
             repoRoot,
             evidenceSnapshotCommit: resolveReviewCoverageEvidenceSnapshotCommit(preflightPayload)
         });
-        if (!findingsValidation.valid && findingsValidation.detected) {
+        if (findingsUntrusted) findingsValidation = { ...findingsValidation, valid: false, report: null,
+            violations: [...findingsValidation.violations, 'Completed reviewer output does not match its authenticated digest.'] };
+        if (!findingsUntrusted && !findingsValidation.valid && findingsValidation.detected) {
             const correctionDiagnostics = classifyReviewOutputCorrectionDiagnostics(findingsValidation.violations);
             const reviewExecutionContract = isPlainRecord(parsedReviewContext.review_execution)
                 ? parsedReviewContext.review_execution
@@ -3191,6 +3270,7 @@ async function handleRecordReviewResultUnlocked(
                     reviewerIdentity,
                     reviewContextPath: contextPath,
                     rawReviewOutputContent: reviewOutput.reviewContent,
+                    findingsUntrusted,
                     reviewOutputSourcePath: reviewOutput.reviewOutputSourcePath,
                     validationEvidence: findingsValidationEvidence,
                     persistValidationEvidence: () => writeRejectedReviewFindingsValidationEvidence(
@@ -3206,6 +3286,7 @@ async function handleRecordReviewResultUnlocked(
                     preflightPath,
                     reviewContextPath: contextPath,
                     rawReviewOutputContent: reviewOutput.reviewContent,
+                    findingsUntrusted,
                     reviewOutputSourcePath: reviewOutput.reviewOutputSourcePath,
                     reviewOutputSourceMtimeUtc: reviewOutput.reviewOutputSourceMtimeUtc,
                     validationEvidence: findingsValidationEvidence,
@@ -3214,7 +3295,7 @@ async function handleRecordReviewResultUnlocked(
                     )
                 });
             }
-            if (!verdictToken) {
+            if (findingsUntrusted || !verdictToken) {
                 const validationMessage = findingsValidation.detected
                     ? findingsValidation.violations.join(' ')
                     : 'review output must be a JSON object.';
@@ -3340,7 +3421,8 @@ async function handleRecordReviewResultUnlocked(
     // Without that proof a passed result stays refused (a failed one only ever causes more review).
     const historicalResultAllowed = failedReviewVerdict || (reviewerExecutionMode === 'delegated_subagent'
         && Boolean(reviewOutput.reviewOutputSourcePath) && reviewerFinishedBeforeWorkspaceChange({
-            repoRoot, reviewContext: parsedReviewContext, reviewOutputPath: String(reviewOutput.reviewOutputSourcePath)
+            repoRoot, reviewContext: parsedReviewContext, reviewOutputPath: String(reviewOutput.reviewOutputSourcePath),
+            authenticatedOutputMtimeMs: completedOutput?.authenticatedMtimeMs
         }));
     let historicalStaleReviewResultReason: string | null = null;
     if (parsedReviewContext.tree_state != null) {
@@ -4047,6 +4129,9 @@ async function handleRecordReviewOutputCorrectionResponseUnlocked(gateArgv: stri
         );
     }
     const correctionArtifact = correctionRead.artifact;
+    if (!correctionArtifact.binding.findings_semantic_fingerprint) {
+        throw new Error('Correction response cannot preserve unpinned findings. Restart this review with a fresh reviewer.');
+    }
     const binding = correctionArtifact.transport_binding;
     const selectedTransport = correctionArtifact.recovery.selected_transport;
     const isLiveContinuation = selectedTransport === 'live_reviewer_continuation';
