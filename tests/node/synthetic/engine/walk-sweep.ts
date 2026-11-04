@@ -36,6 +36,8 @@ export interface SweepInjection {
     undisturbed?: { reviews: Record<string, number>; milestones: string[]; restarts: Record<string, number>; returnRoutes: string[] };
     /** Baseline facts the review-economy bound is computed from; absent when the baseline had a failed review. */
     economy?: EconomyFacts;
+    /** Independent scenario expectation, when criteria or reset actually change which lanes remain required. */
+    requiredAtDone?: string[];
 }
 
 export function artifactKind(file: string): ArtifactKind | null {

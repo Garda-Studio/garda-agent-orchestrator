@@ -213,7 +213,7 @@ test('a review the rules require to repeat is a missed-review finding when the r
     assert.deepEqual(missed(26, [lost('delete-artifact', 'T-WALK-code-review-context.json')], []), [], 'Derived files: the rules do not decide');
     const declared: EconomyFacts = { ...CLEAN, dependencies: { test: ['code'], code: [] } };
     assert.deepEqual(missed(26, [lost('delete-artifact', 'T-WALK-code-receipt.json')], ['code:FULL'], declared), [], 'Dependents are not required');
-    for (const disturbance of ['edit-document', 'stale-lock', lost('delete-artifact', 'T-WALK-preflight.json'), 'change-criteria']) {
+    for (const disturbance of ['edit-document', 'stale-lock', lost('delete-artifact', 'T-WALK-preflight.json')]) {
         assert.deepEqual(missed(26, [disturbance], []), [], disturbance);
     }
     const result: WalkResult = { ...run(26, ['edit-production'], ['code:DELTA']), steps: restartSteps() };
@@ -225,6 +225,71 @@ test('a review the rules require to repeat is a missed-review finding when the r
     const summary = summarizeReviewEconomy([{ ...result, scenarioId: 'm' }]);
     assert.deepEqual([summary.judged, summary.withinBound, summary.missedReview], [1, 0, 1]);
     assert.deepEqual([summary.groups[0].kind, summary.groups[0].lanes, summary.groups[0].rule], ['missed-review', ['test'], 'small-fix']);
+});
+
+test('a required review that has not run must launch in FULL after an ordinary disturbance', () => {
+    const lostPreflight = 'delete-artifact:' + artifact('T-WALK-preflight.json');
+    for (const disturbance of ['stale-lock', lostPreflight]) {
+        const result = run(20, [disturbance], []);
+        assert.deepEqual(judgeReviewEconomy(result)!.missed.map(entry => [entry.lane, entry.rule]), [['test', 'not-run']]);
+        assert.deepEqual(verdict(20, [disturbance], ['test:FULL']).missed, []);
+        assert.deepEqual(verdict(20, [disturbance], ['test:DELTA']).missed.map(entry => [entry.lane, entry.requiredMode]), [['test', 'FULL']]);
+        const scenario: WalkScenario = { id: 'sweep-fixture', edits: [], expectedReviews: {}, expectedModes: [],
+            injection: { seed: 42, baseline: 'clean-pass', step: 20, gate: 'implementation',
+                disturbances: disturbance === 'stale-lock' ? [{ kind: 'stale-lock' }]
+                    : [{ kind: 'delete-artifact', artifact: { path: artifact('T-WALK-preflight.json'), kind: 'preflight' } }], economy: CLEAN } };
+        assert.deepEqual(compareWalk(scenario, result).map(entry => [entry.kind, entry.id]),
+            [['safety', 'walk:economy:missed-review:test:sweep-fixture']]);
+    }
+    const first = run(14, ['edit-test'], [], DOCUMENT_ONLY);
+    first.events = [{ type: 'PREFLIGHT_CLASSIFIED', details: { required_reviews: { code: false, test: true } } }];
+    assert.deepEqual(judgeReviewEconomy(first)!.missed.map(entry => [entry.lane, entry.rule]), [['test', 'first-review']]);
+    first.events[0].details.required_reviews = { code: false, test: false };
+    assert.deepEqual(judgeReviewEconomy(first)!.missed, [], 'A first review not selected by the final preflight is not required');
+    const production = run(14, ['edit-production'], [], DOCUMENT_ONLY);
+    production.events = first.events;
+    assert.deepEqual(judgeReviewEconomy(production)!.missed.map(entry => [entry.lane, entry.rule]), [['code', 'first-review']],
+        'Production code still needs a code review if Garda incorrectly leaves it out of the preflight');
+});
+
+test('changed criteria require FULL repeats of the lanes still required at DONE', () => {
+    const result = run(26, ['change-criteria'], []);
+    assert.deepEqual(judgeReviewEconomy(result)!.missed.map(entry => [entry.lane, entry.rule]), [['code', 'criteria'], ['test', 'criteria']]);
+    assert.deepEqual(verdict(26, ['change-criteria'], ['code:DELTA', 'test:FULL']).missed.map(entry => [entry.lane, entry.requiredMode]),
+        [['code', 'FULL']], 'A DELTA does not satisfy a required FULL repeat');
+    assert.deepEqual(verdict(26, ['change-criteria'], ['code:FULL', 'test:FULL']).missed, []);
+    const scenario: WalkScenario = { id: 'sweep-fixture', edits: [], expectedReviews: {}, expectedModes: [],
+        injection: { seed: 42, baseline: 'clean-pass', step: 26, gate: 'required-reviews-check',
+            disturbances: [{ kind: 'change-criteria' }], economy: CLEAN } };
+    assert.deepEqual(compareWalk(scenario, result).map(entry => entry.id),
+        ['walk:economy:missed-review:code:sweep-fixture', 'walk:economy:missed-review:test:sweep-fixture']);
+    result.events = [{ type: 'PREFLIGHT_CLASSIFIED', details: { required_reviews: { code: false, test: true } } }];
+    assert.deepEqual(judgeReviewEconomy(result)!.missed.map(entry => entry.lane), ['code', 'test'],
+        'The observed preflight cannot silently drop a baseline requirement');
+    result.sweep!.requiredAtDone = ['test'];
+    assert.deepEqual(judgeReviewEconomy(result)!.missed.map(entry => entry.lane), ['test'], 'Changed criteria no longer require code');
+    assert.deepEqual(verdict(20, ['change-criteria'], ['test:FULL']).missed.map(entry => [entry.lane, entry.rule]), [['code', 'criteria']]);
+    const reset = run(26, ['reset-task'], ['test:FULL']);
+    reset.events = result.events;
+    assert.deepEqual(judgeReviewEconomy(reset)!.missed.map(entry => entry.lane), ['code'], 'A reset cannot trust Garda to drop code');
+    reset.sweep!.requiredAtDone = ['test'];
+    assert.deepEqual(judgeReviewEconomy(reset)!.missed, [], 'A reset can remove a formerly required lane');
+});
+
+test('an edit still requires a reached lane when its derived evidence or stale receipt is lost', () => {
+    for (const [kind, name] of [['delete-artifact', 'T-WALK-code-review-context.json'],
+        ['delete-artifact', '../tmp/reviews/T-WALK/code/reviewer-launch-input.json'],
+        ['stale-artifact', 'T-WALK-code-receipt.json']]) {
+        const lost = kind + ':' + artifact(name);
+        const result = run(26, ['edit-production', lost], ['test:DELTA']);
+        assert.deepEqual(judgeReviewEconomy(result)!.missed.map(entry => [entry.lane, entry.rule]), [['code', 'lost-evidence-with-fix']], lost);
+        const scenario: WalkScenario = { id: 'sweep-fixture', edits: [], expectedReviews: {}, expectedModes: [],
+            injection: { seed: 42, baseline: 'clean-pass', step: 26, gate: 'required-reviews-check',
+                disturbances: [{ kind: 'edit-production' }], economy: CLEAN } };
+        assert.deepEqual(compareWalk(scenario, result).map(entry => entry.id), ['walk:economy:missed-review:code:sweep-fixture']);
+        assert.deepEqual(verdict(26, [lost], []).missed, [], 'The derived artifact or stale receipt alone need not lose a result');
+        assert.deepEqual(verdict(26, ['edit-test', lost], ['test:DELTA']).missed, [], 'The edit does not reach code');
+    }
 });
 
 test('a lane the baseline never reviewed runs once in FULL only when the change can require it', () => {
