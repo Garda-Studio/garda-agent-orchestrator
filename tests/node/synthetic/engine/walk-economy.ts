@@ -4,7 +4,7 @@ import type { WalkResult, WalkReview, WalkScenario, WalkStep } from './navigator
 /**
  * Review economy of disturbed variants (tests/node/synthetic/README.md, "Review economy of disturbed variants").
  * The bound restates the operator's review rules from facts of the undisturbed baseline and of the disturbance.
- * A lane's bound never depends on what the disturbed run did, so it cannot be calibrated to current behaviour.
+ * Previously required lanes are based on the baseline and modeled changes, not on Garda dropping a lane during recovery.
  */
 
 export type ReviewMode = 'FULL' | 'DELTA';
@@ -77,11 +77,10 @@ export interface LaneBound {
     planned: Array<{ mode: string }>;
     /** Launches the rules allow on top of the planned ones, and their modes. */
     repeats: number;
-    /**
-     * Launches the rules require on top of the planned ones: a reset repeats every review that ran, an edit inside a
-     * passed review's scope repeats it, lost recorded evidence repeats that review. 0 where the rules do not decide.
-     */
+    /** Required launches: among planned launches for a first review, otherwise on top of planned launches. */
     required: number;
+    /** A required launch must have this mode when the rule specifies it. */
+    requiredMode?: ReviewMode;
     modes: readonly ReviewMode[];
     rule: EconomyRule;
     /** Undecided questions whose widest answer allows more on this lane; empty when the rules decide it. */
@@ -103,6 +102,7 @@ export interface EconomyMissed {
     rule: EconomyRule;
     required: number;
     launched: number;
+    requiredMode?: ReviewMode;
 }
 
 export interface EconomyVerdict {
@@ -210,8 +210,11 @@ function parseDisturbances(disturbances: readonly string[]): Array<{ kind: strin
 /**
  * What the rules allow per lane after these disturbances (`disturbanceId` strings). `extraLanes` names further lanes
  * to bound, for example lanes the run launched although the baseline never reviewed them; it changes no other bound.
+ * `requiredAtDone` is an independent scenario expectation, not a selection reported by the disturbed run.
+ * For a new lane only, `firstRequired` may also include a positive selection from the final preflight.
  */
-export function reviewEconomyBound(step: number, disturbances: readonly string[], facts: EconomyFacts, extraLanes: readonly string[] = []): LaneBound[] {
+export function reviewEconomyBound(step: number, disturbances: readonly string[], facts: EconomyFacts, extraLanes: readonly string[] = [],
+    requiredAtDone?: readonly string[], firstRequired: readonly string[] | undefined = requiredAtDone): LaneBound[] {
     const parsed = parseDisturbances(disturbances);
     const fixKinds = parsed.flatMap(entry => entry.kind in SWEEP_EDITS && SWEEP_EDITS[entry.kind as SweepEditKind].role !== 'document'
         ? [entry.kind as SweepEditKind] : []);
@@ -239,18 +242,24 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
         const state = laneState(lane, step, facts);
         const planned = facts.reviews.filter(review => review.lane === lane && review.launched >= step).map(review => ({ mode: review.mode }));
         const keep = (rule: EconomyRule) => ({ lane, state, planned, repeats: 0, required: 0, modes: [] as ReviewMode[], rule, questions: [] as string[] });
+        // The current criteria mutation preserves the reviewed scope and reset preserves the planned files.
+        // Only an independently modeled change may remove a baseline lane, not Garda's own reclassification.
+        const stillRequired = !(criteria || reset) || !requiredAtDone || requiredAtDone.includes(lane);
         if (!baselineLanes.includes(lane)) {
             // Which lanes a changed file set or changed criteria require is review policy, not a repeat rule: such a
             // first review runs once in FULL. Within the reviewed files only an edit that reaches the lane can require it.
-            return criteria || scopeChanged || reached.has(lane) ? { ...keep('first-review'), planned: [{ mode: 'FULL' }] }
+            return criteria || scopeChanged || reached.has(lane) ? { ...keep('first-review'), planned: [{ mode: 'FULL' }],
+                required: Number((firstRequired?.includes(lane) ?? false) || lane === 'code' && fixKinds.includes('edit-production')),
+                requiredMode: 'FULL' }
                 : keep(fixKinds.length ? 'outside-scope' : 'untouched');
         }
-        if (state === 'pending') return keep('not-run');
+        if (state === 'pending') return { ...keep('not-run'), required: Number(stillRequired), requiredMode: 'FULL' };
         const strict = ((): LaneBound => {
-            if (criteria) return { ...keep('criteria'), repeats: 1, modes: ['FULL'] };
-            if (reset) return { ...keep('reset'), repeats: 1, required: 1, modes: ['FULL'] };
+            if (criteria) return { ...keep('criteria'), repeats: 1, required: Number(stillRequired), requiredMode: 'FULL', modes: ['FULL'] };
+            if (reset) return { ...keep('reset'), repeats: 1, required: Number(stillRequired), modes: ['FULL'] };
             const lostRequired = lostRecorded.has(lane) ? 1 : 0;
-            if (lost.has(lane) && fixKinds.length) return { ...keep('lost-evidence-with-fix'), repeats: 1, required: lostRequired, modes: ['FULL'] };
+            if (lost.has(lane) && fixKinds.length) return { ...keep('lost-evidence-with-fix'), repeats: 1,
+                required: Math.max(lostRequired, Number(reached.has(lane))), modes: ['FULL'] };
             // Operator answer 3: with an edit, a lane depending on the lost one follows the edit's rules like any other.
             if (reopened.has(lane) && !fixKinds.length) {
                 return { ...keep('lost-evidence'), repeats: 1, required: lostRequired, modes: ['FULL', 'DELTA'] };
@@ -283,16 +292,27 @@ function describeAllowed(bound: LaneBound): string {
  * Judges one DONE sweep variant; null when it carries no baseline facts or did not reach DONE.
  * Only an extra launch or a FULL where the rules allow DELTA is excess; DELTA where FULL is required is under-review.
  */
-export function judgeReviewEconomy(result: Pick<WalkResult, 'outcome' | 'reviews' | 'sweep'>): EconomyVerdict | null {
+export function judgeReviewEconomy(result: Pick<WalkResult, 'outcome' | 'reviews' | 'sweep'> & Partial<Pick<WalkResult, 'events'>>): EconomyVerdict | null {
     const sweep = result.sweep;
     if (!sweep?.economy || result.outcome !== 'done') return null;
     const observed = result.reviews.filter(review => (review.step ?? -1) >= sweep.step);
-    const bounds = reviewEconomyBound(sweep.step, sweep.disturbances, sweep.economy, observed.map(review => review.lane));
+    const classified = result.events?.filter(event => event.type === 'PREFLIGHT_CLASSIFIED'
+        && event.details.required_reviews && typeof event.details.required_reviews === 'object'
+        && !Array.isArray(event.details.required_reviews)).at(-1);
+    const requiredAtDone = classified ? Object.entries(classified.details.required_reviews as Record<string, unknown>)
+        .filter(([, required]) => required === true).map(([lane]) => lane) : undefined;
+    const firstRequired = sweep.requiredAtDone ?? requiredAtDone;
+    const bounds = reviewEconomyBound(sweep.step, sweep.disturbances, sweep.economy,
+        [...observed.map(review => review.lane), ...firstRequired ?? []], sweep.requiredAtDone, firstRequired);
     const excess: EconomyExcess[] = [], missed: EconomyMissed[] = [], unjudged: EconomyVerdict['unjudged'] = [];
     for (const bound of bounds) {
-        const launches = observed.filter(review => review.lane === bound.lane).slice(bound.planned.length);
-        if (launches.length < bound.required) {
-            missed.push({ kind: 'missed-review', lane: bound.lane, rule: bound.rule, required: bound.required, launched: launches.length });
+        const laneLaunches = observed.filter(review => review.lane === bound.lane);
+        const launches = laneLaunches.slice(bound.planned.length);
+        const requiredLaunches = bound.rule === 'not-run' || bound.rule === 'first-review' ? laneLaunches : launches;
+        const qualifying = bound.requiredMode ? requiredLaunches.filter(review => review.mode === bound.requiredMode) : requiredLaunches;
+        if (qualifying.length < bound.required) {
+            missed.push({ kind: 'missed-review', lane: bound.lane, rule: bound.rule, required: bound.required, launched: qualifying.length,
+                ...(bound.requiredMode ? { requiredMode: bound.requiredMode } : {}) });
         }
         const open = bound.questions.length > 0;
         const widest = open ? WIDEST_ANSWER : bound;

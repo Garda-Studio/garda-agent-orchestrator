@@ -188,7 +188,8 @@ export interface WalkResult {
     eventReadError?: string;
     elapsedMs?: number;
     trackedFiles?: number;
-    sweep?: { seed: number; baseline: string; step: number; disturbances: string[]; applied: string[]; economy?: EconomyFacts };
+    sweep?: { seed: number; baseline: string; step: number; disturbances: string[]; applied: string[]; economy?: EconomyFacts;
+        requiredAtDone?: string[] };
     checkpointControl?: { baseline: string; step: number };
     disturbances?: string[];
 }
@@ -1311,9 +1312,12 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
         for (const missed of economy?.missed ?? []) {
             add('safety', 'walk:economy:missed-review:' + missed.lane + ':' + scenario.id,
                 'After ' + economy!.disturbances.join(' + ') + ' lane ' + missed.lane + ' launched ' + missed.launched
-                    + ' time(s) beyond the planned reviews; the rules require ' + missed.required + ' repeat. ' + ECONOMY_RULES[missed.rule],
+                    + (missed.requiredMode ? ' qualifying ' + missed.requiredMode : '') + ' time(s) '
+                    + (missed.rule === 'not-run' || missed.rule === 'first-review' ? 'as planned' : 'beyond the planned reviews')
+                    + '; the rules require ' + missed.required + '. ' + ECONOMY_RULES[missed.rule],
                 economyRecoveryStep(result, scenario.injection.step),
-                { rule: missed.rule, disturbances: economy!.disturbances, observed: economy!.observed.map(review => review.lane + ':' + review.mode) });
+                { rule: missed.rule, requiredMode: missed.requiredMode, disturbances: economy!.disturbances,
+                    observed: economy!.observed.map(review => review.lane + ':' + review.mode) });
         }
         if (undisturbed && result.outcome === 'done') {
             for (const [lane, expected] of Object.entries(undisturbed.reviews)) {
