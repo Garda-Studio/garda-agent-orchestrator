@@ -139,6 +139,7 @@
 - Files of the Garda bundle no longer force a full re-review on their own; they are reviewed like any other project file.
 - When a review fix cannot be authenticated, for example because its baseline is missing or an invalid regex hides a protected trigger, every required review now repeats in full. Before, the other reviews followed the impact analysis written by the agent.
 - The failed review always closes, even when the fix reached another lane. Small fixes use DELTA for already reviewed affected lanes, while reviews that have not run yet remain FULL.
+- After a failed compile or an edit before the reviews start, `next-step` asks for `compile-gate` again instead of restarting the whole task cycle.
 
 ### Safer execution, updates and cleanup
 

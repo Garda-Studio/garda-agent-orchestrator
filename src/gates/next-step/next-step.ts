@@ -4653,7 +4653,7 @@ export function resolveNextStepDecisionRoute(
         }),
         resolveCompileGateRoute: () => {
             const semanticCompileAccepted = semanticResumeReusable && semanticCycleResume.accepted_compile;
-            const compileReadiness = semanticCompileAccepted
+            const currentCompileReadiness = semanticCompileAccepted
                 ? { ready: true, reason: semanticCycleResume.reason }
                 : preflight
                 ? readCompileReadiness(
@@ -4665,6 +4665,19 @@ export function resolveNextStepDecisionRoute(
                     workspaceSnapshotRequest
                 )
                 : { ready: false, reason: 'No current preflight exists.' };
+            // A compile artifact that still binds the refreshed preflight's bytes looks current, but its
+            // COMPILE_GATE_PASSED predates that preflight and completion would reject the order. Running
+            // compile-gate again records a pass after the preflight, so that is the whole recovery.
+            const olderCompilePass = semanticCompileAccepted ? undefined : coherentCycleReadiness.compilePassBeforePreflight;
+            const compileReadiness = olderCompilePass && currentCompileReadiness.ready
+                ? {
+                    ready: false,
+                    reason: `COMPILE_GATE_PASSED (seq ${olderCompilePass.compileSequence}) predates the latest PREFLIGHT_CLASSIFIED ` +
+                        `(seq ${olderCompilePass.preflightSequence}), so that compile pass cannot anchor the refreshed preflight. ` +
+                        'Run compile-gate again to record a compile pass after it.',
+                    recoveryGate: undefined
+                }
+                : currentCompileReadiness;
             return resolveNextStepCompileGateRoute({
                 planDriftExtraFiles: readLastCompilePlanDriftExtraFiles({
                     repoRoot, reviewsRoot, eventsRoot, taskId, preflight, preflightPath, preflightSha256, taskMode, taskModePath
