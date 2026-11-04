@@ -56,6 +56,8 @@ export function readReviewDependencyTimelineEvents(timelinePath: string): Review
                 : String(prevEventSha256Raw).trim().toLowerCase() || null;
             return {
                 event_type: String(parsed.event_type || '').trim().toUpperCase(),
+                task_id: String(parsed.task_id || '').trim() || undefined,
+                actor: String(parsed.actor || '').trim() || undefined,
                 outcome: String(parsed.outcome || '').trim().toUpperCase() || undefined,
                 sequence,
                 details,

@@ -2,6 +2,8 @@
 
 ## 1.4.4
 
+- Recovering lost review evidence now keeps other completed reviews when their verified order still applies.
+- A reviewer can correct a damaged report from the same open session, without starting the review again.
 - Fixes in production folders named integration or e2e now repeat code review, including when those folders contain setup or helpers.
 - Changing the linked task card's acceptance criteria now repeats the required reviews in full, even when the fix also changes code.
 - A small fix carried through another review restart can keep its DELTA review against the tree that reviewer actually saw.

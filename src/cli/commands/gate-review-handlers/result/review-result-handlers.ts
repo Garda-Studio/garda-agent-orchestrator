@@ -1701,11 +1701,22 @@ async function terminalizeCompletedLaunchAfterFindingsRejection(options: {
         'launch_completed_at_utc',
         'launchCompletedAtUtc'
     ));
+    // A broken file may have been damaged after the reviewer returned. Its bytes
+    // cannot prove authorship or preserve findings, but they can identify the
+    // failed input for a continuation authenticated by the original provider.
+    // Never use this route for a parseable replacement report: that would let
+    // later, unauthenticated findings constrain or substitute the review.
+    let malformedOutput = false;
+    try {
+        JSON.parse(options.rawReviewOutputContent);
+    } catch {
+        malformedOutput = true;
+    }
     if (
         !Number.isFinite(reviewOutputSourceMtimeMs)
         || !Number.isFinite(completionEventTimestampMs)
-        || reviewOutputSourceMtimeMs
-            > completionEventTimestampMs + REVIEW_OUTPUT_COMPLETION_TIMESTAMP_TOLERANCE_MS
+        || (!malformedOutput && reviewOutputSourceMtimeMs
+            > completionEventTimestampMs + REVIEW_OUTPUT_COMPLETION_TIMESTAMP_TOLERANCE_MS)
     ) {
         await options.persistValidationEvidence();
         return;

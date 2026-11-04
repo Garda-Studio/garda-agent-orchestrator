@@ -1,5 +1,6 @@
 // Extracted from required-reviews-check.ts; keep behavior changes in the facade tests.
 import * as path from 'node:path';
+import { isMatchingVerifiedTaskTimeline } from '../../gate-runtime/timeline/task-timeline-integrity-match';
 import { getValidationTerminalViolations } from '../review/validation-terminal';
 import { getReviewArtifactFindingsEvidence } from '../completion';
 import { normalizePath } from '../shared/helpers';
@@ -282,9 +283,18 @@ export function checkRequiredReviews(options: CheckRequiredReviewsOptions) {
                     ...event,
                     sequence: event.integrity?.task_sequence ?? event.sequence
                 }));
+                const evidenceOnlyRestart = dependencyOrderTimeline.some(event =>
+                    event.event_type === 'REVIEW_CYCLE_RESTARTED'
+                    && event.details?.detection_source === 'review_evidence_only');
+                const verifiedTimeline = evidenceOnlyRestart && !!timelinePath && !!resolvedTaskId
+                    && isMatchingVerifiedTaskTimeline({
+                        timelinePath, taskId: resolvedTaskId, expectedEvents: timelineEvents,
+                        readEvents: () => readReviewDependencyTimelineEvents(timelinePath)
+                    });
                 for (const violation of getReviewDependencyTimelineOrderViolations(
                     reviewDependencyGraph,
-                    dependencyOrderTimeline
+                    dependencyOrderTimeline,
+                    { verifiedTimeline }
                 )) {
                     if (violation.code === 'missing_upstream_record') {
                         errors.push(
