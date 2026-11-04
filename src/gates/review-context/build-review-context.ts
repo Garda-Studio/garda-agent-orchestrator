@@ -51,6 +51,7 @@ import {
 import { resolveCatalogReviewSkillBinding } from './review-context-skill-binding';
 import { resolveTaskAcceptanceCriteria } from './review-context-coverage';
 import { buildTaskCriteria } from './review-context-task-criteria';
+import { computeTaskCriteriaBinding } from './review-context-task-criteria-binding';
 import { buildTaskScopeMarkdown } from './review-context-task-scope-markdown';
 import {
     buildFullSuiteValidationEvidence,
@@ -280,6 +281,7 @@ export function buildReviewContext(options: BuildReviewContextOptions) {
         preflight,
         taskModeEvidence
     });
+    const taskCriteriaBinding = computeTaskCriteriaBinding({ repoRoot, taskId: taskId || '', preflight });
     const planMetadata = {
         plan_guided: taskCriteria.plan.plan_guided,
         plan_path: taskCriteria.plan.plan_path,
@@ -647,6 +649,7 @@ export function buildReviewContext(options: BuildReviewContextOptions) {
         },
         tree_state: treeState,
         task_criteria: taskCriteria,
+        task_criteria_binding: taskCriteriaBinding,
         scoped_diff: {
             expected: !!scopedDiffExpected,
             metadata_path: normalizePath(scopedDiffMetadataPath),

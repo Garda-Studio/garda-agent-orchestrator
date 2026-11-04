@@ -6,6 +6,8 @@
 
 - Restoring or syncing unchanged review files no longer interrupts a review cycle when their timestamps change. Changed or missing review evidence still blocks the task.
 
+- When a task's criteria change after its reviews passed (its `TASK.md` row, the task intent, or the acceptance criteria of its linked task card), every review now runs again in full instead of keeping the old results. Edits to other tasks' rows and whitespace-only changes keep the passed reviews.
+
 ### More languages and build tools
 
 - Garda works with a wider range of languages and build tools. Project discovery, file classification and validation no longer depend on Node.js conventions. Unsupported toolchains receive clear setup guidance. CMake projects get suggested build and `ctest` commands.
