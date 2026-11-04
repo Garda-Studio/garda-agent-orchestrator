@@ -56,7 +56,8 @@ async function exerciseFreshness(
     const config = buildDefaultWorkflowConfig();
     config.compile_gate.command = 'node --check src/app.js';
     config.full_suite_validation.enabled = true;
-    config.full_suite_validation.command = 'node --test tests/freshness.test.cjs';
+    // Runs the fixture test directly: a `--test` file list would exclude the changed docs/worker.test.ts.
+    config.full_suite_validation.command = 'node tests/freshness.test.cjs';
     config.full_suite_validation.placement = 'after_compile_before_reviews';
     config.review_execution_policy = { mode: 'code_first_optional' };
     config.project_memory_maintenance.enabled = false;
