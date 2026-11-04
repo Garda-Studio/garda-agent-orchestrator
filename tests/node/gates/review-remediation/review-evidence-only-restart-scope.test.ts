@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -7,6 +8,7 @@ import test from 'node:test';
 import { appendTaskEvent } from '../../../../src/gate-runtime/task-events';
 import { compileReviewDependencyGraph } from '../../../../src/core/review-dependency-graph';
 import {
+    collectLostRecordedReviewEvidenceTypes,
     collectUnpassedRestartInvalidatedReviewTypes,
     describeReviewEvidenceOnlyRestartRepeats,
     resolveReviewEvidenceOnlyRestartScope
@@ -44,6 +46,70 @@ function recordReview(orchestratorRoot: string, reviewType: string, verdict: 'PA
 
 const collect = (reviewsRoot: string): string[] => collectUnpassedRestartInvalidatedReviewTypes({
     reviewsRoot, taskId: TASK_ID, requiredReviewTypes: REQUIRED
+});
+
+test('only the latest passed gate record can have lost review evidence', () => {
+    withTimeline(({ orchestratorRoot, reviewsRoot }) => {
+        const receipt = path.join(reviewsRoot, 'code-receipt.json');
+        const report = path.join(reviewsRoot, 'code.md');
+        const collectLost = () => collectLostRecordedReviewEvidenceTypes({ repoRoot: orchestratorRoot, reviewsRoot, taskId: TASK_ID });
+        const writeEvidence = (value: string) => {
+            fs.writeFileSync(receipt, `${value} receipt`);
+            fs.writeFileSync(report, `${value} report`);
+            const hash = (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+            return { receipt_path: receipt, receipt_sha256: hash(receipt), review_artifact_path: report, review_artifact_sha256: hash(report) };
+        };
+
+        let evidence = writeEvidence('unrecorded');
+        assert.deepEqual(collectLost(), [], 'files without authenticated review events are not evidence');
+        for (const [name, failure] of [
+            ['failed verdict', { verdict_token: 'CODE REVIEW FAILED' }],
+            ['failed cadence', { cadence_failed: true }],
+            ['rejected findings', { review_findings_validation: { accepted: false } }],
+            ['incomplete coverage', { review_coverage: { status: 'FAIL' } }],
+            ['blocking findings', { review_findings_disposition: { blocking_count: 1 } }]
+        ] as const) {
+            recordReview(orchestratorRoot, 'code', 'PASS', evidence);
+            evidence = writeEvidence(name);
+            recordReview(orchestratorRoot, 'code', 'PASS', { ...evidence, ...failure });
+            assert.deepEqual(collectLost(), [], `${name} supersedes the old pass`);
+        }
+
+        recordReview(orchestratorRoot, 'code', 'PASS', evidence);
+        evidence = writeEvidence('failed gate event');
+        appendTaskEvent(orchestratorRoot, TASK_ID, 'REVIEW_RECORDED', 'FAIL', 'Review failed.',
+            { task_id: TASK_ID, review_type: 'code', ...evidence }, { actor: 'gate' });
+        assert.deepEqual(collectLost(), [], 'a non-PASS gate event also supersedes the old pass');
+
+        recordReview(orchestratorRoot, 'code', 'PASS', evidence);
+        assert.deepEqual(collectLost(), []);
+        fs.unlinkSync(receipt);
+        assert.deepEqual(collectLost(), ['code'], 'a deleted receipt of the latest pass is lost');
+        evidence = writeEvidence('another pass');
+        recordReview(orchestratorRoot, 'code', 'PASS', evidence);
+        fs.writeFileSync(report, 'damaged report');
+        assert.deepEqual(collectLost(), ['code'], 'a damaged report of the latest pass is lost');
+        fs.unlinkSync(report);
+        assert.deepEqual(collectLost(), ['code'], 'a deleted report of the latest pass is lost');
+        fs.writeFileSync(report, 'another pass report');
+        fs.writeFileSync(receipt, 'damaged receipt');
+        assert.deepEqual(collectLost(), ['code'], 'a damaged receipt of the latest pass is lost');
+
+        appendTaskEvent(orchestratorRoot, TASK_ID, 'REVIEW_RECORDED', 'PASS', 'Non-gate review.',
+            { task_id: TASK_ID, review_type: 'code', verdict_token: 'CODE REVIEW FAILED' }, { actor: 'orchestrator' });
+        assert.deepEqual(collectLost(), ['code'], 'a non-gate event cannot supersede the gate record');
+        appendTaskEvent(orchestratorRoot, TASK_ID, 'TASK_MODE_ENTERED', 'INFO', 'Entered.', { task_id: TASK_ID });
+        assert.deepEqual(collectLost(), [], 'a new task entry has no recorded review yet');
+    });
+});
+
+test('lost review evidence is not inferred from an unauthenticated timeline', () => {
+    withTimeline(({ orchestratorRoot, reviewsRoot }) => {
+        recordReview(orchestratorRoot, 'code', 'PASS', { receipt_path: 'missing.json', receipt_sha256: 'a'.repeat(64) });
+        const timelinePath = path.join(orchestratorRoot, 'runtime', 'task-events', `${TASK_ID}.jsonl`);
+        fs.writeFileSync(timelinePath, fs.readFileSync(timelinePath, 'utf8').replace('"Review."', '"Tampered."'));
+        assert.deepEqual(collectLostRecordedReviewEvidenceTypes({ repoRoot: orchestratorRoot, reviewsRoot, taskId: TASK_ID }), []);
+    });
 });
 
 test('a reopened review stays unpassed until a fresh PASS, across every later restart', () => {

@@ -124,9 +124,9 @@ function fileMatchesSha256(filePath: string, expectedSha256: string): boolean {
 }
 
 /**
- * Reviews whose recorded result is lost: the receipt or review artifact named by the review's latest REVIEW_RECORDED in
- * the current task entry is missing or no longer holds the recorded bytes. A coherent restart records them, so the next
- * cycle cannot bring their old result back from an immutable snapshot: lost review evidence repeats that review.
+ * Reviews whose latest gate REVIEW_RECORDED in the current task entry passed, but its receipt or review artifact is
+ * missing or no longer holds the recorded bytes. A later failed record supersedes an earlier pass. A coherent restart
+ * records lost evidence, so the next cycle cannot bring the old result back from an immutable snapshot.
  */
 export function collectLostRecordedReviewEvidenceTypes(options: {
     repoRoot: string;
@@ -140,16 +140,17 @@ export function collectLostRecordedReviewEvidenceTypes(options: {
     }
     const latest = new Map<string, Readonly<Record<string, unknown>>>();
     for (const event of events) {
-        const details = isPlainRecord(event.details) ? event.details : {};
         if (TASK_ENTRY_BOUNDARY_EVENT_TYPES.has(String(event.event_type || ''))) {
             latest.clear();
-        } else if (event.event_type === 'REVIEW_RECORDED' && event.actor === 'gate'
-            && isAcceptedReviewTimelineRecord(event as unknown as Parameters<typeof isAcceptedReviewTimelineRecord>[0])) {
-            latest.set(String(details.review_type || '').trim().toLowerCase(), details);
+        } else if (event.event_type === 'REVIEW_RECORDED' && event.actor === 'gate') {
+            const details = isPlainRecord(event.details) ? event.details : {};
+            latest.set(String(details.review_type || '').trim().toLowerCase(), event);
         }
     }
     const lost: string[] = [];
-    for (const [reviewType, details] of latest) {
+    for (const [reviewType, event] of latest) {
+        if (!isPassedReviewRecordedEvent(event)) continue;
+        const details = isPlainRecord(event.details) ? event.details : {};
         const bound = [['receipt_path', 'receipt_sha256'], ['review_artifact_path', 'review_artifact_sha256']].filter(([pathKey, shaKey]) => (
             String(details[pathKey] || '').trim() && /^[0-9a-f]{64}$/u.test(String(details[shaKey] || '').trim().toLowerCase())
         ));

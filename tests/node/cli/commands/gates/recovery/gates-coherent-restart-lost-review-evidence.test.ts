@@ -45,15 +45,16 @@ test('a review whose receipt or report was lost after the review gate repeats in
 // Operator answer 3: an edit together with lost evidence of one review repeats only that review in FULL; the edit follows
 // the ordinary rules for every other review. The economy judgment of compareWalk reports both a review launched beyond
 // those rules and a review the rules require but the run kept.
-test('an edit together with one lost review receipt repeats that review in FULL and follows the edit rules for the others',
+test('an edit together with one deleted or damaged review receipt repeats that review in FULL and follows the edit rules for the others',
     { timeout: 1_800_000, concurrency: false }, async () => {
         const baseline = WALK_SCENARIOS.find(entry => entry.id === 'clean-pass');
         assert.ok(baseline);
-        const cases = [['code', 'edit-production'], ['test', 'edit-test']] as const;
-        const variants: WalkScenario[] = cases.map(([lane, edit]) => ({ ...baseline, id: edit + '-with-lost-' + lane + '-receipt',
+        const cases = [['code', 'edit-production', 'delete-artifact'], ['test', 'edit-test', 'delete-artifact'],
+            ['code', 'edit-production', 'corrupt-artifact']] as const;
+        const variants: WalkScenario[] = cases.map(([lane, edit, loss]) => ({ ...baseline, id: edit + '-with-' + loss + '-' + lane + '-receipt',
             expectedReviews: {}, expectedModes: [],
             injection: { seed: 0, baseline: baseline.id, step: 26, gate: 'required-reviews-check', economy: CLEAN,
-                disturbances: [{ kind: edit }, { kind: 'delete-artifact', artifact: {
+                disturbances: [{ kind: edit }, { kind: loss, artifact: {
                     path: 'garda-agent-orchestrator/runtime/reviews/T-WALK-' + lane + '-receipt.json', kind: 'receipt' } }] } }));
         const template = await createWalkTemplate(path.resolve('.'));
         try {

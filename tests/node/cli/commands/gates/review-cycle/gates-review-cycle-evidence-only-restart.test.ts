@@ -182,6 +182,8 @@ interface SeedTaskOptions {
     gitIgnored?: string;
     /** A profile with the remediation mode policy, so a restart can choose DELTA; without it every lane runs FULL. */
     modePolicy?: boolean;
+    /** Align the queued title and entered task summary when running the exact command next-step offers. */
+    matchingTaskTitle?: boolean;
 }
 
 async function seedTask(taskId: string, options: SeedTaskOptions = {}): Promise<ReadyTask> {
@@ -220,8 +222,8 @@ async function seedTask(taskId: string, options: SeedTaskOptions = {}): Promise<
     initializeGitRepo(repoRoot);
     seedTaskQueue(repoRoot, taskId, 'TODO', 'balanced');
     const queuePath = path.join(repoRoot, 'TASK.md');
-    fs.writeFileSync(queuePath, fs.readFileSync(queuePath, 'utf8')
-        .replace('| fixture |', '| Required reviews: code, security, refactor, test. |'));
+    const queue = fs.readFileSync(queuePath, 'utf8').replace('| fixture |', '| Required reviews: code, security, refactor, test. |');
+    fs.writeFileSync(queuePath, options.matchingTaskTitle ? queue.replace('Update app flow', 'Update the displayed total') : queue);
     seedInitAnswers(repoRoot, 'Codex');
     runEnterTaskMode({ repoRoot, taskId, taskSummary: 'Update the displayed total' });
     loadTaskEntryRulePack(repoRoot, taskId);
@@ -643,6 +645,55 @@ describe('cli/commands/gates – evidence-only review restart', () => {
             assert.equal(restarted.exitCode, 0, restarted.outputLines.join('\n'));
             const decision = readCycleAuthority(task).authoritative_review_decision;
             assert.equal(decision.classification_source, 'delta', JSON.stringify(decision.lane_decisions));
+            assert.equal(decision.lane_decisions.find((lane) => lane.review_type === 'code')?.mode, 'DELTA',
+                JSON.stringify(decision.lane_decisions));
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
+    it('repeats a passed then failed review in DELTA after a small fix', { concurrency: false }, async () => {
+        const task = await seedTask('T-960-passed-then-failed', { modePolicy: true, matchingTaskTitle: true });
+        const { repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath } = task;
+        try {
+            await passFreshReview(task, 'code');
+            fs.appendFileSync(path.join(repoRoot, FILES[0]), '// adjust the displayed total\n');
+            const reopened = await runRestartReviewCycleCommand({ repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath,
+                changedFiles: FILES, reviewType: 'code', emitMetrics: false,
+                impactAnalysis: `${FIX_IMPACT_ANALYSIS} A small production change in ${FILES[0]} reopens code.` });
+            assert.equal(reopened.exitCode, 0, reopened.outputLines.join('\n'));
+            await buildContext(task, 'code');
+            await passFreshReview(task, 'code', {
+                failure: { finding: 'The total in src/total.ts:1 rounds half down.', file: FILES[0] }
+            });
+
+            const codeRecords = readTaskTimelineEvents(repoRoot, taskId).filter((event) => event.event_type === 'REVIEW_RECORDED'
+                && (event.details as { review_type?: string } | undefined)?.review_type === 'code');
+            assert.equal(codeRecords.length, 2);
+            const latest = codeRecords[1].details as Record<string, string>;
+            for (const [pathKey, shaKey] of [['receipt_path', 'receipt_sha256'], ['review_artifact_path', 'review_artifact_sha256']]) {
+                assert.equal(fileSha256(path.resolve(repoRoot, latest[pathKey])), latest[shaKey], `${pathKey} belongs to the failed run`);
+            }
+            const candidates = collectRemediationOriginCandidates({ repoRoot, taskId, requiredReviewTypes: ['code'] });
+            assert.equal(candidates[0]?.reviewType, 'code');
+            assert.equal(candidates[0]?.failed, true, 'the latest failed review owns the fix');
+
+            fs.appendFileSync(path.join(repoRoot, FILES[0]), '// round half up\n');
+            rebindRulePackIfOffered(task);
+            const route = resolveNextStepAfterEffects(taskId, repoRoot);
+            assert.equal(route.next_gate, 'restart-review-cycle', route.reason);
+            const argv = splitCommandLine(route.commands[0].command);
+            const reviewTypeIndex = argv.indexOf('--review-type');
+            const taskIntentIndex = argv.indexOf('--task-intent');
+            assert.equal(argv[taskIntentIndex + 1], 'Update the displayed total', route.commands[0].command);
+            const restarted = await runRestartReviewCycleCommand({ repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath,
+                emitMetrics: false,
+                ...(reviewTypeIndex >= 0 ? { reviewType: argv[reviewTypeIndex + 1] } : {}),
+                ...(taskIntentIndex >= 0 ? { taskIntent: argv[taskIntentIndex + 1] } : {}),
+                changedFiles: argv.flatMap((entry, index) => entry === '--changed-file' ? [argv[index + 1]] : []),
+                impactAnalysis: `${FIX_IMPACT_ANALYSIS} A one-line production fix in ${FILES[0]} follows.` });
+            assert.equal(restarted.exitCode, 0, restarted.outputLines.join('\n'));
+            const decision = readCycleAuthority(task).authoritative_review_decision;
+            assert.equal(decision.classification_source, 'delta');
+            assert.equal(decision.current_review_type, 'code');
             assert.equal(decision.lane_decisions.find((lane) => lane.review_type === 'code')?.mode, 'DELTA',
                 JSON.stringify(decision.lane_decisions));
         } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
