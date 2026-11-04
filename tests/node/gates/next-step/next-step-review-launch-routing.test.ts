@@ -2380,7 +2380,7 @@ describe('gates/next-step', () => {
         assert.ok(!result.commands.some((entry) => entry.command.includes('gate restart-review-cycle')));
     });
 
-    it('does not recover a stale delegation-started launch as a completed orphan', () => {
+    it('closes a stale delegation-started attempt through an authenticated evidence-only restart', () => {
         const repoRoot = makeTempRepo();
         const reviewerIdentity = 'agent:019dc191-3d81-7091-aca0-stale-in-flight';
         seedStartedTask(repoRoot, TASK_ID);
@@ -2417,8 +2417,10 @@ describe('gates/next-step', () => {
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
 
-        assert.notEqual(result.next_gate, 'restart-review-cycle', result.reason);
-        assert.ok(!result.commands.some((entry) => entry.command.includes('gate restart-review-cycle')));
+        assert.equal(result.next_gate, 'restart-review-cycle', result.reason);
+        assert.match(result.reason, /open reviewer launch attempt that never completed/u);
+        assert.ok(result.commands.some((entry) => entry.command.includes('gate restart-review-cycle')
+            && entry.command.includes('--review-evidence-only') && entry.command.includes('--review-type "code"')));
     });
 
     it('does not orphan a completed launch after an accepted result cleans the bound review output', () => {

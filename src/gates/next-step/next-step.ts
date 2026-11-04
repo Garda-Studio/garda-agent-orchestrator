@@ -372,9 +372,13 @@ import {
     resolveDelegatedReadinessLifecycleRoute,
     resolveDelegatedReviewerIdentityBinding,
     resolveFindingsFollowUpLifecycleRoute,
+    resolveReviewerHandoffInputAttemptRecoveryLifecycleRoute,
     resolveReviewerHandoffInputRebuildLifecycleRoute
 } from './next-step-review-lifecycle-routes';
-import { findRecordedReviewerHandoffInputRefusal } from './next-step-reviewer-handoff-inputs';
+import {
+    findRecordedReviewerHandoffInputRefusal,
+    REVIEWER_HANDOFF_INPUT_ATTEMPT_GATES
+} from './next-step-reviewer-handoff-inputs';
 import {
     buildReviewCycleContinuationCommand,
     buildReviewCycleOperatorBlock,
@@ -4886,8 +4890,23 @@ export function resolveNextStepDecisionRoute(
                 }
             });
         };
-        const resolveDependencyPreparationRoute = (): NextStepDecisionRoutePayload | null =>
-            resolveReviewLaunchableLanePreparationRoute({
+        const resolveDependencyPreparationRoute = (): NextStepDecisionRoutePayload | null => {
+            const refusal = findRecordedReviewerHandoffInputRefusal({ repoRoot, eventsRoot, taskId, reviewType,
+                contextPath: state?.contextPath || path.join(reviewsRoot, `${taskId}-${reviewType}-review-context.json`),
+                gateName: 'build-review-context', upstreamOnly: true,
+                dependencyOptions: preflight ? { preflightPath, preflightPayload: preflight, taskModePath } : undefined });
+            if (refusal && typeof refusal !== 'string') {
+                const upstreamReviewType = refusal.upstreamReviewType;
+                const taskIntent = taskEntry?.title || getStringField(taskMode, 'task_summary', taskId);
+                return finalizeReviewEvidenceOnlyRestartRoute({ status: 'BLOCKED', nextGate: 'restart-review-cycle',
+                    title: `Recover lost '${upstreamReviewType}' reviewer evidence.`,
+                    reason: `${refusal.refusal} The upstream gate still refuses these inputs. Repeat only '${upstreamReviewType}'.`,
+                    commands: [buildCommand('Recover upstream review evidence', buildRestartReviewCycleCommand(
+                        repoRoot, cliPrefix, taskId, taskIntent, preflightCommandPath, taskModePath, [],
+                        { includeChangedFileScope: false, reviewType: upstreamReviewType, reviewEvidenceOnly: true }
+                    ))] }, () => buildEvidenceOnlyRestartOptions(taskIntent, upstreamReviewType));
+            }
+            return resolveReviewLaunchableLanePreparationRoute({
                 reviewPolicyMode: reviewPolicy.mode,
                 reviewType,
                 dependencies,
@@ -4910,6 +4929,7 @@ export function resolveNextStepDecisionRoute(
                     buildReviewContext: buildCommand('Build review context', navigatorCommand)
                 }
             });
+        };
         const resolveStrictSequentialUpstreamReuseDecisionRoute =
             (): NextStepDecisionRoutePayload | null => {
             const strictSequentialUpstreamReuse = findStrictSequentialUpstreamNeedingCurrentCycleReuse({
@@ -4989,13 +5009,13 @@ export function resolveNextStepDecisionRoute(
                 }
             });
         };
-        const buildEvidenceOnlyRestartOptions = (taskIntent: string) => ({
-            repoRoot, reviewsRoot, eventsRoot, taskId, reviewType, preflightPath, taskMode, workspaceSnapshotRequest,
+        const buildEvidenceOnlyRestartOptions = (taskIntent: string, targetReviewType = reviewType) => ({
+            repoRoot, reviewsRoot, eventsRoot, taskId, reviewType: targetReviewType, preflightPath, taskMode, workspaceSnapshotRequest,
             preflight: preflight as Record<string, unknown>,
             requiredReviewTypes,
             dependencyGraph: reviewDependencyGraph,
             ordinaryRestart: buildCommand('Restart review cycle', buildRestartReviewCycleCommand(
-                repoRoot, cliPrefix, taskId, taskIntent, preflightCommandPath, taskModePath, [], { reviewType }
+                repoRoot, cliPrefix, taskId, taskIntent, preflightCommandPath, taskModePath, [], { reviewType: targetReviewType }
             ))
         });
         const resolveFailedReviewDecisionRoute = (): NextStepDecisionRoutePayload | null => {
@@ -5426,6 +5446,23 @@ export function resolveNextStepDecisionRoute(
             ? state.violations.join('; ')
             : 'review artifact or receipt is missing';
         const reviewCycleTaskIntent = taskEntry?.title || getStringField(taskMode, 'task_summary', taskId);
+        const recoverFailedLaunchCommand = buildCommand(
+            'Restart/supersede failed delegated reviewer launch',
+            buildRestartReviewCycleCommand(
+                repoRoot,
+                cliPrefix,
+                taskId,
+                reviewCycleTaskIntent,
+                preflightCommandPath,
+                taskModePath,
+                [],
+                {
+                    includeChangedFileScope: false,
+                    reviewType,
+                    reviewEvidenceOnly: true
+                }
+            )
+        );
         const delegatedReadinessRoute = resolveDelegatedReadinessLifecycleRoute({
             contextReady: true,
             contextReviewerIdentity,
@@ -5570,23 +5607,7 @@ export function resolveNextStepDecisionRoute(
                         }
                     )
                 ),
-                recoverFailedLaunch: buildCommand(
-                    'Restart/supersede failed delegated reviewer launch',
-                    buildRestartReviewCycleCommand(
-                        repoRoot,
-                        cliPrefix,
-                        taskId,
-                        reviewCycleTaskIntent,
-                        preflightCommandPath,
-                        taskModePath,
-                        [],
-                        {
-                            includeChangedFileScope: false,
-                            reviewType,
-                            reviewEvidenceOnly: true
-                        }
-                    )
-                ),
+                recoverFailedLaunch: recoverFailedLaunchCommand,
                 recordInvocation: buildCommand(
                     'Record delegated reviewer launch attestation',
                     buildRecordReviewerInvocationCommand(
@@ -5620,10 +5641,33 @@ export function resolveNextStepDecisionRoute(
         // Never name a launch gate that refused this context's reviewer handoff inputs and would refuse again.
         const routedLaunchGate = delegatedReadinessRoute?.nextGate || '';
         const handoffInputRefusal = findRecordedReviewerHandoffInputRefusal({
-            repoRoot, eventsRoot, taskId, reviewType, contextPath: state.contextPath, gateName: routedLaunchGate
+            repoRoot, eventsRoot, taskId, reviewType, contextPath: state.contextPath, gateName: routedLaunchGate,
+            dependencyOptions: preflight ? { preflightPath, preflightPayload: preflight, taskModePath } : undefined
         });
+        if (handoffInputRefusal && typeof handoffInputRefusal !== 'string') {
+            const upstreamReviewType = handoffInputRefusal.upstreamReviewType;
+            return finalizeReviewEvidenceOnlyRestartRoute({
+                status: 'BLOCKED' as const,
+                nextGate: 'restart-review-cycle',
+                title: `Recover lost '${upstreamReviewType}' reviewer evidence.`,
+                reason: `${handoffInputRefusal.refusal} The upstream launch validator still refuses this evidence. `
+                    + `Repeat only the '${upstreamReviewType}' review whose evidence was lost.`,
+                commands: [buildCommand('Recover upstream review evidence', buildRestartReviewCycleCommand(
+                    repoRoot, cliPrefix, taskId, reviewCycleTaskIntent, preflightCommandPath, taskModePath, [],
+                    { includeChangedFileScope: false, reviewType: upstreamReviewType, reviewEvidenceOnly: true }
+                ))]
+            }, () => buildEvidenceOnlyRestartOptions(reviewCycleTaskIntent, upstreamReviewType));
+        }
         return finalizeReviewEvidenceOnlyRestartRoute(
-            handoffInputRefusal
+            handoffInputRefusal && REVIEWER_HANDOFF_INPUT_ATTEMPT_GATES.includes(routedLaunchGate)
+                ? resolveReviewerHandoffInputAttemptRecoveryLifecycleRoute({
+                    reviewType,
+                    refusedGate: routedLaunchGate,
+                    refusal: handoffInputRefusal,
+                    reviewerReadinessChain,
+                    recoverFailedLaunchCommand
+                })
+                : handoffInputRefusal
                 ? resolveReviewerHandoffInputRebuildLifecycleRoute({
                     reviewType,
                     refusedGate: routedLaunchGate,

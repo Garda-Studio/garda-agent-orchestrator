@@ -2,6 +2,8 @@
 
 ## 1.4.4
 
+- Lost or damaged review files now lead to recovery for the affected review instead of repeated gate failures. Recoverable reviewer inputs keep the same reviewer; damaged immutable history gives the operator exact repair or reset guidance.
+
 - Corrupt preflight evidence now produces a recoverable gate refusal, and a corrupt startup handshake no longer traps navigation in repeated shell-smoke failures.
 
 - Restoring or syncing unchanged review files no longer interrupts a review cycle when their timestamps change. Changed or missing review evidence still blocks the task.

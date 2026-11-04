@@ -73,6 +73,7 @@ import {
 import {
     resolveReviewerPromptArtifactBinding
 } from '../../../../gates/review/review-prompt-artifact';
+import { bindReviewerHandoffInputsOrRecordRejection } from '../launch/reviewer-handoff-input-rejection';
 import {
     cleanupReviewTempSourceArtifact
 } from '../../../gate-cli/gates-artifacts';
@@ -2212,12 +2213,16 @@ async function recordReviewReceiptFromArtifacts(options: {
         gateName: 'record-review-receipt',
         allowHistoricalFailedReviewResult: Boolean(historicalStaleReviewResultReason)
     });
-    resolveReviewerPromptArtifactBinding({
+    await bindReviewerHandoffInputsOrRecordRejection({
+        repoRoot: options.repoRoot, taskId: options.taskId, reviewType: options.reviewType,
+        contextPath: options.contextPath, contextSha256: () => fileSha256(options.contextPath) || '',
+        gateName: 'record-review-receipt', reviewContext: parsedReviewContext
+    }, () => resolveReviewerPromptArtifactBinding({
         repoRoot: options.repoRoot,
         contextPath: options.contextPath,
         reviewContext: parsedReviewContext,
         gateName: 'record-review-receipt'
-    });
+    }));
     const currentRouting = parsedReviewContext.reviewer_routing
         && typeof parsedReviewContext.reviewer_routing === 'object'
         && !Array.isArray(parsedReviewContext.reviewer_routing)
@@ -3378,12 +3383,15 @@ async function handleRecordReviewResultUnlocked(
         gateName: 'record-review-result',
         allowHistoricalFailedReviewResult: historicalResultAllowed
     });
-    resolveReviewerPromptArtifactBinding({
+    await bindReviewerHandoffInputsOrRecordRejection({
+        repoRoot, taskId, reviewType, contextPath, contextSha256: () => fileSha256(contextPath) || '',
+        gateName: 'record-review-result', reviewContext: parsedReviewContext
+    }, () => resolveReviewerPromptArtifactBinding({
         repoRoot,
         contextPath,
         reviewContext: parsedReviewContext,
         gateName: 'record-review-result'
-    });
+    }));
     dependencies.assertRoutingCompatibility({
         reviewType,
         runtimeIdentity,

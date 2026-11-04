@@ -27,6 +27,7 @@ import {
     getReviewerLaunchLaneReservationPath,
     withReviewerLaunchLaneTransaction
 } from './reviewer-launch-lane-transaction';
+import { bindReviewerHandoffInputsOrRecordRejection } from './reviewer-handoff-input-rejection';
 import {
     findMatchingReviewerLaunchCompletedEvent
 } from './review-launch-artifact-fields';
@@ -271,17 +272,20 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
         contextPath,
         gateName: 'complete-reviewer-launch'
     });
-    const promptBinding = resolveReviewerPromptArtifactBinding({
+    const { promptBinding, handoffBindings } = await bindReviewerHandoffInputsOrRecordRejection({
         repoRoot,
+        taskId,
+        reviewType,
         contextPath,
-        reviewContext: parsedReviewContext,
-        gateName: 'complete-reviewer-launch'
-    });
-    const handoffBindings = resolveReviewerHandoffBindings({
-        repoRoot,
-        contextPath,
-        reviewContext: parsedReviewContext,
-        gateName: 'complete-reviewer-launch'
+        contextSha256,
+        gateName: 'complete-reviewer-launch',
+        reviewContext: parsedReviewContext
+    }, () => {
+        const bindingOptions = { repoRoot, contextPath, reviewContext: parsedReviewContext, gateName: 'complete-reviewer-launch' };
+        return {
+            promptBinding: resolveReviewerPromptArtifactBinding(bindingOptions),
+            handoffBindings: resolveReviewerHandoffBindings(bindingOptions)
+        };
     });
     const reviewTreeStateSha256 = getReviewTreeStateSha256(parsedReviewContext);
     const originalArtifactText = fs.readFileSync(launchArtifactPath, 'utf8');

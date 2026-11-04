@@ -2,6 +2,7 @@ import { readTaskTimelineRouteQuery } from '../../gate-runtime/timeline/task-eve
 import { routeRoutingAfter, routeQueryForEntries, routeTelemetryIndices, routeLatestSequence } from '../../gate-runtime/timeline/task-route-query';
 import { countNextStepWork } from '../../core/next-step-measurement';
 import * as path from 'node:path';
+import { readAuthenticatedCompileReplay } from '../review/review-artifact-recovery';
 import {
     readTaskTimelineJsonlEntries,
     type TaskTimelineJsonlEntry
@@ -409,14 +410,29 @@ export function getDelegatedReviewRoutingShaAfterCompile(
         if (directMatch) {
             return directMatch;
         }
-        if (isResolvedReviewerIdentity(reviewerIdentity)) {
-            return lookupDelegatedReviewRoutingShaAfterCompile(
+        const plannedIdentity = isResolvedReviewerIdentity(reviewerIdentity)
+            ? buildPlannedReviewerIdentity(taskId, reviewType) : reviewerIdentity;
+        if (plannedIdentity !== reviewerIdentity) {
+            const plannedMatch = lookupDelegatedReviewRoutingShaAfterCompile(
                 eventsRoot,
                 taskId,
                 reviewType,
-                buildPlannedReviewerIdentity(taskId, reviewType),
+                plannedIdentity,
                 latestCompileSequence
             );
+            if (plannedMatch) return plannedMatch;
+        }
+        // Only an older existing routing needs a replay proof. The ordinary no-routing and current-routing
+        // paths retain their original reads and counters.
+        const olderMatch = lookupDelegatedReviewRoutingShaAfterCompile(eventsRoot, taskId, reviewType, reviewerIdentity, 0)
+            || (plannedIdentity !== reviewerIdentity
+                ? lookupDelegatedReviewRoutingShaAfterCompile(eventsRoot, taskId, reviewType, plannedIdentity, 0) : null);
+        if (!olderMatch) return null;
+        const replay = readAuthenticatedCompileReplay(timelinePath, taskId);
+        if (replay && replay.latestSequence === latestCompileSequence) {
+            return lookupDelegatedReviewRoutingShaAfterCompile(eventsRoot, taskId, reviewType, reviewerIdentity, replay.firstSequence)
+                || (plannedIdentity !== reviewerIdentity
+                    ? lookupDelegatedReviewRoutingShaAfterCompile(eventsRoot, taskId, reviewType, plannedIdentity, replay.firstSequence) : null);
         }
         return null;
     });

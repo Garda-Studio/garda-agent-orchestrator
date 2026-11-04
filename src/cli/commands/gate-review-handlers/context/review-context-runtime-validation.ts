@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import { resolveReviewCompileFloorSequence } from '../../../../gates/review/review-artifact-recovery';
 
 import { sha256RedactedJsonPayload } from '../../../../core/redaction';
 import { isPlainRecord } from '../../../../core/records';
@@ -460,10 +461,10 @@ function resolveReviewCycleFloorSequence(
     taskId?: string
 ): number | null {
     const normalizedReviewType = String(reviewType || '').trim().toLowerCase();
-    const latestCompilePassSequence = findLatestTimelineSequence(
+    const latestCompilePassSequence = resolveReviewCompileFloorSequence(timelineEvents, findLatestTimelineSequence(
         timelineEvents,
         (entry) => entry.event_type === 'COMPILE_GATE_PASSED'
-    );
+    ));
     const latestReviewPhaseSequence = findLatestTimelineSequence(
         timelineEvents,
         (entry) => (
@@ -520,8 +521,14 @@ export function findMatchingReviewerInvocationAttestationEvent(
     const normalizedReviewContextSha256 = String(options.reviewContextSha256 || '').trim().toLowerCase();
     const normalizedReviewTreeStateSha256 = String(options.reviewTreeStateSha256 || '').trim().toLowerCase();
     const normalizedRoutingEventSha256 = String(options.routingEventSha256 || '').trim().toLowerCase();
+    const latestCompileSequence = findLatestTimelineSequence(timelineEvents, entry => entry.event_type === 'COMPILE_GATE_PASSED');
+    const replayFloor = resolveReviewCompileFloorSequence(timelineEvents, latestCompileSequence);
+    const needsReplayAttestation = latestCompileSequence != null && replayFloor != null && replayFloor < latestCompileSequence;
     for (let index = timelineEvents.length - 1; index >= 0; index -= 1) {
         const entry = timelineEvents[index];
+        // An unchanged compile replay can keep the exact launch binding, but it still needs a native invocation
+        // attestation in the new compile window. Do not reuse an older event as if it were freshly attested.
+        if (needsReplayAttestation && latestCompileSequence != null && entry.sequence <= latestCompileSequence) break;
         const details = entry.details;
         const detailsTaskId = String(details?.task_id || details?.taskId || '').trim();
         const detailsReviewContextSha256 = String(details?.review_context_sha256 || details?.reviewContextSha256 || '')

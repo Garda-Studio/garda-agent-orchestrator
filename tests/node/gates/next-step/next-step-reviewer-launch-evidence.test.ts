@@ -413,7 +413,7 @@ describe('next-step reviewer launch evidence helpers', () => {
         );
     });
 
-    it('rejects prepared launch artifacts when the pinned reviewer input is modified', () => {
+    it('closes the prepared attempt when its pinned reviewer-facing input is modified', () => {
         const repoRoot = makeTempRepo();
         const contextPath = path.join(reviewsRoot(repoRoot), `${TASK_ID}-${REVIEW_TYPE}-review-context.json`);
         writeJson(contextPath, { task_id: TASK_ID, review_type: REVIEW_TYPE });
@@ -433,7 +433,8 @@ describe('next-step reviewer launch evidence helpers', () => {
             makeReviewState(contextPath)
         );
 
-        assert.equal(artifactEvidence.state, 'missing_or_invalid');
+        assert.equal(artifactEvidence.state, 'orphaned');
+        assert.equal(artifactEvidence.orphanedReason, 'launch_input_changed_before_launch_completed');
         assert.equal(artifactEvidence.launchInputArtifactPath, null);
         assert.equal(artifactEvidence.launchInputArtifactSha256, null);
     });
@@ -985,7 +986,9 @@ describe('native verified launch selectors', () => {
             const inputPath = reviewScratchPath(repoRoot, TASK_ID, REVIEW_TYPE, 'reviewer-launch-input.json');
             const original = fs.readFileSync(inputPath);
             fs.appendFileSync(inputPath, ' ');
-            assert.equal(observeLaunch(repoRoot, read).state, 'missing_or_invalid');
+            const lost = observeLaunch(repoRoot, read);
+            assert.equal(lost.state, 'orphaned');
+            assert.equal(lost.orphanedReason, 'launch_input_changed_before_launch_completed');
             fs.writeFileSync(inputPath, original);
             assert.equal(observeLaunch(repoRoot, read).state, 'prepared');
             appendLaunchRestart(repoRoot);
@@ -1010,6 +1013,34 @@ describe('native verified launch selectors', () => {
             });
         }
     });
+});
+
+it('recovers a well-formed altered receipt only against a signed result for the exact launch context', () => {
+    const repoRoot = makeTempRepo();
+    const contextPath = path.join(reviewsRoot(repoRoot), `${TASK_ID}-${REVIEW_TYPE}-review-context.json`);
+    writeJson(contextPath, { task_id: TASK_ID, review_type: REVIEW_TYPE });
+    const launch = seedPreparedLaunchArtifact(repoRoot, contextPath);
+    const prepared = JSON.parse(fs.readFileSync(launch.launchArtifactPath, 'utf8')) as Record<string, unknown>;
+    writeJson(launch.launchArtifactPath, { ...prepared,
+        review_output_path: reviewScratchPath(repoRoot, TASK_ID, REVIEW_TYPE, 'consumed-output.md') });
+    overwriteLaunchedArtifact(repoRoot, contextPath, launch.launchArtifactPath,
+        launch.preparedLaunchEventSha256, launch.routingEventSha256);
+    const receiptPath = path.join(reviewsRoot(repoRoot), `${TASK_ID}-${REVIEW_TYPE}-receipt.json`);
+    writeJson(receiptPath, { task_id: TASK_ID });
+    const original = fs.readFileSync(receiptPath);
+    const receiptPin = fileSha256(receiptPath);
+    const state = makeReviewState(contextPath, { receiptPath, receiptExists: true, artifactExists: true,
+        receiptContractCurrent: false });
+    const read = () => getCurrentReviewerLaunchArtifactEvidenceForInvocation(repoRoot, eventsRoot(repoRoot), TASK_ID, state);
+    appendEvent(repoRoot, TASK_ID, 'REVIEW_RECORDED', { task_id: TASK_ID, review_type: REVIEW_TYPE,
+        review_context_sha256: fileSha256(contextPath), receipt_snapshot_sha256: receiptPin });
+    assert.equal(observeLaunch(repoRoot, read).state, 'launched');
+    writeJson(receiptPath, { task_id: 'T-FOREIGN' });
+    const lost = observeLaunch(repoRoot, read);
+    assert.equal(lost.state, 'orphaned');
+    assert.equal(lost.orphanedReason, 'completed_launch_missing_review_output');
+    fs.writeFileSync(receiptPath, original);
+    assert.equal(observeLaunch(repoRoot, read).state, 'launched');
 });
 
 it('discovers the same stale orphan after the current routing candidate has no launch', () => {
