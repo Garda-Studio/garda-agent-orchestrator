@@ -68,6 +68,38 @@ function getScopeBindingViolations(classification: ReviewRemediationDecisionClas
     })];
 }
 
+/** Authenticate a carried lane's cumulative fix against that lane's own passed review. */
+function getLaneDelta(classification: Extract<ReviewRemediationDecisionClassification, { source: 'delta' }>,
+    decision: AuthoritativeReviewRemediationDecision, reviewType: string): ReviewRemediationDeltaClassification {
+    const parent = classification.delta;
+    const candidate = parent.lane_deltas?.[reviewType];
+    if (!candidate) return parent;
+    const lane = decision.lane_decisions.find((entry) => entry.review_type === reviewType);
+    const candidateScope = resolveReviewRemediationScopeReviewTypes(candidate.mode_policy_assessment);
+    if (parent.full_review_required || candidate.full_review_required || !lane?.invalidated || lane.mode !== 'DELTA'
+        || candidate.task_id !== parent.task_id || candidate.review_type !== reviewType
+        || !parent.mode_policy_assessment?.delta_eligible_review_types.includes(reviewType)
+        || !candidate.mode_policy_assessment?.delta_eligible_review_types.includes(reviewType)
+        || !candidateScope?.includes(reviewType)
+        || JSON.stringify(candidate.scope.full_review_scope) !== JSON.stringify(parent.scope.full_review_scope)
+        || getReviewRemediationDeltaClassificationViolations(candidate).length) {
+        throw new Error(`Carried DELTA for '${reviewType}' has invalid classification or scope.`);
+    }
+    const baseline = readAuthenticatedBaseline(candidate);
+    if (baseline.fix_now_items.length !== 0) throw new Error(`Carried DELTA for '${reviewType}' does not start from a passed review.`);
+    const childClassification = { ...classification, delta: candidate };
+    const scopeViolations = getScopeBindingViolations(childClassification);
+    const historyViolations = getReviewRemediationDeltaHistoryViolations({
+        repoRoot: resolveRemediationRepositoryRoot(candidate.baseline.artifact_path), delta: candidate, reviewType,
+        profilePolicySnapshot: classification.profilePolicySnapshot,
+        timelineBoundaryClassificationSha256: parent.classification_sha256, requirePassedOrigin: true
+    });
+    if (scopeViolations.length || historyViolations.length) {
+        throw new Error(`Carried DELTA for '${reviewType}' is not authenticated: ${[...scopeViolations, ...historyViolations].join(' ')}`);
+    }
+    return candidate;
+}
+
 export const REVIEW_REMEDIATION_REVIEW_CONTRACT_SCHEMA_VERSION = 1 as const;
 export type ReviewRemediationReviewMode = 'FULL' | 'DELTA';
 
@@ -525,26 +557,31 @@ export function getRemediationContractClassificationBindingViolations(
             violations.push('persisted authoritative DELTA classification payload is missing.');
             return violations;
         }
-        const delta = classification.delta as unknown as ReviewRemediationDeltaClassification;
-        const deltaViolations = getReviewRemediationDeltaClassificationViolations(delta);
+        const parentDelta = classification.delta as unknown as ReviewRemediationDeltaClassification;
+        const deltaViolations = getReviewRemediationDeltaClassificationViolations(parentDelta);
         if (deltaViolations.length > 0) {
             violations.push(
                 `persisted authoritative DELTA classification is invalid: ${deltaViolations.join(' ')}`
             );
         }
-        if (delta.classification_sha256 !== decision.classification_sha256) {
+        if (parentDelta.classification_sha256 !== decision.classification_sha256) {
             violations.push('persisted DELTA classification hash does not match the authoritative decision.');
         }
+        let delta = parentDelta;
         try {
             violations.push(...getScopeBindingViolations(classification as unknown as ReviewRemediationDecisionClassification, decision));
             if (contract.mode === 'DELTA') {
+                delta = getLaneDelta(classification as unknown as Extract<ReviewRemediationDecisionClassification, { source: 'delta' }>,
+                    decision, contract.review_type);
                 if (delta.mode_policy_assessment
                     && resolveReviewRemediationScopeReviewTypes(delta.mode_policy_assessment) === null) {
                     violations.push('unclassified remediation review scopes require FULL mode.');
                 }
                 violations.push(...getReviewRemediationDeltaHistoryViolations({
                     repoRoot: resolveRemediationRepositoryRoot(delta.baseline.artifact_path), delta,
-                    reviewType: contract.review_type, profilePolicySnapshot: classification.profilePolicySnapshot
+                    reviewType: contract.review_type, profilePolicySnapshot: classification.profilePolicySnapshot,
+                    ...(delta !== parentDelta ? { timelineBoundaryClassificationSha256: parentDelta.classification_sha256,
+                        requirePassedOrigin: true } : {})
                 }));
                 if (delta.mode_policy_assessment && !delta.mode_policy_assessment.delta_eligible_review_types.includes(contract.review_type)) {
                     violations.push('DELTA review lane is not eligible under the authenticated mode assessment.');
@@ -553,7 +590,7 @@ export function getRemediationContractClassificationBindingViolations(
         } catch (error) {
             violations.push(error instanceof Error ? error.message : String(error));
         }
-        if (delta.task_id !== decision.task_id || delta.review_type !== decision.current_review_type) {
+        if (parentDelta.task_id !== decision.task_id || parentDelta.review_type !== decision.current_review_type) {
             violations.push(
                 'persisted DELTA classification does not match the authoritative task and review lane (failed review origin).'
             );
@@ -682,12 +719,14 @@ export function buildReviewRemediationReviewContract(options: {
             );
         }
     }
-    const delta = classification?.source === 'delta' ? classification.delta : null;
+    const parentDelta = classification?.source === 'delta' ? classification.delta : null;
     const mode: ReviewRemediationReviewMode = lane?.mode === 'DELTA' ? 'DELTA' : 'FULL';
-    if (delta && (delta.task_id !== taskId || !decision || delta.review_type !== decision.current_review_type
-        || decision.classification_sha256 !== delta.classification_sha256)) {
+    if (parentDelta && (parentDelta.task_id !== taskId || !decision || parentDelta.review_type !== decision.current_review_type
+        || decision.classification_sha256 !== parentDelta.classification_sha256)) {
         throw new Error('Remediation delta does not match the current task, review lane, or authoritative decision.');
     }
+    const delta = parentDelta && classification?.source === 'delta' && decision && mode === 'DELTA'
+        ? getLaneDelta(classification, decision, reviewType) : parentDelta;
     if (mode === 'DELTA' && (!delta || delta.full_review_required)) {
         throw new Error('DELTA review mode requires an authenticated non-FULL remediation delta classification.');
     }
@@ -696,7 +735,7 @@ export function buildReviewRemediationReviewContract(options: {
         throw new Error('DELTA review lane is not eligible under the authenticated mode assessment.');
     }
     if (delta) {
-        const deltaViolations = getReviewRemediationDeltaClassificationViolations(delta);
+        const deltaViolations = getReviewRemediationDeltaClassificationViolations(parentDelta!);
         if (deltaViolations.length > 0) {
             throw new Error(`Remediation delta classification is invalid: ${deltaViolations.join(' ')}`);
         }
@@ -705,7 +744,9 @@ export function buildReviewRemediationReviewContract(options: {
         if (mode === 'DELTA') {
             const historyViolations = getReviewRemediationDeltaHistoryViolations({
                 repoRoot: resolveRemediationRepositoryRoot(delta.baseline.artifact_path), delta, reviewType,
-                profilePolicySnapshot: classification?.source === 'delta' ? classification.profilePolicySnapshot : null
+                profilePolicySnapshot: classification?.source === 'delta' ? classification.profilePolicySnapshot : null,
+                ...(delta !== parentDelta ? { timelineBoundaryClassificationSha256: parentDelta!.classification_sha256,
+                    requirePassedOrigin: true } : {})
             });
             if (historyViolations.length) throw new Error(historyViolations.join(' '));
         }
@@ -1049,7 +1090,9 @@ export function getReviewRemediationReviewContractViolations(
                 violations.push('DELTA review_execution contains an out-of-scope context file.');
             }
             if (
-                contract.classification_sha256 !== contract.delta.classification_sha256
+                (expected.authoritativeClassification?.source === 'delta'
+                    ? expected.authoritativeClassification.delta.lane_deltas?.[contract.review_type]?.classification_sha256
+                        ?? contract.classification_sha256 : contract.classification_sha256) !== contract.delta.classification_sha256
                 || !SHA256_PATTERN.test(String(contract.delta.classification_sha256 || ''))
             ) {
                 violations.push('DELTA review_execution classification lineage is invalid.');

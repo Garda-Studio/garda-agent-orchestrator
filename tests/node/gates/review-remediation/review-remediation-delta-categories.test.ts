@@ -212,6 +212,31 @@ test('helper-named production folders stay production while test helpers keep th
     }
 });
 
+test('integration and e2e folder names below source roots do not turn production helpers into tests', () => {
+    for (const file of [
+        'src/integration/setup/stripe.ts', 'src/main/java/com/acme/integration/support/MessageRouter.java',
+        'app/integration/helpers/slack.rb', 'src/acceptance/support/approval.ts',
+        'src/qa/helpers/inspector.ts', 'src/e2e/setup/client.ts', 'src/helpers/qa_adapter.ts',
+        'app/support/integration.rb', 'src/setup/e2e.ts'
+    ]) {
+        assert.equal(categoryOf(file), 'production', file);
+        assert.equal(categoryOf(file, 'added'), 'production', file);
+    }
+    for (const file of ['tests/integration/setup/stripe.ts', 'src/test/e2e/setup/client.ts',
+        'src/integration/setup/stripe.test.ts', 'e2e/setup/client.ts']) {
+        assert.equal(categoryOf(file), 'shared_test_helper_or_harness', file);
+    }
+    assert.equal(categoryOf('src/integration/vendor/client.ts'), 'generated_churn');
+    assert.equal(categoryOf('tests/integration/vendor/client.ts'), 'leaf_test');
+    const filePath = 'src/e2e/setup/client.ts';
+    assert.equal(reviewRemediationDeltaInternals.categorizeFile({
+        filePath, operation: 'modified', changedLines: 10, lineDeltaUnavailableReason: null,
+        baselineStatus: 'text', currentStatus: 'text',
+        testPathRegexes: [...DEFAULT_REVIEW_TRIGGER_POLICY.test_path_regexes, '^src/e2e/'], structuralPatterns,
+        structuralThreshold: DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_changed_lines_threshold
+    }).category, 'shared_test_helper_or_harness');
+});
+
 test('third-party code and build output stay generated even when a path inside them looks like a test', () => {
     for (const file of [
         'vendor/github.com/acme/orders/invoice_test.go', 'node_modules/acme/__tests__/parser.test.ts',

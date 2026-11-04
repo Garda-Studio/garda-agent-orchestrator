@@ -1,5 +1,6 @@
 import { countNextStepWork } from '../../core/next-step-measurement';
 import { createHash } from 'node:crypto';
+import * as path from 'node:path';
 import { declaredFileRole, type FileRoleBindings } from '../../core/file-role-bindings';
 
 import { sha256RedactedJsonPayload } from '../../core/redaction';
@@ -11,6 +12,8 @@ import {
     FEATURE_TEST_NAME_COLLISION_REGEX
 } from '../../policy/default-path-regexes';
 import { isDocumentationLikePath, isProjectInstructionPath } from '../preflight/classify-change-doc-safety';
+import { fileSha256 } from '../../gate-runtime/hash';
+import { readReviewTaskCard } from '../review-context/review-context-task-card';
 import { DEFAULT_REVIEW_TRIGGER_POLICY } from '../../policy/review-trigger-policy';
 import type { ReviewRemediationDeltaCategory } from '../../policy/review-remediation-rerun-policy';
 import {
@@ -116,6 +119,8 @@ export interface ReviewRemediationDeltaClassification {
     changed_lines_total: number | null;
     readable_diff: ReviewRemediationReadableDiffEvidence;
     mode_policy_assessment?: ReviewRemediationModeAssessment;
+    /** Carried passed lanes may need their own earlier reviewed tree as the DELTA base. */
+    lane_deltas?: Record<string, ReviewRemediationDeltaClassification>;
     classification_sha256: string;
 }
 
@@ -142,7 +147,7 @@ export interface ClassifyReviewRemediationDeltaOptions {
      * Derives the protected-boundary, task-criteria and policy guards from the
      * classified delta files. When present it replaces the three static inputs above.
      */
-    resolveModeGuards?: (deltaChangedFiles: readonly string[], deltaChangedLines: readonly string[], fileDeltas: readonly ReviewRemediationFileDelta[], redactedChangedLine: boolean) => {
+    resolveModeGuards?: (deltaChangedFiles: readonly string[], deltaChangedLines: readonly string[], fileDeltas: readonly ReviewRemediationFileDelta[], redactedChangedLine: boolean, linkedTaskCardChanged: boolean) => {
         protectedBoundarySignals: readonly ReviewRemediationProtectedBoundarySignal[];
         scopeReviewTypes?: readonly string[] | null;
         taskCriteriaChanged: boolean;
@@ -200,6 +205,25 @@ const DOCUMENTATION_FOLDER_PATTERN = /(?:^|\/)docs?\//iu;
 
 function sha256Text(value: string): string {
     return createHash('sha256').update(value).digest('hex');
+}
+
+/** Compare the same linked card and section that supplied the authenticated coverage contract. */
+function linkedTaskCardChanged(repoRoot: string, taskId: string, baseline: ReviewRemediationBaselineArtifact,
+    currentChangedFiles: readonly string[]): boolean {
+    const card = readReviewTaskCard(repoRoot, taskId);
+    const previous = baseline.origin_coverage_contract?.obligations
+        .filter((entry) => entry.kind === 'criterion').map((entry) => entry.task_criterion);
+    if (!card) return Boolean(previous?.length);
+    if (!previous) return true;
+    const current = card.acceptance_criteria.map((text) => ({ text, source: card.path, section_sha256: card.sha256 }));
+    if (JSON.stringify(previous) !== JSON.stringify(current)) return true;
+    // The card may have no acceptance items, or may also have changed outside its linked section.
+    // If it was in the reviewed file snapshot, compare its full authenticated content as well.
+    const entry = baseline.delta_base?.entries.find((item) => item.path === card.path);
+    if (entry) return entry.status !== 'text' || !entry.content_sha256
+        || entry.content_sha256 !== fileSha256(path.resolve(repoRoot, card.path));
+    // An added card in the task scope has no authenticated old file bytes to compare.
+    return current.length === 0 || currentChangedFiles.some((file) => normalizePath(file).toLowerCase() === card.path.toLowerCase());
 }
 
 function compilePatterns(patterns: readonly string[], subject: string): RegExp[] {
@@ -301,7 +325,7 @@ function categorizeFile(options: {
     }
     // What a folder means depends on what contains it: a test folder owns everything below it.
     const insideTests = (folder: string): boolean => isTestLikeRemediationPath(`${folder}x`, options.testPathRegexes, options.fileRoles)
-        || namesTestCode(folder) || isReviewRemediationFixtureDataPath(folder);
+        || namesStructuralTestCode(folder) || isReviewRemediationFixtureDataPath(folder);
     if (role !== 'test' && isBuildOutput(options.filePath, insideTests)) {
         return { category: 'generated_churn', reason: 'path is build output or vendored code' };
     }
@@ -400,6 +424,13 @@ function namesStructuralTestCode(filePath: string): boolean {
         // test paths and unmistakable names such as __mocks__ retain context.
         contextPath = contextPath.replace(/(^|[/._-])specs?(?=\/)/giu, '$1')
             .replace(/(^|\/)fixtures?(?=\/)/giu, '$1');
+    }
+    const sourceFolder = INSIDE_SOURCE_FOLDER_PATTERN.exec(contextPath);
+    if (sourceFolder) {
+        // These names also describe ordinary production modules and files under source roots.
+        const end = sourceFolder.index + sourceFolder[0].length;
+        contextPath = contextPath.slice(0, end) + contextPath.slice(end)
+            .replace(/(^|[/._-])(?:integration|acceptance|qa|e2e)(?=[/._-]|$)/giu, '$1');
     }
     return namesTestCode(contextPath);
 }
@@ -743,6 +774,8 @@ export function classifyReviewRemediationDelta(
     if (!options.modePolicy) {
         return delta;
     }
+    const taskCardChanged = linkedTaskCardChanged(options.repoRoot, options.taskId, baselineValidation.artifact,
+        options.currentChangedFiles);
     const changedLineEvidence = delta.documents_only ? { lines: [], redactedChangedLine: false }
         : collectReviewRemediationChangedLineEvidence(delta.readable_diff);
     const secretChanged = changedLineEvidence.redactedChangedLine && !delta.file_deltas.every((entry) =>
@@ -752,7 +785,8 @@ export function classifyReviewRemediationDelta(
             delta.documents_only ? [] : delta.changed_files,
             changedLineEvidence.lines,
             delta.documents_only ? [] : delta.file_deltas,
-            secretChanged
+            secretChanged,
+            taskCardChanged
         )
         : options;
     const assessment = evaluateReviewRemediationMode({
@@ -766,7 +800,7 @@ export function classifyReviewRemediationDelta(
         protectedBoundarySignals: [...new Set([...(modeGuards.protectedBoundarySignals ?? []),
             ...(secretChanged ? ['secret' as const] : [])])],
         scopeReviewTypes: modeGuards.scopeReviewTypes,
-        taskCriteriaChanged: modeGuards.taskCriteriaChanged,
+        taskCriteriaChanged: modeGuards.taskCriteriaChanged === true || taskCardChanged,
         policyChanged: modeGuards.policyChanged,
         scopeMembershipChanged: !delta.scope.membership_unchanged,
         uncertainCrossFileImpact: options.uncertainCrossFileImpact === true || modeGuards.uncertainCrossFileImpact === true,

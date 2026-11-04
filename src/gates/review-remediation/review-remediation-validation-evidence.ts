@@ -348,6 +348,21 @@ export function getReviewRemediationDeltaClassificationViolations(
     delta: ReviewRemediationDeltaClassification
 ): string[] {
     const violations: string[] = [];
+    if (delta.lane_deltas !== undefined) {
+        if (!isPlainRecord(delta.lane_deltas)) {
+            violations.push('delta.lane_deltas must be an object.');
+        } else {
+            for (const [lane, candidate] of Object.entries(delta.lane_deltas)) {
+                if (!/^[a-z][a-z0-9-]*$/u.test(lane) || lane === delta.review_type || !isPlainRecord(candidate)
+                    || candidate.task_id !== delta.task_id || candidate.review_type !== lane || candidate.lane_deltas !== undefined) {
+                    violations.push(`delta.lane_deltas.${lane} has an invalid task, lane, or nested lineage.`);
+                    continue;
+                }
+                violations.push(...getReviewRemediationDeltaClassificationViolations(candidate as unknown as ReviewRemediationDeltaClassification)
+                    .map((message) => `delta.lane_deltas.${lane}: ${message}`));
+            }
+        }
+    }
     if (delta.schema_version !== 1 || delta.status !== 'CLASSIFIED') {
         violations.push('delta must be a schema v1 CLASSIFIED remediation delta.');
     }

@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { FileRoleBindings } from '../../../../core/file-role-bindings';
+import { sha256RedactedJsonPayload } from '../../../../core/redaction';
 import { classifyChange, getClassificationConfig } from '../../../../gates/preflight/classify-change';
 import { buildReviewTreeState } from '../../../../gates/review/review-tree-state';
 import { isSafeOrdinaryDocumentationPath } from '../../../../gates/preflight/classify-change-doc-safety';
@@ -13,6 +14,7 @@ import {
     collectReviewRemediationProtectedBoundarySignals,
     hasReviewRemediationPolicySourceChange,
     resolveReviewRemediationModePolicyFromSnapshot,
+    resolveReviewRemediationScopeReviewTypes,
     type ReviewRemediationProtectedBoundarySignal
 } from '../../../../policy/review-remediation-mode-policy';
 import { buildScopedDiff, resolveMetadataPath as resolveScopedDiffMetadataPath, resolveOutputPath as resolveScopedDiffOutputPath } from '../../../../gates/preflight/build-scoped-diff';
@@ -206,6 +208,7 @@ export function resolveRuntimeReviewRemediationModeGuards(options: {
     remediationProductionChanged?: boolean;
     authenticatedTaskCriteria?: string | null;
     currentTaskCriteria?: string | null;
+    linkedTaskCardChanged?: boolean;
 }): RuntimeReviewRemediationModeGuards {
     const protectedBoundarySignals = collectReviewRemediationProtectedBoundarySignals({
         changedFiles: options.remediationDeltaFiles,
@@ -235,7 +238,7 @@ export function resolveRuntimeReviewRemediationModeGuards(options: {
                 productionChanged: options.remediationProductionChanged,
                 scopeCategory: (options.remediationDeltaTriggers as { scope_category?: string })?.scope_category }),
         taskCriteriaChanged:
-            protectedBoundarySignals.includes('task_criteria_or_policy') || criteriaBindingChanged,
+            protectedBoundarySignals.includes('task_criteria_or_policy') || criteriaBindingChanged || options.linkedTaskCardChanged === true,
         policyChanged: hasReviewRemediationPolicySourceChange(options.remediationDeltaFiles, options.repoRoot),
         uncertainCrossFileImpact: options.remediationDeltaClassified === false
     };
@@ -264,6 +267,7 @@ export function resolveRuntimeDecisionInputs(options: {
     preflightPayload?: unknown;
     authenticatedTaskCriteria?: string | null;
     currentTaskCriteria?: string | null;
+    carriedInvalidatedReviewTypes?: readonly string[];
 }): {
     currentReviewType: string;
     classification: ReviewRemediationDecisionClassification;
@@ -374,7 +378,7 @@ export function resolveRuntimeDecisionInputs(options: {
             );
             let deltaModeGuards: RuntimeReviewRemediationModeGuards | null = null;
             const resolveDeltaModeGuards = (remediationDeltaFiles: readonly string[], remediationDeltaLines: readonly string[],
-                fileDeltas: readonly ReviewRemediationFileDelta[] = [], redactedChangedLine = false) => {
+                fileDeltas: readonly ReviewRemediationFileDelta[] = [], redactedChangedLine = false, linkedTaskCardChanged = false) => {
                 const deltaTriggers = resolveRemediationDeltaReviewTriggers({
                     repoRoot: options.repoRoot,
                     remediationDeltaFiles,
@@ -392,7 +396,8 @@ export function resolveRuntimeDecisionInputs(options: {
                         getClassificationConfig(options.repoRoot).security_trigger_name_tokens ?? []
                     ),
                     authenticatedTaskCriteria: options.authenticatedTaskCriteria,
-                    currentTaskCriteria: options.currentTaskCriteria
+                    currentTaskCriteria: options.currentTaskCriteria,
+                    linkedTaskCardChanged
                 });
                 if (deltaTriggers.classified) {
                     if (fileDeltas.length && fileDeltas.every((entry) => entry.operation === 'added' && entry.category === 'leaf_test')) {
@@ -401,7 +406,7 @@ export function resolveRuntimeDecisionInputs(options: {
                 }
                 return deltaModeGuards;
             };
-            const delta = classifyReviewRemediationDelta({
+            let delta = classifyReviewRemediationDelta({
                 repoRoot: options.repoRoot,
                 taskId: options.taskId,
                 reviewType: currentReviewType,
@@ -424,6 +429,29 @@ export function resolveRuntimeDecisionInputs(options: {
             const baseline = JSON.parse(fs.readFileSync(baselineSnapshotPath, 'utf8')) as Record<string, unknown>;
             const bindings = baseline.bindings as Record<string, unknown> | undefined;
             const policy = bindings?.policy as Record<string, unknown> | undefined;
+            const laneDeltas: NonNullable<typeof delta.lane_deltas> = {};
+            if (!delta.full_review_required) {
+                for (const reviewType of options.carriedInvalidatedReviewTypes ?? []) {
+                    const review = laneReviews.get(reviewType);
+                    if (!review || reviewType === currentReviewType
+                        || laneRecordCoversTree(review, delta.baseline.review_tree_state_sha256)) continue;
+                    const carried = resolveRuntimeDecisionInputs({ ...options, remediationReviewType: reviewType,
+                        carriedInvalidatedReviewTypes: [] });
+                    if (carried.classification.source !== 'delta' || !carried.modePolicyValidationInputs?.originReviewPassed) continue;
+                    const candidate = carried.classification.delta;
+                    const reached = resolveReviewRemediationScopeReviewTypes(candidate.mode_policy_assessment);
+                    if (candidate.full_review_required || !candidate.mode_policy_assessment?.delta_eligible_review_types.includes(reviewType)
+                        || !reached?.includes(reviewType)
+                        || carried.classification.baselineProfilePolicySnapshotSha256 !== String(policy?.profile_policy_snapshot_sha256 || '').trim().toLowerCase()
+                        || JSON.stringify(candidate.scope.full_review_scope) !== JSON.stringify(delta.scope.full_review_scope)) continue;
+                    laneDeltas[reviewType] = candidate;
+                }
+            }
+            if (Object.keys(laneDeltas).length) {
+                const { classification_sha256: _previousHash, ...withoutHash } = delta;
+                const withLaneDeltas = { ...withoutHash, lane_deltas: laneDeltas };
+                delta = { ...withLaneDeltas, classification_sha256: sha256RedactedJsonPayload(withLaneDeltas) };
+            }
             return {
                 currentReviewType,
                 modePolicyValidationInputs: {
@@ -438,7 +466,7 @@ export function resolveRuntimeDecisionInputs(options: {
                                 reviewType, details: review.details, timingEvents, trustedReceipts });
                             return receipt.authenticated && receipt.passed;
                         })
-                        .map(([reviewType]) => reviewType),
+                        .map(([reviewType]) => reviewType).concat(Object.keys(laneDeltas)),
                     taskCriteriaChanged: modeGuards.taskCriteriaChanged,
                     policyChanged: modeGuards.policyChanged,
                     uncertainCrossFileImpact: modeGuards.uncertainCrossFileImpact,
@@ -1139,7 +1167,8 @@ export async function runRestartReviewCycleCommand(
             allowAuthenticatedDelta: true,
             preflightPayload: refreshedPreflight.preflight,
             authenticatedTaskCriteria: previousTaskMode.task_summary,
-            currentTaskCriteria: taskSummary
+            currentTaskCriteria: taskSummary,
+            carriedInvalidatedReviewTypes
         });
         const preliminaryAuthoritativeDecisionWithoutPreflight = requireReadyAuthoritativeDecision(
             resolveAuthoritativeReviewRemediationDecision({

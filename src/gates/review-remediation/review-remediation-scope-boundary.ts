@@ -4,6 +4,8 @@ import { DEFAULT_DEPENDENCY_TRIGGER_REGEXES } from '../../policy/default-path-re
 
 const FIXTURE_DATA_PATTERN = /(?:^|\/)(?:__fixtures__|fixtures?|testdata)\/|(?:^|\/)tests?\/(?:[^/]+\/)*?(?:data|resources)\//iu;
 const DEPENDENCY_MANIFEST_PATTERNS = DEFAULT_DEPENDENCY_TRIGGER_REGEXES.map((pattern) => new RegExp(pattern, 'iu'));
+const SOURCE_E2E_FOLDER = /(?:^|\/)(?:src|lib|app|internal|pkg|cmd|Sources|scripts|bin)\/(?:[^/]+\/)*e2e\//iu;
+const DEFAULT_E2E_ROOT_PATTERN = '(^|/)e2e/';
 
 export function isReviewRemediationFixtureDataPath(filePath: string): boolean {
     return FIXTURE_DATA_PATTERN.test(normalizePath(filePath));
@@ -31,7 +33,12 @@ export function normalizeReviewRemediationChangedFiles(values: readonly unknown[
 }
 
 export function isTestLikeRemediationPath(relativePath: string, testTriggerRegexes: readonly string[], fileRoles?: FileRoleBindings): boolean {
-    return isTestScopePath(normalizePath(relativePath), testTriggerRegexes, fileRoles)
+    const normalized = normalizePath(relativePath);
+    // The historical default matches every e2e directory, including production modules below a source root.
+    // Real test roots, file names, explicit roles and additional project patterns still establish test scope.
+    const patterns = SOURCE_E2E_FOLDER.test(normalized)
+        ? testTriggerRegexes.filter((pattern) => pattern !== DEFAULT_E2E_ROOT_PATTERN) : testTriggerRegexes;
+    return isTestScopePath(normalized, patterns, fileRoles)
         && !isReviewRemediationDependencyManifestPath(relativePath, fileRoles);
 }
 
