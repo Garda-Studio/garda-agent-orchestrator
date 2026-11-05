@@ -379,7 +379,7 @@ describe('gates/build-review-context prompt artifacts and scoped hashes', () => 
             assert.ok(promptTemplateText.includes(
                 '[garda:evidence-only:missing-focused-validation] target=<exact-repository-relative-validation-path>; action=run-and-record-focused-validation'
             ));
-            assert.ok(promptTemplateText.includes('Never invoke Garda navigation, gate, launch, invocation, result, receipt, TASK.md, or project-memory commands'));
+            assert.ok(promptTemplateText.includes('record-review-result --check-only is the required read-only exception'));
             assert.equal(
                 promptTemplateText.match(/Missing prior focused execution evidence is not by itself a finding or residual risk/gu)?.length,
                 1
@@ -396,6 +396,7 @@ describe('gates/build-review-context prompt artifacts and scoped hashes', () => 
             const outputTemplateText = fs.readFileSync(result.reviewer_handoff.output_template.artifact_path, 'utf8');
             assert.ok(outputTemplateText.startsWith('# code review Output Template\n'));
             assert.ok(outputTemplateText.includes('"coverage_ledger"'));
+            assert.ok(outputTemplateText.includes('record-review-result --check-only'));
             assert.ok(outputTemplateText.includes('"obligation_id": "FILE-001"'));
             assert.ok(outputTemplateText.includes('"findings"'));
             assert.ok(outputTemplateText.includes('"residual_risks"'));

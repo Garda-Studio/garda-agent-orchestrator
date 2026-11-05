@@ -44,15 +44,18 @@ The engine runs with the review dependency graph every task gets by default (`st
 
 The navigator stand is developer-only code under `tests/node/synthetic/engine/`. Nothing in `src/` imports it. It drives real `resolveNextStep`, real task/gate flows and authenticated synthetic reviewer launches in disposable Git repositories. It shifts the fixture clock rather than sleeping through reviewer timing windows. The walk sets the documented `GARDA_UPDATE_CHECK=0` opt-out: otherwise enter-task-mode starts a detached update-availability scheduler that keeps writing into the fixture while the walk copies, measures and removes it. Walk directories are removed with `removeWalkDirectory`, which enumerates the tree again when a late write leaves an entry behind. It does not exercise a live provider or a network transport.
 
+Set `GARDA_SYNTHETIC_WALK_PROVIDER` to a registered provider with a detection marker, such as `Claude`; the default is `Codex`. The stand clears inherited provider markers and installs the selected provider's marker, so detection is exercised rather than inherited from the shell. The `reviewer-report-broken` walk models the calling agent returning to its original reviewer, recording the bound response and submitting its correction: that lane must have exactly one launch. `reviewer-report-unreachable` and `coverage-correction-lost-launch` require exactly one additional FULL launch of the affected lane. These walks use synthetic provider receipts and do not prove a live provider transport.
+
 ### Run levels
 
-Prepend the supplied `scratchpad/toolbin` tar shim to PATH. For example, in Git Bash:
+On Windows, put the system `tar.exe` first on `PATH`. For example, in PowerShell:
 
-```sh
-export PATH="$(cygpath -u 'X:/temp/claude/D--Projects-garda-agent-orchestrator/af25a637-32ad-42b4-969d-120e4c69197c/scratchpad/toolbin'):$PATH"
-GARDA_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS=7200000 \
-GARDA_SYNTHETIC_WALK_LEVEL=sample GARDA_SYNTHETIC_WALK_JOBS=2 \
-GARDA_SYNTHETIC_WALK_REPORT="$TEMP/garda-walk-sample" \
+```powershell
+$env:PATH = "$env:SystemRoot\System32;$env:PATH"
+$env:GARDA_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS = '7200000'
+$env:GARDA_SYNTHETIC_WALK_LEVEL = 'sample'
+$env:GARDA_SYNTHETIC_WALK_JOBS = '2'
+$env:GARDA_SYNTHETIC_WALK_REPORT = "$env:TEMP\garda-walk-sample"
 node scripts/node-foundation/build-scripts.cjs test.js tests/node/synthetic/synthetic-navigator-walk.test.ts
 ```
 
@@ -82,7 +85,7 @@ The exemption audit at `17f4edb7` is in [`coverage-exemption-audit.md`](coverage
 
 - `coverage-full-suite-owner-in-flight` and `coverage-declared-recipe-in-flight` run real native gates in child owners. An ordinary fixture test waits on a `.git/walk-owner/release` file while the instrumented navigator selects the active-owner route; release and native result collection precede continuation to DONE.
 - `coverage-full-suite-owner-crashed` waits for the native cycle-bound marker and the actual test child's readiness, then terminates the recorded child and owner before publication. It asserts the exact interrupted-run handoff. A Windows descendant-scan permission failure remains native diagnostic evidence and never authorizes marker cleanup.
-- `coverage-publication-delegation-start`, `coverage-publication-launch-complete`, and `coverage-publication-correction-transport` start unmodified native gate code under Node's debugger. A unique compiled statement supplies the breakpoint between durable publication and the next authenticated write. Only a pause at that breakpoint permits interruption. Both launch recoveries continue to DONE without rewriting returned reviewer output; interrupted correction transport waits for the original reviewer and names the affected-review restart if that session is gone or its correction cannot be authenticated.
+- `coverage-publication-delegation-start`, `coverage-publication-launch-complete`, and `coverage-publication-correction-transport` start unmodified native gate code under Node's debugger. A unique compiled statement supplies the breakpoint between durable publication and the next authenticated write. Only a pause at that breakpoint permits interruption. Both launch recoveries continue to DONE without rewriting returned reviewer output; the correction scenario retries the interrupted closed-session transport publication and then performs one FULL restart of the affected lane.
 
 These are deliberately disturbed scheduling/publication cases; their measurements are retained as disturbed work, with no new counter budgets or performance acceptance claim. `expectedRoutes` asserts selected source IDs independently of gate names. Every readiness/debugger/exit wait has a monotonic deadline, and scenario cleanup runs before fixture removal on success or failure. The blocker files are ordinary ignored fixture controls, never authenticated artifacts, PIDs, events, receipts, or run markers. The owner records its real native marker in the trace before interruption. No production hook, source rewrite, or authenticated evidence mutation creates these states. Replay them with `GARDA_SYNTHETIC_WALK_ONLY` as described below; the ordinary sample remains unchanged.
 

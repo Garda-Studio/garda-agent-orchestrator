@@ -317,6 +317,12 @@ export const WALK_SCENARIOS: readonly WalkScenario[] = [
         expectedModes: ['code:FULL', 'test:FULL'], expectedReviews: { code: 1, test: 1 }, expectedFailingGates: ['record-review-result']
     },
     {
+        id: 'reviewer-report-unreachable', edits: BASE_EDITS, disturbances: [{ kind: 'broken-report', lane: 'test' }],
+        unreachableReviewer: true,
+        expectedModes: ['code:FULL', 'test:FULL', 'test:FULL'], expectedReviews: { code: 1, test: 2 },
+        expectedFailingGates: ['record-review-result']
+    },
+    {
         id: 'reviewer-too-fast', edits: BASE_EDITS, disturbances: [{ kind: 'fast-reviewer', lane: 'test' }],
         expectedModes: ['code:FULL', 'test:FULL', 'test:FULL'], expectedReviews: { code: 1, test: 2 }, expectedFailingGates: ['record-review-result', 'complete-reviewer-launch']
     }

@@ -1,5 +1,6 @@
 import { buildBundleRelativePath } from '../../core/constants';
 import { quoteCommandValue } from '../../core/command-quoting';
+import { REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE } from '../review-remediation/review-remediation-impact-template';
 import type {
     ReviewerResultRecoveryIdentityResolution
 } from '../review/security/reviewer-result-recovery-identity';
@@ -21,6 +22,21 @@ export interface ReviewReuseRoutingRoute {
     title: string;
     reason: string;
     commands: ReviewReuseRoutingCommand[];
+}
+
+function correctionRestartCommand(command: ReviewReuseRoutingCommand): ReviewReuseRoutingCommand {
+    if (!command.command.includes('--review-evidence-only')) return command;
+    const explanation = [
+        'Reviewer finding: the submitted report could not be authenticated or validated',
+        'Intended fix: repeat the affected review with a fresh reviewer',
+        'Affected files and contracts: retain the already authenticated review scope',
+        'API/runtime/artifact/test impact: replace only the unusable review evidence',
+        'Possible side effects: other passed reviews retain their existing evidence',
+        'Required targeted checks: perform the entire affected review in FULL',
+        'Scope or review-type changes: no implementation or scope change is requested',
+        'Related blocker or follow-up decision: the original correction cannot be used'
+    ].join('; ');
+    return { ...command, command: command.command.replace(REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE, explanation) };
 }
 
 export interface ReviewReuseScopedDiffReadiness {
@@ -162,8 +178,10 @@ function buildAttestedCorrectionRecordResultCommand(options: FailedReviewRemedia
     const forkContext = providerAction === 'launch_correction_only_reviewer'
         ? ' --correction-fork-context false'
         : '';
-    const recordResultCommand = providerAction === 'launch_correction_only_reviewer' && providerResponseOutputPath
-        ? bindRecordResultOutputPath(options.commands.recordResult.command, providerResponseOutputPath)
+    const responseOutputPath = providerAction === 'launch_correction_only_reviewer'
+        ? providerResponseOutputPath : handoff?.originalReviewOutputPath;
+    const recordResultCommand = responseOutputPath
+        ? bindRecordResultOutputPath(options.commands.recordResult.command, responseOutputPath)
         : options.commands.recordResult.command;
     return {
         ...options.commands.recordResult,
@@ -208,11 +226,11 @@ export function resolveFailedReviewRemediationRoute(
     if (options.failureKind === 'review-correction-wait-original-reviewer') {
         return {
             status: 'BLOCKED',
-            nextGate: 'wait-for-original-reviewer',
-            title: `Wait for the original '${options.reviewType}' reviewer to correct its report.`,
-            reason: buildWaitForOriginalReviewerReason(options.failureReason,
-                options.commands.restartReviewCycle.command),
-            commands: []
+            nextGate: 'restart-review-cycle',
+            title: `Restart the '${options.reviewType}' review when its correction cannot be bound.`,
+            reason: `${options.failureReason || 'The original review binding is unavailable.'} ` +
+                'Restart this review and launch a fresh FULL reviewer; preserve the rejected output as evidence.',
+            commands: [correctionRestartCommand(options.commands.restartReviewCycle)]
         };
     }
     if (options.failureKind === 'review-correction-full-review-required') {
@@ -225,7 +243,7 @@ export function resolveFailedReviewRemediationRoute(
                 `(${options.failureReason || 'correction provenance or semantic binding is unavailable'}). ` +
                 'The rejected raw output and typed diagnostics remain audit evidence. Restart the review cycle, ' +
                 'then build a fresh context and launch a full reviewer; do not edit evidence or treat this as an implementation defect.',
-            commands: [options.commands.restartReviewCycle]
+            commands: [correctionRestartCommand(options.commands.restartReviewCycle)]
         };
     }
     if (options.failureKind === 'review-correction-transport-selection-required') {
@@ -238,7 +256,7 @@ export function resolveFailedReviewRemediationRoute(
                     `The '${options.reviewType}' correction package has no authenticated original provider invocation ` +
                     'binding, so provider session availability cannot be attested safely. Preserve the rejected output ' +
                     'and restart the review cycle instead of executing a transport command with placeholder provenance.',
-                commands: [options.commands.restartReviewCycle]
+                commands: [correctionRestartCommand(options.commands.restartReviewCycle)]
             };
         }
         if (!options.commands.recordCorrectionTransport) {
@@ -250,7 +268,7 @@ export function resolveFailedReviewRemediationRoute(
                     `The '${options.reviewType}' correction package requires provider-controller session evidence, but ` +
                     'the navigator did not materialize its transport-selection command. Restart the review cycle ' +
                     'instead of accepting an unattested correction.',
-                commands: [options.commands.restartReviewCycle]
+                commands: [correctionRestartCommand(options.commands.restartReviewCycle)]
             };
         }
         if (!options.reviewerResultRecoveryIdentity?.ready) {
@@ -263,7 +281,7 @@ export function resolveFailedReviewRemediationRoute(
                     `The '${options.reviewType}' correction package requires a provider-controller session probe, but the ` +
                     `current reviewer attempt is not authenticated (${identityReason}). Preserve the rejected output and ` +
                     'restart the review cycle so a fresh delegated launch re-establishes identity and provenance.',
-                commands: [options.commands.restartReviewCycle]
+                commands: [correctionRestartCommand(options.commands.restartReviewCycle)]
             };
         }
         return {
@@ -290,7 +308,7 @@ export function resolveFailedReviewRemediationRoute(
                     `review attempt does not provide one unambiguous resolved reviewer identity (${identityReason}). ` +
                     'Preserve the rejected output as audit evidence and restart the review cycle so a fresh delegated reviewer launch ' +
                     're-establishes current identity and provenance before record-review-result is offered again.',
-                commands: [options.commands.restartReviewCycle]
+                commands: [correctionRestartCommand(options.commands.restartReviewCycle)]
             };
         }
         const providerAction = options.correctionHandoff?.providerAction || null;
@@ -320,6 +338,25 @@ export function resolveFailedReviewRemediationRoute(
                 commands: [options.commands.recordCorrectionInvocation || options.commands.recordResult]
             };
         }
+        const handoff = options.correctionHandoff;
+        const prefix = (handoff?.originalReviewOutputPath
+            ? bindRecordResultOutputPath(options.commands.recordResult.command, handoff.originalReviewOutputPath)
+            : options.commands.recordResult.command).split(' gate record-review-result')[0];
+        const responseCommand = handoff?.correctionArtifactPath && handoff.originalReviewOutputPath
+            && handoff.targetReviewerIdentity && handoff.originalProviderInvocationId && handoff.correctionAttestationSource
+            ? `${prefix} gate record-review-output-correction-response --task-id ${quoteCommandValue(options.taskId)}` +
+                ` --review-type ${quoteCommandValue(options.reviewType)}` +
+                ` --correction-artifact-path ${quoteCommandValue(handoff.correctionArtifactPath)}` +
+                ` --review-output-path ${quoteCommandValue(handoff.originalReviewOutputPath)}` +
+                ` --reviewer-identity ${quoteCommandValue(handoff.targetReviewerIdentity)}` +
+                ` --provider-invocation-id ${quoteCommandValue(handoff.originalProviderInvocationId)}` +
+                ` --attestation-source ${quoteCommandValue(handoff.correctionAttestationSource)} --repo-root "."`
+            : null;
+        const selfCheckCommand = handoff?.originalReviewOutputPath
+            ? `${prefix} gate record-review-result --check-only --task-id ${quoteCommandValue(options.taskId)}` +
+                ` --review-type ${quoteCommandValue(options.reviewType)}` +
+                ` --review-output-path ${quoteCommandValue(handoff.originalReviewOutputPath)} --repo-root "."`
+            : null;
         return {
             status: 'BLOCKED',
             nextGate: 'record-review-result',
@@ -327,15 +364,16 @@ export function resolveFailedReviewRemediationRoute(
             reason:
                 `System validation rejected the '${options.reviewType}' review findings report ` +
                 `(${options.failureReason || 'review findings validation rejected'}). ` +
-                'This is review/report correction work, not an implementation defect. Execute exactly the persisted ' +
-                'ReviewerCorrectionHandoff through provider tools before running the command below. The handoff selects continuation ' +
-                'of the original reviewer or its API conversation and binds its input. ' +
-                'Then pipe the returned corrected JSON to record-review-result before remediation or downstream reviews; ' +
+                'Ask your reviewer to correct its report and submit the corrected report with the command below. ' +
+                (handoff?.legacyTransport
+                    ? 'The retained correction package has an obsolete transport instruction; give its diagnostics to the original reviewer, not a new reviewer. '
+                    : 'Execute the persisted ReviewerCorrectionHandoff through provider tools before running the command below; it binds the original reviewer or API conversation. ') +
+                'Write the returned corrected JSON to the original ReviewOutputPath and record it before remediation or downstream reviews; ' +
                 'do not author findings in the main-agent session.' +
-                (options.commands.restartReviewCycle.command.includes('--review-evidence-only')
-                    ? ` If that continuation is gone and preflight and compile remain current, fill in the impact analysis and run: ${options.commands.restartReviewCycle.command}`
-                    : ''),
-            commands: [buildAttestedCorrectionRecordResultCommand(options)]
+                (selfCheckCommand ? ` Before returning, the reviewer must fix diagnostics until this read-only check passes: ${selfCheckCommand}.` : '') +
+                (responseCommand ? ` First record the corrected response using: ${responseCommand}.` : '') +
+                ` If your reviewer cannot be reached, launch a new FULL reviewer by running: ${correctionRestartCommand(options.commands.restartReviewCycle).command}`,
+            commands: [buildAttestedCorrectionRecordResultCommand(options), correctionRestartCommand(options.commands.restartReviewCycle)]
         };
     }
 
@@ -582,12 +620,4 @@ export function resolveReviewGateStaleUpstreamRecoveryRoute(
             `${options.reviewerReadinessChain} ${options.reviewContextChain}`,
         commands: [options.commands.buildReviewContext]
     };
-}
-
-function buildWaitForOriginalReviewerReason(failureReason: string | null, restartCommand: string): string {
-    return `${failureReason || 'The original reviewer continuation is unavailable.'} ` +
-        'Ask the same open reviewer to correct its report and restore its authenticated continuation; do not launch another reviewer. ' +
-        'If the original reviewer session is gone or its correction cannot be authenticated, replace all eight <analysis> ' +
-        'fields with task-specific details (at least 120 characters total; name an affected file), then run this ' +
-        `affected-review restart: ${restartCommand}`;
 }

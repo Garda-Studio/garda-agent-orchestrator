@@ -82,6 +82,8 @@ export interface WalkScenario {
     customLane?: boolean;
     /** Native complete-reviewer-launch may leave invocation recording to the next command. */
     separateReviewInvocation?: boolean;
+    /** The original reviewer cannot be reached after a rejected report. */
+    unreachableReviewer?: boolean;
     reviewerAttestation?: 'provider' | 'controller' | 'provider-no-live-receipt';
     /** The fix written after each failed review. */
     fix?: WalkEdit[];
@@ -453,8 +455,8 @@ function argumentValue(command: string, name: string): string {
     return index >= 0 ? String(argv[index + 1] || '') : '';
 }
 
-/** The synthetic agent runs as the fixture's Codex provider. */
-export const WALK_PROVIDER = 'Codex';
+/** The selected provider is also installed as the runtime detection marker by the stand. */
+export const WALK_PROVIDER = process.env.GARDA_SYNTHETIC_WALK_PROVIDER || 'Codex';
 
 /**
  * Without a detected provider, next-step prints the environment reference the agent's shell expands:
@@ -639,7 +641,7 @@ function completeReviewer(context: WalkContext, command: string, lane: string): 
     context.fixPending = failed && context.scenario.findingSeverity !== 'low';
 }
 
-async function continueReviewer(context: WalkContext, command: string, lane: string): Promise<string | null> {
+async function continueReviewer(context: WalkContext, command: string, lane: string, reason: string): Promise<string | null> {
     const taskId = argumentValue(command, '--task-id') || WALK_TASK_ID;
     const artifactPath = path.join(context.repoRoot, DEFAULT_BUNDLE_NAME, 'runtime/reviews', taskId + '-' + lane + '-output-correction.json');
     if (!fs.existsSync(artifactPath)) return null;
@@ -652,15 +654,12 @@ async function continueReviewer(context: WalkContext, command: string, lane: str
     const launchCommand = context.reviewerLaunchCommands[lane];
     if (!launchCommand) throw new Error('Correction lost the original open reviewer.');
     writeReviewerReport(context.repoRoot, launchCommand, lane, 'clean');
-    const launchPath = path.resolve(context.repoRoot, argumentValue(launchCommand, '--reviewer-launch-artifact-path'));
-    const launch = JSON.parse(fs.readFileSync(launchPath, 'utf8')) as { review_output_path: string };
-    const response = await runGate(['record-review-output-correction-response', '--task-id', taskId,
-        '--review-type', lane, '--correction-artifact-path', artifactPath, '--review-output-path', launch.review_output_path,
-        '--reviewer-identity', artifact.binding.reviewer_identity, '--provider-invocation-id', artifact.transport_binding.provider_invocation_id,
-        '--attestation-source', argumentValue(launchCommand, '--attestation-source'), '--repo-root', '.']);
+    const responseCommand = /First record the corrected response using: (.*?)\. If your reviewer cannot be reached/su.exec(reason)?.[1];
+    if (!responseCommand) throw new Error('Navigator did not provide the correction response command.');
+    if (responseCommand.includes('<paste exact delegated reviewer output here>')) throw new Error('Correction response command contains a placeholder.');
+    const response = await runCommand(responseCommand);
     if (response.exitCode) throw new Error(response.output);
-    return command.replace(/^.*?\|\s*(?=node\s)/u, '')
-        .replace('--review-output-stdin', '--review-output-path ' + JSON.stringify(launch.review_output_path));
+    return command;
 }
 
 /** Does what a real agent does for a step without a gate command; false when it has nothing left to do. */
@@ -787,6 +786,10 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
         const { result, ms, measurement, diagnostic } = navigation;
         const launchCommand = result.commands.find((entry) => entry.command.includes('launch_artifact_path'))?.command;
         let command = launchCommand ?? result.commands[0]?.command ?? null;
+        if (context.scenario.unreachableReviewer && result.next_gate === 'record-review-result'
+            && result.reason.includes('If your reviewer cannot be reached')) {
+            command = result.commands.find(entry => entry.command.includes('restart-review-cycle'))?.command ?? command;
+        }
         const lane = command ? argumentValue(command, '--review-type') : '';
         if (command) {
             command = fillProviderValues(command, 'walk-' + (lane || 'task') + '-' + String(context.reviewsByLane[lane] ?? 0),
@@ -987,9 +990,10 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
             } finally { step.commandMs = performance.now() - started; }
             continue;
         }
-        // Stdin stays closed in-process: a real agent pipes the output, the stand reports the step instead of hanging.
-        if (command.includes('--review-output-stdin')) {
-            const corrected = await continueReviewer(context, command, lane);
+        // The calling agent obtains the corrected file from its original reviewer before recording it.
+        if (command.includes('--review-output-stdin') ||
+            (command.includes('--correction-producer-identity') && result.reason.includes('First record the corrected response using:'))) {
+            const corrected = await continueReviewer(context, command, lane, result.reason);
             if (!corrected) return { outcome: 'agent_stuck', detail: result.next_gate + ': ' + result.reason + ' ' + (previous?.output ?? '') };
             command = corrected;
             step.command = command;

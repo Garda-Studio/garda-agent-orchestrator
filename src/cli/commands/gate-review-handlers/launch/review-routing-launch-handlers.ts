@@ -23,6 +23,7 @@ import {
 } from '../../shared-command-utils';
 import { readDependencyTimelineEvents } from '../result/review-dependency-timeline';
 import { inspectTaskEventFile } from '../../../../gate-runtime/task-events-integrity';
+import { isAuthenticatedReviewRestartBoundary } from '../../../../gates/review/review-restart-boundary';
 import { createPrepareReviewerLaunchHandler } from './review-launch-prepare-handler';
 import { createCompleteReviewerLaunchHandler } from './review-launch-complete-handler';
 import { createReviewerDelegationStartedHandler } from './review-launch-delegation-started-handler';
@@ -124,6 +125,32 @@ function isCleanedLaunchConsumptionAuthenticated(
         && event.integrity?.event_sha256 && authenticatedHashes.has(event.integrity.event_sha256));
     return authenticatedEvents.some((event) => event.sequence === completionSequence)
         && isCompletedReviewerLaunchAttemptConsumed(authenticatedEvents, launchDetails);
+}
+
+/** A restarted lane may abandon a lost completed attempt, but may never accept its result. */
+function isMissingLaunchSupersededByRestart(timelinePath: string, taskId: string, reviewType: string,
+    completionSequence: number, attemptId: string): boolean {
+    if (inspectTaskEventFile(timelinePath, taskId).status !== 'PASS') return false;
+    const events = fs.readFileSync(timelinePath, 'utf8').split('\n').filter(line => line.trim())
+        .map(line => JSON.parse(line) as Record<string, unknown>);
+    const completion = events.find((event, sequence) => {
+        const details = event.details as Record<string, unknown> | undefined;
+        return sequence === completionSequence && event.event_type === 'REVIEWER_LAUNCH_COMPLETED'
+            && event.task_id === taskId && event.actor === 'orchestrator' && event.outcome === 'INFO'
+            && details?.task_id === taskId && details?.review_type === reviewType
+            && details?.reviewer_launch_attempt_id === attemptId;
+    });
+    if (!completion) return false;
+    const completedTaskSequence = Number((completion.integrity as Record<string, unknown>).task_sequence);
+    const restartSequence = Math.max(0, ...events.filter(event =>
+        isAuthenticatedReviewRestartBoundary(event, taskId, reviewType, completedTaskSequence))
+        .map(event => Number((event.integrity as Record<string, unknown>).task_sequence)));
+    return restartSequence > completedTaskSequence && !events.some(event => {
+        const integrity = event.integrity as Record<string, unknown> | undefined;
+        const details = event.details as Record<string, unknown> | undefined;
+        return event.event_type === 'REVIEWER_LAUNCH_PREPARED' && event.task_id === taskId
+            && details?.review_type === reviewType && Number(integrity?.task_sequence) > restartSequence;
+    });
 }
 
 export function createReviewRoutingLaunchHandlers(deps: ReviewRoutingLaunchHandlerDependencies) {
@@ -292,6 +319,11 @@ async function handleRecordReviewRouting(gateArgv: string[]): Promise<void> {
                 && isCleanedLaunchConsumptionAuthenticated(
                     timelinePath, taskId, timelineEvents, latestLaunchEvent.sequence, latestLaunchEvent.details
                 )) {
+                continue;
+            }
+            if (!launchArtifactExists && latestLaunchEvent?.eventType === 'REVIEWER_LAUNCH_COMPLETED'
+                && isMissingLaunchSupersededByRestart(timelinePath, taskId, reviewType,
+                    latestLaunchEvent.sequence, latestLaunchEvent.attemptId)) {
                 continue;
             }
             if (launchArtifactExists || (

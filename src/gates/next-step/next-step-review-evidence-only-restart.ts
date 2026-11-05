@@ -98,7 +98,7 @@ export function finalizeReviewEvidenceOnlyRestartRoute<Route extends EvidenceOnl
         ordinaryRestart: { label: string; command: string };
     }
 ): Route | null {
-    if (!route?.commands.some((entry) => entry.command.includes(REVIEW_EVIDENCE_ONLY_FLAG))) {
+    if (!route?.commands[0]?.command.includes(REVIEW_EVIDENCE_ONLY_FLAG)) {
         return route;
     }
     const options = optionsForRestart();

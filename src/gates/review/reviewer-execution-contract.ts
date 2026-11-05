@@ -28,8 +28,8 @@ export function buildReviewerFocusedSelfValidationContractLines(): string[] {
 export function buildReviewerTerminalContractLines(): string[] {
     return [
         '- This reviewer-only handoff is not task implementation under repository AGENTS/start-task rules: do not open TASK.md or `.agents/workflows/start-task.md`, do not enter task mode, and do not act as the orchestrator.',
-        '- Reviewer terminal contract: inspect only the authenticated scope, optionally run only the narrow focused self-validation exception, write exactly one review JSON object to ReviewOutputPath (or return that one object when writing is unavailable), then stop.',
-        '- Never invoke Garda navigation, gate, launch, invocation, result, receipt, TASK.md, or project-memory commands; never record your own review result or continue the orchestration workflow.',
+        '- Reviewer terminal contract: inspect only the authenticated scope, write exactly one review JSON object to ReviewOutputPath, and run the read-only record-review-result --check-only command in the launch handoff. Fix every diagnostic and repeat until it passes, then return that same object and stop.',
+        '- Never invoke Garda navigation, launch, invocation, result recording, receipt, TASK.md, or project-memory commands; record-review-result --check-only is the required read-only exception.',
         '- Never launch a reviewer, subagent, or descendant agent, and never mutate source files, task state, reviewer control evidence, receipts, or other handoff artifacts.',
         '- The launcher/main agent exclusively owns delegation telemetry, result recording, downstream routing, completion, and cleanup after your single output is written.'
     ];

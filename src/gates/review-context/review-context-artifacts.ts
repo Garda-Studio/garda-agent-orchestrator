@@ -370,9 +370,12 @@ function buildReviewerOutputTemplateMarkdown(
     return [
         `# ${reviewLabel} Output Template`,
         '',
-        'Fill this template as an immutable JSON form. Replace placeholder string values and arrays only.',
+        'Use the JSON object below as the exact field shape. Copy task_id, review_context_sha256 and tree_state_sha256 from the launch handoff; preserve the generated coverage and review_execution bindings.',
+        'Replace all placeholder values with actual observations. The example text in reviewer_notes describes field shapes and is not itself review evidence; remove or replace it. Use empty arrays where the contract permits no findings or risks.',
+        'Complete every coverage entry, including native case_resolution when present. An active finding belongs in exactly one severity array and must reference its coverage obligations.',
         'Return exactly one JSON object. Do not wrap it in Markdown fences or append prose outside the JSON object.',
         'Do not add review verdict, pass/fail, status, downstream disposition, profile strictness, or remediation policy fields.',
+        'Required last step: run the exact `record-review-result --check-only` command from the reviewer launch handoff against ReviewOutputPath. Fix its diagnostics and rerun until it passes before returning the JSON. This check records nothing.',
         '',
         buildReviewerFindingsOutputTemplateJson(
             buildFindingsOnlyTemplateOptions(reviewType, coverageContract, reviewExecutionContract)

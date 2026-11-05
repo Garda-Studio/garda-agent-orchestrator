@@ -7,18 +7,23 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import type { StandFinding } from '../../../scripts/node-foundation/synthetic/model';
-import { compareWalk, createWalkTemplate, walkTask, walkTaskFamily, type WalkResult, type WalkScenario } from './engine/navigator-walk';
+import { compareWalk, createWalkTemplate, walkTask, walkTaskFamily, WALK_PROVIDER, type WalkResult, type WalkScenario } from './engine/navigator-walk';
 import { buildWalkReport, renderWalkReport } from './engine/walk-report';
 import { anomalyFindings } from './engine/walk-metrics';
 import { buildSweepScenarios, replaySweepScenarios, sweepApplicability, type SweepInjection } from './engine/walk-sweep';
 import { WALK_SCENARIOS } from './engine/walk-scenarios';
 import { matchesDisturbanceSelection, walkRunPlan } from './engine/walk-plan';
 import { EXTERNAL_NAVIGATION_SOURCES } from './engine/walk-routes';
-import { getProviderEnvironmentDetectionMarkers } from '../../../src/core/provider/provider-registry';
+import { getProviderEntryById, getProviderEnvironmentDetectionMarkers, normalizeProviderId } from '../../../src/core/provider/provider-registry';
 
 // Walks name their provider explicitly. The operator's own agent shell (for example CLAUDECODE inside Claude Code)
 // must not change runtime identity resolution, or the verdict would depend on where the stand was started.
 for (const marker of getProviderEnvironmentDetectionMarkers()) delete process.env[marker];
+delete process.env.GARDA_EXECUTION_PROVIDER;
+const provider = getProviderEntryById(normalizeProviderId(WALK_PROVIDER) || WALK_PROVIDER);
+const marker = provider?.environmentDetection?.markers[0];
+assert.ok(marker, `Synthetic walk provider '${WALK_PROVIDER}' needs a registered detection marker`);
+process.env[marker] = '1';
 
 const REPORT_ROOT = path.resolve(process.env.GARDA_SYNTHETIC_WALK_REPORT || fs.mkdtempSync(path.join(os.tmpdir(), 'garda-walk-report-')));
 // A discovery run sets none of the walk variables and therefore walks the sample only.

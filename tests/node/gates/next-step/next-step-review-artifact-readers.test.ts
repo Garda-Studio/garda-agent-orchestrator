@@ -1034,11 +1034,11 @@ test('readReviewArtifactState rejects malformed findings JSON instead of derivin
         reviewerIdentity: 'agent:original-reviewer', reviewerAttemptId: 'attempt-1', reviewerInvocationEventSha256: 'a'.repeat(64),
         validationArtifactPath: validationPath, validationArtifactSha256: sha256File(validationPath),
         violations: ['report contains an unknown field.'], sessionAvailability: 'pending' });
-    assert.equal(pending.recovery.selected_transport, 'correction_only_invocation');
+    assert.equal(pending.recovery.selected_transport, 'live_reviewer_continuation');
     writeJson(correctionPath, pending);
     assert.deepEqual(readReviewOutputCorrectionArtifact(correctionPath).violations, []);
     assert.equal(readReviewArtifactState(reviewsRoot, 'T-100', 'code', preflightPath, null,
-        findingsPreflightPayload()).failureKind, 'review-correction-wait-original-reviewer');
+        findingsPreflightPayload()).failureKind, 'review-correction-full-review-required');
     const legacy = buildReviewOutputCorrectionArtifact({ taskId: 'T-100', reviewType: 'code',
         rejectedOutputPath: rejectedPath, rejectedOutputSha256: sha256File(rejectedPath),
         reviewContextPath: contextPath, reviewContextSha256: contextSha256, reviewTreeStateSha256: TREE_STATE_SHA256,

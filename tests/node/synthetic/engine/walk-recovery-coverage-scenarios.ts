@@ -53,9 +53,9 @@ export const RECOVERY_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
     { ...CLEAN, id: 'coverage-separate-review-invocation', separateReviewInvocation: true, expectedGates: ['record-review-invocation'] },
     { ...CLEAN, id: 'coverage-stateless-output-correction', reviewerAttestation: 'controller',
         disturbances: [{ kind: 'invalid-report-shape', lane: 'code' }],
-        expectedReviews: { code: 1 }, expectedModes: ['code:FULL'], expectedFailingGates: ['record-review-result'],
-        // A broken authentic report stays with its original reviewer until recorded or the session is gone.
-        expectedBlockedGate: 'wait-for-original-reviewer', expectedGuidance: /same open reviewer.*session is gone.*restart-review-cycle/isu },
+        expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL'],
+        // A reachable original reviewer corrects its report without another launch.
+        expectedFailingGates: ['record-review-result'] },
     { ...CLEAN, id: 'coverage-missing-correction-package',
         disturbanceReason: 'Replace report bytes after authenticated launch completion; rejection cannot publish a correction package.',
         // A digest-bound completed output replaces modified transport bytes before validation.

@@ -67,6 +67,59 @@ function findingsOutput(overrides: Record<string, unknown> = {}): string {
 }
 
 describe('review output correction contract', () => {
+    for (const providerId of ['Claude', 'new-api-provider']) it(`binds correction to the original ${providerId} invocation without capability flags`, () => {
+        const correctedOutput = findingsOutput();
+        const artifact = buildReviewOutputCorrectionArtifact({ taskId: 'T-1', reviewType: 'code',
+            rejectedOutputPath: 'rejected.md', rejectedOutputSha256: SHA_A, rejectedOutputContent: correctedOutput,
+            reviewContextPath: 'context.json', reviewContextSha256: SHA_A, reviewTreeStateSha256: SHA_B,
+            reviewerIdentity: 'agent:reviewer', reviewerAttemptId: 'attempt-1', reviewerInvocationEventSha256: SHA_D,
+            validationArtifactPath: 'validation.json', validationArtifactSha256: SHA_C,
+            violations: ['reviewer_notes is required'], providerId, providerInvocationId: 'invocation-1',
+            capabilities: { live_reviewer_continuation: false, api_conversation_continuation: false } });
+        assert.equal(artifact.recovery.selected_transport, 'live_reviewer_continuation');
+        const verification: Parameters<typeof verifyCorrectedReviewOutput>[0] = {
+            artifact, correctedOutput, reviewContextSha256: SHA_A, reviewTreeStateSha256: SHA_B,
+            originalReviewerIdentity: 'agent:reviewer', originalReviewerAttemptId: 'attempt-1', correctionArtifactSha256: SHA_C,
+            producerAttestation: { producer_identity: 'agent:reviewer', provider_invocation_id: 'invocation-1',
+                provider_invocation_event_sha256: SHA_D, attestation_source: 'provider.spawn_agent', launch_input_sha256: SHA_C,
+                fork_context: null },
+            producerInvocationEvidence: { event_type: 'REVIEWER_INVOCATION_ATTESTED', event_sha256: SHA_D,
+                reviewer_identity: 'agent:reviewer', reviewer_attempt_id: 'attempt-1', provider_invocation_id: 'invocation-1',
+                attestation_source: 'provider.spawn_agent', review_context_sha256: SHA_A, launch_input_sha256: SHA_A,
+                delegation_started_event_type: 'REVIEWER_DELEGATION_STARTED', delegation_started_event_sha256: SHA_B,
+                delegation_started_reviewer_identity: 'agent:reviewer', delegation_started_provider_invocation_id: 'invocation-1',
+                correction_launch_artifact_sha256: SHA_A, provider_response_event_type: 'REVIEW_OUTPUT_CORRECTION_LIVE_CONTINUATION',
+                provider_response_event_sha256: SHA_B, provider_response_sha256: computeRawReviewOutputSha256(correctedOutput) }
+        };
+        assert.deepEqual(verifyCorrectedReviewOutput(verification).violations, []);
+        assert.equal(verifyCorrectedReviewOutput({ ...verification, reviewTreeStateSha256: SHA_C }).requires_full_review, true);
+        assert.equal(verifyCorrectedReviewOutput({ ...verification, producerInvocationEvidence: null }).requires_full_review, true);
+        assert.equal(verifyCorrectedReviewOutput({ ...verification, correctedOutput: correctedOutput + ' ' }).requires_full_review, true);
+    });
+    it('accepts a bound stateless API response without a registered provider capability', () => {
+        const artifact = buildReviewOutputCorrectionArtifact({ taskId: 'T-1', reviewType: 'code',
+            rejectedOutputPath: 'rejected.md', rejectedOutputSha256: SHA_A, rejectedOutputContent: findingsOutput(),
+            reviewContextPath: 'context.json', reviewContextSha256: SHA_A, reviewTreeStateSha256: SHA_B,
+            reviewerIdentity: 'agent:reviewer', reviewerAttemptId: 'attempt-1', reviewerInvocationEventSha256: SHA_D,
+            validationArtifactPath: 'validation.json', validationArtifactSha256: SHA_C,
+            violations: ['reviewer_notes is required'], providerId: 'new-api-provider', providerInvocationId: 'invocation-1',
+            sessionAvailability: 'stateless', capabilities: { live_reviewer_continuation: false, api_conversation_continuation: false } });
+        assert.equal(artifact.recovery.selected_transport, 'api_conversation_continuation');
+        const accepted = buildReviewOutputCorrectionApiContinuationAcceptance({ artifact, artifactPath: 'correction.json',
+            reviewerIdentity: 'agent:reviewer', providerInvocationId: 'invocation-1', providerInvocationEventSha256: SHA_D,
+            providerResponseEventSha256: SHA_C, providerResponseSha256: SHA_B, attestationSource: 'vendor',
+            reason: 'Bound response from the original conversation.' });
+        assert.equal(accepted.state, 'CORRECTION_ACCEPTED');
+        assert.equal(accepted.transport_binding?.provider_capabilities.api_conversation_continuation, false);
+        assert.throws(() => buildReviewOutputCorrectionApiContinuationAcceptance({ artifact, artifactPath: 'correction.json',
+            reviewerIdentity: 'agent:reviewer', providerInvocationId: 'invocation-1', providerInvocationEventSha256: SHA_D,
+            providerResponseEventSha256: SHA_C, providerResponseSha256: SHA_B, attestationSource: 'garda_prepare_reviewer_launch',
+            reason: 'Not a provider source.' }), /provider\/controller-owned live-session attestation source/u);
+        assert.throws(() => buildReviewOutputCorrectionApiContinuationAcceptance({ artifact, artifactPath: 'correction.json',
+            reviewerIdentity: 'agent:reviewer', providerInvocationId: 'different-invocation', providerInvocationEventSha256: SHA_D,
+            providerResponseEventSha256: SHA_C, providerResponseSha256: SHA_B, attestationSource: 'provider.spawn_agent',
+            reason: 'Mismatched response.' }), /original provider-owned reviewer invocation/u);
+    });
     it('recognizes only a committed transport event bound to the persisted correction package', () => {
         const matchingEvent = {
             event_type: 'REVIEW_OUTPUT_CORRECTION_ONLY_INVOCATION',
@@ -246,7 +299,7 @@ describe('review output correction contract', () => {
         }), baselineFingerprint);
     });
 
-    for (const transport of ['live_reviewer_continuation', 'api_conversation_continuation', 'correction_only_invocation'] as const)
+    for (const transport of ['live_reviewer_continuation', 'api_conversation_continuation'] as const)
         it('authenticates a malformed report without findings through ' + transport, () => {
         const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-review-correction-no-findings-'));
         try {
@@ -277,9 +330,8 @@ describe('review output correction contract', () => {
             });
 
             assert.equal(artifact.binding.findings_semantic_fingerprint, null);
-            const continuation = transport !== 'correction_only_invocation';
-            assert.equal(artifact.state, continuation ? 'REVIEW_OUTPUT_CORRECTION_REQUIRED' : 'FULL_REVIEW_REQUIRED');
-            assert.equal(artifact.recovery.selected_transport, continuation ? transport : 'full_reviewer_relaunch');
+            assert.equal(artifact.state, 'REVIEW_OUTPUT_CORRECTION_REQUIRED');
+            assert.equal(artifact.recovery.selected_transport, transport);
             if (transport === 'live_reviewer_continuation') {
                 const closed = buildReviewOutputCorrectionTransportSelection({
                     artifactPath: path.join(reviewsRoot, 'T-1-code-output-correction.json'),
@@ -290,14 +342,6 @@ describe('review output correction contract', () => {
                 assert.equal(closed.state, 'FULL_REVIEW_REQUIRED');
                 assert.equal(closed.recovery.selected_transport, 'full_reviewer_relaunch');
                 assert.equal(artifact.state, 'REVIEW_OUTPUT_CORRECTION_REQUIRED');
-            }
-            if (!continuation) {
-                const persisted = persistReviewOutputCorrection({ repoRoot,
-                    reviewArtifactPath: path.join(reviewsRoot, 'T-1-code.md'),
-                    rawOutput: fs.readFileSync(rejectedOutputPath, 'utf8'), artifact });
-                assert.equal(persisted.artifact.state, 'FULL_REVIEW_REQUIRED');
-                assert.equal(persisted.artifact.recovery.handoff?.provider_action, 'launch_full_reviewer');
-                assert.deepEqual(readReviewOutputCorrectionArtifact(persisted.artifactPath).violations, []);
             }
             const verificationOptions: Parameters<typeof verifyCorrectedReviewOutput>[0] = {
                 artifact,
@@ -333,31 +377,21 @@ describe('review output correction contract', () => {
             };
             const verification = verifyCorrectedReviewOutput(verificationOptions);
             assert.equal(verification.requires_full_review, true);
-            if (continuation) {
-                assert.match(verification.violations.join(' '), /original reviewer identity/iu);
-                assert.doesNotMatch(verification.violations.join(' '), /semantic findings fingerprint/iu);
-            } else {
-                assert.match(artifact.recovery.reason, /correction transport is unavailable/iu);
-                assert.match(verification.violations.join(' '), /semantic findings fingerprint/iu);
-                assert.match(verification.violations.join(' '), /not in a pending correction state/iu);
-                const pinned = { ...artifact, binding: { ...artifact.binding,
-                    findings_semantic_fingerprint: computeReviewFindingsSemanticFingerprint(findingsOutput()) } };
-                assert.match(verifyCorrectedReviewOutput({ ...verificationOptions, artifact: pinned }).violations.join(' '),
-                    /not in a pending correction state/iu);
-            }
+            assert.match(verification.violations.join(' '), /original reviewer identity/iu);
+            assert.doesNotMatch(verification.violations.join(' '), /semantic findings fingerprint/iu);
         } finally {
             fs.rmSync(repoRoot, { recursive: true, force: true });
         }
     });
 
-    it('retains the legacy selection shape for audit while a missing fingerprint requires a fresh review', () => {
+    it('offers the original reviewer even without a provider capability or findings fingerprint', () => {
         const input = { diagnostics: classifyReviewOutputCorrectionDiagnostics(['review output must be a JSON object.']),
             capabilities: { gate_normalization: false, live_reviewer_continuation: false,
                 api_conversation_continuation: false, correction_only_invocation: true }, correctionAttempt: 1 };
         assert.equal(resolveReviewOutputCorrectionTransport({ ...input, findingsSemanticFingerprint: SHA_A }).transport,
-            'correction_only_invocation');
+            'live_reviewer_continuation');
         const missing = resolveReviewOutputCorrectionTransport({ ...input, findingsSemanticFingerprint: null });
-        assert.equal(missing.transport, 'full_reviewer_relaunch');
+        assert.equal(missing.transport, 'live_reviewer_continuation');
         assert.ok(missing.available.includes('full_reviewer_relaunch'));
         assert.equal(resolveReviewOutputCorrectionTransport({ ...input, findingsSemanticFingerprint: null,
             capabilities: { ...input.capabilities, live_reviewer_continuation: true },
@@ -411,7 +445,7 @@ describe('review output correction contract', () => {
         } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
     });
 
-    it('selects live, API, legacy correction-only and full-review fallback deterministically', () => {
+    it('selects original reviewer, bound API and full-review fallback deterministically', () => {
         const diagnostics = classifyReviewOutputCorrectionDiagnostics(['findings.high[0].description is required.']);
         assert.equal(resolveReviewOutputCorrectionTransport({
             diagnostics,
@@ -426,6 +460,7 @@ describe('review output correction contract', () => {
         assert.equal(resolveReviewOutputCorrectionTransport({
             diagnostics,
             correctionAttempt: 1,
+            sessionAvailability: 'stateless',
             capabilities: {
                 gate_normalization: false,
                 live_reviewer_continuation: false,
@@ -442,7 +477,7 @@ describe('review output correction contract', () => {
                 api_conversation_continuation: false,
                 correction_only_invocation: true
             }
-        }).transport, 'correction_only_invocation');
+        }).transport, 'live_reviewer_continuation');
         assert.equal(resolveReviewOutputCorrectionTransport({
             diagnostics,
             correctionAttempt: 3,
@@ -534,7 +569,7 @@ describe('review output correction contract', () => {
             now: '2026-08-20T00:01:00.000Z'
         });
         assert.equal(selected.transport_binding?.session_availability, 'closed');
-        assert.equal(selected.recovery.selected_transport, 'correction_only_invocation');
+        assert.equal(selected.recovery.selected_transport, 'full_reviewer_relaunch');
         assert.equal(
             selected.transport_binding?.availability_attestation?.provider_invocation_id,
             '/root/code-review'
@@ -674,8 +709,8 @@ describe('review output correction contract', () => {
                 selected.artifact.binding.correction_input_sha256,
                 selected.artifact.binding.original_output_sha256
             );
-            assert.equal(selected.artifact.state, 'REVIEW_OUTPUT_CORRECTION_REQUIRED');
-            assert.equal(selected.artifact.recovery.handoff?.provider_action, 'launch_correction_only_reviewer');
+            assert.equal(selected.artifact.state, 'FULL_REVIEW_REQUIRED');
+            assert.equal(selected.artifact.recovery.handoff?.provider_action, 'launch_full_reviewer');
             assert.deepEqual(
                 readReviewOutputCorrectionArtifact(persisted.artifactPath).violations,
                 []
@@ -888,7 +923,7 @@ describe('review output correction contract', () => {
         });
         assert.equal(live, 'live-output');
 
-        const api = await executeReviewOutputCorrectionWithAdapter({
+        await assert.rejects(() => executeReviewOutputCorrectionWithAdapter({
             artifact: makeArtifact(),
             adapter: {
                 id: 'offline-api-after-close',
@@ -902,8 +937,7 @@ describe('review output correction contract', () => {
                 continueApiConversation: async () => 'api-output',
                 recordTelemetry: (event) => { events.push(event.event); }
             }
-        });
-        assert.equal(api, 'api-output');
+        }), /full_reviewer_relaunch/u);
 
         let correctionOnlyCalls = 0;
         const concurrentOptions = {
@@ -931,7 +965,7 @@ describe('review output correction contract', () => {
         assert.equal(correctionOnlyCalls, 0);
         assert.deepEqual(events, [
             'live_continuation',
-            'api_continuation',
+            'full_reviewer_relaunch',
             'full_reviewer_relaunch'
         ]);
 

@@ -113,6 +113,17 @@ test('coverage follows the selected object through spreads and projections, excl
     assert.deepEqual(reachedRoutePoints(empty), [], 'Matching text alone is not execution evidence');
 });
 
+test('coverage follows appended detail on the same route but not a different decision', () => {
+    beginRouteObservation();
+    const selected = observeRouteConstruction(() => ({ nextGate: 'restart-review-cycle', status: 'BLOCKED',
+        title: 'Restart the review', reason: 'Original reason.' }), 'selected');
+    const extended = observeRouteConstruction(() => ({ ...selected, reason: selected.reason + ' Additional guidance.' }), 'wrapper');
+    assert.deepEqual(reachedRoutePoints(extended as unknown as Parameters<typeof reachedRoutePoints>[0]), ['selected', 'wrapper']);
+    const different = observeRouteConstruction(() => ({ ...selected, title: 'Different decision',
+        reason: selected.reason + ' Additional guidance.' }), 'different');
+    assert.deepEqual(reachedRoutePoints(different as unknown as Parameters<typeof reachedRoutePoints>[0]), ['different']);
+});
+
 function step(index: number, ms = 10, count = 2): WalkStep {
     return { index, gate: 'compile-gate', route: 'BLOCKED/compile-gate', status: 'BLOCKED', command: 'node garda gate compile-gate',
         navigatorMs: ms, coreMs: ms - 1, outsideCoreMs: 1, commandMs: 0, exitCode: 0, output: '', reason: 'compile',

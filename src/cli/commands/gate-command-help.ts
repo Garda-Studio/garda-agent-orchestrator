@@ -379,7 +379,7 @@ function buildReviewGateHelpEntries(
         },
         'record-review-result': {
             ...createSingleUsageEntry(
-                'Materialize exact delegated reviewer output from stdin into canonical raw-output artifacts, receipts, and routing telemetry; close or release the delegated reviewer after the receipt persists.',
+                'Materialize delegated reviewer output and receipts. With --check-only, validate the draft against the current launch and findings contract without recording evidence or changing state.',
                 `${cliPrefix} gate record-review-result --task-id "${TASK_ID_PLACEHOLDER}" --review-type "<review-type>" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --review-output-stdin --reviewer-execution-mode "delegated_subagent" --reviewer-identity "<agent:...>" --repo-root "."`,
                 true
             )

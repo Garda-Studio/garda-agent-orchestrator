@@ -130,8 +130,14 @@ export function observeRouteConstruction(construct: () => Payload, id: string): 
         if (!key) return value;
         const ids = new Set(id ? [id] : []);
         for (const parent of reads) {
+            // Some routing wrappers append actionable detail while retaining the same decision.
+            const sameReason = parent.reason === value.reason || (
+                typeof parent.reason === 'string' && parent.reason.length > 0
+                && typeof value.reason === 'string' && value.reason.startsWith(parent.reason + ' ')
+                && typeof parent.title === 'string' && parent.title === value.title
+            );
             if ((parent.nextGate ?? parent.next_gate ?? null) !== (value.nextGate ?? value.next_gate ?? null)
-                || parent.reason !== value.reason || parent.status !== undefined && value.status !== undefined && parent.status !== value.status) continue;
+                || !sameReason || parent.status !== undefined && value.status !== undefined && parent.status !== value.status) continue;
             for (const sourceId of lineage.get(parent) ?? []) ids.add(sourceId);
         }
         lineage.set(value, ids);

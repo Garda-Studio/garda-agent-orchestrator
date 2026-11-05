@@ -189,6 +189,7 @@ string,
 
 export function recordReviewResultOptionDefinitions(): Record<string, { key: string; type: 'string' | 'boolean' }> {
     return {
+        '--check-only': { key: 'checkOnly', type: 'boolean' },
         '--task-id': { key: 'taskId', type: 'string' },
         '--review-type': { key: 'reviewType', type: 'string' },
         '--preflight-path': { key: 'preflightPath', type: 'string' },

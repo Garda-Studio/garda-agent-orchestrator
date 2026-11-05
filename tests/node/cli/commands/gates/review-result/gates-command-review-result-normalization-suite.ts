@@ -33,8 +33,10 @@ import { sha256RedactedJsonPayload } from '../../../../../../src/core/redaction'
 import { appendTaskEvent } from '../../../../../../src/gate-runtime/task-events';
 import { fileSha256 } from '../../../../../../src/gate-runtime/hash';
 import { readReviewArtifactState } from '../../../../../../src/gates/next-step/next-step-review-artifact-readers';
+import { resolveFailedReviewRemediationRoute } from '../../../../../../src/gates/next-step/next-step-review-reuse-routing';
 import {
     buildReviewOutputCorrectionArtifact,
+    buildReviewOutputCorrectionHandoff,
     persistReviewOutputCorrection,
     readReviewOutputCorrectionArtifact
 } from '../../../../../../src/gates/review/review-output-correction';
@@ -532,22 +534,13 @@ describe('gates command review result - normalization', () => {
                     const receiptPath = path.join(fixture.reviewsRoot, `${taskId}-code-receipt.json`);
                     const normalized = readTaskTimelineEvents(repoRoot, taskId)
                         .some((event) => event.event_type === 'REVIEW_OUTPUT_CORRECTION_NORMALIZED');
-                    if (scenario.field) {
-                        assert.notEqual(result.exitCode, 0);
-                        assert.equal(fs.existsSync(receiptPath), false);
-                        assert.equal(normalized, false);
-                        const correction = JSON.parse(fs.readFileSync(
-                            path.join(fixture.reviewsRoot, `${taskId}-code-output-correction.json`), 'utf8'
-                        ));
-                        assert.equal(fs.readFileSync(correction.binding.original_output_path, 'utf8'), rawOutput);
-                    } else {
-                        assert.equal(result.exitCode, 0, result.errors.join('\n'));
-                        assert.equal(normalized, true);
-                        const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
-                        assert.equal(receipt.review_materialization_fidelity, 'gate_mechanical_correction');
-                        assert.equal(receipt.review_findings_validation.accepted, true);
-                        assert.deepEqual(receipt.review_coverage.finding_ids, []);
-                    }
+                    assert.notEqual(result.exitCode, 0);
+                    assert.equal(fs.existsSync(receiptPath), false);
+                    assert.equal(normalized, false);
+                    const correction = JSON.parse(fs.readFileSync(
+                        path.join(fixture.reviewsRoot, `${taskId}-code-output-correction.json`), 'utf8'
+                    ));
+                    assert.equal(fs.readFileSync(correction.binding.original_output_path, 'utf8'), rawOutput);
                 } finally {
                     fs.rmSync(repoRoot, { recursive: true, force: true });
                 }
@@ -2709,30 +2702,17 @@ describe('gates command review result - normalization', () => {
         };
         assert.equal(correctionArtifact.state, 'REVIEW_OUTPUT_CORRECTION_REQUIRED');
         assert.equal(correctionArtifact.recovery.correction_attempt, 1);
-        assert.equal(correctionArtifact.recovery.selected_transport, 'correction_only_invocation');
-        assert.equal(correctionArtifact.recovery.available_transports.includes('live_reviewer_continuation'), false);
+        assert.equal(correctionArtifact.recovery.selected_transport, 'live_reviewer_continuation');
+        assert.equal(correctionArtifact.recovery.available_transports.includes('live_reviewer_continuation'), true);
         assert.equal(correctionArtifact.recovery.available_transports.includes('correction_only_invocation'), true);
-        assert.equal(correctionArtifact.transport_binding.session_availability, 'stateless');
-        assert.equal(
-            correctionArtifact.transport_binding.availability_attestation?.evidence_type,
-            'fail_closed_no_provider_session_receipt'
-        );
+        assert.equal(correctionArtifact.transport_binding.session_availability, 'pending');
+        assert.equal(correctionArtifact.transport_binding.availability_attestation, null);
         assert.equal(correctionArtifact.binding.reviewer_attempt_id, 'explicit-path-rejected-attempt');
         const correctionLaunchArtifactPath = path.join(
             fixture.reviewsRoot,
             `${taskId}-code-output-correction-launch.json`
         );
-        const correctionLaunchArtifact = JSON.parse(fs.readFileSync(correctionLaunchArtifactPath, 'utf8')) as {
-            artifact_type: string;
-            state: string;
-            correction_artifact_sha256: string;
-        };
-        assert.equal(correctionLaunchArtifact.artifact_type, 'review_output_correction_launch');
-        assert.equal(correctionLaunchArtifact.state, 'prepared');
-        assert.equal(
-            correctionLaunchArtifact.correction_artifact_sha256,
-            createHash('sha256').update(fs.readFileSync(correctionArtifactPath)).digest('hex')
-        );
+        assert.equal(fs.existsSync(correctionLaunchArtifactPath), false);
         const validationArtifactSha256 = createHash('sha256')
             .update(fs.readFileSync(validationArtifactPath))
             .digest('hex');
@@ -2758,7 +2738,7 @@ describe('gates command review result - normalization', () => {
         assert.equal(
             readTaskTimelineEvents(repoRoot, taskId)
                 .filter((event) => event.event_type === 'REVIEW_OUTPUT_CORRECTION_ONLY_INVOCATION').length,
-            1
+            0
         );
 
         const secondCorrection = await runCliWithCapturedOutput(recordArgs, { cwd: repoRoot });
@@ -3448,7 +3428,7 @@ describe('gates command review result - normalization', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
-    it('requires a fresh full review when an authentic malformed report has no continuation', async () => {
+    it('offers the original unknown-provider reviewer and rejects an unauthenticated replacement', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-979-wait-original-reviewer';
         try {
@@ -3470,8 +3450,8 @@ describe('gates command review result - normalization', () => {
             assert.notEqual(result.exitCode, 0);
             const correction = readReviewOutputCorrectionArtifact(path.join(fixture.reviewsRoot, `${taskId}-code-output-correction.json`));
             assert.deepEqual(correction.violations, []);
-            assert.equal(correction.artifact?.state, 'FULL_REVIEW_REQUIRED');
-            assert.equal(correction.artifact?.recovery.selected_transport, 'full_reviewer_relaunch');
+            assert.equal(correction.artifact?.state, 'REVIEW_OUTPUT_CORRECTION_REQUIRED');
+            assert.equal(correction.artifact?.recovery.selected_transport, 'live_reviewer_continuation');
             fs.writeFileSync(outputPath, JSON.stringify(buildNoFindingsJsonReport(fixture.reviewContextPath, taskId)));
             const unauthenticated = await runCliWithCapturedOutput(recordArgs, { cwd: repoRoot });
             assert.notEqual(unauthenticated.exitCode, 0);
@@ -3499,7 +3479,13 @@ describe('gates command review result - normalization', () => {
         } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
     });
 
-    for (const malformed of [false, true]) it(`record-review-result atomically authenticates a live correction response (malformed=${malformed})`, async () => {
+    for (const { malformed, provider, attestationSource, legacyTransport } of [
+        { malformed: false, provider: 'Codex', attestationSource: 'test_provider_invocation', legacyTransport: null },
+        { malformed: true, provider: 'Codex', attestationSource: 'test_provider_invocation', legacyTransport: null },
+        { malformed: true, provider: 'NewApiProvider', attestationSource: 'vendor', legacyTransport: null },
+        { malformed: true, provider: 'NewApiProvider', attestationSource: 'vendor', legacyTransport: 'wait_for_original_reviewer' as const },
+        { malformed: false, provider: 'NewApiProvider', attestationSource: 'vendor', legacyTransport: 'correction_only_invocation' as const }
+    ]) it(`record-review-result atomically authenticates a live correction response (malformed=${malformed}, provider=${provider}, legacy=${legacyTransport})`, async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-979-7-result-authenticated-live-correction';
         const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
@@ -3534,7 +3520,8 @@ describe('gates command review result - normalization', () => {
             reviewerLaunchAttemptId: 'authenticated-live-correction-attempt',
             reviewOutputPath: outputPath,
             recordCompletion: true,
-            provider: 'Codex',
+            provider,
+            attestationSource,
             bindOutputDigest: true
         });
         const launchCountBeforeCorrection = readTaskTimelineEvents(repoRoot, taskId)
@@ -3560,6 +3547,46 @@ describe('gates command review result - normalization', () => {
         assert.equal(pendingCorrection.state, 'REVIEW_OUTPUT_CORRECTION_REQUIRED');
         assert.equal(pendingCorrection.recovery.selected_transport, 'live_reviewer_continuation');
         if (malformed) assert.equal(pendingCorrection.binding.findings_semantic_fingerprint, null);
+        if (legacyTransport) {
+            // Construct a retained pre-upgrade package while keeping the original launch and invocation intact.
+            const legacy = { ...pendingCorrection, transport_binding: { ...pendingCorrection.transport_binding!,
+                session_availability: 'not_applicable' as const }, recovery: { ...pendingCorrection.recovery,
+                selected_transport: legacyTransport, handoff: buildReviewOutputCorrectionHandoff({
+                    transport: legacyTransport, reviewerIdentity: fixture.reviewerIdentity,
+                    correctionArtifactPath, correctionAttempt: pendingCorrection.recovery.correction_attempt
+                }) } };
+            delete legacy.artifact_sha256;
+            legacy.artifact_sha256 = sha256RedactedJsonPayload(legacy);
+            fs.writeFileSync(correctionArtifactPath, `${JSON.stringify(legacy, null, 2)}\n`, 'utf8');
+            assert.deepEqual(readReviewOutputCorrectionArtifact(correctionArtifactPath).violations, []);
+            const preflight = JSON.parse(fs.readFileSync(fixture.preflightPath, 'utf8')) as Record<string, unknown>;
+            const state = readReviewArtifactState(fixture.reviewsRoot, taskId, 'code', fixture.preflightPath,
+                fileSha256(fixture.preflightPath)!, preflight, repoRoot);
+            assert.equal(state.failureKind, 'review-validation-rejected', state.failureReason || '');
+            assert.equal(state.reviewOutputCorrectionHandoff?.providerAction, 'continue_delegated_reviewer');
+            assert.equal(state.reviewOutputCorrectionHandoff?.targetReviewerIdentity, fixture.reviewerIdentity);
+            assert.equal(state.reviewOutputCorrectionHandoff?.legacyTransport, legacyTransport);
+            const record = { label: 'Record', command: 'node bin/garda.js gate record-review-result --review-output-stdin' };
+            const restart = { label: 'Restart', command: 'node bin/garda.js gate restart-review-cycle --review-evidence-only' };
+            const route = resolveFailedReviewRemediationRoute({ taskId, reviewType: 'code', verdictToken: '',
+                failureKind: state.failureKind, failureReason: state.failureReason, currentReviewRecordedEvidenceCurrent: false,
+                focusedIntermediateEvidence: { available: false, reason: null }, currentReviewContextPrepared: true,
+                scopedDiffReadiness: { ready: true, reason: '' }, reviewerReadinessChain: '', reviewContextChain: '',
+                downstreamReviewTypes: [], reviewerResultRecoveryIdentity: { ready: true, reviewerIdentity: fixture.reviewerIdentity,
+                    identitySource: 'explicit_resolved_attempt' }, launchArtifactState: 'launched',
+                correctionHandoff: state.reviewOutputCorrectionHandoff, commands: { restartReviewCycle: restart,
+                    rerunNavigator: record, compileGate: record, buildScopedDiff: record, buildReviewContext: record, recordResult: record } });
+            assert.match(route?.reason || '', /obsolete transport instruction/u);
+            assert.match(route?.reason || '', /record-review-result --check-only/u);
+            assert.match(route?.reason || '', /record-review-output-correction-response/u);
+            assert.match(route?.reason || '', /If your reviewer cannot be reached.*restart-review-cycle/su);
+            const launchBytes = fs.readFileSync(fixture.launchArtifactPath);
+            fs.unlinkSync(fixture.launchArtifactPath);
+            const lost = readReviewArtifactState(fixture.reviewsRoot, taskId, 'code', fixture.preflightPath,
+                fileSha256(fixture.preflightPath)!, preflight, repoRoot);
+            assert.equal(lost.failureKind, 'review-correction-full-review-required');
+            fs.writeFileSync(fixture.launchArtifactPath, launchBytes);
+        }
         const originalInvocationEventSha256 = pendingCorrection.binding.reviewer_invocation_event_sha256!;
         const originalInvocation = readTaskTimelineEvents(repoRoot, taskId).find((event) => (
             event.event_type === 'REVIEWER_INVOCATION_ATTESTED'
@@ -3580,6 +3607,11 @@ describe('gates command review result - normalization', () => {
             `${JSON.stringify(buildNoFindingsJsonReport(fixture.reviewContextPath, taskId), null, 2)}\n`,
             'utf8'
         );
+        if (legacyTransport) {
+            const check = await runCliWithCapturedOutput(['gate', 'record-review-result', '--check-only', '--task-id', taskId,
+                '--review-type', 'code', '--review-output-path', outputPath, '--repo-root', repoRoot], { cwd: repoRoot });
+            assert.equal(check.exitCode, 0, check.errors.join('\n'));
+        }
         const correctedOutputSha256 = fileSha256(outputPath);
         const correctedArgs = [
             ...baseArgs,
@@ -3589,6 +3621,17 @@ describe('gates command review result - normalization', () => {
             '--correction-attestation-source', originalAttestationSource,
             '--correction-launch-input-sha256', correctionInputSha256
         ];
+        if (legacyTransport) {
+            const wrongInvocation = await runCliWithCapturedOutput([
+                'gate', 'record-review-output-correction-response', '--task-id', taskId, '--review-type', 'code',
+                '--correction-artifact-path', correctionArtifactPath, '--review-output-path', outputPath,
+                '--reviewer-identity', fixture.reviewerIdentity, '--provider-invocation-id', `${originalProviderInvocationId}-wrong`,
+                '--attestation-source', originalAttestationSource, '--repo-root', repoRoot
+            ], { cwd: repoRoot });
+            assert.notEqual(wrongInvocation.exitCode, 0);
+            assert.equal(readTaskTimelineEvents(repoRoot, taskId)
+                .filter(event => event.event_type === 'REVIEW_OUTPUT_CORRECTION_LIVE_CONTINUATION').length, 0);
+        }
         const outsideResponseRoot = fs.mkdtempSync(
             path.join(os.tmpdir(), 'garda-live-response-outside-')
         );
@@ -3675,7 +3718,7 @@ describe('gates command review result - normalization', () => {
         'multi_agent_v1.spawn_agent',
         'collaboration.spawn_agent'
     ])
-    it(`retains the legacy ${attestationSource} correction package without launching a reviewer`, async () => {
+    it(`returns ${attestationSource} corrections to the original reviewer`, async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-979-7-result-multi-agent-correction-only';
         const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
@@ -3730,17 +3773,17 @@ describe('gates command review result - normalization', () => {
             fixture.reviewsRoot,
             `${taskId}-code-output-correction.json`
         )).artifact!;
-        assert.equal(correctionArtifact.recovery.selected_transport, 'correction_only_invocation');
+        assert.equal(correctionArtifact.recovery.selected_transport, 'live_reviewer_continuation');
         assert.equal(
             correctionArtifact.recovery.available_transports.includes('live_reviewer_continuation'),
-            false
+            true
         );
-        assert.equal(correctionArtifact.recovery.handoff?.provider_action, 'launch_correction_only_reviewer');
-        assert.equal(correctionArtifact.transport_binding?.session_availability, 'stateless');
+        assert.equal(correctionArtifact.recovery.handoff?.provider_action, 'continue_delegated_reviewer');
+        assert.equal(correctionArtifact.transport_binding?.session_availability, 'pending');
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
-    it('rejects caller-asserted Codex availability before correction-only fallback', async () => {
+    it('rejects caller-asserted Codex availability before a full-review fallback', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-979-7-result-live-codex-correction';
         const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
@@ -3911,13 +3954,13 @@ describe('gates command review result - normalization', () => {
             recovery: { selected_transport: string; handoff: { provider_action: string } };
         };
         assert.equal(fallbackArtifact.transport_binding.session_availability, 'closed');
-        assert.equal(fallbackArtifact.recovery.selected_transport, 'correction_only_invocation');
-        assert.equal(fallbackArtifact.recovery.handoff.provider_action, 'launch_correction_only_reviewer');
+        assert.equal(fallbackArtifact.recovery.selected_transport, 'full_reviewer_relaunch');
+        assert.equal(fallbackArtifact.recovery.handoff.provider_action, 'launch_full_reviewer');
         assert.equal(fs.existsSync(
             path.join(fixture.reviewsRoot, `${taskId}-code-output-correction-launch.json`)
-        ), true);
+        ), false);
         const eventsAfterSelection = readTaskTimelineEvents(repoRoot, taskId);
-        assert.equal(eventsAfterSelection.at(-1)?.event_type, 'REVIEW_OUTPUT_CORRECTION_ONLY_INVOCATION');
+        assert.equal(eventsAfterSelection.at(-1)?.event_type, 'REVIEW_OUTPUT_CORRECTION_FULL_REVIEW_REQUIRED');
         fs.writeFileSync(
             timelinePath,
             `${eventsAfterSelection.slice(0, -1).map((event) => JSON.stringify(event)).join('\n')}\n`,
@@ -3931,7 +3974,7 @@ describe('gates command review result - normalization', () => {
             true
         );
         const recoveredEvents = readTaskTimelineEvents(repoRoot, taskId).filter((event) => (
-            event.event_type === 'REVIEW_OUTPUT_CORRECTION_ONLY_INVOCATION'
+            event.event_type === 'REVIEW_OUTPUT_CORRECTION_FULL_REVIEW_REQUIRED'
         ));
         assert.equal(recoveredEvents.length, 1);
         const recoveredDetails = recoveredEvents[0]?.details as Record<string, unknown> | undefined;
@@ -3943,7 +3986,7 @@ describe('gates command review result - normalization', () => {
         const repeated = await runCliWithCapturedOutput(transportArgs, { cwd: repoRoot });
         assert.equal(repeated.exitCode, 0, repeated.errors.join('\n'));
         assert.equal(readTaskTimelineEvents(repoRoot, taskId).filter((event) => (
-            event.event_type === 'REVIEW_OUTPUT_CORRECTION_ONLY_INVOCATION'
+            event.event_type === 'REVIEW_OUTPUT_CORRECTION_FULL_REVIEW_REQUIRED'
         )).length, 1);
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
@@ -4040,13 +4083,12 @@ describe('gates command review result - normalization', () => {
 
         const started = await runCliWithCapturedOutput(args, { cwd: repoRoot });
         assert.notEqual(started.exitCode, 0);
-        assert.match(started.errors.join('\n'), /separate correction reviewer cannot be launched/iu);
+        assert.match(started.errors.join('\n'), /bound pending correction-only transport/iu);
         assert.equal(readTaskTimelineEvents(repoRoot, taskId).filter((event) => (
             event.event_type === 'REVIEWER_DELEGATION_STARTED'
             && (event.details as Record<string, unknown> | undefined)?.invocation_role === 'review_output_correction'
         )).length, 0);
-        const launch = JSON.parse(fs.readFileSync(persisted.correctionLaunchArtifactPath!, 'utf8')) as { state: string };
-        assert.equal(launch.state, 'prepared');
+        assert.equal(persisted.correctionLaunchArtifactPath, null);
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
