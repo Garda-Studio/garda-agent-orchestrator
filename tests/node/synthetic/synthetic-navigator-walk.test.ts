@@ -14,6 +14,11 @@ import { buildSweepScenarios, replaySweepScenarios, sweepApplicability, type Swe
 import { WALK_SCENARIOS } from './engine/walk-scenarios';
 import { matchesDisturbanceSelection, walkRunPlan } from './engine/walk-plan';
 import { EXTERNAL_NAVIGATION_SOURCES } from './engine/walk-routes';
+import { getProviderEnvironmentDetectionMarkers } from '../../../src/core/provider/provider-registry';
+
+// Walks name their provider explicitly. The operator's own agent shell (for example CLAUDECODE inside Claude Code)
+// must not change runtime identity resolution, or the verdict would depend on where the stand was started.
+for (const marker of getProviderEnvironmentDetectionMarkers()) delete process.env[marker];
 
 const REPORT_ROOT = path.resolve(process.env.GARDA_SYNTHETIC_WALK_REPORT || fs.mkdtempSync(path.join(os.tmpdir(), 'garda-walk-report-')));
 // A discovery run sets none of the walk variables and therefore walks the sample only.
