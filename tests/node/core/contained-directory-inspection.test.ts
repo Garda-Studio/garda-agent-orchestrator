@@ -38,15 +38,21 @@ function canCreateLinks(root: string): boolean {
     }
 }
 
-test('an existing directory chain is inspected once per component instead of once per component and prefix', t => {
+function inspectionsOfExistingChain(t: TestContext, depth: number): number {
     const root = fixture(t);
-    const depth = 12;
     const directory = path.join(root, ...Array.from({ length: depth }, (_, index) => `level-${index}`));
     fs.mkdirSync(directory, { recursive: true });
     const { calls } = countLstat(() => ensureContainedDirectory(root, directory));
-    // Bind, create-or-confirm each component, and the closing identity check: linear in the depth.
-    assert.ok(calls <= 6 * (depth + 1), `expected a linear number of inspections, observed ${calls}`);
     assert.ok(fs.statSync(directory).isDirectory());
+    return calls;
+}
+
+test('an existing directory chain is inspected once per component instead of once per component and prefix', t => {
+    const shallow = inspectionsOfExistingChain(t, 6);
+    const deep = inspectionsOfExistingChain(t, 24);
+    // Quadrupling the depth quadruples a linear count and multiplies a per-prefix count about tenfold.
+    // The count per inspection differs by host (Windows without a volume id re-reads each identity); growth does not.
+    assert.ok(deep < 6 * shallow, `expected linear growth, observed ${shallow} inspections at depth 6 and ${deep} at depth 24`);
 });
 
 test('missing components are created and the whole chain is re-checked before each creation', t => {
