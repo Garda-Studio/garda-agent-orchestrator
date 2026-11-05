@@ -35977,5 +35977,4891 @@
         "limit": 611
       }
     ]
+  },
+  "release144TimelineCalibration": {
+    "sourceCommit": "eb79654bc064b15ef9c5c4d1cd60910e6a6fbd4e",
+    "previousSourceCommit": "685b5eab098fa6c9f5d706e3ab8d0987e44a04b2",
+    "platform": "win32",
+    "node": "v24.22.1",
+    "seed": 1785881697,
+    "sourceReports": "%TEMP%/claude/D--Projects-garda-agent-orchestrator/af25a637-32ad-42b4-969d-120e4c69197c/scratchpad/codex-review/terra-recalibrate-initial-<scenario>",
+    "previousReport": "%TEMP%/garda-green-sweep-final/full-job-<n>/trace-<scenario>.json",
+    "methodology": "Selected, undisturbed single walks. Compared matching steps and event content with the retained Windows run. Each new effective limit is exactly the observed normalized byte count; tolerances and growth declarations are retained. This timeline calibration does not increase payload-read or file-probe limits. In the test-first comparison, each PREFLIGHT_CLASSIFIED event grew by 2571 serialized bytes: test-path and structural-test policy arrays grew by 1512 and 976 bytes, and the preflight output hash added its binding. COMPILE_GATE_PASSED contains two copies of those policy arrays; FULL_SUITE_VALIDATION_PASSED adds its artifact hash. Numeric-width variation accounts for the small remaining byte differences. Child-tree comparisons preserve identical timeline input sets; the added policy and artifact-hash bytes are itemized in each selected entry. The stale RED repeat records the largest measured numeric-width value. The 282-byte task-mode difference is independently reproduced at clean-pass step 2: the same two files are captured once, the first four timeline-event lengths match, and the total changes from 30369 to 30651 bytes. Child and API entries itemize their matched event deltas; parent-audit itemizes the two child histories. The custom-trigger fixture independently measures a 62-byte decrease in the task-mode snapshot at step 2; the signed task-mode delta and matched event changes exactly account for each later observed increase. Later dependency, DB and long-remediation walks have identical matched input sets and itemized event deltas; elapsed-time number widths explain the small variation in full-suite event sizes. Long-remediation steps which read no task-mode file record a zero task-mode contribution. The aggregate-follow-up and restored-WIP parent comparisons itemize parent and both child histories, including signed duration widths and the longer child task IDs. The parallel-infra fixture independently reads the same task-mode and timeline files at handshake, with unchanged first four event lengths: 30836 to 30866 bytes, a 30-byte net task-mode policy snapshot change. Matched refactor and parallel-infra event deltas include their observed suite-duration numeric widths. Some final2 reports use the sourceCommit tree plus the uncommitted invocation-scoped task-card and preflight read memoizations in this patch; the recorded event payloads are unchanged by those memoizations. Retained prior run inputs identify the source commit but do not independently attest every unrelated production file; matched counter details and source history provide the attribution.",
+    "sources": [
+      {
+        "commit": "db501cdc",
+        "code": "src/policy/default-path-regexes.ts and template/config/paths.json",
+        "reason": "Correct test and structural-helper classification in the saved policy."
+      },
+      {
+        "commit": "04beb599",
+        "code": "src/policy/default-path-regexes.ts and template/config/paths.json",
+        "reason": "Restore root RSpec, Cypress and SpecFlow test classification in the saved policy."
+      },
+      {
+        "commit": "057c596c",
+        "code": "src/cli/commands/gate-flows/compile/compile-flow-classify.ts:1374 and src/cli/commands/gate-flows/full-suite/full-suite-validation-lifecycle.ts:195",
+        "reason": "Bind restored preflight and suite artifacts to authenticated timeline events."
+      },
+      {
+        "commit": "d81e1b83",
+        "code": "src/cli/commands/gate-flows/task-mode/task-mode-flow.ts:544",
+        "reason": "Write the complete policy snapshot as compact task-mode JSON; together with the policy changes its observed net size changed by 282 bytes. The parallel-infra fixture independently measures a 30-byte net change; the custom-trigger fixture measures -62."
+      },
+      {
+        "commit": "16760864",
+        "code": "src/cli/commands/gate-flows/review-context/review-context-telemetry.ts:300",
+        "reason": "Bind review-phase events to the context they used."
+      },
+      {
+        "commit": "20acd70f",
+        "code": "src/gate-runtime/timeline/lifecycle-event-emitters.ts:414",
+        "reason": "Bind delegation events to review context and task criteria."
+      },
+      {
+        "commit": "2d3f7038",
+        "code": "src/cli/commands/gate-review-handlers/result/review-result-handlers.ts:2163",
+        "reason": "Record verified reviewer-input provenance for recovery."
+      },
+      {
+        "commit": "564e3734",
+        "code": "src/cli/commands/gate-review-handlers/result/review-result-handlers.ts:2662",
+        "reason": "Record a remediation baseline for a passing review so later fixes can be scoped against the reviewed tree."
+      },
+      {
+        "commit": "1af29645",
+        "code": "src/cli/commands/gate-flows/command-run/command-run-flow.ts:733",
+        "reason": "Existing selected-case execution evidence records source identity; the matched traces itemize the variable NTFS identity digit widths across started and run events."
+      }
+    ],
+    "changes": [
+      {
+        "scenario": "quality-checklist-rework",
+        "step": 13,
+        "route": "BLOCKED/classify-change",
+        "oldObserved": 83751,
+        "observed": 89175,
+        "metric": "timeline_bytes",
+        "previousExpected": 32731,
+        "expected": 34059,
+        "tolerance": 55116,
+        "previousLimit": 87847,
+        "limit": 89175,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c"
+        ],
+        "reason": "The larger serialized policy arrays preserve the corrected test and structural-test classifications; retained preflight and full-suite hashes authenticate recovery. The compared steps capture the same task-mode and timeline inputs, and the increase is event content rather than repeated reads."
+      },
+      {
+        "scenario": "quality-checklist-rework",
+        "step": 15,
+        "route": "BLOCKED/bind-rule-pack-to-preflight",
+        "oldObserved": 106872,
+        "observed": 114867,
+        "metric": "timeline_bytes",
+        "previousExpected": 78939,
+        "expected": 82838,
+        "tolerance": 32029,
+        "previousLimit": 110968,
+        "limit": 114867,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c"
+        ],
+        "reason": "The larger serialized policy arrays preserve the corrected test and structural-test classifications; retained preflight and full-suite hashes authenticate recovery. The compared steps capture the same task-mode and timeline inputs, and the increase is event content rather than repeated reads."
+      },
+      {
+        "scenario": "coverage-optional-skill-activation",
+        "step": 10,
+        "route": "BLOCKED/activate-optional-skill",
+        "oldObserved": 80678,
+        "observed": 86102,
+        "metric": "timeline_bytes",
+        "previousExpected": 67409.5,
+        "expected": 68737,
+        "tolerance": 17365,
+        "previousLimit": 84774.5,
+        "limit": 86102,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c"
+        ],
+        "reason": "The larger serialized policy arrays preserve the corrected test and structural-test classifications; retained preflight and full-suite hashes authenticate recovery. The compared steps capture the same task-mode and timeline inputs, and the increase is event content rather than repeated reads."
+      },
+      {
+        "scenario": "coverage-test-first-current-green",
+        "step": 12,
+        "route": "BLOCKED/test-first-expected-failure",
+        "oldObserved": 83413,
+        "observed": 88837,
+        "metric": "timeline_bytes",
+        "previousExpected": 83413,
+        "expected": 84741,
+        "tolerance": 4096,
+        "previousLimit": 87509,
+        "limit": 88837,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c"
+        ],
+        "reason": "The larger serialized policy arrays preserve the corrected test and structural-test classifications; retained preflight and full-suite hashes authenticate recovery. The compared steps capture the same task-mode and timeline inputs, and the increase is event content rather than repeated reads."
+      },
+      {
+        "scenario": "coverage-test-first-current-green",
+        "step": 14,
+        "route": "BLOCKED/classify-change",
+        "state": "test-first-recorded-red",
+        "oldObserved": 88449,
+        "observed": 93876,
+        "metric": "timeline_bytes",
+        "previousExpected": 88449,
+        "expected": 89771,
+        "tolerance": 4105,
+        "previousLimit": 92554,
+        "limit": 93876,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c"
+        ],
+        "reason": "The larger serialized policy arrays preserve the corrected test and structural-test classifications; retained preflight and full-suite hashes authenticate recovery. The compared steps capture the same task-mode and timeline inputs, and the increase is event content rather than repeated reads."
+      },
+      {
+        "scenario": "coverage-test-first-current-green",
+        "step": 16,
+        "route": "BLOCKED/load-rule-pack",
+        "state": "test-first-recorded-red",
+        "oldObserved": 111574,
+        "observed": 119572,
+        "metric": "timeline_bytes",
+        "previousExpected": 111574,
+        "expected": 115467,
+        "tolerance": 4105,
+        "previousLimit": 115679,
+        "limit": 119572,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c"
+        ],
+        "reason": "The larger serialized policy arrays preserve the corrected test and structural-test classifications; retained preflight and full-suite hashes authenticate recovery. The compared steps capture the same task-mode and timeline inputs, and the increase is event content rather than repeated reads."
+      },
+      {
+        "scenario": "coverage-test-first-current-green",
+        "step": 19,
+        "route": "BLOCKED/compile-gate",
+        "state": "test-first-recorded-red",
+        "oldObserved": 115840,
+        "observed": 123838,
+        "metric": "timeline_bytes",
+        "previousExpected": 83645,
+        "expected": 87114,
+        "tolerance": 36724,
+        "previousLimit": 120369,
+        "limit": 123838,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c"
+        ],
+        "reason": "The larger serialized policy arrays preserve the corrected test and structural-test classifications; retained preflight and full-suite hashes authenticate recovery. The compared steps capture the same task-mode and timeline inputs, and the increase is event content rather than repeated reads."
+      },
+      {
+        "scenario": "coverage-test-first-current-green",
+        "step": 21,
+        "route": "BLOCKED/test-first-current-green",
+        "state": "test-first-recorded-red",
+        "oldObserved": 151881,
+        "observed": 164940,
+        "previousObservation": 164938,
+        "repeatExplanation": "In the final replay duration_ms changed from 95 to 150 and occurs twice in FULL_SUITE_VALIDATION_PASSED, adding exactly two bytes. The repeat report is terra-recalibrate-final-coverage-test-first-current-green.",
+        "metric": "timeline_bytes",
+        "previousExpected": 151881,
+        "expected": 160844,
+        "tolerance": 4096,
+        "previousLimit": 155977,
+        "limit": 164940,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c"
+        ],
+        "reason": "The larger serialized policy arrays preserve the corrected test and structural-test classifications; retained preflight and full-suite hashes authenticate recovery. The compared steps capture the same task-mode and timeline inputs, and the increase is event content rather than repeated reads."
+      },
+      {
+        "scenario": "coverage-test-first-red-stale",
+        "step": 21,
+        "route": "BLOCKED/test-first-expected-red-stale",
+        "state": "test-first-recorded-red",
+        "oldObserved": 151884,
+        "observed": 164940,
+        "metric": "timeline_bytes",
+        "previousExpected": 151881,
+        "expected": 160835,
+        "tolerance": 4105,
+        "previousLimit": 155986,
+        "limit": 164940,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c"
+        ],
+        "reason": "The larger serialized policy arrays preserve the corrected test and structural-test classifications; retained preflight and full-suite hashes authenticate recovery. The compared steps capture the same task-mode and timeline inputs, and the increase is event content rather than repeated reads. A later independent single walk measured 164940 bytes because retained duration_ms fields changed numeric width; the limit is that observed maximum."
+      },
+      {
+        "scenario": "coverage-parent-acceptance",
+        "step": 13,
+        "state": "native-child-tree",
+        "route": "DECOMPOSED/child-task",
+        "oldObserved": 64525,
+        "observed": 69667,
+        "reason": "The same parent task timeline is read once. Two PREFLIGHT_CLASSIFIED events each gain 2571 serialized bytes from test-path policy arrays and the retained preflight output digest (5142 bytes total).",
+        "metric": "timeline_bytes",
+        "previousExpected": 64525,
+        "expected": 65571,
+        "tolerance": 4096,
+        "previousLimit": 68621,
+        "limit": 69667,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c"
+        ]
+      },
+      {
+        "scenario": "coverage-parent-acceptance",
+        "step": 14,
+        "state": "native-child-tree",
+        "route": "BLOCKED/enter-task-mode",
+        "oldObserved": 64525,
+        "observed": 69667,
+        "reason": "The same parent task timeline is read once. Two PREFLIGHT_CLASSIFIED events each gain 2571 serialized bytes from test-path policy arrays and the retained preflight output digest (5142 bytes total).",
+        "metric": "timeline_bytes",
+        "previousExpected": 64525,
+        "expected": 65571,
+        "tolerance": 4096,
+        "previousLimit": 68621,
+        "limit": 69667,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c"
+        ]
+      },
+      {
+        "scenario": "coverage-full-suite-wip-restoration",
+        "step": 14,
+        "state": "full-suite-child-tree",
+        "route": "BLOCKED/enter-task-mode",
+        "oldObserved": 101847,
+        "observed": 112050,
+        "reason": "The same parent task timeline is read once. Two PREFLIGHT_CLASSIFIED events gain 2571 bytes each, COMPILE_GATE_PASSED gains 4976 bytes from two policy snapshots, and FULL_SUITE_VALIDATION_FAILED gains an 85-byte artifact digest binding: 10203 bytes total.",
+        "metric": "timeline_bytes",
+        "previousExpected": 101847,
+        "expected": 107954,
+        "tolerance": 4096,
+        "previousLimit": 105943,
+        "limit": 112050,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c"
+        ]
+      },
+      {
+        "scenario": "coverage-full-suite-wip-restoration",
+        "step": 98,
+        "state": "full-suite-child-tree",
+        "route": "BLOCKED/restore-full-suite-repair-wip",
+        "oldObserved": 101847,
+        "observed": 112050,
+        "reason": "The same parent task timeline is read once. Two PREFLIGHT_CLASSIFIED events gain 2571 bytes each, COMPILE_GATE_PASSED gains 4976 bytes from two policy snapshots, and FULL_SUITE_VALIDATION_FAILED gains an 85-byte artifact digest binding: 10203 bytes total.",
+        "metric": "timeline_bytes",
+        "previousExpected": 101847,
+        "expected": 107954,
+        "tolerance": 4096,
+        "previousLimit": 105943,
+        "limit": 112050,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c"
+        ]
+      },
+      {
+        "scenario": "coverage-parent-acceptance",
+        "step": 16,
+        "route": "BLOCKED/handshake-diagnostics",
+        "state": "native-child-tree",
+        "metric": "timeline_bytes",
+        "oldObserved": 94918,
+        "observed": 100342,
+        "previousExpected": 94918,
+        "expected": 96246,
+        "tolerance": 4096,
+        "previousLimit": 99014,
+        "limit": 100342,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83"
+        ],
+        "reason": "Same timeline input counts: parent events add 5142 bytes, the compact task-mode policy snapshot adds a net 282, and 0 child preflight events add 0; the sum equals the observed increase.",
+        "breakdown": {
+          "parentTimelineAddedBytes": 5142,
+          "taskModeAddedBytes": 282,
+          "childPreflightEvents": 0,
+          "childPreflightAddedBytes": 0
+        }
+      },
+      {
+        "scenario": "coverage-parent-acceptance",
+        "step": 17,
+        "route": "BLOCKED/shell-smoke-preflight",
+        "state": "native-child-tree",
+        "metric": "timeline_bytes",
+        "oldObserved": 95765,
+        "observed": 101189,
+        "previousExpected": 95765,
+        "expected": 97093,
+        "tolerance": 4096,
+        "previousLimit": 99861,
+        "limit": 101189,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83"
+        ],
+        "reason": "Same timeline input counts: parent events add 5142 bytes, the compact task-mode policy snapshot adds a net 282, and 0 child preflight events add 0; the sum equals the observed increase.",
+        "breakdown": {
+          "parentTimelineAddedBytes": 5142,
+          "taskModeAddedBytes": 282,
+          "childPreflightEvents": 0,
+          "childPreflightAddedBytes": 0
+        }
+      },
+      {
+        "scenario": "coverage-parent-acceptance",
+        "step": 19,
+        "route": "BLOCKED/load-rule-pack",
+        "state": "native-child-tree",
+        "metric": "timeline_bytes",
+        "oldObserved": 118873,
+        "observed": 126868,
+        "previousExpected": 69150,
+        "expected": 73049,
+        "tolerance": 53819,
+        "previousLimit": 122969,
+        "limit": 126868,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83"
+        ],
+        "reason": "Same timeline input counts: parent events add 5142 bytes, the compact task-mode policy snapshot adds a net 282, and 1 child preflight events add 2571; the sum equals the observed increase.",
+        "breakdown": {
+          "parentTimelineAddedBytes": 5142,
+          "taskModeAddedBytes": 282,
+          "childPreflightEvents": 1,
+          "childPreflightAddedBytes": 2571
+        }
+      },
+      {
+        "scenario": "coverage-parent-acceptance",
+        "step": 21,
+        "route": "BLOCKED/classify-change",
+        "state": "native-child-tree",
+        "metric": "timeline_bytes",
+        "oldObserved": 122409,
+        "observed": 130404,
+        "previousExpected": 96556,
+        "expected": 100455,
+        "tolerance": 29949,
+        "previousLimit": 126505,
+        "limit": 130404,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83"
+        ],
+        "reason": "Same timeline input counts: parent events add 5142 bytes, the compact task-mode policy snapshot adds a net 282, and 1 child preflight events add 2571; the sum equals the observed increase.",
+        "breakdown": {
+          "parentTimelineAddedBytes": 5142,
+          "taskModeAddedBytes": 282,
+          "childPreflightEvents": 1,
+          "childPreflightAddedBytes": 2571
+        }
+      },
+      {
+        "scenario": "coverage-parent-acceptance",
+        "step": 23,
+        "route": "BLOCKED/bind-rule-pack-to-preflight",
+        "state": "native-child-tree",
+        "metric": "timeline_bytes",
+        "oldObserved": 145958,
+        "observed": 156524,
+        "previousExpected": 145958,
+        "expected": 152428,
+        "tolerance": 4096,
+        "previousLimit": 150054,
+        "limit": 156524,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83"
+        ],
+        "reason": "Same timeline input counts: parent events add 5142 bytes, the compact task-mode policy snapshot adds a net 282, and 2 child preflight events add 5142; the sum equals the observed increase.",
+        "breakdown": {
+          "parentTimelineAddedBytes": 5142,
+          "taskModeAddedBytes": 282,
+          "childPreflightEvents": 2,
+          "childPreflightAddedBytes": 5142
+        }
+      },
+      {
+        "scenario": "coverage-parent-acceptance",
+        "step": 26,
+        "route": "BLOCKED/compile-gate",
+        "state": "native-child-tree",
+        "metric": "timeline_bytes",
+        "oldObserved": 150247,
+        "observed": 160813,
+        "previousExpected": 150247,
+        "expected": 156717,
+        "tolerance": 4096,
+        "previousLimit": 154343,
+        "limit": 160813,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83"
+        ],
+        "reason": "Same timeline input counts: parent events add 5142 bytes, the compact task-mode policy snapshot adds a net 282, and 2 child preflight events add 5142; the sum equals the observed increase.",
+        "breakdown": {
+          "parentTimelineAddedBytes": 5142,
+          "taskModeAddedBytes": 282,
+          "childPreflightEvents": 2,
+          "childPreflightAddedBytes": 5142
+        }
+      },
+      {
+        "scenario": "coverage-full-suite-wip-restoration",
+        "step": 16,
+        "route": "BLOCKED/handshake-diagnostics",
+        "state": "full-suite-child-tree",
+        "metric": "timeline_bytes",
+        "oldObserved": 132227,
+        "observed": 142712,
+        "previousExpected": 132225.5,
+        "expected": 138614,
+        "tolerance": 4098,
+        "previousLimit": 136323.5,
+        "limit": 142712,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83"
+        ],
+        "reason": "Same timeline input counts: parent events add 10203 bytes, the compact task-mode policy snapshot adds a net 282, and 0 child preflight events add 0; the sum equals the observed increase.",
+        "breakdown": {
+          "parentTimelineAddedBytes": 10203,
+          "taskModeAddedBytes": 282,
+          "childPreflightEvents": 0,
+          "childPreflightAddedBytes": 0
+        }
+      },
+      {
+        "scenario": "coverage-full-suite-wip-restoration",
+        "step": 17,
+        "route": "BLOCKED/shell-smoke-preflight",
+        "state": "full-suite-child-tree",
+        "metric": "timeline_bytes",
+        "oldObserved": 133075,
+        "observed": 143560,
+        "previousExpected": 133073.5,
+        "expected": 139462,
+        "tolerance": 4098,
+        "previousLimit": 137171.5,
+        "limit": 143560,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83"
+        ],
+        "reason": "Same timeline input counts: parent events add 10203 bytes, the compact task-mode policy snapshot adds a net 282, and 0 child preflight events add 0; the sum equals the observed increase.",
+        "breakdown": {
+          "parentTimelineAddedBytes": 10203,
+          "taskModeAddedBytes": 282,
+          "childPreflightEvents": 0,
+          "childPreflightAddedBytes": 0
+        }
+      },
+      {
+        "scenario": "coverage-full-suite-wip-restoration",
+        "step": 19,
+        "route": "BLOCKED/load-rule-pack",
+        "state": "full-suite-child-tree",
+        "metric": "timeline_bytes",
+        "oldObserved": 157347,
+        "observed": 170403,
+        "previousExpected": 131902.5,
+        "expected": 140862,
+        "tolerance": 29541,
+        "previousLimit": 161443.5,
+        "limit": 170403,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83"
+        ],
+        "reason": "Same timeline input counts: parent events add 10203 bytes, the compact task-mode policy snapshot adds a net 282, and 1 child preflight events add 2571; the sum equals the observed increase.",
+        "breakdown": {
+          "parentTimelineAddedBytes": 10203,
+          "taskModeAddedBytes": 282,
+          "childPreflightEvents": 1,
+          "childPreflightAddedBytes": 2571
+        }
+      },
+      {
+        "scenario": "coverage-full-suite-wip-restoration",
+        "step": 21,
+        "route": "BLOCKED/classify-change",
+        "state": "full-suite-child-tree",
+        "metric": "timeline_bytes",
+        "oldObserved": 160889,
+        "observed": 173945,
+        "previousExpected": 147961,
+        "expected": 156921,
+        "tolerance": 17024,
+        "previousLimit": 164985,
+        "limit": 173945,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83"
+        ],
+        "reason": "Same timeline input counts: parent events add 10203 bytes, the compact task-mode policy snapshot adds a net 282, and 1 child preflight events add 2571; the sum equals the observed increase.",
+        "breakdown": {
+          "parentTimelineAddedBytes": 10203,
+          "taskModeAddedBytes": 282,
+          "childPreflightEvents": 1,
+          "childPreflightAddedBytes": 2571
+        }
+      },
+      {
+        "scenario": "coverage-full-suite-wip-restoration",
+        "step": 65,
+        "route": "BLOCKED/bind-rule-pack-to-preflight",
+        "state": "full-suite-child-tree",
+        "metric": "timeline_bytes",
+        "oldObserved": 184609,
+        "observed": 200236,
+        "previousExpected": 184565.5,
+        "expected": 196096,
+        "tolerance": 4140,
+        "previousLimit": 188705.5,
+        "limit": 200236,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83"
+        ],
+        "reason": "Same timeline input counts: parent events add 10203 bytes, the compact task-mode policy snapshot adds a net 282, and 2 child preflight events add 5142; the sum equals the observed increase.",
+        "breakdown": {
+          "parentTimelineAddedBytes": 10203,
+          "taskModeAddedBytes": 282,
+          "childPreflightEvents": 2,
+          "childPreflightAddedBytes": 5142
+        }
+      },
+      {
+        "scenario": "coverage-full-suite-wip-restoration",
+        "step": 68,
+        "route": "BLOCKED/compile-gate",
+        "state": "full-suite-child-tree",
+        "metric": "timeline_bytes",
+        "oldObserved": 188907,
+        "observed": 204534,
+        "previousExpected": 188861.5,
+        "expected": 200392,
+        "tolerance": 4142,
+        "previousLimit": 193003.5,
+        "limit": 204534,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83"
+        ],
+        "reason": "Same timeline input counts: parent events add 10203 bytes, the compact task-mode policy snapshot adds a net 282, and 2 child preflight events add 5142; the sum equals the observed increase.",
+        "breakdown": {
+          "parentTimelineAddedBytes": 10203,
+          "taskModeAddedBytes": 282,
+          "childPreflightEvents": 2,
+          "childPreflightAddedBytes": 5142
+        }
+      },
+      {
+        "scenario": "coverage-parent-acceptance",
+        "step": 99,
+        "route": "DECOMPOSED/parent-audit",
+        "state": "native-child-tree",
+        "metric": "timeline_bytes",
+        "oldObserved": 531806,
+        "observed": 572532,
+        "previousExpected": 530877.5,
+        "expected": 567504,
+        "tolerance": 5028,
+        "previousLimit": 535905.5,
+        "limit": 572532,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The same parent and two child timelines are read. The parent gains 5142 bytes; each child gains exactly 17792 from policy snapshots, suite and review-context hashes, criteria binding, input proofs and passing-review remediation-baseline provenance. Their 40726-byte total is the observed difference.",
+        "breakdown": {
+          "parentPreflightBytes": 5142,
+          "childTimelineBytesEach": 17792,
+          "childCount": 2,
+          "total": 40726,
+          "childComponents": {
+            "preflight": 5142,
+            "compile": 4976,
+            "fullSuiteArtifactHash": 85,
+            "reviewPhaseContextHashes": 364,
+            "delegationContextAndCriteriaBindings": 1012,
+            "reviewResultInputAndBaselineProofs": 6213
+          }
+        }
+      },
+      {
+        "scenario": "api-failed-small-production-fix",
+        "step": 37,
+        "route": "BLOCKED/build-review-context/api",
+        "metric": "timeline_bytes",
+        "oldObserved": 311129,
+        "observed": 334419,
+        "previousExpected": 311129,
+        "expected": 330323,
+        "tolerance": 4096,
+        "previousLimit": 315225,
+        "limit": 334419,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The earlier and current single walk read the same timeline input set. Matched events account for the listed event-type byte differences; the task-mode policy snapshot adds the remaining 282 bytes. These are bounded authenticated policy, context, criteria, input and remediation-baseline fields, not extra reads.",
+        "taskModeAddedBytes": 282,
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 173,
+          "REVIEW_PHASE_STARTED": 455,
+          "REVIEWER_DELEGATION_ROUTED": 759,
+          "REVIEW_RECORDED": 3956
+        }
+      },
+      {
+        "scenario": "api-failed-small-production-fix",
+        "step": 38,
+        "route": "BLOCKED/record-review-routing/api",
+        "metric": "timeline_bytes",
+        "oldObserved": 314757,
+        "observed": 338138,
+        "previousExpected": 314757,
+        "expected": 334042,
+        "tolerance": 4096,
+        "previousLimit": 318853,
+        "limit": 338138,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The earlier and current single walk read the same timeline input set. Matched events account for the listed event-type byte differences; the task-mode policy snapshot adds the remaining 282 bytes. These are bounded authenticated policy, context, criteria, input and remediation-baseline fields, not extra reads.",
+        "taskModeAddedBytes": 282,
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 173,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 759,
+          "REVIEW_RECORDED": 3956
+        }
+      },
+      {
+        "scenario": "api-failed-small-production-fix",
+        "step": 39,
+        "route": "BLOCKED/prepare-reviewer-launch/api",
+        "metric": "timeline_bytes",
+        "oldObserved": 315537,
+        "observed": 339171,
+        "previousExpected": 315537,
+        "expected": 335075,
+        "tolerance": 4096,
+        "previousLimit": 319633,
+        "limit": 339171,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The earlier and current single walk read the same timeline input set. Matched events account for the listed event-type byte differences; the task-mode policy snapshot adds the remaining 282 bytes. These are bounded authenticated policy, context, criteria, input and remediation-baseline fields, not extra reads.",
+        "taskModeAddedBytes": 282,
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 173,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3956
+        }
+      },
+      {
+        "scenario": "api-failed-small-production-fix",
+        "step": 40,
+        "route": "BLOCKED/record-reviewer-delegation-started/api",
+        "metric": "timeline_bytes",
+        "oldObserved": 343681,
+        "observed": 367315,
+        "previousExpected": 343681,
+        "expected": 363219,
+        "tolerance": 4096,
+        "previousLimit": 347777,
+        "limit": 367315,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The earlier and current single walk read the same timeline input set. Matched events account for the listed event-type byte differences; the task-mode policy snapshot adds the remaining 282 bytes. These are bounded authenticated policy, context, criteria, input and remediation-baseline fields, not extra reads.",
+        "taskModeAddedBytes": 282,
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 173,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3956
+        }
+      },
+      {
+        "scenario": "api-failed-small-production-fix",
+        "step": 41,
+        "route": "BLOCKED/complete-reviewer-launch/api",
+        "metric": "timeline_bytes",
+        "oldObserved": 346537,
+        "observed": 370171,
+        "previousExpected": 346537,
+        "expected": 366075,
+        "tolerance": 4096,
+        "previousLimit": 350633,
+        "limit": 370171,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The earlier and current single walk read the same timeline input set. Matched events account for the listed event-type byte differences; the task-mode policy snapshot adds the remaining 282 bytes. These are bounded authenticated policy, context, criteria, input and remediation-baseline fields, not extra reads.",
+        "taskModeAddedBytes": 282,
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 173,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3956
+        }
+      },
+      {
+        "scenario": "api-failed-small-production-fix",
+        "step": 42,
+        "route": "BLOCKED/record-review-result/api",
+        "metric": "timeline_bytes",
+        "oldObserved": 354947,
+        "observed": 378581,
+        "previousExpected": 354947,
+        "expected": 374485,
+        "tolerance": 4096,
+        "previousLimit": 359043,
+        "limit": 378581,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The earlier and current single walk read the same timeline input set. Matched events account for the listed event-type byte differences; the task-mode policy snapshot adds the remaining 282 bytes. These are bounded authenticated policy, context, criteria, input and remediation-baseline fields, not extra reads.",
+        "taskModeAddedBytes": 282,
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 173,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3956
+        }
+      },
+      {
+        "scenario": "api-failed-small-production-fix",
+        "step": 27,
+        "route": "BLOCKED/restart-review-cycle/api",
+        "metric": "timeline_bytes",
+        "oldObserved": 179675,
+        "observed": 193284,
+        "previousExpected": 179675,
+        "expected": 189188,
+        "tolerance": 4096,
+        "previousLimit": 183771,
+        "limit": 193284,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The earlier and current single walk read the same timeline input set. Matched events account for the listed event-type byte differences; the task-mode policy snapshot adds the remaining 282 bytes. These are bounded authenticated policy, context, criteria, input and remediation-baseline fields, not extra reads.",
+        "taskModeAddedBytes": 282,
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_PASSED": 85,
+          "REVIEW_PHASE_STARTED": 182,
+          "REVIEWER_DELEGATION_ROUTED": 506,
+          "REVIEW_RECORDED": 2436
+        }
+      },
+      {
+        "scenario": "coverage-full-suite-timeout",
+        "step": 14,
+        "route": "BLOCKED/full-suite-timeout-repair-task",
+        "metric": "timeline_bytes",
+        "oldObserved": 121868,
+        "observed": 132353,
+        "previousExpected": 121868,
+        "expected": 128257,
+        "tolerance": 4096,
+        "previousLimit": 125964,
+        "limit": 132353,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83"
+        ],
+        "reason": "The matched single walks read the same input files with the same counts. The itemized authenticated timeline-event differences and the measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_FAILED": 85
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "coverage-review-cycle-attempt-guard",
+        "step": 20,
+        "route": "BLOCKED/review-cycle-attempt-guard",
+        "metric": "timeline_bytes",
+        "oldObserved": 173553,
+        "observed": 185303,
+        "previousExpected": 173553,
+        "expected": 178227,
+        "tolerance": 7076,
+        "previousLimit": 180629,
+        "limit": 185303,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038"
+        ],
+        "reason": "The matched single walks read the same input files with the same counts. The itemized authenticated timeline-event differences and the measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_PASSED": 85,
+          "REVIEW_PHASE_STARTED": 91,
+          "REVIEWER_DELEGATION_ROUTED": 253,
+          "REVIEW_RECORDED": 921
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "coverage-separate-review-invocation",
+        "step": 19,
+        "route": "BLOCKED/record-review-invocation/code",
+        "metric": "timeline_bytes",
+        "oldObserved": 161976,
+        "observed": 172805,
+        "previousExpected": 161976,
+        "expected": 165729,
+        "tolerance": 7076,
+        "previousLimit": 169052,
+        "limit": 172805,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f"
+        ],
+        "reason": "The matched single walks read the same input files with the same counts. The itemized authenticated timeline-event differences and the measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_PASSED": 85,
+          "REVIEW_PHASE_STARTED": 91,
+          "REVIEWER_DELEGATION_ROUTED": 253
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "coverage-separate-review-invocation",
+        "step": 26,
+        "route": "BLOCKED/record-review-invocation/test",
+        "metric": "timeline_bytes",
+        "oldObserved": 215186,
+        "observed": 227879,
+        "previousExpected": 218166,
+        "expected": 220803,
+        "tolerance": 7076,
+        "previousLimit": 225242,
+        "limit": 227879,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The matched single walks read the same input files with the same counts. The itemized authenticated timeline-event differences and the measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_PASSED": 85,
+          "REVIEW_PHASE_STARTED": 182,
+          "REVIEWER_DELEGATION_ROUTED": 506,
+          "REVIEW_RECORDED": 1520
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "custom-trigger-reopens-passed-lane",
+        "step": 9,
+        "route": "BLOCKED/load-rule-pack",
+        "metric": "timeline_bytes",
+        "oldObserved": 83695,
+        "observed": 88775,
+        "previousExpected": 53937,
+        "expected": 54921,
+        "tolerance": 33854,
+        "previousLimit": 87791,
+        "limit": 88775,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The matched single walks read the same input files with the same counts. The itemized authenticated timeline-event differences and the measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142
+        },
+        "taskModeAddedBytes": -62
+      },
+      {
+        "scenario": "custom-trigger-reopens-passed-lane",
+        "step": 20,
+        "route": "BLOCKED/build-scoped-diff/custom-quality",
+        "metric": "timeline_bytes",
+        "oldObserved": 177644,
+        "observed": 189649,
+        "previousExpected": 177644,
+        "expected": 185553,
+        "tolerance": 4096,
+        "previousLimit": 181740,
+        "limit": 189649,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The matched single walks read the same input files with the same counts. The itemized authenticated timeline-event differences and the measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_PASSED": 85,
+          "REVIEW_PHASE_STARTED": 91,
+          "REVIEWER_DELEGATION_ROUTED": 253,
+          "REVIEW_RECORDED": 1520
+        },
+        "taskModeAddedBytes": -62
+      },
+      {
+        "scenario": "custom-trigger-reopens-passed-lane",
+        "step": 44,
+        "route": "BLOCKED/build-review-context/custom-quality",
+        "metric": "timeline_bytes",
+        "oldObserved": 363262,
+        "observed": 388511,
+        "previousExpected": 363268,
+        "expected": 384415,
+        "tolerance": 4096,
+        "previousLimit": 367364,
+        "limit": 388511,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The matched single walks read the same input files with the same counts. The itemized authenticated timeline-event differences and the measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 173,
+          "REVIEW_PHASE_STARTED": 910,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 5551
+        },
+        "taskModeAddedBytes": -62
+      },
+      {
+        "scenario": "custom-trigger-reopens-passed-lane",
+        "step": 45,
+        "route": "BLOCKED/record-review-routing/custom-quality",
+        "metric": "timeline_bytes",
+        "oldObserved": 366898,
+        "observed": 392238,
+        "previousExpected": 366904,
+        "expected": 388142,
+        "tolerance": 4096,
+        "previousLimit": 371000,
+        "limit": 392238,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The matched single walks read the same input files with the same counts. The itemized authenticated timeline-event differences and the measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 173,
+          "REVIEW_PHASE_STARTED": 1001,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 5551
+        },
+        "taskModeAddedBytes": -62
+      },
+      {
+        "scenario": "custom-trigger-reopens-passed-lane",
+        "step": 46,
+        "route": "BLOCKED/prepare-reviewer-launch/custom-quality",
+        "metric": "timeline_bytes",
+        "oldObserved": 367712,
+        "observed": 393305,
+        "previousExpected": 367718,
+        "expected": 389209,
+        "tolerance": 4096,
+        "previousLimit": 371814,
+        "limit": 393305,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The matched single walks read the same input files with the same counts. The itemized authenticated timeline-event differences and the measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 173,
+          "REVIEW_PHASE_STARTED": 1001,
+          "REVIEWER_DELEGATION_ROUTED": 1265,
+          "REVIEW_RECORDED": 5551
+        },
+        "taskModeAddedBytes": -62
+      },
+      {
+        "scenario": "custom-trigger-reopens-passed-lane",
+        "step": 47,
+        "route": "BLOCKED/record-reviewer-delegation-started/custom-quality",
+        "metric": "timeline_bytes",
+        "oldObserved": 397263,
+        "observed": 422856,
+        "previousExpected": 397269,
+        "expected": 418760,
+        "tolerance": 4096,
+        "previousLimit": 401365,
+        "limit": 422856,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The matched single walks read the same input files with the same counts. The itemized authenticated timeline-event differences and the measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 173,
+          "REVIEW_PHASE_STARTED": 1001,
+          "REVIEWER_DELEGATION_ROUTED": 1265,
+          "REVIEW_RECORDED": 5551
+        },
+        "taskModeAddedBytes": -62
+      },
+      {
+        "scenario": "custom-trigger-reopens-passed-lane",
+        "step": 48,
+        "route": "BLOCKED/complete-reviewer-launch/custom-quality",
+        "metric": "timeline_bytes",
+        "oldObserved": 400219,
+        "observed": 425812,
+        "previousExpected": 400225,
+        "expected": 421716,
+        "tolerance": 4096,
+        "previousLimit": 404321,
+        "limit": 425812,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The matched single walks read the same input files with the same counts. The itemized authenticated timeline-event differences and the measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 173,
+          "REVIEW_PHASE_STARTED": 1001,
+          "REVIEWER_DELEGATION_ROUTED": 1265,
+          "REVIEW_RECORDED": 5551
+        },
+        "taskModeAddedBytes": -62
+      },
+      {
+        "scenario": "custom-trigger-reopens-passed-lane",
+        "step": 49,
+        "route": "BLOCKED/record-review-result/custom-quality",
+        "metric": "timeline_bytes",
+        "oldObserved": 407545,
+        "observed": 433138,
+        "previousExpected": 407551,
+        "expected": 429042,
+        "tolerance": 4096,
+        "previousLimit": 411647,
+        "limit": 433138,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The matched single walks read the same input files with the same counts. The itemized authenticated timeline-event differences and the measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 173,
+          "REVIEW_PHASE_STARTED": 1001,
+          "REVIEWER_DELEGATION_ROUTED": 1265,
+          "REVIEW_RECORDED": 5551
+        },
+        "taskModeAddedBytes": -62
+      },
+      {
+        "scenario": "coverage-review-follow-ups",
+        "step": 26,
+        "route": "BLOCKED/materialize-review-follow-up-tasks/code",
+        "metric": "timeline_bytes",
+        "oldObserved": 226135,
+        "observed": 240348,
+        "previousExpected": 226135,
+        "expected": 236252,
+        "tolerance": 4096,
+        "previousLimit": 230231,
+        "limit": 240348,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_PASSED": 85,
+          "REVIEW_PHASE_STARTED": 182,
+          "REVIEWER_DELEGATION_ROUTED": 506,
+          "REVIEW_RECORDED": 3040
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "test-failed-manifest-under-tests",
+        "step": 37,
+        "route": "BLOCKED/build-review-context/dependency",
+        "metric": "timeline_bytes",
+        "oldObserved": 312472,
+        "observed": 335764,
+        "previousExpected": 311890,
+        "expected": 331086,
+        "tolerance": 4678,
+        "previousLimit": 316568,
+        "limit": 335764,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline inputs with the same counts. Itemized authenticated event and task-mode byte differences sum exactly to the later measured maximum. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 170,
+          "REVIEW_PHASE_STARTED": 455,
+          "REVIEWER_DELEGATION_ROUTED": 759,
+          "REVIEW_RECORDED": 3961
+        },
+        "taskModeAddedBytes": 282,
+        "priorMeasurements": [
+          {
+            "scenario": "dependency-failed-small-production-fix",
+            "step": 37,
+            "oldObserved": 311893,
+            "observed": 335209,
+            "eventTypeDeltas": {
+              "PREFLIGHT_CLASSIFIED": 7713,
+              "COMPILE_GATE_PASSED": 9952,
+              "FULL_SUITE_VALIDATION_PASSED": 164,
+              "REVIEW_PHASE_STARTED": 455,
+              "REVIEWER_DELEGATION_ROUTED": 759,
+              "REVIEW_RECORDED": 3991
+            },
+            "taskModeAddedBytes": 282,
+            "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase."
+          }
+        ],
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 0,
+          "restartElapsed": 0,
+          "suiteDuration": 0,
+          "suiteDurationHistory": 0
+        }
+      },
+      {
+        "scenario": "test-failed-manifest-under-tests",
+        "step": 38,
+        "route": "BLOCKED/record-review-routing/dependency",
+        "metric": "timeline_bytes",
+        "oldObserved": 316123,
+        "observed": 339506,
+        "previousExpected": 315541,
+        "expected": 334828,
+        "tolerance": 4678,
+        "previousLimit": 320219,
+        "limit": 339506,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline inputs with the same counts. Itemized authenticated event and task-mode byte differences sum exactly to the later measured maximum. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 170,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 759,
+          "REVIEW_RECORDED": 3961
+        },
+        "taskModeAddedBytes": 282,
+        "priorMeasurements": [
+          {
+            "scenario": "dependency-failed-small-production-fix",
+            "step": 38,
+            "oldObserved": 315544,
+            "observed": 338951,
+            "eventTypeDeltas": {
+              "PREFLIGHT_CLASSIFIED": 7713,
+              "COMPILE_GATE_PASSED": 9952,
+              "FULL_SUITE_VALIDATION_PASSED": 164,
+              "REVIEW_PHASE_STARTED": 546,
+              "REVIEWER_DELEGATION_ROUTED": 759,
+              "REVIEW_RECORDED": 3991
+            },
+            "taskModeAddedBytes": 282,
+            "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase."
+          }
+        ],
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 0,
+          "restartElapsed": 0,
+          "suiteDuration": 0,
+          "suiteDurationHistory": 0
+        }
+      },
+      {
+        "scenario": "test-failed-manifest-under-tests",
+        "step": 39,
+        "route": "BLOCKED/prepare-reviewer-launch/dependency",
+        "metric": "timeline_bytes",
+        "oldObserved": 316924,
+        "observed": 340560,
+        "previousExpected": 316342,
+        "expected": 335882,
+        "tolerance": 4678,
+        "previousLimit": 321020,
+        "limit": 340560,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline inputs with the same counts. Itemized authenticated event and task-mode byte differences sum exactly to the later measured maximum. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 170,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3961
+        },
+        "taskModeAddedBytes": 282,
+        "priorMeasurements": [
+          {
+            "scenario": "dependency-failed-small-production-fix",
+            "step": 39,
+            "oldObserved": 316345,
+            "observed": 340005,
+            "eventTypeDeltas": {
+              "PREFLIGHT_CLASSIFIED": 7713,
+              "COMPILE_GATE_PASSED": 9952,
+              "FULL_SUITE_VALIDATION_PASSED": 164,
+              "REVIEW_PHASE_STARTED": 546,
+              "REVIEWER_DELEGATION_ROUTED": 1012,
+              "REVIEW_RECORDED": 3991
+            },
+            "taskModeAddedBytes": 282,
+            "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase."
+          }
+        ],
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 0,
+          "restartElapsed": 0,
+          "suiteDuration": 0,
+          "suiteDurationHistory": 0
+        }
+      },
+      {
+        "scenario": "test-failed-manifest-under-tests",
+        "step": 40,
+        "route": "BLOCKED/record-reviewer-delegation-started/dependency",
+        "metric": "timeline_bytes",
+        "oldObserved": 345325,
+        "observed": 368961,
+        "previousExpected": 344745,
+        "expected": 364285,
+        "tolerance": 4676,
+        "previousLimit": 349421,
+        "limit": 368961,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline inputs with the same counts. Itemized authenticated event and task-mode byte differences sum exactly to the later measured maximum. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 170,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3961
+        },
+        "taskModeAddedBytes": 282,
+        "priorMeasurements": [
+          {
+            "scenario": "dependency-failed-small-production-fix",
+            "step": 40,
+            "oldObserved": 344748,
+            "observed": 368408,
+            "eventTypeDeltas": {
+              "PREFLIGHT_CLASSIFIED": 7713,
+              "COMPILE_GATE_PASSED": 9952,
+              "FULL_SUITE_VALIDATION_PASSED": 164,
+              "REVIEW_PHASE_STARTED": 546,
+              "REVIEWER_DELEGATION_ROUTED": 1012,
+              "REVIEW_RECORDED": 3991
+            },
+            "taskModeAddedBytes": 282,
+            "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase."
+          }
+        ],
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 0,
+          "restartElapsed": 0,
+          "suiteDuration": 0,
+          "suiteDurationHistory": 0
+        }
+      },
+      {
+        "scenario": "test-failed-manifest-under-tests",
+        "step": 41,
+        "route": "BLOCKED/complete-reviewer-launch/dependency",
+        "metric": "timeline_bytes",
+        "oldObserved": 348243,
+        "observed": 371879,
+        "previousExpected": 347664,
+        "expected": 367204,
+        "tolerance": 4675,
+        "previousLimit": 352339,
+        "limit": 371879,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline inputs with the same counts. Itemized authenticated event and task-mode byte differences sum exactly to the later measured maximum. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 170,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3961
+        },
+        "taskModeAddedBytes": 282,
+        "priorMeasurements": [
+          {
+            "scenario": "dependency-failed-small-production-fix",
+            "step": 41,
+            "oldObserved": 347667,
+            "observed": 371327,
+            "eventTypeDeltas": {
+              "PREFLIGHT_CLASSIFIED": 7713,
+              "COMPILE_GATE_PASSED": 9952,
+              "FULL_SUITE_VALIDATION_PASSED": 164,
+              "REVIEW_PHASE_STARTED": 546,
+              "REVIEWER_DELEGATION_ROUTED": 1012,
+              "REVIEW_RECORDED": 3991
+            },
+            "taskModeAddedBytes": 282,
+            "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase."
+          }
+        ],
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 0,
+          "restartElapsed": 0,
+          "suiteDuration": 0,
+          "suiteDurationHistory": 0
+        }
+      },
+      {
+        "scenario": "test-failed-manifest-under-tests",
+        "step": 42,
+        "route": "BLOCKED/record-review-result/dependency",
+        "metric": "timeline_bytes",
+        "oldObserved": 356767,
+        "observed": 380403,
+        "previousExpected": 356233,
+        "expected": 375773,
+        "tolerance": 4630,
+        "previousLimit": 360863,
+        "limit": 380403,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline inputs with the same counts. Itemized authenticated event and task-mode byte differences sum exactly to the later measured maximum. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 170,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3961
+        },
+        "taskModeAddedBytes": 282,
+        "priorMeasurements": [
+          {
+            "scenario": "dependency-failed-small-production-fix",
+            "step": 42,
+            "oldObserved": 356236,
+            "observed": 379896,
+            "eventTypeDeltas": {
+              "PREFLIGHT_CLASSIFIED": 7713,
+              "COMPILE_GATE_PASSED": 9952,
+              "FULL_SUITE_VALIDATION_PASSED": 164,
+              "REVIEW_PHASE_STARTED": 546,
+              "REVIEWER_DELEGATION_ROUTED": 1012,
+              "REVIEW_RECORDED": 3991
+            },
+            "taskModeAddedBytes": 282,
+            "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase."
+          }
+        ],
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 0,
+          "restartElapsed": 0,
+          "suiteDuration": 0,
+          "suiteDurationHistory": 0
+        }
+      },
+      {
+        "scenario": "dependency-failed-small-production-fix",
+        "step": 27,
+        "route": "BLOCKED/restart-review-cycle/dependency",
+        "metric": "timeline_bytes",
+        "oldObserved": 180264,
+        "observed": 193908,
+        "previousExpected": 180264,
+        "expected": 189812,
+        "tolerance": 4096,
+        "previousLimit": 184360,
+        "limit": 193908,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_PASSED": 85,
+          "REVIEW_PHASE_STARTED": 182,
+          "REVIEWER_DELEGATION_ROUTED": 506,
+          "REVIEW_RECORDED": 2471
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "db-failed-small-production-fix",
+        "step": 20,
+        "route": "BLOCKED/build-scoped-diff/db",
+        "metric": "timeline_bytes",
+        "oldObserved": 173007,
+        "observed": 185356,
+        "previousExpected": 173007,
+        "expected": 181260,
+        "tolerance": 4096,
+        "previousLimit": 177103,
+        "limit": 185356,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_PASSED": 85,
+          "REVIEW_PHASE_STARTED": 91,
+          "REVIEWER_DELEGATION_ROUTED": 253,
+          "REVIEW_RECORDED": 1520
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "db-failed-small-production-fix",
+        "step": 39,
+        "route": "BLOCKED/record-review-routing/db",
+        "metric": "timeline_bytes",
+        "oldObserved": 314523,
+        "observed": 337893,
+        "previousExpected": 185821,
+        "expected": 205092,
+        "tolerance": 132801,
+        "previousLimit": 318622,
+        "limit": 337893,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite events add 85 hash bytes each; the second duration-history comparison is three bytes shorter, for a net 167.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 167,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 759,
+          "REVIEW_RECORDED": 3951
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "db-failed-small-production-fix",
+        "step": 40,
+        "route": "BLOCKED/prepare-reviewer-launch/db",
+        "metric": "timeline_bytes",
+        "oldObserved": 315300,
+        "observed": 338923,
+        "previousExpected": 186598,
+        "expected": 206122,
+        "tolerance": 132801,
+        "previousLimit": 319399,
+        "limit": 338923,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite events add 85 hash bytes each; the second duration-history comparison is three bytes shorter, for a net 167.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 167,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3951
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "db-failed-small-production-fix",
+        "step": 41,
+        "route": "BLOCKED/record-reviewer-delegation-started/db",
+        "metric": "timeline_bytes",
+        "oldObserved": 343407,
+        "observed": 367030,
+        "previousExpected": 214703,
+        "expected": 234227,
+        "tolerance": 132803,
+        "previousLimit": 347506,
+        "limit": 367030,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite events add 85 hash bytes each; the second duration-history comparison is three bytes shorter, for a net 167.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 167,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3951
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "db-failed-small-production-fix",
+        "step": 42,
+        "route": "BLOCKED/complete-reviewer-launch/db",
+        "metric": "timeline_bytes",
+        "oldObserved": 346254,
+        "observed": 369877,
+        "previousExpected": 217549,
+        "expected": 237073,
+        "tolerance": 132804,
+        "previousLimit": 350353,
+        "limit": 369877,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite events add 85 hash bytes each; the second duration-history comparison is three bytes shorter, for a net 167.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 167,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3951
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "db-failed-small-production-fix",
+        "step": 43,
+        "route": "BLOCKED/record-review-result/db",
+        "metric": "timeline_bytes",
+        "oldObserved": 354651,
+        "observed": 378274,
+        "previousExpected": 227156,
+        "expected": 246680,
+        "tolerance": 131594,
+        "previousLimit": 358750,
+        "limit": 378274,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite events add 85 hash bytes each; the second duration-history comparison is three bytes shorter, for a net 167.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 167,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3951
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "db-failed-small-production-fix",
+        "step": 28,
+        "route": "BLOCKED/restart-review-cycle/db",
+        "metric": "timeline_bytes",
+        "oldObserved": 179534,
+        "observed": 193138,
+        "previousExpected": 179534,
+        "expected": 189042,
+        "tolerance": 4096,
+        "previousLimit": 183630,
+        "limit": 193138,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_PASSED": 85,
+          "REVIEW_PHASE_STARTED": 182,
+          "REVIEWER_DELEGATION_ROUTED": 506,
+          "REVIEW_RECORDED": 2431
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 111,
+        "route": "BLOCKED/implementation",
+        "metric": "timeline_bytes",
+        "oldObserved": 914385,
+        "observed": 982718,
+        "previousExpected": 57191,
+        "expected": 121425,
+        "tolerance": 861293,
+        "previousLimit": 918484,
+        "limit": 982718,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 17997,
+          "COMPILE_GATE_PASSED": 29856,
+          "FULL_SUITE_VALIDATION_PASSED": 514,
+          "REVIEW_PHASE_STARTED": 2002,
+          "REVIEWER_DELEGATION_ROUTED": 3036,
+          "REVIEW_RECORDED": 14646
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 113,
+        "route": "BLOCKED/next-step-effect",
+        "metric": "timeline_bytes",
+        "oldObserved": 914127,
+        "observed": 989907,
+        "previousExpected": 55468,
+        "expected": 127149,
+        "tolerance": 862758,
+        "previousLimit": 918226,
+        "limit": 989907,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts; neither step reads a task-mode snapshot, and the itemized authenticated event differences alone equal the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 514,
+          "REVIEW_PHASE_STARTED": 2184,
+          "REVIEWER_DELEGATION_ROUTED": 3036,
+          "REVIEW_RECORDED": 14646
+        },
+        "taskModeAddedBytes": 0
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 114,
+        "route": "BLOCKED/quality-checklist",
+        "metric": "timeline_bytes",
+        "oldObserved": 939144,
+        "observed": 1015206,
+        "previousExpected": 81939,
+        "expected": 153902,
+        "tolerance": 861304,
+        "previousLimit": 943243,
+        "limit": 1015206,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 514,
+          "REVIEW_PHASE_STARTED": 2184,
+          "REVIEWER_DELEGATION_ROUTED": 3036,
+          "REVIEW_RECORDED": 14646
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 115,
+        "route": "BLOCKED/full-suite-validation",
+        "metric": "timeline_bytes",
+        "oldObserved": 941083,
+        "observed": 1017145,
+        "previousExpected": 123235,
+        "expected": 195198,
+        "tolerance": 821947,
+        "previousLimit": 945182,
+        "limit": 1017145,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 514,
+          "REVIEW_PHASE_STARTED": 2184,
+          "REVIEWER_DELEGATION_ROUTED": 3036,
+          "REVIEW_RECORDED": 14646
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 116,
+        "route": "BLOCKED/build-review-context/code",
+        "metric": "timeline_bytes",
+        "oldObserved": 944849,
+        "observed": 1020998,
+        "previousExpected": 124379,
+        "expected": 196436,
+        "tolerance": 824562,
+        "previousLimit": 948941,
+        "limit": 1020998,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2184,
+          "REVIEWER_DELEGATION_ROUTED": 3036,
+          "REVIEW_RECORDED": 14646
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 117,
+        "route": "BLOCKED/record-review-routing/code",
+        "metric": "timeline_bytes",
+        "oldObserved": 948438,
+        "observed": 1024678,
+        "previousExpected": 125102,
+        "expected": 197250,
+        "tolerance": 827428,
+        "previousLimit": 952530,
+        "limit": 1024678,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2275,
+          "REVIEWER_DELEGATION_ROUTED": 3036,
+          "REVIEW_RECORDED": 14646
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 118,
+        "route": "BLOCKED/prepare-reviewer-launch/code",
+        "metric": "timeline_bytes",
+        "oldObserved": 949222,
+        "observed": 1025715,
+        "previousExpected": 125885,
+        "expected": 198286,
+        "tolerance": 827429,
+        "previousLimit": 953314,
+        "limit": 1025715,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2275,
+          "REVIEWER_DELEGATION_ROUTED": 3289,
+          "REVIEW_RECORDED": 14646
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 119,
+        "route": "BLOCKED/record-reviewer-delegation-started/code",
+        "metric": "timeline_bytes",
+        "oldObserved": 977407,
+        "observed": 1053900,
+        "previousExpected": 154064,
+        "expected": 226465,
+        "tolerance": 827435,
+        "previousLimit": 981499,
+        "limit": 1053900,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2275,
+          "REVIEWER_DELEGATION_ROUTED": 3289,
+          "REVIEW_RECORDED": 14646
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 120,
+        "route": "BLOCKED/complete-reviewer-launch/code",
+        "metric": "timeline_bytes",
+        "oldObserved": 980273,
+        "observed": 1056766,
+        "previousExpected": 156928,
+        "expected": 229329,
+        "tolerance": 827437,
+        "previousLimit": 984365,
+        "limit": 1056766,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2275,
+          "REVIEWER_DELEGATION_ROUTED": 3289,
+          "REVIEW_RECORDED": 14646
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 121,
+        "route": "BLOCKED/record-review-result/code",
+        "metric": "timeline_bytes",
+        "oldObserved": 989401,
+        "observed": 1065894,
+        "previousExpected": 166028,
+        "expected": 238429,
+        "tolerance": 827465,
+        "previousLimit": 993493,
+        "limit": 1065894,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2275,
+          "REVIEWER_DELEGATION_ROUTED": 3289,
+          "REVIEW_RECORDED": 14646
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 122,
+        "route": "BLOCKED/build-review-context/test",
+        "metric": "timeline_bytes",
+        "oldObserved": 998134,
+        "observed": 1076147,
+        "previousExpected": 228674,
+        "expected": 302595,
+        "tolerance": 773552,
+        "previousLimit": 1002226,
+        "limit": 1076147,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2275,
+          "REVIEWER_DELEGATION_ROUTED": 3289,
+          "REVIEW_RECORDED": 16166
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 123,
+        "route": "BLOCKED/record-review-routing/test",
+        "metric": "timeline_bytes",
+        "oldObserved": 1001723,
+        "observed": 1079827,
+        "previousExpected": 232223,
+        "expected": 306235,
+        "tolerance": 773592,
+        "previousLimit": 1005815,
+        "limit": 1079827,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2366,
+          "REVIEWER_DELEGATION_ROUTED": 3289,
+          "REVIEW_RECORDED": 16166
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 124,
+        "route": "BLOCKED/prepare-reviewer-launch/test",
+        "metric": "timeline_bytes",
+        "oldObserved": 1002507,
+        "observed": 1080864,
+        "previousExpected": 233006,
+        "expected": 307271,
+        "tolerance": 773593,
+        "previousLimit": 1006599,
+        "limit": 1080864,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2366,
+          "REVIEWER_DELEGATION_ROUTED": 3542,
+          "REVIEW_RECORDED": 16166
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 125,
+        "route": "BLOCKED/record-reviewer-delegation-started/test",
+        "metric": "timeline_bytes",
+        "oldObserved": 1030692,
+        "observed": 1109049,
+        "previousExpected": 261185,
+        "expected": 335450,
+        "tolerance": 773599,
+        "previousLimit": 1034784,
+        "limit": 1109049,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2366,
+          "REVIEWER_DELEGATION_ROUTED": 3542,
+          "REVIEW_RECORDED": 16166
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 126,
+        "route": "BLOCKED/complete-reviewer-launch/test",
+        "metric": "timeline_bytes",
+        "oldObserved": 1033558,
+        "observed": 1111915,
+        "previousExpected": 264049,
+        "expected": 338314,
+        "tolerance": 773601,
+        "previousLimit": 1037650,
+        "limit": 1111915,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2366,
+          "REVIEWER_DELEGATION_ROUTED": 3542,
+          "REVIEW_RECORDED": 16166
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 127,
+        "route": "BLOCKED/record-review-result/test",
+        "metric": "timeline_bytes",
+        "oldObserved": 1042033,
+        "observed": 1120390,
+        "previousExpected": 273094,
+        "expected": 347359,
+        "tolerance": 773031,
+        "previousLimit": 1046125,
+        "limit": 1120390,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2366,
+          "REVIEWER_DELEGATION_ROUTED": 3542,
+          "REVIEW_RECORDED": 16166
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 112,
+        "route": "BLOCKED/restart-review-cycle/test",
+        "metric": "timeline_bytes",
+        "oldObserved": 867259,
+        "observed": 935592,
+        "previousExpected": 209909,
+        "expected": 274143,
+        "tolerance": 661449,
+        "previousLimit": 871358,
+        "limit": 935592,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 17997,
+          "COMPILE_GATE_PASSED": 29856,
+          "FULL_SUITE_VALIDATION_PASSED": 514,
+          "REVIEW_PHASE_STARTED": 2002,
+          "REVIEWER_DELEGATION_ROUTED": 3036,
+          "REVIEW_RECORDED": 14646
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 128,
+        "route": "BLOCKED/required-reviews-check",
+        "metric": "timeline_bytes",
+        "oldObserved": 1051283,
+        "observed": 1131160,
+        "previousExpected": 354269,
+        "expected": 430054,
+        "tolerance": 701106,
+        "previousLimit": 1055375,
+        "limit": 1131160,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2366,
+          "REVIEWER_DELEGATION_ROUTED": 3542,
+          "REVIEW_RECORDED": 17686
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 129,
+        "route": "BLOCKED/project-memory-impact",
+        "metric": "timeline_bytes",
+        "oldObserved": 1057109,
+        "observed": 1136986,
+        "previousExpected": 360125,
+        "expected": 435910,
+        "tolerance": 701076,
+        "previousLimit": 1061201,
+        "limit": 1136986,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2366,
+          "REVIEWER_DELEGATION_ROUTED": 3542,
+          "REVIEW_RECORDED": 17686
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 130,
+        "route": "BLOCKED/doc-impact-gate",
+        "metric": "timeline_bytes",
+        "oldObserved": 1059748,
+        "observed": 1139625,
+        "previousExpected": 362779,
+        "expected": 438564,
+        "tolerance": 701061,
+        "previousLimit": 1063840,
+        "limit": 1139625,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2366,
+          "REVIEWER_DELEGATION_ROUTED": 3542,
+          "REVIEW_RECORDED": 17686
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 131,
+        "route": "BLOCKED/completion-gate",
+        "metric": "timeline_bytes",
+        "oldObserved": 1061413,
+        "observed": 1141290,
+        "previousExpected": 364404,
+        "expected": 440189,
+        "tolerance": 701101,
+        "previousLimit": 1065505,
+        "limit": 1141290,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2366,
+          "REVIEWER_DELEGATION_ROUTED": 3542,
+          "REVIEW_RECORDED": 17686
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "long-production-remediation",
+        "step": 132,
+        "route": "DONE/(done)",
+        "metric": "timeline_bytes",
+        "oldObserved": 992102,
+        "observed": 1071697,
+        "previousExpected": 305277,
+        "expected": 380780,
+        "tolerance": 690917,
+        "previousLimit": 996194,
+        "limit": 1071697,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts; neither step reads a task-mode snapshot, and the itemized authenticated event differences alone equal the observed increase. Seven suite artifact hashes add 595 bytes; measured duration-comparison number widths add six bytes.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 20568,
+          "COMPILE_GATE_PASSED": 34832,
+          "FULL_SUITE_VALIDATION_PASSED": 601,
+          "REVIEW_PHASE_STARTED": 2366,
+          "REVIEWER_DELEGATION_ROUTED": 3542,
+          "REVIEW_RECORDED": 17686
+        },
+        "taskModeAddedBytes": 0
+      },
+      {
+        "scenario": "coverage-parent-aggregate-follow-up",
+        "step": 100,
+        "state": "native-child-tree",
+        "route": "DECOMPOSED/next-step",
+        "metric": "timeline_bytes",
+        "oldObserved": 535513,
+        "observed": 576236,
+        "previousLimit": 539604,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The parent and two child histories are each read once, with unchanged input identities. Their differences are 5142 + 17792 + 17789 = 40723 bytes. The second child has three fewer numeric sign bytes: its old full-suite duration comparison records -35 in three fields, while the current walk records +25. The remaining event growth is the authenticated policy, preflight, suite, reviewer input and baseline provenance content itemized for parent acceptance.",
+        "breakdown": {
+          "parentEvents": 5142,
+          "firstChild": 17792,
+          "secondChild": 17789,
+          "previousSecondChild": 17792,
+          "oldDurationDifferenceFields": [
+            "-35",
+            "-35",
+            "-35"
+          ],
+          "newDurationDifferenceFields": [
+            "25",
+            "25",
+            "25"
+          ]
+        },
+        "previousExpected": 535508,
+        "expected": 572140,
+        "tolerance": 4096,
+        "limit": 576236
+      },
+      {
+        "scenario": "coverage-full-suite-wip-restoration",
+        "step": 117,
+        "state": "full-suite-child-tree",
+        "route": "DECOMPOSED/parent-audit",
+        "metric": "timeline_bytes",
+        "oldObserved": 648896,
+        "observed": 698552,
+        "previousLimit": 652980,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "The parent and both repair-child timelines are each read once. Matched parent event lengths add 14013 bytes; child F1 and F2 add 17820 and 17823, for exactly 49656. Child deltas are independently isolated at steps 55 and 97 by subtracting the unchanged parent input delta 10203 and task-mode delta 282. Four seven-path reviewer-proof/baseline additions use one extra character in each F1/F2 task ID compared with the previously itemized T-WALK-1 child (28 bytes per child). Three additional signed duration-comparison characters distinguish F2; parent suite duration widths account for its 82-byte rather than 85-byte hash-event increment.",
+        "breakdown": {
+          "parentEvents": 14013,
+          "parentEventTypeDeltas": {
+            "PREFLIGHT_CLASSIFIED": 5142,
+            "COMPILE_GATE_PASSED": 4976,
+            "FULL_SUITE_VALIDATION_FAILED": 85,
+            "FULL_SUITE_VALIDATION_PASSED": 82,
+            "REVIEW_PHASE_STARTED": 182,
+            "REVIEWER_DELEGATION_ROUTED": 506,
+            "REVIEW_RECORDED": 3040
+          },
+          "firstChild": 17820,
+          "secondChild": 17823,
+          "priorParentDelta": 10203,
+          "taskModeDelta": 282,
+          "childStepDeltas": [
+            28305,
+            28308
+          ],
+          "extraTaskIdCharacters": 28,
+          "childDurationSignBytes": 3
+        },
+        "previousExpected": 648884,
+        "expected": 694456,
+        "tolerance": 4096,
+        "limit": 698552
+      },
+      {
+        "scenario": "parallel-infra-fix-keeps-test",
+        "step": 39,
+        "route": "BLOCKED/build-review-context/infra",
+        "metric": "timeline_bytes",
+        "oldObserved": 379356,
+        "observed": 402759,
+        "previousExpected": 311287,
+        "expected": 330597,
+        "tolerance": 72162,
+        "previousLimit": 383449,
+        "limit": 402759,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite hashes add 170 bytes; duration-history numeric widths reduce the other event bytes by six.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 164,
+          "REVIEW_PHASE_STARTED": 819,
+          "REVIEWER_DELEGATION_ROUTED": 759,
+          "REVIEW_RECORDED": 3966
+        },
+        "taskModeAddedBytes": 30
+      },
+      {
+        "scenario": "parallel-infra-fix-keeps-test",
+        "step": 40,
+        "route": "BLOCKED/record-review-routing/infra",
+        "metric": "timeline_bytes",
+        "oldObserved": 382940,
+        "observed": 406434,
+        "previousExpected": 314871,
+        "expected": 334272,
+        "tolerance": 72162,
+        "previousLimit": 387033,
+        "limit": 406434,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite hashes add 170 bytes; duration-history numeric widths reduce the other event bytes by six.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 164,
+          "REVIEW_PHASE_STARTED": 910,
+          "REVIEWER_DELEGATION_ROUTED": 759,
+          "REVIEW_RECORDED": 3966
+        },
+        "taskModeAddedBytes": 30
+      },
+      {
+        "scenario": "parallel-infra-fix-keeps-test",
+        "step": 41,
+        "route": "BLOCKED/prepare-reviewer-launch/infra",
+        "metric": "timeline_bytes",
+        "oldObserved": 383726,
+        "observed": 407473,
+        "previousExpected": 315657,
+        "expected": 335311,
+        "tolerance": 72162,
+        "previousLimit": 387819,
+        "limit": 407473,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite hashes add 170 bytes; duration-history numeric widths reduce the other event bytes by six.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 164,
+          "REVIEW_PHASE_STARTED": 910,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3966
+        },
+        "taskModeAddedBytes": 30
+      },
+      {
+        "scenario": "parallel-infra-fix-keeps-test",
+        "step": 42,
+        "route": "BLOCKED/record-reviewer-delegation-started/infra",
+        "metric": "timeline_bytes",
+        "oldObserved": 411942,
+        "observed": 435689,
+        "previousExpected": 343875,
+        "expected": 363529,
+        "tolerance": 72160,
+        "previousLimit": 416035,
+        "limit": 435689,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite hashes add 170 bytes; duration-history numeric widths reduce the other event bytes by six.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 164,
+          "REVIEW_PHASE_STARTED": 910,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3966
+        },
+        "taskModeAddedBytes": 30
+      },
+      {
+        "scenario": "parallel-infra-fix-keeps-test",
+        "step": 43,
+        "route": "BLOCKED/complete-reviewer-launch/infra",
+        "metric": "timeline_bytes",
+        "oldObserved": 414815,
+        "observed": 438562,
+        "previousExpected": 346749,
+        "expected": 366403,
+        "tolerance": 72159,
+        "previousLimit": 418908,
+        "limit": 438562,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite hashes add 170 bytes; duration-history numeric widths reduce the other event bytes by six.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 164,
+          "REVIEW_PHASE_STARTED": 910,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3966
+        },
+        "taskModeAddedBytes": 30
+      },
+      {
+        "scenario": "parallel-infra-fix-keeps-test",
+        "step": 44,
+        "route": "BLOCKED/record-review-result/infra",
+        "metric": "timeline_bytes",
+        "oldObserved": 423827,
+        "observed": 447574,
+        "previousExpected": 355191,
+        "expected": 374845,
+        "tolerance": 72729,
+        "previousLimit": 427920,
+        "limit": 447574,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite hashes add 170 bytes; duration-history numeric widths reduce the other event bytes by six.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 164,
+          "REVIEW_PHASE_STARTED": 910,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3966
+        },
+        "taskModeAddedBytes": 30
+      },
+      {
+        "scenario": "parallel-infra-fix-keeps-test",
+        "step": 33,
+        "route": "BLOCKED/restart-review-cycle/infra",
+        "metric": "timeline_bytes",
+        "oldObserved": 211405,
+        "observed": 226636,
+        "previousExpected": 211405,
+        "expected": 222540,
+        "tolerance": 4096,
+        "previousLimit": 215501,
+        "limit": 226636,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_PASSED": 85,
+          "REVIEW_PHASE_STARTED": 273,
+          "REVIEWER_DELEGATION_ROUTED": 759,
+          "REVIEW_RECORDED": 3966
+        },
+        "taskModeAddedBytes": 30
+      },
+      {
+        "scenario": "refactor-failed-small-production-fix",
+        "step": 20,
+        "route": "BLOCKED/build-scoped-diff/refactor",
+        "metric": "timeline_bytes",
+        "oldObserved": 173086,
+        "observed": 185435,
+        "previousExpected": 173086,
+        "expected": 181339,
+        "tolerance": 4096,
+        "previousLimit": 177182,
+        "limit": 185435,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_PASSED": 85,
+          "REVIEW_PHASE_STARTED": 91,
+          "REVIEWER_DELEGATION_ROUTED": 253,
+          "REVIEW_RECORDED": 1520
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "refactor-failed-small-production-fix",
+        "step": 38,
+        "route": "BLOCKED/build-review-context/refactor",
+        "metric": "timeline_bytes",
+        "oldObserved": 311694,
+        "observed": 335003,
+        "previousExpected": 311697,
+        "expected": 330907,
+        "tolerance": 4096,
+        "previousLimit": 315793,
+        "limit": 335003,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite hashes add 170 bytes; duration-history numeric widths reduce the other event bytes by three.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 167,
+          "REVIEW_PHASE_STARTED": 455,
+          "REVIEWER_DELEGATION_ROUTED": 759,
+          "REVIEW_RECORDED": 3981
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "refactor-failed-small-production-fix",
+        "step": 39,
+        "route": "BLOCKED/record-review-routing/refactor",
+        "metric": "timeline_bytes",
+        "oldObserved": 315323,
+        "observed": 338723,
+        "previousExpected": 315326,
+        "expected": 334627,
+        "tolerance": 4096,
+        "previousLimit": 319422,
+        "limit": 338723,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite hashes add 170 bytes; duration-history numeric widths reduce the other event bytes by three.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 167,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 759,
+          "REVIEW_RECORDED": 3981
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "refactor-failed-small-production-fix",
+        "step": 40,
+        "route": "BLOCKED/prepare-reviewer-launch/refactor",
+        "metric": "timeline_bytes",
+        "oldObserved": 316118,
+        "observed": 339771,
+        "previousExpected": 316121,
+        "expected": 335675,
+        "tolerance": 4096,
+        "previousLimit": 320217,
+        "limit": 339771,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite hashes add 170 bytes; duration-history numeric widths reduce the other event bytes by three.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 167,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3981
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "refactor-failed-small-production-fix",
+        "step": 41,
+        "route": "BLOCKED/record-reviewer-delegation-started/refactor",
+        "metric": "timeline_bytes",
+        "oldObserved": 344447,
+        "observed": 368100,
+        "previousExpected": 344450,
+        "expected": 364004,
+        "tolerance": 4096,
+        "previousLimit": 348546,
+        "limit": 368100,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite hashes add 170 bytes; duration-history numeric widths reduce the other event bytes by three.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 167,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3981
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "refactor-failed-small-production-fix",
+        "step": 42,
+        "route": "BLOCKED/complete-reviewer-launch/refactor",
+        "metric": "timeline_bytes",
+        "oldObserved": 347348,
+        "observed": 371001,
+        "previousExpected": 347351,
+        "expected": 366905,
+        "tolerance": 4096,
+        "previousLimit": 351447,
+        "limit": 371001,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite hashes add 170 bytes; duration-history numeric widths reduce the other event bytes by three.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 167,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3981
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "refactor-failed-small-production-fix",
+        "step": 43,
+        "route": "BLOCKED/record-review-result/refactor",
+        "metric": "timeline_bytes",
+        "oldObserved": 356205,
+        "observed": 379858,
+        "previousExpected": 356208,
+        "expected": 375762,
+        "tolerance": 4096,
+        "previousLimit": 360304,
+        "limit": 379858,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. Two suite hashes add 170 bytes; duration-history numeric widths reduce the other event bytes by three.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 167,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 3981
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "refactor-failed-small-production-fix",
+        "step": 28,
+        "route": "BLOCKED/restart-review-cycle/refactor",
+        "metric": "timeline_bytes",
+        "oldObserved": 180117,
+        "observed": 193751,
+        "previousExpected": 180117,
+        "expected": 189655,
+        "tolerance": 4096,
+        "previousLimit": 184213,
+        "limit": 193751,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_PASSED": 85,
+          "REVIEW_PHASE_STARTED": 182,
+          "REVIEWER_DELEGATION_ROUTED": 506,
+          "REVIEW_RECORDED": 2461
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "security-failed-fixed-in-source",
+        "step": 29,
+        "route": "BLOCKED/restart-review-cycle/security",
+        "metric": "timeline_bytes",
+        "oldObserved": 187368,
+        "observed": 201005,
+        "previousExpected": 187368,
+        "expected": 196909,
+        "tolerance": 4096,
+        "previousLimit": 191464,
+        "limit": 201005,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline and task-mode inputs with the same event order and counts. Authenticated policy, preflight, suite, context, criteria and review-result event additions plus the measured 282-byte task-mode change account for the increase. Three additional bytes are existing selected-test identity fields: the old NTFS inode has 17 digits and the new inode 18, once in INTERMEDIATE_COMMAND_STARTED and twice in INTERMEDIATE_COMMAND_RUN (1af29645).",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "INTERMEDIATE_COMMAND_STARTED": 1,
+          "INTERMEDIATE_COMMAND_RUN": 2,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_PASSED": 85,
+          "REVIEW_PHASE_STARTED": 182,
+          "REVIEWER_DELEGATION_ROUTED": 506,
+          "REVIEW_RECORDED": 2461
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "profile-strict-decomposition",
+        "step": 10,
+        "route": "BLOCKED/record-strict-decomposition-decision",
+        "metric": "timeline_bytes",
+        "oldObserved": 81942,
+        "observed": 87366,
+        "previousExpected": 81942,
+        "expected": 83270,
+        "tolerance": 4096,
+        "previousLimit": 86038,
+        "limit": 87366,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "security-word-repeats-passed-security",
+        "step": 20,
+        "route": "BLOCKED/build-scoped-diff/security",
+        "metric": "timeline_bytes",
+        "oldObserved": 173085,
+        "observed": 185434,
+        "previousExpected": 173085,
+        "expected": 181338,
+        "tolerance": 4096,
+        "previousLimit": 177181,
+        "limit": 185434,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 5142,
+          "COMPILE_GATE_PASSED": 4976,
+          "FULL_SUITE_VALIDATION_PASSED": 85,
+          "REVIEW_PHASE_STARTED": 91,
+          "REVIEWER_DELEGATION_ROUTED": 253,
+          "REVIEW_RECORDED": 1520
+        },
+        "taskModeAddedBytes": 282
+      },
+      {
+        "scenario": "test-failed-fixed-in-security-file",
+        "step": 48,
+        "route": "BLOCKED/record-review-routing/security",
+        "metric": "timeline_bytes",
+        "oldObserved": 352366,
+        "observed": 377468,
+        "previousExpected": 239007,
+        "expected": 260021,
+        "tolerance": 117447,
+        "previousLimit": 356454,
+        "limit": 377468,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline inputs with the same counts. Itemized authenticated event and task-mode byte differences sum exactly to the later measured maximum. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "INTERMEDIATE_COMMAND_STARTED": 2,
+          "INTERMEDIATE_COMMAND_RUN": 4,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 172,
+          "REVIEW_PHASE_STARTED": 455,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 5509,
+          "REVIEW_CYCLE_RESTARTED": 1
+        },
+        "taskModeAddedBytes": 282,
+        "priorMeasurements": [
+          {
+            "scenario": "security-word-repeats-passed-security",
+            "step": 45,
+            "oldObserved": 344876,
+            "observed": 370151,
+            "eventTypeDeltas": {
+              "PREFLIGHT_CLASSIFIED": 7713,
+              "COMPILE_GATE_PASSED": 9952,
+              "FULL_SUITE_VALIDATION_PASSED": 170,
+              "REVIEW_PHASE_STARTED": 637,
+              "REVIEWER_DELEGATION_ROUTED": 1012,
+              "REVIEW_RECORDED": 5509
+            },
+            "taskModeAddedBytes": 282,
+            "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase."
+          }
+        ],
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 6,
+          "restartElapsed": 1,
+          "suiteDuration": 1,
+          "suiteDurationHistory": 1
+        }
+      },
+      {
+        "scenario": "test-failed-fixed-in-security-file",
+        "step": 49,
+        "route": "BLOCKED/prepare-reviewer-launch/security",
+        "metric": "timeline_bytes",
+        "oldObserved": 353161,
+        "observed": 378516,
+        "previousExpected": 239802,
+        "expected": 261069,
+        "tolerance": 117447,
+        "previousLimit": 357249,
+        "limit": 378516,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline inputs with the same counts. Itemized authenticated event and task-mode byte differences sum exactly to the later measured maximum. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "INTERMEDIATE_COMMAND_STARTED": 2,
+          "INTERMEDIATE_COMMAND_RUN": 4,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 172,
+          "REVIEW_PHASE_STARTED": 455,
+          "REVIEWER_DELEGATION_ROUTED": 1265,
+          "REVIEW_RECORDED": 5509,
+          "REVIEW_CYCLE_RESTARTED": 1
+        },
+        "taskModeAddedBytes": 282,
+        "priorMeasurements": [
+          {
+            "scenario": "security-word-repeats-passed-security",
+            "step": 46,
+            "oldObserved": 345671,
+            "observed": 371199,
+            "eventTypeDeltas": {
+              "PREFLIGHT_CLASSIFIED": 7713,
+              "COMPILE_GATE_PASSED": 9952,
+              "FULL_SUITE_VALIDATION_PASSED": 170,
+              "REVIEW_PHASE_STARTED": 637,
+              "REVIEWER_DELEGATION_ROUTED": 1265,
+              "REVIEW_RECORDED": 5509
+            },
+            "taskModeAddedBytes": 282,
+            "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase."
+          }
+        ],
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 6,
+          "restartElapsed": 1,
+          "suiteDuration": 1,
+          "suiteDurationHistory": 1
+        }
+      },
+      {
+        "scenario": "test-failed-fixed-in-security-file",
+        "step": 50,
+        "route": "BLOCKED/record-reviewer-delegation-started/security",
+        "metric": "timeline_bytes",
+        "oldObserved": 381488,
+        "observed": 406843,
+        "previousExpected": 268129,
+        "expected": 289396,
+        "tolerance": 117447,
+        "previousLimit": 385576,
+        "limit": 406843,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline inputs with the same counts. Itemized authenticated event and task-mode byte differences sum exactly to the later measured maximum. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "INTERMEDIATE_COMMAND_STARTED": 2,
+          "INTERMEDIATE_COMMAND_RUN": 4,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 172,
+          "REVIEW_PHASE_STARTED": 455,
+          "REVIEWER_DELEGATION_ROUTED": 1265,
+          "REVIEW_RECORDED": 5509,
+          "REVIEW_CYCLE_RESTARTED": 1
+        },
+        "taskModeAddedBytes": 282,
+        "priorMeasurements": [
+          {
+            "scenario": "security-word-repeats-passed-security",
+            "step": 47,
+            "oldObserved": 374000,
+            "observed": 399528,
+            "eventTypeDeltas": {
+              "PREFLIGHT_CLASSIFIED": 7713,
+              "COMPILE_GATE_PASSED": 9952,
+              "FULL_SUITE_VALIDATION_PASSED": 170,
+              "REVIEW_PHASE_STARTED": 637,
+              "REVIEWER_DELEGATION_ROUTED": 1265,
+              "REVIEW_RECORDED": 5509
+            },
+            "taskModeAddedBytes": 282,
+            "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase."
+          }
+        ],
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 6,
+          "restartElapsed": 1,
+          "suiteDuration": 1,
+          "suiteDurationHistory": 1
+        }
+      },
+      {
+        "scenario": "test-failed-fixed-in-security-file",
+        "step": 51,
+        "route": "BLOCKED/complete-reviewer-launch/security",
+        "metric": "timeline_bytes",
+        "oldObserved": 384388,
+        "observed": 409743,
+        "previousExpected": 271029,
+        "expected": 292296,
+        "tolerance": 117447,
+        "previousLimit": 388476,
+        "limit": 409743,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline inputs with the same counts. Itemized authenticated event and task-mode byte differences sum exactly to the later measured maximum. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "INTERMEDIATE_COMMAND_STARTED": 2,
+          "INTERMEDIATE_COMMAND_RUN": 4,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 172,
+          "REVIEW_PHASE_STARTED": 455,
+          "REVIEWER_DELEGATION_ROUTED": 1265,
+          "REVIEW_RECORDED": 5509,
+          "REVIEW_CYCLE_RESTARTED": 1
+        },
+        "taskModeAddedBytes": 282,
+        "priorMeasurements": [
+          {
+            "scenario": "security-word-repeats-passed-security",
+            "step": 48,
+            "oldObserved": 376901,
+            "observed": 402429,
+            "eventTypeDeltas": {
+              "PREFLIGHT_CLASSIFIED": 7713,
+              "COMPILE_GATE_PASSED": 9952,
+              "FULL_SUITE_VALIDATION_PASSED": 170,
+              "REVIEW_PHASE_STARTED": 637,
+              "REVIEWER_DELEGATION_ROUTED": 1265,
+              "REVIEW_RECORDED": 5509
+            },
+            "taskModeAddedBytes": 282,
+            "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase."
+          }
+        ],
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 6,
+          "restartElapsed": 1,
+          "suiteDuration": 1,
+          "suiteDurationHistory": 1
+        }
+      },
+      {
+        "scenario": "test-failed-fixed-in-security-file",
+        "step": 52,
+        "route": "BLOCKED/record-review-result/security",
+        "metric": "timeline_bytes",
+        "oldObserved": 392945,
+        "observed": 418300,
+        "previousExpected": 280760,
+        "expected": 302027,
+        "tolerance": 116273,
+        "previousLimit": 397033,
+        "limit": 418300,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline inputs with the same counts. Itemized authenticated event and task-mode byte differences sum exactly to the later measured maximum. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "INTERMEDIATE_COMMAND_STARTED": 2,
+          "INTERMEDIATE_COMMAND_RUN": 4,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 172,
+          "REVIEW_PHASE_STARTED": 455,
+          "REVIEWER_DELEGATION_ROUTED": 1265,
+          "REVIEW_RECORDED": 5509,
+          "REVIEW_CYCLE_RESTARTED": 1
+        },
+        "taskModeAddedBytes": 282,
+        "priorMeasurements": [
+          {
+            "scenario": "security-word-repeats-passed-security",
+            "step": 49,
+            "oldObserved": 385403,
+            "observed": 410931,
+            "eventTypeDeltas": {
+              "PREFLIGHT_CLASSIFIED": 7713,
+              "COMPILE_GATE_PASSED": 9952,
+              "FULL_SUITE_VALIDATION_PASSED": 170,
+              "REVIEW_PHASE_STARTED": 637,
+              "REVIEWER_DELEGATION_ROUTED": 1265,
+              "REVIEW_RECORDED": 5509
+            },
+            "taskModeAddedBytes": 282,
+            "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase."
+          }
+        ],
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 6,
+          "restartElapsed": 1,
+          "suiteDuration": 1,
+          "suiteDurationHistory": 1
+        }
+      },
+      {
+        "scenario": "second-failure-keeps-unaffected-lanes",
+        "step": 74,
+        "route": "BLOCKED/build-review-context/db",
+        "metric": "timeline_bytes",
+        "oldObserved": 570841,
+        "observed": 608712,
+        "previousExpected": 310963,
+        "expected": 344736,
+        "tolerance": 263976,
+        "previousLimit": 574939,
+        "limit": 608712,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 10284,
+          "INTERMEDIATE_COMMAND_STARTED": 3,
+          "INTERMEDIATE_COMMAND_RUN": 6,
+          "COMPILE_GATE_PASSED": 14928,
+          "FULL_SUITE_VALIDATION_PASSED": 250,
+          "REVIEW_PHASE_STARTED": 819,
+          "REVIEWER_DELEGATION_ROUTED": 1771,
+          "REVIEW_RECORDED": 9526,
+          "REVIEW_CYCLE_RESTARTED": 2
+        },
+        "taskModeAddedBytes": 282,
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 9,
+          "restartElapsed": 2,
+          "suiteDuration": 0,
+          "suiteDurationHistory": -5
+        }
+      },
+      {
+        "scenario": "second-failure-keeps-unaffected-lanes",
+        "step": 75,
+        "route": "BLOCKED/build-review-context/security",
+        "metric": "timeline_bytes",
+        "oldObserved": 593216,
+        "observed": 631178,
+        "previousExpected": 311655,
+        "expected": 345519,
+        "tolerance": 285659,
+        "previousLimit": 597314,
+        "limit": 631178,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 10284,
+          "INTERMEDIATE_COMMAND_STARTED": 3,
+          "INTERMEDIATE_COMMAND_RUN": 6,
+          "COMPILE_GATE_PASSED": 14928,
+          "FULL_SUITE_VALIDATION_PASSED": 250,
+          "REVIEW_PHASE_STARTED": 910,
+          "REVIEWER_DELEGATION_ROUTED": 1771,
+          "REVIEW_RECORDED": 9526,
+          "REVIEW_CYCLE_RESTARTED": 2
+        },
+        "taskModeAddedBytes": 282,
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 9,
+          "restartElapsed": 2,
+          "suiteDuration": 0,
+          "suiteDurationHistory": -5
+        }
+      },
+      {
+        "scenario": "second-failure-keeps-unaffected-lanes",
+        "step": 76,
+        "route": "BLOCKED/build-review-context/performance",
+        "metric": "timeline_bytes",
+        "oldObserved": 615793,
+        "observed": 653846,
+        "previousExpected": 174842,
+        "expected": 208797,
+        "tolerance": 445049,
+        "previousLimit": 619891,
+        "limit": 653846,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 10284,
+          "INTERMEDIATE_COMMAND_STARTED": 3,
+          "INTERMEDIATE_COMMAND_RUN": 6,
+          "COMPILE_GATE_PASSED": 14928,
+          "FULL_SUITE_VALIDATION_PASSED": 250,
+          "REVIEW_PHASE_STARTED": 1001,
+          "REVIEWER_DELEGATION_ROUTED": 1771,
+          "REVIEW_RECORDED": 9526,
+          "REVIEW_CYCLE_RESTARTED": 2
+        },
+        "taskModeAddedBytes": 282,
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 9,
+          "restartElapsed": 2,
+          "suiteDuration": 0,
+          "suiteDurationHistory": -5
+        }
+      },
+      {
+        "scenario": "second-failure-keeps-unaffected-lanes",
+        "step": 77,
+        "route": "BLOCKED/record-review-routing/performance",
+        "metric": "timeline_bytes",
+        "oldObserved": 619459,
+        "observed": 657603,
+        "previousExpected": 178480,
+        "expected": 212526,
+        "tolerance": 445077,
+        "previousLimit": 623557,
+        "limit": 657603,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 10284,
+          "INTERMEDIATE_COMMAND_STARTED": 3,
+          "INTERMEDIATE_COMMAND_RUN": 6,
+          "COMPILE_GATE_PASSED": 14928,
+          "FULL_SUITE_VALIDATION_PASSED": 250,
+          "REVIEW_PHASE_STARTED": 1092,
+          "REVIEWER_DELEGATION_ROUTED": 1771,
+          "REVIEW_RECORDED": 9526,
+          "REVIEW_CYCLE_RESTARTED": 2
+        },
+        "taskModeAddedBytes": 282,
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 9,
+          "restartElapsed": 2,
+          "suiteDuration": 0,
+          "suiteDurationHistory": -5
+        }
+      },
+      {
+        "scenario": "second-failure-keeps-unaffected-lanes",
+        "step": 78,
+        "route": "BLOCKED/prepare-reviewer-launch/performance",
+        "metric": "timeline_bytes",
+        "oldObserved": 620264,
+        "observed": 658661,
+        "previousExpected": 179284,
+        "expected": 213583,
+        "tolerance": 445078,
+        "previousLimit": 624362,
+        "limit": 658661,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 10284,
+          "INTERMEDIATE_COMMAND_STARTED": 3,
+          "INTERMEDIATE_COMMAND_RUN": 6,
+          "COMPILE_GATE_PASSED": 14928,
+          "FULL_SUITE_VALIDATION_PASSED": 250,
+          "REVIEW_PHASE_STARTED": 1092,
+          "REVIEWER_DELEGATION_ROUTED": 2024,
+          "REVIEW_RECORDED": 9526,
+          "REVIEW_CYCLE_RESTARTED": 2
+        },
+        "taskModeAddedBytes": 282,
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 9,
+          "restartElapsed": 2,
+          "suiteDuration": 0,
+          "suiteDurationHistory": -5
+        }
+      },
+      {
+        "scenario": "second-failure-keeps-unaffected-lanes",
+        "step": 79,
+        "route": "BLOCKED/record-reviewer-delegation-started/performance",
+        "metric": "timeline_bytes",
+        "oldObserved": 648708,
+        "observed": 687105,
+        "previousExpected": 207722,
+        "expected": 242021,
+        "tolerance": 445084,
+        "previousLimit": 652806,
+        "limit": 687105,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 10284,
+          "INTERMEDIATE_COMMAND_STARTED": 3,
+          "INTERMEDIATE_COMMAND_RUN": 6,
+          "COMPILE_GATE_PASSED": 14928,
+          "FULL_SUITE_VALIDATION_PASSED": 250,
+          "REVIEW_PHASE_STARTED": 1092,
+          "REVIEWER_DELEGATION_ROUTED": 2024,
+          "REVIEW_RECORDED": 9526,
+          "REVIEW_CYCLE_RESTARTED": 2
+        },
+        "taskModeAddedBytes": 282,
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 9,
+          "restartElapsed": 2,
+          "suiteDuration": 0,
+          "suiteDurationHistory": -5
+        }
+      },
+      {
+        "scenario": "second-failure-keeps-unaffected-lanes",
+        "step": 80,
+        "route": "BLOCKED/complete-reviewer-launch/performance",
+        "metric": "timeline_bytes",
+        "oldObserved": 651637,
+        "observed": 690034,
+        "previousExpected": 210649,
+        "expected": 244948,
+        "tolerance": 445086,
+        "previousLimit": 655735,
+        "limit": 690034,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 10284,
+          "INTERMEDIATE_COMMAND_STARTED": 3,
+          "INTERMEDIATE_COMMAND_RUN": 6,
+          "COMPILE_GATE_PASSED": 14928,
+          "FULL_SUITE_VALIDATION_PASSED": 250,
+          "REVIEW_PHASE_STARTED": 1092,
+          "REVIEWER_DELEGATION_ROUTED": 2024,
+          "REVIEW_RECORDED": 9526,
+          "REVIEW_CYCLE_RESTARTED": 2
+        },
+        "taskModeAddedBytes": 282,
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 9,
+          "restartElapsed": 2,
+          "suiteDuration": 0,
+          "suiteDurationHistory": -5
+        }
+      },
+      {
+        "scenario": "second-failure-keeps-unaffected-lanes",
+        "step": 81,
+        "route": "BLOCKED/record-review-result/performance",
+        "metric": "timeline_bytes",
+        "oldObserved": 660153,
+        "observed": 698550,
+        "previousExpected": 219118,
+        "expected": 253417,
+        "tolerance": 445133,
+        "previousLimit": 664251,
+        "limit": 698550,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 10284,
+          "INTERMEDIATE_COMMAND_STARTED": 3,
+          "INTERMEDIATE_COMMAND_RUN": 6,
+          "COMPILE_GATE_PASSED": 14928,
+          "FULL_SUITE_VALIDATION_PASSED": 250,
+          "REVIEW_PHASE_STARTED": 1092,
+          "REVIEWER_DELEGATION_ROUTED": 2024,
+          "REVIEW_RECORDED": 9526,
+          "REVIEW_CYCLE_RESTARTED": 2
+        },
+        "taskModeAddedBytes": 282,
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 9,
+          "restartElapsed": 2,
+          "suiteDuration": 0,
+          "suiteDurationHistory": -5
+        }
+      },
+      {
+        "scenario": "second-failure-keeps-unaffected-lanes",
+        "step": 62,
+        "route": "BLOCKED/restart-review-cycle/performance",
+        "metric": "timeline_bytes",
+        "oldObserved": 436131,
+        "observed": 464504,
+        "previousExpected": 249234,
+        "expected": 273510,
+        "tolerance": 190994,
+        "previousLimit": 440228,
+        "limit": 464504,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "INTERMEDIATE_COMMAND_STARTED": 2,
+          "INTERMEDIATE_COMMAND_RUN": 4,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 167,
+          "REVIEW_PHASE_STARTED": 728,
+          "REVIEWER_DELEGATION_ROUTED": 1518,
+          "REVIEW_RECORDED": 8006,
+          "REVIEW_CYCLE_RESTARTED": 1
+        },
+        "taskModeAddedBytes": 282,
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 6,
+          "restartElapsed": 1,
+          "suiteDuration": 0,
+          "suiteDurationHistory": -3
+        }
+      },
+      {
+        "scenario": "second-failure-keeps-unaffected-lanes",
+        "step": 65,
+        "route": "BLOCKED/project-validation-evidence",
+        "metric": "timeline_bytes",
+        "oldObserved": 506683,
+        "observed": 542604,
+        "previousExpected": 319775,
+        "expected": 351598,
+        "tolerance": 191006,
+        "previousLimit": 510781,
+        "limit": 542604,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734",
+          "1af29645"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 10284,
+          "INTERMEDIATE_COMMAND_STARTED": 2,
+          "INTERMEDIATE_COMMAND_RUN": 4,
+          "COMPILE_GATE_PASSED": 14928,
+          "FULL_SUITE_VALIDATION_PASSED": 167,
+          "REVIEW_PHASE_STARTED": 728,
+          "REVIEWER_DELEGATION_ROUTED": 1518,
+          "REVIEW_RECORDED": 8006,
+          "REVIEW_CYCLE_RESTARTED": 2
+        },
+        "taskModeAddedBytes": 282,
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 6,
+          "restartElapsed": 2,
+          "suiteDuration": 0,
+          "suiteDurationHistory": -3
+        }
+      },
+      {
+        "scenario": "test-then-code-failure-keeps-performance",
+        "step": 44,
+        "route": "BLOCKED/restart-review-cycle/code",
+        "metric": "timeline_bytes",
+        "oldObserved": 318616,
+        "observed": 343225,
+        "previousExpected": 149994,
+        "expected": 170504,
+        "tolerance": 172721,
+        "previousLimit": 322715,
+        "limit": 343225,
+        "commits": [
+          "db501cdc",
+          "04beb599",
+          "057c596c",
+          "d81e1b83",
+          "16760864",
+          "20acd70f",
+          "2d3f7038",
+          "564e3734"
+        ],
+        "reason": "Matched single walks read the same timeline input files with the same counts. The itemized authenticated event differences and independently measured task-mode policy snapshot size change sum exactly to the observed increase. The matched trace also changes the widths of existing selected-case identities, restart elapsed values and suite-duration fields by the separately itemized byte counts; these are measurement-specific, not new reads.",
+        "eventTypeDeltas": {
+          "PREFLIGHT_CLASSIFIED": 7713,
+          "COMPILE_GATE_PASSED": 9952,
+          "FULL_SUITE_VALIDATION_PASSED": 173,
+          "REVIEW_PHASE_STARTED": 546,
+          "REVIEWER_DELEGATION_ROUTED": 1012,
+          "REVIEW_RECORDED": 4931
+        },
+        "taskModeAddedBytes": 282,
+        "variableWidthDeltas": {
+          "selectedCaseIdentity": 0,
+          "restartElapsed": 0,
+          "suiteDuration": 0,
+          "suiteDurationHistory": 3
+        }
+      }
+    ],
+    "additionalSourceReports": "%TEMP%/claude/D--Projects-garda-agent-orchestrator/af25a637-32ad-42b4-969d-120e4c69197c/scratchpad/codex-review/terra-recalibrate-final2-<scenario>"
+  },
+  "release144SnapshotAclCalibration": {
+    "sourceCommit": "eb79654bc064b15ef9c5c4d1cd60910e6a6fbd4e",
+    "previousSourceCommit": "685b5eab098fa6c9f5d706e3ab8d0987e44a04b2",
+    "platform": "win32",
+    "node": "v24.22.1",
+    "seed": 1785881697,
+    "sourceReports": "%TEMP%/claude/D--Projects-garda-agent-orchestrator/af25a637-32ad-42b4-969d-120e4c69197c/scratchpad/codex-review/terra-recalibrate-final2-<scenario>",
+    "previousReport": "%TEMP%/garda-green-sweep-final/full-job-<n>/trace-<scenario>.json",
+    "methodology": "Undisturbed single walks compared at matching scenario and route. Each additional retained preflight or remediation-baseline sibling contributes two identity probes per selected metric in the paired ACL pass. The retained preflight snapshot is created by 057c596c; existing round7CounterCalibration.aclBatchComparison records the same-fixture snapshot absent/present A/B and stack evidence. Each new effective limit is the actual observed value; tolerances and growth declarations are unchanged. Child-tree comparisons include one retained parent snapshot before child preflight, then two retained snapshots; each contributes two native-realpath probes in the unchanged ACL batch. Some final2 reports use the sourceCommit tree plus the uncommitted invocation-scoped task-card and preflight read memoizations in this patch; the recorded event payloads are unchanged by those memoizations. Retained prior run inputs identify the source commit but do not independently attest every unrelated production file; matched counter details and source history provide the attribution.",
+    "changes": [
+      {
+        "route": "BLOCKED/test-first-expected-failure",
+        "metric": "file_probes:lstatSync",
+        "measurements": [
+          {
+            "scenario": "coverage-test-first-current-green",
+            "step": 12,
+            "oldObserved": 539,
+            "observed": 541
+          },
+          {
+            "scenario": "coverage-test-first-red-stale",
+            "step": 12,
+            "oldObserved": 539,
+            "observed": 541
+          }
+        ],
+        "previousExpected": 539,
+        "expected": 541,
+        "tolerance": 0,
+        "previousLimit": 539,
+        "observed": 541,
+        "limit": 541,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/test-first-expected-failure",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "coverage-test-first-current-green",
+            "step": 12,
+            "oldObserved": 497,
+            "observed": 499
+          },
+          {
+            "scenario": "coverage-test-first-red-stale",
+            "step": 12,
+            "oldObserved": 497,
+            "observed": 499
+          }
+        ],
+        "previousExpected": 497,
+        "expected": 499,
+        "tolerance": 0,
+        "previousLimit": 497,
+        "observed": 499,
+        "limit": 499,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/activate-optional-skill",
+        "metric": "file_probes:lstatSync",
+        "measurements": [
+          {
+            "scenario": "coverage-optional-skill-activation",
+            "step": 10,
+            "oldObserved": 536,
+            "observed": 538
+          }
+        ],
+        "previousExpected": 467.5,
+        "expected": 469,
+        "tolerance": 69,
+        "previousLimit": 536.5,
+        "observed": 538,
+        "limit": 538,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/activate-optional-skill",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "coverage-optional-skill-activation",
+            "step": 10,
+            "oldObserved": 503,
+            "observed": 505
+          }
+        ],
+        "previousExpected": 451.5,
+        "expected": 453,
+        "tolerance": 52,
+        "previousLimit": 503.5,
+        "observed": 505,
+        "limit": 505,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/classify-change",
+        "state": "declared-recipe-docs-only",
+        "metric": "file_probes:lstatSync",
+        "measurements": [
+          {
+            "scenario": "coverage-docs-only-validation-conflict",
+            "step": 8,
+            "oldObserved": 579,
+            "observed": 581
+          }
+        ],
+        "previousExpected": 454.5,
+        "expected": 456,
+        "tolerance": 125,
+        "previousLimit": 579.5,
+        "observed": 581,
+        "limit": 581,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/bind-rule-pack-to-preflight",
+        "state": "declared-recipe-docs-only",
+        "metric": "file_probes:lstatSync",
+        "measurements": [
+          {
+            "scenario": "coverage-docs-only-validation-conflict",
+            "step": 10,
+            "oldObserved": 595,
+            "observed": 597
+          }
+        ],
+        "previousExpected": 595,
+        "expected": 597,
+        "tolerance": 0,
+        "previousLimit": 595,
+        "observed": 597,
+        "limit": 597,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/load-rule-pack",
+        "state": "declared-recipe-reviewed",
+        "metric": "file_probes:lstatSync",
+        "measurements": [
+          {
+            "scenario": "coverage-declared-recipe",
+            "step": 10,
+            "oldObserved": 658,
+            "observed": 660
+          }
+        ],
+        "previousExpected": 566,
+        "expected": 568,
+        "tolerance": 92,
+        "previousLimit": 658,
+        "observed": 660,
+        "limit": 660,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/classify-change",
+        "state": "declared-recipe-reviewed",
+        "metric": "file_probes:lstatSync",
+        "measurements": [
+          {
+            "scenario": "coverage-declared-recipe",
+            "step": 8,
+            "oldObserved": 586,
+            "observed": 588
+          }
+        ],
+        "previousExpected": 461,
+        "expected": 463,
+        "tolerance": 125,
+        "previousLimit": 586,
+        "observed": 588,
+        "limit": 588,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/run-intermediate-command",
+        "state": "declared-recipe-reviewed",
+        "metric": "file_probes:lstatSync",
+        "measurements": [
+          {
+            "scenario": "coverage-declared-recipe",
+            "step": 13,
+            "oldObserved": 652,
+            "observed": 654
+          }
+        ],
+        "previousExpected": 652,
+        "expected": 654,
+        "tolerance": 0,
+        "previousLimit": 652,
+        "observed": 654,
+        "limit": 654,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/classify-change",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "quality-checklist-rework",
+            "step": 13,
+            "oldObserved": 473,
+            "observed": 475
+          }
+        ],
+        "previousExpected": 263,
+        "expected": 265,
+        "tolerance": 210,
+        "previousLimit": 473,
+        "observed": 475,
+        "limit": 475,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/bind-rule-pack-to-preflight",
+        "metric": "file_probes:lstatSync",
+        "measurements": [
+          {
+            "scenario": "quality-checklist-rework",
+            "step": 15,
+            "oldObserved": 526,
+            "observed": 528
+          }
+        ],
+        "previousExpected": 481,
+        "expected": 483,
+        "tolerance": 45,
+        "previousLimit": 526,
+        "observed": 528,
+        "limit": 528,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/bind-rule-pack-to-preflight",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "quality-checklist-rework",
+            "step": 15,
+            "oldObserved": 483,
+            "observed": 485
+          }
+        ],
+        "previousExpected": 436,
+        "expected": 438,
+        "tolerance": 47,
+        "previousLimit": 483,
+        "observed": 485,
+        "limit": 485,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "state": "native-child-tree",
+        "route": "BLOCKED/handshake-diagnostics",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "coverage-parent-acceptance",
+            "step": 16,
+            "oldObserved": 272,
+            "observed": 274,
+            "snapshotCount": 1
+          },
+          {
+            "scenario": "coverage-parent-aggregate-follow-up",
+            "step": 16,
+            "oldObserved": 272,
+            "observed": 274,
+            "snapshotCount": 1
+          }
+        ],
+        "previousExpected": 247,
+        "expected": 249,
+        "tolerance": 25,
+        "previousLimit": 272,
+        "observed": 274,
+        "limit": 274,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained parent and, after child preflight, child snapshots add one or two siblings to each of the before-and-after Windows ACL identity passes. The prior same-fixture A/B measured two native-realpath probes per added snapshot, with no extra payload reads."
+      },
+      {
+        "state": "native-child-tree",
+        "route": "BLOCKED/shell-smoke-preflight",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "coverage-parent-acceptance",
+            "step": 17,
+            "oldObserved": 284,
+            "observed": 286,
+            "snapshotCount": 1
+          },
+          {
+            "scenario": "coverage-parent-aggregate-follow-up",
+            "step": 17,
+            "oldObserved": 284,
+            "observed": 286,
+            "snapshotCount": 1
+          }
+        ],
+        "previousExpected": 257,
+        "expected": 259,
+        "tolerance": 27,
+        "previousLimit": 284,
+        "observed": 286,
+        "limit": 286,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained parent and, after child preflight, child snapshots add one or two siblings to each of the before-and-after Windows ACL identity passes. The prior same-fixture A/B measured two native-realpath probes per added snapshot, with no extra payload reads."
+      },
+      {
+        "state": "native-child-tree",
+        "route": "BLOCKED/classify-change",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "coverage-parent-acceptance",
+            "step": 21,
+            "oldObserved": 536,
+            "observed": 540,
+            "snapshotCount": 2
+          },
+          {
+            "scenario": "coverage-parent-aggregate-follow-up",
+            "step": 21,
+            "oldObserved": 536,
+            "observed": 540,
+            "snapshotCount": 2
+          }
+        ],
+        "previousExpected": 350.5,
+        "expected": 354,
+        "tolerance": 186,
+        "previousLimit": 536.5,
+        "observed": 540,
+        "limit": 540,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained parent and, after child preflight, child snapshots add one or two siblings to each of the before-and-after Windows ACL identity passes. The prior same-fixture A/B measured two native-realpath probes per added snapshot, with no extra payload reads."
+      },
+      {
+        "state": "native-child-tree",
+        "route": "BLOCKED/bind-rule-pack-to-preflight",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "coverage-parent-acceptance",
+            "step": 23,
+            "oldObserved": 563,
+            "observed": 567,
+            "snapshotCount": 2
+          },
+          {
+            "scenario": "coverage-parent-aggregate-follow-up",
+            "step": 23,
+            "oldObserved": 563,
+            "observed": 567,
+            "snapshotCount": 2
+          }
+        ],
+        "previousExpected": 545.5,
+        "expected": 549,
+        "tolerance": 18,
+        "previousLimit": 563.5,
+        "observed": 567,
+        "limit": 567,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained parent and, after child preflight, child snapshots add one or two siblings to each of the before-and-after Windows ACL identity passes. The prior same-fixture A/B measured two native-realpath probes per added snapshot, with no extra payload reads."
+      },
+      {
+        "route": "BLOCKED/record-no-op",
+        "metric": "file_probes:lstatSync",
+        "measurements": [
+          {
+            "scenario": "coverage-no-op",
+            "step": 6,
+            "oldObserved": 447,
+            "observed": 449
+          }
+        ],
+        "previousExpected": 447,
+        "expected": 449,
+        "tolerance": 0,
+        "previousLimit": 447,
+        "observed": 449,
+        "limit": 449,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each before-and-after Windows ACL identity pass; the prior same-fixture A/B measured two probes per snapshot without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/record-no-op",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "coverage-no-op",
+            "step": 6,
+            "oldObserved": 429,
+            "observed": 431
+          }
+        ],
+        "previousExpected": 429,
+        "expected": 431,
+        "tolerance": 0,
+        "previousLimit": 429,
+        "observed": 431,
+        "limit": 431,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each before-and-after Windows ACL identity pass; the prior same-fixture A/B measured two probes per snapshot without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/review-cycle-attempt-guard",
+        "metric": "file_probes:lstatSync",
+        "measurements": [
+          {
+            "scenario": "coverage-review-cycle-attempt-guard",
+            "step": 20,
+            "oldObserved": 774,
+            "observed": 776
+          }
+        ],
+        "previousExpected": 774,
+        "expected": 776,
+        "tolerance": 0,
+        "previousLimit": 774,
+        "observed": 776,
+        "limit": 776,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each before-and-after Windows ACL identity pass; the prior same-fixture A/B measured two probes per snapshot without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/review-cycle-attempt-guard",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "coverage-review-cycle-attempt-guard",
+            "step": 20,
+            "oldObserved": 760,
+            "observed": 762
+          }
+        ],
+        "previousExpected": 760,
+        "expected": 762,
+        "tolerance": 0,
+        "previousLimit": 760,
+        "observed": 762,
+        "limit": 762,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each before-and-after Windows ACL identity pass; the prior same-fixture A/B measured two probes per snapshot without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/optional-skill-remediation",
+        "metric": "file_probes:lstatSync",
+        "measurements": [
+          {
+            "scenario": "coverage-optional-skill-remediation",
+            "step": 5,
+            "oldObserved": 401,
+            "observed": 403
+          }
+        ],
+        "previousExpected": 401,
+        "expected": 403,
+        "tolerance": 0,
+        "previousLimit": 401,
+        "observed": 403,
+        "limit": 403,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/optional-skill-remediation",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "coverage-optional-skill-remediation",
+            "step": 5,
+            "oldObserved": 399,
+            "observed": 401
+          }
+        ],
+        "previousExpected": 399,
+        "expected": 401,
+        "tolerance": 0,
+        "previousLimit": 399,
+        "observed": 401,
+        "limit": 401,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/materialize-planned-scope",
+        "metric": "file_probes:lstatSync",
+        "measurements": [
+          {
+            "scenario": "coverage-planned-scope",
+            "step": 6,
+            "oldObserved": 455,
+            "observed": 457
+          }
+        ],
+        "previousExpected": 455,
+        "expected": 457,
+        "tolerance": 0,
+        "previousLimit": 455,
+        "observed": 457,
+        "limit": 457,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/materialize-planned-scope",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "coverage-planned-scope",
+            "step": 6,
+            "oldObserved": 435,
+            "observed": 437
+          }
+        ],
+        "previousExpected": 435,
+        "expected": 437,
+        "tolerance": 0,
+        "previousLimit": 435,
+        "observed": 437,
+        "limit": 437,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/record-strict-decomposition-decision",
+        "metric": "file_probes:lstatSync",
+        "measurements": [
+          {
+            "scenario": "profile-strict-decomposition",
+            "step": 10,
+            "oldObserved": 566,
+            "observed": 568
+          }
+        ],
+        "previousExpected": 566,
+        "expected": 568,
+        "tolerance": 0,
+        "previousLimit": 566,
+        "observed": 568,
+        "limit": 568,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/record-strict-decomposition-decision",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "profile-strict-decomposition",
+            "step": 10,
+            "oldObserved": 544,
+            "observed": 546
+          }
+        ],
+        "previousExpected": 544,
+        "expected": 546,
+        "tolerance": 0,
+        "previousLimit": 544,
+        "observed": 546,
+        "limit": 546,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior A/B probe shows exactly two lstat and two native-realpath probes, without extra payload reads."
+      },
+      {
+        "route": "BLOCKED/restart-review-cycle/security",
+        "metric": "file_probes:lstatSync",
+        "measurements": [
+          {
+            "scenario": "security-failed-fixed-in-source",
+            "step": 29,
+            "oldObserved": 743,
+            "observed": 745
+          }
+        ],
+        "previousExpected": 743,
+        "expected": 745,
+        "tolerance": 0,
+        "previousLimit": 743,
+        "observed": 745,
+        "limit": 745,
+        "commits": [
+          "057c596c"
+        ],
+        "reason": "The retained preflight snapshot adds one sibling to each of the before-and-after Windows ACL identity passes; the prior controlled A/B shows two extra lstat probes. The native-realpath count in this scenario rises by six, not two, and its native-realpath budget is left unchanged."
+      },
+      {
+        "route": "BLOCKED/build-scoped-diff/custom-quality",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "custom-trigger-reopens-passed-lane",
+            "step": 20,
+            "oldObserved": 767,
+            "observed": 773,
+            "additionalAclSiblingCount": 3
+          }
+        ],
+        "previousExpected": 767,
+        "expected": 773,
+        "tolerance": 0,
+        "previousLimit": 767,
+        "observed": 773,
+        "limit": 773,
+        "commits": [
+          "057c596c",
+          "564e3734"
+        ],
+        "reason": "The same Windows ACL batch now includes three additional siblings: the retained preflight snapshot (057c596c), and the live plus digest-bound remediation baseline for a passed review (564e3734). Each sibling needs one native realpath identity probe before and one after ACL capture. A call-stack probe on the matching DB step observed two probes for each of those exact three files; the five single walks measured six additional probes. The separate repeated review-index realpath probes remain unraised.",
+        "code": [
+          "src/gate-runtime/timeline/windows-acl-batch.ts:92,108-110",
+          "src/cli/commands/gate-review-handlers/result/review-result-handlers.ts:2664"
+        ],
+        "proof": "terra-recalibrate-db-probe2.json, navigation 43; matching event and index details are in terra-recalibrate-index-auto-candidates.json"
+      },
+      {
+        "route": "BLOCKED/build-scoped-diff/db",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "db-failed-small-production-fix",
+            "step": 20,
+            "oldObserved": 758,
+            "observed": 764,
+            "additionalAclSiblingCount": 3
+          }
+        ],
+        "previousExpected": 758,
+        "expected": 764,
+        "tolerance": 0,
+        "previousLimit": 758,
+        "observed": 764,
+        "limit": 764,
+        "commits": [
+          "057c596c",
+          "564e3734"
+        ],
+        "reason": "The same Windows ACL batch now includes three additional siblings: the retained preflight snapshot (057c596c), and the live plus digest-bound remediation baseline for a passed review (564e3734). Each sibling needs one native realpath identity probe before and one after ACL capture. A call-stack probe on the matching DB step observed two probes for each of those exact three files; the five single walks measured six additional probes. The separate repeated review-index realpath probes remain unraised.",
+        "code": [
+          "src/gate-runtime/timeline/windows-acl-batch.ts:92,108-110",
+          "src/cli/commands/gate-review-handlers/result/review-result-handlers.ts:2664"
+        ],
+        "proof": "terra-recalibrate-db-probe2.json, navigation 43; matching event and index details are in terra-recalibrate-index-auto-candidates.json"
+      },
+      {
+        "route": "BLOCKED/build-scoped-diff/refactor",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "refactor-failed-small-production-fix",
+            "step": 20,
+            "oldObserved": 758,
+            "observed": 764,
+            "additionalAclSiblingCount": 3
+          }
+        ],
+        "previousExpected": 758,
+        "expected": 764,
+        "tolerance": 0,
+        "previousLimit": 758,
+        "observed": 764,
+        "limit": 764,
+        "commits": [
+          "057c596c",
+          "564e3734"
+        ],
+        "reason": "The same Windows ACL batch now includes three additional siblings: the retained preflight snapshot (057c596c), and the live plus digest-bound remediation baseline for a passed review (564e3734). Each sibling needs one native realpath identity probe before and one after ACL capture. A call-stack probe on the matching DB step observed two probes for each of those exact three files; the five single walks measured six additional probes. The separate repeated review-index realpath probes remain unraised.",
+        "code": [
+          "src/gate-runtime/timeline/windows-acl-batch.ts:92,108-110",
+          "src/cli/commands/gate-review-handlers/result/review-result-handlers.ts:2664"
+        ],
+        "proof": "terra-recalibrate-db-probe2.json, navigation 43; matching event and index details are in terra-recalibrate-index-auto-candidates.json"
+      },
+      {
+        "route": "BLOCKED/build-scoped-diff/security",
+        "metric": "file_probes:realpathSync.native",
+        "measurements": [
+          {
+            "scenario": "security-failed-small-production-fix",
+            "step": 20,
+            "oldObserved": 758,
+            "observed": 764,
+            "additionalAclSiblingCount": 3
+          },
+          {
+            "scenario": "security-word-repeats-passed-security",
+            "step": 20,
+            "oldObserved": 758,
+            "observed": 764,
+            "additionalAclSiblingCount": 3
+          }
+        ],
+        "previousExpected": 758,
+        "expected": 764,
+        "tolerance": 0,
+        "previousLimit": 758,
+        "observed": 764,
+        "limit": 764,
+        "commits": [
+          "057c596c",
+          "564e3734"
+        ],
+        "reason": "The same Windows ACL batch now includes three additional siblings: the retained preflight snapshot (057c596c), and the live plus digest-bound remediation baseline for a passed review (564e3734). Each sibling needs one native realpath identity probe before and one after ACL capture. A call-stack probe on the matching DB step observed two probes for each of those exact three files; the five single walks measured six additional probes. The separate repeated review-index realpath probes remain unraised.",
+        "code": [
+          "src/gate-runtime/timeline/windows-acl-batch.ts:92,108-110",
+          "src/cli/commands/gate-review-handlers/result/review-result-handlers.ts:2664"
+        ],
+        "proof": "terra-recalibrate-db-probe2.json, navigation 43; matching event and index details are in terra-recalibrate-index-auto-candidates.json"
+      }
+    ]
   }
 }

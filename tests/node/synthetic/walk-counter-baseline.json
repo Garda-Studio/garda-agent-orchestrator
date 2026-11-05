@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "provenance": "Initial undisturbed Windows Node 24 calibration: garda-walk-full-initial, 78 scenarios / 3478 calls. Per-call median plus observed spread; constant boundary counters retain zero growth allowance. Only subprocess, file probes, hashes, payload reads and timeline work are budgeted; all raw instrumentation remains in traces. Not calibrated on disturbed runs. Added post-DONE drift from the independently expected new-path refusal; existing budgets unchanged. Added three previously absent one-step operator-input handoff routes from garda-handoff-precheck-results.json (Windows, Node 24.22.1); existing route budgets unchanged. Added the previously omitted quality-checklist-rework evidence state: garda-stage-b-calibration-before, HEAD 2d074b6f, Windows Node 24.22.1, 36 calls, DONE; only its 26 observed overruns on classify-change (9), bind-rule-pack-to-preflight (13), compile-gate (4). Independent history-only probe garda-rework-history-probe.json: 14 to 19 events, identical hash inputs, hashes 16, payload reads 292, Git 18 and ACL 7 unchanged. All other budgets and all constant/growth declarations unchanged. Stage C: added 11 previously uncalibrated routes and four separately measured fixture states. Existing route entries are unchanged. History-only evidence and the justified 20-vs-18 Git count are retained in walk-counter-calibration-evidence.json. Added three native coverage routes (separate code/test invocation and review-cycle attempt guard): five added events leave constant counters unchanged. Evidence in walk-counter-calibration-evidence.json; original budgets unchanged. Finish: explicit numeric-width and source-set allowances for six existing findings, authorized by the finish brief; derivation and exact previous limits in walk-counter-calibration-evidence.json.finishTolerance. No expected value or constant-work growth tolerance changed.",
+  "provenance": "Initial undisturbed Windows Node 24 calibration: garda-walk-full-initial, 78 scenarios / 3478 calls. Per-call median plus observed spread; constant boundary counters retain zero growth allowance. Only subprocess, file probes, hashes, payload reads and timeline work are budgeted; all raw instrumentation remains in traces. Not calibrated on disturbed runs. Added post-DONE drift from the independently expected new-path refusal; existing budgets unchanged. Added three previously absent one-step operator-input handoff routes from garda-handoff-precheck-results.json (Windows, Node 24.22.1); existing route budgets unchanged. Added the previously omitted quality-checklist-rework evidence state: garda-stage-b-calibration-before, HEAD 2d074b6f, Windows Node 24.22.1, 36 calls, DONE; only its 26 observed overruns on classify-change (9), bind-rule-pack-to-preflight (13), compile-gate (4). Independent history-only probe garda-rework-history-probe.json: 14 to 19 events, identical hash inputs, hashes 16, payload reads 292, Git 18 and ACL 7 unchanged. All other budgets and all constant/growth declarations unchanged. Stage C: added 11 previously uncalibrated routes and four separately measured fixture states. Existing route entries are unchanged. History-only evidence and the justified 20-vs-18 Git count are retained in walk-counter-calibration-evidence.json. Added three native coverage routes (separate code/test invocation and review-cycle attempt guard): five added events leave constant counters unchanged. Evidence in walk-counter-calibration-evidence.json; original budgets unchanged. Finish: explicit numeric-width and source-set allowances for six existing findings, authorized by the finish brief; derivation and exact previous limits in walk-counter-calibration-evidence.json.finishTolerance. No expected value or constant-work growth tolerance changed. Release 1.4.4 raises only individually attributed timeline-byte and Windows preflight-snapshot ACL limits to measured values; see release144TimelineCalibration and release144SnapshotAclCalibration in walk-counter-calibration-evidence.json. Existing tolerances and growth rules remain unchanged.",
   "routes": {
     "BLOCKED/bind-rule-pack-to-preflight": {
       "file_hash:file": {
@@ -22,7 +22,7 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 481,
+        "expected": 483,
         "tolerance": 45,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -34,7 +34,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 436,
+        "expected": 438,
         "tolerance": 47,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -70,7 +70,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 78939,
+        "expected": 82838,
         "tolerance": 32029,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -204,7 +204,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 311129,
+        "expected": 330323,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -344,7 +344,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 124379,
+        "expected": 196436,
         "tolerance": 824562,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -484,7 +484,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 363268,
+        "expected": 384415,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -624,7 +624,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 310963,
+        "expected": 344736,
         "tolerance": 263976,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -764,7 +764,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 311890,
+        "expected": 331086,
         "tolerance": 4678,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -904,7 +904,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 311287,
+        "expected": 330597,
         "tolerance": 72162,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1044,7 +1044,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 174842,
+        "expected": 208797,
         "tolerance": 445049,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1184,7 +1184,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 311697,
+        "expected": 330907,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1324,7 +1324,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 311655,
+        "expected": 345519,
         "tolerance": 285659,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1464,7 +1464,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 228674,
+        "expected": 302595,
         "tolerance": 773552,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1568,7 +1568,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 767,
+        "expected": 773,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1604,7 +1604,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 177644,
+        "expected": 185553,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1708,7 +1708,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 758,
+        "expected": 764,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1744,7 +1744,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 173007,
+        "expected": 181260,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1848,7 +1848,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 758,
+        "expected": 764,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1884,7 +1884,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 173086,
+        "expected": 181339,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1988,7 +1988,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 758,
+        "expected": 764,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -2024,7 +2024,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 173085,
+        "expected": 181338,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -2122,7 +2122,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 263,
+        "expected": 265,
         "tolerance": 210,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -2158,7 +2158,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 32731,
+        "expected": 34059,
         "tolerance": 55116,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -2426,7 +2426,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 346537,
+        "expected": 366075,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -2566,7 +2566,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 156928,
+        "expected": 229329,
         "tolerance": 827437,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -2706,7 +2706,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 400225,
+        "expected": 421716,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -2846,7 +2846,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 217549,
+        "expected": 237073,
         "tolerance": 132804,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -2986,7 +2986,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 347664,
+        "expected": 367204,
         "tolerance": 4675,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3126,7 +3126,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 346749,
+        "expected": 366403,
         "tolerance": 72159,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3266,7 +3266,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 210649,
+        "expected": 244948,
         "tolerance": 445086,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3406,7 +3406,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 347351,
+        "expected": 366905,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3546,7 +3546,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 271029,
+        "expected": 292296,
         "tolerance": 117447,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3686,7 +3686,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 264049,
+        "expected": 338314,
         "tolerance": 773601,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3820,7 +3820,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 364404,
+        "expected": 440189,
         "tolerance": 701101,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3960,7 +3960,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 362779,
+        "expected": 438564,
         "tolerance": 701061,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4216,7 +4216,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 123235,
+        "expected": 195198,
         "tolerance": 821947,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4472,7 +4472,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 57191,
+        "expected": 121425,
         "tolerance": 861293,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4606,7 +4606,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 53937,
+        "expected": 54921,
         "tolerance": 33854,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4856,7 +4856,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 55468,
+        "expected": 127149,
         "tolerance": 862758,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4996,7 +4996,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 315537,
+        "expected": 335075,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5136,7 +5136,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 125885,
+        "expected": 198286,
         "tolerance": 827429,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5276,7 +5276,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 367718,
+        "expected": 389209,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5416,7 +5416,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 186598,
+        "expected": 206122,
         "tolerance": 132801,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5556,7 +5556,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 316342,
+        "expected": 335882,
         "tolerance": 4678,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5696,7 +5696,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 315657,
+        "expected": 335311,
         "tolerance": 72162,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5836,7 +5836,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 179284,
+        "expected": 213583,
         "tolerance": 445078,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5976,7 +5976,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 316121,
+        "expected": 335675,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6116,7 +6116,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 239802,
+        "expected": 261069,
         "tolerance": 117447,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6256,7 +6256,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 233006,
+        "expected": 307271,
         "tolerance": 773593,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6396,7 +6396,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 360125,
+        "expected": 435910,
         "tolerance": 701076,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6530,7 +6530,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 319775,
+        "expected": 351598,
         "tolerance": 191006,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6670,7 +6670,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 81939,
+        "expected": 153902,
         "tolerance": 861304,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6810,7 +6810,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 354947,
+        "expected": 374485,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6950,7 +6950,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 166028,
+        "expected": 238429,
         "tolerance": 827465,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7090,7 +7090,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 407551,
+        "expected": 429042,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7230,7 +7230,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 227156,
+        "expected": 246680,
         "tolerance": 131594,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7370,7 +7370,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 356233,
+        "expected": 375773,
         "tolerance": 4630,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7510,7 +7510,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 355191,
+        "expected": 374845,
         "tolerance": 72729,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7650,7 +7650,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 219118,
+        "expected": 253417,
         "tolerance": 445133,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7790,7 +7790,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 356208,
+        "expected": 375762,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7930,7 +7930,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 280760,
+        "expected": 302027,
         "tolerance": 116273,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -8070,7 +8070,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 273094,
+        "expected": 347359,
         "tolerance": 773031,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -8210,7 +8210,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 314757,
+        "expected": 334042,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -8350,7 +8350,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 125102,
+        "expected": 197250,
         "tolerance": 827428,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -8490,7 +8490,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 366904,
+        "expected": 388142,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -8630,7 +8630,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 185821,
+        "expected": 205092,
         "tolerance": 132801,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -8770,7 +8770,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 315541,
+        "expected": 334828,
         "tolerance": 4678,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -8910,7 +8910,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 314871,
+        "expected": 334272,
         "tolerance": 72162,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9050,7 +9050,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 178480,
+        "expected": 212526,
         "tolerance": 445077,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9190,7 +9190,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 315326,
+        "expected": 334627,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9330,7 +9330,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 239007,
+        "expected": 260021,
         "tolerance": 117447,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9470,7 +9470,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 232223,
+        "expected": 306235,
         "tolerance": 773592,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9610,7 +9610,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 343681,
+        "expected": 363219,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9750,7 +9750,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 154064,
+        "expected": 226465,
         "tolerance": 827435,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9890,7 +9890,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 397269,
+        "expected": 418760,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10030,7 +10030,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 214703,
+        "expected": 234227,
         "tolerance": 132803,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10170,7 +10170,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 344745,
+        "expected": 364285,
         "tolerance": 4676,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10310,7 +10310,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 343875,
+        "expected": 363529,
         "tolerance": 72160,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10450,7 +10450,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 207722,
+        "expected": 242021,
         "tolerance": 445084,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10590,7 +10590,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 344450,
+        "expected": 364004,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10730,7 +10730,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 268129,
+        "expected": 289396,
         "tolerance": 117447,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10870,7 +10870,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 261185,
+        "expected": 335450,
         "tolerance": 773599,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10956,7 +10956,7 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 566,
+        "expected": 568,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10968,7 +10968,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 544,
+        "expected": 546,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -11004,7 +11004,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 81942,
+        "expected": 83270,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -11138,7 +11138,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 354269,
+        "expected": 430054,
         "tolerance": 701106,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -11400,7 +11400,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 179675,
+        "expected": 189188,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -11528,7 +11528,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 149994,
+        "expected": 170504,
         "tolerance": 172721,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -11656,7 +11656,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 179534,
+        "expected": 189042,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -11784,7 +11784,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 180264,
+        "expected": 189812,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -11912,7 +11912,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 211405,
+        "expected": 222540,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12040,7 +12040,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 249234,
+        "expected": 273510,
         "tolerance": 190994,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12174,7 +12174,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 180117,
+        "expected": 189655,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12254,7 +12254,7 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 743,
+        "expected": 745,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12302,7 +12302,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 187368,
+        "expected": 196909,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12436,7 +12436,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 209909,
+        "expected": 274143,
         "tolerance": 661449,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12888,7 +12888,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 305277,
+        "expected": 380780,
         "tolerance": 690917,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -13410,7 +13410,7 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 467.5,
+        "expected": 469,
         "tolerance": 69,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -13422,7 +13422,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 451.5,
+        "expected": 453,
         "tolerance": 52,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -13458,7 +13458,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 67409.5,
+        "expected": 68737,
         "tolerance": 17365,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -13592,7 +13592,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 121868,
+        "expected": 128257,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -13672,7 +13672,7 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 455,
+        "expected": 457,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -13684,7 +13684,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 435,
+        "expected": 437,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -13854,7 +13854,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 226135,
+        "expected": 236252,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -13940,7 +13940,7 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 401,
+        "expected": 403,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -13952,7 +13952,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 399,
+        "expected": 401,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -14068,7 +14068,7 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 447,
+        "expected": 449,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -14080,7 +14080,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 429,
+        "expected": 431,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -14330,7 +14330,7 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 539,
+        "expected": 541,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -14342,7 +14342,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 497,
+        "expected": 499,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -14378,7 +14378,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 83413,
+        "expected": 84741,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -14672,7 +14672,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 161976,
+        "expected": 165729,
         "tolerance": 7076,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -14806,7 +14806,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 218166,
+        "expected": 220803,
         "tolerance": 7076,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -14946,7 +14946,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 173553,
+        "expected": 178227,
         "tolerance": 7076,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -15018,7 +15018,7 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 774,
+        "expected": 776,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -15042,7 +15042,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 760,
+        "expected": 762,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -15067,7 +15067,7 @@
       "routes": {
         "BLOCKED/load-rule-pack": {
           "timeline_bytes": {
-            "expected": 111574,
+            "expected": 115467,
             "tolerance": 4105,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -15105,7 +15105,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 88449,
+            "expected": 89771,
             "tolerance": 4105,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -15169,6 +15169,28 @@
           "visit:timeline_cloned_event": {
             "expected": 21,
             "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "timeline_bytes": {
+            "expected": 87114,
+            "tolerance": 36724,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/test-first-current-green": {
+          "timeline_bytes": {
+            "expected": 160844,
+            "tolerance": 4096,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/test-first-expected-red-stale": {
+          "timeline_bytes": {
+            "expected": 160835,
+            "tolerance": 4105,
             "constantWithEvents": false,
             "growthTolerance": 0
           }
@@ -15261,7 +15283,7 @@
             "growthTolerance": 0
           },
           "file_probes:realpathSync.native": {
-            "expected": 545.5,
+            "expected": 549,
             "tolerance": 18,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -15291,7 +15313,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 145958,
+            "expected": 152428,
             "tolerance": 4096,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -15475,7 +15497,7 @@
             "growthTolerance": 0
           },
           "file_probes:realpathSync.native": {
-            "expected": 350.5,
+            "expected": 354,
             "tolerance": 186,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -15493,7 +15515,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 96556,
+            "expected": 100455,
             "tolerance": 29949,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -15561,7 +15583,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 150247,
+            "expected": 156717,
             "tolerance": 4096,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -15857,7 +15879,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 64525,
+            "expected": 65571,
             "tolerance": 4096,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -15921,7 +15943,7 @@
             "growthTolerance": 0
           },
           "file_probes:realpathSync.native": {
-            "expected": 247,
+            "expected": 249,
             "tolerance": 25,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -15951,7 +15973,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 94918,
+            "expected": 96246,
             "tolerance": 4096,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -16033,7 +16055,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 69150,
+            "expected": 73049,
             "tolerance": 53819,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -16857,7 +16879,7 @@
             "growthTolerance": 0
           },
           "file_probes:realpathSync.native": {
-            "expected": 257,
+            "expected": 259,
             "tolerance": 27,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -16887,7 +16909,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 95765,
+            "expected": 97093,
             "tolerance": 4096,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -17009,7 +17031,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 64525,
+            "expected": 65571,
             "tolerance": 4096,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -17113,7 +17135,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 535508,
+            "expected": 572140,
             "tolerance": 4096,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -17241,7 +17263,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 530877.5,
+            "expected": 567504,
             "tolerance": 5028,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -17430,7 +17452,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 184565.5,
+            "expected": 196096,
             "tolerance": 4140,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -17632,7 +17654,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 147961,
+            "expected": 156921,
             "tolerance": 17024,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -17700,7 +17722,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 188861.5,
+            "expected": 200392,
             "tolerance": 4142,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -18002,7 +18024,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 101847,
+            "expected": 107954,
             "tolerance": 4096,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -18102,7 +18124,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 132225.5,
+            "expected": 138614,
             "tolerance": 4098,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -18190,7 +18212,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 131902.5,
+            "expected": 140862,
             "tolerance": 29541,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -18976,7 +18998,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 101847,
+            "expected": 107954,
             "tolerance": 4096,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -19098,7 +19120,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 133073.5,
+            "expected": 139462,
             "tolerance": 4098,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -19220,7 +19242,7 @@
             "growthTolerance": 0
           },
           "timeline_bytes": {
-            "expected": 648884,
+            "expected": 694456,
             "tolerance": 4096,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -19373,7 +19395,7 @@
             "growthTolerance": 0
           },
           "file_probes:lstatSync": {
-            "expected": 595,
+            "expected": 597,
             "tolerance": 0,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -19405,7 +19427,7 @@
             "growthTolerance": 0
           },
           "file_probes:lstatSync": {
-            "expected": 454.5,
+            "expected": 456,
             "tolerance": 125,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -19476,7 +19498,7 @@
             "growthTolerance": 0
           },
           "file_probes:lstatSync": {
-            "expected": 461,
+            "expected": 463,
             "tolerance": 125,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -19544,7 +19566,7 @@
         },
         "BLOCKED/load-rule-pack": {
           "file_probes:lstatSync": {
-            "expected": 566,
+            "expected": 568,
             "tolerance": 92,
             "constantWithEvents": false,
             "growthTolerance": 0
@@ -19602,7 +19624,7 @@
         },
         "BLOCKED/run-intermediate-command": {
           "file_probes:lstatSync": {
-            "expected": 652,
+            "expected": 654,
             "tolerance": 0,
             "constantWithEvents": false,
             "growthTolerance": 0
