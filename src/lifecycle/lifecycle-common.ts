@@ -83,10 +83,20 @@ export const BUNDLE_SYNC_ITEMS = Object.freeze([
     'VERSION'
 ]);
 
+export interface RollbackSnapshotOptions {
+    /**
+     * Relative paths whose snapshot content the caller supplies itself before the records are sealed.
+     * They are validated and recorded like every other path; only the copy into the snapshot is skipped.
+     * Sealing the records still verifies every recorded entry against the snapshot content.
+     */
+    readonly contentDeferredPaths?: ReadonlySet<string>;
+}
+
 function createRollbackSnapshotUnjournaled(
     rootPath: string,
     snapshotRoot: string,
-    relativePaths: readonly string[]
+    relativePaths: readonly string[],
+    options: RollbackSnapshotOptions
 ): RollbackRecord[] {
     const unique = [...new Set(relativePaths)].sort();
     const records: RollbackRecord[] = [];
@@ -115,9 +125,11 @@ function createRollbackSnapshotUnjournaled(
         if (exists) {
             const stats = fs.lstatSync(targetPath);
             pathType = stats.isDirectory() ? 'directory' : 'file';
-            const snapshotPath = path.join(snapshotRoot, rel);
-            ensureContainedDirectory(rootPath, path.dirname(snapshotPath));
-            copyPathRecursive(targetPath, snapshotPath, rootPath);
+            if (!options.contentDeferredPaths?.has(rel)) {
+                const snapshotPath = path.join(snapshotRoot, rel);
+                ensureContainedDirectory(rootPath, path.dirname(snapshotPath));
+                copyPathRecursive(targetPath, snapshotPath, rootPath);
+            }
         }
         records.push({ relativePath: rel, existed: exists, pathType });
     }
@@ -128,12 +140,13 @@ function createRollbackSnapshotUnjournaled(
 export function createRollbackSnapshot(
     rootPath: string,
     snapshotRoot: string,
-    relativePaths: readonly string[]
+    relativePaths: readonly string[],
+    options: RollbackSnapshotOptions = {}
 ): RollbackRecord[] {
     return withLifecycleRuntimeMutationGenerationForPath(
         snapshotRoot,
         'lifecycle-rollback-snapshot-create',
-        () => createRollbackSnapshotUnjournaled(rootPath, snapshotRoot, relativePaths)
+        () => createRollbackSnapshotUnjournaled(rootPath, snapshotRoot, relativePaths, options)
     );
 }
 

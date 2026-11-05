@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 
+import { withPackageRootLock } from '../../../scripts/node-foundation/release-validation/package-root-lock';
 import { handleReviewCatalog } from '../../../src/cli/commands/review-catalog-command';
 import { BUILT_IN_REVIEW_TYPE_IDS } from '../../../src/core/review-catalog';
 import { analyzeReviewCatalogMigrationParity } from '../../../src/core/review-catalog-migration';
@@ -126,15 +127,18 @@ function installPackagedCustomCatalogFixture(
     tempRoot: string,
     requiredPackagePaths: string[]
 ): string {
-    const dryRun = runNpm(['pack', '--dry-run', '--ignore-scripts', '--json'], repoRoot);
-    const sourceReport = parseNpmPackReport(dryRun.stdout);
-    const packedPaths = new Set(sourceReport.files.map((entry) => entry.path.replace(/\\/gu, '/')));
-    for (const relativePath of requiredPackagePaths) {
-        assert.ok(packedPaths.has(relativePath), `${relativePath} must be present in the npm package report`);
-    }
-
     const stagingRoot = path.join(tempRoot, 'package-staging');
-    stagePackageFiles(repoRoot, stagingRoot, sourceReport);
+    // The listing and the copy both read the shared repository root: while they run, no other test may add or
+    // remove packed files (the package-surface measurement creates and removes template/CLAUDE.md in that root).
+    withPackageRootLock(repoRoot, () => {
+        const dryRun = runNpm(['pack', '--dry-run', '--ignore-scripts', '--json'], repoRoot);
+        const sourceReport = parseNpmPackReport(dryRun.stdout);
+        const packedPaths = new Set(sourceReport.files.map((entry) => entry.path.replace(/\\/gu, '/')));
+        for (const relativePath of requiredPackagePaths) {
+            assert.ok(packedPaths.has(relativePath), `${relativePath} must be present in the npm package report`);
+        }
+        stagePackageFiles(repoRoot, stagingRoot, sourceReport);
+    });
     configurePackagedCustomCatalog(stagingRoot);
 
     const packDestination = path.join(tempRoot, 'packed');

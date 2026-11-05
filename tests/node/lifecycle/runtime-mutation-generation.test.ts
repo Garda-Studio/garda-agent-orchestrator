@@ -413,7 +413,11 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // busy cache rename errors remain advisory and update reporting excludes them from console warnings.
 // 2026-11-05 audit: compact review serialization retains its existing owner. Task-owned and legacy review-copy
 // cleanup now owns its mutation journal; include that writer in the sealed surface (118 files / 28 edges).
-const BOUNDED_MUTATION_SURFACE_SHA256 = 'f763df8aff50f597b23fb7a3fd6532680045cfc1e2c63f7ee0f6e8e036f7d03f';
+// 2026-11-05 snapshot cost audit: 118 bounded files / 28 edges; no writer or journal owner changes. The contained
+// directory walk inspects the bound chain before each creation instead of before each component, the temporary file is
+// inspected once before the identity check unless a mode copy needs it, and the update snapshot skips copying bundle
+// items that the sync backup replaces right afterwards (createRollbackSnapshot stays inside its generation journal).
+const BOUNDED_MUTATION_SURFACE_SHA256 = '6b31a6932f5dba958fdd2ec54a916710832cf56b04fd3055d4925be0478c6b15';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',

@@ -8,6 +8,7 @@ import { performance } from 'node:perf_hooks';
 import { assertIsolatedTestHome } from '../isolate-compile-cache';
 
 import { getRepoRoot } from '../../../scripts/node-foundation/build';
+import { withPackageRootLock } from '../../../scripts/node-foundation/release-validation/package-root-lock';
 import { spawnStreamed, type SpawnStreamedResult } from '../../../src/core/subprocess';
 
 const RETRYABLE_WINDOWS_CLEANUP_CODES = new Set(['EACCES', 'EBUSY', 'ENOTEMPTY', 'EPERM']);
@@ -75,21 +76,24 @@ function loadPackFixtureItems(repoRoot: string): string[] {
 
 function copyPackFixture(repoRoot: string, fixtureRoot: string): void {
     fs.mkdirSync(fixtureRoot, { recursive: true });
-    for (const relativePath of loadPackFixtureItems(repoRoot)) {
-        const src = path.join(repoRoot, relativePath);
-        if (!fs.existsSync(src)) continue;
-        fs.cpSync(src, path.join(fixtureRoot, relativePath), { recursive: true });
-    }
     const legacyClaudeRelativePath = 'template/CLAUDE.md';
-    const trackedLegacyTemplate = spawnGit(['ls-files', '--', legacyClaudeRelativePath], repoRoot);
-    if (trackedLegacyTemplate.status !== 0) {
-        throw new Error(formatSpawnFailure('git ls-files template/CLAUDE.md', trackedLegacyTemplate));
-    }
-    assert.equal(
-        trackedLegacyTemplate.stdout.trim(),
-        '',
-        'source tree must not store template/CLAUDE.md in Git'
-    );
+    // The package-surface measurement creates and removes template/CLAUDE.md in the shared repository root.
+    withPackageRootLock(repoRoot, () => {
+        for (const relativePath of loadPackFixtureItems(repoRoot)) {
+            const src = path.join(repoRoot, relativePath);
+            if (!fs.existsSync(src)) continue;
+            fs.cpSync(src, path.join(fixtureRoot, relativePath), { recursive: true });
+        }
+        const trackedLegacyTemplate = spawnGit(['ls-files', '--', legacyClaudeRelativePath], repoRoot);
+        if (trackedLegacyTemplate.status !== 0) {
+            throw new Error(formatSpawnFailure('git ls-files template/CLAUDE.md', trackedLegacyTemplate));
+        }
+        assert.equal(
+            trackedLegacyTemplate.stdout.trim(),
+            '',
+            'source tree must not store template/CLAUDE.md in Git'
+        );
+    });
     fs.rmSync(path.join(fixtureRoot, ...legacyClaudeRelativePath.split('/')), { force: true });
     // Symlink node_modules so tsc is available for the publish-runtime build
     const realNodeModules = path.join(repoRoot, 'node_modules');

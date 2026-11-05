@@ -20,6 +20,7 @@ import {
     updatePackageSurfaceBaseline,
     validatePackageSurface
 } from '../../../scripts/node-foundation/validate-release';
+import { getPackageRootLockPath } from '../../../scripts/node-foundation/release-validation/package-root-lock';
 import { readPackedTarball } from '../../../scripts/node-foundation/release-validation/package-surface-tar';
 import type { NpmPackReport, PackageSurfaceAllowedGrowth, PackageSurfaceArtifact } from '../../../scripts/node-foundation/validate-release';
 
@@ -523,6 +524,42 @@ test('failed package preparation removes its partial compatibility file', () => 
         ].join('\n'));
         assert.throws(() => collectCurrentPackageSurface(repoRoot), /legacy package compatibility materialization failed/u);
         assert.equal(fs.existsSync(compatibilityPath), false);
+    } finally {
+        fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+});
+
+test('package preparation holds the package root lock from creating until removing the compatibility file', () => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gao-surface-prepare-lock-'));
+    const buildScript = path.join(repoRoot, '.scripts-build', 'scripts', 'node-foundation', 'build.js');
+    const compatibilityScript = path.join(repoRoot, 'scripts', 'package-legacy-entrypoint-compat.cjs');
+    const lockPath = getPackageRootLockPath(repoRoot);
+    const observationsPath = path.join(repoRoot, 'lock-observations.txt');
+    try {
+        fs.mkdirSync(path.dirname(buildScript), { recursive: true });
+        fs.mkdirSync(path.dirname(compatibilityScript), { recursive: true });
+        fs.writeFileSync(buildScript, 'process.exit(0);\n');
+        fs.writeFileSync(compatibilityScript, [
+            "const fs = require('node:fs');",
+            "const path = require('node:path');",
+            "const output = path.join(process.cwd(), 'template', 'CLAUDE.md');",
+            `const observe = (action) => fs.appendFileSync(${JSON.stringify(observationsPath)},`,
+            `  action + '=' + fs.existsSync(${JSON.stringify(lockPath)}) + '\\n');`,
+            "if (process.argv[2] === 'create') {",
+            "  observe('create');",
+            '  fs.mkdirSync(path.dirname(output), { recursive: true });',
+            "  fs.writeFileSync(output, 'partial');",
+            '  process.exit(1);',
+            '}',
+            "if (process.argv[2] === 'remove') {",
+            "  observe('remove');",
+            '  fs.rmSync(output, { force: true });',
+            '}'
+        ].join('\n'));
+        assert.equal(fs.existsSync(lockPath), false);
+        assert.throws(() => collectCurrentPackageSurface(repoRoot), /legacy package compatibility materialization failed/u);
+        assert.equal(fs.readFileSync(observationsPath, 'utf8'), 'create=true\nremove=true\n');
+        assert.equal(fs.existsSync(lockPath), false, 'the lock must be released after a failed preparation');
     } finally {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     }
