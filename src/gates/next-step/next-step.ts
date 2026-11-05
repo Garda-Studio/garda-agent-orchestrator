@@ -4,7 +4,7 @@ import { withInvocationReadObservation } from '../../core/invocation-read-observ
 import { countNextStepWork, countNextStepArrayCopy, measureNextStepPhase, withNextStepMeasurement } from '../../core/next-step-measurement';
 import { formatInstalledBundleMaintenanceGuidance } from '../protected-control-plane/installed-bundle-guard';
 import { ExpectedRedEvidenceError, taskRequiresExpectedRed } from '../test-first/expected-red-evidence';
-import { readLostPreflightSnapshot } from '../preflight/preflight-restoration';
+import { preflightSnapshotPath, readLostPreflightSnapshot } from '../preflight/preflight-restoration';
 import { findLatestTimelineEvent } from './next-step-timeline-readers';
 import { resolveAuthoritativeReviewValidationObligations } from '../review-context/review-context-coverage';
 import { resolveValidationSemanticReviewLanes } from '../../policy/effective-review-snapshot';
@@ -499,7 +499,7 @@ import {
     type NextStepEffectPlan
 } from './next-step-effects';
 import { findRestorableReviewContexts, findReviewContextRecoveryCandidates, restoreReviewContextCopy } from '../review/review-artifact-recovery';
-import { collectUnpassedRestartInvalidatedReviewTypes } from '../review-remediation/review-evidence-only-restart-scope';
+import { collectLostRecordedReviewEvidenceTypes, collectUnpassedRestartInvalidatedReviewTypes } from '../review-remediation/review-evidence-only-restart-scope';
 import { hasAuthenticatedPassedReceiptForLostContext } from '../review-remediation/reviewed-tree-upstream-reviews';
 
 export type NextStepStatus = 'BLOCKED' | 'READY' | 'DONE' | 'DECOMPOSED' | 'SPLIT_REQUIRED';
@@ -3373,7 +3373,7 @@ export function resolveNextStepDecisionRoute(
     // evidence is rebuilt by Garda instead of letting that gate refuse (operator decision 2026-11-04). Evaluated only
     // when one of these gates is about to be named, so other routes do no extra work.
     const lostStartupEvidenceRoute = (route: NextStepDecisionRoutePayload): NextStepDecisionRoutePayload => {
-        if (!route.nextGate || !STARTUP_EVIDENCE_VERIFYING_GATES.has(route.nextGate)
+        if (!route.nextGate || !(STARTUP_EVIDENCE_VERIFYING_GATES.has(route.nextGate) || route.nextGate === 'restart-coherent-cycle')
             || !startupEvidenceFileMayBeLost(reviewsRoot, taskId, taskEventsPath)) return route;
         const recovery = readStartupEvidenceRecovery({ repoRoot, taskId, taskModePath, timelinePath: taskEventsPath });
         if (!recovery) return route;
@@ -3383,6 +3383,21 @@ export function resolveNextStepDecisionRoute(
             return {
                 status: 'BLOCKED', nextGate: 'startup-evidence-recovery',
                 title: 'Recover lost or corrupt startup evidence with the operator.', reason, commands: []
+            };
+        }
+        if (recovery.nextGate === 'restart-coherent-cycle' && !preflight) {
+            // The restart needs the old preflight as input. Do not send it a missing or corrupt file and loop.
+            const retained = readLostPreflightSnapshot(repoRoot, taskId, preflightPath);
+            const guidance = retained?.text
+                ? `Ask the operator to restore the original authenticated preflight evidence from '${normalizePath(preflightSnapshotPath(preflightPath))}' `
+                    + `(sha256 ${retained.sha256}) to '${normalizePath(preflightPath)}', then run next-step again. `
+                    + 'If that exact snapshot is unavailable, preserve the task evidence and source work, reset the task and enter it again.'
+                : 'Ask the operator to preserve the task evidence and source work, reset the task (garda gate task-reset), then enter it again.';
+            return {
+                status: 'BLOCKED', nextGate: 'startup-evidence-recovery',
+                title: 'Restore preflight evidence before rebuilding startup evidence.',
+                reason: `${recovery.violations.join(' ')} The previous preflight is missing or unreadable, so restart-coherent-cycle cannot use it. ${guidance}`,
+                commands: []
             };
         }
         const command = recovery.nextGate === 'restart-coherent-cycle'
@@ -4657,14 +4672,20 @@ export function resolveNextStepDecisionRoute(
     }
     // The current result of a lane the task relies on lost its immutable report or receipt snapshot: that is lost
     // evidence of this review only, recovered by Garda through the evidence-only restart, never a task reset.
-    const lostHistoryReviewType = requiredReviewTypes.find(reviewType => lostCurrentResultReviewTypes.includes(reviewType));
+    const incompleteReview = reviewStates.some(state => !state.ready);
+    const invalidatedReviewTypes = incompleteReview || lostCurrentResultReviewTypes.length
+        ? collectUnpassedRestartInvalidatedReviewTypes({ reviewsRoot, taskId, requiredReviewTypes }) : [];
+    const lostRecordedReviewTypes = incompleteReview
+        ? collectLostRecordedReviewEvidenceTypes({ repoRoot, reviewsRoot, taskId }) : [];
+    const lostHistoryReviewType = requiredReviewTypes.find(reviewType => !invalidatedReviewTypes.includes(reviewType)
+        && (lostCurrentResultReviewTypes.includes(reviewType) || lostRecordedReviewTypes.includes(reviewType)));
     if (lostHistoryReviewType && preflight) {
         const lostHistoryTaskIntent = restartTaskIntent;
         const lostHistoryRoute = finalizeReviewEvidenceOnlyRestartRoute({
             status: 'BLOCKED' as const,
             nextGate: 'restart-review-cycle',
             title: `Recover lost '${lostHistoryReviewType}' review history evidence.`,
-            reason: `The current recorded '${lostHistoryReviewType}' result lost its immutable review report or receipt snapshot. `
+            reason: `The current recorded '${lostHistoryReviewType}' result lost its review report, receipt or validation evidence. `
                 + `It counts toward the review-cycle guard from its signed verdict, and only the '${lostHistoryReviewType}' review `
                 + 'whose evidence was lost repeats. Do not reconstruct the snapshot by hand.',
             commands: [buildCommand('Recover lost review evidence', buildRestartReviewCycleCommand(

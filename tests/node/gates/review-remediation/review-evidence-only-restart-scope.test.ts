@@ -95,6 +95,21 @@ test('only the latest passed gate record can have lost review evidence', () => {
         fs.writeFileSync(receipt, 'damaged receipt');
         assert.deepEqual(collectLost(), ['code'], 'a damaged receipt of the latest pass is lost');
 
+        evidence = writeEvidence('validation pass');
+        const validation = path.join(reviewsRoot, 'code-findings-validation.json');
+        fs.writeFileSync(validation, 'valid validation');
+        const validationHash = crypto.createHash('sha256').update(fs.readFileSync(validation)).digest('hex');
+        recordReview(orchestratorRoot, 'code', 'PASS', { ...evidence,
+            review_findings_validation: { accepted: true, artifact_path: validation, artifact_sha256: validationHash } });
+        assert.deepEqual(collectLost(), []);
+        fs.writeFileSync(validation, 'damaged validation');
+        assert.deepEqual(collectLost(), ['code'], 'a damaged validation of the latest pass is lost');
+        const external = path.join(orchestratorRoot, 'external-validation.json');
+        fs.writeFileSync(external, 'valid validation');
+        recordReview(orchestratorRoot, 'code', 'PASS', { ...evidence,
+            review_findings_validation: { accepted: true, artifact_path: external, artifact_sha256: validationHash } });
+        assert.deepEqual(collectLost(), ['code'], 'matching bytes outside the review directory cannot supply evidence');
+
         appendTaskEvent(orchestratorRoot, TASK_ID, 'REVIEW_RECORDED', 'PASS', 'Non-gate review.',
             { task_id: TASK_ID, review_type: 'code', verdict_token: 'CODE REVIEW FAILED' }, { actor: 'orchestrator' });
         assert.deepEqual(collectLost(), ['code'], 'a non-gate event cannot supersede the gate record');

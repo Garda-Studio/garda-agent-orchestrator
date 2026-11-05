@@ -37,7 +37,7 @@ test('lost context criteria require the signed baseline and exact cached context
         });
         assert.equal(resolveFailedReviewTaskCriteriaChange(options), false);
         assert.equal(resolveFailedReviewTaskCriteriaChange({ ...options, baselineSha256: 'c'.repeat(64) }), true);
-        const cache = path.join(repoRoot, 'runtime', 'tmp', '.review-context-cache', sha);
+        const cache = path.join(repoRoot, 'runtime', 'tmp', '.review-context-cache', taskId, sha);
         fs.writeFileSync(cache, '{"forged":true}');
         assert.equal(resolveFailedReviewTaskCriteriaChange(options), true, 'an older event cannot authenticate a changed copy');
         appendTaskEvent(repoRoot, taskId, 'REVIEWER_DELEGATION_ROUTED', 'INFO', 'route', {

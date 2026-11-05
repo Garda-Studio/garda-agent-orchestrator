@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { appendTaskEvent } from '../../../../src/gate-runtime/task-events';
+import { readRuntimeMutationGeneration } from '../../../../src/gate-runtime/runtime-mutation-generation';
 import { removeTaskReviewCopies } from '../../../../src/gates/review/review-copy-cleanup';
 
 test('legacy shared copies survive other open tasks and are removed after they close', t => {
@@ -27,7 +28,9 @@ test('legacy shared copies survive other open tasks and are removed after they c
         fs.writeFileSync(path.join(root, digest), 'shared');
         fs.writeFileSync(path.join(root, 'T-OTHER', digest), 'private');
     }
+    const beforeCleanup = readRuntimeMutationGeneration(repoRoot).generation;
     removeTaskReviewCopies({ repoRoot, taskId: 'T-CLOSED' });
+    assert.ok(readRuntimeMutationGeneration(repoRoot).generation > beforeCleanup);
     for (const root of roots) assert.ok(fs.existsSync(path.join(root, digest)));
     fs.writeFileSync(path.join(repoRoot, 'TASK.md'), queue('DONE'));
     removeTaskReviewCopies({ repoRoot, taskId: 'T-CLOSED' });

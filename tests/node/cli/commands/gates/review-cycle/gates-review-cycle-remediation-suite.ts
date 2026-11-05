@@ -2220,7 +2220,7 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
             validationArtifactPath: rejectedCorrection.binding.validation_artifact_path,
             validationArtifactSha256: rejectedCorrection.binding.validation_artifact_sha256,
             violations: ["report contains unknown field 'unexpected'"],
-            capabilities: { live_reviewer_continuation: false, correction_only_invocation: true },
+            capabilities: { live_reviewer_continuation: false, api_conversation_continuation: true, correction_only_invocation: false },
             providerId: 'Codex', providerInvocationId: launch.provider_invocation_id, sessionAvailability: 'pending'
         });
         const persistedCorrection = persistReviewOutputCorrection({ repoRoot, reviewArtifactPath: artifactPath,

@@ -14,9 +14,9 @@ const cases = [
     { group: 'handoff-prepared', step: 17, gate: 'record-reviewer-delegation-started', file: 'code-role-prompt.md', freshAttempt: true },
     { group: 'handoff-started', step: 18, gate: 'complete-reviewer-launch', file: 'code-prompt-template.md', repeat: 'code' },
     { group: 'handoff-finished', step: 19, gate: 'record-review-result', file: 'code-review-context.md', repeat: 'code' },
-    { group: 'rebuilt-context', step: 18, gate: 'complete-reviewer-launch', file: 'code-review-context.json' },
+    { group: 'rebuilt-context', step: 18, gate: 'complete-reviewer-launch', file: 'code-review-context.json', repeat: 'code' },
     { group: 'prepared-context', step: 17, gate: 'record-reviewer-delegation-started', file: 'code-review-context.json' },
-    { group: 'finished-context', step: 19, gate: 'record-review-result', file: 'code-review-context.json' },
+    { group: 'finished-context', step: 19, gate: 'record-review-result', file: 'code-review-context.json', repeat: 'code' },
     { group: 'recompiled-task-evidence', step: 19, gate: 'record-review-result', file: 'compile-gate.json' },
     { group: 'lost-launch-control', step: 17, gate: 'record-reviewer-delegation-started', file: 'code-reviewer-launch.json',
         inputPath: 'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/code/reviewer-launch.json', operatorControl: true },
@@ -47,7 +47,7 @@ for (const kind of ['delete-artifact', 'corrupt-artifact'] as const) {
                 ...baseline, id: `review-recovery-${kind}-${entry.group}`, expectedReviews: {}, expectedModes: [],
                 injection: { seed: 0, baseline: baseline.id, step: entry.step, gate: entry.gate,
                     disturbances: [{ kind, artifact: { path: entry.inputPath || 'garda-agent-orchestrator/runtime/reviews/T-WALK-' + entry.file,
-                        kind: 'report' } } satisfies SweepDisturbance] }
+                        kind: entry.operatorControl ? 'launch' : 'report' } } satisfies SweepDisturbance] }
             }));
             const template = await createWalkTemplate(path.resolve('.'));
             try {
@@ -69,7 +69,7 @@ for (const kind of ['delete-artifact', 'corrupt-artifact'] as const) {
                         }
                         if (entry.operatorControl) assert.match(result.detail, /Ask the operator.*task-reset/u);
                         const restarts = result.steps.filter(step => step.gate === 'restart-review-cycle');
-                        if (['rebuilt-context', 'prepared-context', 'finished-context'].includes(entry.group)) {
+                        if (entry.group === 'prepared-context') {
                             assert.equal(restarts.length, 0, variant.id + ': the authenticated context copy keeps the review attempt');
                         } else if (entry.group === 'lost-launch-input' || entry.repeat || entry.freshAttempt) {
                             assert.ok(restarts.length, variant.id);

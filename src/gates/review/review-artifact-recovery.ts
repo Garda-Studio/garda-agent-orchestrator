@@ -212,7 +212,7 @@ export function canRestoreReviewContextCopy(options: ContextCopyOptions, expecte
 /** Read cached bytes under an externally authenticated digest without changing the live context. */
 export function readPreservedReviewContextCopy(options: ContextCopyOptions, expectedSha256: string): Buffer | null {
     const paths = copyPaths(options, expectedSha256);
-    return paths ? matchingBytes(paths.copy, expectedSha256) : null;
+    return paths ? matchingBytes(paths.copy, expectedSha256) || matchingBytes(paths.legacy, expectedSha256) : null;
 }
 
 /** Recheck the digest and destination under the artifact lock immediately before writing. */

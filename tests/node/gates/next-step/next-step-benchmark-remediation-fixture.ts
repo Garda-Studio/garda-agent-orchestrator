@@ -48,7 +48,7 @@ export function buildLeafTestDeltaClassification(options: {
     const treeSha256 = options.baselineTreeStateSha256 ?? sha256RedactedJsonPayload({ task_id: options.taskId, tree: 'baseline' });
     const scopeSha256 = sha256RedactedJsonPayload({ changed_files: [options.changedFile] });
     const reviewScopeSha256 = sha256RedactedJsonPayload({ review_scope: [options.changedFile] });
-    const reviewContextPath = path.join(reviewsRoot, `${options.taskId}-${options.reviewType}-context.json`);
+    const reviewContextPath = path.join(reviewsRoot, `${options.taskId}-${options.reviewType}-review-context.json`);
     if (options.reviewContext) {
         fs.mkdirSync(reviewsRoot, { recursive: true });
         fs.writeFileSync(reviewContextPath, `${JSON.stringify(options.reviewContext, null, 2)}\n`, 'utf8');

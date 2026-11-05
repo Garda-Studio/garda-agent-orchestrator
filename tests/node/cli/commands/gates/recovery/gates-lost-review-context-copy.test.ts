@@ -78,15 +78,17 @@ test('a lost context restores its authenticated copy, or repeats only that revie
                 const result = results.find(entry => entry.scenarioId === 'context-copy-' + id);
                 assert.ok(result, id);
                 assert.equal(result.outcome, 'done', describe(result));
+                // Only the already-recorded code review has post-run proof for its context.
+                const restored = lane === 'code' && copy === 'valid';
                 assert.deepEqual(result.reviews.map(review => review.lane + ':' + review.mode),
-                    copy === 'valid' ? ['code:FULL', 'test:FULL'] : ['code:FULL', 'test:FULL', lane + ':FULL'], describe(result));
+                    restored ? ['code:FULL', 'test:FULL'] : ['code:FULL', 'test:FULL', lane + ':FULL'], describe(result));
                 assert.equal(result.events.some(event => event.type === 'COMPLETION_GATE_FAILED'), false, describe(result));
                 assert.equal(result.steps.some(step => step.gate === 'restart-coherent-cycle'), false, describe(result));
             }
         } finally { removeWalkDirectory(template); }
     });
 
-test('a parseable corruption of the finished test context restores its copy or repeats only test',
+test('a parseable corruption of the unrecorded test context repeats only test even when a copy exists',
     { timeout: 1_800_000, concurrency: false }, async () => {
         const baseline = WALK_SCENARIOS.find(entry => entry.id === 'clean-pass');
         assert.ok(baseline);
@@ -127,9 +129,9 @@ test('a parseable corruption of the finished test context restores its copy or r
                 assert.ok(result);
                 assert.equal(result.outcome, 'done', describe(result));
                 assert.deepEqual(result.reviews.map(review => review.lane + ':' + review.mode),
-                    copy === 'valid' ? ['code:FULL', 'test:FULL'] : ['code:FULL', 'test:FULL', 'test:FULL'], describe(result));
+                    ['code:FULL', 'test:FULL', 'test:FULL'], describe(result));
                 assert.equal(result.events.filter(event => event.type === 'REVIEW_PHASE_STARTED' && event.details.review_type === 'test').length,
-                    copy === 'valid' ? 1 : 2, 'a lost context is rebuilt before a fresh reviewer is launched: ' + describe(result));
+                    2, 'a lost context is rebuilt before a fresh reviewer is launched: ' + describe(result));
                 assert.equal(result.events.some(event => event.type === 'COMPLETION_GATE_FAILED'), false, describe(result));
                 assert.equal(result.steps.some(step => step.gate === 'restart-coherent-cycle'), false, describe(result));
             }

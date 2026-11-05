@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { isPlainRecord } from '../../core/records';
+import { isPathRealpathInsideRoot } from '../../core/orchestrator-paths';
 import {
     isAcceptedReviewTimelineRecord,
     resolveReviewDependencyDownstreamReachability,
@@ -148,15 +149,26 @@ export function collectLostRecordedReviewEvidenceTypes(options: {
         }
     }
     const lost: string[] = [];
+    const matchesBoundFile = (value: unknown, sha256: string): boolean => {
+        const resolved = path.resolve(options.repoRoot, String(value).trim());
+        return isPathRealpathInsideRoot(resolved, options.repoRoot, { allowMissing: true })
+            && isPathRealpathInsideRoot(resolved, options.reviewsRoot, { allowMissing: true })
+            && fileMatchesSha256(resolved, sha256);
+    };
     for (const [reviewType, event] of latest) {
         if (!isPassedReviewRecordedEvent(event)) continue;
         const details = isPlainRecord(event.details) ? event.details : {};
         const bound = [['receipt_path', 'receipt_sha256'], ['review_artifact_path', 'review_artifact_sha256']].filter(([pathKey, shaKey]) => (
             String(details[pathKey] || '').trim() && /^[0-9a-f]{64}$/u.test(String(details[shaKey] || '').trim().toLowerCase())
         ));
-        if (reviewType && bound.some(([pathKey, shaKey]) => !fileMatchesSha256(
-            path.resolve(options.repoRoot, String(details[pathKey]).trim()), String(details[shaKey]).trim().toLowerCase()
-        ))) {
+        const validation = isPlainRecord(details.review_findings_validation) ? details.review_findings_validation : null;
+        const validationPath = String(validation?.artifact_path || '').trim();
+        const validationSha = String(validation?.artifact_sha256 || '').trim().toLowerCase();
+        const validationLost = !!validationPath && /^[0-9a-f]{64}$/u.test(validationSha)
+            && !matchesBoundFile(validationPath, validationSha);
+        if (reviewType && (validationLost || bound.some(([pathKey, shaKey]) => !matchesBoundFile(
+            details[pathKey], String(details[shaKey]).trim().toLowerCase()
+        )))) {
             lost.push(reviewType);
         }
     }

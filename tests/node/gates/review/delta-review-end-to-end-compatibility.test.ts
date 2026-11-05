@@ -134,9 +134,13 @@ test('policy migration surface permits explicit disables and custom lanes while 
     unsupported.delta_eligible_review_types = ['custom_lane'];
     assert.ok(getReviewRemediationModePolicyViolations(unsupported).some((entry) => entry.includes('unsupported')));
 
+    const custom = structuredClone(policy);
+    custom.delta_eligible_review_types = ['custom-lane'];
+    assert.deepEqual(getReviewRemediationModePolicyViolations(custom), []);
+
     const oversized = structuredClone(policy);
-    oversized.max_delta_changed_lines = 401;
-    assert.ok(getReviewRemediationModePolicyViolations(oversized).some((entry) => entry.includes('safety ceiling 400')));
+    oversized.max_delta_changed_lines = 241;
+    assert.ok(getReviewRemediationModePolicyViolations(oversized).some((entry) => entry.includes('safety ceiling 240')));
 });
 
 test('shipped and materialized workspace profiles expose the same explicit conservative policy', () => {
