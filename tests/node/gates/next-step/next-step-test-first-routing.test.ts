@@ -11,7 +11,9 @@ import { buildFullSuiteValidationEvidence, getReviewContextFullSuiteValidationVi
 import { hasReportedFailedTestCase, readReportedTestCases } from '../../../../src/cli/commands/gate-flows/command-run/intermediate-command-scope';
 import { buildTestFirstExpectedFailureRoute } from '../../../../src/gates/next-step/next-step-test-first-routing';
 import { requiredExpectedRedFiles } from '../../../../src/gates/test-first/expected-red-scope';
-import { readExpectedRedExecutionEvidence } from '../../../../src/gates/test-first/expected-red-evidence';
+import { readExpectedRedExecutionEvidence, readExpectedRedReviewObligations, readRetainedExpectedRedRejection } from '../../../../src/gates/test-first/expected-red-evidence';
+import { readReviewPolicyAdoption } from '../../../../src/gates/required-reviews/required-reviews-check-contracts';
+import { readImmutableValidationEventSnapshot } from '../../../../src/gates/project-validation/attempt-evidence';
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import { resolveAuthoritativeReviewValidationObligations } from '../../../../src/gates/review-context/review-context-coverage';
 import { getNativeCaseResolutionViolations } from '../../../../src/gates/review/native-case-semantics';
@@ -253,6 +255,51 @@ function buildRecipeFixture(mode = 'failed', testPath = 'specifications/case', o
 afterEach(() => {
     for (const repoRoot of tempRoots.splice(0)) {
         fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+});
+
+it('retains native test-first RED and GREEN across approved lane adoption and coherent re-entry', async () => {
+    const testPath = 'modules/safety/checkcase.custom';
+    const fixture = buildRecipeFixture('failed', testPath, { withRecipe: false, opaqueAssertion: true, productionReadiness: true });
+    const runOptions = { repoRoot: fixture.repoRoot, taskId: TASK_ID, commandSource: 'targeted-test',
+        command: `"${process.execPath}" opaque-checker "${testPath}"`, preflightPath: fixture.preflightPath,
+        selectedCases: [{ source: testPath, case_id: 'source readiness', selector: testPath }] };
+    const red = await runIntermediateCommandCommand({ ...runOptions, expectFailure: true });
+    assert.equal(red.exitCode, 0, red.outputLines.join('\n'));
+    fs.writeFileSync(path.join(fixture.repoRoot, 'src/app.ts'), 'ready');
+    const classify = () => {
+        runClassifyChangeCommand({ ...fixture, taskId: TASK_ID, taskIntent: 'Expected-red declared recipe',
+            outputPath: fixture.preflightPath, changedFiles: [testPath, 'src/app.ts'], emitMetrics: false });
+        return readImmutableValidationEventSnapshot(fixture.repoRoot, TASK_ID);
+    };
+    classify();
+    const green = await runIntermediateCommandCommand(runOptions);
+    assert.equal(green.exitCode, 0, green.outputLines.join('\n'));
+    const read = () => {
+        const current = readImmutableValidationEventSnapshot(fixture.repoRoot, TASK_ID);
+        return readExpectedRedReviewObligations({ ...fixture, taskId: TASK_ID, preflightSha256: current.preflight_sha256 });
+    };
+    const original = read();
+    assert.ok(original.some(item => item.case_execution?.expected_failure));
+    const bundle = path.join(fixture.repoRoot, 'garda-agent-orchestrator');
+    const mode = JSON.parse(fs.readFileSync(path.join(bundle, `runtime/reviews/${TASK_ID}-task-mode.json`), 'utf8'));
+    const file = path.join(bundle, 'live/config/profiles.json');
+    const profiles = JSON.parse(fs.readFileSync(file, 'utf8'));
+    profiles.built_in_profiles[mode.profile_policy_snapshot.source.effective_profile].review_policy.code = 'auto';
+    fs.writeFileSync(file, JSON.stringify(profiles, null, 2));
+    const adoption = readReviewPolicyAdoption(bundle, mode.profile_policy_snapshot);
+    assert.ok(adoption.digest); assert.deepEqual(adoption.unadoptableChanges, []);
+    for (const adopt of [true, false]) {
+        const entered = runEnterTaskMode({ repoRoot: fixture.repoRoot, taskId: TASK_ID,
+            entryMode: 'EXPLICIT_TASK_EXECUTION', requestedDepth: 2, taskSummary: 'Expected-red declared recipe',
+            provider: 'Codex', plannedChangedFiles: [testPath, 'src/app.ts'],
+            ...(adopt ? { adoptChangedReviewPolicy: adoption.digest, operatorConfirmed: 'yes',
+                operatorConfirmedAtUtc: new Date().toISOString() } : {}) });
+        assert.equal(entered.exitCode, 0, entered.outputLines.join('\n'));
+        loadTaskEntryRulePack(fixture.repoRoot, TASK_ID); runHandshakeForTask(fixture.repoRoot, TASK_ID); runShellSmokeForTask(fixture.repoRoot, TASK_ID);
+        const current = classify();
+        assert.equal(readRetainedExpectedRedRejection({ ...fixture, taskId: TASK_ID, preflightSha256: current.preflight_sha256 }), null);
+        assert.deepEqual(read(), original, 'passed reviews must keep their exact RED/GREEN obligation bindings');
     }
 });
 

@@ -119,6 +119,8 @@ export interface WalkScenario {
     expectedGuidance?: RegExp;
     trackedFiles?: number;
     injection?: SweepInjection;
+    /** Explicit number of distinct policy changes the modeled operator agrees to adopt. Default: one. */
+    approvedPolicyAdoptions?: number;
     foreignTask?: boolean;
     qualityRework?: boolean;
     /** The user approves the new review cycle a write after REVIEW_GATE_PASSED needs; otherwise the agent reverts. */
@@ -209,7 +211,7 @@ interface WalkContext {
     fixPending: boolean;
     injected: boolean;
     approveInjectedRestart?: boolean;
-    policyAdoptionApproved?: boolean;
+    policyAdoptionsApproved?: number;
     applied: string[];
     qualityReworkApplied: boolean;
     /** Content before the agent's late edits, so it can revert them when next-step asks. null = the file did not exist. */
@@ -883,10 +885,10 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
             && context.scenario.expectedGuidance?.test(result.reason + ' ' + result.commands.map(entry => entry.command).join(' '))) {
             return { outcome: 'blocked', detail: result.reason };
         }
-        const adoption = injection && command && !context.policyAdoptionApproved
+        const adoption = injection && command && (context.policyAdoptionsApproved ?? 0) < (context.scenario.approvedPolicyAdoptions ?? 1)
             ? approvePolicyAdoption(injection, result.next_gate, command) : null;
         if (adoption) {
-            context.policyAdoptionApproved = true;
+            context.policyAdoptionsApproved = (context.policyAdoptionsApproved ?? 0) + 1;
             command = adoption;
             step.command = command;
             step.userApproval = true;
@@ -1008,6 +1010,8 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
             }
         }
         await runStep(context, step, command);
+        if (adoption && step.exitCode === 0) progress.adoptReviewPolicy(taskId,
+            argumentValue(command, '--adopt-changed-review-policy'));
         if (step.gate === 'record-reviewer-delegation-started' && step.exitCode === 0) beginReviewer(context, command, lane, step.index);
         // A changed review policy is resolved through the navigator's adoption route, where the modeled user approves.
         if (injection && isReviewPolicyRefusal(injection, step)) continue;

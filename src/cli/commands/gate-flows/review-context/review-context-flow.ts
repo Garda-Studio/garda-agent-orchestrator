@@ -1,5 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { joinOrchestratorPath } from '../../../../core/orchestrator-paths';
+import { assertFreshReviewPolicyInputs } from '../../../../gates/required-reviews/required-reviews-check-contracts';
 
 import { sha256RedactedJsonPayload } from '../../../../core/redaction';
 import { isPlainRecord } from '../../../../core/records';
@@ -577,6 +579,8 @@ export async function runBuildReviewContextCommand(
         reviewExecutionValidationAuthority,
         persistedRemediationReuseRequired
     } = resolveBuildReviewContextCommandInputs(options);
+    if (taskModeEvidence?.profile_policy_snapshot)
+        assertFreshReviewPolicyInputs(joinOrchestratorPath(repoRoot, ''), taskModeEvidence.profile_policy_snapshot);
     if ((reviewExecutionContract === null) !== (reviewExecutionValidationAuthority === null)) {
         throw new Error('Review execution contract and validation authority must be supplied together.');
     }

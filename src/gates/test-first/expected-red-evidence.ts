@@ -6,6 +6,7 @@ import { readValidationFile, validationDigest } from '../../core/project-validat
 import { assertCurrentIntermediateSelection, isIntermediateSelection, latestMatchingIntermediateAttempt } from '../../core/intermediate-selected-cases';
 import { readValidationEventSnapshot, type ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
 import { readBoundIntermediateCommandEvidence } from '../review/focused-intermediate-evidence';
+import { readPolicyValidationCarry } from '../review/policy-validation-carry';
 import { requiredExpectedRedFiles } from './expected-red-scope';
 import { NativeCaseExecutionUnavailableError, readNativeCaseObligations, retainedNativeCaseOutput, type NativeCaseExecution } from '../review/native-case-semantics';
 import type { QualityValidationObligation } from '../quality-checklist/quality-checklist-validation-phases';
@@ -43,11 +44,14 @@ function projectExpectedRedExecutions(options: ExpectedRedEvidenceOptions, curre
     const snapshot = readValidationEventSnapshot(options.repoRoot, options.taskId, options.inspection);
     if (snapshot.preflight_sha256 !== options.preflightSha256
         || path.resolve(snapshot.preflight_path) !== path.resolve(options.repoRoot, options.preflightPath)) return null;
-    const cycle = snapshot.events.slice(snapshot.events.map(event => (countNextStepWork('visit:expected_red_event'), event.event_type)).lastIndexOf('TASK_MODE_ENTERED') + 1);
+    const carry = readPolicyValidationCarry(options.repoRoot, options.taskId, snapshot);
+    const cycle = carry ? snapshot.events.filter(event => (countNextStepWork('visit:expected_red_event'),
+        Number(event.integrity?.task_sequence) > carry.source_mode_sequence))
+        : snapshot.events.slice(snapshot.events.map(event => (countNextStepWork('visit:expected_red_event'), event.event_type)).lastIndexOf('TASK_MODE_ENTERED') + 1);
     const attempts = cycle.filter(event => (countNextStepWork('visit:expected_red_event'), ['INTERMEDIATE_COMMAND_RUN', 'INTERMEDIATE_COMMAND_STARTED',
         'TEST_FIRST_EXPECTED_FAILURE_RECORDED'].includes(event.event_type)
-        && (!currentOnly || event.details?.preflight_sha256 === snapshot.preflight_sha256
-            && Number(event.integrity?.task_sequence) > snapshot.preflight_sequence)));
+        && (!currentOnly || event.details?.preflight_sha256 === (carry?.source_preflight_sha256 ?? snapshot.preflight_sha256)
+            && Number(event.integrity?.task_sequence) > (carry?.source_preflight_sequence ?? snapshot.preflight_sequence))));
     const redIds = new Set(attempts.filter(event => (countNextStepWork('visit:expected_red_event'), event.event_type === 'TEST_FIRST_EXPECTED_FAILURE_RECORDED'))
         .map(event => (countNextStepWork('visit:expected_red_event'), event.details?.execution_id)));
     const redAttempts = attempts.filter(event => (countNextStepWork('visit:expected_red_event'), event.event_type === 'TEST_FIRST_EXPECTED_FAILURE_RECORDED'
@@ -68,6 +72,7 @@ function projectExpectedRedExecutions(options: ExpectedRedEvidenceOptions, curre
         }
         const originalScope = String(event.details?.test_scope_sha256 ?? '');
         const { entry, violation } = readBoundIntermediateCommandEvidence({ ...options, event, expectedFailure: true,
+            policyCarry: carry ?? undefined,
             reviewsRoot: path.dirname(snapshot.preflight_path), executionOnly: true,
             expectedPreflightPath: snapshot.preflight_path, expectedPreflightSha256: String(event.details?.preflight_sha256 ?? ''),
             expectedScopeContentSha256: originalScope });
@@ -102,11 +107,12 @@ function projectExpectedRedExecutions(options: ExpectedRedEvidenceOptions, curre
             const source = selection.sources.find(item => (countNextStepWork('visit:expected_red_source'), item.path === claim.source));
             if (!source) throw new Error('Expected-red selected source was not observed before execution.');
             const key = JSON.stringify([source.path, claim.case_id]);
-            const binding = { task_id: options.taskId, preflight_sha256: snapshot.preflight_sha256,
+            const bindingPreflight = carry?.source_preflight_sha256 ?? snapshot.preflight_sha256;
+            const binding = { task_id: options.taskId, preflight_sha256: bindingPreflight,
                 source_identity: source, case_id: claim.case_id, case_execution: execution };
             obligations.set(key, { id: validationDigest(binding), recipe_id: 'native-task-command',
                 target_id: claim.case_id, selector: claim.selector, source_identity: source,
-                snapshot_sha256: snapshot.preflight_sha256, execution: 'OBSERVED', attempt_id: entry.artifact_sha256,
+                snapshot_sha256: bindingPreflight, execution: 'OBSERVED', attempt_id: entry.artifact_sha256,
                 result_status: 'UNRESOLVED', result_sha256: null, case_execution: execution });
         }
     }
@@ -137,6 +143,7 @@ function projectExpectedRedReviewObligations(options: ExpectedRedEvidenceOptions
     }
     const native = readValidationEventSnapshot(options.repoRoot, options.taskId, options.inspection);
     const green = readNativeCaseObligations({ ...options, preflightSha256: native.preflight_sha256,
+        preserveSemanticBinding: true,
         scopeContentSha256: native.scope_content_sha256, sources: red.obligations.map(item => (countNextStepWork('visit:expected_red_obligation'), ({
             source_identity: item.source_identity, case_id: item.target_id, selector: item.selector, syntax_status: 'UNRESOLVED' }))) });
     for (const failed of red.obligations) {

@@ -183,6 +183,7 @@ export function buildNativeCaseReviewCoverageContract(options: {
         throw new Error('Native case coverage preflight differs from actual retained classification.');
     const scope = resolveAuthoritativeReviewCoverageScope(options);
     const validationObligations = readNativeCaseObligations({ ...options, taskId: String(options.preflight.task_id),
+        preserveSemanticBinding: true,
         scopeContentSha256: String((options.preflight.metrics as Record<string, unknown>)?.scope_content_sha256) });
     return { ...scope, validationObligations, contract: buildReviewCoverageContract({
         reviewType: options.reviewType, changedFiles: scope.changedFiles, acceptanceCriteria: scope.acceptanceCriteria, categoryIds: scope.categoryIds, validationObligations

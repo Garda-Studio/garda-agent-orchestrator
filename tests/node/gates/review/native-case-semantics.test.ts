@@ -8,12 +8,18 @@ import { readNativeCaseObligations, getNativeCaseResolutionViolations } from '..
 import { buildNativeCaseReviewCoverageContract } from '../../../../src/gates/review-context/review-context-coverage';
 import { classifyReviewOutputCorrectionDiagnostics } from '../../../../src/gates/review/review-output-correction';
 import { validateReviewFindingsContract } from '../../../../src/gates/review/review-findings-artifact-verdict';
-import { validateReviewFindingsReport } from '../../../../src/gates/review/review-findings-schema';
+import { inspectReviewerFocusedValidationCommand, validateReviewFindingsReport } from '../../../../src/gates/review/review-findings-schema';
 import { buildReviewerFindingsOutputTemplateJson } from '../../../../src/gates/review/reviewer-findings-prompt-contract';
 import { buildReviewRemediationReviewContract } from '../../../../src/gates/review-remediation/review-remediation-review-contract';
 import { captureIntermediateSelection, completeIntermediateSelection,
     assertCurrentIntermediateSelection } from '../../../../src/core/intermediate-selected-cases';
 import { inspectValidationCommand } from '../../../../src/core/validation-command-contract';
+import { appendTaskEvent } from '../../../../src/gate-runtime/task-events';
+import { capturePolicyValidationCarry, readPolicyValidationCarry } from '../../../../src/gates/review/policy-validation-carry';
+import { readCurrentNativeFocusedCommand } from '../../../../src/gates/review/focused-intermediate-evidence';
+import { readReviewPolicyAdoption } from '../../../../src/gates/required-reviews/required-reviews-check-contracts';
+import { classifiedContentFingerprint, readImmutableValidationEventSnapshot } from '../../../../src/gates/project-validation/attempt-evidence';
+import { pathListSha256 } from '../../../../src/gates/shared/canonical-path-list';
 import { runCliWithCapturedOutput } from '../../cli/commands/gate-test-cli-capture';
 import { createTempRepo, initializeGitRepo, loadTaskEntryRulePack, runEnterTaskMode,
     runHandshakeForTask, runShellSmokeForTask, seedInitAnswers, seedTaskQueue } from '../../cli/commands/gates/preflight/gates-preflight-fixtures';
@@ -25,6 +31,9 @@ const SECOND_XML = `<результат случай="${SECOND_CASE}">успех
 
 async function fixture(missingCase = false, withSecondCase = false, symbolic = false, concurrent = false) {
     const repoRoot = createTempRepo();
+    const config = path.join(repoRoot, 'garda-agent-orchestrator/live/config');
+    fs.mkdirSync(config, { recursive: true });
+    fs.copyFileSync(path.resolve('template/config/profiles.json'), path.join(config, 'profiles.json'));
     seedTaskQueue(repoRoot, TASK); seedInitAnswers(repoRoot); initializeGitRepo(repoRoot);
     const entry = runEnterTaskMode({ repoRoot, taskId: TASK, entryMode: 'EXPLICIT_TASK_EXECUTION',
         requestedDepth: 2, taskSummary: 'Native case source and report', provider: 'Codex' });
@@ -69,7 +78,8 @@ async function fixture(missingCase = false, withSecondCase = false, symbolic = f
         `assert.equal(process.argv[2], ${JSON.stringify(`--история=${CASE}`)});`,
         `process.argv.push(${JSON.stringify(CASE)});`, "require('./Кейс.case');", ''
     ].join('\n'));
-    const preflightPath = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews/native-preflight.json');
+    const preflightPath = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews',
+        symbolic ? 'native-preflight.json' : `${TASK}-preflight.json`);
     const classified = runClassifyChangeCommand({ repoRoot, taskId: TASK, taskIntent: 'Native case source and report',
         changedFiles: [SOURCE, ...(withSecondCase ? [SECOND_SOURCE] : []), ...(symbolic ? [helper] : [])], outputPath: preflightPath });
     assert.ok(fs.existsSync(preflightPath), classified.outputText);
@@ -87,6 +97,171 @@ async function fixture(missingCase = false, withSecondCase = false, symbolic = f
     return { repoRoot, obligations, preflightPath, preflight, preflightSha256: validationDigest(preflightFile), sources,
         command, selectedCases };
 }
+
+function rebindCycle(f: Awaited<ReturnType<typeof fixture>>, adopt: boolean, retainCarry = true) {
+    const snapshot = readImmutableValidationEventSnapshot(f.repoRoot, TASK);
+    const previousMode = snapshot.events.filter(event => event.event_type === 'TASK_MODE_ENTERED').at(-1)!;
+    const bundle = path.join(f.repoRoot, 'garda-agent-orchestrator');
+    const mode = JSON.parse(fs.readFileSync(path.resolve(f.repoRoot, String(previousMode.details?.artifact_path)), 'utf8'));
+    let approvedDigest: string | undefined;
+    if (adopt) {
+        const file = path.join(bundle, 'live/config/profiles.json');
+        const profiles = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const policy = profiles.built_in_profiles[mode.profile_policy_snapshot.source.effective_profile].review_policy;
+        policy.code = policy.code === 'auto' ? true : 'auto';
+        fs.writeFileSync(file, JSON.stringify(profiles, null, 2));
+        const proposal = readReviewPolicyAdoption(bundle, mode.profile_policy_snapshot);
+        assert.deepEqual(proposal.unadoptableChanges, []);
+        assert.ok(proposal.digest);
+        approvedDigest = proposal.digest;
+    }
+    if (adopt && !retainCarry) fs.unlinkSync(f.preflightPath);
+    const result = runEnterTaskMode({ repoRoot: f.repoRoot, taskId: TASK, entryMode: 'EXPLICIT_TASK_EXECUTION',
+        requestedDepth: 2, taskSummary: 'Native case source and report', provider: 'Codex',
+        plannedChangedFiles: f.preflight.changed_files,
+        ...(adopt ? { adoptChangedReviewPolicy: approvedDigest, operatorConfirmed: 'yes',
+            operatorConfirmedAtUtc: new Date().toISOString() } : {})
+    });
+    assert.equal(result.exitCode, 0, result.outputLines.join('\n'));
+    loadTaskEntryRulePack(f.repoRoot, TASK);
+    runHandshakeForTask(f.repoRoot, TASK); runShellSmokeForTask(f.repoRoot, TASK);
+    runClassifyChangeCommand({ repoRoot: f.repoRoot, taskId: TASK, taskIntent: 'Native case source and report',
+        changedFiles: f.preflight.changed_files, outputPath: f.preflightPath });
+    if (adopt && retainCarry) {
+        const current = readImmutableValidationEventSnapshot(f.repoRoot, TASK);
+        assert.ok(readPolicyValidationCarry(f.repoRoot, TASK, current));
+        assert.equal(current.events.filter(event => event.event_type === 'TASK_MODE_ENTERED').at(-1)!
+            .details?.review_policy_adoption && approvedDigest?.length, 64);
+    }
+}
+
+function currentObligations(f: Awaited<ReturnType<typeof fixture>>) {
+    const snapshot = readImmutableValidationEventSnapshot(f.repoRoot, TASK);
+    return readNativeCaseObligations({ repoRoot: f.repoRoot, taskId: TASK, preflightPath: f.preflightPath,
+        preflightSha256: snapshot.preflight_sha256, scopeContentSha256: snapshot.scope_content_sha256, sources: f.sources });
+}
+
+for (const selected of [false, true]) test(`adopted policy carries ${selected ? 'selected' : 'opaque'} execution and its exact review obligations through recovery`, async t => {
+    const f = await fixture(false, false, selected);
+    t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
+    rebindCycle(f, true);
+    assert.deepEqual(currentObligations(f), f.obligations);
+    assert.equal(readCurrentNativeFocusedCommand(f.repoRoot, TASK, f.command)?.command, f.command);
+    assert.deepEqual(inspectReviewerFocusedValidationCommand(f.command, f.repoRoot, TASK), {
+        syntax_supported: true, target: SOURCE, violations: [] });
+    rebindCycle(f, false);
+    assert.deepEqual(currentObligations(f), f.obligations, 'coherent re-entry keeps the original review binding');
+    const rerun = await runIntermediateCommandCommand({ repoRoot: f.repoRoot, taskId: TASK,
+        commandSource: 'targeted-test', command: `node ${SOURCE} --select invalid`, preflightPath: f.preflightPath });
+    assert.notEqual(rerun.exitCode, 0);
+    assert.throws(() => currentObligations(f), /latest matching command/iu,
+        'a newer failed attempt supersedes carried PASS even with another preflight binding');
+});
+
+test('legacy adoption reruns once and carries only that fresh execution through recovery', async t => {
+    const f = await fixture(false, false, true);
+    t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
+    rebindCycle(f, true, false);
+    assert.throws(() => currentObligations(f));
+    const rerun = await runIntermediateCommandCommand({ repoRoot: f.repoRoot, taskId: TASK,
+        commandSource: 'targeted-test', command: f.command, selectedCases: f.selectedCases, preflightPath: f.preflightPath });
+    assert.equal(rerun.exitCode, 0, rerun.outputLines.join('\n'));
+    const fresh = currentObligations(f);
+    assert.notEqual(fresh[0].case_execution!.record_sha256, f.obligations[0].case_execution!.record_sha256);
+    rebindCycle(f, false);
+    assert.deepEqual(currentObligations(f), fresh);
+    const snapshot = readImmutableValidationEventSnapshot(f.repoRoot, TASK);
+    const carry = readPolicyValidationCarry(f.repoRoot, TASK, snapshot)!;
+    assert.ok(carry.source_mode_sequence > 1, 'no pre-adoption execution can be revived');
+});
+
+test('criteria changed before adoption cannot seed a validation carry from the older classification', async t => {
+    const f = await fixture();
+    t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
+    const queue = path.join(f.repoRoot, 'TASK.md');
+    fs.writeFileSync(queue, fs.readFileSync(queue, 'utf8').replace('Update app flow', 'Changed task criteria'));
+    assert.equal(capturePolicyValidationCarry(f.repoRoot, TASK), null);
+    assert.equal(capturePolicyValidationCarry(f.repoRoot, TASK, true), null);
+});
+
+for (const symbolic of [false, true]) test(`adoption then successful ${symbolic ? 'symbolic/custom-preflight' : 'native'} rerun survives recovery and second adoption`, async t => {
+    const f = await fixture(false, false, symbolic);
+    t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
+    rebindCycle(f, true);
+    const run = await runIntermediateCommandCommand({ repoRoot: f.repoRoot, taskId: TASK,
+        commandSource: 'targeted-test', command: f.command, selectedCases: f.selectedCases, preflightPath: f.preflightPath });
+    assert.equal(run.exitCode, 0, run.outputLines.join('\n'));
+    const rerun = currentObligations(f);
+    assert.notEqual(rerun[0].case_execution!.record_sha256, f.obligations[0].case_execution!.record_sha256);
+    const semantic = () => {
+        const current = readImmutableValidationEventSnapshot(f.repoRoot, TASK);
+        return readNativeCaseObligations({ repoRoot: f.repoRoot, taskId: TASK, preflightPath: f.preflightPath,
+            preflightSha256: current.preflight_sha256, scopeContentSha256: current.scope_content_sha256,
+            sources: f.sources, preserveSemanticBinding: true });
+    };
+    assert.deepEqual(semantic(), f.obligations, 'successful reruns do not invalidate the carried semantic evidence');
+    rebindCycle(f, false);
+    assert.deepEqual(currentObligations(f), rerun);
+    assert.deepEqual(semantic(), f.obligations);
+    rebindCycle(f, true);
+    assert.deepEqual(currentObligations(f), rerun);
+    assert.equal(readCurrentNativeFocusedCommand(f.repoRoot, TASK, f.command)?.artifact_sha256, rerun[0].case_execution!.record_sha256);
+    assert.deepEqual(inspectReviewerFocusedValidationCommand(f.command, f.repoRoot, TASK).violations, []);
+});
+
+test('carry records a repository-relative preflight and requires the original classification hash', async t => {
+    const f = await fixture();
+    t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
+    const captured = capturePolicyValidationCarry(f.repoRoot, TASK)!;
+    assert.ok(captured);
+    assert.equal(path.isAbsolute(captured.source_preflight_path), false);
+    rebindCycle(f, true);
+    const snapshot = structuredClone(readImmutableValidationEventSnapshot(f.repoRoot, TASK));
+    const original = snapshot.events.find(event => event.integrity?.task_sequence === captured.source_preflight_sequence)!;
+    // The reader must resolve a relative classification against repoRoot, regardless of process.cwd().
+    original.details!.output_path = captured.source_preflight_path;
+    assert.ok(readPolicyValidationCarry(f.repoRoot, TASK, snapshot));
+    const legacy = structuredClone(snapshot);
+    const adoption = legacy.events.find(event => event.details?.review_policy_adoption)!.details!.review_policy_adoption as Record<string, unknown>;
+    delete adoption.validation_carry;
+    assert.equal(readPolicyValidationCarry(f.repoRoot, TASK, legacy), null, 'older records grant no implicit carry authority');
+    delete original.details!.output_sha256;
+    assert.equal(readPolicyValidationCarry(f.repoRoot, TASK, snapshot), null);
+});
+
+for (const mutation of ['ordinary-reentry', 'source', 'input', 'scope', 'output', 'criteria', 'unfinished'] as const)
+    test(`policy carry refuses ${mutation}`, async t => {
+        const f = await fixture(false, false, true);
+        t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
+        rebindCycle(f, mutation !== 'ordinary-reentry');
+        if (mutation === 'source') fs.appendFileSync(path.join(f.repoRoot, SOURCE), '// changed\n');
+        if (mutation === 'input') fs.appendFileSync(path.join(f.repoRoot, 'custom/Runner.unfamiliar'), '// changed\n');
+        if (mutation === 'scope') {
+            const snapshot = readImmutableValidationEventSnapshot(f.repoRoot, TASK);
+            const preflight = JSON.parse(fs.readFileSync(f.preflightPath, 'utf8'));
+            preflight.changed_files.push('src/app.ts');
+            preflight.metrics.changed_files_sha256 = pathListSha256(preflight.changed_files);
+            preflight.metrics.scope_content_sha256 = classifiedContentFingerprint(f.repoRoot, preflight.detection_source, preflight.changed_files);
+            preflight.metrics.scope_sha256 = validationDigest(preflight.changed_files);
+            fs.writeFileSync(f.preflightPath, JSON.stringify(preflight));
+            appendTaskEvent(path.join(f.repoRoot, 'garda-agent-orchestrator'), TASK, 'PREFLIGHT_CLASSIFIED', 'INFO', 'Expanded fixture scope.', {
+                ...snapshot.events.filter(event => event.event_type === 'PREFLIGHT_CLASSIFIED').at(-1)!.details,
+                scope_sha256: preflight.metrics.scope_sha256, scope_content_sha256: preflight.metrics.scope_content_sha256,
+                output_sha256: validationDigest(fs.readFileSync(f.preflightPath))
+            });
+        }
+        if (mutation === 'output') fs.appendFileSync(f.obligations[0].case_execution!.output_path, 'tampered');
+        if (mutation === 'criteria') {
+            const queue = path.join(f.repoRoot, 'TASK.md');
+            fs.writeFileSync(queue, fs.readFileSync(queue, 'utf8').replace('Update app flow', 'Changed task criteria'));
+        }
+        if (mutation === 'unfinished') appendTaskEvent(path.join(f.repoRoot, 'garda-agent-orchestrator'), TASK,
+            'INTERMEDIATE_COMMAND_STARTED', 'INFO', 'New unfinished attempt.', {
+                command_source: 'targeted-test', command: f.command, execution_id: 'later-unfinished',
+                preflight_sha256: validationDigest(fs.readFileSync(f.preflightPath))
+            });
+        assert.throws(() => currentObligations(f));
+    });
 
 for (const large of [false, true]) test(`ordinary command file reports ${large ? 'above 8 MiB' : 'small'} retain case quotations and reject stale or missing reports`, async t => {
     const f = await fixture(false, false, false, true);

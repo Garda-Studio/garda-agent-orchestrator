@@ -180,7 +180,8 @@ export function testExpectedVerdict(errors: string[], label: string, required: b
 export function validatePreflightForReview(
     preflightPath: string,
     explicitTaskId: string,
-    explicitTaskModePath = ''
+    explicitTaskModePath = '',
+    inspection: 'live' | 'frozen-validation-evidence' = 'live'
 ) {
     let preflight;
     try {
@@ -326,7 +327,15 @@ export function validatePreflightForReview(
                         currentCatalog
                     );
                     const liveProfileSnapshot = buildLiveTaskProfilePolicySnapshot(bundleRoot, frozenProfileSnapshot);
-                    assertReviewProfileInputsCurrent(frozenProfileSnapshot, liveProfileSnapshot, currentCatalog);
+                    // Reading authenticated facts on the pinned preflight grants no new review launch or adoption.
+                    // It must remain possible to finish an already-started reviewer while a lane-only proposal waits.
+                    try {
+                        assertReviewProfileInputsCurrent(frozenProfileSnapshot, liveProfileSnapshot, currentCatalog);
+                    } catch (error) {
+                        if (inspection !== 'frozen-validation-evidence') throw error;
+                        const proposal = readReviewPolicyAdoption(bundleRoot, frozenProfileSnapshot);
+                        if (!proposal.snapshot || proposal.unadoptableChanges.length > 0) throw error;
+                    }
                     assertEffectiveReviewSnapshotCurrent(
                         snapshot,
                         currentCatalog,
@@ -390,6 +399,14 @@ export function readTaskProfilePolicyDrift(bundleRoot: string, frozenSnapshot: T
     return describeReviewProfileInputDrift(
         frozenSnapshot, buildLiveTaskProfilePolicySnapshot(bundleRoot, frozenSnapshot), currentCatalog
     );
+}
+
+/** Frozen validation facts may finish a started reviewer; fresh preparation requires live policy inputs. */
+export function assertFreshReviewPolicyInputs(bundleRoot: string, frozenSnapshot: TaskProfilePolicySnapshot): void {
+    const drift = readTaskProfilePolicyDrift(bundleRoot, frozenSnapshot);
+    if (drift) throw new Error(`Task profile policy inputs changed after preflight (${drift}). `
+        + 'Run next-step to show the review-lane changes and the operator-approved adoption command, or revert the change. '
+        + 'Generate a fresh preflight after adoption before preparing a new reviewer.');
 }
 
 export interface ReviewPolicyAdoption {

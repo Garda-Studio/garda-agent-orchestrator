@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isPlainRecord } from '../../../../core/records';
 import { readValidationFile } from '../../../../core/project-validation-identity';
+import { computeTaskCriteriaBinding } from '../../../../gates/review-context/review-context-task-criteria-binding';
 import { preflightSnapshotPath, readLostPreflightSnapshot, restoredPreflightText } from '../../../../gates/preflight/preflight-restoration';
 import { hasAuthenticatedZeroDiffAuditScope } from '../../../../gates/next-step/next-step-preflight-workspace-readiness';
 import {
@@ -1360,6 +1361,16 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                     // Older or unretainable preflights keep their existing recovery behavior.
                 }
             }
+            if (outputPath && outputSha256 === null) {
+                try {
+                    // Carry needs the actual classified bytes even for a custom output path or a
+                    // preflight too large for the optional recovery snapshot. Never hash replacement bytes.
+                    const current = readValidationFile(repoRoot,
+                        path.relative(repoRoot, outputPath).replace(/\\/gu, '/'), 8 * 1024 * 1024);
+                    if (current.bytes.toString('utf8') === `${JSON.stringify(result, null, 2)}\n`)
+                        outputSha256 = current.identity.sha256;
+                } catch { /* Unreadable or replaced output grants no historical carry authority. */ }
+            }
             const admittedPreflight = appendMandatoryTaskEvent(
                 orchestratorRoot,
                 resolvedTaskId,
@@ -1376,6 +1387,8 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                     changed_lines_total: result.metrics.changed_lines_total,
                     scope_sha256: result.metrics.scope_sha256,
                     scope_content_sha256: result.metrics.scope_content_sha256,
+                    task_criteria_sha256: computeTaskCriteriaBinding({ repoRoot, taskId: resolvedTaskId,
+                        preflight: result as unknown as Record<string, unknown> }).sha256,
                     code_changed: codeChanged,
                     required_reviews: result.required_reviews,
                     review_execution_policy: result.review_execution_policy ?? null,

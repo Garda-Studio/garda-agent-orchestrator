@@ -59,6 +59,7 @@ function inspectNativePhases(options: QualityValidationPhaseInspectionOptions) {
     if (execution !== 'REJECTED') {
         try {
             obligations = readNativeCaseObligations({ ...options, preflightPath: native.preflight_path,
+                preserveSemanticBinding: true,
                 preflightSha256: native.preflight_sha256, scopeContentSha256: native.scope_content_sha256, sources });
             if (obligations.length > 0) execution = 'OBSERVED';
         } catch (error) {

@@ -37,6 +37,7 @@ import {
 } from '../../../../gates/task-audit/task-audit-summary-collectors';
 import * as gateHelpers from '../../../../gates/shared/helpers';
 import { readReviewPolicyAdoption } from '../../../../gates/required-reviews/required-reviews-check-contracts';
+import { capturePolicyValidationCarry } from '../../../../gates/review/policy-validation-carry';
 import { parseOperatorConfirmationYes, validateFreshOperatorConfirmation } from '../../../../core/operator-confirmation';
 import {
     resolveTaskProfileSelection
@@ -424,6 +425,12 @@ function runEnterTaskModeWithOwnershipLock(
     const reusableProfilePolicySnapshot = approvedPolicyDigest !== null
         ? adoptChangedReviewPolicy(orchestratorRoot, taskId, frozenProfilePolicySnapshot, approvedPolicyDigest, options)
         : frozenProfilePolicySnapshot;
+    const reviewPolicyAdoption = approvedPolicyDigest === null ? null : {
+        approved_digest: approvedPolicyDigest,
+        previous_snapshot_hash: frozenProfilePolicySnapshot?.snapshot_hash,
+        validation_carry: capturePolicyValidationCarry(repoRoot, taskId)
+    };
+    const recoveryValidationCarry = approvedPolicyDigest === null ? capturePolicyValidationCarry(repoRoot, taskId, true) : null;
     const previousTaskMode = readImplementationTaskMode(repoRoot, taskId);
     const preserveOwnershipBaseline = !!previousTaskMode && (
         previousTaskMode.evidence_status !== 'EVIDENCE_FILE_MISSING' || !!previousTaskMode.timeline_artifact_path
@@ -634,6 +641,8 @@ function runEnterTaskModeWithOwnershipLock(
                 : `Task mode entered via ${taskModeArtifact.entry_mode}.`,
             {
                 artifact_path: normalizeOptionalPath(artifactPath),
+                ...(reviewPolicyAdoption ? { review_policy_adoption: reviewPolicyAdoption } : {}),
+                ...(recoveryValidationCarry ? { review_policy_validation_carry: recoveryValidationCarry } : {}),
                 active_task_approval: activeTaskApproval
                     ? { ...activeTaskApproval, task_mode_sha256: gateHelpers.fileSha256(artifactPath) }
                     : null,

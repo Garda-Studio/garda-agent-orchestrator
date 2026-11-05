@@ -25,6 +25,7 @@ import { getChangedTestPathsTargetedByCommandTokens, isFocusedIntermediateComman
 import { declaredValidationTestPaths, readFocusedRecipeEntry } from '../project-validation/focused';
 import { readImmutableValidationEventSnapshot, type ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
 import { validationPaths } from '../project-validation/authority';
+import { readCarriedExecutionPreflight, readPolicyValidationCarry, type PolicyValidationCarry } from './policy-validation-carry';
 
 const INTERMEDIATE_COMMAND_SOURCES = new Set(['node-test', 'targeted-test', 'typecheck', 'validation']);
 const DEFAULT_MAX_ENTRIES = 8;
@@ -63,6 +64,8 @@ export interface FocusedIntermediateEvidenceSelection {
     entries: FocusedIntermediateEvidenceEntry[];
     warnings: string[];
     latest_task_mode_sequence: number | null;
+    carried_task_mode_sequence?: number;
+    carried_preflight_sha256?: string;
     candidate_count: number;
     rejected_candidate_count: number;
     truncated: boolean;
@@ -186,6 +189,7 @@ interface BoundIntermediateCommandOptions {
     candidateTestPaths?: readonly string[];
     executionOnly?: boolean;
     inspection?: ValidationEvidenceInspection;
+    policyCarry?: PolicyValidationCarry;
 }
 
 export function readBoundIntermediateCommandEvidence(options: BoundIntermediateCommandOptions & {
@@ -269,7 +273,9 @@ export function readBoundIntermediateCommandEvidence(options: BoundIntermediateC
             if (options.expectedFailure) {
                 // RED predates the implementation preflight. Authenticate its original native facts,
                 // while the caller checks that each selected test source is still unchanged.
-                const cycle = current.events.slice(current.events.map(event => event.event_type).lastIndexOf('TASK_MODE_ENTERED') + 1);
+                const carry = options.policyCarry;
+                const cycle = carry ? current.events.filter(event => Number(event.integrity?.task_sequence) > carry.source_mode_sequence)
+                    : current.events.slice(current.events.map(event => event.event_type).lastIndexOf('TASK_MODE_ENTERED') + 1);
                 const native = cycle.find(event => validationDigest(event) === validationDigest(options.event));
                 const starts = cycle.filter(event => event.event_type === 'INTERMEDIATE_COMMAND_STARTED'
                     && event.details?.execution_id === record.execution_id);
@@ -294,8 +300,9 @@ export function readBoundIntermediateCommandEvidence(options: BoundIntermediateC
                         historicalProductionInputs.add(intermediateSourcePathKey(source.path));
                 }
             } else {
-                if (recordPreflightSha256 !== current.preflight_sha256
-                    || path.resolve(options.repoRoot, recordPreflightPath) !== path.resolve(current.preflight_path))
+                const carry = options.policyCarry;
+                if (recordPreflightSha256 !== (carry?.source_preflight_sha256 ?? current.preflight_sha256)
+                    || path.resolve(options.repoRoot, recordPreflightPath) !== path.resolve(options.repoRoot, carry?.source_preflight_path ?? current.preflight_path))
                     throw new Error('Selected execution requires the current canonical preflight.');
                 expectedScope = current.scope_content_sha256;
             }
@@ -363,7 +370,7 @@ export function readBoundIntermediateCommandEvidence(options: BoundIntermediateC
         return { entry: null, violation: 'artifact and event preflight or coverage binding is inconsistent' };
     }
     if (
-        (expectedPreflightPath && recordPreflightPath !== expectedPreflightPath)
+        (expectedPreflightPath && path.resolve(options.repoRoot, recordPreflightPath) !== path.resolve(options.repoRoot, expectedPreflightPath))
         || (expectedPreflightSha256 && recordPreflightSha256 !== expectedPreflightSha256)
         || (expectedCoverageContractSha256 && recordCoverageContractSha256 !== expectedCoverageContractSha256)
     ) {
@@ -546,6 +553,19 @@ function readIntermediateEvidence(options: IntermediateEvidenceOptions, executio
         return sequence == null || (latest != null && latest >= sequence) ? latest : sequence;
     }, null);
     const warnings: string[] = [];
+    let carry: PolicyValidationCarry | null = null;
+    let carrySnapshot: ReturnType<typeof readImmutableValidationEventSnapshot> | undefined;
+    if (taskModes.some(event => isPlainRecord(event.details) && event.details.review_policy_adoption)) {
+        try {
+            const current = readImmutableValidationEventSnapshot(options.repoRoot, options.taskId, options.inspection);
+            if ((!options.expectedPreflightSha256 || options.expectedPreflightSha256 === current.preflight_sha256)
+                && (!options.expectedPreflightPath || path.resolve(options.repoRoot, options.expectedPreflightPath) === path.resolve(current.preflight_path)))
+                carry = readPolicyValidationCarry(options.repoRoot, options.taskId, current);
+            if (carry) carrySnapshot = current;
+        }
+        catch { /* An unauthenticated/stale adoption grants no historical evidence window. */ }
+    }
+    const evidenceModeSequence = carry?.source_mode_sequence ?? latestTaskModeSequence;
     if (latestTaskModeSequence == null) {
         appendWarning(warnings, 'focused intermediate evidence rejected: current task-mode sequence is missing');
     }
@@ -588,12 +608,20 @@ function readIntermediateEvidence(options: IntermediateEvidenceOptions, executio
             String(event.task_id || '').trim() !== options.taskId
             || latestTaskModeSequence == null
             || sequence == null
-            || sequence <= latestTaskModeSequence
+            || sequence <= (evidenceModeSequence ?? latestTaskModeSequence)
             || (options.minimumTaskSequenceExclusive != null && sequence <= options.minimumTaskSequenceExclusive)
             || (options.minimumTimestampExclusive != null && (timestamp == null || timestamp <= options.minimumTimestampExclusive))
         ) {
             rejectedCandidateCount += 1;
             appendWarning(warnings, `focused intermediate evidence candidate seq=${sequence ?? 'missing'} rejected: stale or foreign task/cycle binding`);
+            continue;
+        }
+        const historical = carry && sequence <= latestTaskModeSequence && event.event_type === 'INTERMEDIATE_COMMAND_RUN';
+        const carried = historical && carry && carrySnapshot
+            ? readCarriedExecutionPreflight(carrySnapshot, carry, event, options.repoRoot) ?? undefined : undefined;
+        if (historical && !carried) {
+            rejectedCandidateCount += 1;
+            appendWarning(warnings, `focused intermediate evidence candidate seq=${sequence} rejected: carried classification binding differs`);
             continue;
         }
         const bound = event.event_type === 'PROJECT_VALIDATION_RESULTS_EVALUATED'
@@ -603,18 +631,18 @@ function readIntermediateEvidence(options: IntermediateEvidenceOptions, executio
             repoRoot: options.repoRoot,
             reviewsRoot: options.reviewsRoot,
             taskId: options.taskId,
-            expectedPreflightPath: options.expectedPreflightPath,
-            expectedPreflightSha256: options.expectedPreflightSha256,
+            expectedPreflightPath: carried?.source_preflight_path ?? options.expectedPreflightPath,
+            expectedPreflightSha256: carried?.source_preflight_sha256 ?? options.expectedPreflightSha256,
             expectedCoverageContractSha256: options.expectedCoverageContractSha256,
-            expectedScopeContentSha256: options.expectedScopeContentSha256,
-            candidateTestPaths: changedPaths, executionOnly, inspection: options.inspection
+            expectedScopeContentSha256: carried?.scope_content_sha256 ?? options.expectedScopeContentSha256,
+            candidateTestPaths: changedPaths, executionOnly, inspection: options.inspection, policyCarry: carried
         });
         if (!bound.entry) {
             rejectedCandidateCount += 1;
             appendWarning(warnings, `focused intermediate evidence candidate seq=${sequence} rejected: ${bound.violation || 'invalid evidence'}`);
             continue;
         }
-        if (!executionOnly && bound.entry.selected_case_binding) {
+        if (!executionOnly && (bound.entry.selected_case_binding || carried)) {
             try {
                 const entry = bound.entry;
                 const attemptEvents = indexed ? selectVerifiedEvents(indexed, ['INTERMEDIATE_COMMAND_RUN', 'INTERMEDIATE_COMMAND_STARTED'], { ordered: true }) : events;
@@ -623,22 +651,24 @@ function readIntermediateEvidence(options: IntermediateEvidenceOptions, executio
                     const data = isPlainRecord(attempt.details) ? attempt.details : {};
                     return ['INTERMEDIATE_COMMAND_RUN', 'INTERMEDIATE_COMMAND_STARTED'].includes(String(attempt.event_type))
                         && attempt.task_id === options.taskId
-                        && data.preflight_sha256 === entry.preflight_sha256
-                        && (readTaskSequence(attempt) ?? -1) > latestTaskModeSequence!;
+                        && (carry || data.preflight_sha256 === entry.preflight_sha256)
+                        && (readTaskSequence(attempt) ?? -1) > (evidenceModeSequence ?? Infinity);
                 });
                 for (const source of entry.focused_test_paths) {
                     const latest = latestMatchingIntermediateAttempt(attempts, source);
                     if (readTaskSequence(latest ?? {}) !== entry.event_task_sequence)
                         throw new Error('Latest matching focused attempt is failed, unfinished or supersedes this execution.');
                 }
-                const start = attempts.find(attempt => attempt.event_type === 'INTERMEDIATE_COMMAND_STARTED'
-                    && isPlainRecord(attempt.details) && attempt.details.execution_id === entry.execution_id);
-                const data = start && isPlainRecord(start.details) ? start.details : {};
-                if (!start || (readTaskSequence(start) ?? Infinity) >= entry.event_task_sequence
-                    || data.command !== entry.command || data.artifact_path !== (isPlainRecord(event.details) ? event.details.artifact_path : null)
-                    || JSON.stringify(data.selected_case_selection) !== JSON.stringify(entry.selected_case_binding?.before)
-                    || validationDigest(data.report_evidence ?? null) !== validationDigest(entry.report_evidence ?? null))
-                    throw new Error('Focused selected execution has no matching authenticated prior start.');
+                if (entry.selected_case_binding) {
+                    const start = attempts.find(attempt => attempt.event_type === 'INTERMEDIATE_COMMAND_STARTED'
+                        && isPlainRecord(attempt.details) && attempt.details.execution_id === entry.execution_id);
+                    const data = start && isPlainRecord(start.details) ? start.details : {};
+                    if (!start || (readTaskSequence(start) ?? Infinity) >= entry.event_task_sequence
+                        || data.command !== entry.command || data.artifact_path !== (isPlainRecord(event.details) ? event.details.artifact_path : null)
+                        || JSON.stringify(data.selected_case_selection) !== JSON.stringify(entry.selected_case_binding.before)
+                        || validationDigest(data.report_evidence ?? null) !== validationDigest(entry.report_evidence ?? null))
+                        throw new Error('Focused selected execution has no matching authenticated prior start.');
+                }
             } catch (error) {
                 rejectedCandidateCount += 1; appendWarning(warnings, String(error)); continue;
             }
@@ -676,7 +706,7 @@ function readIntermediateEvidence(options: IntermediateEvidenceOptions, executio
                     String(surplusEvent.task_id || '').trim() !== options.taskId
                     || latestTaskModeSequence == null
                     || surplusSequence == null
-                    || surplusSequence <= latestTaskModeSequence
+                    || surplusSequence <= (evidenceModeSequence ?? latestTaskModeSequence)
                     || (options.minimumTaskSequenceExclusive != null && surplusSequence <= options.minimumTaskSequenceExclusive)
                     || (options.minimumTimestampExclusive != null && (surplusTimestamp == null || surplusTimestamp <= options.minimumTimestampExclusive))
                 ) {
@@ -704,10 +734,13 @@ function readIntermediateEvidence(options: IntermediateEvidenceOptions, executio
             break;
         }
     }
-    if (!executionOnly && entries.some(entry => entry.selected_case_binding)) {
+    if (carry || !executionOnly && entries.some(entry => entry.selected_case_binding)) {
         try {
-            if (readImmutableValidationEventSnapshot(options.repoRoot, options.taskId, options.inspection).timeline_sha256 !== timelineSha256)
+            const current = readImmutableValidationEventSnapshot(options.repoRoot, options.taskId, options.inspection);
+            if (current.timeline_sha256 !== timelineSha256)
                 throw new Error('Focused native timeline changed during evidence inspection.');
+            if (carry && validationDigest(readPolicyValidationCarry(options.repoRoot, options.taskId, current)) !== validationDigest(carry))
+                throw new Error('Carried execution state changed during evidence inspection.');
             for (const entry of entries) if (entry.selected_case_binding)
                 assertCurrentIntermediateSelection(options.repoRoot, entry.selected_case_binding, entry.focused_test_paths);
         } catch (error) { entries.length = 0; appendWarning(warnings, String(error)); }
@@ -716,6 +749,8 @@ function readIntermediateEvidence(options: IntermediateEvidenceOptions, executio
         entries,
         warnings,
         latest_task_mode_sequence: latestTaskModeSequence,
+        ...(carry ? { carried_task_mode_sequence: carry.source_mode_sequence,
+            carried_preflight_sha256: carry.source_preflight_sha256 } : {}),
         candidate_count: candidateCount,
         rejected_candidate_count: rejectedCandidateCount,
         truncated: scanLimitReached || eligibleCount > entries.length
@@ -738,11 +773,13 @@ export function readCurrentNativeFocusedCommand(repoRoot: string, taskId: string
         if (!isPlainRecord(preflight) || !Array.isArray(preflight.changed_files)
             || !preflight.changed_files.every(item => typeof item === 'string')) return null;
         const paths = validationPaths(repoRoot, taskId);
+        const carry = readPolicyValidationCarry(repoRoot, taskId, current);
         const evidence = readTaskOwnedFocusedIntermediateEvidence({ repoRoot, taskId,
             reviewsRoot: path.join(repoRoot, path.dirname(paths.timeline), '../reviews'),
             eventsRoot: path.join(repoRoot, path.dirname(paths.timeline)), changedFiles: preflight.changed_files,
             expectedPreflightPath: current.preflight_path, expectedPreflightSha256: current.preflight_sha256,
-            expectedScopeContentSha256: current.scope_content_sha256, minimumTaskSequenceExclusive: current.preflight_sequence });
+            expectedScopeContentSha256: current.scope_content_sha256,
+            minimumTaskSequenceExclusive: carry?.source_preflight_sequence ?? current.preflight_sequence });
         const identity = intermediateInvocationIdentity(command);
         const entry = evidence.entries.find(item => item.selected_case_binding && item.focused_test_paths.length === 1
             && identity !== null && intermediateInvocationIdentity(item.command) === identity);
@@ -815,8 +852,10 @@ export function readTaskOwnedIntermediateExecutionEvidence(options: Omit<Interme
         }
         const relative = normalizePath(path.relative(path.resolve(options.repoRoot),
             snapshot.preflight_path));
+        const carry = snapshot.events.some(event => event.details?.review_policy_adoption)
+            ? readPolicyValidationCarry(options.repoRoot, options.taskId, snapshot) : null;
         const result = readIntermediateEvidence({ ...options, changedFiles: [], minimumTaskSequenceExclusive:
-            Math.max(options.minimumTaskSequenceExclusive ?? 0, snapshot.preflight_sequence) }, true);
+            Math.max(options.minimumTaskSequenceExclusive ?? 0, carry?.source_preflight_sequence ?? snapshot.preflight_sequence) }, true);
         if (readValidationFile(options.repoRoot, relative, MAX_NATIVE_PREFLIGHT_BYTES).identity.sha256
             !== snapshot.preflight_sha256 || readValidationFile(options.repoRoot, timeline, MAX_NATIVE_PREFLIGHT_BYTES).identity.sha256
             !== snapshot.timeline_sha256) return rejected('Native execution canonical binding changed during evidence inspection.');

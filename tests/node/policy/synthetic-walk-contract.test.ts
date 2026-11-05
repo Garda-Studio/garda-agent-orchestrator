@@ -648,6 +648,19 @@ test('a multi-gate cycle is a loop even when it keeps appending telemetry and ch
     assert.equal(guard.observe('same workspace', 'build-review-context', 'test', 'build-review-context'), false);
 });
 
+test('one approved policy adoption permits refresh while repeated adoptions and recovery cycles still loop', () => {
+    const guard = new WalkProgressGuard(1), digest = 'a'.repeat(64);
+    const visit = (task = 'T-1') => guard.observe('same workspace', 'quality-checklist', '', 'quality-checklist', task);
+    assert.equal(visit(), false);
+    assert.equal(visit('T-2'), false);
+    guard.adoptReviewPolicy('T-1', digest);
+    assert.equal(visit(), false, 'the approved policy needs one new checklist cycle');
+    assert.equal(visit('T-2'), true, 'another task gains no refresh allowance');
+    guard.adoptReviewPolicy('T-1', digest);
+    assert.equal(visit(), true, 'repeating the same approval cannot hide a loop');
+    assert.throws(() => guard.adoptReviewPolicy('T-1', 'unapproved'), /approved policy digest/u);
+});
+
 test('a refusal must name an action, not merely mention an operator or an artifact', () => {
     assert.equal(hasHumanRecovery('Operator unavailable; task artifact is missing.'), false);
     assert.equal(hasHumanRecovery('The task reset configuration is disabled.'), false);
