@@ -171,7 +171,7 @@ function buildNativeAggregateAudit(options: TaskAuditSummaryOptions, events: Rea
         blockers.push({ gate: 'integrity', reason: 'Native aggregate timeline integrity is ' + inspection.status + '.' });
     }
     if (inspectReviewHistory && ['PASS', 'PASS_WITH_LEGACY_PREFIX'].includes(inspection.status) && !inspection.violations.length) {
-        blockers.push(...getReviewHistoryIntegrityViolations({ repoRoot, reviewsRoot, taskId, timelineEvents: events })
+        blockers.push(...getReviewHistoryIntegrityViolations({ repoRoot, reviewsRoot, taskId, timelineEvents: events, includeSuperseded: true })
             .map(reason => ({ gate: 'review-history-integrity', reason })));
     }
     if (proof?.status !== 'QUALIFIED' && blockers.length === 0) {
@@ -557,7 +557,7 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
     const gates = countNextStepArrayCopy('visit:task-audit-summary:copy:516', [...lifecycleStatus.gates]);
     const blockers = countNextStepArrayCopy('visit:task-audit-summary:copy:517', [...lifecycleStatus.blockers]);
     if (inspectReviewHistory && ['PASS', 'PASS_WITH_LEGACY_PREFIX'].includes(integrityStatus)) {
-        blockers.push(...getReviewHistoryIntegrityViolations({ repoRoot, reviewsRoot, taskId: safeTaskId, timelineEvents: events })
+        blockers.push(...getReviewHistoryIntegrityViolations({ repoRoot, reviewsRoot, taskId: safeTaskId, timelineEvents: events, includeSuperseded: true })
             .map(reason => ({ gate: 'review-history-integrity', reason })));
     }
     if (auditedNoOpLifecycle && !noOpEventSha256) {
@@ -797,7 +797,8 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
         lifecycleEvents,
         currentCycle,
         repoRoot,
-        reviewDependencyGraph
+        reviewDependencyGraph,
+        integrityStatus === 'PASS'
     );
     if (completionReviewOrderBlocker) {
         blockers.push(completionReviewOrderBlocker);

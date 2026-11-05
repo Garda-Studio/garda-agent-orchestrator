@@ -47,9 +47,8 @@ export function validateClosedReviewOutcome(input: { repoRoot: string; taskId: s
     }
     const token = String(details?.verdict_token || details?.verdictToken || '').trim().toUpperCase();
     const outcome = String(event.outcome || '').trim().toUpperCase();
-    // Preserve original native precedence, including explicit timeline tokens.
-    const timelineFailed = token.endsWith('FAILED') ? true : token.endsWith('PASSED') ? false
-        : outcome === 'FAIL' ? true
+    // An explicit failed outcome cannot be overridden by a conflicting pass token.
+    const timelineFailed = outcome === 'FAIL' ? true : token.endsWith('FAILED') ? true : token.endsWith('PASSED') ? false
         : String(details?.review_artifact_snapshot_path || details?.reviewArtifactSnapshotPath || '').trim() ? null
         : outcome === 'PASS' ? false : null;
     const failed = timelineFailed ?? artifactFailed ?? false;

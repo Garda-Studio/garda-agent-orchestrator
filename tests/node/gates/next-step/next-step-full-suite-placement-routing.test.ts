@@ -1001,9 +1001,11 @@ describe('gates/next-step', () => {
 
         const afterMaterializationArtifact = resolveNextStep({ taskId: TASK_ID, repoRoot });
 
-        assert.equal(afterMaterializationArtifact.next_gate, 'build-review-context', afterMaterializationArtifact.reason);
+        // A repair handoff assigns the work; it does not replace passing full-suite evidence.
+        assert.equal(afterMaterializationArtifact.next_gate, 'full-suite-validation', afterMaterializationArtifact.reason);
 
-        assert.ok(afterMaterializationArtifact.commands[0].command.includes('--review-type "code"'), afterMaterializationArtifact.commands[0].command);
+        assert.ok(afterMaterializationArtifact.commands[0].command.includes('gate full-suite-validation'), afterMaterializationArtifact.commands[0].command);
+        assert.ok(afterMaterializationArtifact.commands.every(entry => !entry.command.includes('build-review-context')));
 
     });
 

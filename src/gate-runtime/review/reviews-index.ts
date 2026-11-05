@@ -29,6 +29,7 @@ const INDEX_VERSION = 4;
 const DEFAULT_INDEX_LOCK_TIMEOUT_MS = 5000;
 const DEFAULT_INDEX_LOCK_RETRY_MS = 25;
 const DEFAULT_INDEX_LOCK_STALE_MS = 30 * 1000;
+const DEFAULT_INDEX_MAX_STALENESS_MS = 60_000;
 const SELF_WRITE_MARKER_TOLERANCE_MS = 0.01;
 const MAX_COMPRESSED_ARTIFACT_OUTPUT_BYTES = 64 * 1024 * 1024;
 const MAX_REVIEW_ARTIFACT_INPUT_BYTES = 64 * 1024 * 1024;
@@ -349,7 +350,7 @@ function readIndexFile(
 export function isIndexStale(
     indexPath: string,
     reviewsDir: string,
-    maxStalenessMs: number = 60_000
+    maxStalenessMs: number = DEFAULT_INDEX_MAX_STALENESS_MS
 ): boolean {
     const cached = readIndexFile(indexPath);
     if (!cached) return true;
@@ -1084,7 +1085,7 @@ export function loadIndex(
                     indexPath,
                     reviewsDir,
                     cached,
-                    options.maxStalenessMs ?? 60_000
+                    options.maxStalenessMs ?? DEFAULT_INDEX_MAX_STALENESS_MS
                 )
             ) {
                 return { index: cached, source: 'cache' };
@@ -1107,7 +1108,7 @@ export function loadIndex(
                         indexPath,
                         reviewsDir,
                         cached,
-                        options.maxStalenessMs ?? 60_000
+                        options.maxStalenessMs ?? DEFAULT_INDEX_MAX_STALENESS_MS
                     )
                 ) {
                     return { index: cached, source: 'cache' as const };
@@ -1299,7 +1300,7 @@ export function rebuildAndPersistIndex(reviewsDir: string): ReviewsIndexMutation
 
 /**
  * Add or update a single entry in the index without a full rebuild.
- * If the index doesn't exist or is corrupt, a full rebuild is triggered.
+ * If the index is missing, corrupt or stale, a full rebuild is triggered.
  */
 export function upsertEntry(reviewsDir: string, fileName: string): ReviewsIndexMutationResult {
     const indexPath = resolveIndexPath(reviewsDir);
@@ -1345,7 +1346,7 @@ export function upsertEntry(reviewsDir: string, fileName: string): ReviewsIndexM
 
             let index = readIndexFile(indexPath);
 
-            if (!index) {
+            if (!index || isLoadedIndexStale(indexPath, reviewsDir, index, DEFAULT_INDEX_MAX_STALENESS_MS)) {
                 index = rebuildIndex(reviewsDir);
             } else {
                 const existingIdx = index.entries.findIndex(e => e.fileName === fileName);
@@ -1385,7 +1386,7 @@ export function upsertEntry(reviewsDir: string, fileName: string): ReviewsIndexM
 
 /**
  * Remove entries for the given file names from the index.
- * If none of the names are in the index, this is a no-op.
+ * A current index with none of the names is left unchanged.
  */
 export function removeEntries(reviewsDir: string, fileNames: string[]): void {
     if (fileNames.length === 0) return;
@@ -1393,13 +1394,15 @@ export function removeEntries(reviewsDir: string, fileNames: string[]): void {
     withIndexUpdateLock(reviewsDir, () => {
         const indexPath = resolveIndexPath(reviewsDir);
         const removeSet = new Set(fileNames);
-        const index = readIndexFile(indexPath, removeSet);
-        if (!index) return;
+        const cached = readIndexFile(indexPath, removeSet);
+        const index = cached && !isLoadedIndexStale(indexPath, reviewsDir, cached, DEFAULT_INDEX_MAX_STALENESS_MS)
+            ? cached : rebuildIndex(reviewsDir);
+        const stale = index !== cached;
 
         const originalLength = index.entries.length;
         index.entries = index.entries.filter(e => !removeSet.has(e.fileName));
 
-        if (index.entries.length === originalLength) return;
+        if (!stale && index.entries.length === originalLength) return;
 
         refreshIndexDirectoryMetadata(index, reviewsDir);
 

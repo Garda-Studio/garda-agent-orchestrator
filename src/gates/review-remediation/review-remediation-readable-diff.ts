@@ -57,6 +57,45 @@ function sha256Text(value: string): string {
     return createHash('sha256').update(value).digest('hex');
 }
 
+export function collectReviewRemediationChangedLineEvidence(evidence: ReviewRemediationReadableDiffEvidence): {
+    lines: string[]; redactedChangedLine: boolean;
+} {
+    const lines: Array<{ text: string; hash: string; path: string; operation: ReviewRemediationReadableDiffOperation }> = [];
+    const seenLines = new Set<string>();
+    let previousKey = '';
+    let previousSegment = 0;
+    let segmentCount = 0;
+    for (const page of evidence.pages) for (const line of page.lines) {
+        if (!Number.isInteger(line.segment_index) || !Number.isInteger(line.segment_count)
+            || line.segment_index < 1 || line.segment_count < line.segment_index) throw new Error('Changed-line segments are invalid.');
+        const key = [page.path, line.operation, line.baseline_line, line.current_line, line.source_line_sha256].join('\0');
+        if (line.segment_index === 1) {
+            if (previousSegment !== segmentCount) throw new Error('Changed-line segments are incomplete.');
+            if (seenLines.has(key)) throw new Error('Changed-line identity is duplicated.');
+            seenLines.add(key);
+            lines.push({ text: line.text, hash: line.source_line_sha256, path: page.path, operation: line.operation });
+            segmentCount = line.segment_count;
+        } else {
+            if (key !== previousKey || line.segment_index !== previousSegment + 1 || line.segment_count !== segmentCount || !lines.length) {
+                throw new Error('Changed-line segments cannot be reconstructed.');
+            }
+            lines[lines.length - 1].text += line.text;
+        }
+        previousKey = key;
+        previousSegment = line.segment_index;
+    }
+    if (previousSegment !== segmentCount) throw new Error('Changed-line segments are incomplete.');
+    const redactedFiles = new Set(lines.filter((line) => /<redacted(?:-token|-private-key)?>/u.test(line.text)
+        && sha256Text(line.text) !== line.hash).map((line) => line.path));
+    const changedLines = lines.filter((line) => line.operation !== 'context');
+    if (changedLines.some((line) => !redactedFiles.has(line.path) && sha256Text(line.text) !== line.hash)) {
+        throw new Error('Changed-line text does not match its source hash.');
+    }
+    return { lines: changedLines.map((line) => line.text),
+        // A literal placeholder retains its raw hash; actual redaction changes it.
+        redactedChangedLine: changedLines.some((line) => sha256Text(line.text) !== line.hash) };
+}
+
 function serializeExactJson(value: unknown): string {
     return `${JSON.stringify(value, null, 2)}\n`;
 }

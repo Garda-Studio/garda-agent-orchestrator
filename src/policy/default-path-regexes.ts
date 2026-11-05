@@ -20,11 +20,20 @@ export const DEFAULT_RUNTIME_ROOTS: readonly string[] = Object.freeze([
     'lib/', 'cmd/', 'internal/', 'pkg/', 'Sources/', 'crates/'
 ]);
 
+const DEFAULT_RUNTIME_ROOT_NAMES = DEFAULT_RUNTIME_ROOTS.map((root) => root.slice(0, -1)).join('|');
+
+// Product features can contain folders named testdata or testkit, including
+// when features are kept at the repository or package root.
+export const FEATURE_TEST_NAME_COLLISION_REGEX = '(?:^|/)features/(?:[^/]+/)*'
+    + '(?:testdata|test[-_]?(?:utils?|helpers?|support|kit))(?:/|\\.[^/]+$)';
+const FEATURE_TEST_NAME_GUARD = `^(?![\\s\\S]*${FEATURE_TEST_NAME_COLLISION_REGEX})`;
+
 export const DEFAULT_CODE_LIKE_REGEXES: readonly string[] = Object.freeze([
     `\\.${CODE_EXTENSION_GROUP}$`
 ]);
 
-export const DEFAULT_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
+/** Test patterns shipped by 1.4.4 release candidates, before the stack test-support conventions below. */
+const CANDIDATE_1_4_4_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
     '/src/test/',
     '(^|/)(__tests__|tests?)/',
     // Kotlin multiplatform, Android and Gradle source sets.
@@ -41,6 +50,79 @@ export const DEFAULT_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
     '(^|/)t/[^/]+\\.t$',
     '\\.tests\\.ps1$',
     '_SUITE\\.erl$'
+]);
+
+// These test layouts live at a repository or package root. Package containers may be
+// followed by a package name, but a source root before the layout names production.
+const PACKAGE_TEST_LAYOUT_SEGMENT = '(?:apps|packages|services|crates)/[^/]+/';
+const TEST_LAYOUT_PREFIX = `^(?:(?!(?:${DEFAULT_RUNTIME_ROOT_NAMES})/)[^/]+/|${PACKAGE_TEST_LAYOUT_SEGMENT})*`;
+// A framework folder inside a feature is part of that feature. A package may
+// itself be named "features", so package container/name pairs stay together.
+const FRAMEWORK_TEST_LAYOUT_PREFIX = `^(?:(?!(?:${DEFAULT_RUNTIME_ROOT_NAMES}|features)/)[^/]+/`
+    + `|${PACKAGE_TEST_LAYOUT_SEGMENT})*`;
+const RSPEC_RUBY = `${FRAMEWORK_TEST_LAYOUT_PREFIX}spec/(?:[^/]+/)*[^/]+\\.rb$`;
+const RSPEC_FIXTURES = `${FRAMEWORK_TEST_LAYOUT_PREFIX}spec/fixtures/`;
+const CYPRESS = `${FRAMEWORK_TEST_LAYOUT_PREFIX}cypress/`;
+const SPECFLOW = `${FRAMEWORK_TEST_LAYOUT_PREFIX}[^/]+\\.specs?/`;
+const CYPRESS_PLUGINS = `${CYPRESS}plugins/`;
+const SPECFLOW_STEPS = `${SPECFLOW}(?:[^/]+/)*steps/`;
+const CUCUMBER_STEP_DEFINITIONS = `${TEST_LAYOUT_PREFIX}features/step[-_]definitions/`;
+const CUCUMBER_RUBY_SUPPORT = `${TEST_LAYOUT_PREFIX}features/support/(?:[^/]+/)*[^/]+\\.rb$`;
+const BEHAVE_STEPS = `${TEST_LAYOUT_PREFIX}features/steps/[^/]+\\.py$`;
+const BEHAVE_ENVIRONMENT = `${TEST_LAYOUT_PREFIX}features/environment\\.py$`;
+
+// The exact pre-restoration defaults are also recognized during managed updates.
+const ROUND_2_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
+    ...CANDIDATE_1_4_4_TEST_PATH_REGEXES,
+    // pytest fixtures and Go test data.
+    '(^|/)conftest\\.py$',
+    `${FEATURE_TEST_NAME_GUARD}(?:[^/]+/)*testdata/`,
+    // These language-specific Cucumber and behave layouts do not claim ordinary feature slices.
+    CUCUMBER_STEP_DEFINITIONS,
+    CUCUMBER_RUBY_SUPPORT,
+    BEHAVE_STEPS,
+    BEHAVE_ENVIRONMENT,
+    '(^|/)(?:jest|vitest)\\.setup\\.[cm]?[jt]sx?$',
+    // Test support kept beside production code: Go `testutil/`, `test-utils.tsx`, Java `TestUtils`.
+    `${FEATURE_TEST_NAME_GUARD}(?:[^/]+/)*test[-_]?(?:utils?|helpers?|support|kit)(?:/|\\.[^/]+$)`
+]);
+
+export const DEFAULT_TEST_PATH_REGEXES: readonly string[] = Object.freeze([
+    ...ROUND_2_TEST_PATH_REGEXES,
+    RSPEC_RUBY,
+    RSPEC_FIXTURES,
+    CYPRESS,
+    SPECFLOW
+]);
+
+/** Shared test helpers, harnesses and fixtures: changing one re-opens the code, refactor and test reviews. */
+const ROUND_2_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES: readonly string[] = Object.freeze([
+    '(^|/)(?:__fixtures__|fixtures?|__mocks__|mocks?|helpers?|harness|support|setup|factories|factory|snapshots?)(?:/|\\.|-|_|$)',
+    '(?:test|spec)[-_]?(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)',
+    '(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)[-_]?(?:test|spec)',
+    // pytest fixtures, Go test data and shared modules of Rust integration tests.
+    '(^|/)conftest\\.py$',
+    '(^|/)testdata/',
+    '(^|/)tests?/(?:utils?|common)(?:/|\\.[^/]+$)',
+    '(^|/)test[-_]?(?:utils?|kit)(?:/|\\.[^/]+$)',
+    // PHPUnit and Pest bootstrap, base test classes of JVM, .NET and PHP suites.
+    '(^|/)tests?/(?:bootstrap|Pest)\\.php$',
+    '(^|/)(?:Test(?:Base|Case)|(?:Abstract|Base)[^/]*Tests?)\\.[^/]+$',
+    // RSpec shared setup, examples and contexts; Jest and Vitest setup files.
+    '(^|/)rails_helper\\.rb$',
+    '(^|/)shared_(?:examples|contexts)(?:/|_|\\.)',
+    '(^|/)(?:jest|vitest)\\.setup\\.[cm]?[jt]sx?$',
+    // Cucumber and behave support is shared by scenarios.
+    CUCUMBER_STEP_DEFINITIONS,
+    CUCUMBER_RUBY_SUPPORT,
+    BEHAVE_STEPS,
+    BEHAVE_ENVIRONMENT
+]);
+
+export const DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES: readonly string[] = Object.freeze([
+    ...ROUND_2_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES,
+    SPECFLOW_STEPS,
+    CYPRESS_PLUGINS
 ]);
 
 export const DEFAULT_REFACTOR_PATH_REGEXES: readonly string[] = Object.freeze([
@@ -173,7 +255,12 @@ export const LEGACY_MANAGED_PATH_REGEX_DEFAULTS: Readonly<Record<string, readonl
         '/src/test/',
         '(^|/)(__tests__|tests?)/',
         '\\.(spec|test)\\.(ts|tsx|js|jsx|java|kt|go|py|rb|php)$'
-    ]],
+    ], CANDIDATE_1_4_4_TEST_PATH_REGEXES, ROUND_2_TEST_PATH_REGEXES],
+    'triggers.test_refactor_structural': [[
+        '(^|/)(?:__fixtures__|fixtures?|__mocks__|mocks?|helpers?|harness|support|setup|factories|factory|snapshots?)(?:/|\\.|-|_|$)',
+        '(?:test|spec)[-_]?(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)',
+        '(?:helpers?|fixtures?|harness|support|setup|factories?|mocks?)[-_]?(?:test|spec)'
+    ], ROUND_2_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES],
     'triggers.refactor': [[
         '(Config|Settings|Options|Schema|Contract|Dto|DTO)[^/]*\\.(java|kt|ts|tsx|js|jsx|py|go|cs|rb|php|json|ya?ml|toml|xml)$',
         '(^|/)(config|configs?|schemas?|contracts?)(/|$)',

@@ -17,6 +17,7 @@ import {
     type CommandPhaseRecord
 } from '../../../../gates/diagnostics/command-timeout-diagnostics';
 import * as gateHelpers from '../../../../gates/shared/helpers';
+import { readStartupEvidenceRecovery } from '../../../../gates/diagnostics/startup-evidence-recovery';
 import {
     buildHandshakeDiagnostics,
     formatHandshakeDiagnosticsResult,
@@ -134,7 +135,14 @@ export function runHandshakeDiagnosticsCommand(options: HandshakeDiagnosticsComm
         const timelinePath = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${taskId}.jsonl`));
         const shellSmokeEvidence = getShellSmokeEvidence(repoRoot, taskId, { timelinePath });
         const allowCurrentShellSmokePrecheck = parseBooleanOption(options.allowCurrentShellSmokePrecheck, false);
+        // A passed shell smoke is protected from a handshake rerun, unless the handshake it is bound to was lost or
+        // damaged before preflight: then this rerun is the rebuild of the startup chain (shell smoke follows it).
+        const rebuildsLostHandshake = shellSmokeEvidence.evidence_status === 'PASS' && !allowCurrentShellSmokePrecheck
+            && readStartupEvidenceRecovery({
+                repoRoot, taskId, taskModePath: String(options.taskModePath || ''), timelinePath, shellSmokeEvidence
+            })?.nextGate === 'handshake-diagnostics';
         const handshakePrecheckViolations = shellSmokeEvidence.evidence_status === 'PASS' && !allowCurrentShellSmokePrecheck
+            && !rebuildsLostHandshake
             ? [
                 `Current task cycle in '${gateHelpers.normalizePath(timelinePath)}' already has valid SHELL_SMOKE_PREFLIGHT_RECORDED evidence. ` +
                 'Re-running handshake-diagnostics now would invalidate the existing shell-smoke artifact for this cycle. ' +

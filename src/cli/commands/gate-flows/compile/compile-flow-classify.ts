@@ -7,12 +7,18 @@ import { freezeProjectValidationAdmission } from '../../../../gates/project-vali
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isPlainRecord } from '../../../../core/records';
+import { readValidationFile } from '../../../../core/project-validation-identity';
+import { preflightSnapshotPath, readLostPreflightSnapshot, restoredPreflightText } from '../../../../gates/preflight/preflight-restoration';
 import { hasAuthenticatedZeroDiffAuditScope } from '../../../../gates/next-step/next-step-preflight-workspace-readiness';
 import {
     emitMandatoryPreflightFailedEvent,
     emitMandatoryPreflightStartedEvent
 } from '../../../../gate-runtime/lifecycle-events';
-import { appendMandatoryTaskEvent, assertValidTaskId } from '../../../../gate-runtime/task-events';
+import { appendMandatoryTaskEvent, assertValidTaskId, inspectTaskEventFile } from '../../../../gate-runtime/task-events';
+import { readRestartReviewClassification } from '../../../../gates/review-remediation/review-remediation-classification-evidence';
+import { getReviewRemediationDeltaClassificationViolations } from '../../../../gates/review-remediation/review-remediation-validation-evidence';
+import type { ReviewRemediationDeltaClassification } from '../../../../gates/review-remediation/review-remediation-delta';
+import { getAuthoritativeReviewRemediationDecisionViolations } from '../../../../gates/review-remediation/review-remediation-recovery-routing';
 import { acquireFilesystemLock, releaseFilesystemLock } from '../../../../gate-runtime/task-events-locking';
 import { buildBudgetForecast, resolveDepthEscalation, resolveRiskAwareDepth } from '../../../../gate-runtime/budget-preflight';
 import {
@@ -339,6 +345,7 @@ export interface ClassifyChangeCommandOptions {
     rulePackPath?: string;
     forceAllDomainReviews?: unknown;
     forceCodeReview?: unknown;
+    remediationRequiredReviewTypes?: readonly string[];
     outputPath?: string;
     metricsPath?: string;
     emitMetrics?: unknown;
@@ -357,19 +364,74 @@ interface PreflightFailureDiagnostics {
     include_untracked?: boolean;
 }
 
+/**
+ * Owner reviews that earlier fixes of this task entry made required. A restart without authenticated
+ * owners adds none: a task from an older version or a moved repository must not stop preflight.
+ */
+export function collectRestartRequiredReviewTypes(orchestratorRoot: string, taskId: string): string[] {
+    const restarts: Record<string, unknown>[] = [];
+    const integrity = inspectTaskEventFile(path.join(orchestratorRoot, 'runtime/task-events', taskId + '.jsonl'), taskId, {
+        onIntegrityEvent: (event) => {
+            if (['TASK_MODE_ENTERED', 'TASK_RESET', 'TASK_DISCARDED'].includes(String(event.event_type))) restarts.length = 0;
+            if (event.event_type === 'REVIEW_CYCLE_RESTARTED' && event.outcome === 'PASS' && isPlainRecord(event.details)) {
+                restarts.push(event.details);
+            }
+        }
+    });
+    if (!integrity.status.startsWith('PASS')) return [];
+    const owners = new Set<string>();
+    for (const details of restarts) {
+        try {
+            const classification = readRestartReviewClassification({
+                reviewsRoot: path.join(orchestratorRoot, 'runtime/reviews'), taskId, details
+            });
+            if (!isPlainRecord(classification) || classification.source !== 'delta') continue;
+            const delta = classification.delta;
+            const decision = details.authoritative_review_decision;
+            if (details.task_id !== taskId || details.status !== 'PASSED'
+                || details.event_type !== 'REVIEW_CYCLE_RESTARTED'
+                || !isPlainRecord(delta) || delta.task_id !== taskId
+                || getReviewRemediationDeltaClassificationViolations(delta as unknown as ReviewRemediationDeltaClassification).length
+                || getAuthoritativeReviewRemediationDecisionViolations(decision, { expectedTaskId: taskId }).length
+                || !isPlainRecord(decision) || decision.status !== 'READY'
+                || decision.preflight_sha256 !== details.preflight_sha256
+                || decision.classification_sha256 !== delta.classification_sha256) continue;
+            if (isPlainRecord(delta.mode_policy_assessment) && Array.isArray(delta.mode_policy_assessment.full_review_types)) {
+                for (const owner of delta.mode_policy_assessment.full_review_types) owners.add(String(owner));
+            }
+        } catch { /* An unreadable older restart has no authenticated owners. */ }
+    }
+    return [...owners];
+}
+
 export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions): { outputText: string } {
     const repoRoot = path.resolve(String(options.repoRoot || '.'));
     const orchestratorRoot = resolveOrchestratorRoot(repoRoot);
     const resolvedTaskId = gateHelpers.resolveTaskId(options.taskId || '', options.outputPath || '');
     const resolvedTaskModePath = String(options.taskModePath || '');
-    if (resolvedTaskId) {
-        assertValidTaskId(resolvedTaskId);
+    if (resolvedTaskId) assertValidTaskId(resolvedTaskId);
+    let lostPreflight: ReturnType<typeof readLostPreflightSnapshot> = null;
+    try {
+        const candidateOutputPath = resolveClassifyChangeOutputPath(repoRoot, resolvedTaskId || null, options.outputPath);
+        if (resolvedTaskId && candidateOutputPath) {
+            lostPreflight = readLostPreflightSnapshot(repoRoot, resolvedTaskId, candidateOutputPath);
+        }
+    } catch {
+        // The ordinary classification path records and reports invalid destinations or evidence below.
+    }
+    let started = false;
+    const emitStarted = (): void => {
+        if (!resolvedTaskId || started) return;
         const includeUntrackedForStart = parseBooleanOption(options.includeUntracked, options.useStaged ? false : true);
         emitMandatoryPreflightStartedEvent(orchestratorRoot, resolvedTaskId, {
             task_intent: String(options.taskIntent || ''),
             include_untracked: includeUntrackedForStart,
             use_staged: options.useStaged === true
         });
+        started = true;
+    };
+    if (resolvedTaskId) {
+        if (!lostPreflight) emitStarted();
     }
 
     let prePreflightSequenceLockHandle: ReturnType<typeof acquireFilesystemLock>['handle'] | null = null;
@@ -881,7 +943,8 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 repoRoot,
                 taskId: resolvedTaskId,
                 taskModePath: options.taskModePath || '',
-                timelinePath
+                timelinePath,
+                preflightPath: resolveClassifyChangeOutputPath(repoRoot, resolvedTaskId || null, options.outputPath)
             }));
         }
         const hasExplicitScopeIsolation = explicitChangedFilesProvided || options.useStaged === true;
@@ -1144,7 +1207,12 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                     || legacyCompatibilityBinding!.profile_snapshot_sha256,
                 legacyRequiredReviews: result.required_reviews,
                 codeReviewSafetyFloor: requiresCodeReviewSafetyFloor(result, effectiveTaskPolicy),
-                taskRequiredReviewIds: result.task_required_review_declaration?.applied_reviews,
+                taskRequiredReviewIds: [...new Set([
+                    ...result.task_required_review_declaration?.applied_reviews ?? [],
+                    ...[...options.remediationRequiredReviewTypes ?? [],
+                        ...collectRestartRequiredReviewTypes(orchestratorRoot, resolvedTaskId)]
+                        .filter((id) => profileCatalogPolicy.lanes.some((lane) => lane.id === id && lane.capability_enabled))
+                ])],
                 scopeCategory: result.scope_category,
                 taskIntent: resolveEffectiveReviewTaskIntent(options.taskIntent, currentTaskSummary),
                 changedFiles: result.changed_files,
@@ -1191,7 +1259,11 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 });
             }
         }
-        const preflightArtifactText = `${JSON.stringify(result, null, 2)}\n`;
+        // Optional-skill evidence must bind the bytes that will be published. A retained
+        // preflight can be selected here only after the freshly computed facts match it.
+        const retainedPreflightText = lostPreflight ? restoredPreflightText(lostPreflight, result) : null;
+        if (lostPreflight && !retainedPreflightText) emitStarted();
+        const preflightArtifactText = retainedPreflightText ?? `${JSON.stringify(result, null, 2)}\n`;
         const preflightSha256 = createHash('sha256').update(preflightArtifactText, 'utf8').digest('hex');
         writeTextArtifact(outputPath, preflightArtifactText);
         if (resolvedTaskId && optionalSkillPolicyEnabled) {
@@ -1256,6 +1328,38 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
     if (resolvedTaskId) {
         const codeChanged = detectCodeChanged(result as unknown as Record<string, unknown>, repoRoot);
         try {
+            // Preserve the original classified cycle only after a fresh classification proves the
+            // same complete result, and after rechecking the authenticated snapshot and timeline.
+            const checkedSnapshot = lostPreflight && outputPath
+                ? readLostPreflightSnapshot(repoRoot, resolvedTaskId, outputPath, true) : null;
+            const restoredText = lostPreflight ? restoredPreflightText(lostPreflight, result) : null;
+            if (outputPath && lostPreflight && checkedSnapshot?.sha256 === lostPreflight.sha256
+                && restoredText && restoredPreflightText(checkedSnapshot, result) === restoredText) {
+                writeTextArtifact(outputPath, restoredText);
+                if (gateHelpers.fileSha256(outputPath) !== lostPreflight.sha256) {
+                    throw new Error('Restored preflight does not match its authenticated snapshot.');
+                }
+                appendMandatoryTaskEvent(orchestratorRoot, resolvedTaskId, 'PREFLIGHT_EVIDENCE_RESTORED', 'PASS',
+                    'Restored equivalent preflight evidence for the existing task cycle.', {
+                        output_path: normalizeOptionalPath(outputPath), output_sha256: lostPreflight.sha256
+                    });
+                return { outputText: restoredText };
+            }
+            if (!started) emitStarted();
+            let outputSha256: string | null = null;
+            if (outputPath && path.basename(outputPath) === `${resolvedTaskId}-preflight.json`) {
+                try {
+                    const current = readValidationFile(repoRoot,
+                        path.relative(repoRoot, outputPath).replace(/\\/gu, '/'), 1024 * 1024);
+                    const snapshotPath = preflightSnapshotPath(outputPath);
+                    writeTextArtifact(snapshotPath, current.bytes.toString('utf8'));
+                    const snapshot = readValidationFile(repoRoot,
+                        path.relative(repoRoot, snapshotPath).replace(/\\/gu, '/'), 1024 * 1024);
+                    if (snapshot.identity.sha256 === current.identity.sha256) outputSha256 = current.identity.sha256;
+                } catch {
+                    // Older or unretainable preflights keep their existing recovery behavior.
+                }
+            }
             const admittedPreflight = appendMandatoryTaskEvent(
                 orchestratorRoot,
                 resolvedTaskId,
@@ -1267,6 +1371,7 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 {
                     mode: result.mode,
                     output_path: normalizeOptionalPath(outputPath),
+                    output_sha256: outputSha256,
                     changed_files_count: result.metrics.changed_files_count,
                     changed_lines_total: result.metrics.changed_lines_total,
                     scope_sha256: result.metrics.scope_sha256,
@@ -1299,6 +1404,7 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
     } catch (error: unknown) {
         if (resolvedTaskId) {
             try {
+                if (!started) emitStarted();
                 emitMandatoryPreflightFailedEvent(orchestratorRoot, resolvedTaskId, {
                     error: getErrorMessage(error),
                     task_intent: String(options.taskIntent || ''),

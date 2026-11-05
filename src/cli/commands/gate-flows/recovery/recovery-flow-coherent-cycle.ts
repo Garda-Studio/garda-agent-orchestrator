@@ -1,3 +1,4 @@
+import { resolveRestartTaskIntent } from '../../../../gates/review-context/review-context-task-criteria-binding';
 import { EXIT_GATE_FAILURE } from '../../../exit-codes';
 import { getPreflightContext } from '../../../../gates/compile/compile-gate';
 import {
@@ -6,7 +7,9 @@ import {
     type CompileGateCommandOptions
 } from '../compile/compile-flow';
 import { buildNextStepRecoveryCommand } from '../compile/compile-flow-shared-evidence';
+import * as path from 'node:path';
 import { resolveDefaultReviewsPath } from '../../../gate-cli/gates-artifacts';
+import { collectLostRecordedReviewEvidenceTypes } from '../../../../gates/review-remediation/review-evidence-only-restart-scope';
 import { resolveOrchestratorRoot } from '../compile/gate-flow-helpers';
 import {
     runEnterTaskModeCommand,
@@ -39,6 +42,8 @@ import {
 } from './recovery-flow-restart-evidence';
 import { runRecoveryFlowPreflightPipeline } from './recovery-flow-preflight-pipeline';
 import { readInterruptedCoherentCycleReadiness } from './recovery-flow-interrupted-coherent-cycle';
+import { resolveReviewRestartApproval } from './recovery-flow-review-restart-approval';
+import { readUnrequiredCoherentRestart } from './recovery-flow-restart-requirement';
 
 export async function runRestartCoherentCycleCommand(
     options: RestartCoherentCycleCommandOptions
@@ -52,8 +57,60 @@ export async function runRestartCoherentCycleCommand(
         resolvedPreflightPath,
         previousPreflight
     } = runRecoveryFlowPreflightPipeline(options);
+    // Refuse before any state change: a write after REVIEW_GATE_PASSED reopens reviews only with the user's approval.
+    let reviewRestartApproval: ReturnType<typeof resolveReviewRestartApproval>;
+    try {
+        reviewRestartApproval = resolveReviewRestartApproval({
+            repoRoot,
+            taskId: resolvedTaskId,
+            preflightPath: resolvedPreflightPath,
+            taskMode: previousTaskMode as unknown as Record<string, unknown>,
+            approved: options.reviewRestartApproved,
+            approvedAtUtc: options.reviewRestartApprovedAtUtc
+        });
+    } catch (error: unknown) {
+        return {
+            outputLines: [
+                'COHERENT_CYCLE_RESTART_REFUSED',
+                `TaskId: ${resolvedTaskId}`,
+                error instanceof Error ? error.message : String(error)
+            ],
+            exitCode: EXIT_GATE_FAILURE
+        };
+    }
+    // Refuse before any state change when the navigator does not route here: an agent that runs this gate
+    // by mistake must not roll the task back and pay for a new review cycle.
+    const unrequiredRestart = readUnrequiredCoherentRestart(repoRoot, resolvedTaskId);
+    if (unrequiredRestart) {
+        return {
+            outputLines: [
+                'COHERENT_CYCLE_RESTART_REFUSED',
+                `TaskId: ${resolvedTaskId}`,
+                unrequiredRestart
+            ],
+            exitCode: EXIT_GATE_FAILURE
+        };
+    }
+    // Read before any state change: a review whose recorded result was lost repeats in the new cycle instead of
+    // coming back through historical reuse of its snapshot (review-context-flow-historical-reuse.ts).
+    const lostReviewEvidenceTypes = collectLostRecordedReviewEvidenceTypes({
+        repoRoot, taskId: resolvedTaskId,
+        reviewsRoot: path.dirname(resolveDefaultReviewsPath(repoRoot, `${resolvedTaskId}-compile-gate.json`))
+    });
+    const reviewRestartApprovalDetails: Record<string, unknown> = reviewRestartApproval.required
+        ? {
+            review_restart_approved: true,
+            review_restart_approved_at_utc: reviewRestartApproval.approvedAtUtc,
+            review_restart_after_event: reviewRestartApproval.blockingEvent,
+            review_restart_changed_files: reviewRestartApproval.changedFilesAfterReviewGate
+        }
+        : {};
     const replayScope = resolveReplayScope(options, previousPreflight);
-    const taskSummary = String(options.taskIntent || previousTaskMode.task_summary || '').trim();
+    // Reclassify with the current preflight's intent unless the agent names a new one: a
+    // restart for lost evidence then keeps the task-criteria binding of every passed review.
+    const taskSummary = String(options.taskIntent || resolveRestartTaskIntent({
+        repoRoot, taskId: resolvedTaskId, preflight: previousPreflight.preflight, taskMode: previousTaskMode
+    }) || '').trim();
     if (!taskSummary) {
         throw new Error('Task intent could not be resolved for coherent-cycle restart.');
     }
@@ -249,7 +306,11 @@ export async function runRestartCoherentCycleCommand(
             elapsedMs: Date.now() - startedAt,
             restartReason: 'coherent_cycle_restart_after_downstream_boundary_or_invalid_preflight_order',
             nextStepSummary,
-            extraDetails: buildOptionalSkillRebindDetails(optionalSkillActivationRebind, optionalSkillDeclineRebind)
+            extraDetails: {
+                ...buildOptionalSkillRebindDetails(optionalSkillActivationRebind, optionalSkillDeclineRebind),
+                ...reviewRestartApprovalDetails,
+                ...(lostReviewEvidenceTypes.length ? { lost_review_evidence_types: lostReviewEvidenceTypes } : {})
+            }
         });
 
         return {

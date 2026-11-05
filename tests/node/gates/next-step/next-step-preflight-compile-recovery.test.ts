@@ -281,6 +281,7 @@ function writePreflight(
         reviewPolicyMode?: string;
         changedFiles?: string[];
         includeDomainScopeFingerprints?: boolean;
+        taskIntent?: string;
     } = {}
 ): string {
     const preflightPath = path.join(reviewsRoot(repoRoot), `${taskId}-preflight.json`);
@@ -297,6 +298,7 @@ function writePreflight(
     const reviewPolicyMode = options.reviewPolicyMode || 'code_first_optional';
     writeJson(preflightPath, {
         task_id: taskId,
+        ...(options.taskIntent ? { task_intent: options.taskIntent } : {}),
         detection_source: snapshot.detection_source,
         mode: 'FULL_PATH',
         scope_category: 'code',
@@ -344,6 +346,24 @@ function seedCompilePass(repoRoot: string, taskId: string, timestampUtc?: string
         scope_sha256: snapshot.scope_sha256
     });
     appendEvent(repoRoot, taskId, 'COMPILE_GATE_PASSED', 'PASS', {}, timestampUtc);
+}
+
+/** Follows the in-entry refresh next-step names after an edit, then writes the refreshed preflight. */
+function refreshPreflightInOriginalEntry(repoRoot: string): ReturnType<typeof resolveNextStep> {
+    let result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+    assert.equal(result.next_gate, 'load-rule-pack', result.reason);
+    assert.match(result.commands[0].command, /--stage "TASK_ENTRY"/u);
+    seedRulePack(repoRoot, TASK_ID, 'TASK_ENTRY');
+    result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+    assert.equal(result.next_gate, 'handshake-diagnostics', result.reason);
+    appendEvent(repoRoot, TASK_ID, 'HANDSHAKE_DIAGNOSTICS_RECORDED');
+    result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+    assert.equal(result.next_gate, 'shell-smoke-preflight', result.reason);
+    appendEvent(repoRoot, TASK_ID, 'SHELL_SMOKE_PREFLIGHT_RECORDED');
+    result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+    assert.equal(result.next_gate, 'classify-change', result.reason);
+    writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+    return resolveNextStep({ taskId: TASK_ID, repoRoot });
 }
 
 function writeGitAutoPreflight(
@@ -922,12 +942,12 @@ describe('gates/next-step preflight compile recovery', () => {
     it('routes refreshed preflight after a closed cycle to restart-coherent-cycle before downstream gates', () => {
         const repoRoot = makeTempRepo();
         seedStartedTask(repoRoot, TASK_ID);
-        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS }, { taskIntent: 'Classified coherent-cycle task' });
         seedCompilePass(repoRoot, TASK_ID);
         seedReviewGatePass(repoRoot, TASK_ID);
         seedDocImpactPass(repoRoot, TASK_ID);
 
-        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS }, { taskIntent: 'Classified coherent-cycle task' });
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
 
@@ -937,9 +957,9 @@ describe('gates/next-step preflight compile recovery', () => {
         assert.ok(result.commands[0].command.includes('gate restart-coherent-cycle'));
         assert.ok(result.commands[0].command.includes('--preflight-path'));
         assert.ok(result.commands[0].command.includes(
-            "--task-intent 'Make next-step output executable in tests'"
-        ));
-        assert.ok(!result.commands[0].command.includes("--task-intent 'Seeded next-step task'"));
+            "--task-intent 'Classified coherent-cycle task'"
+        ), result.commands[0].command);
+        assert.ok(!result.commands[0].command.includes("--task-intent 'Make next-step output executable in tests'"));
     });
 
     it('prints operator confirmation placeholders for protected coherent-cycle restart commands', () => {
@@ -959,19 +979,19 @@ describe('gates/next-step preflight compile recovery', () => {
             orchestratorWork: true,
             plannedChangedFiles: ['src/app.ts']
         }));
-        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS }, { taskIntent: 'Classified coherent-cycle task' });
         seedCompilePass(repoRoot, TASK_ID);
         seedReviewGatePass(repoRoot, TASK_ID);
         seedDocImpactPass(repoRoot, TASK_ID);
 
-        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS }, { taskIntent: 'Classified coherent-cycle task' });
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
         const command = result.commands[0].command;
 
         assert.equal(result.next_gate, 'restart-coherent-cycle');
         assert.ok(command.includes('gate restart-coherent-cycle'));
-        assert.ok(command.includes("--task-intent 'Make next-step output executable in tests'"));
+        assert.ok(command.includes("--task-intent 'Classified coherent-cycle task'"), command);
         assert.ok(!command.includes("--task-intent 'Restart protected coherent cycle'"));
         assert.ok(command.includes('--operator-confirmed yes'));
         assert.ok(command.includes("--operator-confirmed-at-utc '<ISO-8601 timestamp>'"));
@@ -1059,6 +1079,100 @@ describe('gates/next-step preflight compile recovery', () => {
 
         assert.notEqual(result.next_gate, 'restart-coherent-cycle', result.reason);
         assert.equal(result.next_gate, 'required-reviews-check', result.reason);
+    });
+
+    it('does not reuse an older compile anchor after preflight artifact recovery', () => {
+        const repoRoot = makeTempRepo();
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        appendEvent(repoRoot, TASK_ID, 'IMPLEMENTATION_STARTED', 'INFO');
+        seedCompilePass(repoRoot, TASK_ID);
+        appendEvent(repoRoot, TASK_ID, 'HANDSHAKE_DIAGNOSTICS_RECORDED');
+        appendEvent(repoRoot, TASK_ID, 'SHELL_SMOKE_PREFLIGHT_RECORDED');
+        // The recovered preflight has the same bytes, so the compile artifact still binds it and looks current.
+        const preflightPath = writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        const compileEvidence = JSON.parse(
+            fs.readFileSync(path.join(reviewsRoot(repoRoot), `${TASK_ID}-compile-gate.json`), 'utf8')
+        ) as Record<string, unknown>;
+        assert.equal(compileEvidence.preflight_hash_sha256, fileSha256(preflightPath));
+
+        // Only a new compile pass can anchor the refreshed preflight; no restart of the whole cycle is owed.
+        let result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(result.next_gate, 'compile-gate', result.reason);
+        assert.match(result.reason, /COMPILE_GATE_PASSED \(seq \d+\) predates the latest PREFLIGHT_CLASSIFIED \(seq \d+\)/u);
+        assert.match(result.commands[0].command, /gate compile-gate/u);
+        assert.doesNotMatch(result.commands[0].command, /restart-coherent-cycle/u);
+
+        appendEvent(repoRoot, TASK_ID, 'IMPLEMENTATION_STARTED', 'INFO');
+        seedCompilePass(repoRoot, TASK_ID);
+        result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(result.next_gate, 'required-reviews-check', result.reason);
+    });
+
+    it('names compile-gate again after a failed compile and the in-entry refresh', () => {
+        const repoRoot = makeTempRepo();
+        initGitRepo(repoRoot);
+        seedStartedTask(repoRoot, TASK_ID);
+        const firstPreflightPath = writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        // compile-gate records IMPLEMENTATION_STARTED before it compiles, then fails.
+        appendEvent(repoRoot, TASK_ID, 'IMPLEMENTATION_STARTED', 'INFO');
+        writeJson(path.join(reviewsRoot(repoRoot), `${TASK_ID}-compile-gate.json`), {
+            timestamp_utc: new Date().toISOString(),
+            task_id: TASK_ID,
+            event_source: 'compile-gate',
+            status: 'FAILED',
+            outcome: 'FAIL',
+            error: 'Compile command failed.',
+            preflight_path: firstPreflightPath.replace(/\\/g, '/'),
+            preflight_hash_sha256: fileSha256(firstPreflightPath)
+        });
+        appendEvent(repoRoot, TASK_ID, 'COMPILE_GATE_FAILED', 'FAIL');
+        fs.writeFileSync(path.join(repoRoot, 'src/app.ts'), 'export const value = 2;\n');
+
+        const refreshed = refreshPreflightInOriginalEntry(repoRoot);
+        assert.equal(refreshed.next_gate, 'compile-gate', refreshed.reason);
+        assert.doesNotMatch(refreshed.reason, /restart-coherent-cycle/u);
+        assert.match(refreshed.commands[0].command, /gate compile-gate/u);
+        assert.doesNotMatch(refreshed.commands[0].command, /restart-coherent-cycle/u);
+    });
+
+    it('names compile-gate again after an edit that follows a compile pass before any review', () => {
+        const repoRoot = makeTempRepo();
+        initGitRepo(repoRoot);
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        appendEvent(repoRoot, TASK_ID, 'IMPLEMENTATION_STARTED', 'INFO');
+        seedCompilePass(repoRoot, TASK_ID);
+        fs.writeFileSync(path.join(repoRoot, 'src/app.ts'), 'export const value = 2;\n');
+
+        const refreshed = refreshPreflightInOriginalEntry(repoRoot);
+        assert.equal(refreshed.next_gate, 'compile-gate', refreshed.reason);
+        assert.match(refreshed.commands[0].command, /gate compile-gate/u);
+        assert.doesNotMatch(refreshed.commands[0].command, /restart-coherent-cycle/u);
+
+        appendEvent(repoRoot, TASK_ID, 'IMPLEMENTATION_STARTED', 'INFO');
+        seedCompilePass(repoRoot, TASK_ID);
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(result.next_gate, 'required-reviews-check', result.reason);
+    });
+
+    it('restarts before compiling when re-entry already owes a restart receipt', () => {
+        const repoRoot = makeTempRepo();
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        appendEvent(repoRoot, TASK_ID, 'IMPLEMENTATION_STARTED', 'INFO');
+        seedCompilePass(repoRoot, TASK_ID);
+
+        seedStartedTask(repoRoot, TASK_ID);
+        appendEvent(repoRoot, TASK_ID, 'IMPLEMENTATION_STARTED', 'INFO');
+        appendEvent(repoRoot, TASK_ID, 'HANDSHAKE_DIAGNOSTICS_RECORDED');
+        appendEvent(repoRoot, TASK_ID, 'SHELL_SMOKE_PREFLIGHT_RECORDED');
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(result.next_gate, 'restart-coherent-cycle', result.reason);
+        assert.match(result.reason, /no compile pass belongs to the refreshed preflight cycle/u);
+        assert.match(result.commands[0].command, /gate restart-coherent-cycle/u);
     });
 
     it('requires a restart receipt after re-entry even when the earlier boundary was only implementation', () => {

@@ -9,6 +9,14 @@ import {
     getShellSmokeEvidenceViolations
 } from '../../../../gates/diagnostics/shell-smoke-preflight';
 import * as gateHelpers from '../../../../gates/shared/helpers';
+import {
+    readStartupEvidenceRecovery,
+    type StartupEvidenceRecovery
+} from '../../../../gates/diagnostics/startup-evidence-recovery';
+import { buildCoherentCycleRestartCommand } from '../../../../gates/completion/completion-reporting';
+import { resolveRestartTaskIntentFromPreflightPath } from '../../../../gates/review-context/review-context-task-criteria-binding';
+import { buildGateCommandPrefix } from '../task-mode/task-mode-command-format';
+import { buildNextStepRecoveryCommand } from '../compile/compile-flow-shared-evidence';
 import { forEachJsonlLine } from '../../../../gate-runtime/task-events';
 import {
     computeOptionalSkillTaskTextSha256,
@@ -122,6 +130,8 @@ export function evaluateGateFlowStartupDiagnostics(params: {
     taskId: string;
     taskModePath?: string;
     timelinePath: string;
+    /** The preflight a coherent-cycle restart starts from when the lost evidence is behind the current preflight. */
+    preflightPath?: string | null;
 }): string[] {
     const handshakeEvidence = getHandshakeEvidence(params.repoRoot, params.taskId, {
         taskModePath: params.taskModePath || '',
@@ -130,10 +140,44 @@ export function evaluateGateFlowStartupDiagnostics(params: {
     const shellSmokeEvidence = getShellSmokeEvidence(params.repoRoot, params.taskId, {
         timelinePath: params.timelinePath
     });
-    return [
+    const violations = [
         ...getHandshakeEvidenceViolations(handshakeEvidence),
         ...getShellSmokeEvidenceViolations(shellSmokeEvidence)
     ];
+    if (violations.length === 0) return violations;
+    const recovery = readStartupEvidenceRecovery({
+        repoRoot: params.repoRoot,
+        taskId: params.taskId,
+        taskModePath: params.taskModePath,
+        timelinePath: params.timelinePath,
+        handshakeEvidence,
+        shellSmokeEvidence
+    });
+    if (!recovery) return violations;
+    return [...violations, `${recovery.guidance}${formatStartupEvidenceRecoveryCommands(recovery, params)}`];
+}
+
+/** Exact commands for the route the shared startup-evidence check selected; the navigator names the same route. */
+function formatStartupEvidenceRecoveryCommands(
+    recovery: StartupEvidenceRecovery,
+    params: { repoRoot: string; taskId: string; taskModePath?: string; preflightPath?: string | null }
+): string {
+    if (!recovery.recoverable) return '';
+    const gateCommand = (gate: string): string => `${buildGateCommandPrefix(params.repoRoot)} gate ${gate} `
+        + `--task-id "${params.taskId}" --repo-root "."`;
+    if (recovery.nextGate === 'handshake-diagnostics') {
+        return ` Commands: ${gateCommand('handshake-diagnostics')} ; ${gateCommand('shell-smoke-preflight')} ; `
+            + `${buildNextStepRecoveryCommand(params.repoRoot, params.taskId)}`;
+    }
+    if (recovery.nextGate === 'shell-smoke-preflight') {
+        return ` Commands: ${gateCommand('shell-smoke-preflight')} ; ${buildNextStepRecoveryCommand(params.repoRoot, params.taskId)}`;
+    }
+    const preflightPath = String(params.preflightPath || '').trim();
+    return preflightPath
+        ? ` Command: ${buildCoherentCycleRestartCommand(params.repoRoot, params.taskId, gateHelpers.normalizePath(preflightPath),
+            String(params.taskModePath || '').trim() || null, null, null,
+            { taskIntent: resolveRestartTaskIntentFromPreflightPath(params.repoRoot, params.taskId, preflightPath) })}`
+        : ` Run ${buildNextStepRecoveryCommand(params.repoRoot, params.taskId)} for the exact restart-coherent-cycle command.`;
 }
 
 export function evaluateGateFlowOptionalSkillSelection(params: {

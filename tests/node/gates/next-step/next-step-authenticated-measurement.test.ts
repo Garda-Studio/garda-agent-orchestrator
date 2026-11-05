@@ -130,8 +130,9 @@ test('Q1 archived receipt corruption preserves navigation but blocks full audit'
     try {
         fs.appendFileSync(oldReceiptPath, ' ');
         const guard = readReviewCycleGuardEvaluation(fixture.repoRoot, eventsRoot, fixture.taskId);
-        assert.equal(guard.evaluation.should_block, true);
-        assert.ok(guard.evaluation.violations.some(violation => violation.metric === 'timeline_integrity'));
+        assert.equal(guard.evaluation.should_block, false,
+            'A superseded receipt does not block active-task navigation; full audit still verifies it below.');
+        assert.deepEqual(guard.lostCurrentResultReviewTypes, []);
         const changed = measureHistoryRoute(fixture, 'tampered-closed-receipt');
         assert.equal(changed.nextGate, before.nextGate,
             'Unused closed archive corruption is rejected by the full audit under A8.');

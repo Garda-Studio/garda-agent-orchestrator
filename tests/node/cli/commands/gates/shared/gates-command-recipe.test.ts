@@ -63,9 +63,14 @@ it('runs an admitted custom target through the actual CLI and rejects altered re
 it('rejects recipe command output timeout and scope overrides before any execution', () => {
     const f = fixture();
     try {
-        for (const flags of [['--command', 'echo widened'], ['--command-source', 'targeted-test'], ['--output-path', 'other.log'], ['--timeout-ms', '60000'], ['--preflight-path', 'other.json'], ['--expect-failure']]) {
+        // A named preflight that does not exist is refused when the gate options are parsed, before recipe mode
+        // looks at overrides, so the override case below names the task's real preflight to reach that check.
+        const currentPreflight = `garda-agent-orchestrator/runtime/reviews/${taskId}-preflight.json`;
+        for (const flags of [['--command', 'echo widened'], ['--command-source', 'targeted-test'], ['--output-path', 'other.log'], ['--timeout-ms', '60000'], ['--preflight-path', currentPreflight], ['--expect-failure']]) {
             const run = f.run(...flags); assert.equal(run.error, undefined); assert.notEqual(run.status, 0); assert.match(run.stderr + run.stdout, /forbids|requires current native test-only/u);
         }
+        const missing = f.run('--preflight-path', 'other.json'); assert.equal(missing.error, undefined); assert.notEqual(missing.status, 0);
+        assert.match(missing.stdout, /RUN_INTERMEDIATE_COMMAND_REFUSED[\s\S]*This preflight is missing or not found\. Nothing was changed\./u);
         assert.equal(f.events().filter(e => e.event_type === 'PROJECT_VALIDATION_STARTED').length, 0);
     } finally { f.clean(); }
 });

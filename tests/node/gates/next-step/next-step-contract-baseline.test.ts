@@ -1229,7 +1229,8 @@ describe('next-step refactor contract baseline', () => {
             ))
         );
         assert.match(result.commands[0]?.command || '', /gate classify-change/u);
-        assert.match(result.commands[0]?.command || '', /--task-intent "Pin changed next-step contract"/u);
+        assert.ok((result.commands[0]?.command || '').includes(`--task-intent "${TASK_TITLE}"`), result.commands[0]?.command);
+        assert.doesNotMatch(result.commands[0]?.command || '', /--task-intent "Pin changed next-step contract"/u);
         assert.doesNotMatch(result.commands[0]?.command || '', /activate-optional-skill/u);
         assert.match(text, /^OptionalSkillArtifactViolations: .*current task summary hash/mu);
         assert.doesNotMatch(text, /^OptionalSkillPendingActivation:/mu);

@@ -5,6 +5,7 @@ import {
     createTempRepo,
     describe,
     fileSha256ForTest,
+    getOrchestratorRoot,
     fs,
     it as nodeIt,
     launchArtifactInputArgsForTest,
@@ -474,7 +475,7 @@ describe('cli/commands/gates review launch completion', () => {
         assert.ok(!command.includes('--reviewer-identity "'));
     });
 
-    it('complete-reviewer-launch rejects stale reviewer prompt artifacts after preparation', async () => {
+    it('complete-reviewer-launch never restores a prompt the launched reviewer may have read, even with an exact copy', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-265-stale-prompt-complete';
         const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
@@ -485,7 +486,13 @@ describe('cli/commands/gates review launch completion', () => {
             launchArtifactPath: fixture.launchArtifactPath
         });
 
-        fs.writeFileSync(fixture.reviewerPromptPath, 'stale reviewer prompt payload before completion\n', 'utf8');
+        const originalPrompt = fs.readFileSync(fixture.reviewerPromptPath);
+        const originalLaunch = fs.readFileSync(fixture.launchArtifactPath);
+        const damagedPrompt = 'stale reviewer prompt payload before completion\n';
+        const copyPath = path.join(getOrchestratorRoot(repoRoot), 'runtime', 'tmp', '.reviewer-input-cache', taskId,
+            fileSha256ForTest(fixture.reviewerPromptPath));
+        assert.deepEqual(fs.readFileSync(copyPath), originalPrompt, 'prepare keeps an exact per-task copy');
+        fs.writeFileSync(fixture.reviewerPromptPath, damagedPrompt, 'utf8');
         const complete = await runCliWithCapturedOutput([
             'gate',
             'complete-reviewer-launch',
@@ -507,6 +514,10 @@ describe('cli/commands/gates review launch completion', () => {
         );
         const launchArtifact = JSON.parse(fs.readFileSync(fixture.launchArtifactPath, 'utf8')) as Record<string, unknown>;
         assert.equal(launchArtifact.attestation_state, 'prepared');
+        // No recorded result proved the prompt intact after the run: the damaged file stays, only this review repeats.
+        assert.equal(fs.readFileSync(fixture.reviewerPromptPath, 'utf8'), damagedPrompt);
+        assert.deepEqual(fs.readFileSync(copyPath), originalPrompt);
+        assert.deepEqual(fs.readFileSync(fixture.launchArtifactPath), originalLaunch);
 
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });

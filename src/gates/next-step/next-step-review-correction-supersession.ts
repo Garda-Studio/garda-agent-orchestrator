@@ -23,16 +23,37 @@ export function reviewCorrectionWasSuperseded(
     reviewType: string,
     correctionPath: string
 ): boolean {
+    return inspectReviewCorrectionTimeline(eventsRoot, taskId, reviewType, correctionPath).superseded;
+}
+
+// True when an authenticated correction event records these exact package bytes. Only such a package can be
+// superseded by a later review restart boundary; a package without that record cannot leave the rejected state.
+export function reviewCorrectionPackageWasRecorded(
+    eventsRoot: string,
+    taskId: string,
+    reviewType: string,
+    correctionPath: string
+): boolean {
+    return inspectReviewCorrectionTimeline(eventsRoot, taskId, reviewType, correctionPath).recorded;
+}
+
+function inspectReviewCorrectionTimeline(
+    eventsRoot: string,
+    taskId: string,
+    reviewType: string,
+    correctionPath: string
+): { recorded: boolean; superseded: boolean } {
+    const none = { recorded: false, superseded: false };
     try {
         const correctionSha256 = readReviewArtifactFileSha256(correctionPath);
         if (!correctionSha256) {
-            return false;
+            return none;
         }
         return withTaskTimelineReadSnapshot(eventsRoot, taskId, () => {
             const timelinePath = path.join(eventsRoot, `${taskId}.jsonl`);
             const status = inspectTaskEventFile(timelinePath, taskId).status;
             if (status !== 'PASS' && status !== 'PASS_WITH_LEGACY_PREFIX') {
-                return false;
+                return none;
             }
             let correctionSequence = 0;
             let superseded = false;
@@ -63,9 +84,9 @@ export function reviewCorrectionWasSuperseded(
                     superseded = true;
                 }
             }
-            return superseded;
+            return { recorded: correctionSequence > 0, superseded };
         });
     } catch {
-        return false;
+        return none;
     }
 }

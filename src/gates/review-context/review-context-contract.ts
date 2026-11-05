@@ -1,4 +1,5 @@
 import { resolveTaskAcceptanceCriteria } from './review-context-coverage';
+import { getReviewContextTaskCriteriaViolation } from './review-context-task-criteria-binding';
 import { countNextStepWork, describeProcessInputs } from '../../core/next-step-measurement';
 import type { ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
 import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead } from '../../core/invocation-read-observation';
@@ -1049,6 +1050,11 @@ function deriveReviewContextContractViolations(
                 : undefined,
             validationObligations
         }));
+    }
+    if (options.repoRoot && expectedTaskId && options.expectedPreflightPayload) {
+        const criteriaViolation = getReviewContextTaskCriteriaViolation({ reviewContext, repoRoot: options.repoRoot,
+            taskId: expectedTaskId, preflight: options.expectedPreflightPayload });
+        if (criteriaViolation) violations.push(criteriaViolation);
     }
 
     return violations;

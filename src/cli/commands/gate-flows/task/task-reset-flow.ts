@@ -30,6 +30,8 @@ import { loadIndex, removeEntries } from '../../../../gate-runtime/reviews-index
 import { reconcileTimelineSummaryForTask } from '../../../../gate-runtime/timeline-summary';
 import * as gateHelpers from '../../../../gates/shared/helpers';
 import { resolveReviewScratchRoots } from '../../../../gates/review/review-scratch-paths';
+import { removeTaskReviewerInputCopies, resolveTaskReviewerInputCopiesDirectory } from '../../../../gates/review/review-prompt-artifact';
+import { removeTaskReviewCopies, resolveTaskReviewCopyDirectories } from '../../../../gates/review/review-copy-cleanup';
 import {
     readTaskQueueStatus,
     syncTaskQueueStatusDetailed,
@@ -352,8 +354,11 @@ export function resolveTaskResetScope(options: {
     const taskLockPath = path.join(eventsRoot, `.${taskId}.lock`);
     const aggregatePath = path.join(eventsRoot, 'all-tasks.jsonl');
     const aggregateLockPath = path.join(eventsRoot, '.all-tasks.lock');
-    const reviewTempDirs = resolveReviewScratchRoots(repoRoot)
-        .map((reviewScratchRoot) => path.resolve(reviewScratchRoot, taskId));
+    const reviewerInputCopies = resolveTaskReviewerInputCopiesDirectory(repoRoot, taskId);
+    // task-reset keeps no passed review, so this task's disposable reviewer-input copies go with its review scratch.
+    const reviewTempDirs = [...resolveReviewScratchRoots(repoRoot)
+        .map((reviewScratchRoot) => path.resolve(reviewScratchRoot, taskId)),
+    ...(reviewerInputCopies ? [path.resolve(reviewerInputCopies)] : [])];
     const reviewTempDir = reviewTempDirs[0];
 
     const artifacts: TaskResetArtifact[] = [];
@@ -380,7 +385,7 @@ export function resolveTaskResetScope(options: {
         }
     }
 
-    for (const candidateReviewTempDir of reviewTempDirs) {
+    for (const candidateReviewTempDir of [...reviewTempDirs, ...resolveTaskReviewCopyDirectories(repoRoot, taskId)]) {
         if (pathExists(candidateReviewTempDir)) {
             artifacts.push({ path: candidateReviewTempDir, type: 'review-temp-dir' });
         }
@@ -816,7 +821,10 @@ function runTaskResetWithoutOneAction(options: RunTaskResetOptions, oneActionAut
         for (const reviewTempDir of scope.reviewTempDirs) {
             deleteDirectoryIfExists(reviewTempDir);
         }
-        return { syncResult: syncTaskQueueStatusDetailed(repoRoot, taskId, targetStatus), removedPendingFollowUpTaskIds };
+        const syncResult = syncTaskQueueStatusDetailed(repoRoot, taskId, targetStatus);
+        removeTaskReviewerInputCopies({ repoRoot, taskId });
+        removeTaskReviewCopies({ repoRoot, taskId, removeLegacy: ['updated', 'already_synced'].includes(syncResult.outcome) });
+        return { syncResult, removedPendingFollowUpTaskIds };
     }).result;
 
     // Remove task lines from aggregate log under aggregate lock

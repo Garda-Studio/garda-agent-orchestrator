@@ -396,7 +396,8 @@ export async function emitReviewerDelegationRoutedEventAsync(
     executionMode: 'delegated_subagent',
     reviewerSessionId: string,
     fallbackReason: string | null = null,
-    options: AutoEmitOptions = {}
+    options: AutoEmitOptions & { reviewContextSha256?: string | null; taskCriteriaBindingSha256?: string | null;
+        taskCriteriaBindingSchema?: string | null } = {}
 ) {
     return emitLifecycleEventAsync(
         repoRoot,
@@ -409,7 +410,11 @@ export async function emitReviewerDelegationRoutedEventAsync(
             reviewer_execution_mode: executionMode,
             reviewer_session_id: reviewerSessionId,
             delegation_used: executionMode === 'delegated_subagent',
-            reviewer_fallback_reason: fallbackReason
+            reviewer_fallback_reason: fallbackReason,
+            ...(options.reviewContextSha256 ? { review_context_sha256: options.reviewContextSha256 } : {}),
+            ...(options.taskCriteriaBindingSha256 && options.taskCriteriaBindingSchema
+                ? { task_criteria_binding_sha256: options.taskCriteriaBindingSha256,
+                    task_criteria_binding_schema: options.taskCriteriaBindingSchema } : {})
         },
         { ...options, actor: options.actor || 'orchestrator' }
     );
@@ -444,6 +449,35 @@ export async function emitReviewerLaunchPreparedEventAsync(
             ...(options.launchDetails || {})
         },
         { ...options, actor: options.actor || 'orchestrator' }
+    );
+}
+
+/**
+ * A launch gate refused the review context's reviewer handoff inputs (stale, corrupt or missing prompt or template).
+ * Next-step reads this authenticated refusal to route the lane to a context rebuild instead of the refused gate.
+ */
+export async function emitReviewerHandoffInputsRejectedEventAsync(
+    repoRoot: string,
+    taskId: string,
+    reviewType: string,
+    rejection: { gate: string; reviewContextPath: string; reviewContextSha256: string; reason: string },
+    options: AutoEmitOptions = {}
+) {
+    return emitLifecycleEventAsync(
+        repoRoot,
+        taskId,
+        LIFECYCLE_EVENT_TYPES.REVIEWER_HANDOFF_INPUTS_REJECTED,
+        'FAIL',
+        `${rejection.gate} refused the '${reviewType}' reviewer handoff inputs; the review context must be rebuilt.`,
+        {
+            task_id: taskId,
+            review_type: reviewType,
+            gate: rejection.gate,
+            review_context_path: rejection.reviewContextPath,
+            review_context_sha256: rejection.reviewContextSha256,
+            reason: rejection.reason.slice(0, 2000)
+        },
+        { ...options, actor: options.actor || 'gate' }
     );
 }
 

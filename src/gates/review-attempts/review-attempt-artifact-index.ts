@@ -79,13 +79,6 @@ function sameFileIdentity(left: fs.Stats, right: fs.Stats): boolean {
         && left.ctimeMs === right.ctimeMs;
 }
 
-function indexEntryMatchesFile(entry: ReviewsIndexEntry, stat: fs.Stats): boolean {
-    return stat.isFile()
-        && !stat.isSymbolicLink()
-        && entry.sizeBytes === stat.size
-        && entry.mtimeMs === stat.mtimeMs;
-}
-
 function freezeRecord(value: Record<string, unknown>): Record<string, unknown> {
     for (const nested of Object.values(value)) {
         if (nested && typeof nested === 'object' && !Object.isFrozen(nested)) {
@@ -209,7 +202,9 @@ function createReviewAttemptArtifactIndexInternal(reviewsRoot: string, taskId: s
         }
         try {
             const beforeRead = fs.lstatSync(expectedPath);
-            if (!indexEntryMatchesFile(indexEntry, beforeRead)) {
+            // Index metadata is only a hint: copying or touching an unchanged snapshot can
+            // change it without changing the evidence. Always authenticate the actual bytes.
+            if (!beforeRead.isFile() || beforeRead.isSymbolicLink()) {
                 const divergent = { valid: false, sha256: null };
                 cachedReads.set(cacheKey, divergent);
                 return { expectedPath, ...divergent };

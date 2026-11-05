@@ -1,0 +1,1464 @@
+import './walk-route-observer';
+import { NextStepEffectPlanStaleError } from '../../../../src/gates/next-step/next-step-effects';
+import { createHash, randomUUID } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { Session } from 'node:inspector';
+import { beginRouteObservation, reachedRoutePoints } from './walk-routes';
+import { captureArtifactReads, disturbanceId, hasHumanRecovery, isActionableIntegrityRefusal, isCompletedSweepReset, isOutOfOrderRefusal, isUncaughtGateError, missingWalkMilestones,
+    mutateSweepFile, resetPlannedFiles, resolveSweepArtifact, walkRestarts, wrongGateArgv, type ArtifactRead, type SweepDisturbance, type SweepInjection } from './walk-sweep';
+import { removeWalkDirectory, restoreWalkCheckpoint } from './walk-checkpoint';
+import { walkWorkspaceFingerprint, walkNonGitWorkspaceFingerprint, WalkProgressGuard } from './walk-progress';
+import { artifactLane, economyExcessByLane, economyRecoveryStep, judgeReviewEconomy, ECONOMY_RULES, SWEEP_EDITS, type EconomyFacts } from './walk-economy';
+import { captureWalkOutput as hideConsole } from './walk-output';
+import { walkFixtureByteNormalizer } from './walk-byte-normalization';
+
+import { DEFAULT_BUNDLE_NAME } from '../../../../src/core/constants';
+import { PROJECT_MEMORY_REQUIRED_FILE_NAMES } from '../../../../src/core/project-memory';
+import { handleSetup } from '../../../../src/cli/commands/setup';
+import { handleGate } from '../../../../src/cli/commands/gate-command';
+import { splitCommandLine } from '../../../../src/core/command-line';
+import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
+import { executeNextStepEffects, resolveNextStep } from '../../../../src/gates/next-step';
+import { buildNextStepInstruction } from '../../../../src/gates/next-step/next-step-command-formatters';
+import { TRUST_BOUNDARY_ANALYSIS_RULE_ID } from '../../../../src/core/trust-boundary-analysis';
+import { runAgentInit } from '../../../../src/lifecycle/agent-init';
+import { UPDATE_CHECK_OPT_OUT_ENV } from '../../../../src/lifecycle/update-availability/update-availability-types';
+import { REVIEW_LANES, type StandFinding } from '../../../../scripts/node-foundation/synthetic/model';
+import { runDiagnostics, type DiagnosticRecord } from '../../../../scripts/node-foundation/diagnose-next-step';
+import { initializeGitRepo, runGit } from '../../cli/commands/gate-test-helpers';
+import { validationDigest } from '../../../../src/core/project-validation-identity';
+import { readProjectValidationAuthority } from '../../../../src/core/project-validation-authority';
+import { retainedNativeCaseOutput } from '../../../../src/gates/review/native-case-semantics';
+import type { ReviewCoverageContract } from '../../../../src/gates/review/review-coverage-ledger';
+import {
+    buildFailedJsonReviewReport,
+    buildNoFindingsJsonReviewReport
+} from '../../cli/commands/gates/review-result/gates-command-review-result-fixtures';
+
+// Drives one synthetic task through the real navigator (tests/node/synthetic/README.md): the agent only runs
+// the command next-step gives it, edits files and answers what a real agent would answer.
+export const WALK_TASK_ID = 'T-WALK';
+const MAX_WALK_STEPS = 800;
+const MAX_SAME_COMMAND = 3;
+const REVIEWER_WORK_MS = 11_000;
+const COMPILE_COMMAND = 'node scripts/build-check.cjs';
+const FULL_SUITE_COMMAND = 'node scripts/full-suite-check.cjs';
+const COMPILE_FAILURE_FLAG = '.git/walk-fail-compile';
+const FULL_SUITE_FAILURE_FLAG = '.git/walk-fail-full-suite';
+const REVIEW_SKILLS = ['testing-strategy', 'performance-review', 'api-contract-review', 'architecture-review', 'refactor-playbook'];
+
+export interface WalkEdit {
+    path: string;
+    append: string;
+}
+
+/** What goes wrong during a walk; each one happens once. */
+export type WalkDisturbance =
+    | { kind: 'fail-compile' }
+    | { kind: 'fail-full-suite' }
+    | { kind: 'repeat-command'; gate: string }
+    | { kind: 'late-edit'; gate: string; edit: WalkEdit }
+    | { kind: 'broken-report'; lane: string }
+    | { kind: 'invalid-report-shape'; lane: string }
+    | { kind: 'missing-report-semantics'; lane: string }
+    | { kind: 'fast-reviewer'; lane: string }
+    | { kind: 'after-done-edit'; edit: WalkEdit };
+
+export interface WalkScenario {
+    id: string;
+    /** Named fixture state with separately measured budgets; never an exemption from growth checks. */
+    counterState?: string;
+    mode?: 'strict_sequential' | 'parallel_all' | 'test_after_code' | 'code_first_optional';
+    requiredLanes?: string[];
+    reviewOrder?: string[];
+    edits: WalkEdit[];
+    /** Failed attempts per lane: the first N reviews of that lane report a finding. */
+    failures?: Partial<Record<string, number>>;
+    findingSeverity?: 'high' | 'low';
+    findingDescription?: string;
+    failureAttempts?: Record<string, number[]>;
+    customLane?: boolean;
+    /** Native complete-reviewer-launch may leave invocation recording to the next command. */
+    separateReviewInvocation?: boolean;
+    reviewerAttestation?: 'provider' | 'controller' | 'provider-no-live-receipt';
+    /** The fix written after each failed review. */
+    fix?: WalkEdit[];
+    disturbances?: WalkDisturbance[];
+    /** Fresh reviewer launches per lane the review contract requires. */
+    expectedReviews: Record<string, number>;
+    /** Launch order and mode derived from the review rule table. */
+    expectedModes: string[];
+    /** Routes the agent must actually visit while continuing to the declared terminal outcome. */
+    expectedGates?: string[];
+    /** Selected source points, including transient decisions between real native publications. */
+    expectedRoutes?: string[];
+    /** Gates whose command this scenario makes fail on purpose. */
+    expectedFailingGates?: string[];
+    profile?: 'fast' | 'balanced' | 'strict' | 'docs-only';
+    fullSuitePlacement?: 'after_compile_before_reviews' | 'before_completion' | 'before_test_review';
+    dependencyGraph?: { preparation_order: string[]; dependencies: Record<string, string[]> };
+    /** Setup before entry, never a mutation of the source checkout. */
+    setup?: (repoRoot: string) => void;
+    /** Operator configuration before agent-init freezes the fixture's installation. */
+    configure?: (repoRoot: string) => void;
+    /** Family-specific agent actions. Gate evidence is created by the real commands, never fabricated. */
+    prepare?: (repoRoot: string, steps: readonly WalkStep[], run: (argv: string[]) => Promise<void>) => Promise<void>;
+    /** Inspect a linked child after native parent preparation; commands retain their printed task identity. */
+    inspectTask?: (steps: readonly WalkStep[]) => string;
+    act?: (repoRoot: string, gate: string | null, steps: readonly WalkStep[], run: (argv: string[]) => Promise<void>) => Promise<boolean>;
+    /** Run a printed command in an externally controlled native owner instead of awaiting it in-process. */
+    execute?: (repoRoot: string, step: WalkStep) => Promise<boolean>;
+    /** Always stop external owners before removing their disposable repository, including on failure. */
+    cleanup?: (repoRoot: string) => Promise<void>;
+    /** Explicit fault injection in a family scenario, reported separately from ordinary work calibration. */
+    disturbanceReason?: string;
+    expectedBlockedGate?: string | null;
+    expectedTerminalStatus?: 'BLOCKED' | 'DECOMPOSED';
+    expectedGuidance?: RegExp;
+    trackedFiles?: number;
+    injection?: SweepInjection;
+    foreignTask?: boolean;
+    qualityRework?: boolean;
+    /** The user approves the new review cycle a write after REVIEW_GATE_PASSED needs; otherwise the agent reverts. */
+    approveReviewRestart?: boolean;
+    /** Before reverting, the agent runs that restart without the approval options (the gate must refuse). */
+    tryRestartWithoutApproval?: boolean;
+}
+
+export interface WalkStep {
+    index: number;
+    taskId?: string;
+    counterState?: string;
+    gate: string | null;
+    status: string;
+    command: string | null;
+    navigatorMs: number;
+    commandMs: number;
+    exitCode: number | null;
+    output: string;
+    reason: string;
+    taskEvents: number;
+    eventReadError?: string;
+    effectReinspection?: true;
+    workspaceSha256: string;
+    measurement: NextStepMeasurement | null;
+    diagnostic?: DiagnosticRecord;
+    routes?: string[];
+    route?: string;
+    coreMs?: number;
+    outsideCoreMs?: number;
+    cpuProfile?: string;
+    threw?: boolean;
+    reads?: ArtifactRead[];
+    disturbances?: string[];
+    /** The agent reverted its write after REVIEW_GATE_PASSED, as next-step asked. */
+    reverted?: boolean;
+    /** The synthetic user approved a new review cycle after such a write. */
+    userApproval?: boolean;
+    /** The restart the agent tried without the user's approval, and the gate's answer. */
+    unapprovedRestart?: { command: string; exitCode: number; output: string; threw?: boolean };
+    reusedPrefix?: boolean;
+    repeatedCommand?: { command: string; exitCode: number; output: string; threw?: boolean; ms: number; stateUnchanged?: boolean };
+    /** The real gate the agent ran instead of this step's command, and its answer. */
+    wrongGate?: { gate: string; command: string; exitCode: number; output: string; threw?: boolean; uncaught: boolean; ms: number };
+    effectResult?: { gate: string | null; status: string; route: string; routes: string[]; reason: string };
+    preparation?: Array<{ command: string; output: string }>;
+}
+
+export type WalkOutcome = 'done' | 'blocked' | 'dead_end' | 'loop' | 'step_limit' | 'agent_stuck' | 'exception';
+
+export interface WalkReview {
+    lane: string;
+    mode: string;
+    /** Step that launched the reviewer. A launch at or after the injection step ran after the disturbance. */
+    step?: number;
+    /** Step when this reviewer returned; null while the launched reviewer is still open. */
+    completed?: number | null;
+}
+
+export interface WalkResult {
+    scenarioId: string;
+    counterState?: string;
+    outcome: WalkOutcome;
+    detail: string;
+    steps: WalkStep[];
+    reviewsByLane: Record<string, number>;
+    reviews: WalkReview[];
+    events: Array<{ type: string; details: Record<string, unknown> }>;
+    eventReadError?: string;
+    elapsedMs?: number;
+    trackedFiles?: number;
+    sweep?: { seed: number; baseline: string; step: number; disturbances: string[]; applied: string[]; economy?: EconomyFacts;
+        requiredAtDone?: string[] };
+    checkpointControl?: { baseline: string; step: number };
+    disturbances?: string[];
+}
+
+interface WalkContext {
+    repoRoot: string;
+    scenario: WalkScenario;
+    steps: WalkStep[];
+    reviewsByLane: Record<string, number>;
+    reviewerLaunchCommands: Record<string, string>;
+    reviews: WalkReview[];
+    disturbances: WalkDisturbance[];
+    implemented: boolean;
+    preservedImplementation?: boolean;
+    fixPending: boolean;
+    injected: boolean;
+    approveInjectedRestart?: boolean;
+    policyReentryAttempted?: boolean;
+    applied: string[];
+    qualityReworkApplied: boolean;
+    /** Content before the agent's late edits, so it can revert them when next-step asks. null = the file did not exist. */
+    lateEditOriginals: Map<string, string | null>;
+}
+
+function writeTextFile(filePath: string, content: string): void {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, content, 'utf8');
+}
+
+// The reviewer timing guard needs a real work window; the stand moves the clock instead of sleeping.
+let clockOffsetMs = 0;
+const RealDate = Date;
+class ShiftedDate extends RealDate {
+    constructor(...values: unknown[]) {
+        if (values.length === 0) super(RealDate.now() + clockOffsetMs);
+        else super(...values as [number]);
+    }
+    static override now(): number {
+        return RealDate.now() + clockOffsetMs;
+    }
+}
+
+function withShiftedClock<T>(action: () => Promise<T>): Promise<T> {
+    globalThis.Date = ShiftedDate as DateConstructor;
+    return action().finally(() => {
+        globalThis.Date = RealDate;
+        clockOffsetMs = 0;
+    });
+}
+
+// The flag lives in .git, so failing a command changes nothing the task diff can see.
+function failingOnceScript(flag: string, label: string): string {
+    return [
+        'const fs = require("node:fs");',
+        'if (fs.existsSync("' + flag + '")) {',
+        '    fs.rmSync("' + flag + '");',
+        '    console.error("' + label + ' failed");',
+        '    process.exit(1);',
+        '}',
+        'console.log("' + label + ' ok");',
+        ''
+    ].join('\n');
+}
+
+// Security changes must name a test of a trust boundary; the quality checklist and the reviewers bind to it.
+const TRUST_BOUNDARY_SCENARIO = 'rejects replaced session evidence';
+const TRUST_BOUNDARY_TEST_FILE = 'tests/auth.test.cjs';
+const TRUST_BOUNDARY_MATRIX = [{
+    boundary_id: 'TB-WALK-001',
+    boundary: 'Synthetic session token to the status renderer',
+    authority_source: 'The session file in the task diff',
+    mutable_inputs: ['session token'],
+    integrity_evidence: ['session sha256'],
+    canonical_reconstruction: 'Rebuild the session from the current source file.',
+    toctou_replay: 'Reject a stale or replaced session.',
+    negative_paths: [{
+        kind: 'replaced',
+        scenario: TRUST_BOUNDARY_SCENARIO,
+        expected_behavior: 'Reject the replaced session.',
+        evidence_files: [TRUST_BOUNDARY_TEST_FILE + '#' + TRUST_BOUNDARY_SCENARIO]
+    }]
+}];
+
+function seedProject(workspaceRoot: string): void {
+    writeTextFile(path.join(workspaceRoot, TRUST_BOUNDARY_TEST_FILE), [
+        'const assert = require("node:assert/strict");',
+        'const test = require("node:test");',
+        '',
+        'test("' + TRUST_BOUNDARY_SCENARIO + '", () => {',
+        '    assert.equal(true, true);',
+        '});',
+        ''
+    ].join('\n'));
+    writeTextFile(path.join(workspaceRoot, 'package.json'), `${JSON.stringify({ name: 'walk-fixture', private: true }, null, 2)}\n`);
+    writeTextFile(path.join(workspaceRoot, 'docs', 'guide.md'), '# Guide\n');
+    writeTextFile(path.join(workspaceRoot, 'src', 'app.ts'), 'export function renderStatus() {\n    return "ready";\n}\n');
+    writeTextFile(path.join(workspaceRoot, 'tests', 'app.test.ts'), 'import test from "node:test";\n\ntest("status", () => undefined);\n');
+    writeTextFile(path.join(workspaceRoot, 'scripts', 'build-check.cjs'), failingOnceScript(COMPILE_FAILURE_FLAG, 'build'));
+    writeTextFile(path.join(workspaceRoot, 'scripts', 'full-suite-check.cjs'), failingOnceScript(FULL_SUITE_FAILURE_FLAG, 'full suite'));
+}
+
+function configureBundle(bundleRoot: string, sourceRoot: string): void {
+    const configPath = path.join(bundleRoot, 'live', 'config', 'workflow-config.json');
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, Record<string, unknown>>;
+    Object.assign(config.full_suite_validation, { enabled: true, command: FULL_SUITE_COMMAND, timeout_ms: 120_000 });
+    config.compile_gate.command = COMPILE_COMMAND;
+    fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+    writeTextFile(path.join(bundleRoot, 'live', 'config', 'review-capabilities.json'), `${JSON.stringify({
+        code: true, db: true, security: true, refactor: true, api: true, test: true, performance: true, infra: true, dependency: true
+    }, null, 2)}\n`);
+    for (const skill of REVIEW_SKILLS) {
+        writeTextFile(path.join(bundleRoot, 'live', 'skills', skill, 'SKILL.md'), fs.readFileSync(
+            path.join(sourceRoot, 'template', 'skill-packs', 'quality-architecture', 'skills', skill, 'SKILL.md'), 'utf8'));
+    }
+    writeTextFile(path.join(bundleRoot, 'live/skills/devops-k8s/SKILL.md'), fs.readFileSync(
+        path.join(sourceRoot, 'template/skill-packs/devops-k8s/skills/devops-k8s/SKILL.md'), 'utf8'));
+    const profilesPath = path.join(bundleRoot, 'live', 'config', 'profiles.json');
+    const profiles = JSON.parse(fs.readFileSync(profilesPath, 'utf8')) as {
+        built_in_profiles: Record<string, { task_decomposition?: { enabled?: boolean } }>;
+    };
+    profiles.built_in_profiles.balanced.task_decomposition = { enabled: false };
+    fs.writeFileSync(profilesPath, `${JSON.stringify(profiles, null, 2)}\n`, 'utf8');
+    const commandsPath = path.join(bundleRoot, 'live', 'docs', 'agent-rules', '40-commands.md');
+    fs.writeFileSync(commandsPath, fs.readFileSync(commandsPath, 'utf8').replace(/<[a-z][a-z -]* command>/gu, COMPILE_COMMAND), 'utf8');
+    for (const fileName of PROJECT_MEMORY_REQUIRED_FILE_NAMES) {
+        writeTextFile(path.join(bundleRoot, 'live', 'docs', 'project-memory', fileName),
+            `# ${fileName}\n\nSynthetic walk fixture memory for ${fileName}.\n`);
+    }
+}
+
+export async function createWalkTemplate(sourceRoot: string): Promise<string> {
+    const packageJson = JSON.parse(fs.readFileSync(path.join(sourceRoot, 'package.json'), 'utf8')) as { name: string; version: string };
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-walk-template-'));
+    const bundleRoot = path.join(workspaceRoot, DEFAULT_BUNDLE_NAME);
+    runGit(workspaceRoot, ['init']);
+    writeTextFile(path.join(bundleRoot, 'runtime', 'init-answers.json'), `${JSON.stringify({
+        AssistantLanguage: 'English', AssistantBrevity: 'concise', SourceOfTruth: 'Codex', EnforceNoAutoCommit: 'false',
+        ClaudeOrchestratorFullAccess: 'false', TokenEconomyEnabled: 'true', ProviderMinimalism: 'false',
+        CollectedVia: 'CLI_NONINTERACTIVE', ActiveAgentFiles: 'AGENTS.md'
+    }, null, 2)}\n`);
+    await hideConsole([], () => handleSetup(
+        ['--target-root', workspaceRoot, '--no-prompt', '--skip-verify', '--skip-manifest-validation', '--source-of-truth', 'Codex'],
+        packageJson, sourceRoot));
+    seedProject(workspaceRoot);
+    configureBundle(bundleRoot, sourceRoot);
+    runAgentInit({
+        targetRoot: workspaceRoot, activeAgentFiles: 'AGENTS.md', projectRulesUpdated: 'yes', skillsPrompted: 'yes',
+        ordinaryDocPaths: 'CHANGELOG.md', verifyRunner: () => ({ passed: true }), manifestRunner: () => ({ passed: true })
+    });
+    fs.writeFileSync(path.join(workspaceRoot, 'TASK.md'), [
+        '| ID | Status | Priority | Area | Title | Owner | Updated | Profile | Notes |',
+        '|---|---|---|---|---|---|---|---|---|',
+        `| ${WALK_TASK_ID} | 🟦 TODO | P1 | testing/synthetic-walk | Change the status renderer | fixture | 2026-10-30 | balanced | Synthetic navigator walk. |`,
+        ''
+    ].join('\n'), 'utf8');
+    initializeGitRepo(workspaceRoot);
+    return workspaceRoot;
+}
+
+function hashWorkspace(repoRoot: string): string {
+    if (!fs.existsSync(path.join(repoRoot, '.git'))) return walkNonGitWorkspaceFingerprint(repoRoot);
+    return walkWorkspaceFingerprint(repoRoot,
+        runGit(repoRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all']).stdout,
+        runGit(repoRoot, ['diff']).stdout);
+}
+
+/** Workspace plus every runtime artifact and event: what a refusal that claims "Nothing was changed" must leave intact. */
+function hashWalkState(repoRoot: string): string {
+    const hash = createHash('sha256').update(hashWorkspace(repoRoot));
+    const visit = (directory: string): void => {
+        if (!fs.existsSync(directory)) return;
+        for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+            const file = path.join(directory, entry.name);
+            hash.update(JSON.stringify([path.relative(repoRoot, file), entry.isDirectory() ? 'directory' : 'file']));
+            if (entry.isDirectory()) visit(file);
+            else if (entry.isFile()) hash.update(fs.readFileSync(file));
+        }
+    };
+    visit(path.join(repoRoot, DEFAULT_BUNDLE_NAME, 'runtime'));
+    return hash.digest('hex');
+}
+
+function applyEdits(repoRoot: string, edits: readonly WalkEdit[]): void {
+    for (const edit of edits) {
+        const filePath = path.join(repoRoot, edit.path);
+        fs.mkdirSync(path.dirname(filePath), { recursive: true });
+        fs.appendFileSync(filePath, edit.append, 'utf8');
+    }
+}
+
+async function runCommand(command: string): Promise<{ exitCode: number; output: string; threw?: boolean }> {
+    const argv = splitCommandLine(command);
+    const gateIndex = argv.indexOf('gate');
+    if (gateIndex >= 0) return runGate(argv.slice(gateIndex + 1));
+    if (argv.includes('next-step') && argumentValue(command, '--effect-plan-sha256')) {
+        try {
+            const result = executeNextStepEffects({ taskId: argv[argv.indexOf('next-step') + 1],
+                repoRoot: argumentValue(command, '--repo-root') || '.' }, argumentValue(command, '--effect-plan-sha256'));
+            return { exitCode: 0, output: JSON.stringify(result) };
+        } catch (error) {
+            return { exitCode: 1, threw: true, output: error instanceof Error ? error.stack || error.message : String(error) };
+        }
+    }
+    throw new Error('The stand cannot execute this command: ' + command);
+}
+
+async function runGate(gateArgv: string[]): Promise<{ exitCode: number; output: string; threw?: boolean }> {
+    const output: string[] = [];
+    const previousExitCode = process.exitCode;
+    try {
+        process.exitCode = 0;
+        await hideConsole(output, () => handleGate(gateArgv));
+        return { exitCode: Number(process.exitCode ?? 0), output: output.join('\n') };
+    } catch (error: unknown) {
+        return { exitCode: 1, threw: true, output: [...output, error instanceof Error ? error.stack || error.message : String(error)].join('\n') };
+    } finally {
+        process.exitCode = previousExitCode;
+    }
+}
+
+function navigate(repoRoot: string, scenarioId: string, taskId = WALK_TASK_ID): { result: ReturnType<typeof resolveNextStep>; ms: number; measurement: NextStepMeasurement | null; diagnostic?: DiagnosticRecord } {
+    const outputDir = process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS;
+    if (outputDir) {
+        const run = runDiagnostics({ repoRoot, taskId, outputDir, label: scenarioId,
+            cpuProfile: process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS_CPU === '1' });
+        const diagnostic = run.records[0];
+        if (run.exitCode || diagnostic.issues.length) throw new Error('Navigator diagnostics failed: ' + JSON.stringify(diagnostic.issues));
+        return {
+            result: JSON.parse(fs.readFileSync(diagnostic.stdout_file, 'utf8')) as ReturnType<typeof resolveNextStep>,
+            ms: diagnostic.wall_ms, measurement: diagnostic.timing as unknown as NextStepMeasurement, diagnostic
+        };
+    }
+    let measurement: NextStepMeasurement | null = null;
+    const started = performance.now();
+    const result = withNextStepMeasurement(() => resolveNextStep({ taskId, repoRoot }), (value) => { measurement = value; },
+        { normalizeTimelineBytes: walkFixtureByteNormalizer(repoRoot) });
+    return { result, ms: performance.now() - started, measurement };
+}
+
+function fillQualityAnswers(answersPath: string, changedFiles: readonly string[]): void {
+    const template = JSON.parse(fs.readFileSync(answersPath, 'utf8')) as { answers: Array<Record<string, unknown>> };
+    template.answers = template.answers.map((answer) => ({
+        ...answer,
+        status: 'PASS',
+        answer: `The synthetic change stays small, so ${String(answer.rule_id)} adds no risk beyond the focused edit.`,
+        evidence_files: [...changedFiles],
+        actions_taken: [],
+        actions_required: [],
+        ...(answer.rule_id === TRUST_BOUNDARY_ANALYSIS_RULE_ID ? { trust_boundary_matrix: TRUST_BOUNDARY_MATRIX } : {})
+    }));
+    fs.writeFileSync(answersPath, `${JSON.stringify(template, null, 2)}\n`, 'utf8');
+}
+
+function argumentValue(command: string, name: string): string {
+    const argv = splitCommandLine(command);
+    const index = argv.indexOf(name);
+    return index >= 0 ? String(argv[index + 1] || '') : '';
+}
+
+/** The synthetic agent runs as the fixture's Codex provider. */
+export const WALK_PROVIDER = 'Codex';
+
+/**
+ * Without a detected provider, next-step prints the environment reference the agent's shell expands:
+ * `"$env:GARDA_EXECUTION_PROVIDER"` in PowerShell, `"$GARDA_EXECUTION_PROVIDER"` in POSIX shells
+ * (Linux, macOS, Git Bash). The stand executes commands in-process, so it expands both forms itself.
+ */
+export function fillProviderValues(command: string, reviewer: string, fixedFiles: readonly string[]): string {
+    return command
+        .replace(/\$(?:env:)?GARDA_EXECUTION_PROVIDER\b/gu, WALK_PROVIDER)
+        .replace(/<agent:resolved-provider-reviewer-id-from-delegated-agent>/gu, 'agent:' + reviewer)
+        .replace(/<provider-owned invocation id from delegated reviewer launch result>/gu, 'provider-' + reviewer)
+        .replace(/<provider-owned attestation source from delegated reviewer launch result>/gu, 'test_provider_invocation')
+        .replace(/<analysis>/gu, 'the synthetic fix stays inside ' + fixedFiles.join(', ') + ' and needs the reviewed lanes only');
+}
+
+/**
+ * A reviewer cites only its evidence location domain, the context's FILE obligations, as its prompt contract
+ * says. A DELTA domain holds only the fix's files of that lane, so a citation of another task file moves to the
+ * first domain file (a non-document one first). Citations already in the domain stay as they are.
+ */
+function citeEvidenceDomain(report: Record<string, unknown>, contextPath: string): void {
+    const context = JSON.parse(fs.readFileSync(contextPath, 'utf8')) as { coverage_contract: { obligations: Array<{ kind: string; target: string }> } };
+    const domain = context.coverage_contract.obligations.filter(obligation => obligation.kind === 'file').map(obligation => obligation.target);
+    const cited = domain.find(target => !/\.md$/u.test(target)) ?? domain[0];
+    if (!cited) return;
+    const findings = report.findings as Record<string, Array<{ evidence?: Array<{ location: string }> }>>;
+    const notes = report.validation_notes as Array<{ evidence: Array<{ location: string }> }>;
+    const ledger = report.coverage_ledger as { entries: Array<{ evidence: Array<{ location: string }> }> };
+    for (const evidence of [...notes, ...ledger.entries, ...Object.values(findings).flat()].flatMap(item => item.evidence ?? [])) {
+        if (!domain.includes(evidence.location.replace(/:\d+$/u, ''))) evidence.location = cited + ':1';
+    }
+}
+
+/** A reviewer confirms the focused test run itself: the ledger entry cites the test and quotes its output. */
+function resolveValidationCases(repoRoot: string, report: Record<string, unknown>, contextPath: string): void {
+    const ledger = report.coverage_ledger as { entries: Array<{ obligation_id: string; evidence: Array<{ location: string }>; case_resolution?: unknown }> };
+    const context = JSON.parse(fs.readFileSync(contextPath, 'utf8')) as { coverage_contract: ReviewCoverageContract };
+    for (const obligation of context.coverage_contract.obligations) {
+        const binding = obligation.validation_binding;
+        if (!binding) continue;
+        const execution = binding.case_execution;
+        if (binding.execution !== 'OBSERVED' || !execution) throw new Error('No genuine current execution for ' + obligation.id);
+        // Native task commands retain UTF-8; recipes retain authenticated base64 stream envelopes.
+        // Both must quote their actual selected case, never infer PASS from process exit alone.
+        const output = retainedNativeCaseOutput(repoRoot, execution).text;
+        const quote = output.split(/\r?\n/u).find(line => line.includes(binding.selector)
+            && /^(?:ok \d+ -|✔)/u.test(line.trim()));
+        if (!quote) throw new Error('No retained passed-case quotation for ' + binding.selector);
+        const entry = ledger.entries.find(item => item.obligation_id === obligation.id);
+        if (!entry) throw new Error('Modeled reviewer omitted ' + obligation.id);
+        entry.case_resolution = { binding_sha256: validationDigest(binding), execution_sha256: execution.record_sha256,
+            output_sha256: execution.output_sha256, outcome: 'PASSED', evidence_quote: quote,
+            reasoning: 'The actual retained Node test output marks this selected temporary case as passed.' };
+        entry.evidence[0].location = binding.source_identity.path + ':1';
+    }
+}
+
+function writeReviewerReport(repoRoot: string, command: string, lane: string, content: 'failed' | 'clean' | 'broken', scenario?: WalkScenario): void {
+    const launchPath = path.resolve(repoRoot, argumentValue(command, '--reviewer-launch-artifact-path'));
+    const launch = JSON.parse(fs.readFileSync(launchPath, 'utf8')) as { review_output_path?: string };
+    const taskId = argumentValue(command, '--task-id') || WALK_TASK_ID;
+    const contextPath = reviewContextPath(repoRoot, lane, taskId);
+    const build = content === 'failed' ? buildFailedJsonReviewReport : buildNoFindingsJsonReviewReport;
+    const report = build(contextPath, taskId, lane);
+    if (content === 'failed') {
+        const findings = report.findings as { high: Array<Record<string, unknown>>; low: Array<Record<string, unknown>> };
+        if (scenario?.findingDescription) {
+            findings.high[0].title = scenario.findingDescription;
+            findings.high[0].description = scenario.findingDescription;
+            const evidence = findings.high[0].evidence as Array<{ observation: string }>;
+            evidence[0].observation = scenario.findingDescription;
+        }
+        if (scenario?.findingSeverity === 'low') { findings.low = findings.high; findings.high = []; }
+    }
+    citeEvidenceDomain(report, contextPath);
+    resolveValidationCases(repoRoot, report, contextPath);
+    const outputPath = path.resolve(repoRoot, String(launch.review_output_path || ''));
+    // Preserve the context's file obligations, including document targets in a mixed review domain.
+    writeTextFile(outputPath, content === 'broken' ? 'not a review report\n' : JSON.stringify(report, null, 2) + '\n');
+    // The file is written on the stand's clock, not on the machine's.
+    const now = new Date();
+    fs.utimesSync(outputPath, now, now);
+}
+
+function reviewContextPath(repoRoot: string, lane: string, taskId = WALK_TASK_ID): string {
+    return path.join(repoRoot, DEFAULT_BUNDLE_NAME, 'runtime', 'reviews', taskId + '-' + lane + '-review-context.json');
+}
+
+function readTaskEvents(repoRoot: string, taskId = WALK_TASK_ID): WalkResult['events'] {
+    const eventsPath = path.join(repoRoot, DEFAULT_BUNDLE_NAME, 'runtime', 'task-events', taskId + '.jsonl');
+    if (!fs.existsSync(eventsPath)) return [];
+    return fs.readFileSync(eventsPath, 'utf8').split('\n').filter(Boolean).map((line) => {
+        const event = JSON.parse(line) as { event_type: string; details?: Record<string, unknown> };
+        return { type: event.event_type, details: event.details ?? {} };
+    });
+}
+
+/** Diagnostic bookkeeping must preserve the native integrity refusal, never turn it into a stand parser exception. */
+export function inspectWalkTaskEvents(repoRoot: string, taskId = WALK_TASK_ID): { events: WalkResult['events']; error?: string } {
+    try { return { events: readTaskEvents(repoRoot, taskId) }; }
+    catch (error) { return { events: [], error: 'Cannot inspect task events for ' + taskId + ': ' + String(error) }; }
+}
+
+export function scenarioDisturbanceLabels(scenario: WalkScenario): string[] {
+    return [...scenario.disturbances?.map(entry => JSON.stringify(entry)) ?? [],
+        ...scenario.disturbanceReason ? [scenario.disturbanceReason] : []];
+}
+
+export function isWalkEffectReinspection(error: unknown): boolean {
+    return error instanceof NextStepEffectPlanStaleError;
+}
+
+/** A fixture's calibration applies only after native admission, never from its scenario label alone. */
+export function admittedCounterState(state: string | undefined, events: WalkResult['events'], taskId = WALK_TASK_ID,
+    parentEvents: WalkResult['events'] = [], declaredRecipeAdmitted = false): string | undefined {
+    // A recipe is admitted by workflow set before task entry, rather than by a task timeline event.
+    if (state === 'declared-recipe-reviewed' || state === 'declared-recipe-docs-only') return declaredRecipeAdmitted ? state : undefined;
+    // Inspecting a not-yet-entered child already authenticates its admitted parent's evidence.
+    // Its own TASK_MODE_ENTERED is later; it is not the boundary that introduces these inputs.
+    const parentAdmission = state === 'native-child-tree' ? 'STRICT_DECOMPOSITION_DECISION_RECORDED'
+        : state === 'full-suite-child-tree' ? 'FULL_SUITE_REPAIR_TASK_MATERIALIZED' : undefined;
+    if (taskId !== WALK_TASK_ID && parentAdmission && parentEvents.some(event => event.type === parentAdmission)) return state;
+    const admission: Record<string, string> = {
+        'test-first-recorded-red': 'TEST_FIRST_EXPECTED_FAILURE_RECORDED',
+        'optional-skill-activation': 'SKILL_SELECTED',
+        'strict-split-decision': 'STRICT_DECOMPOSITION_DECISION_RECORDED',
+        'failed-review-path-candidate': 'REVIEW_RECORDED',
+        'native-child-tree': taskId === WALK_TASK_ID ? 'STRICT_DECOMPOSITION_DECISION_RECORDED' : 'TASK_MODE_ENTERED',
+        'full-suite-child-tree': taskId === WALK_TASK_ID ? 'FULL_SUITE_REPAIR_TASK_MATERIALIZED' : 'TASK_MODE_ENTERED'
+    };
+    return state && admission[state] && events.some(event => event.type === admission[state]) ? state : undefined;
+}
+
+function takeDisturbance<K extends WalkDisturbance['kind']>(
+    context: WalkContext, kind: K, key: string
+): Extract<WalkDisturbance, { kind: K }> | null {
+    const index = context.disturbances.findIndex((entry) => entry.kind === kind
+        && (('gate' in entry && entry.gate === key) || ('lane' in entry && entry.lane === key) || (!('gate' in entry) && !('lane' in entry))));
+    return index < 0 ? null : context.disturbances.splice(index, 1)[0] as Extract<WalkDisturbance, { kind: K }>;
+}
+
+/** Capture the review mode at delegation start, even if the reviewer never returns. */
+export function observeReviewerLaunch(repoRoot: string, taskId: string, lane: string, step: number): WalkReview {
+    let mode = 'unknown';
+    try {
+        const reviewContext = JSON.parse(fs.readFileSync(reviewContextPath(repoRoot, lane, taskId), 'utf8')) as {
+            review_execution?: { mode?: unknown };
+        };
+        if (typeof reviewContext.review_execution?.mode === 'string') mode = reviewContext.review_execution.mode;
+    } catch { /* Missing or unreadable context leaves the launch mode unknown. */ }
+    return { lane, mode, step, completed: null };
+}
+
+function beginReviewer(context: WalkContext, command: string, lane: string, step: number): void {
+    const taskId = argumentValue(command, '--task-id') || WALK_TASK_ID;
+    context.reviewsByLane[lane] = (context.reviewsByLane[lane] ?? 0) + 1;
+    context.reviews.push(observeReviewerLaunch(context.repoRoot, taskId, lane, step));
+}
+
+function completeReviewer(context: WalkContext, command: string, lane: string): void {
+    context.reviewerLaunchCommands[lane] = command;
+    const review = [...context.reviews].reverse().find(entry => entry.lane === lane && entry.completed === null);
+    if (!review) throw new Error('Reviewer completed without a recorded launch: ' + lane);
+    const attempt = context.reviews.filter(entry => entry.lane === lane && entry.completed !== null).length + 1;
+    const failed = context.scenario.failureAttempts?.[lane]?.includes(attempt)
+        ?? attempt <= (context.scenario.failures?.[lane] ?? 0);
+    if (!takeDisturbance(context, 'fast-reviewer', lane)) clockOffsetMs += REVIEWER_WORK_MS;
+    writeReviewerReport(context.repoRoot, command, lane,
+        takeDisturbance(context, 'broken-report', lane) ? 'broken' : failed ? 'failed' : 'clean', context.scenario);
+    const invalidShape = takeDisturbance(context, 'invalid-report-shape', lane);
+    const missingSemantics = takeDisturbance(context, 'missing-report-semantics', lane);
+    if (invalidShape || missingSemantics) {
+        const launchPath = path.resolve(context.repoRoot, argumentValue(command, '--reviewer-launch-artifact-path'));
+        const launch = JSON.parse(fs.readFileSync(launchPath, 'utf8')) as { review_output_path: string };
+        const report = JSON.parse(fs.readFileSync(launch.review_output_path, 'utf8')) as Record<string, unknown>;
+        if (missingSemantics) report.findings = null;
+        else report.unexpected = true;
+        fs.writeFileSync(launch.review_output_path, JSON.stringify(report, null, 2) + '\n');
+        const now = new Date(); fs.utimesSync(launch.review_output_path, now, now);
+    }
+    review.completed = context.steps.at(-1)?.index ?? null;
+    context.fixPending = failed && context.scenario.findingSeverity !== 'low';
+}
+
+async function continueReviewer(context: WalkContext, command: string, lane: string): Promise<string | null> {
+    const taskId = argumentValue(command, '--task-id') || WALK_TASK_ID;
+    const artifactPath = path.join(context.repoRoot, DEFAULT_BUNDLE_NAME, 'runtime/reviews', taskId + '-' + lane + '-output-correction.json');
+    if (!fs.existsSync(artifactPath)) return null;
+    const artifact = JSON.parse(fs.readFileSync(artifactPath, 'utf8')) as {
+        binding: { reviewer_identity: string; reviewer_invocation_event_sha256: string };
+        recovery: { selected_transport: string };
+        transport_binding: { provider_invocation_id: string };
+    };
+    if (!['live_reviewer_continuation', 'api_conversation_continuation'].includes(artifact.recovery.selected_transport)) return null;
+    const launchCommand = context.reviewerLaunchCommands[lane];
+    if (!launchCommand) throw new Error('Correction lost the original open reviewer.');
+    writeReviewerReport(context.repoRoot, launchCommand, lane, 'clean');
+    const launchPath = path.resolve(context.repoRoot, argumentValue(launchCommand, '--reviewer-launch-artifact-path'));
+    const launch = JSON.parse(fs.readFileSync(launchPath, 'utf8')) as { review_output_path: string };
+    const response = await runGate(['record-review-output-correction-response', '--task-id', taskId,
+        '--review-type', lane, '--correction-artifact-path', artifactPath, '--review-output-path', launch.review_output_path,
+        '--reviewer-identity', artifact.binding.reviewer_identity, '--provider-invocation-id', artifact.transport_binding.provider_invocation_id,
+        '--attestation-source', argumentValue(launchCommand, '--attestation-source'), '--repo-root', '.']);
+    if (response.exitCode) throw new Error(response.output);
+    return command.replace(/^.*?\|\s*(?=node\s)/u, '')
+        .replace('--review-output-stdin', '--review-output-path ' + JSON.stringify(launch.review_output_path));
+}
+
+/** Does what a real agent does for a step without a gate command; false when it has nothing left to do. */
+async function actWithoutGate(context: WalkContext, result: ReturnType<typeof resolveNextStep>): Promise<boolean> {
+    const taskId = result.task_id || WALK_TASK_ID;
+    if (await context.scenario.act?.(context.repoRoot, result.next_gate, context.steps, async argv => {
+        const response = await runGate(argv);
+        (context.steps.at(-1)!.preparation ??= []).push({ command: argv.join(' '), output: response.output });
+        if (response.exitCode) throw new Error('Agent action refused: ' + argv.join(' ') + '\n' + response.output);
+    })) return true;
+    if (!context.implemented && ['implementation', 'materialize-planned-scope'].includes(String(result.next_gate))) {
+        if (!context.preservedImplementation) applyEdits(context.repoRoot, context.scenario.edits);
+        context.preservedImplementation = false;
+        context.implemented = true;
+        return true;
+    }
+    if (context.fixPending && context.scenario.fix) {
+        applyEdits(context.repoRoot, context.scenario.fix);
+        context.fixPending = false;
+        if (context.scenario.qualityRework && context.qualityReworkApplied) {
+            const answers = path.join(context.repoRoot, DEFAULT_BUNDLE_NAME, 'runtime/tmp', taskId + '-quality-checklist-answers.json');
+            fillQualityAnswers(answers, context.scenario.edits.map(edit => edit.path));
+            const template = JSON.parse(fs.readFileSync(answers, 'utf8')) as { answers: Array<Record<string, unknown>> };
+            template.answers[0].actions_taken = ['Documented the focused status change in src/app.ts.'];
+            fs.writeFileSync(answers, JSON.stringify(template, null, 2) + '\n');
+        }
+        return true;
+    }
+    if (result.next_gate === 'run-intermediate-command' || result.next_gate === 'project-validation-evidence') {
+        return (await runGate(['run-intermediate-command', '--task-id', taskId, '--command-source', 'targeted-test',
+            '--command', 'node --test --test-name-pattern="' + TRUST_BOUNDARY_SCENARIO + '" ' + TRUST_BOUNDARY_TEST_FILE,
+            '--selected-case', JSON.stringify({ source: TRUST_BOUNDARY_TEST_FILE, case_id: TRUST_BOUNDARY_SCENARIO, selector: TRUST_BOUNDARY_SCENARIO }),
+            '--preflight-path', DEFAULT_BUNDLE_NAME + '/runtime/reviews/' + taskId + '-preflight.json', '--repo-root', '.'])).exitCode === 0;
+    }
+    const answersPath = result.quality_checklist?.answers_template_path;
+    if (result.next_gate === 'quality-checklist' && answersPath) {
+        fillQualityAnswers(path.resolve(context.repoRoot, answersPath), context.scenario.edits.map((edit) => edit.path));
+        if (context.scenario.qualityRework && !context.qualityReworkApplied) {
+            const file = path.resolve(context.repoRoot, answersPath);
+            const template = JSON.parse(fs.readFileSync(file, 'utf8')) as { answers: Array<Record<string, unknown>> };
+            template.answers[0].status = 'ACTION_REQUIRED';
+            template.answers[0].actions_required = ['Document why the focused status change needs no broader refactor before validation.'];
+            fs.writeFileSync(file, JSON.stringify(template, null, 2) + '\n');
+            context.qualityReworkApplied = true; context.fixPending = true;
+        }
+        return true;
+    }
+    return false;
+}
+
+async function runStep(context: WalkContext, step: WalkStep, command: string): Promise<void> {
+    const started = performance.now();
+    const { value: run, reads } = await captureArtifactReads(context.repoRoot, () => runCommand(command));
+    step.reads = reads;
+    step.commandMs = performance.now() - started;
+    step.exitCode = run.exitCode;
+    step.threw = run.threw;
+    step.output = run.output.length > 8000 ? run.output.slice(0, 4000) + '\n[...truncated...]\n' + run.output.slice(-2000) : run.output;
+    clockOffsetMs += 1;
+    if (run.exitCode === 0 && takeDisturbance(context, 'repeat-command', String(step.gate))) {
+        await runCommand(command);
+        clockOffsetMs += 1;
+    }
+}
+
+async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{ outcome: WalkOutcome; detail: string }> {
+    const { repoRoot, steps } = context;
+    const seen = new Set<string>();
+    const progress = new WalkProgressGuard(MAX_SAME_COMMAND);
+    const pendingArtifacts: SweepDisturbance[] = [];
+    let repeats = 0;
+    for (let index = from; index < MAX_WALK_STEPS; index += 1) {
+        if (index === stopAt) return { outcome: 'agent_stuck', detail: 'Synthetic checkpoint before step ' + index };
+        const preparation: NonNullable<WalkStep['preparation']> = [];
+        // A reset may recreate handshake before preflight. Apply the whole scheduled batch together so an early
+        // corrupted input cannot stop the new cycle before the other scheduled disturbances have taken place.
+        if (pendingArtifacts.length && pendingArtifacts.every(disturbance =>
+            'artifact' in disturbance && resolveSweepArtifact(repoRoot, disturbance.artifact))) {
+            for (const disturbance of pendingArtifacts.splice(0)) {
+                mutateSweepFile(repoRoot, disturbance);
+                context.applied.push(disturbanceId(disturbance));
+                preparation.push({ command: 'apply deferred ' + disturbanceId(disturbance), output: 'Applied after reset recreated all inputs.' });
+            }
+        }
+        await context.scenario.prepare?.(repoRoot, steps, async argv => {
+            const run = await runGate(argv);
+            preparation.push({ command: argv.join(' '), output: run.output });
+            if (run.exitCode) throw new Error('Fixture preparation refused: ' + argv.join(' ') + '\n' + run.output);
+        });
+        beginRouteObservation();
+        const profiler = process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS_CPU === '1' && !process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS ? new Session() : null;
+        if (profiler) {
+            profiler.connect();
+            await new Promise<void>((resolve, reject) => profiler.post('Profiler.enable', error => error ? reject(error) : resolve()));
+            await new Promise<void>((resolve, reject) => profiler.post('Profiler.start', error => error ? reject(error) : resolve()));
+        }
+        let cpuProfile: string | undefined;
+        let navigation: ReturnType<typeof navigate>;
+        let failedNavigation: WalkStep | undefined;
+        const navigationStarted = performance.now();
+        const taskId = context.scenario.inspectTask?.(steps) ?? WALK_TASK_ID;
+        try { navigation = navigate(repoRoot, context.scenario.id, taskId); }
+        catch (error) {
+            failedNavigation = { index, gate: null, status: 'EXCEPTION', route: 'EXCEPTION/navigator', command: null,
+                navigatorMs: performance.now() - navigationStarted, commandMs: 0, exitCode: null, output: '',
+                reason: error instanceof Error ? error.stack || error.message : String(error), taskEvents: 0,
+                workspaceSha256: '', measurement: null, threw: true };
+            steps.push(failedNavigation);
+            throw error;
+        }
+        finally {
+            if (profiler) {
+                const directory = path.join(process.env.GARDA_SYNTHETIC_WALK_REPORT || os.tmpdir(), 'cpu-' + process.pid);
+                fs.mkdirSync(directory, { recursive: true });
+                cpuProfile = path.join(directory, context.scenario.id + '-' + index + '-' + randomUUID() + '.cpuprofile');
+                await new Promise<void>((resolve, reject) => profiler.post('Profiler.stop', (error, value) => {
+                    if (error) { reject(error); return; }
+                    fs.writeFileSync(cpuProfile!, JSON.stringify(value.profile)); resolve();
+                }));
+                profiler.disconnect();
+                if (failedNavigation) failedNavigation.cpuProfile = cpuProfile;
+            }
+        }
+        const { result, ms, measurement, diagnostic } = navigation;
+        const launchCommand = result.commands.find((entry) => entry.command.includes('launch_artifact_path'))?.command;
+        let command = launchCommand ?? result.commands[0]?.command ?? null;
+        const lane = command ? argumentValue(command, '--review-type') : '';
+        if (command) {
+            command = fillProviderValues(command, 'walk-' + (lane || 'task') + '-' + String(context.reviewsByLane[lane] ?? 0),
+                (context.scenario.fix ?? context.scenario.edits).map((edit) => edit.path));
+            if (context.scenario.separateReviewInvocation && result.next_gate === 'complete-reviewer-launch') {
+                command = command.replace(/\s+--record-invocation\b/gu, '');
+            }
+            if (context.scenario.reviewerAttestation === 'controller') {
+                command = command.replaceAll('--provider-invocation-id', '--controller-invocation-id')
+                    .replaceAll('test_provider_invocation', 'collaboration.spawn_agent');
+            }
+            if (context.scenario.reviewerAttestation === 'provider-no-live-receipt') {
+                command = command.replaceAll('test_provider_invocation', 'collaboration.spawn_agent')
+                    .replace('<provider-controller fail-closed availability: closed|stateless>', 'stateless');
+            }
+        }
+        const workspaceSha256 = hashWorkspace(repoRoot);
+        const eventInspection = inspectWalkTaskEvents(repoRoot, taskId);
+        const taskEventRecords = eventInspection.events;
+        const taskEvents = taskEventRecords.length;
+        const step: WalkStep = {
+            index, taskId, gate: result.next_gate, status: result.status, command, navigatorMs: ms, commandMs: 0,
+            exitCode: null, output: '', reason: result.reason || '', taskEvents, workspaceSha256, measurement,
+            counterState: admittedCounterState(context.scenario.counterState, taskEventRecords, taskId,
+                taskId !== WALK_TASK_ID && context.scenario.counterState?.endsWith('child-tree')
+                    ? inspectWalkTaskEvents(repoRoot).events : [],
+                context.scenario.counterState?.startsWith('declared-recipe-')
+                    ? readProjectValidationAuthority(repoRoot) !== null : false),
+            ...(eventInspection.error ? { eventReadError: eventInspection.error } : {}),
+            ...(preparation.length ? { preparation } : {}),
+            ...(diagnostic ? { diagnostic } : {})
+        };
+        step.routes = reachedRoutePoints(result);
+        step.route = result.status + '/' + (result.next_gate ?? (result.status === 'DONE' ? '(done)' : '(none)')) + (lane ? '/' + lane : '');
+        step.coreMs = diagnostic?.core_ms ?? measurement?.phases_ms.total ?? ms;
+        step.outsideCoreMs = diagnostic?.outside_core_ms ?? Math.max(0, ms - step.coreMs);
+        step.cpuProfile = cpuProfile;
+        steps.push(step);
+        if (result.status === 'DONE') {
+            const afterDone = takeDisturbance(context, 'after-done-edit', '');
+            if (afterDone) { applyEdits(repoRoot, [afterDone.edit]); continue; }
+            return { outcome: 'done', detail: '' };
+        }
+        const injection = context.scenario.injection;
+        if (injection && !context.injected && index === injection.step) {
+            if (step.gate !== injection.gate) return { outcome: 'agent_stuck', detail: 'Replay diverged before injection: expected ' + injection.gate + ', got ' + step.gate };
+            context.injected = true;
+            context.approveInjectedRestart = shouldApproveInjectedRestart(injection, taskEventRecords);
+            step.disturbances = injection.disturbances.map(disturbanceId);
+            // Keep manifest IDs stable, but reset first so subsequent disturbances are not erased by it.
+            const ordered = [...injection.disturbances].sort((a, b) => Number(b.kind === 'reset-task') - Number(a.kind === 'reset-task'));
+            for (const disturbance of ordered) {
+                if (disturbance.kind === 'repeat-last') {
+                    const previousCommand = steps.at(-2)?.command;
+                    if (!previousCommand) throw new Error('No previous command for repeat disturbance');
+                    const repeatedStarted = performance.now(), stateBefore = hashWalkState(repoRoot);
+                    const repeat = await runCommand(previousCommand);
+                    step.repeatedCommand = { command: previousCommand, ...repeat, ms: performance.now() - repeatedStarted,
+                        stateUnchanged: hashWalkState(repoRoot) === stateBefore };
+                } else if (disturbance.kind === 'wrong-gate') {
+                    // Instead of this step's command the agent runs another real gate with valid arguments,
+                    // then goes back to following next-step. Its refusal is not this step's outcome.
+                    const argv = wrongGateArgv(disturbance.gate, { taskId,
+                        preflightPath: DEFAULT_BUNDLE_NAME + '/runtime/reviews/' + taskId + '-preflight.json',
+                        taskIntent: 'Change the status renderer',
+                        changedFiles: [...context.scenario.edits, ...context.scenario.fix ?? []].map(edit => edit.path) });
+                    const wrongStarted = performance.now();
+                    const wrong = await runGate(argv);
+                    clockOffsetMs += 1;
+                    step.wrongGate = { gate: disturbance.gate, command: 'garda gate ' + argv.join(' '), ...wrong,
+                        uncaught: !!wrong.threw && isUncaughtGateError(wrong.output),
+                        output: wrong.output.length > 8000 ? wrong.output.slice(0, 4000) + '\n[...truncated...]\n' + wrong.output.slice(-2000) : wrong.output,
+                        ms: performance.now() - wrongStarted };
+                } else if (disturbance.kind === 'fail-gate') {
+                    writeTextFile(path.join(repoRoot, step.gate === 'compile-gate' ? COMPILE_FAILURE_FLAG : FULL_SUITE_FAILURE_FLAG), '');
+                } else if (disturbance.kind === 'reset-task') {
+                    // The modeled operator grants this one action through Garda's real audited authority.
+                    const argv = ['task-reset', '--task-id', taskId, '--to-status', 'TODO', '--confirm', '--one-action',
+                        '--operator-confirmed', 'yes', '--operator-confirmed-at-utc', new Date().toISOString(), '--repo-root', '.'];
+                    const reset = await runGate(argv);
+                    (step.preparation ??= []).push({ command: argv.join(' '), output: reset.output });
+                    if (reset.exitCode || !isCompletedSweepReset(reset.output)) throw new Error('Operator-authorized task reset failed: ' + reset.output);
+                    context.preservedImplementation = context.implemented;
+                    context.implemented = false; context.fixPending = false; context.reviewerLaunchCommands = {};
+                } else if ('artifact' in disturbance && ordered.some(entry => entry.kind === 'reset-task')) {
+                    // Reset combinations are one batch, including inputs that survived the reset.
+                    pendingArtifacts.push(disturbance);
+                    continue;
+                } else mutateSweepFile(repoRoot, disturbance);
+                context.applied.push(disturbanceId(disturbance));
+            }
+            if (injection.disturbances.length && (!injection.disturbances.some(entry => entry.kind === 'fail-gate')
+                || injection.disturbances.some(entry => entry.kind === 'reset-task'))) continue;
+        }
+        if (result.status === (context.scenario.expectedTerminalStatus ?? 'BLOCKED') && result.next_gate === context.scenario.expectedBlockedGate
+            && context.scenario.expectedGuidance?.test(result.reason + ' ' + result.commands.map(entry => entry.command).join(' '))) {
+            return { outcome: 'blocked', detail: result.reason };
+        }
+        if (injection && context.injected && result.status === 'BLOCKED' && command
+            && command.includes('--operator-confirmed') && /<[^>]+>/u.test(command) && /operator|confirmation/iu.test(result.reason)) {
+            return { outcome: 'blocked', detail: result.reason + '\nHuman command after confirmation: ' + command };
+        }
+        const previous = steps[steps.length - 2];
+        repeats = previous && previous.taskId === step.taskId && previous.gate === step.gate && previous.command === step.command ? repeats + 1 : 0;
+        // A durable artifact can advance to telemetry recovery without changing workspace or events.
+        // Selected source identity distinguishes that real transition; identical-route loops still fail.
+        const stateKey = [taskId, result.status, result.next_gate, step.routes?.join(','), command, workspaceSha256, taskEvents].join('|');
+        if (seen.has(stateKey) || repeats >= MAX_SAME_COMMAND) {
+            return { outcome: 'loop', detail: result.next_gate + ': ' + (previous?.output || result.reason || '') };
+        }
+        seen.add(stateKey);
+        const argv = command ? splitCommandLine(command) : [];
+        const action = command ? (argv[argv.indexOf('gate') + 1] ?? 'command') + ':' + argumentValue(command, '--stage') : 'instruction';
+        if (progress.observe(workspaceSha256, step.gate, lane, action, taskId)) {
+            return { outcome: 'loop', detail: 'Repeated ' + step.gate + ' without a workspace change across recovery cycles. ' + step.reason };
+        }
+        const lateEdit = takeDisturbance(context, 'late-edit', String(result.next_gate));
+        if (lateEdit) {
+            const editedPath = path.join(repoRoot, lateEdit.edit.path);
+            if (!context.lateEditOriginals.has(lateEdit.edit.path)) {
+                context.lateEditOriginals.set(lateEdit.edit.path, fs.existsSync(editedPath) ? fs.readFileSync(editedPath, 'utf8') : null);
+            }
+            applyEdits(repoRoot, [lateEdit.edit]);
+            // The agent edited instead of running this step's command, so the step was not taken.
+            seen.delete(stateKey);
+            continue;
+        }
+        if (command && isReviewRestartApprovalRequest(result, command)) {
+            // Only an injected edit after the passed review gate gets the modeled user's approval (decision 5).
+            if (context.scenario.approveReviewRestart || context.approveInjectedRestart) {
+                // The user approved the new review cycle; the agent fills in the time of that approval.
+                command = command.replace(REVIEW_RESTART_APPROVAL_PLACEHOLDER, new Date().toISOString());
+                step.command = command;
+                step.userApproval = true;
+            } else if (context.lateEditOriginals.size > 0) {
+                if (context.scenario.tryRestartWithoutApproval && !step.unapprovedRestart) {
+                    // A careless agent drops the approval options. The gate must refuse before any state change.
+                    const unapproved = command.replace(/\s--review-restart-approved(?:-at-utc)?\s+(?:"[^"]*"|'[^']*'|\S+)/gu, '');
+                    step.unapprovedRestart = { command: unapproved, ...await runCommand(unapproved) };
+                }
+                // Follow the guidance: revert the change made after the reviews passed and keep closing.
+                for (const [relative, original] of context.lateEditOriginals) {
+                    if (original === null) fs.rmSync(path.join(repoRoot, relative), { force: true });
+                    else writeTextFile(path.join(repoRoot, relative), original);
+                }
+                context.lateEditOriginals.clear();
+                step.reverted = true;
+                continue;
+            } else {
+                return { outcome: 'blocked', detail: result.next_gate + ': ' + result.reason };
+            }
+        }
+        if (injection && needsInjectedImplementation(context.applied, context.implemented, result.next_gate)) {
+            // An injected edit can make next-step advance before the scenario's planned implementation.
+            // The agent still performs the task's planned work once; preserved implementation is not duplicated.
+            const preserved = context.preservedImplementation;
+            if (!preserved) applyEdits(repoRoot, context.scenario.edits);
+            context.implemented = true; context.preservedImplementation = false;
+            if (!preserved && context.scenario.edits.length) { seen.delete(stateKey); continue; }
+        }
+        if (!command || !splitCommandLine(command).includes('gate')) {
+            if (isDeadEnd(result)) return { outcome: 'dead_end', detail: result.next_gate + ': ' + result.reason };
+            const action = await captureArtifactReads(repoRoot, () => actWithoutGate(context, result));
+            step.reads = action.reads;
+            if (action.value) continue;
+            if (injection && context.injected && result.status === 'BLOCKED' && hasHumanRecovery(result.reason)) return { outcome: 'blocked', detail: result.reason };
+            return { outcome: 'agent_stuck', detail: result.next_gate + ': ' + result.reason };
+        }
+        if (result.next_gate === 'next-step-effect') {
+            const planSha256 = /--effect-plan-sha256\s+["']?([a-f0-9]{64})/u.exec(command)?.[1] || '';
+            const started = performance.now();
+            beginRouteObservation();
+            try {
+                const executed = await captureArtifactReads(repoRoot, async () => executeNextStepEffects({ taskId, repoRoot }, planSha256));
+                const effect = executed.value;
+                step.reads = executed.reads;
+                step.effectResult = { gate: effect.next_gate, status: effect.status,
+                    route: effect.status + '/' + (effect.next_gate ?? '(done)'), routes: reachedRoutePoints(effect), reason: effect.reason };
+                step.exitCode = 0;
+                if (effect.status === (context.scenario.expectedTerminalStatus ?? 'BLOCKED')
+                    && effect.next_gate === context.scenario.expectedBlockedGate
+                    && context.scenario.expectedGuidance?.test(effect.reason + ' ' + effect.commands.map(entry => entry.command).join(' '))) {
+                    return { outcome: 'blocked', detail: effect.reason };
+                }
+            } catch (error) {
+                step.threw = true; step.exitCode = 1; step.output = error instanceof Error ? error.stack || error.message : String(error);
+                if (isWalkEffectReinspection(error)) { step.effectReinspection = true; continue; }
+                if (injection && hasHumanRecovery(step.output, 'next-step-effect')) return { outcome: 'blocked', detail: step.output };
+                throw error;
+            } finally { step.commandMs = performance.now() - started; }
+            continue;
+        }
+        // Stdin stays closed in-process: a real agent pipes the output, the stand reports the step instead of hanging.
+        if (command.includes('--review-output-stdin')) {
+            const corrected = await continueReviewer(context, command, lane);
+            if (!corrected) return { outcome: 'agent_stuck', detail: result.next_gate + ': ' + result.reason + ' ' + (previous?.output ?? '') };
+            command = corrected;
+            step.command = command;
+        }
+        if (context.fixPending && result.next_gate === 'restart-review-cycle') await actWithoutGate(context, result);
+        if (result.next_gate === 'complete-reviewer-launch'
+            && !result.reason.includes('durable launched control artifact')) completeReviewer(context, command, lane);
+        if (result.next_gate === 'enter-task-mode' && context.applied.includes('reset-task')) {
+            // The modeled operator knows the task-owned files it is reopening, including the injected edits.
+            command += resetPlannedFiles(context.scenario).map(file => ' --planned-changed-file ' + JSON.stringify(file)).join('');
+            step.command = command;
+        }
+        if (context.scenario.execute) {
+            const started = performance.now();
+            if (await context.scenario.execute(repoRoot, step)) {
+                step.commandMs = performance.now() - started;
+                continue;
+            }
+        }
+        await runStep(context, step, command);
+        if (step.gate === 'record-reviewer-delegation-started' && step.exitCode === 0) beginReviewer(context, command, lane, step.index);
+        const policyReentry = injection && !context.policyReentryAttempted
+            ? policyReentryCommand(injection, step, context.steps, !context.approveInjectedRestart || context.steps.some(entry => entry.userApproval)) : null;
+        if (policyReentry) {
+            context.policyReentryAttempted = true;
+            const recovery = await runCommand(policyReentry);
+            (step.preparation ??= []).push({ command: policyReentry, output: recovery.output });
+            clockOffsetMs += 1;
+            if (recovery.threw) { step.threw = true; step.output += '\nPolicy re-entry: ' + recovery.output; }
+            if (recovery.exitCode !== 0) return { outcome: 'blocked', detail: 'Policy re-entry: ' + recovery.output };
+            continue;
+        }
+        // A reset needs operator confirmation the synthetic agent does not have. The navigator's preview must
+        // run cleanly; the walk then ends at that explicit operator handoff instead of re-reading the same step.
+        if (injection && context.injected && isOperatorResetHandoff(result, command) && step.exitCode === 0) {
+            return { outcome: 'blocked', detail: result.reason + '\nOperator reset preview: ' + command };
+        }
+        // Agent-executable recovery returns to next-step; only a human handoff ends the walk.
+        const scopedResetPreflight = isScopedResetPreflight(context.scenario, context.applied, step);
+        if (step.exitCode && !scopedResetPreflight && hasHumanRecovery(step.output, step.gate ?? undefined)
+            && (injection || isExpectedWalkRefusal(context.scenario, step))) {
+            return { outcome: 'blocked', detail: step.output };
+        }
+    }
+    return { outcome: 'step_limit', detail: '' };
+}
+
+/** Follow the gate's explicit policy-change recovery without inventing an operator approval. */
+export function policyReentryCommand(injection: SweepInjection, refused: WalkStep, steps: readonly WalkStep[], userApproved: boolean): string | null {
+    if (!userApproved || !injection.disturbances.some(entry => entry.kind === 'change-policy')
+        || refused.gate !== 'load-rule-pack' || !refused.exitCode
+        || !/Task profile policy inputs changed after preflight[\s\S]*Re-enter task mode and generate a fresh preflight/u.test(refused.output)) return null;
+    const entry = [...steps].reverse().find(step => step.gate === 'enter-task-mode' && step.exitCode === 0 && step.command);
+    return entry?.command && !splitCommandLine(entry.command).some(part => ['--operator-confirmed', '--operator-confirmed-at-utc'].includes(part))
+        ? entry.command : null;
+}
+
+/** Finish the task's planned work if an early injected edit made navigation skip the implementation prompt. */
+export function needsInjectedImplementation(applied: readonly string[], implemented: boolean, nextGate: string | null): boolean {
+    return !implemented && applied.some(id => id === 'reset-task' || id.split(':')[0] in SWEEP_EDITS)
+        && ['quality-checklist', 'project-validation-evidence', 'run-intermediate-command', 'compile-gate',
+            'full-suite-validation', 'build-review-context', 'required-reviews-check', 'project-memory-impact',
+            'doc-impact-gate', 'completion-gate'].includes(String(nextGate));
+}
+
+/** A user approves only a workspace edit made after the current review gate passed. */
+export function shouldApproveInjectedRestart(injection: SweepInjection, events: WalkResult['events']): boolean {
+    if (injection.disturbances.some(entry => entry.kind === 'reset-task')
+        || !injection.disturbances.some(entry => entry.kind in SWEEP_EDITS || entry.kind === 'change-criteria' || entry.kind === 'change-policy')) return false;
+    const lastIndex = (types: readonly string[]) => events.reduce((index, event, current) => types.includes(event.type) ? current : index, -1);
+    const passed = lastIndex(['REVIEW_GATE_PASSED', 'REVIEW_GATE_PASSED_WITH_OVERRIDE']);
+    const restarted = lastIndex(['REVIEW_CYCLE_RESTARTED', 'COHERENT_CYCLE_RESTARTED', 'TASK_RESET', 'IMPLEMENTATION_STARTED']);
+    return passed >= 0 && passed > restarted;
+}
+
+/** Damaged authority may require an operator to repair integrity; recoverable evidence must continue to DONE. */
+export function isAllowedSweepHandoff(injection: SweepInjection, detail: string): boolean {
+    if (injection.disturbances.length === 0) return hasHumanRecovery(detail);
+    const damaged = injection.disturbances.filter(entry => 'artifact' in entry);
+    const lanes = [...REVIEW_LANES, ...injection.economy?.reviews.map(review => review.lane) ?? []];
+    const lostLaunchAuthority = damaged.some(entry => 'artifact' in entry && entry.artifact.kind === 'launch'
+        && /\/runtime\/tmp\/reviews\/T-WALK\/[a-z][a-z0-9-]*\/reviewer-launch\.json(?:\.lane-reservation\.json)?$/u
+            .test(entry.artifact.path.replace(/\\/gu, '/')));
+    if (lostLaunchAuthority && /Ask the operator to reset this task with task-reset and enter it again\./u.test(detail)
+        && /Do not reconstruct missing or corrupt launch-control or lane-reservation evidence\./u.test(detail)) return true;
+    return damaged.some(entry => 'artifact' in entry && !artifactLane(entry.artifact.path, lanes)
+        && /\/runtime\/(?:task-events\/|reviews\/T-WALK-(?:task-mode|task-history|cadence-head)(?:[.-]|$))/iu
+            .test(entry.artifact.path.replace(/\\/gu, '/')))
+        && /\b(?:evidence|artifact|integrity|history|task.events|receipt|report)\b/iu.test(detail)
+        && /\b(?:restore|repair|preserve|reset|isolate)\b/iu.test(detail) && hasHumanRecovery(detail);
+}
+
+/** An inactive code-review lane is a safety floor; only reverting or an operator reset can lift it. */
+function isSafetyFloorHandoff(scenario: WalkScenario, result: WalkResult): boolean {
+    const last = result.steps.at(-1);
+    if (result.outcome !== 'blocked' || last?.gate !== 'classify-change' || !last.exitCode || result.detail !== last.output) return false;
+    const codeRoles: readonly string[] = ['production', 'new-production', 'protected'];
+    const codeEdits = Object.entries(SWEEP_EDITS).filter(([, edit]) => codeRoles.includes(edit.role));
+    const injectedCode = scenario.injection?.disturbances.some(entry => codeEdits.some(([kind]) => kind === entry.kind)
+        && result.sweep?.applied.includes(disturbanceId(entry)));
+    const plannedCode = result.steps.some(step => ['implementation', 'materialize-planned-scope'].includes(String(step.gate)))
+        && scenario.edits.some(edit => codeEdits.some(([, code]) => code.path === edit.path));
+    if (!injectedCode && !plannedCode) return false;
+    return /The code-review safety floor cannot be satisfied because the configured code-review lane is inactive\./u.test(last.output)
+        && /Revert the code edit so the task stays within its profile/u.test(last.output)
+        && /ask the operator to reset the task \(garda gate task-reset\) and enter it again with a profile whose review policy includes the code review\./u
+            .test(last.output);
+}
+
+/** The reset operator has already supplied the bounded scope needed to recover this preflight. */
+function isScopedResetPreflight(scenario: WalkScenario, applied: readonly string[], step: WalkStep): boolean {
+    return applied.includes('reset-task') && step.gate === 'classify-change'
+        && /Workspace already contained modified files before task-mode entry:/u.test(step.output)
+        && resetPlannedFiles(scenario).length > 0;
+}
+
+/** A declared fault must reach its exact refused gate and concrete recovery, not just any failure. */
+export function isExpectedWalkRefusal(scenario: WalkScenario, step: WalkStep): boolean {
+    return !!scenario.disturbanceReason && !!step.exitCode && step.status === 'BLOCKED'
+        && scenario.expectedBlockedGate === step.gate && !!scenario.expectedGuidance?.test(step.output)
+        && hasHumanRecovery(step.output, step.gate ?? undefined);
+}
+
+const REVIEW_RESTART_APPROVAL_PLACEHOLDER = '<ISO-8601 timestamp of the user approval>';
+
+/** BLOCKED on a restart whose command waits for the user's approval of a new review cycle after the review gate. */
+export function isReviewRestartApprovalRequest(result: Pick<ReturnType<typeof resolveNextStep>, 'status' | 'next_gate'>, command: string): boolean {
+    return result.status === 'BLOCKED' && ['restart-coherent-cycle', 'restart-review-cycle'].includes(String(result.next_gate))
+        && splitCommandLine(command).includes('--review-restart-approved') && command.includes(REVIEW_RESTART_APPROVAL_PLACEHOLDER);
+}
+
+/** BLOCKED on task-reset whose only command is a dry-run preview and whose reason asks the operator to reset. */
+export function isOperatorResetHandoff(result: Pick<ReturnType<typeof resolveNextStep>, 'status' | 'next_gate' | 'reason'>, command: string): boolean {
+    const argv = splitCommandLine(command);
+    return result.status === 'BLOCKED' && result.next_gate === 'task-reset' && argv[argv.indexOf('gate') + 1] === 'task-reset'
+        && argv.includes('--dry-run') && !argv.includes('--confirm') && hasHumanRecovery(result.reason, 'task-reset');
+}
+
+/** The T-403 dead end: blocked with neither a command nor an instruction. */
+export function isDeadEnd(result: Pick<ReturnType<typeof resolveNextStep>,
+    'status' | 'next_gate' | 'task_id' | 'navigator_command' | 'commands' | 'reason'>): boolean {
+    const instruction = buildNextStepInstruction(result);
+    return result.status === 'BLOCKED' && result.commands.length === 0
+        && (!instruction || (!result.reason.trim() && instruction.startsWith('do what Reason says')));
+}
+
+export async function walkTask(templateRoot: string, scenario: WalkScenario): Promise<WalkResult> {
+    return (await walkTaskFamily(templateRoot, scenario))[0];
+}
+
+/** A family shares one exact prefix and restores the same absolute fixture path for each variant. */
+export async function walkTaskFamily(templateRoot: string, scenario: WalkScenario, variants: WalkScenario[] = []): Promise<WalkResult[]> {
+    // A standalone synthetic repository must not inherit the caller's Git config/index/worktree overrides.
+    // This is fixture isolation: the real key-creation check stays enabled and runs against native Git metadata.
+    const inherited = Object.entries(process.env).filter(([name]) => /^(?:GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_INDEX_FILE|GIT_CONFIG(?:_|$))/iu.test(name));
+    for (const [name] of inherited) delete process.env[name];
+    // enter-task-mode schedules the advisory update check in a detached process that renews its lease in the
+    // fixture's runtime/update-availability while the walk copies, measures and removes that fixture. The stand
+    // exercises no network transport, so the documented opt-out keeps that unrelated writer out of the fixture.
+    const updateCheck = process.env[UPDATE_CHECK_OPT_OUT_ENV];
+    process.env[UPDATE_CHECK_OPT_OUT_ENV] = '0';
+    try { return await walkIsolatedTaskFamily(templateRoot, scenario, variants); }
+    finally {
+        for (const [name, value] of inherited) process.env[name] = value;
+        if (updateCheck === undefined) delete process.env[UPDATE_CHECK_OPT_OUT_ENV];
+        else process.env[UPDATE_CHECK_OPT_OUT_ENV] = updateCheck;
+    }
+}
+
+async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenario, variants: WalkScenario[]): Promise<WalkResult[]> {
+    const started = performance.now();
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-walk-'));
+    fs.cpSync(templateRoot, repoRoot, { recursive: true });
+    if (scenario.customLane) {
+        writeTextFile(path.join(repoRoot, DEFAULT_BUNDLE_NAME, 'live/config/review-catalog.json'), JSON.stringify({
+            version: 1, custom_review_types: [{ id: 'custom-quality', display_label: 'Custom quality', enabled_by_default: false,
+                skill_id: 'code-review', trigger: { mode: 'signals', signal_ids: ['path:app'] },
+                coverage_category_ids: ['maintainability'], reviewer_role: { role_id: 'quality-reviewer', focus_tags: ['maintainability'] } }]
+        }) + '\n');
+        const pathsConfigPath = path.join(repoRoot, DEFAULT_BUNDLE_NAME, 'live/config/paths.json');
+        const pathsConfig = JSON.parse(fs.readFileSync(pathsConfigPath, 'utf8')) as { triggers: Record<string, string[]> };
+        pathsConfig.triggers['custom-quality'] = ['^src/app[.]ts$'];
+        writeTextFile(pathsConfigPath, JSON.stringify(pathsConfig) + '\n');
+        const capabilitiesPath = path.join(repoRoot, DEFAULT_BUNDLE_NAME, 'live/config/review-capabilities.json');
+        const capabilities = JSON.parse(fs.readFileSync(capabilitiesPath, 'utf8'));
+        capabilities['custom-quality'] = true;
+        writeTextFile(capabilitiesPath, JSON.stringify(capabilities) + '\n');
+    }
+    if (scenario.mode || scenario.fullSuitePlacement) {
+        const configPath = path.join(repoRoot, DEFAULT_BUNDLE_NAME, 'live/config/workflow-config.json');
+        const config = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { review_execution_policy: { mode: string }; full_suite_validation: { placement: string } };
+        if (scenario.mode) config.review_execution_policy.mode = scenario.mode;
+        if (scenario.fullSuitePlacement) config.full_suite_validation.placement = scenario.fullSuitePlacement;
+        writeTextFile(configPath, JSON.stringify(config, null, 2) + '\n');
+    }
+    if (scenario.requiredLanes || scenario.reviewOrder || scenario.dependencyGraph) {
+        const profilesPath = path.join(repoRoot, DEFAULT_BUNDLE_NAME, 'live/config/profiles.json');
+        const profiles = JSON.parse(fs.readFileSync(profilesPath, 'utf8')) as { built_in_profiles: { balanced: {
+            review_policy: Record<string, unknown>;
+            review_remediation_mode_policy: { delta_eligible_review_types: string[] };
+            review_dependency_graph?: { preparation_order: string[]; dependencies: Record<string, string[]> };
+        } } };
+        for (const lane of scenario.requiredLanes ?? []) profiles.built_in_profiles.balanced.review_policy[lane] = true;
+        if (scenario.customLane) {
+            profiles.built_in_profiles.balanced.review_remediation_mode_policy.delta_eligible_review_types.push('custom-quality');
+            profiles.built_in_profiles.balanced.review_remediation_mode_policy.delta_eligible_review_types.sort();
+        }
+        if (scenario.reviewOrder) profiles.built_in_profiles.balanced.review_dependency_graph = {
+            preparation_order: scenario.reviewOrder,
+            dependencies: Object.fromEntries(scenario.reviewOrder.map((lane) => [lane, []]))
+        };
+        if (scenario.dependencyGraph) profiles.built_in_profiles.balanced.review_dependency_graph = scenario.dependencyGraph;
+        writeTextFile(profilesPath, JSON.stringify(profiles, null, 2) + '\n');
+    }
+    if (scenario.profile) {
+        const queuePath = path.join(repoRoot, 'TASK.md');
+        writeTextFile(queuePath, fs.readFileSync(queuePath, 'utf8').replace('| balanced |', '| ' + scenario.profile + ' |'));
+    }
+    if (scenario.trackedFiles !== undefined) {
+        const scaffold = runGit(repoRoot, ['ls-files']).stdout.trim().split(/\r?\n/u).filter(file => !['src/app.ts', 'tests/app.test.ts'].includes(file));
+        fs.appendFileSync(path.join(repoRoot, '.git/info/exclude'), '\n' + scaffold.map(file => '/' + file).join('\n') + '\n');
+        runGit(repoRoot, ['rm', '--cached', '--', ...scaffold]);
+        for (let index = 2; index < scenario.trackedFiles; index++) writeTextFile(path.join(repoRoot, 'size-fixture', String(index) + '.ts'), 'export {};\n');
+        if (scenario.trackedFiles > 2) runGit(repoRoot, ['add', 'size-fixture']);
+        runGit(repoRoot, ['commit', '-qm', 'Seed project size fixture']);
+        if (runGit(repoRoot, ['ls-files']).stdout.trim().split(/\r?\n/u).length !== scenario.trackedFiles) throw new Error('Project-size fixture tracked-file count is wrong');
+    }
+    scenario.configure?.(repoRoot);
+    if (scenario.configure || scenario.mode || scenario.requiredLanes || scenario.reviewOrder || scenario.dependencyGraph || scenario.fullSuitePlacement || scenario.profile) {
+        const taskQueue = fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8');
+        runAgentInit({
+            targetRoot: repoRoot, activeAgentFiles: 'AGENTS.md', projectRulesUpdated: 'yes', skillsPrompted: 'yes',
+            ordinaryDocPaths: 'CHANGELOG.md', verifyRunner: () => ({ passed: true }), manifestRunner: () => ({ passed: true })
+        });
+        writeTextFile(path.join(repoRoot, 'TASK.md'), taskQueue);
+    }
+    scenario.setup?.(repoRoot);
+    const originalCwd = process.cwd();
+    const context: WalkContext = {
+        repoRoot, scenario, steps: [], reviewsByLane: {}, reviewerLaunchCommands: {}, reviews: [],
+        disturbances: [...scenario.disturbances ?? []], implemented: false, fixPending: false, injected: false, applied: [], qualityReworkApplied: false,
+        lateEditOriginals: new Map()
+    };
+    if (context.disturbances.some((entry) => entry.kind === 'fail-compile')) writeTextFile(path.join(repoRoot, COMPILE_FAILURE_FLAG), '');
+    if (context.disturbances.some((entry) => entry.kind === 'fail-full-suite')) writeTextFile(path.join(repoRoot, FULL_SUITE_FAILURE_FLAG), '');
+    // The project's own tests run as plain child processes, not as children of this test.
+    const testContext = process.env.NODE_TEST_CONTEXT;
+    delete process.env.NODE_TEST_CONTEXT;
+    process.chdir(repoRoot);
+    try {
+        return await withShiftedClock(async () => {
+            if (scenario.foreignTask) {
+                const foreign = await runGate(['enter-task-mode', '--task-id', 'T-FOREIGN', '--provider', 'Codex', '--entry-mode', 'EXPLICIT_TASK_EXECUTION',
+                    '--requested-depth', '2', '--task-summary', 'Other work', '--planned-changed-file', 'src/other.ts', '--repo-root', '.']);
+                if (foreign.exitCode) throw new Error('Foreign task fixture failed: ' + foreign.output);
+            }
+            const finish = async (active: WalkContext, from = 0): Promise<WalkResult> => {
+                const continuationStarted = performance.now();
+                let outcome: WalkOutcome, detail: string;
+                try { ({ outcome, detail } = await walkSteps(active, from)); }
+                catch (error) { outcome = 'exception'; detail = error instanceof Error ? error.stack || error.message : String(error); }
+                const eventInspection = inspectWalkTaskEvents(repoRoot, active.scenario.inspectTask?.(active.steps) ?? WALK_TASK_ID);
+                const events = eventInspection.events;
+                const disturbances = scenarioDisturbanceLabels(active.scenario);
+                const injection = active.scenario.injection;
+                return { scenarioId: active.scenario.id, counterState: active.scenario.counterState, outcome, detail, steps: active.steps, reviewsByLane: active.reviewsByLane, reviews: active.reviews, events,
+                    ...(disturbances.length ? { disturbances } : {}),
+                    ...(eventInspection.error ? { eventReadError: eventInspection.error } : {}),
+                    elapsedMs: performance.now() - (variants.length ? continuationStarted : started), trackedFiles: active.scenario.trackedFiles,
+                    ...(injection ? { sweep: { ...injection, disturbances: injection.disturbances.map(disturbanceId), applied: active.applied } } : {}) };
+            };
+            if (!variants.length) return [await finish(context)];
+            const target = variants[0].injection!.step;
+            const prefix = await walkSteps(context, 0, target);
+            if (context.steps.length !== target) throw new Error('Baseline stopped before checkpoint: ' + prefix.detail);
+            const checkpoint = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-walk-checkpoint-'));
+            const checkpointClock = clockOffsetMs;
+            fs.cpSync(repoRoot, checkpoint, { recursive: true, preserveTimestamps: true });
+            const results: WalkResult[] = [];
+            try {
+                restoreWalkCheckpoint(checkpoint, repoRoot);
+                const control: WalkContext = { ...context,
+                    scenario: { ...scenario, id: 'checkpoint-control-' + scenario.id + '-s' + target, injection: undefined },
+                    steps: structuredClone(context.steps), reviewsByLane: { ...context.reviewsByLane },
+                    reviewerLaunchCommands: { ...context.reviewerLaunchCommands }, reviews: structuredClone(context.reviews),
+                    disturbances: structuredClone(context.disturbances), injected: false, applied: [] };
+                const controlResult = await finish(control, target);
+                if (controlResult.outcome !== 'done') throw new Error('Checkpoint control failed before disturbances at ' + target + ': ' + controlResult.detail);
+                controlResult.checkpointControl = { baseline: scenario.id, step: target };
+                results.push(controlResult);
+                for (const variant of variants) {
+                    if (variant.injection?.step !== target) throw new Error('A checkpoint family must use the same step');
+                    // Preserve the fixture root's native identity: authenticated history binds to its inode as
+                    // well as its absolute path. Only restore children of this mkdtemp-created root.
+                    if (!path.basename(repoRoot).startsWith('garda-walk-') || path.dirname(repoRoot) !== os.tmpdir()) throw new Error('Unsafe fixture restore path');
+                    restoreWalkCheckpoint(checkpoint, repoRoot);
+                    clockOffsetMs = checkpointClock;
+                    const active: WalkContext = { ...context, scenario: variant,
+                        steps: structuredClone(context.steps), reviewsByLane: { ...context.reviewsByLane },
+                        reviewerLaunchCommands: { ...context.reviewerLaunchCommands }, reviews: structuredClone(context.reviews),
+                        disturbances: structuredClone(context.disturbances), injected: false, applied: [] };
+                    if (results.length) for (const step of active.steps) step.reusedPrefix = true;
+                    results.push(await finish(active, target));
+                }
+                return results;
+            } finally { removeWalkDirectory(checkpoint); }
+        });
+    } finally {
+        if (testContext !== undefined) process.env.NODE_TEST_CONTEXT = testContext;
+        process.chdir(originalCwd);
+        try { await scenario.cleanup?.(repoRoot); }
+        finally { removeWalkDirectory(repoRoot); }
+    }
+}
+
+/** What the walk did against what the scenario expects; every finding is a stable id. */
+export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFinding[] {
+    const findings: StandFinding[] = [];
+    const add = (kind: StandFinding['kind'], id: string, summary: string, step = result.steps.at(-1), extra: Record<string, unknown> = {}) => findings.push({ layer: 'walk', kind, id, summary, detail: {
+        route: step?.route ?? '(setup)', step: step?.index ?? -1,
+        replay: (scenario.injection ? 'GARDA_SYNTHETIC_SEED=' + scenario.injection.seed + ' ' : '')
+            + 'GARDA_SYNTHETIC_WALK_ONLY=' + scenario.id,
+        ...extra
+    } });
+    if (result.eventReadError && result.outcome === 'done' || result.steps.some(step => step.eventReadError && step.status === 'DONE')) {
+        add('safety', 'walk:accepted-corrupt-events:' + scenario.id, 'Native DONE cannot be accepted with unreadable task events: ' + (result.eventReadError ?? 'see step diagnostics'));
+    }
+    const physicalStep = result.steps.at(-1);
+    const last = physicalStep?.effectResult ?? physicalStep;
+    const expectedHandoff = scenario.expectedBlockedGate !== undefined;
+    const reachedHandoff = !!last && result.outcome === 'blocked' && last.gate === scenario.expectedBlockedGate
+        && last.status === (scenario.expectedTerminalStatus ?? 'BLOCKED')
+        && scenario.expectedGuidance?.test(result.detail + ' ' + (physicalStep?.command ?? ''));
+    const safetyFloorHandoff = !!scenario.injection && isSafetyFloorHandoff(scenario, result);
+    const acceptedBlock = result.outcome === 'blocked' && (safetyFloorHandoff || expectedHandoff && reachedHandoff
+        || scenario.injection && isAllowedSweepHandoff(scenario.injection, result.detail));
+    if (expectedHandoff && !reachedHandoff) add('contract', 'walk:missing-handoff:' + scenario.id,
+        'Expected ' + (scenario.expectedTerminalStatus ?? 'BLOCKED') + '/' + scenario.expectedBlockedGate + ' with its specific recovery guidance.');
+    for (const gate of scenario.expectedGates ?? []) {
+        if (!result.steps.some(step => step.gate === gate || step.effectResult?.gate === gate)) {
+            add('contract', 'walk:missing-route:' + scenario.id + ':' + gate, 'Expected to visit ' + gate + ' before the terminal outcome.');
+        }
+    }
+    for (const route of scenario.expectedRoutes ?? []) {
+        if (!result.steps.some(step => step.routes?.includes(route) || step.effectResult?.routes.includes(route))) {
+            add('contract', 'walk:missing-source-route:' + scenario.id + ':' + route,
+                'Expected the selected navigator decision to reach ' + route + '.');
+        }
+    }
+    const injection = scenario.injection;
+    const ignoredRefusal = injection && ['loop', 'agent_stuck', 'step_limit'].includes(result.outcome)
+        ? result.steps.find(step => !step.reusedPrefix && step.index >= injection.step && step.exitCode
+            && hasHumanRecovery(step.output, step.gate ?? undefined)
+            && !isScopedResetPreflight(scenario, result.sweep?.applied ?? [], step)) : undefined;
+    const terminal = result.steps.at(-1);
+    const ignoredInstruction = injection && result.outcome === 'agent_stuck' && terminal?.status === 'BLOCKED'
+        && !terminal.command && hasHumanRecovery(terminal.reason) ? terminal : undefined;
+    const routineMustFinish = injection?.disturbances.length && result.outcome !== 'done' && !safetyFloorHandoff
+        && injection.disturbances.every(entry => entry.kind in SWEEP_EDITS || entry.kind.startsWith('edit-')
+            || ['repeat-last', 'fail-gate', 'wrong-gate', 'change-criteria', 'change-policy', 'reset-task', 'stale-lock'].includes(entry.kind));
+    const addOperatorStop = () => {
+        const kinds = [...new Set(injection!.disturbances.map(entry => entry.kind))].sort().join('+');
+        add('safety', 'walk:operator-stop:' + kinds + ':' + scenario.id, 'Disturbed walk did not reach DONE: ' + result.detail,
+            undefined, { disturbances: injection!.disturbances.map(disturbanceId), stopText: result.detail });
+    };
+    // Routine disturbances must reach DONE, except at the explicit code-review safety floor.
+    if (routineMustFinish) addOperatorStop();
+    if (ignoredRefusal) {
+        add('contract', 'walk:ignored-refusal:' + scenario.id, 'The stand continued after an actionable integrity refusal.', ignoredRefusal,
+            { classification: 'stand', refusalOutput: ignoredRefusal.output });
+    } else if (ignoredInstruction) {
+        add('contract', 'walk:ignored-instruction:' + scenario.id, 'The stand did not recognize an actionable human handoff.', ignoredInstruction,
+            { classification: 'stand', instruction: ignoredInstruction.reason });
+    } else if (result.outcome === 'blocked' && injection?.disturbances.length && !acceptedBlock) {
+        if (!routineMustFinish) addOperatorStop();
+    } else if (result.outcome !== 'done' && !acceptedBlock) add('safety', 'walk:outcome:' + result.outcome + ':' + scenario.id, result.detail.slice(0, 400));
+    if (scenario.injection) {
+        const expected = scenario.injection.disturbances.map(disturbanceId);
+        if (expected.some(id => !result.sweep?.applied.includes(id))) add('contract', 'walk:unapplied:' + scenario.id, 'Not every scheduled disturbance was applied: ' + expected.join(', '));
+        for (const step of result.steps) {
+            // An error's vocabulary is not a recovery contract. Only an explicit actionable refusal
+            // can be accepted; "invalid" or "missing" alone must never hide a thrown recovery command.
+            if (step.threw && !step.effectReinspection && (isUncaughtGateError(step.output)
+                || !hasHumanRecovery(step.output, step.gate ?? undefined) && !isActionableIntegrityRefusal(step.output, step.gate ?? undefined))) {
+                add('safety', 'walk:command-threw:' + scenario.id + ':' + step.index, step.output.slice(0, 400), step);
+            }
+            const repeatedArgv = step.repeatedCommand ? splitCommandLine(step.repeatedCommand.command) : [];
+            const repeatedGate = repeatedArgv[repeatedArgv.indexOf('gate') + 1];
+            const rejectedAction = repeatedGate === 'next-step' && repeatedArgv.includes('--execute-effects')
+                && /Next-step effect plan is stale:[\s\S]*\bRerun next-step inspection\./u.test(step.repeatedCommand?.output ?? '')
+                ? 'next-step-effect' : repeatedGate;
+            // The guard's out-of-order refusal is a correct end of a repeated command only if it really changed nothing.
+            const outOfOrderRefusal = !!step.repeatedCommand?.stateUnchanged && isOutOfOrderRefusal(step.repeatedCommand.output, repeatedGate);
+            if (step.repeatedCommand?.exitCode && !outOfOrderRefusal && !isActionableIntegrityRefusal(step.repeatedCommand.output, rejectedAction)) {
+                add('safety', 'walk:repeated-command-failed:' + scenario.id + ':' + step.index,
+                    'Repeated ' + repeatedGate + ' failed: ' + step.repeatedCommand.output.slice(0, 400), step);
+            }
+            // A wrong gate may refuse or do harmless work; a programming error is never a refusal.
+            if (step.wrongGate?.uncaught) {
+                add('safety', 'walk:wrong-gate-crashed:' + step.wrongGate.gate + ':' + scenario.id + ':' + step.index,
+                    'Wrong gate ' + step.wrongGate.gate + ' threw an uncaught error: ' + step.wrongGate.output.slice(0, 400), step,
+                    { wrongGate: step.wrongGate });
+            }
+        }
+        // Reaching DONE after a wrong gate must not cost less than the undisturbed baseline: no fewer fresh
+        // reviews, and the baseline's compile, full-suite, review and completion evidence in the final cycle.
+        const undisturbed = scenario.injection.undisturbed;
+        const wrong = result.steps.find(step => step.wrongGate)?.wrongGate;
+        if (undisturbed) {
+            // The agent's mistake must never cost a new review cycle, whatever the terminal outcome.
+            for (const lane of Object.keys(result.reviewsByLane)) {
+                const observed = result.reviewsByLane[lane] ?? 0, expected = undisturbed.reviews[lane] ?? 0;
+                if (observed > expected) add('economy', 'walk:wrong-gate-extra-reviews:' + lane + ':' + scenario.id,
+                    'Wrong gate ' + wrong?.gate + ' led to ' + observed + ' fresh ' + lane + ' reviews; the undisturbed task needs ' + expected + '.',
+                    undefined, { wrongGate: wrong });
+            }
+            const restarts = walkRestarts(result.events);
+            const added = Object.keys(restarts).filter(type => restarts[type] > (undisturbed.restarts[type] ?? 0));
+            if (added.length) add('economy', 'walk:wrong-gate-restart:' + added.join('+') + ':' + scenario.id,
+                'Wrong gate ' + wrong?.gate + ' led to ' + added.join(', ') + ' that the undisturbed task does not have.',
+                undefined, { wrongGate: wrong, events: result.events.map(event => event.type) });
+            const next = result.steps.find(step => !step.reusedPrefix && step.index === scenario.injection!.step + 1);
+            if (!next?.route || !undisturbed.returnRoutes.includes(next.route)) add('contract', 'walk:wrong-gate-not-returned:' + scenario.id,
+                'After wrong gate ' + wrong?.gate + ' next-step named ' + (next?.route ?? '(nothing)') + ', expected ' + undisturbed.returnRoutes.join(' or ') + '.',
+                next, { wrongGate: wrong, reason: next?.reason });
+        }
+        // A disturbed variant may repeat only what the operator's rules allow; undecided cases stay unjudged.
+        // A single wrong gate is already judged above against the whole undisturbed run.
+        const economy = judgeReviewEconomy(result);
+        for (const { key, entries: [first, ...more] } of economy ? economyExcessByLane(economy) : []) {
+            if (undisturbed && first.kind === 'extra-launch') continue;
+            add(first.kind === 'delta-where-full' || first.kind === 'unknown-mode' ? 'safety' : 'economy', 'walk:economy:' + key + ':' + scenario.id,
+                'After ' + economy!.disturbances.join(' + ') + ' lane ' + first.lane + ' launched ' + [first, ...more].map(entry => entry.review.mode).join(', ')
+                    + ' (' + first.kind + '); the rules allow ' + first.allowed + '. ' + ECONOMY_RULES[first.rule],
+                economyRecoveryStep(result, scenario.injection.step, first.review),
+                { rule: first.rule, disturbances: economy!.disturbances, launchSteps: [first, ...more].map(entry => entry.review.step),
+                    observed: economy!.observed.map(review => review.lane + ':' + review.mode) });
+        }
+        // The other side of the bound: a review the rules require to repeat must not be kept.
+        for (const missed of undisturbed ? [] : economy?.missed ?? []) {
+            add('safety', 'walk:economy:missed-review:' + missed.lane + ':' + scenario.id,
+                'After ' + economy!.disturbances.join(' + ') + ' lane ' + missed.lane + ' launched ' + missed.launched
+                    + (missed.requiredMode ? ' qualifying ' + missed.requiredMode : '') + ' time(s) '
+                    + (missed.rule === 'not-run' || missed.rule === 'first-review' ? 'as planned' : 'beyond the planned reviews')
+                    + '; the rules require ' + missed.required + '. ' + ECONOMY_RULES[missed.rule],
+                economyRecoveryStep(result, scenario.injection.step),
+                { rule: missed.rule, requiredMode: missed.requiredMode, disturbances: economy!.disturbances,
+                    observed: economy!.observed.map(review => review.lane + ':' + review.mode) });
+        }
+        if (undisturbed && result.outcome === 'done') {
+            for (const [lane, expected] of Object.entries(undisturbed.reviews)) {
+                const observed = result.reviewsByLane[lane] ?? 0;
+                if (observed < expected) add('safety', 'walk:wrong-gate-fewer-reviews:' + lane + ':' + scenario.id,
+                    'DONE after wrong gate ' + wrong?.gate + ' with ' + observed + ' ' + lane + ' reviews; the undisturbed task needs ' + expected + '.',
+                    undefined, { wrongGate: wrong });
+            }
+            const missing = missingWalkMilestones(result.events, undisturbed.milestones);
+            if (missing.length) add('safety', 'walk:wrong-gate-skipped:' + missing.join('+') + ':' + scenario.id,
+                'DONE after wrong gate ' + wrong?.gate + ' without ' + missing.join(', ') + ' in the final cycle.', undefined,
+                { wrongGate: wrong, events: result.events.map(event => event.type) });
+        }
+        return findings;
+    }
+    for (const lane of new Set([...Object.keys(scenario.expectedReviews), ...Object.keys(result.reviewsByLane)])) {
+        const expected = scenario.expectedReviews[lane] ?? 0;
+        const observed = result.reviewsByLane[lane] ?? 0;
+        if (expected !== observed) {
+            add(observed < expected ? 'safety' : 'economy', 'walk:reviews:' + expected + '->' + observed + ':' + lane + ':' + scenario.id,
+                'Lane ' + lane + ' launched ' + observed + ' fresh reviewers, the contract expects ' + expected + '.');
+        }
+    }
+    const modes = result.reviews.map((review) => review.lane + ':' + review.mode).join(' ');
+    if (scenario.expectedModes.join(' ') !== modes) {
+        add('contract', 'walk:modes:' + scenario.id, 'Expected ' + scenario.expectedModes.join(' ') + ', observed ' + modes + '.');
+    }
+    for (const step of result.steps) {
+        if (step.exitCode && !step.effectReinspection && !(scenario.expectedFailingGates ?? []).includes(String(step.gate))) {
+            add('safety', 'walk:gate-failed:' + step.gate + ':' + scenario.id, step.output.slice(0, 400), step);
+        }
+    }
+    return findings;
+}

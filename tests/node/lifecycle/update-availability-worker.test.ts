@@ -30,7 +30,8 @@ ${holdMetadata ? `const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify
     t.after(() => {
         if (previous.npm === undefined) delete process.env.npm_execpath; else process.env.npm_execpath = previous.npm;
         if (previous.enabled === undefined) delete process.env.GARDA_UPDATE_CHECK; else process.env.GARDA_UPDATE_CHECK = previous.enabled;
-        fs.rmSync(root, { recursive: true, force: true });
+        // A detached scheduler a test launched may still write its cache on a slow runner (ENOTEMPTY otherwise).
+        fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
     return { root, calls, releaseMetadata: () => fs.writeFileSync(release, 'continue') };
 }
@@ -352,15 +353,25 @@ test('rejects stale scheduler ownership when a PID is recycled', async t => {
     const expired = Date.now() - 120_000;
     fs.writeFileSync(ticket, JSON.stringify({ schema: 1, attemptedAt: expired, pid: process.pid }));
     await scheduleUpdateAvailabilityCheck(root);
-    const replacement = JSON.parse(fs.readFileSync(ticket, 'utf8')) as { schema: number; attemptId: string };
+    const replacement = JSON.parse(fs.readFileSync(ticket, 'utf8')) as { schema: number; attemptId: string; attemptedAt: number };
     assert.equal(replacement.schema, 2, 'an unrelated live process cannot retain an expired legacy ticket');
     assert.ok(replacement.attemptId);
-    await delay(500);
+    // Let the scheduler launched above take its first lease renewal so it does not hold the scheduler lock below.
+    const renewedHeartbeat = (): number => {
+        try { return (JSON.parse(fs.readFileSync(ticket, 'utf8')) as { heartbeatAt: number }).heartbeatAt; }
+        catch { return replacement.attemptedAt; }
+    };
+    const renewalDeadline = Date.now() + 10_000;
+    while (Date.now() < renewalDeadline && renewedHeartbeat() <= replacement.attemptedAt) await delay(20);
+    // That scheduler may still run on a slow runner and would rightly renew its own lease,
+    // so the expired lease belongs to another attempt.
+    const expiredAttemptId = randomUUID();
     fs.writeFileSync(ticket, JSON.stringify({ schema: 2, attemptedAt: expired, heartbeatAt: expired,
-        attemptId: replacement.attemptId, pid: process.pid }));
+        attemptId: expiredAttemptId, pid: process.pid }));
     await scheduleUpdateAvailabilityCheck(root);
-    assert.notEqual((JSON.parse(fs.readFileSync(ticket, 'utf8')) as { attemptId: string }).attemptId,
-        replacement.attemptId, 'an expired owned lease is replaced independently of process PID liveness');
+    const successor = (JSON.parse(fs.readFileSync(ticket, 'utf8')) as { attemptId: string }).attemptId;
+    assert.notEqual(successor, expiredAttemptId, 'an expired owned lease is replaced independently of process PID liveness');
+    assert.notEqual(successor, replacement.attemptId);
     assert.equal(fs.existsSync(calls), false);
     await delay(500);
 });

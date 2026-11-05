@@ -1,17 +1,41 @@
-import { afterEach, test } from 'node:test';
+import { after, before, afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { registerParentCompletionContract, readParentQueue, isCompletedReviewFollowUpBridge } from '../../../../src/gates/parent-audit/parent-audit-contract';
 import { resolveParentAuditNavigation } from '../../../../src/gates/parent-audit/parent-audit-navigation';
-import { createNextStepEffectPlanner } from '../../../../src/gates/next-step/next-step-effects';
+import { createNextStepEffectPlanner, createNextStepEffectExecutor, assertNextStepEffectExecutionComplete } from '../../../../src/gates/next-step/next-step-effects';
+import { resolveTaskQueueTransactionLockPath } from '../../../../src/core/task-queue/task-queue-repository';
 import { transitionDecomposedParentsToDone } from '../../../../src/gates/next-step/next-step-task-queue-transitions';
 import { appendMandatoryTaskEvent } from '../../../../src/gate-runtime/task-events';
 import { buildStrictDecompositionDecisionArtifact } from '../../../../src/gates/task-mode/strict-decomposition-decision';
 import { parentDigest, readParentEvents } from '../../../../src/gates/parent-audit/parent-audit-auth';
 import { cleanupParentFixtures, parentFixture, PARENT_ID } from './parent-audit-test-support';
+import { completeRestoredParentAcceptance, hasRestoredParentAcceptanceEvidence } from '../../../../src/gates/parent-audit/parent-audit-restored-completion';
 
 afterEach(cleanupParentFixtures);
+
+// These temporary repositories publish native SOURCE. Inherited caller Git overrides
+// must not redirect that publication; the production refusal remains enabled.
+const inheritedGit = new Map<string, string>();
+before(() => {
+    for (const name of Object.keys(process.env)) {
+        if (!/^(?:GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_INDEX_FILE|GIT_CONFIG(?:_|$))/iu.test(name)) continue;
+        inheritedGit.set(name, process.env[name]!);
+        delete process.env[name];
+    }
+});
+after(() => { for (const [name, value] of inheritedGit) process.env[name] = value; });
+
+test('a DONE row cannot impersonate restored full-suite parent acceptance', async () => {
+    const fixture = await parentFixture({ origin: 'manual', enabled: true });
+    registerParentCompletionContract(fixture.root, PARENT_ID);
+    const file = path.join(fixture.root, 'TASK.md');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(`| ${PARENT_ID} | DECOMPOSED |`, `| ${PARENT_ID} | DONE |`));
+    assert.throws(() => completeRestoredParentAcceptance(fixture.root, PARENT_ID), /requires accepted native parent SOURCE/u);
+    assert.equal(hasRestoredParentAcceptanceEvidence(fixture.root, PARENT_ID), false);
+    assert.equal(readParentEvents(fixture.root, PARENT_ID).some(event => event.event_type === 'DECOMPOSED_PARENT_COMPLETED'), false);
+});
 
 async function retainedNestedFixture() {
     const fixture = await parentFixture({ legacy: true, children: false });
@@ -94,6 +118,28 @@ test('manual grouping plans automatic completion without launching an aggregate 
     assert.equal(route!.nextGate, null);
     assert.deepEqual(route!.commands, []);
     assert.equal(effects.pendingPlan()!.effects[0].kind, 'complete-accepted-parent');
+});
+
+test('accepted parent publication refuses an obstructed task-queue lock without throwing or publishing DONE', async () => {
+    const fixture = await parentFixture({ origin: 'manual', enabled: true });
+    registerParentCompletionContract(fixture.root, PARENT_ID);
+    const queue = readParentQueue(fixture.root), planner = createNextStepEffectPlanner();
+    const options = { repoRoot: fixture.root, taskId: PARENT_ID, taskEntry: queue.entries.get(PARENT_ID)!,
+        taskEntries: queue.entries, cliPrefix: 'node bin/garda.js', eventsRoot: fixture.bundle + '/runtime/task-events' };
+    resolveParentAuditNavigation({ ...options, effects: planner });
+    const plan = planner.pendingPlan()!;
+    const lock = resolveTaskQueueTransactionLockPath(path.join(fixture.root, 'TASK.md'));
+    fs.mkdirSync(path.dirname(lock), { recursive: true });
+    fs.writeFileSync(lock, 'A real obstructed filesystem lock entry.');
+    const before = fs.readFileSync(path.join(fixture.root, 'TASK.md'));
+    const effects = createNextStepEffectExecutor(plan);
+    const refused = resolveParentAuditNavigation({ ...options, effects });
+    assertNextStepEffectExecutionComplete(effects, plan);
+    assert.equal(refused!.status, 'BLOCKED');
+    assert.equal(refused!.nextGate, 'task-status-sync');
+    assert.match(refused!.reason, /status publication failed.*task-queue lock.*rerun next-step/iu);
+    assert.deepEqual(fs.readFileSync(path.join(fixture.root, 'TASK.md')), before);
+    assert.equal(readParentEvents(fixture.root, PARENT_ID).some(event => event.event_type === 'DECOMPOSED_PARENT_COMPLETED'), false);
 });
 
 test('runtime grouping with audit enabled routes directly to one aggregate review', async () => {

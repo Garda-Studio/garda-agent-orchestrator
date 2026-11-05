@@ -45,6 +45,12 @@ export function navigationEventSequence(event: Event): number {
 }
 function dependencyEvent(event: Event): ReviewDependencyTimelineEventLike {
     return { event_type: String(event.event_type || '').trim().toUpperCase(), sequence: navigationEventSequence(event),
+        task_id: String(event.task_id || '').trim() || undefined,
+        actor: String(event.actor || '').trim() || undefined,
+        outcome: String(event.outcome || '').trim() || undefined,
+        integrity: isPlainRecord(event.integrity) ? {
+            task_sequence: navigationEventSequence(event), event_sha256: String(event.integrity.event_sha256 || '')
+        } : null,
         details: event.details && typeof event.details === 'object' ? event.details as Record<string, unknown> : null };
 }
 export function beginNavigationTimelineQueryPass() {
@@ -145,6 +151,9 @@ export function navigationLatestReview(query: NavigationTimelineQuery, lane: str
 /** Exact witnesses for the FIRST native order violation, not a replacement for its full public result array. */
 export function navigationDependencyWitnesses(query: NavigationTimelineQuery, graph: CompiledReviewDependencyGraph): ReviewDependencyTimelineEventLike[] {
     const state = states.get(query); if (!state || !query.ordered) throw new Error('Unordered navigation dependency query.');
+    if (isPlainRecord(state.restart?.details) && state.restart.details.detection_source === 'review_evidence_only') {
+        return state.events.map(dependencyEvent);
+    }
     const selected = new Map<number, Event>();
     const add = (event: Event | null | undefined) => { if (event) selected.set(navigationEventSequence(event), event); };
     add(state.compilePass); add(state.restart); add(state.typedPhase); add(state.untypedPhase);

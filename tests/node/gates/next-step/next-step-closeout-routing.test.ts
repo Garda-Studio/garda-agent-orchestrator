@@ -72,7 +72,7 @@ describe('next-step closeout routing helpers', () => {
         assert.equal(route.commands[0].command, 'garda gate full-suite-validation');
     });
 
-    it('continues closeout after materialized repair task resolves a full-suite timeout blocker', () => {
+    it('requires full-suite validation after a materialized timeout repair instead of treating its handoff as PASS', () => {
         const route = resolvePostReviewCloseoutRouteFromState({
             requiredReviewsGatePassed: true,
             zeroDiffNoReviewCloseout: false,
@@ -100,8 +100,8 @@ describe('next-step closeout routing helpers', () => {
         });
 
         assert.equal(route.status, 'BLOCKED');
-        assert.equal(route.nextGate, 'doc-impact-gate');
-        assert.equal(route.commands[0].command, 'garda gate doc-impact-gate --decision "NO_DOC_UPDATES"');
+        assert.equal(route.nextGate, 'full-suite-validation');
+        assert.equal(route.commands[0].command, 'garda gate full-suite-validation');
     });
 
     it('routes stale project-memory evidence before doc-impact when doc-impact claims project-memory evidence', () => {
@@ -218,6 +218,21 @@ describe('next-step closeout routing helpers', () => {
         assert.equal(route.commands[0].label, 'Build final audit summary');
         assert.equal(route.commands[0].command, 'garda gate task-audit-summary');
         assert.equal(route.finalReport, null);
+    });
+
+    it('names a fresh ordered-review recovery when completed closeout loses authenticated evidence', () => {
+        const route = resolveCompletedCloseoutRouteFromState({
+            postDoneDriftBlocked: false, postDoneDriftReason: '', finalReportContractReady: false,
+            finalReportContractBlocker: 'Review integrity blocked final closeout: receipt is missing.',
+            finalReport: null, taskAuditCommand: 'garda gate task-audit-summary'
+        });
+        assert.equal(route.status, 'BLOCKED');
+        assert.equal(route.nextGate, 'task-audit-summary');
+        assert.equal(route.commands.length, 0);
+        assert.equal(route.finalReport, null);
+        assert.match(route.reason, /receipt is missing/u);
+        assert.match(route.reason, /reset the task \(garda gate task-reset\), then enter it again for fresh ordered reviews/u);
+        assert.match(route.reason, /Do not deliver a task-complete final report or reconstruct lost review bindings/u);
     });
 
     it('returns materialized final report unchanged when completed closeout is done', () => {

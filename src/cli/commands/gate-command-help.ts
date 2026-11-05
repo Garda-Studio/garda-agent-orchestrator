@@ -7,6 +7,7 @@ import {
     resolveBundleNameForTarget
 } from '../../core/constants';
 import { isOrchestratorSourceCheckout } from '../../gates/shared/helpers';
+import { REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE } from '../../gates/review-remediation/review-remediation-impact-template';
 import { bold, cyan, dim, green, styleHelpCommandLine } from './cli-format-output';
 
 interface GateHelpEntry {
@@ -308,15 +309,15 @@ function buildPreflightGateHelpEntries(
         },
         'restart-coherent-cycle': {
             ...createSingleUsageEntry(
-                'Refresh preflight and downstream compile evidence for the current task after scope drift. This reruns the configured compile gate and can take the full project compile duration. Confirmation flags are required when re-entering protected task mode requires fresh operator approval; an ordinary unprotected restart does not require them. Follow next-step for the applicable command.',
-                `${cliPrefix} gate restart-coherent-cycle --task-id "${TASK_ID_PLACEHOLDER}" --task-intent "<task summary>" --changed-file "src/<file>" [--allow-plan-drift --allow-plan-drift-reason "<approved reason>"] [--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"] --repo-root "."`,
+                'Refresh preflight and downstream compile evidence for the current task after scope drift. This reruns the configured compile gate and can take the full project compile duration. Confirmation flags are required when re-entering protected task mode requires fresh operator approval; an ordinary unprotected restart does not require them. After files changed past REVIEW_GATE_PASSED the restart starts a new review cycle and requires the user\'s approval (--review-restart-approved yes with the approval time); revert the change instead unless the user approves. Follow next-step for the applicable command.',
+                `${cliPrefix} gate restart-coherent-cycle --task-id "${TASK_ID_PLACEHOLDER}" --task-intent "<task summary>" --changed-file "src/<file>" [--allow-plan-drift --allow-plan-drift-reason "<approved reason>"] [--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"] [--review-restart-approved yes --review-restart-approved-at-utc "<ISO-8601 timestamp of the user approval>"] --repo-root "."`,
                 true
             )
         },
         'restart-review-cycle': {
             ...createSingleUsageEntry(
                 'Refresh failed-review remediation evidence after a small blocker fix, requiring main-agent impact analysis and preserving review reuse boundaries.',
-                `${cliPrefix} gate restart-review-cycle --task-id "${TASK_ID_PLACEHOLDER}" --task-intent "<task summary>" --changed-file "src/<file>" --impact-analysis "<replace with main-agent remediation impact analysis>" [--allow-plan-drift --allow-plan-drift-reason "<approved reason>"] --repo-root "."`,
+                `${cliPrefix} gate restart-review-cycle --task-id "${TASK_ID_PLACEHOLDER}" --task-intent "<task summary>" --changed-file "src/<file>" --impact-analysis "${REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE}" [--allow-plan-drift --allow-plan-drift-reason "<approved reason>"] [--review-restart-approved yes --review-restart-approved-at-utc "<ISO-8601 timestamp of the user approval>"] --repo-root "."`,
                 true
             )
         },

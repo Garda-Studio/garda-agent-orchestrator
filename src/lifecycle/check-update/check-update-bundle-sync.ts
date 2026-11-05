@@ -27,6 +27,8 @@ import {
 } from '../common';
 import { assertNoRuntimeLocksBeforeUpdateApply } from '../lock/runtime-lock-preflight';
 import { withLifecycleRuntimeMutationGenerationAsync } from '../runtime-mutation-generation';
+import { traceUpdateProgress } from '../update/update-progress';
+import { NODE_COMPILE_CACHE_UPDATE_BUDGET_MS, pruneNodeCompileCache } from '../runtime-policy/node-compile-cache-maintenance';
 import { createLifecycleDiagnosticError } from '../update/update-diagnostics';
 import { getAgentInitializationReadinessSnapshot } from '../../validators/status';
 import { buildAgentInitializationRecoveryGuidance } from '../../validators/status/status-recommendations';
@@ -611,7 +613,9 @@ async function applyAvailableUpdateUnjournaled(options: ApplyAvailableUpdateOpti
         syncBackupRoot
     } = options;
 
+    traceUpdateProgress('apply:wait-for-lock');
     await withLifecycleOperationLockAsync(normalizedTarget, 'update', async () => {
+        traceUpdateProgress('apply:plan');
         const currentVersion = readCurrentBundleVersionOrThrow(deployedBundleRoot);
         const latestVersion = readLatestSourceVersionOrThrow(source.sourceRoot, effectiveDiagnosticSource, effectiveDiagnosticTool);
         result.latestVersion = latestVersion;
@@ -663,6 +667,7 @@ async function applyAvailableUpdateUnjournaled(options: ApplyAvailableUpdateOpti
                     if (!syncPreexistingMap[item]) {
                         continue;
                     }
+                    traceUpdateProgress(`apply:backup:${item}`);
                     const destinationPath = path.join(deployedBundleRoot, item);
                     const backupPath = path.join(syncBackupRoot, item);
                     ensureContainedDirectory(normalizedTarget, path.dirname(backupPath));
@@ -707,6 +712,7 @@ async function applyAvailableUpdateUnjournaled(options: ApplyAvailableUpdateOpti
                 destructiveSyncStarted = plannedSyncItems.length > 0;
                 for (let index = 0; index < plannedSyncItems.length; index++) {
                     const plan = plannedSyncItems[index];
+                    traceUpdateProgress(`apply:sync:${plan.item}`);
                     testHooks?.beforeSyncItemFaultInjector?.(plan.item, index);
                     syncPlannedBundleItem(plan, runningScriptPath, normalizedTarget);
                     result.syncItemsUpdated++;
@@ -721,6 +727,7 @@ async function applyAvailableUpdateUnjournaled(options: ApplyAvailableUpdateOpti
                 );
 
                 if (updateRunner) {
+                    traceUpdateProgress('apply:lifecycle');
                     updateRunner({
                         targetRoot: normalizedTarget,
                         initAnswersPath,
@@ -748,6 +755,7 @@ async function applyAvailableUpdateUnjournaled(options: ApplyAvailableUpdateOpti
                     updateSentinelMetadata,
                     'version_deferred'
                 );
+                traceUpdateProgress('apply:deferred-version');
 
                 // Sync deferred VERSION only after lifecycle has completed successfully.
                 // This ensures the workspace version does not advance until the full
@@ -771,6 +779,7 @@ async function applyAvailableUpdateUnjournaled(options: ApplyAvailableUpdateOpti
                 removeUpdateSentinel(deployedBundleRoot);
 
                 result.updateApplied = true;
+                traceUpdateProgress('apply:complete');
                 result.checkUpdateResult = 'UPDATED';
                 if (Object.keys(syncPreexistingMap).length > 0 && result.syncRollbackStatus === 'NOT_NEEDED') {
                     result.syncRollbackStatus = 'NOT_TRIGGERED';
@@ -820,9 +829,17 @@ export async function applyAvailableUpdate(options: ApplyAvailableUpdateOptions)
     if (options.dryRun) {
         return applyAvailableUpdateUnjournaled(options);
     }
-    return withLifecycleRuntimeMutationGenerationAsync(
+    await withLifecycleRuntimeMutationGenerationAsync(
         options.deployedBundleRoot,
         'lifecycle-bundle-update-apply',
         () => applyAvailableUpdateUnjournaled(options)
     );
+    if (options.result.updateApplied) {
+        const cacheResult = pruneNodeCompileCache({ ignoreThrottle: true, budgetMs: NODE_COMPILE_CACHE_UPDATE_BUDGET_MS });
+        if (cacheResult.warning_errors.length > 0) {
+            try {
+                console.warn(`Compile cache maintenance: ${cacheResult.warning_errors.join('; ')}`);
+            } catch { /* Advisory reporting must not change the update outcome. */ }
+        }
+    }
 }

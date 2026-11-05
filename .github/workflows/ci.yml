@@ -447,6 +447,9 @@ jobs:
 
       - name: Validate release
         if: inputs.release_mode != 'windows-native' || runner.os != 'Windows'
+        env:
+          # Node 22 on Windows re-reads every file identity through descriptors; the packaging shard needs longer there.
+          GARDA_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS: ${{ runner.os == 'Windows' && '1800000' || '' }}
         run: npm run validate:release:fast
 
       - name: Upload lcov coverage

@@ -5,8 +5,11 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { assertIsolatedTestHome } from '../isolate-compile-cache';
 
 import { getRepoRoot } from '../../../scripts/node-foundation/build';
+import { withPackageRootLock } from '../../../scripts/node-foundation/release-validation/package-root-lock';
+import { spawnStreamed, type SpawnStreamedResult } from '../../../src/core/subprocess';
 
 const RETRYABLE_WINDOWS_CLEANUP_CODES = new Set(['EACCES', 'EBUSY', 'ENOTEMPTY', 'EPERM']);
 const SPAWN_OUTPUT_TAIL_LENGTH = 4000;
@@ -14,7 +17,9 @@ const CONSUMER_INSTALL_LIFECYCLE_SCRIPTS = ['preinstall', 'install', 'postinstal
 const FORBIDDEN_PUBLISHED_ROOTS = ['.node-build', '.scripts-build', 'src', 'tests'];
 const NPM_PACK_TIMEOUT_MS = 120_000;
 const NPM_INSTALL_TARBALL_TIMEOUT_MS = process.platform === 'win32' ? 300_000 : 120_000;
-const PACKAGE_UPDATE_TIMEOUT_MS = process.platform === 'win32' ? 120_000 : 60_000;
+// Leave time for process-tree cleanup and the test's own failure report before the shard watchdog
+// (600s; 1800s in Windows release validation, where Node 22 re-reads every file identity through descriptors).
+const PACKAGE_UPDATE_TIMEOUT_MS = process.platform === 'win32' ? 900_000 : 300_000;
 const LOCAL_TARBALL_INSTALL_BUDGET_MS = process.platform === 'win32' ? 180_000 : 60_000;
 const CLI_COLD_START_BUDGET_MS = 10_000;
 const CLI_FAST_PATH_MODULE_BUDGET = 500;
@@ -29,6 +34,8 @@ interface CliStartupProbeResult {
     result: childProcess.SpawnSyncReturns<string>;
     evidence: CliStartupProbeEvidence;
 }
+
+type UpdateCliResult = SpawnStreamedResult & { lastProgress: string | null };
 
 function getErrorCode(error: unknown): string {
     return error && typeof error === 'object' && 'code' in error
@@ -70,21 +77,24 @@ function loadPackFixtureItems(repoRoot: string): string[] {
 
 function copyPackFixture(repoRoot: string, fixtureRoot: string): void {
     fs.mkdirSync(fixtureRoot, { recursive: true });
-    for (const relativePath of loadPackFixtureItems(repoRoot)) {
-        const src = path.join(repoRoot, relativePath);
-        if (!fs.existsSync(src)) continue;
-        fs.cpSync(src, path.join(fixtureRoot, relativePath), { recursive: true });
-    }
     const legacyClaudeRelativePath = 'template/CLAUDE.md';
-    const trackedLegacyTemplate = spawnGit(['ls-files', '--', legacyClaudeRelativePath], repoRoot);
-    if (trackedLegacyTemplate.status !== 0) {
-        throw new Error(formatSpawnFailure('git ls-files template/CLAUDE.md', trackedLegacyTemplate));
-    }
-    assert.equal(
-        trackedLegacyTemplate.stdout.trim(),
-        '',
-        'source tree must not store template/CLAUDE.md in Git'
-    );
+    // The package-surface measurement creates and removes template/CLAUDE.md in the shared repository root.
+    withPackageRootLock(repoRoot, () => {
+        for (const relativePath of loadPackFixtureItems(repoRoot)) {
+            const src = path.join(repoRoot, relativePath);
+            if (!fs.existsSync(src)) continue;
+            fs.cpSync(src, path.join(fixtureRoot, relativePath), { recursive: true });
+        }
+        const trackedLegacyTemplate = spawnGit(['ls-files', '--', legacyClaudeRelativePath], repoRoot);
+        if (trackedLegacyTemplate.status !== 0) {
+            throw new Error(formatSpawnFailure('git ls-files template/CLAUDE.md', trackedLegacyTemplate));
+        }
+        assert.equal(
+            trackedLegacyTemplate.stdout.trim(),
+            '',
+            'source tree must not store template/CLAUDE.md in Git'
+        );
+    });
     fs.rmSync(path.join(fixtureRoot, ...legacyClaudeRelativePath.split('/')), { force: true });
     // Symlink node_modules so tsc is available for the publish-runtime build
     const realNodeModules = path.join(repoRoot, 'node_modules');
@@ -127,13 +137,16 @@ function quoteWindowsArgument(argument: string): string {
 }
 
 function buildPackagingEnv(): NodeJS.ProcessEnv {
-    return { ...process.env };
+    const env = { ...process.env };
+    assertIsolatedTestHome(env);
+    return env;
 }
 
 function spawnNpm(args: string[], cwd: string, timeoutMs = NPM_PACK_TIMEOUT_MS): childProcess.SpawnSyncReturns<string> {
     if (process.platform === 'win32') {
         const commandLine = ['npm.cmd', ...args].map(quoteWindowsArgument).join(' ');
-        return childProcess.spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', commandLine], {
+        return childProcess.spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${commandLine}"`], {
+            windowsVerbatimArguments: true,
             cwd,
             encoding: 'utf8',
             timeout: timeoutMs,
@@ -321,7 +334,7 @@ function npmInstallTarball(tarballPath: string, installDir: string): number {
     return durationMs;
 }
 
-function runCli(cliScriptPath: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = {}, timeoutMs = 30_000): childProcess.SpawnSyncReturns<string> {
+function runCli(cliScriptPath: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = {}, timeoutMs = 120_000): childProcess.SpawnSyncReturns<string> {
     return childProcess.spawnSync(
         process.execPath,
         [cliScriptPath, ...args],
@@ -332,6 +345,35 @@ function runCli(cliScriptPath: string, args: string[], cwd: string, env: NodeJS.
             timeout: timeoutMs
         }
     );
+}
+
+async function runUpdateCli(cliScriptPath: string, args: string[], cwd: string, timeoutMs: number): Promise<UpdateCliResult> {
+    let pendingLine = '';
+    let lastProgress: string | null = null;
+    const result = await spawnStreamed(process.execPath, [cliScriptPath, ...args], {
+        cwd,
+        env: { ...buildPackagingEnv(), GARDA_UPDATE_PROGRESS: '1' },
+        timeoutMs,
+        onStderr(chunk) {
+            const lines = (pendingLine + chunk).split(/\r?\n/u);
+            pendingLine = (lines.pop() ?? '').slice(-8192);
+            for (const line of lines) {
+                const marker = line.lastIndexOf('GARDA_UPDATE_PROGRESS ');
+                if (marker >= 0) lastProgress = line.slice(marker);
+            }
+        }
+    });
+    return { ...result, lastProgress };
+}
+
+function formatUpdateFailure(result: UpdateCliResult, timeoutMs: number): string {
+    return [
+        result.timedOut ? `archived source checkout update timed out after ${timeoutMs}ms` : 'archived source checkout update failed',
+        `exit=${result.exitCode} signal=${result.terminationSignal ?? 'none'}`,
+        `last progress: ${result.lastProgress ?? '(none emitted)'}`,
+        `stdout${result.stdoutTruncated ? ' (truncated)' : ''}:\n${result.stdout || '(empty)'}`,
+        `stderr${result.stderrTruncated ? ' (truncated)' : ''}:\n${result.stderr || '(empty)'}`
+    ].join('\n');
 }
 
 function runCliStartupProbe(
@@ -443,11 +485,52 @@ test('supplied release candidate is selected without packing a fixture', () => {
     }
 });
 
+test('update timeout reports both streams and the last progress marker', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gao-update-timeout-'));
+    try {
+        const scriptPath = path.join(tempRoot, 'hang.js');
+        fs.writeFileSync(scriptPath, [
+            "process.stdout.write('partial stdout\\n');",
+            "process.stderr.write('partial stderr\\nGARDA_UPDATE_PROGRESS pid=1 stage=first\\n');",
+            "process.stderr.write('unfinished diagnostic: GARDA_UPDATE_PROGRESS pid=1 stage=last\\n');",
+            'setInterval(() => {}, 1000);'
+        ].join('\n'));
+        const result = await runUpdateCli(scriptPath, [], tempRoot, 3000);
+        assert.equal(result.timedOut, true);
+        const message = formatUpdateFailure(result, 3000);
+        assert.match(message, /timed out after 3000ms/u);
+        assert.match(message, /last progress: GARDA_UPDATE_PROGRESS pid=1 stage=last/u);
+        assert.match(message, /stdout:\npartial stdout/u);
+        assert.match(message, /stderr:\npartial stderr/u);
+    } finally {
+        removePackSmokeTempRoot(tempRoot);
+    }
+});
+
+let packSmokeTempRoot: string | null = null;
+let archiveFixture: {
+    tempRoot: string;
+    installRoot: string;
+    workspaceRoot: string;
+    deployedBundleRoot: string;
+    updateSourceRoot: string;
+    sourceLauncher: string;
+    deployedLauncher: string;
+    launcherBytes: Buffer;
+    archiveTime: Date;
+    cliScript: string;
+} | null = null;
+
+test.after(() => {
+    if (packSmokeTempRoot) removePackSmokeTempRoot(packSmokeTempRoot);
+});
+
 test('npm pack -> install -> CLI invoke smoke test', () => {
     const repoRoot = getRepoRoot();
     const packageJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
     const expectedVersion = packageJson.version;
     const tempRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gao-pack-smoke-')));
+    packSmokeTempRoot = tempRoot;
     const fixtureRoot = path.join(tempRoot, 'pack-repo');
     const installRoot = path.join(tempRoot, 'install-root');
 
@@ -592,6 +675,20 @@ test('npm pack -> install -> CLI invoke smoke test', () => {
         assert.equal(verifyResult.status, 0, formatSpawnFailure('packaged verify', verifyResult));
         assert.match(verifyResult.stdout, /MissingPathCount: 0/);
 
+        const combinedOutput = [
+            versionResult.stdout, versionResult.stderr,
+            helpResult.stdout, helpResult.stderr,
+            statusResult.stdout, statusResult.stderr,
+            setupResult.stdout, setupResult.stderr,
+            workflowResult.stdout, workflowResult.stderr,
+            verifyResult.stdout, verifyResult.stderr
+        ].join('\n');
+        assert.doesNotMatch(
+            combinedOutput,
+            /Stripping types is currently unsupported for files under node_modules/i,
+            'CLI must not produce TypeScript stripping warnings from node_modules'
+        );
+
         // A self-hosted checkout must accept identical launchers copied from a reproducible archive.
         const updateSourceRoot = path.join(tempRoot, 'archive-source');
         fs.cpSync(installedPackageRoot, updateSourceRoot, { recursive: true, preserveTimestamps: true });
@@ -608,12 +705,38 @@ test('npm pack -> install -> CLI invoke smoke test', () => {
         fs.utimesSync(deployedLauncher, archiveTime, archiveTime);
         fs.utimesSync(path.join(updateSourceRoot, 'bin', 'garda.js'), archiveTime, archiveTime);
         fs.appendFileSync(path.join(deployedBundleRoot, 'CHANGELOG.md'), '\nPrevious deployment fixture.\n');
-        const updateResult = runCli(path.join(updateSourceRoot, 'bin', 'garda.js'), [
+        archiveFixture = {
+            tempRoot, installRoot, workspaceRoot, deployedBundleRoot, updateSourceRoot,
+            sourceLauncher, deployedLauncher, launcherBytes, archiveTime, cliScript
+        };
+    } finally {
+        if (!archiveFixture) {
+            removePackSmokeTempRoot(tempRoot);
+            packSmokeTempRoot = null;
+        }
+    }
+});
+
+// A completed top-level test emits output before the update starts, resetting the shard's inactivity clock.
+test('archived source checkout update', async (context) => {
+    if (!archiveFixture) {
+        context.skip('packaged smoke setup did not complete');
+        return;
+    }
+    const {
+        tempRoot, installRoot, workspaceRoot, deployedBundleRoot, updateSourceRoot,
+        sourceLauncher, deployedLauncher, launcherBytes, archiveTime, cliScript
+    } = archiveFixture;
+    try {
+        const updateResult = await runUpdateCli(path.join(updateSourceRoot, 'bin', 'garda.js'), [
             'update', '--target-root', workspaceRoot,
             '--init-answers-path', path.join(deployedBundleRoot, 'runtime', 'init-answers.json'),
             '--source-path', updateSourceRoot, '--trust-override', '--no-prompt', '--json'
-        ], tempRoot, {}, PACKAGE_UPDATE_TIMEOUT_MS);
-        assert.equal(updateResult.status, 0, formatSpawnFailure('archived source checkout update', updateResult));
+        ], tempRoot, PACKAGE_UPDATE_TIMEOUT_MS);
+        assert.equal(updateResult.timedOut, false, formatUpdateFailure(updateResult, PACKAGE_UPDATE_TIMEOUT_MS));
+        assert.equal(updateResult.exitCode, 0, formatUpdateFailure(updateResult, PACKAGE_UPDATE_TIMEOUT_MS));
+        assert.match(updateResult.stderr, /GARDA_UPDATE_PROGRESS pid=\d+ stage=handoff:read-request/u);
+        assert.match(updateResult.stderr, /GARDA_UPDATE_PROGRESS pid=\d+ stage=check:complete/u);
         assert.equal(JSON.parse(updateResult.stdout).updateApplied, true);
         assert.deepEqual(fs.readFileSync(deployedLauncher), launcherBytes);
         assert.equal(fs.statSync(deployedLauncher).mtimeMs, archiveTime.getTime());
@@ -645,21 +768,8 @@ test('npm pack -> install -> CLI invoke smoke test', () => {
             'verify must identify the missing runtime entrypoint'
         );
 
-        // 5. No TypeScript stripping warnings from node_modules
-        const combinedOutput = [
-            versionResult.stdout, versionResult.stderr,
-            helpResult.stdout, helpResult.stderr,
-            statusResult.stdout, statusResult.stderr,
-            setupResult.stdout, setupResult.stderr,
-            workflowResult.stdout, workflowResult.stderr,
-            verifyResult.stdout, verifyResult.stderr
-        ].join('\n');
-        assert.doesNotMatch(
-            combinedOutput,
-            /Stripping types is currently unsupported for files under node_modules/i,
-            'CLI must not produce TypeScript stripping warnings from node_modules'
-        );
     } finally {
         removePackSmokeTempRoot(tempRoot);
+        packSmokeTempRoot = null;
     }
 });

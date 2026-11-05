@@ -19,7 +19,7 @@ import {
 } from '../../../../core/provider-registry';
 import { isOrchestratorSourceCheckout, normalizePath } from '../../../../gates/shared/helpers';
 import {
-    resolveReviewerHandoffArtifactBinding,
+    resolveReviewerHandoffArtifactBindings,
 } from '../../../../gates/review/review-prompt-artifact';
 import { resolveRuntimeReviewerIdentity } from '../../../../gates/review/reviewer-routing';
 import {
@@ -43,7 +43,8 @@ export function isReviewerLaunchAttemptSupersededByAuthenticatedRestart(
     taskId: string,
     reviewType: string,
     launchArtifactPath: string,
-    launchArtifact: Record<string, unknown>
+    launchArtifact: Record<string, unknown>,
+    onAuthenticatedSupersession?: (preparedEvidence: Record<string, unknown>) => void
 ): boolean {
     const normalizedTaskId = taskId.trim();
     const normalizedReviewType = reviewType.trim().toLowerCase();
@@ -191,7 +192,9 @@ export function isReviewerLaunchAttemptSupersededByAuthenticatedRestart(
             && String(details.review_type || '').trim().toLowerCase() === normalizedReviewType
             && Number(integrity.task_sequence) > latestRestartSequence;
     });
-    return !hasCurrentPreparedAttempt;
+    if (hasCurrentPreparedAttempt) return false;
+    onAuthenticatedSupersession?.(preparedEvent.details as Record<string, unknown>);
+    return true;
 }
 
 export function isCompletedReviewerLaunchAttemptConsumed(
@@ -637,29 +640,7 @@ export function resolveReviewerHandoffBindings(options: {
     reviewContext: Record<string, unknown>;
     gateName: string;
 }): ReviewerHandoffBindings {
-    const handoff = getObjectField(options.reviewContext, 'reviewer_handoff');
-    const rolePrompt = handoff && getObjectField(handoff, 'role_prompt')
-        ? resolveReviewerHandoffArtifactBinding({
-            ...options,
-            handoffKey: 'role_prompt',
-            artifactLabel: 'reviewer role prompt'
-        })
-        : null;
-    const promptTemplate = resolveReviewerHandoffArtifactBinding({
-        ...options,
-        handoffKey: 'prompt_template',
-        artifactLabel: 'reviewer prompt template'
-    });
-    const outputTemplate = resolveReviewerHandoffArtifactBinding({
-        ...options,
-        handoffKey: 'output_template',
-        artifactLabel: 'reviewer output template'
-    });
-    const evidenceManifest = resolveReviewerHandoffArtifactBinding({
-        ...options,
-        handoffKey: 'evidence_manifest',
-        artifactLabel: 'reviewer evidence manifest'
-    });
+    const { rolePrompt, promptTemplate, outputTemplate, evidenceManifest } = resolveReviewerHandoffArtifactBindings(options);
     return {
         rolePromptPath: rolePrompt?.artifactPath || null,
         rolePromptSha256: rolePrompt?.artifactSha256 || null,

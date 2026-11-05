@@ -1,3 +1,5 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { sha256RedactedJsonPayload } from '../core/redaction';
 import { isPlainRecord } from '../core/records';
 import { BUILT_IN_REVIEW_TYPE_IDS } from '../core/review-catalog';
@@ -45,6 +47,22 @@ export const REVIEW_REMEDIATION_PROTECTED_BOUNDARY_SIGNALS = Object.freeze([
 export type ReviewRemediationProtectedBoundarySignal =
     typeof REVIEW_REMEDIATION_PROTECTED_BOUNDARY_SIGNALS[number];
 
+/**
+ * The review that owns a boundary. A fix crossing it gets that review in FULL; the other reviews it
+ * reached stay in DELTA. A signal without an owner, such as changed task criteria, asks FULL of all.
+ */
+export const PROTECTED_BOUNDARY_SIGNAL_OWNERS: Readonly<Partial<Record<ReviewRemediationProtectedBoundarySignal, string>>> = Object.freeze({
+    api_contract: 'api',
+    auth_or_permission: 'security',
+    database: 'db',
+    dependency: 'dependency',
+    infrastructure: 'infra',
+    lockfile: 'dependency',
+    schema_or_migration: 'db',
+    secret: 'security',
+    security: 'security'
+});
+
 export interface ReviewRemediationModePolicy {
     schema_version: 1 | 2;
     policy_id: 'conservative_review_remediation_mode_v1';
@@ -86,8 +104,19 @@ export interface ReviewRemediationModeAssessment {
     delta_chain_depth: number;
     protected_boundary_signals: ReviewRemediationProtectedBoundarySignal[];
     delta_eligible_review_types: string[];
+    /** Reviews that own a boundary the fix crossed; they repeat in FULL whatever the mode. */
+    full_review_types?: string[];
+    /** Reviews whose scope the fix reached; null when the fix could not be classified. */
+    scope_review_types?: string[] | null;
     full_review_reasons: string[];
     assessment_sha256: string;
+}
+
+/** Missing scope evidence from older versions has the same conservative meaning as null. */
+export function resolveReviewRemediationScopeReviewTypes<T>(
+    assessment: { scope_review_types?: T } | null | undefined
+): T | null {
+    return assessment?.scope_review_types ?? null;
 }
 
 const POLICY_KEYS = [
@@ -101,8 +130,8 @@ const POLICY_KEYS = [
     'max_consecutive_delta_reviews'
 ] as const;
 
-const MAX_DELTA_CHANGED_FILES_SAFETY_CEILING = 5;
-const MAX_DELTA_CHANGED_LINES_SAFETY_CEILING = 400;
+const MAX_DELTA_CHANGED_FILES_SAFETY_CEILING = 4;
+const MAX_DELTA_CHANGED_LINES_SAFETY_CEILING = 240;
 const MAX_CONSECUTIVE_DELTA_REVIEWS_SAFETY_CEILING = 3;
 
 const DEFAULT_POLICY: ReviewRemediationModePolicy = {
@@ -135,18 +164,30 @@ const DENY_ONLY_PATH_SIGNALS: ReadonlyArray<{
     { signal: 'api_contract', pattern: /(?:^|[._/-])(?:openapi|swagger|contracts?|api|routes?|controllers?|endpoints?|graphql|grpc)(?:[._/-]|$)/iu },
     { signal: 'database', pattern: /(?:^|[._/-])(?:db|databases?|persistence|repositories?|dao)(?:[._/-]|$)/iu },
     { signal: 'dependency', pattern: /(?:^|[._/-])(?:dependencies?|vendors?|third[-_]?party)(?:[._/-]|$)|(?:^|\/)package\.json$/iu },
-    { signal: 'secret', pattern: /(?:^|\/)(?:\.env(?:\.|$)|secrets?|credentials?)(?:[./_-]|$)/iu },
+    { signal: 'secret', pattern: /(?:^|\/)(?:\.env|secrets?|credentials?)(?:[./_-]|$)/iu },
     { signal: 'security', pattern: /(?:^|[._/-])(?:security|crypto(?:graphy)?|encryption|signing|certificates?|tls)(?:[._/-]|$)/iu },
     { signal: 'infrastructure', pattern: /(?:^|\/)(?:\.github\/workflows|k8s|kubernetes|terraform|helm|docker)(?:\/|[._-]|$)/iu },
-    { signal: 'task_criteria_or_policy', pattern: /(?:^|\/)(?:TASK\.md|profiles\.json|paths\.json|review-capabilities\.json|workflow-config\.json)$/iu }
+    { signal: 'task_criteria_or_policy', pattern: /^(?:TASK\.md|garda-agent-orchestrator\/live\/config\/(?:profiles|paths|review-capabilities|workflow-config)\.json)$/iu }
 ];
 
 const REVIEW_POLICY_SOURCE_PATH_PATTERNS: readonly RegExp[] = [
-    /(?:^|\/)src\/policy(?:\/|$)/iu,
+    /(?:^|\/)src\/policy\/(?:review-[^/]+|profile-[^/]+|task-profile-[^/]+|effective-review-[^/]+|default-path-regexes)\.ts$/iu,
     /(?:^|\/)src\/core\/review-(?:catalog|dependency-graph|execution-policy)\.ts$/iu,
-    /(?:^|\/)template\/config\/profiles\.json$/iu,
-    /(?:^|\/)garda-agent-orchestrator\/live\/config\/(?:profiles|paths|review-capabilities|workflow-config)\.json$/iu
+    /^template\/config\/profiles\.json$/iu
 ];
+
+const REVIEW_POLICY_LIVE_CONFIG_PATH_PATTERN =
+    /^garda-agent-orchestrator\/live\/config\/(?:profiles|paths|review-capabilities|workflow-config)\.json$/iu;
+
+function isGardaSourceRepository(repoRoot: string | undefined): boolean {
+    if (!repoRoot) return false;
+    try {
+        const metadata: unknown = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+        return isPlainRecord(metadata) && metadata.name === 'garda-agent-orchestrator';
+    } catch {
+        return false;
+    }
+}
 
 function clonePolicy(policy: ReviewRemediationModePolicy): ReviewRemediationModePolicy {
     return {
@@ -204,10 +245,15 @@ export function buildDefaultReviewRemediationModePolicy(
     };
 }
 
-export function hasReviewRemediationPolicySourceChange(changedFiles: readonly string[]): boolean {
+export function hasReviewRemediationPolicySourceChange(
+    changedFiles: readonly string[], repoRoot: string | undefined
+): boolean {
+    let isGardaSource: boolean | undefined;
     return changedFiles.some((rawPath) => {
         const filePath = normalizePath(rawPath);
-        return REVIEW_POLICY_SOURCE_PATH_PATTERNS.some((pattern) => pattern.test(filePath));
+        return REVIEW_POLICY_LIVE_CONFIG_PATH_PATTERN.test(filePath)
+            || (REVIEW_POLICY_SOURCE_PATH_PATTERNS.some((pattern) => pattern.test(filePath))
+                && (isGardaSource ??= isGardaSourceRepository(repoRoot)));
     });
 }
 
@@ -451,12 +497,6 @@ export function collectReviewRemediationProtectedBoundarySignals(options: {
             signals.add(signal);
         }
     }
-    if (
-        triggers.protected_control_plane_changed === true
-        || (Array.isArray(triggers.changed_protected_files) && triggers.changed_protected_files.length > 0)
-    ) {
-        signals.add('protected_control_plane');
-    }
     for (const rawPath of options.changedFiles) {
         const filePath = normalizePath(rawPath);
         for (const entry of DENY_ONLY_PATH_SIGNALS) {
@@ -477,6 +517,7 @@ export function evaluateReviewRemediationMode(options: {
     changedLinesTotal: number | null;
     consecutiveDeltaReviews: number;
     protectedBoundarySignals?: readonly ReviewRemediationProtectedBoundarySignal[];
+    scopeReviewTypes?: readonly string[] | null;
     initialReview?: boolean;
     taskCriteriaChanged?: boolean;
     policyChanged?: boolean;
@@ -527,8 +568,11 @@ export function evaluateReviewRemediationMode(options: {
             `periodic FULL review is due after ${policy.max_consecutive_delta_reviews} consecutive DELTA reviews`
         );
     }
+    const fullReviewTypes = new Set<string>();
     for (const signal of protectedBoundarySignals) {
-        fullReviewReasons.add(`protected boundary signal '${signal}' requires FULL mode`);
+        const owner = PROTECTED_BOUNDARY_SIGNAL_OWNERS[signal];
+        if (owner) fullReviewTypes.add(owner);
+        else fullReviewReasons.add(`protected boundary signal '${signal}' requires FULL mode`);
     }
     if (options.taskCriteriaChanged === true) {
         fullReviewReasons.add('task criteria changed after the authenticated review baseline');
@@ -542,6 +586,9 @@ export function evaluateReviewRemediationMode(options: {
     if (options.uncertainCrossFileImpact === true) {
         fullReviewReasons.add('cross-file remediation impact is uncertain');
     }
+    if (options.scopeReviewTypes === null) {
+        fullReviewReasons.add('remediation review scopes cannot be classified');
+    }
     const normalizedReasons = [...fullReviewReasons].filter(Boolean).sort();
     const mode = normalizedReasons.length > 0 ? 'FULL' as const : 'DELTA' as const;
     const policySha256 = sha256RedactedJsonPayload(policy);
@@ -553,8 +600,12 @@ export function evaluateReviewRemediationMode(options: {
         delta_chain_depth: deltaChainDepth,
         protected_boundary_signals: protectedBoundarySignals,
         delta_eligible_review_types: mode === 'DELTA'
-            ? [...policy.delta_eligible_review_types]
+            ? policy.delta_eligible_review_types.filter((entry) => !fullReviewTypes.has(entry))
             : [],
+        full_review_types: [...fullReviewTypes].sort(),
+        scope_review_types: options.scopeReviewTypes === null
+            ? null
+            : [...new Set([...options.scopeReviewTypes ?? [], ...fullReviewTypes])].sort(),
         full_review_reasons: normalizedReasons
     };
     return {
@@ -565,6 +616,8 @@ export function evaluateReviewRemediationMode(options: {
 
 export function getReviewRemediationModeAssessmentViolations(options: {
     assessment: unknown;
+    /** Read authenticated historical assessments without changing their hashed payload. */
+    allowLegacyScope?: boolean;
     policy: ReviewRemediationModePolicy;
     legacyFallback: boolean;
     expectedProtectedBoundarySignals?: readonly ReviewRemediationProtectedBoundarySignal[];
@@ -597,6 +650,32 @@ export function getReviewRemediationModeAssessmentViolations(options: {
     const reasons = canonicalStringList(assessment.full_review_reasons);
     const eligibleReviewTypes = normalizedStringList(assessment.delta_eligible_review_types);
     const protectedSignals = normalizedStringList(assessment.protected_boundary_signals);
+    const fullReviewTypes = normalizedStringList(assessment.full_review_types ?? []);
+    const recordedScopeReviewTypes = resolveReviewRemediationScopeReviewTypes(assessment);
+    const scopeReviewTypes = recordedScopeReviewTypes === null ? null
+        : normalizedStringList(recordedScopeReviewTypes);
+    const legacyScope = options.allowLegacyScope === true
+        && assessment.scope_review_types === undefined && assessment.full_review_types === undefined;
+    if (assessment.scope_review_types === undefined && !legacyScope) {
+        violations.push('remediation scope lane assessment is missing.');
+    }
+    if (assessment.full_review_types === undefined && !legacyScope) {
+        violations.push('remediation FULL owner lane assessment is missing.');
+    }
+    if (recordedScopeReviewTypes === null && assessment.mode !== 'FULL' && !legacyScope) {
+        violations.push('unclassified remediation review scopes require FULL mode.');
+    }
+    const expectedOwners = [...new Set((protectedSignals ?? []).flatMap((signal) => {
+        const owner = PROTECTED_BOUNDARY_SIGNAL_OWNERS[signal as ReviewRemediationProtectedBoundarySignal];
+        return owner ? [owner] : [];
+    }))].sort();
+    if (!legacyScope && (!fullReviewTypes || JSON.stringify(fullReviewTypes) !== JSON.stringify(expectedOwners))) {
+        violations.push('remediation FULL owner lanes do not match the protected boundary signals.');
+    }
+    if (recordedScopeReviewTypes !== null && (!scopeReviewTypes
+        || expectedOwners.some((owner) => !scopeReviewTypes.includes(owner)))) {
+        violations.push('remediation scope lanes must be canonical and include every protected owner.');
+    }
     const expectedProtectedSignals = [...new Set(
         options.expectedProtectedBoundarySignals ?? []
     )].sort();
@@ -613,6 +692,7 @@ export function getReviewRemediationModeAssessmentViolations(options: {
         if (
             assessment.mode === 'DELTA'
             && reviewType
+            && !fullReviewTypes?.includes(reviewType)
             && (!policy.delta_eligible_review_types.includes(reviewType) || !eligibleReviewTypes.includes(reviewType))
         ) {
             violations.push('remediation DELTA origin lane is not eligible under the frozen mode policy.');
@@ -653,8 +733,10 @@ export function getReviewRemediationModeAssessmentViolations(options: {
         ) {
             violations.push('remediation DELTA exceeds the frozen periodic-FULL chain bound.');
         }
-        if (assessment.mode === 'DELTA' && protectedSignals.length > 0) {
-            violations.push('remediation DELTA cannot carry protected boundary signals.');
+        const unownedSignals = protectedSignals.filter((signal) => !(
+            signal in PROTECTED_BOUNDARY_SIGNAL_OWNERS));
+        if (assessment.mode === 'DELTA' && unownedSignals.length > 0) {
+            violations.push('remediation DELTA cannot carry protected boundary signals without an owning review.');
         }
         const omittedProtectedSignals = expectedProtectedSignals.filter((signal) => (
             !protectedSignals.includes(signal)

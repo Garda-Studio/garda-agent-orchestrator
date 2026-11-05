@@ -5,6 +5,7 @@ import {
 } from '../core/review-execution-policy';
 import {
     resolveReviewDependencyDownstreamReachability,
+    reviewDependenciesInvalidateDownstream,
     type CompiledReviewDependencyGraph
 } from '../core/review-dependency-graph';
 import { REVIEW_CAPABILITY_KEYS, type ReviewCapabilityKey } from '../core/review-capabilities';
@@ -80,7 +81,7 @@ const DEFAULT_POLICY: ReviewRemediationRerunPolicy = {
         },
         shared_test_helper_or_harness: {
             strategy: 'affected_dependent_reviews',
-            ordered_rerun_lanes: ['code', 'refactor', 'test']
+            ordered_rerun_lanes: ['refactor', 'test']
         },
         production: { strategy: 'current_review_only' },
         global: {
@@ -299,6 +300,11 @@ export function resolveReviewRemediationRerunLanes(options: {
     requiredReviews: Record<string, boolean>;
     reviewExecutionPolicyMode: EffectiveReviewExecutionPolicyMode;
     reviewDependencyGraph?: CompiledReviewDependencyGraph | null;
+    /**
+     * The baseline belongs to a review that passed: no failed review owes a rerun, so a rule that reruns only
+     * the failed review selects nothing and the baseline review repeats only when the fix reaches its scope.
+     */
+    originReviewPassed?: boolean;
 }): ReviewRemediationRerunSelection {
     const policy = validateReviewRemediationRerunPolicy(options.policy);
     if (!REVIEW_REMEDIATION_DELTA_CATEGORIES.includes(options.category)) {
@@ -319,7 +325,10 @@ export function resolveReviewRemediationRerunLanes(options: {
     let orderedRerunLanes: string[];
     let omittedConfiguredLanes: string[] = [];
     let fallbackToAllRequired = false;
-    if (rule.strategy === 'current_review_only') {
+    if (rule.strategy === 'current_review_only' && options.originReviewPassed === true
+        && requiredReviewTypes.includes(currentReviewType)) {
+        orderedRerunLanes = [];
+    } else if (rule.strategy === 'current_review_only') {
         if (requiredReviewTypes.includes(currentReviewType)) {
             orderedRerunLanes = [currentReviewType];
         } else {
@@ -332,7 +341,8 @@ export function resolveReviewRemediationRerunLanes(options: {
         const configuredLanes = rule.ordered_rerun_lanes || [];
         orderedRerunLanes = configuredLanes.filter((reviewType) => requiredReviewTypes.includes(reviewType));
         omittedConfiguredLanes = configuredLanes.filter((reviewType) => !requiredReviewTypes.includes(reviewType));
-        if (orderedRerunLanes.length === 0) {
+        // With no configured lane left, the failed review added below is the whole rerun set.
+        if (orderedRerunLanes.length === 0 && !requiredReviewTypes.includes(currentReviewType)) {
             orderedRerunLanes = requiredReviewTypes;
             fallbackToAllRequired = true;
         }
@@ -347,7 +357,16 @@ export function resolveReviewRemediationRerunLanes(options: {
             ...constituentSelections.flatMap(entry => entry.omitted_configured_lanes)])].sort();
         fallbackToAllRequired ||= constituentSelections.some(entry => entry.fallback_to_all_required);
     }
-    if (options.reviewDependencyGraph && orderedRerunLanes.length < requiredReviewTypes.length) {
+    // A failed verdict is never reusable, so the failed review always runs again even when the
+    // category rule names other lanes; its FULL or DELTA mode is decided like any rerun lane.
+    if (options.originReviewPassed !== true
+        && requiredReviewTypes.includes(currentReviewType) && !orderedRerunLanes.includes(currentReviewType)) {
+        const selected = new Set([...orderedRerunLanes, currentReviewType]);
+        orderedRerunLanes = requiredReviewTypes.filter(reviewType => selected.has(reviewType));
+    }
+    if (options.reviewDependencyGraph
+        && reviewDependenciesInvalidateDownstream(options.reviewDependencyGraph)
+        && orderedRerunLanes.length < requiredReviewTypes.length) {
         const requiredSet = new Set(requiredReviewTypes);
         orderedRerunLanes = resolveReviewDependencyDownstreamReachability(
             options.reviewDependencyGraph,
@@ -381,6 +400,8 @@ export function resolveReviewRemediationRerunLanes(options: {
             ? `configured ${rule.strategy} lanes were unavailable; expanded to every currently required review lane`
             : omittedConfiguredLanes.length > 0
                 ? `selected configured affected lanes; omitted non-required lanes: ${omittedConfiguredLanes.join(', ')}`
+                : rule.strategy === 'current_review_only' && options.originReviewPassed === true
+                    ? `baseline review '${currentReviewType}' passed; only reviews the fix reaches repeat`
                 : rule.strategy === 'current_review_only'
                     ? options.reviewDependencyGraph && orderedRerunLanes.length > 1
                         ? `remediation starts at '${currentReviewType}' and expands through affected downstream graph lanes`

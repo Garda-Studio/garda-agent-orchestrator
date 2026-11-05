@@ -56,7 +56,7 @@ it('forces FULL when immutable remediation snapshot lineage is replaced or inval
         classification: { reason: string; invalidated_review_types: string[] };
     };
     assert.equal(missingRuntime.source, 'runtime_fix');
-    assert.deepEqual(missingRuntime.classification.invalidated_review_types, ['code']);
+    assert.deepEqual(missingRuntime.classification.invalidated_review_types, ['code', 'security']);
     assert.match(missingRuntime.classification.reason, /does not bind an immutable remediation snapshot/iu);
 
     const failedSnapshotPath = path.join(
@@ -82,7 +82,7 @@ it('forces FULL when immutable remediation snapshot lineage is replaced or inval
         classification: { reason: string; invalidated_review_types: string[] };
     };
     assert.equal(failedRuntime.source, 'runtime_fix');
-    assert.deepEqual(failedRuntime.classification.invalidated_review_types, ['code']);
+    assert.deepEqual(failedRuntime.classification.invalidated_review_types, ['code', 'security']);
     assert.match(failedRuntime.classification.reason, /does not bind an immutable remediation snapshot/iu);
 
     const externalSnapshotPath = path.join(repoRoot, 'external-remediation-baseline.json');
@@ -106,7 +106,7 @@ it('forces FULL when immutable remediation snapshot lineage is replaced or inval
         classification: { reason: string; invalidated_review_types: string[] };
     };
     assert.equal(externalRuntime.source, 'runtime_fix');
-    assert.deepEqual(externalRuntime.classification.invalidated_review_types, ['code']);
+    assert.deepEqual(externalRuntime.classification.invalidated_review_types, ['code', 'security']);
     assert.match(externalRuntime.classification.reason, /unsafe or invalid remediation snapshot binding/iu);
 
     const mismatchedDigestSnapshotPath = path.join(
@@ -133,7 +133,7 @@ it('forces FULL when immutable remediation snapshot lineage is replaced or inval
         classification: { reason: string; invalidated_review_types: string[] };
     };
     assert.equal(mismatchedDigestRuntime.source, 'runtime_fix');
-    assert.deepEqual(mismatchedDigestRuntime.classification.invalidated_review_types, ['code']);
+    assert.deepEqual(mismatchedDigestRuntime.classification.invalidated_review_types, ['code', 'security']);
     assert.match(mismatchedDigestRuntime.classification.reason, /unsafe or invalid remediation snapshot binding/iu);
 
     fs.rmSync(repoRoot, { recursive: true, force: true });
@@ -200,7 +200,7 @@ it('rejects untrusted legacy-prefix snapshot binding and forces FULL', () => {
         classification: { reason: string; invalidated_review_types: string[] };
     };
     assert.equal(runtime.source, 'runtime_fix');
-    assert.deepEqual(runtime.classification.invalidated_review_types, ['code']);
+    assert.deepEqual(runtime.classification.invalidated_review_types, ['code', 'security']);
     assert.match(runtime.classification.reason, /cannot authenticate remediation snapshot lineage \(PASS_WITH_LEGACY_PREFIX\)/iu);
 
     fs.rmSync(repoRoot, { recursive: true, force: true });

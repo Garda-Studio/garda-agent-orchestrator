@@ -49,6 +49,33 @@ function buildUnavailableDecisions(
     };
 }
 
+/** The single `## Operator Decisions` section as [first line after the heading, end), or null when absent or repeated. */
+function findOperatorDecisionsSection(sourceLines: readonly string[]): { headingIndex: number; endIndex: number } | null {
+    const headingIndexes = sourceLines
+        .map((line, index) => line.trim() === OPERATOR_DECISIONS_SECTION_HEADING ? index : -1)
+        .filter((index) => index >= 0);
+    if (headingIndexes.length !== 1) return null;
+    const headingIndex = headingIndexes[0];
+    const nextSectionOffset = sourceLines.slice(headingIndex + 1).findIndex((line) => /^##\s+/u.test(line.trim()));
+    return { headingIndex, endIndex: nextSectionOffset < 0 ? sourceLines.length : headingIndex + 1 + nextSectionOffset };
+}
+
+/**
+ * Every operator-decision line of this task in TASK.md, in source order, with whether it lies in the one
+ * `## Operator Decisions` section. These are the entries `readTaskOperatorDecisions` turns into the decisions
+ * (or violations) the reviewer is shown for this task; other tasks' entries are not included.
+ */
+export function listTaskOperatorDecisionLines(sourceText: string, taskId: string): Array<{ line: string; in_section: boolean }> {
+    if (!taskId) return [];
+    const sourceLines = sourceText.split(/\r?\n/u);
+    const section = findOperatorDecisionsSection(sourceLines);
+    return sourceLines.flatMap((line, index) => {
+        const candidate = line.match(DECISION_CANDIDATE_PATTERN);
+        if (!candidate || candidate[1] !== taskId) return [];
+        return [{ line, in_section: !!section && index > section.headingIndex && index < section.endIndex }];
+    });
+}
+
 function isValidIsoDate(value: string): boolean {
     const parsed = new Date(`${value}T00:00:00.000Z`);
     return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
@@ -68,22 +95,17 @@ export function readTaskOperatorDecisions(repoRoot: string, taskId: string | nul
     const sourceText = fs.readFileSync(taskPath, 'utf8');
     const sourceSha256 = stringSha256(sourceText) || null;
     const sourceLines = sourceText.split(/\r?\n/u);
-    const sectionHeadingIndexes = sourceLines
-        .map((line, index) => line.trim() === OPERATOR_DECISIONS_SECTION_HEADING ? index : -1)
-        .filter((index) => index >= 0);
-    if (sectionHeadingIndexes.length !== 1) {
+    const section = findOperatorDecisionsSection(sourceLines);
+    if (!section) {
+        const headingCount = sourceLines.filter((line) => line.trim() === OPERATOR_DECISIONS_SECTION_HEADING).length;
         return {
             ...buildUnavailableDecisions(taskPath, 'missing', sourceSha256),
             status: 'invalid',
-            violations: [`TASK.md must contain exactly one '${OPERATOR_DECISIONS_SECTION_HEADING}' section; found ${sectionHeadingIndexes.length}.`]
+            violations: [`TASK.md must contain exactly one '${OPERATOR_DECISIONS_SECTION_HEADING}' section; found ${headingCount}.`]
         };
     }
-    const sectionHeadingIndex = sectionHeadingIndexes[0];
-    const nextSectionOffset = sourceLines.slice(sectionHeadingIndex + 1)
-        .findIndex((line) => /^##\s+/u.test(line.trim()));
-    const sectionEndIndex = nextSectionOffset < 0
-        ? sourceLines.length
-        : sectionHeadingIndex + 1 + nextSectionOffset;
+    const sectionHeadingIndex = section.headingIndex;
+    const sectionEndIndex = section.endIndex;
     const sourceSectionSha256 = stringSha256(
         sourceLines.slice(sectionHeadingIndex + 1, sectionEndIndex).join('\n')
     ) || null;

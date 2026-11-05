@@ -12,6 +12,8 @@ import { normalizePath } from '../shared/helpers';
 
 export interface TimelineEventEntry {
     event_type: string;
+    task_id?: string;
+    actor?: string;
     outcome?: string;
     timestamp_utc: string;
     sequence: number;
@@ -78,6 +80,8 @@ function collectOrderedTimelineEventsFromSnapshot(
             if (eventType) {
                 entries.push({
                     event_type: eventType,
+                    task_id: String(parsed.task_id || '').trim() || undefined,
+                    actor: String(parsed.actor || '').trim() || undefined,
                     outcome: String(parsed.outcome || '').trim().toUpperCase() || undefined,
                     timestamp_utc: timestampUtc,
                     sequence: seq,

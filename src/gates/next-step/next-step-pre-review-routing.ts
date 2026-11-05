@@ -72,12 +72,20 @@ export interface NextStepPreGuardRoutingOptions {
     } | null;
     workspaceReadiness: NextStepWorkspaceReadinessState;
     workspaceRefreshCommand: string;
-    workspaceRefreshRecovery?: { nextGate: string; reason: string; command: string } | null;
+    workspaceRefreshRecovery?: { nextGate: string; reason: string; command: string; title?: string; label?: string } | null;
+    /** The workspace changed after REVIEW_GATE_PASSED without an authenticated remediation transition. */
+    writeAfterReviewGate?: {
+        changedFiles: readonly string[];
+        detail: string;
+        approvedRestartCommand: string;
+        /** restart-review-cycle when a passed review baseline measures the change, else the coherent restart. */
+        approvedRestartGate?: 'restart-review-cycle' | 'restart-coherent-cycle';
+        originReviewType?: string;
+    } | null;
     failedReviewRemediation?: {
         reviewType: string;
         verdictToken: string;
         restartReviewCycleCommand: string;
-        expandedScopeRestartCommand?: string;
         closedCycleRestart?: {
             boundary: string;
             command: string;
@@ -152,27 +160,12 @@ export function resolveNextStepPreGuardRoute(
                     `The stale scope follows a recorded failed '${remediation.reviewType}' review verdict ` +
                     `'${remediation.verdictToken}', but the current cycle already crossed ` +
                     `${remediation.closedCycleRestart.boundary}. restart-review-cycle cannot reopen that closed boundary; ` +
-                    'restart the coherent cycle from task entry before rebuilding compile and review evidence.',
+                    'restart the coherent cycle from task entry before rebuilding compile and review evidence. '
+                    + 'That new review cycle runs only after the user approves it: tell the user, and fill in the approval '
+                    + 'time only after the user says yes.',
                 commands: [
                     buildCommand('Restart coherent cycle', remediation.closedCycleRestart.command)
                 ]
-            };
-        }
-        if ((remediation.expandedNonTestFiles || []).length > 0) {
-            return {
-                status: 'BLOCKED',
-                nextGate: 'restart-coherent-cycle',
-                title: `Restart the coherent cycle for expanded '${remediation.reviewType}' remediation scope.`,
-                reason:
-                    `${options.workspaceReadiness.reason} ` +
-                    `The stale scope follows a recorded failed '${remediation.reviewType}' review verdict '${remediation.verdictToken}', ` +
-                    `but the current remediation added non-test files outside the failed-review scope: ${remediation.expandedNonTestFiles?.join(', ')}. ` +
-                    'restart-review-cycle would fail its scope-boundary guard for that expanded scope. ' +
-                    'Use the coherent restart to bind the expanded scope and run handshake and shell-smoke before reclassification; ' +
-                    'a standalone classify-change would leave the refreshed preflight outside the required diagnostic sequence.',
-                commands: remediation.expandedScopeRestartCommand
-                    ? [buildCommand('Restart coherent cycle', remediation.expandedScopeRestartCommand)]
-                    : []
             };
         }
         return {
@@ -182,6 +175,10 @@ export function resolveNextStepPreGuardRoute(
             reason:
                 `${options.workspaceReadiness.reason} ` +
                 `The stale scope follows a recorded failed '${remediation.reviewType}' review verdict '${remediation.verdictToken}'. ` +
+                ((remediation.expandedNonTestFiles || []).length > 0
+                    ? `The fix expands non-test scope: ${remediation.expandedNonTestFiles?.join(', ')}. ` +
+                        'restart-review-cycle binds the expanded scope and requires every review in FULL. '
+                    : '') +
                 'Use restart-review-cycle as the cheapest valid recovery path: it preserves the current task-mode authorization, ' +
                 'runs any missing startup diagnostics before refreshing preflight, reloads POST_PREFLIGHT rules, reruns compile, ' +
                 'and rebuilds the affected review context before downstream reviewers. This avoids a standalone classify-change ' +
@@ -194,13 +191,42 @@ export function resolveNextStepPreGuardRoute(
         };
     }
 
+    if (!options.workspaceReadiness.ready && options.writeAfterReviewGate) {
+        // Operator decision: a write after the reviews passed does not start a new review cycle by itself.
+        // The task is almost finished; the agent reverts and keeps closing, or asks the user to approve a restart.
+        const write = options.writeAfterReviewGate;
+        const measured = write.approvedRestartGate === 'restart-review-cycle';
+        return {
+            status: 'BLOCKED',
+            nextGate: measured ? 'restart-review-cycle' : 'restart-coherent-cycle',
+            title: 'Revert the change made after the reviews passed, then continue closing.',
+            reason:
+                'Files changed after the required reviews passed (REVIEW_GATE_PASSED)'
+                + (write.changedFiles.length ? `; files in the current diff: ${write.changedFiles.join(', ')}` : '')
+                + `. ${write.detail} The task is almost finished: revert that change and rerun next-step to continue closing. `
+                + (measured
+                    ? 'Keeping it starts a new review cycle, measured against the authenticated '
+                        + `'${write.originReviewType}' review baseline like a change before the review gate: a review the change `
+                        + 'does not reach keeps its result, a small fix inside a review\'s scope repeats it in DELTA, a large fix in '
+                        + 'FULL, documents repeat nothing, and a change that cannot be authenticated or classified repeats every '
+                        + 'review in FULL. '
+                    : 'Keeping it starts a new review cycle in which every required review runs again, which is very expensive. ')
+                + 'If the change is truly necessary, tell the user and ask for approval; run the command below only after the user '
+                + 'approves, with the time of that approval. Do not fill in the approval yourself.',
+            commands: [buildCommand(measured
+                ? 'Only after the user approves a new review cycle: replace all eight <analysis> fields with task-specific details '
+                    + '(at least 120 characters total; name an affected file)'
+                : 'Only after the user approves a new review cycle', write.approvedRestartCommand)]
+        };
+    }
+
     if (!options.workspaceReadiness.ready && options.workspaceRefreshRecovery) {
         return {
             status: 'BLOCKED',
             nextGate: options.workspaceRefreshRecovery.nextGate,
-            title: 'Prepare the diagnostic sequence before refreshing workspace scope.',
+            title: options.workspaceRefreshRecovery.title || 'Prepare the diagnostic sequence before refreshing workspace scope.',
             reason: `${options.workspaceRefreshRecovery.reason} ${options.workspaceReadiness.reason}`,
-            commands: [buildCommand('Refresh current task cycle', options.workspaceRefreshRecovery.command)]
+            commands: [buildCommand(options.workspaceRefreshRecovery.label || 'Refresh current task cycle', options.workspaceRefreshRecovery.command)]
         };
     }
 

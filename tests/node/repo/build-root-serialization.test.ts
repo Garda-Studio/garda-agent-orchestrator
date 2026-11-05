@@ -18,7 +18,7 @@ import {
 } from '../../../scripts/node-foundation/build';
 import { removeTempRepoWithRetry } from '../cli/commands/gate-test-repo-bootstrap';
 
-const WINDOWS_TEMP_CLEANUP_RETRY_DELAYS_MS = [25, 50, 100, 200, 400, 800, 1200] as const;
+const WINDOWS_TEMP_CLEANUP_RETRY_DELAYS_MS = [100, 250, 500, 1000, 2000, 4000, 8000] as const;
 const DEFAULT_TEMP_CLEANUP_RETRY_DELAYS_MS = [25, 50, 100, 200] as const;
 const {
     acquireBuildRootLock,

@@ -1,3 +1,5 @@
+import { before, after } from 'node:test';
+import { resolveClosedReviewAuthentication } from '../../../../../../src/gates/review-attempts/review-closed-cycle-auth';
 import {
     describe,
     it,
@@ -22,6 +24,31 @@ import {
 } from './gates-review-reuse-fixtures';
 
 describe('cli/commands/gates - review reuse downstream reuse', () => {
+    // Native key creation must see this disposable repository, not the caller's Git overrides.
+    // Keep the production refusal enabled, and restore the caller without logging its environment.
+    const inheritedGit = new Map<string, string>();
+    before(() => {
+        for (const name of Object.keys(process.env)) {
+            if (!/^(?:GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_INDEX_FILE|GIT_CONFIG(?:_|$))/iu.test(name)) continue;
+            inheritedGit.set(name, process.env[name]!);
+            delete process.env[name];
+        }
+    });
+    after(() => { for (const [name, value] of inheritedGit) process.env[name] = value; });
+
+    it('still refuses native review authentication key creation with a Git override', () => {
+        const repoRoot = createTempRepo();
+        try {
+            initializeGitRepo(repoRoot);
+            process.env.GIT_CONFIG_COUNT = '0';
+            try {
+                assert.throws(() => resolveClosedReviewAuthentication(repoRoot, true), /rejects Git environment overrides/u);
+                assert.equal(fs.existsSync(path.join(repoRoot, '.git/garda-private/review-history-key')), false);
+            } finally { delete process.env.GIT_CONFIG_COUNT; }
+            assert.equal(resolveClosedReviewAuthentication(repoRoot, true).key.length, 32);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
     it('reuses matching historical test-review evidence when the latest mutable receipt was overwritten by polluted scope', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-904a-historical-test-reuse-after-receipt-overwrite';

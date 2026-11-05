@@ -1,0 +1,98 @@
+[
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:509:16",
+    "reason": "Dormant duplicate in the current native command graph. findReviewGateStaleContextPrecheckRecovery (next-step-review-evidence.ts:585) selects only a required state for which reviewStateHasSatisfiedEvidence is false. The earlier active-review launch plan uses that same predicate and routes an unsatisfied lane before post-review routes. Its linkage/override satisfaction exceptions require reviewGateAlreadyPassed, but resolveStaleContextRecoveryDecisionRoute explicitly disables this helper when that flag is true. The other exception, semanticResumeReusable, requires a committed semantic-cycle manifest; its sole writer executeSemanticCycleRebindTransaction has no production callers anywhere under src (only its exported definition). No native command can publish that dormant transaction. Thus current native gate execution cannot reach either scoped-metadata variant of this post-review fallback; injecting a manifest would be fabricated coverage."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:522:12",
+    "reason": "Dormant duplicate in the current native command graph, with the same proof as :509:16. The helper requires a required review with unsatisfied ordinary evidence; the earlier active-review plan consumes it. Linkage/override exceptions require reviewGateAlreadyPassed, which disables this post-review helper. Semantic-cycle satisfaction requires a committed manifest, but executeSemanticCycleRebindTransaction has no production caller under src. Scoped metadata readiness selects :509 versus :522 only after this unreachable current-command predicate; no native gate is skipped or transaction evidence fabricated to cover it."
+  },
+  {
+    "id": "src/gates/next-step/next-step-pre-review-routing.ts:121:20",
+    "reason": "Unreachable from current native task-mode/preflight publications. preflightTouchesProtectedControlPlane reads changed_protected_files/protected_control_plane_changed. compile-flow-classify.ts:825-865 computes those fields and rejects nonempty protected scope unless the authenticated task-mode evidence has orchestrator_work=true; :988-989 throws before the preflight file/event publication. A subsequent native entry removing that authority is later than the retained preflight and is returned by the preceding preflightCycleReadiness branch (next-step-doc-closeout-readiness.ts:477-486). Thus the protected-preflight plus unauthorised-current-entry combination cannot reach this duplicate self-guard branch without substituting unauthenticated task-mode/preflight data or retained historical evidence. Current protected workspace drift is covered at the earlier live-workspace guard."
+  },
+  {
+    "id": "src/gates/next-step/next-step-pre-review-routing.ts:133:16",
+    "reason": "Unreachable from current native task-mode/preflight publications, for the same producer contradiction as :121:20. compile-flow-classify.ts:825-865 sets both protected trigger fields and refuses protected scope without task-mode orchestrator_work=true, then :988-989 throws before publishing. A native re-entry removing authority makes the preflight older than TASK_MODE_ENTERED and the preceding preflightCycleReadiness branch returns first. Changing the self-guard setting only chooses between these two duplicate branches; it cannot satisfy their unreachable shared predicate. No authenticated artifact is fabricated to manufacture the combination."
+  },
+  {
+    "id": "src/gates/next-step/next-step-pre-review-routing.ts:217:16",
+    "reason": "Dead duplicate for a current native timeline: this branch needs both stale workspace and failed coherent-cycle readiness, after the workspaceRefreshRecovery branch. next-step.ts:3732-3734 calls readPendingPreflightRefresh for a stale workspace; next-step-preflight-recovery.ts:836-881 returns a concrete recovery for every valid nonempty timeline containing a coherent-cycle boundary, so the earlier branch consumes it. If there is no boundary, readCoherentCycleReadiness only requires the preflight's earlier ordered handshake/shell-smoke, which current classify-change enforces at compile-flow-classify.ts:905-932 before publication. If the timeline is empty/unreadable or has no preflight, coherent readiness is true. Therefore neither boundary/no-boundary case can select this fallback from current native gate output."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:248:20",
+    "reason": "The native pending-transport publication can be interrupted after REVIEW_OUTPUT_CORRECTION_REQUIRED and before stateless selection (review-result-handlers.ts:1265-1286), but that boundary retains the original authenticated reviewer launch, context and invocation. The transport-required reader authenticates the original invocation at next-step-review-artifact-readers.ts:2588-2598 and :2635-2647. This extra branch also requires reviewerResultRecoveryIdentity.ready=false. Reaching it from that native boundary needs independent loss or corruption of authenticated reviewer identity evidence; the permitted interruption alone does not supply that second condition. Deleting or rewriting the launch/context/event to manufacture it is disallowed. Keep until a native interruption sequence produces both conditions without evidence mutation."
+  },
+  {
+    "id": "src/gates/next-step/next-step-pre-review-routing.ts:230:20",
+    "reason": "Legacy preflight format only; unreachable from the current native classifier. This object requires workspaceReadiness.awaitingMaterializedPlannedScope. The only producer (next-step-preflight-workspace-readiness.ts:696-706) requires !hasActualChangedFiles; :438 defines that as !Array.isArray(metrics.actual_changed_files). compile-flow-classify.ts:546 unconditionally sets metrics.actual_changed_files to the native workspace snapshot's changed_files array before publishing every current preflight, including an empty array for a clean planned scope. Thus the producer's condition is false for all current emitted artifacts. The native clean planned-scope scenario reaches the separate pre-implementation materialize-planned-scope route. Deleting the field would fabricate a historical preflight rather than cover this compatibility branch."
+  },
+  {
+    "id": "src/gates/next-step/next-step-validation-routes.ts:39:26",
+    "reason": "Dead native fallback. Its sole readiness producer supplies current, structurally BOUND, non-REJECTED phases. project-validation-recipes.ts rejects an empty recipe list. quality-checklist-validation-phases.ts derives declared execution as OBSERVED iff every nonempty execution is observed, REJECTED if any is rejected, and PENDING otherwise; its task-command variant emits exactly one execution with that same state. After this route excludes OBSERVED, at least one execution must therefore be PENDING, so the preceding selector cannot return undefined. No malformed phase object is fabricated to reach the fallback."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-cycle-routing.ts:42:16",
+    "reason": "Dead native waiting-dependency fallback. computeReviewLaunchPlan in review-execution-policy.ts selects an unblocked failed/current or launchable lane before its blocked fallback. review-dependency-graph.ts rejects cycles and dependencies on nonrequired lanes; every nonempty unsatisfied finite DAG has a minimal unsatisfied lane without an unsatisfied prerequisite. Implicit policy graphs are also acyclic. The extra full-suite-validation prerequisite cannot reach this helper: next-step.ts returns the full-suite boundary route before resolving the active review whenever that prerequisite is unsatisfied. This follows from the finite-DAG invariant, including catalogs larger than the stand fixture."
+  },
+  {
+    "id": "gate:startup-readiness",
+    "reason": "Dead fallback in next-step-startup-routing.ts:334. Its only production caller supplies readStartupCycleReadiness (next-step-startup-readiness.ts): every ready:false return names load-rule-pack, handshake-diagnostics or shell-smoke-preflight; every nextGate:null return has ready:true. The fallback therefore cannot be selected by a native navigator run. The containing BLOCKED source point is still required."
+  },
+  {
+    "id": "gate:reviewer-launch-retry",
+    "reason": "Legacy-protocol-only route: failureKind launch-package is assigned only by the legacy verdict-text branch in next-step-review-artifact-readers.ts:2135-2168, requiring a review context below schema 3. Current native classify-change.ts:404 requires coverage and build-review-context.ts:564 writes schema 4; review-context-contract.ts:958 refuses a downgrade. Reaching this branch requires retained authenticated pre-migration context/preflight/receipt evidence, which a fresh fixture cannot create with current gates. The current JSON evidence/launch wording scenarios retain fix_now and exercise ordered reviews; no historical trust evidence is fabricated."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:330:16",
+    "reason": "Legacy-protocol-only route: failureKind launch-package is assigned only by the legacy verdict-text branch in next-step-review-artifact-readers.ts:2135-2168, requiring a review context below schema 3. Current native classify-change.ts:404 requires coverage and build-review-context.ts:564 writes schema 4; review-context-contract.ts:958 refuses a downgrade. Reaching this branch requires retained authenticated pre-migration context/preflight/receipt evidence, which a fresh fixture cannot create with current gates. The current JSON evidence/launch wording scenarios retain fix_now and exercise ordered reviews; no historical trust evidence is fabricated."
+  },
+  {
+    "id": "gate:review-evidence-refresh",
+    "reason": "Legacy-protocol-only route: failureKind missing-validation-evidence is assigned only by the legacy verdict-text branch in next-step-review-artifact-readers.ts:2135-2168, requiring a review context below schema 3. Current native classify-change.ts:404 requires coverage and build-review-context.ts:564 writes schema 4; review-context-contract.ts:958 refuses a downgrade. Reaching this branch requires retained authenticated pre-migration context/preflight/receipt evidence, which a fresh fixture cannot create with current gates. The current JSON evidence/launch wording scenarios retain fix_now and exercise ordered reviews; no historical trust evidence is fabricated."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:364:16",
+    "reason": "Legacy-protocol-only route: failureKind missing-validation-evidence is assigned only by the legacy verdict-text branch in next-step-review-artifact-readers.ts:2135-2168, requiring a review context below schema 3. Current native classify-change.ts:404 requires coverage and build-review-context.ts:564 writes schema 4; review-context-contract.ts:958 refuses a downgrade. Reaching this branch requires retained authenticated pre-migration context/preflight/receipt evidence, which a fresh fixture cannot create with current gates. The current JSON evidence/launch wording scenarios retain fix_now and exercise ordered reviews; no historical trust evidence is fabricated."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:348:16",
+    "reason": "Legacy-protocol-only route: failureKind missing-focused-validation-evidence is assigned only by the legacy verdict-text branch in next-step-review-artifact-readers.ts:2135-2168, requiring a review context below schema 3. Current native classify-change.ts:404 requires coverage and build-review-context.ts:564 writes schema 4; review-context-contract.ts:958 refuses a downgrade. Reaching this branch requires retained authenticated pre-migration context/preflight/receipt evidence, which a fresh fixture cannot create with current gates. The current JSON evidence/launch wording scenarios retain fix_now and exercise ordered reviews; no historical trust evidence is fabricated."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:381:16",
+    "reason": "Legacy-protocol-only route: failureKind stale-validation-evidence is assigned only by the legacy verdict-text branch in next-step-review-artifact-readers.ts:2135-2168, requiring a review context below schema 3. Current native classify-change.ts:404 requires coverage and build-review-context.ts:564 writes schema 4; review-context-contract.ts:958 refuses a downgrade. Reaching this branch requires retained authenticated pre-migration context/preflight/receipt evidence, which a fresh fixture cannot create with current gates. The current JSON evidence/launch wording scenarios retain fix_now and exercise ordered reviews; no historical trust evidence is fabricated."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:235:20",
+    "reason": "Dead native navigator branch. resolveFailedReviewRemediationRoute has one production caller, next-step.ts:4995. That call unconditionally supplies commands.recordCorrectionTransport via buildCommand at :5100. The branch at :234 requires that same property to be absent. The command builder may refuse, but cannot return a successful call with the property omitted. Stand fixtures must not replace this required command with an impossible option object."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-lifecycle-routes.ts:205:12",
+    "reason": "Dead native navigator fallback. The only production caller is next-step.ts:5207. It passes contextReady = Boolean(state?.contextExists && state.contextCurrent) and preparationRoute from resolveReviewLaunchableLanePreparationRoute (:5177), with dependencies=[], stateExists=Boolean(state), and those same context booleans. That helper returns null only when stateExists && contextExists && contextCurrent (:52); in that case contextReady is true and the outer helper returns null at :201. Otherwise preparationRoute is non-null and returned at :203. The fallback cannot be selected."
+  },
+  {
+    "id": "src/gates/next-step/next-step-decision-route-groups.ts:342:12",
+    "reason": "Dead duplicate optional-skill fallback in the native navigator. next-step.ts:3959 computes one const pendingOptionalSkillActivation. Before calling resolvePendingOptionalSkillDecisionRoute at :4395, it passes the identical value into resolvePreGuardDecisionRoute at :4128 and immediately returns a selected pre-guard route at :4136. next-step-pre-review-routing.ts:249-265 returns a route whenever that value is non-null (earlier branches also return). Reaching :4395 therefore implies the value is null, which returns before this BLOCKED object. The reachable optional-skill branch at next-step-pre-review-routing.ts:250 remains required."
+  },
+  {
+    "id": "src/gates/next-step/next-step.ts:3445:20",
+    "reason": "Retained legacy full-suite handoff only. next-step.ts:3444 requires materialized=true with scoped_handoff=false or no child_scopes. full-suite-repair-materialization.ts:316-361 admits that combination only for the legacy schema with no scoped fields; the current schema returns materialized=false on missing/invalid scopes. The current native writer at :1107-1111 always writes REPAIR_ARTIFACT_SCHEMA_VERSION and validated child_scopes, as does its WIP manifest. A fresh current-gate fixture cannot produce retained pre-scope handoff evidence. Do not rewrite native materialization and manifest bindings into invented historical evidence."
+  },
+  {
+    "id": "src/gates/next-step/next-step-review-reuse-routing.ts:223:20",
+    "reason": "Dead native navigator branch. The sole caller next-step.ts:4995 passes correctionHandoff from the authenticated reader unchanged. next-step-review-artifact-readers.ts:2536-2545 selects review-correction-transport-selection-required only with a nonempty original provider invocation; :2588-2598 authenticates that same id against REVIEWER_INVOCATION_ATTESTED. At :2635-2647 an invalid binding changes the failure kind to review-correction-full-review-required. At :2661 the handoff receives that authenticated id. Therefore transport-selection-required with a missing handoff originalProviderInvocationId cannot reach this branch. No provider identity is fabricated to cover it."
+  },
+  {
+    "id": "src/gates/next-step/next-step-startup-routing.ts:357:16",
+    "reason": "Dead duplicate startup fallback for a native valid timeline. The sole caller next-step.ts:3738-3766 first supplies readStartupCycleReadiness; its ready:false route returns at startup-routing:333. Its ready:true current-cycle paths require an existing HANDSHAKE_DIAGNOSTICS_RECORDED (startup-readiness.ts:122-164 and :197-247). task-audit-summary-lifecycle.ts:68,260-268,562-606 counts that same event as handshake PASS, without a compile-cycle filter or fail-event alternative. The no-task-mode fallback is already caught by enterTaskModePassed. Artifact loss does not remove the authenticated event and is handled by the native gate refusal. Thus the later !handshakeDiagnosticsPassed condition contradicts reaching this point."
+  },
+  {
+    "id": "src/gates/next-step/next-step-startup-routing.ts:369:16",
+    "reason": "Dead duplicate startup fallback for a native valid timeline. Before this object, startup-routing:333 returns every ready:false startup result. Both ready:true current-cycle paths in startup-readiness.ts require SHELL_SMOKE_PREFLIGHT_RECORDED after task entry (the late-rule-pack compatibility path also requires it). task-audit-summary-lifecycle.ts:69,260-268,562-606 necessarily reports shell-smoke PASS from that same event: no compile-cycle filter and no fail-event alternative exists. No-task-mode state is caught before startup readiness. Lost artifact bytes cannot make this event absent; the command's evidence reader refuses them separately."
+  },
+  {
+    "id": "src/gates/next-step/next-step-pre-review-routing.ts:147:20",
+    "reason": "Dead for current native gate publications; retained historical or rolled-back failed-review evidence is required. next-step.ts:3702-3706 selects only a currently failed required lane or an authenticated fix_now disposition, while :4077 requires the same cycle's review gate to have passed. Current findings-only validation derives failure from authenticated validation/disposition (next-step-review-artifact-readers.ts:2117-2134,2352-2370); required-reviews-check refuses those blocking findings before PASS. The apparent tiny-code override cannot close this combination: required-reviews-check-output.ts:120-125 unconditionally rejects skipped mandatory authorship, propagated by review-flow.ts:504-510. After PASS, review-lifecycle-guard.ts:116-168 blocks a new review-phase result; a native restart establishes a new boundary. Corrupting a current JSON report does not create authenticated failed disposition. Reaching this compatibility recovery needs pre-migration failed evidence retained under a closed gate, or restoring an earlier authenticated rejected package over its accepted replacement; the fresh walk must not fabricate a review-gate PASS or roll authenticated evidence back to simulate a current native publication."
+  }
+]

@@ -7,6 +7,8 @@ import { readReviewTaskCard } from '../../../../src/gates/review-context/review-
 import { buildTaskCriteria, buildTaskCriteriaMarkdown } from '../../../../src/gates/review-context/review-context-task-criteria';
 import { buildAuthoritativeReviewCoverageContract } from '../../../../src/gates/review-context/review-context-coverage';
 import { getReviewCoverageContractViolations } from '../../../../src/gates/review/review-coverage-ledger';
+import { withInvocationReadObservation } from '../../../../src/core/invocation-read-observation';
+import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
 
 function fixture() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-task-card-'));
@@ -45,5 +47,34 @@ describe('linked task acceptance material', () => {
         assert.throws(() => readReviewTaskCard(root, 'T-006-4-F1'), /Ambiguous/);
         fs.writeFileSync(path.join(root, 'TASK.md'), 'No linked card');
         assert.equal(readReviewTaskCard(root, 'T-006-4-F1'), null);
+    });
+
+    it('shares one task-card lookup within navigation without exposing its cached result', t => {
+        const root = fixture(); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+        let one!: NextStepMeasurement, two!: NextStepMeasurement;
+        withNextStepMeasurement(() => withInvocationReadObservation(() => {
+            assert.equal(readReviewTaskCard(root, 'T-006-4-F1')?.acceptance_criteria.length, 2);
+        }), value => { one = value; });
+        withNextStepMeasurement(() => withInvocationReadObservation(() => {
+            const first = readReviewTaskCard(root, 'T-006-4-F1')!;
+            first.acceptance_criteria.push('caller mutation');
+            assert.equal(readReviewTaskCard(root, 'T-006-4-F1')?.acceptance_criteria.length, 2);
+        }), value => { two = value; });
+        assert.equal(two.io?.existsSync?.count, one.io?.existsSync?.count);
+    });
+
+    it('rejects a changed card or a newly created task queue before navigation returns', t => {
+        const root = fixture(); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+        assert.throws(() => withInvocationReadObservation(() => {
+            assert.ok(readReviewTaskCard(root, 'T-006-4-F1'));
+            fs.appendFileSync(path.join(root, 'docs/tasks.md'), '\nChanged.');
+            assert.ok(readReviewTaskCard(root, 'T-006-4-F1'));
+        }), /changed|stale|identity|replaced/iu);
+        fs.rmSync(path.join(root, 'TASK.md'));
+        assert.throws(() => withInvocationReadObservation(() => {
+            assert.equal(readReviewTaskCard(root, 'T-006-4-F1'), null);
+            fs.writeFileSync(path.join(root, 'TASK.md'), 'new queue');
+            assert.equal(readReviewTaskCard(root, 'T-006-4-F1'), null);
+        }), /changed|stale|identity|replaced/iu);
     });
 });

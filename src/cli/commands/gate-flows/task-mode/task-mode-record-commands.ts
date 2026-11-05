@@ -414,21 +414,33 @@ export function runRecordNoOpCommand(options: RecordNoOpCommandOptions): { outpu
         preflight_sha256: artifact.preflight_sha256
     }, emitMetrics);
 
-    appendTaskEvent(
-        orchestratorRoot,
-        taskId,
-        'NO_OP_RECORDED',
-        'INFO',
-        'Audited no-op recorded.',
-        {
-            artifact_path: gateHelpers.normalizePath(artifactPath),
-            artifact_sha256: gateHelpers.fileSha256(artifactPath),
-            classification: artifact.classification,
-            reason: artifact.reason,
-            preflight_path: artifact.preflight_path,
-            preflight_sha256: artifact.preflight_sha256
-        }
-    );
+    try {
+        appendMandatoryTaskEvent(
+            orchestratorRoot,
+            taskId,
+            'NO_OP_RECORDED',
+            'INFO',
+            'Audited no-op recorded.',
+            {
+                artifact_path: gateHelpers.normalizePath(artifactPath),
+                artifact_sha256: gateHelpers.fileSha256(artifactPath),
+                classification: artifact.classification,
+                reason: artifact.reason,
+                preflight_path: artifact.preflight_path,
+                preflight_sha256: artifact.preflight_sha256
+            }
+        );
+    } catch (error) {
+        return {
+            exitCode: EXIT_GATE_FAILURE,
+            outputLines: [
+                'NO_OP_RECORDING_BLOCKED',
+                `TaskId: ${taskId}`,
+                `The no-op artifact is retained at ${gateHelpers.normalizePath(artifactPath)}, but NO_OP_RECORDED could not be authenticated: ${getErrorMessage(error)}`,
+                'Repair the task-events permissions or release its obstructing lock, then rerun record-no-op with the same task and current preflight. Do not treat the unbound artifact as accepted no-op evidence.'
+            ]
+        };
+    }
 
     return {
         outputLines: [

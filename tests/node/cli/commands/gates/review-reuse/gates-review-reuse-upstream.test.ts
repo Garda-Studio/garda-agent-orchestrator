@@ -83,6 +83,8 @@ import { inspectQualityValidationPhases } from '../../../../../../src/gates/qual
 import { runIntermediateCommandCommand } from '../../../../../../src/cli/commands/gate-flows/command-run/command-run-flow';
 import type { ReviewCoverageContract } from '../../../../../../src/gates/review/review-coverage-ledger';
 import { buildDeclaredReviewCoverageContract } from '../../../../../../src/gates/review-context/review-context-coverage';
+import { getReviewContextFullSuiteValidationViolations } from '../../../../../../src/gates/review-context/review-context-validation-evidence';
+import { writeArtifactThenEmitMandatoryFullSuiteEvent } from '../../../../../../src/cli/commands/gate-flows/full-suite/full-suite-validation-lifecycle';
 
 
 function sha256File(filePath: string): string {
@@ -663,6 +665,8 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
             taskId,
             {
                 detection_source: 'explicit_changed_files',
+                // The later real classification describes the same task; keep the fixture's intent identical.
+                task_intent: 'Reuse code review evidence when only test scope changes',
                 mode: 'FULL_PATH',
                 changed_files: ['src/app.ts'],
                 metrics: { changed_lines_total: 3 },
@@ -1373,6 +1377,79 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
             'reuse telemetry must reference the authenticated task sequence, not the zero-based event index'
         );
 
+        fs.rmSync(repoRoot, { recursive: true, force: true });
+    });
+
+    it('keeps an authenticated passed review after an equivalent suite is rebuilt', async () => {
+        const repoRoot = createTempRepo();
+        const taskId = 'T-904a-rebuilt-suite';
+        seedTaskQueue(repoRoot, taskId);
+        seedInitAnswers(repoRoot, 'Qwen');
+        enablePreReviewFullSuite(repoRoot);
+        runEnterTaskMode({ repoRoot, taskId, taskSummary: 'Preserve review after restoring suite evidence' });
+        const preflightPath = writePreflight(repoRoot, taskId, {
+            changed_files: ['src/app.ts'], metrics: { changed_lines_total: 3 },
+            required_reviews: { code: true, db: false, security: false, refactor: false, api: false,
+                test: false, performance: false, infra: false, dependency: false }
+        });
+        writeCompilePassEvidence(repoRoot, taskId, preflightPath);
+        const suitePath = writeFullSuitePassEvidence(repoRoot, taskId, preflightPath, 'original');
+        const contextPath = path.join(getReviewsRoot(repoRoot), `${taskId}-code-review-context.json`);
+        seedReusableReviewEvidence(repoRoot, taskId, 'code', 'REVIEW PASSED', preflightPath, contextPath, 'agent:code-reviewer');
+        const originalContext = fs.readFileSync(contextPath, 'utf8');
+        const originalSuite = JSON.parse(fs.readFileSync(suitePath, 'utf8')) as Record<string, unknown>;
+        fs.unlinkSync(suitePath);
+        const cycle = originalSuite.cycle_binding as Record<string, unknown>;
+        const rebuilt: Record<string, unknown> = { ...originalSuite, duration_ms: 1200,
+            compact_summary: ['Rebuilt passing suite'], cycle_binding: Object.fromEntries(Object.entries(cycle).reverse()) };
+        await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot,
+            path.join(getOrchestratorRoot(repoRoot), 'runtime', 'task-events'), taskId, suitePath, 'PASSED', rebuilt, {
+                command: rebuilt.command, exit_code: rebuilt.exit_code, timed_out: rebuilt.timed_out,
+                artifact_path: suitePath.replace(/\\/g, '/'), cycle_binding: rebuilt.cycle_binding
+            });
+        const suiteOptions = { repoRoot, taskId, reviewType: 'code', preflightPath,
+            preflightSha256: sha256File(preflightPath), reviewContext: JSON.parse(originalContext) as Record<string, unknown> };
+        assert.deepEqual(getReviewContextFullSuiteValidationViolations(suiteOptions), []);
+
+        // Even identical claimed facts are insufficient when the replacement bytes no longer match the event.
+        const authenticated = fs.readFileSync(suitePath, 'utf8');
+        fs.writeFileSync(suitePath, authenticated + ' ');
+        assert.match(getReviewContextFullSuiteValidationViolations(suiteOptions).join(' '), /sha256 does not match/u);
+        fs.writeFileSync(suitePath, authenticated);
+        const build = await runBuildReviewContextCommand({ reviewType: 'code', depth: '2', preflightPath,
+            outputPath: contextPath, repoRoot });
+        assert.ok(build.outputLines.includes('CurrentPassReviewEvidence: True'), build.outputLines.join('\n'));
+        assert.equal(fs.readFileSync(contextPath, 'utf8'), originalContext);
+
+        // A newer genuine run of a different command cannot inherit the old review.
+        const different: Record<string, unknown> = { ...rebuilt, command: 'npm test -- --different' };
+        await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot,
+            path.join(getOrchestratorRoot(repoRoot), 'runtime', 'task-events'), taskId, suitePath, 'PASSED', different, {
+                command: different.command, exit_code: different.exit_code, timed_out: different.timed_out,
+                artifact_path: suitePath.replace(/\\/g, '/'), cycle_binding: different.cycle_binding
+            });
+        assert.match(getReviewContextFullSuiteValidationViolations(suiteOptions).join(' '), /command.*does not match/u);
+
+        const failed: Record<string, unknown> = { ...rebuilt, status: 'FAILED', exit_code: 1 };
+        await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot,
+            path.join(getOrchestratorRoot(repoRoot), 'runtime', 'task-events'), taskId, suitePath, 'FAILED', failed, {
+                command: failed.command, exit_code: failed.exit_code, timed_out: failed.timed_out,
+                artifact_path: suitePath.replace(/\\/g, '/'), cycle_binding: failed.cycle_binding
+            });
+        assert.match(getReviewContextFullSuiteValidationViolations(suiteOptions).join(' '), /current full-suite status is 'FAILED'/u);
+
+        // A review-ready but different outcome still requires a fresh review context.
+        const warned: Record<string, unknown> = { ...rebuilt, status: 'WARNED', warnings: ['Different outcome'] };
+        await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot,
+            path.join(getOrchestratorRoot(repoRoot), 'runtime', 'task-events'), taskId, suitePath, 'WARNED', warned, {
+                command: warned.command, exit_code: warned.exit_code, timed_out: warned.timed_out,
+                artifact_path: suitePath.replace(/\\/g, '/'), cycle_binding: warned.cycle_binding
+            });
+        assert.match(getReviewContextFullSuiteValidationViolations(suiteOptions).join(' '), /sha256 does not match/u);
+        const rebuiltContext = await runBuildReviewContextCommand({ reviewType: 'code', depth: '2', preflightPath,
+            outputPath: contextPath, repoRoot });
+        assert.equal(rebuiltContext.reusedReviewEvidence, false, rebuiltContext.outputLines.join('\n'));
+        assert.notEqual(fs.readFileSync(contextPath, 'utf8'), originalContext);
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 

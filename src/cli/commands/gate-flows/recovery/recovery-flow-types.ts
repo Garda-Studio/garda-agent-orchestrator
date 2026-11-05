@@ -19,6 +19,9 @@ export interface RestartCoherentCycleCommandOptions {
     emitMetrics?: unknown;
     operatorConfirmed?: unknown;
     operatorConfirmedAtUtc?: unknown;
+    /** The user's approval of a new review cycle after a write past REVIEW_GATE_PASSED. Never forwarded to task-mode entry. */
+    reviewRestartApproved?: unknown;
+    reviewRestartApprovedAtUtc?: unknown;
 }
 
 export interface RestartReviewCycleCommandOptions {
@@ -37,6 +40,9 @@ export interface RestartReviewCycleCommandOptions {
     impactAnalysisPath?: string;
     reviewType?: unknown;
     reviewEvidenceOnly?: unknown;
+    /** The user's approval of a new review cycle after a write past REVIEW_GATE_PASSED. */
+    reviewRestartApproved?: unknown;
+    reviewRestartApprovedAtUtc?: unknown;
     commandsPath?: string;
     outputFiltersPath?: string;
     failTailLines?: unknown;

@@ -205,6 +205,16 @@ function bindRecordResultOutputPath(command: string, reviewOutputPath: string): 
 export function resolveFailedReviewRemediationRoute(
     options: FailedReviewRemediationRouteOptions
 ): ReviewReuseRoutingRoute | null {
+    if (options.failureKind === 'review-correction-wait-original-reviewer') {
+        return {
+            status: 'BLOCKED',
+            nextGate: 'wait-for-original-reviewer',
+            title: `Wait for the original '${options.reviewType}' reviewer to correct its report.`,
+            reason: buildWaitForOriginalReviewerReason(options.failureReason,
+                options.commands.restartReviewCycle.command),
+            commands: []
+        };
+    }
     if (options.failureKind === 'review-correction-full-review-required') {
         return {
             status: 'BLOCKED',
@@ -213,7 +223,7 @@ export function resolveFailedReviewRemediationRoute(
             reason:
                 `The bound '${options.reviewType}' review-output correction cannot safely continue ` +
                 `(${options.failureReason || 'correction provenance or semantic binding is unavailable'}). ` +
-                'The rejected raw output and typed diagnostics remain audit evidence. Restart only this review cycle, ' +
+                'The rejected raw output and typed diagnostics remain audit evidence. Restart the review cycle, ' +
                 'then build a fresh context and launch a full reviewer; do not edit evidence or treat this as an implementation defect.',
             commands: [options.commands.restartReviewCycle]
         };
@@ -227,7 +237,7 @@ export function resolveFailedReviewRemediationRoute(
                 reason:
                     `The '${options.reviewType}' correction package has no authenticated original provider invocation ` +
                     'binding, so provider session availability cannot be attested safely. Preserve the rejected output ' +
-                    'and restart only this review cycle instead of executing a transport command with placeholder provenance.',
+                    'and restart the review cycle instead of executing a transport command with placeholder provenance.',
                 commands: [options.commands.restartReviewCycle]
             };
         }
@@ -238,7 +248,7 @@ export function resolveFailedReviewRemediationRoute(
                 title: `Recover '${options.reviewType}' correction transport routing.`,
                 reason:
                     `The '${options.reviewType}' correction package requires provider-controller session evidence, but ` +
-                    'the navigator did not materialize its transport-selection command. Restart only this review cycle ' +
+                    'the navigator did not materialize its transport-selection command. Restart the review cycle ' +
                     'instead of accepting an unattested correction.',
                 commands: [options.commands.restartReviewCycle]
             };
@@ -252,7 +262,7 @@ export function resolveFailedReviewRemediationRoute(
                 reason:
                     `The '${options.reviewType}' correction package requires a provider-controller session probe, but the ` +
                     `current reviewer attempt is not authenticated (${identityReason}). Preserve the rejected output and ` +
-                    'restart only this review cycle so a fresh delegated launch re-establishes identity and provenance.',
+                    'restart the review cycle so a fresh delegated launch re-establishes identity and provenance.',
                 commands: [options.commands.restartReviewCycle]
             };
         }
@@ -263,7 +273,7 @@ export function resolveFailedReviewRemediationRoute(
             reason:
                 `The '${options.reviewType}' correction package cannot use an authenticated live continuation response. ` +
                 'Record `closed`/`stateless` with canonical fail-closed evidence so Garda can choose the API or ' +
-                'correction-only fallback. A caller-provided source string can never authorize live continuation; live ' +
+                'a fresh full review. A caller-provided source string can never authorize live continuation; live ' +
                 'selection is frozen only when record-review-result accepts a corrected response bound to the original invocation.',
             commands: [options.commands.recordCorrectionTransport]
         };
@@ -319,9 +329,12 @@ export function resolveFailedReviewRemediationRoute(
                 `(${options.failureReason || 'review findings validation rejected'}). ` +
                 'This is review/report correction work, not an implementation defect. Execute exactly the persisted ' +
                 'ReviewerCorrectionHandoff through provider tools before running the command below. The handoff selects continuation ' +
-                'of the original reviewer, API conversation continuation, or one clean-context correction-only reviewer and binds its input. ' +
+                'of the original reviewer or its API conversation and binds its input. ' +
                 'Then pipe the returned corrected JSON to record-review-result before remediation or downstream reviews; ' +
-                'do not author findings in the main-agent session.',
+                'do not author findings in the main-agent session.' +
+                (options.commands.restartReviewCycle.command.includes('--review-evidence-only')
+                    ? ` If that continuation is gone and preflight and compile remain current, fill in the impact analysis and run: ${options.commands.restartReviewCycle.command}`
+                    : ''),
             commands: [buildAttestedCorrectionRecordResultCommand(options)]
         };
     }
@@ -569,4 +582,12 @@ export function resolveReviewGateStaleUpstreamRecoveryRoute(
             `${options.reviewerReadinessChain} ${options.reviewContextChain}`,
         commands: [options.commands.buildReviewContext]
     };
+}
+
+function buildWaitForOriginalReviewerReason(failureReason: string | null, restartCommand: string): string {
+    return `${failureReason || 'The original reviewer continuation is unavailable.'} ` +
+        'Ask the same open reviewer to correct its report and restore its authenticated continuation; do not launch another reviewer. ' +
+        'If the original reviewer session is gone or its correction cannot be authenticated, replace all eight <analysis> ' +
+        'fields with task-specific details (at least 120 characters total; name an affected file), then run this ' +
+        `affected-review restart: ${restartCommand}`;
 }

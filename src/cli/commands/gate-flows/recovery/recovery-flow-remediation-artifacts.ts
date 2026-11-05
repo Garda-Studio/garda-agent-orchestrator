@@ -55,7 +55,9 @@ export function resolveReviewRemediationClassifyChangedFiles(
     return normalizeChangedFiles([
         ...scopeBoundary.previousChangedFiles,
         ...(replayScope.changedFiles ?? []),
+        ...scopeBoundary.expandedNonTestFiles,
         ...scopeBoundary.allowedTestOnlyExpansionFiles,
+        ...scopeBoundary.allowedDocumentExpansionFiles ?? [],
         ...normalizedExtraChangedFiles
     ]);
 }

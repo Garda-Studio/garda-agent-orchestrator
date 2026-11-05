@@ -71,9 +71,11 @@ import { buildReviewRemediationReviewContract } from '../../../../src/gates/revi
 import { resolveReviewContextExecutionEvidenceBindings } from '../../../../src/gates/review/review-evidence-contract';
 import {
     buildReviewOutputCorrectionArtifact,
+    getReviewOutputCorrectionArtifactPath,
     persistReviewOutputCorrection
 } from '../../../../src/gates/review/review-output-correction';
 import { initGitRepo } from '../git-fixtures';
+import { runHandshakeForTask, runShellSmokeForTask } from '../../cli/commands/gates/preflight/gates-preflight-fixtures';
 
 const TASK_ID = 'T-NEXT-1';
 const DEFAULT_APP_SOURCE = 'export const value = 1;\n';
@@ -273,7 +275,8 @@ function appendEvent(
     eventType: string,
     outcome = 'PASS',
     details: Record<string, unknown> = {},
-    timestampUtc?: string
+    timestampUtc?: string,
+    actor = 'gate'
 ): { task_sequence: number; prev_event_sha256: string | null; event_sha256: string } {
     const timelinePath = path.join(eventsRoot(repoRoot), `${taskId}.jsonl`);
     const existingLines = fs.existsSync(timelinePath)
@@ -293,7 +296,7 @@ function appendEvent(
         task_id: taskId,
         event_type: eventType,
         outcome,
-        actor: 'gate',
+        actor,
         message: eventType,
         timestamp_utc: timestampUtc || new Date().toISOString(),
         details,
@@ -1077,6 +1080,8 @@ function writeRejectedFindingsValidationReviewEvidence(
         preserveStaleReceipt?: boolean;
         apiCorrectionProviderInvocationId?: string;
         currentSkillBinding?: boolean;
+        malformed?: boolean;
+        noContinuation?: boolean;
     } = {}
 ): void {
     writeReviewEvidence(repoRoot, taskId, reviewType, {
@@ -1096,7 +1101,7 @@ function writeRejectedFindingsValidationReviewEvidence(
     const reviewTreeStateSha256 = String((reviewContext.tree_state as Record<string, unknown> | undefined)?.tree_state_sha256 || '');
     const metrics = preflight.metrics as Record<string, unknown> | undefined;
     const scopeSha256 = String(metrics?.scope_sha256 || metrics?.changed_files_sha256 || '').trim().toLowerCase() || null;
-    const artifactText = `${JSON.stringify({
+    const artifactText = options.malformed ? '{ malformed reviewer output\n' : `${JSON.stringify({
         schema_version: 2,
         task_id: taskId,
         review_type: reviewType,
@@ -1185,7 +1190,7 @@ function writeRejectedFindingsValidationReviewEvidence(
         validationArtifactSha256: fileSha256(validationArtifactPath),
         violations: validation.violations,
         capabilities: {
-            live_reviewer_continuation: !options.apiCorrectionProviderInvocationId,
+            live_reviewer_continuation: !options.apiCorrectionProviderInvocationId && !options.noContinuation,
             api_conversation_continuation: Boolean(options.apiCorrectionProviderInvocationId),
             correction_only_invocation: true
         },
@@ -1548,6 +1553,20 @@ after(() => {
 });
 
 
+/** record-review-result records the correction package it persists; a restart can supersede only that package. */
+function recordCodeCorrectionPackage(repoRoot: string): string {
+    const correctionPackagePath = getReviewOutputCorrectionArtifactPath(
+        path.join(reviewsRoot(repoRoot), `${TASK_ID}-code.md`)
+    );
+    appendEvent(repoRoot, TASK_ID, 'REVIEW_OUTPUT_CORRECTION_REQUIRED', 'INFO', {
+        task_id: TASK_ID,
+        review_type: 'code',
+        correction_artifact_path: correctionPackagePath.replace(/\\/g, '/'),
+        correction_package_sha256: fileSha256(correctionPackagePath)
+    }, undefined, 'orchestrator');
+    return correctionPackagePath;
+}
+
 describe('gates/next-step', { concurrency: 2 }, () => {
     before(() => {
         getSharedRepoTemplateRoot();
@@ -1626,6 +1645,39 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.equal(result.commands[0].command.includes('restart-review-cycle'), false);
     });
 
+    it('routes an authentic malformed report to the same reviewer instead of a fresh review', () => {
+        const repoRoot = makeTempRepo({ currentSkillBinding: true });
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, security: true });
+        seedCompilePass(repoRoot, TASK_ID);
+        writeRejectedFindingsValidationReviewEvidence(repoRoot, TASK_ID, 'code', { currentSkillBinding: true, malformed: true });
+        recordCodeCorrectionPackage(repoRoot);
+
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(result.status, 'BLOCKED');
+        assert.equal(result.next_gate, 'record-review-result');
+        assert.match(result.title, /Execute the bound 'code' correction handoff/);
+        assert.doesNotMatch(result.commands[0].command, /restart-review-cycle/u);
+        assert.match(result.reason, /If that continuation is gone.*restart-review-cycle.*--review-type "code".*--review-evidence-only/u);
+    });
+
+    it('restarts only the affected lane when the original reviewer continuation is unavailable', () => {
+        const repoRoot = makeTempRepo({ currentSkillBinding: true });
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, security: true });
+        seedCompilePass(repoRoot, TASK_ID);
+        writeRejectedFindingsValidationReviewEvidence(repoRoot, TASK_ID, 'code',
+            { currentSkillBinding: true, malformed: true, noContinuation: true });
+        recordCodeCorrectionPackage(repoRoot);
+
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(result.status, 'BLOCKED');
+        assert.equal(result.next_gate, 'restart-review-cycle');
+        assert.match(result.commands[0].command, /--review-evidence-only/u);
+        assert.match(result.commands[0].command, /--review-type\s+["']?code/u);
+        assert.match(result.reason, /repeat|fresh full/iu);
+    });
+
     it('rejects a correction transport provider invocation that is not bound to the authenticated reviewer event', () => {
         const repoRoot = makeTempRepo({ currentSkillBinding: true });
         seedStartedTask(repoRoot, TASK_ID);
@@ -1634,6 +1686,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         writeRejectedFindingsValidationReviewEvidence(repoRoot, TASK_ID, 'code', { currentSkillBinding: true,
             apiCorrectionProviderInvocationId: 'forged-provider-invocation'
         });
+        recordCodeCorrectionPackage(repoRoot);
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
 
@@ -1642,7 +1695,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.match(result.reason, /cannot safely continue|provenance or semantic binding is unavailable/u);
         assert.ok(result.commands[0].command.includes('--review-type "code"'));
         assert.ok(result.commands[0].command.includes(
-            '--task-intent "Make next-step output executable in tests"'
+            '--task-intent "Exercise failed review routing"'
         ));
         assert.ok(!result.commands[0].command.includes('--task-intent "Seeded next-step task"'));
         assert.ok(result.commands[0].command.includes('--review-evidence-only'));
@@ -1668,6 +1721,32 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.ok(result.commands[0].command.includes('--reviewer-identity "agent:code-reviewer"'));
         assert.ok(result.commands[0].command.includes('--provider-invocation-id "test-code-invocation"'));
         assert.equal(result.commands[0].command.includes('restart-review-cycle'), false);
+    });
+
+    it('restarts only affected review evidence when identity is lost before correction transport selection', () => {
+        const repoRoot = makeTempRepo({ currentSkillBinding: true });
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, security: true });
+        seedCompilePass(repoRoot, TASK_ID);
+        writeRejectedFindingsValidationReviewEvidence(repoRoot, TASK_ID, 'code', {
+            currentSkillBinding: true,
+            apiCorrectionProviderInvocationId: 'test-code-invocation'
+        });
+        recordCodeCorrectionPackage(repoRoot);
+        fs.unlinkSync(path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp', 'reviews',
+            TASK_ID, 'code', 'reviewer-launch.json'));
+
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+
+        assert.equal(result.next_gate, 'restart-review-cycle', result.reason);
+        assert.match(result.title, /reviewer identity before transport selection/u);
+        assert.match(result.reason, /current reviewer attempt is not authenticated/u);
+        assert.match(result.reason, /Preserve the rejected output/u);
+        assert.match(result.reason, /restart repeats only 'code'/u);
+        assert.match(result.reason, /preserving passed receipts for other reviews through reuse/u);
+        assert.match(result.reason, /current preflight and compile evidence are retained/u);
+        assert.match(result.commands[0].command, /--review-type "code".*--review-evidence-only/u);
+        assert.doesNotMatch(result.commands[0].command, /--changed-file|record-review-output-correction-transport/u);
     });
 
     it('preserves passed upstream reviews while correcting a rejected downstream report', () => {
@@ -1705,6 +1784,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, security: true });
         seedCompilePass(repoRoot, TASK_ID);
         writeRejectedFindingsValidationReviewEvidence(repoRoot, TASK_ID, 'code', { currentSkillBinding: true });
+        const correctionPackagePath = recordCodeCorrectionPackage(repoRoot);
         const launchArtifactPath = path.join(
             repoRoot,
             'garda-agent-orchestrator',
@@ -1807,13 +1887,23 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         fs.appendFileSync(validationArtifactPath, '\n', 'utf8');
         const tamperedValidationResult = resolveNextStep({ taskId: TASK_ID, repoRoot });
         assert.equal(tamperedValidationResult.status, 'BLOCKED');
-        assert.equal(tamperedValidationResult.next_gate, 'restart-review-cycle');
+        // Lost review evidence behind a recorded correction package is recovered by fresh reviews, never by a reset.
+        assert.equal(tamperedValidationResult.next_gate, 'restart-review-cycle', tamperedValidationResult.reason);
         assert.doesNotMatch(tamperedValidationResult.title, /Recover failed 'code' delegated reviewer launch/);
         assert.ok(tamperedValidationResult.commands.every((entry) => !entry.command.includes('record-review-result')));
 
         fs.writeFileSync(validationArtifactPath, validationArtifactContent);
         const restoredValidationResult = resolveNextStep({ taskId: TASK_ID, repoRoot });
         assert.match(restoredValidationResult.title, /Execute the bound 'code' correction handoff/);
+
+        // A package whose bytes no correction event records cannot be superseded by a restart, so only it needs a reset.
+        const correctionPackageContent = fs.readFileSync(correctionPackagePath);
+        fs.writeFileSync(correctionPackagePath, '{corrupt', 'utf8');
+        const corruptPackageResult = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(corruptPackageResult.next_gate, 'task-reset', corruptPackageResult.reason);
+        assert.match(corruptPackageResult.reason, /corrupt or unauthenticated.*preserve.*task-reset/isu);
+        fs.writeFileSync(correctionPackagePath, correctionPackageContent);
+        assert.match(resolveNextStep({ taskId: TASK_ID, repoRoot }).title, /Execute the bound 'code' correction handoff/);
 
         const timelineLines = fs.readFileSync(timelinePath, 'utf8').trim().split(/\r?\n/);
         const lastEvent = JSON.parse(timelineLines[timelineLines.length - 1]) as Record<string, unknown>;
@@ -2825,7 +2915,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
             assert.match(result.reason, /do not make fake implementation changes/);
             assert.ok(result.commands[0].command.includes('gate restart-review-cycle'));
             assert.ok(result.commands[0].command.includes('--impact-analysis'));
-            assert.ok(result.commands[0].command.includes('<replace with main-agent remediation impact analysis>'));
+            assert.equal(result.commands[0].command.match(/<analysis>/gu)?.length, 8);
             assert.ok(!result.commands[0].command.includes('reviewer finding; intended fix; affected files/contracts'));
             assert.ok(!result.commands[0].command.includes('record-review-result'));
             assert.ok(!result.commands[0].command.includes('compile-gate'));
@@ -3383,6 +3473,35 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.ok(!result.commands[0].command.includes('gate next-step'));
     });
 
+    it('recovers missing startup evidence before the failed-review compile refresh', () => {
+        for (const lost of ['handshake', 'shell-smoke']) {
+            const repoRoot = makeTempRepo();
+            // The provider entrypoint belongs to the fixture baseline, not the remediation scope.
+            fs.writeFileSync(path.join(repoRoot, 'AGENTS.md'), '# Fixture provider entrypoint\n');
+            fs.appendFileSync(path.join(repoRoot, '.git', 'info', 'exclude'), '\n/AGENTS.md\n');
+            seedStartedTask(repoRoot, TASK_ID);
+            runHandshakeForTask(repoRoot, TASK_ID);
+            runShellSmokeForTask(repoRoot, TASK_ID);
+            writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, test: true });
+            seedCompilePass(repoRoot, TASK_ID);
+            writeReviewEvidence(repoRoot, TASK_ID, 'code', {
+                verdict: 'fail', body: [
+                    '## Findings by Severity',
+                    '- High: The only blocker is stale full-suite validation evidence that no longer matches the current preflight.',
+                    '', '## Validation Notes',
+                    'No implementation defects were found; compile-gate and full-suite validation evidence must be fresh before meaningful code review can pass.', ''
+                ].join('\n')
+            });
+            const beforeLoss = resolveNextStep({ taskId: TASK_ID, repoRoot });
+            assert.equal(beforeLoss.next_gate, 'compile-gate', beforeLoss.reason);
+            fs.unlinkSync(path.join(reviewsRoot(repoRoot), `${TASK_ID}-${lost}.json`));
+            const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+            assert.equal(result.next_gate, 'restart-coherent-cycle', `${lost}: ${result.reason}`);
+            assert.match(result.reason, /compile-gate.*would refuse/u);
+            assert.match(result.commands[0].command, /gate restart-coherent-cycle/u);
+        }
+    });
+
     it('routes reverse-order stale validation failures to compile refresh', () => {
         const repoRoot = makeTempRepo();
         seedStartedTask(repoRoot, TASK_ID);
@@ -3713,7 +3832,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.ok(result.commands[0].command.includes('gate restart-review-cycle'));
         assert.ok(result.commands[0].command.includes('--review-type "code"'));
         assert.ok(result.commands[0].command.includes(
-            '--task-intent "Make next-step output executable in tests"'
+            '--task-intent "Exercise failed review routing"'
         ));
         assert.ok(!result.commands[0].command.includes('--task-intent "Seeded next-step task"'));
         assert.ok(result.commands[0].command.includes(`--preflight-path "garda-agent-orchestrator/runtime/reviews/${TASK_ID}-preflight.json"`));
@@ -3743,11 +3862,11 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.equal(result.status, 'BLOCKED');
         assert.equal(result.next_gate, 'restart-coherent-cycle', result.reason);
         assert.ok(command.includes('gate restart-coherent-cycle'), command);
-        assert.ok(command.includes("--task-intent 'Make next-step output executable in tests'"), command);
+        assert.ok(command.includes("--task-intent 'Exercise failed review routing'"), command);
         assert.ok(!command.includes("--task-intent 'Seeded next-step task'"), command);
     });
 
-    it('restarts coherently before reclassification when failed-review remediation expands non-test scope', () => {
+    it('routes expanded non-test remediation through the all-FULL review restart', () => {
         const repoRoot = makeTempRepo();
         initGitRepo(repoRoot);
         seedStartedTask(repoRoot, TASK_ID);
@@ -3769,14 +3888,14 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         const command = result.commands[0]?.command || '';
 
         assert.equal(result.status, 'BLOCKED');
-        assert.equal(result.next_gate, 'restart-coherent-cycle', result.reason);
+        assert.equal(result.next_gate, 'restart-review-cycle', result.reason);
         assert.equal(result.review.next_review_type, 'code');
-        assert.match(result.title, /expanded 'code' remediation scope/);
-        assert.match(result.reason, /restart-review-cycle would fail its scope-boundary guard/);
-        assert.ok(command.includes('gate restart-coherent-cycle'), command);
+        assert.match(result.title, /Restart failed 'code' review remediation cycle/);
+        assert.match(result.reason, /requires every review in FULL/);
+        assert.ok(command.includes('gate restart-review-cycle'), command);
         assert.match(command, /--changed-file ['"]src\/app\.ts['"]/u);
         assert.match(command, /--changed-file ['"]src\/extra\.ts['"]/u);
-        assert.ok(!command.includes('gate restart-review-cycle'));
+        assert.ok(!command.includes('gate restart-coherent-cycle'));
         assert.ok(!command.includes('gate build-review-context'));
         assert.ok(!command.includes('gate prepare-reviewer-launch'));
         assert.ok(!command.includes('gate record-review-routing'));
@@ -3811,8 +3930,8 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         const command = result.commands[0]?.command || '';
 
         assert.equal(result.status, 'BLOCKED');
-        assert.equal(result.next_gate, 'restart-coherent-cycle', result.reason);
-        assert.match(result.title, /expanded 'code' remediation scope/);
+        assert.equal(result.next_gate, 'restart-review-cycle', result.reason);
+        assert.match(result.title, /Restart failed 'code' review remediation cycle/);
         assert.match(command, /--changed-file ['"]src\/app\.ts['"]/u);
         assert.match(command, /--changed-file ['"]docs\/cli-reference\.md['"]/u);
     });

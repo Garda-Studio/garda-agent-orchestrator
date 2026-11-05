@@ -18,6 +18,7 @@ import {
     resolvePathInsideRepo
 } from '../shared/helpers';
 import { getCanonicalReviewContextPath } from './review-context-paths';
+import { preserveReviewContextCopy } from '../review/review-artifact-recovery';
 import {
     buildGitDiffSummary,
     readReviewContextChangedFiles,
@@ -37,6 +38,7 @@ import {
     resolveAuthenticatedSplitCheckpointPreflightScope
 } from '../split-required/split-checkpoint-scope';
 import { buildDomainScopeFingerprints } from '../scope/domain-scope-fingerprints';
+import { writeReviewedTreeDeltaBase } from '../review-remediation/reviewed-tree-delta-base';
 import { getClassificationConfig } from '../preflight/classify-change';
 import { validateReviewTriggerPolicy } from '../../policy/review-trigger-policy';
 import { resolveRuntimeReviewerIdentity, type RuntimeReviewerIdentity } from '../review/reviewer-routing';
@@ -50,6 +52,7 @@ import {
 import { resolveCatalogReviewSkillBinding } from './review-context-skill-binding';
 import { resolveTaskAcceptanceCriteria } from './review-context-coverage';
 import { buildTaskCriteria } from './review-context-task-criteria';
+import { computeTaskCriteriaBinding } from './review-context-task-criteria-binding';
 import { buildTaskScopeMarkdown } from './review-context-task-scope-markdown';
 import {
     buildFullSuiteValidationEvidence,
@@ -279,6 +282,7 @@ export function buildReviewContext(options: BuildReviewContextOptions) {
         preflight,
         taskModeEvidence
     });
+    const taskCriteriaBinding = computeTaskCriteriaBinding({ repoRoot, taskId: taskId || '', preflight });
     const planMetadata = {
         plan_guided: taskCriteria.plan.plan_guided,
         plan_path: taskCriteria.plan.plan_path,
@@ -646,6 +650,7 @@ export function buildReviewContext(options: BuildReviewContextOptions) {
         },
         tree_state: treeState,
         task_criteria: taskCriteria,
+        task_criteria_binding: taskCriteriaBinding,
         scoped_diff: {
             expected: !!scopedDiffExpected,
             metadata_path: normalizePath(scopedDiffMetadataPath),
@@ -728,7 +733,18 @@ export function buildReviewContext(options: BuildReviewContextOptions) {
             outputPath,
             reviewContextPayload: result
         });
+        if (taskId) preserveReviewContextCopy({ repoRoot, taskId, reviewType, contextPath: outputPath },
+            fs.readFileSync(outputPath, 'utf8'));
     });
+    if (taskId) {
+        writeReviewedTreeDeltaBase({
+            repoRoot,
+            taskId,
+            reviewType,
+            changedFiles: Array.isArray(preflight.changed_files) ? preflight.changed_files : [],
+            reviewContext: result as unknown as Record<string, unknown>
+        });
+    }
 
     return result;
 }

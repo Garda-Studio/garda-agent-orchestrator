@@ -19,8 +19,11 @@ export function buildLeafTestDeltaClassification(options: {
     preflightSha256: string;
     profilePolicySnapshot: unknown;
     modePolicy?: ReturnType<typeof buildDefaultReviewRemediationModePolicy>;
+    baselineTreeStateSha256?: string;
     /** Reviewed task-scope files that stay unchanged after the baseline, keyed by path. */
     unchangedScopeFiles?: Readonly<Record<string, string>>;
+    /** The review context the failed review ran against, written at its bound path and bound by its file hash. */
+    reviewContext?: Record<string, unknown>;
 }): ReviewRemediationDeltaClassification {
     const reviewsRoot = getReviewsRoot(options.repoRoot);
     const unchangedScopeFiles = Object.keys(options.unchangedScopeFiles ?? {});
@@ -42,10 +45,16 @@ export function buildLeafTestDeltaClassification(options: {
         reviewsRoot,
         `${options.taskId}-${options.reviewType}-remediation-baseline.json`
     );
-    const treeSha256 = sha256RedactedJsonPayload({ task_id: options.taskId, tree: 'baseline' });
+    const treeSha256 = options.baselineTreeStateSha256 ?? sha256RedactedJsonPayload({ task_id: options.taskId, tree: 'baseline' });
     const scopeSha256 = sha256RedactedJsonPayload({ changed_files: [options.changedFile] });
     const reviewScopeSha256 = sha256RedactedJsonPayload({ review_scope: [options.changedFile] });
-    const contextSha256 = sha256RedactedJsonPayload({ review_type: options.reviewType });
+    const reviewContextPath = path.join(reviewsRoot, `${options.taskId}-${options.reviewType}-review-context.json`);
+    if (options.reviewContext) {
+        fs.mkdirSync(reviewsRoot, { recursive: true });
+        fs.writeFileSync(reviewContextPath, `${JSON.stringify(options.reviewContext, null, 2)}\n`, 'utf8');
+    }
+    const contextSha256 = options.reviewContext ? fileSha256(reviewContextPath)!
+        : sha256RedactedJsonPayload({ review_type: options.reviewType });
     const finding = {
         id: 'F-001',
         severity: 'high' as const,
@@ -85,8 +94,7 @@ export function buildLeafTestDeltaClassification(options: {
                 review_artifact_sha256: ''
             },
             context: {
-                review_context_path: path.join(reviewsRoot, `${options.taskId}-${options.reviewType}-context.json`)
-                    .replace(/\\/gu, '/'),
+                review_context_path: reviewContextPath.replace(/\\/gu, '/'),
                 review_context_sha256: contextSha256
             },
             scope: {

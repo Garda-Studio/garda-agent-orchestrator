@@ -99,6 +99,8 @@ Sensitive documentation, configuration and protected control-plane paths keep
 their existing review boundaries. Repository-wide wildcard patterns and path
 traversal remain invalid configuration. The file-form contract is shared by
 balanced, fast and strict; each profile still applies its own review policy.
+MDX outside a `doc/`, `docs/` or `documentation/` folder is treated as executable. MDX inside
+those folders still has to pass the other documentation safety checks.
 
 ## Update Availability
 
@@ -506,6 +508,27 @@ profile: it is preserved as a visible legacy `FULL`-only state. To migrate,
 create a current profile or add the exact schema-valid policy explicitly before
 starting the next task. Existing task snapshots never change retroactively.
 
+After a failed review, Garda repeats a review only when the fix reached it:
+
+| Review | When it repeats | Mode |
+|---|---|---|
+| The failed review | Always | `DELTA` for a small fix, `FULL` otherwise |
+| A review that already passed | The fix reached its scope | `DELTA` for a small fix, `FULL` otherwise |
+| A review that already passed | The fix stayed outside its scope | Kept, not repeated |
+| A review that has not run yet | As planned | `FULL` |
+
+A kept PASS can survive consecutive fixes only through authenticated restart decisions that each preserved that lane and whose result and baseline trees link up. A kept review retains that proof when refreshed full-suite evidence requires its context to be rebuilt. The walk stops at an unusable older link and keeps the links already authenticated; a failed timeline integrity check keeps only the current baseline. A reached lane that has no accepted review on the latest failed-review tree also runs FULL: for example, after test fails on tree A and code DELTA fails on tree B, test runs FULL on tree C because it never reviewed B.
+
+A fix is small when it stays within `max_delta_changed_files`, `max_delta_changed_lines` and `max_consecutive_delta_reviews`, keeps the list of reviewed code files and only edits existing files. The defaults are 4 files and 240 changed lines; configured limits cannot exceed 5 files, 400 changed lines and 3 consecutive DELTA reviews. A larger fix repeats those reviews in `FULL` mode in their usual order, starting with the first one it reached. Added non-test, non-document files expand the scope and repeat every review in `FULL`; added tests do not expand it.
+
+The scope of the `code` review is production code. The `test` review covers tests and the code they verify. Default helper folders do not make a source file a test helper unless its path names test code or it is in test context, wherever the source lives; project-added helper patterns still apply. Shared test helpers, structural test files and test edits over 50 changed lines reach `refactor` and `test`, without reaching `code` by themselves. The other built-in reviews use their `triggers` paths. Custom reviews use their own catalog `trigger` through the preflight signal evaluator; a required custom review whose trigger cannot be evaluated counts as reached. The `security` review also counts a changed line that contains a word from `trigger_name_tokens.security`, so a fix that removes a permission check from an ordinary file still reaches it. Such a word repeats an already required security review in `DELTA` for a small fix; it neither admits security nor forces `FULL`. A real redacted secret or protected path still does both.
+
+A fix that crosses a protected area asks `FULL` only of the review that owns the area: `security` for security, authorization and secrets, `api` for API contracts, `db` for databases and migrations, `dependency` for dependencies and lockfiles, `infra` for infrastructure. The other reviews the fix reached stay in `DELTA`. An owner admitted by a fix stays required through later preflights in the same task entry. An owner whose capability is disabled in the frozen task snapshot is not admitted. Changed task criteria or review policy repeat every required review in `FULL`. The `task_criteria_or_policy` path signal matches only root `TASK.md` and `profiles.json`, `paths.json`, `review-capabilities.json`, or `workflow-config.json` directly under `garda-agent-orchestrator/live/config/`; files with those names elsewhere do not raise that signal. Review-policy implementation paths under `src/policy/` and `src/core/`, plus `template/config/profiles.json`, count as review-policy changes only in Garda's own source repository, identified by root `package.json` having `"name": "garda-agent-orchestrator"`, as in the installed pre-commit guard. Missing or unreadable package metadata means it is not Garda's repository. The live config paths above count in every project. Files of the Garda bundle are otherwise treated like any other project file.
+
+Ordinary documents trigger no review. Their line comparisons use a separate budget from code, and the current-state snapshot spends its shared budget on other files first. They do not count toward the `DELTA` limits and do not make a fix larger. When a fix changes documents and nothing else, only the failed review repeats, in `FULL` mode, because reviewers cite reviewed code. A new test file reaches only the test review. Requirements files (`requirements*.txt` and `.txt` files under `requirements/`) and `.mdx` outside `doc/`, `docs/` or `documentation/`, or under a source root, are never ordinary documents; outside the dependency patterns they repeat every required review in `FULL` mode.
+
+Garda sorts every file the fix changed. A source file of any common language is production code wherever the project keeps it (`app/`, `lib/`, `internal/`, `Sources/`, a Python package). Dependency manifests (including `mix.exs`, `Package.swift` and `build.gradle.kts`), infrastructure files and owned configuration such as `api/openapi.yaml` and `.env.example` belong to their protected review owners. `AGENTS.md`, `CLAUDE.md` and rules under `docs/agent-rules/` are ordinary project files: a small fix repeats `code` and `test` in `DELTA`. The installed-bundle self-guard stays in force. Other configuration (`.yml`, `.toml`, `.conf`, `appsettings.json`, `vite.config.ts`, `karma.conf.js`, `settings.py` and its variants, Gradle scripts, `config/` folders at any depth) re-open every required review in `FULL` mode, also under `src/`. So do generated files (`*.pb.go`, `*_pb2.py`, `*.g.cs`, `*.Designer.cs`, `*_generated.ts`), vendored code at any depth (`vendor/`, `third_party/`, `node_modules/`) and build output (`gen/`, `obj/`, `target/`, `build/`, `out/`, `dist/`, `coverage/`), even with a source extension or a test name. A folder named like build output is an ordinary folder inside a source folder (`src/build/`) and when it holds one (`packages/build/src/`). Code in a `docs/` folder under a source folder stays code (`src/app/docs/page.tsx`), and tests of a documentation site or template stay tests. Inside test folders, a manifest still counts as a manifest unless it lies under `fixtures/`, `testdata/` or a test `data/` or `resources/` folder; configuration counts as a shared test helper, except a test file that merely sits in a `config` package; ordinary documents follow the preflight documentation predicate even inside test folders. In all four execution modes, an implied graph controls launch order and re-opens nothing: reviews outside the fix keep their results and are reused in order. A `review_dependency_graph` declared in the profile re-opens every review that depends on a re-opened lane, including lanes reached by scope. If Garda cannot classify the fix, for example because `paths.json` is unreadable or a protected trigger regex is invalid, every required review runs in `FULL` mode. If the fix cannot be authenticated at all, for example because its baseline is missing, every required review re-opens in `FULL` mode. Other files outside `src/`, `bin/` and `scripts/` are ambiguous and re-open every review as well; declare such a file with the `source` role in `file_roles` when it is production code.
+
 Profiles also control how non-blocking `create_follow_up` items become backlog work:
 
 ```json
@@ -663,6 +686,31 @@ Path regexes catch folders such as `security/` or `auth/`, but a security-releva
 `security` words add the security review. `db` words count as a database signal, like `Repository` or `Dao` names: the database review is required when the project also shows database evidence. Edit the lists to fit your project; a list replaces the default for that review type. Updates add the default lists only to workspaces that do not define `trigger_name_tokens`.
 
 The default `infra` triggers cover Docker, GitHub Actions, GitLab CI, Jenkins, Azure Pipelines, Bitbucket Pipelines, CircleCI, Buildkite, Woodpecker and Drone files, Terraform/HCL files and Helm/Kustomize manifests. Workspaces that still use the previous default list get the new list on update; customized lists are kept.
+
+### Test paths
+
+`triggers.test` decides which files count as tests: test-only scopes, test-review remediation and the test lane all use it. The defaults include pytest `conftest.py`, Go `testdata/`, test support beside production code such as Go `testutil/` and `test-utils.tsx`, and `jest.setup.*` or `vitest.setup.*` scripts. For Cucumber and behave, the defaults recognize `features/step_definitions/`, `features/step-definitions/`, Ruby files under `features/support/`, `features/environment.py` and Python files directly in `features/steps/`. These feature layouts apply outside source folders such as `src/`, `app/` and `lib/`.
+
+Other files under `features/support/` and `features/steps/`, including JavaScript and TypeScript, stay code unless another test naming convention or a project test pattern applies. For example, a Cucumber-JS project can add `(^|/)features/support/` to `triggers.test`. A `testdata` or `testkit` folder inside a feature also stays production code unless another test convention applies.
+
+Ruby files under `spec/`, any files under `spec/fixtures/` or `cypress/`, and files under SpecFlow `*.Spec/` or `*.Specs/` projects also count as tests at repository or package roots. The same folders under source roots such as `src/`, `app/` or `lib/`, or inside production feature trees, do not establish test scope. Non-Ruby files elsewhere under `spec/`, such as `spec/openapi.yaml`, keep their domain reviews.
+
+`triggers.test_refactor_structural` lists shared test helpers, harnesses and fixtures. When a review fix changes one, Garda re-opens the refactor and test reviews, not only the failed one. The defaults include folders such as `helpers/`, `fixtures/` and `support/`, pytest `conftest.py`, Go `testdata/`, `tests/common/` and `tests/utils/` of integration tests, `testutil/` and `test-utils` modules, PHPUnit and Pest bootstrap files, base test classes such as `TestCase`, `TestBase` and `AbstractIntegrationTest`, recognized Cucumber and behave support, RSpec support and fixtures, Cypress plugins and support, SpecFlow `steps/`, and Jest or Vitest setup files. A production file under a feature or source-root framework folder is not a shared helper just because its folder has a helper-like name. For support the defaults do not recognize, add a test path pattern and, if needed, a shared-helper pattern. Patterns you add yourself always apply.
+
+Workspaces that still use a previous default list get the new list on update; customized lists are kept.
+
+Some conventions cannot be recognized by path and are not defaults:
+
+- Rust unit tests inside a production file (`#[cfg(test)] mod tests`) belong to that file, so editing them is a production change.
+- Shared test utilities in folders such as `test-utils/` or `src/testing/` are production code in some libraries.
+
+When such files are test code in your project, declare them by exact repository-relative path in `file_roles`:
+
+```json
+"file_roles": {
+  "src/testing/render.ts": "test"
+}
+```
 
 ## Compact Command Hints
 

@@ -928,6 +928,42 @@ describe('reviews-index', () => {
     });
 
     describe('upsertEntry', () => {
+        it('rebuilds a stale index before updating an entry', () => {
+            const olderPath = writeArtifact(reviewsDir, 'T-001-task-mode.json');
+            writeArtifact(reviewsDir, 'T-002-preflight.json');
+            loadIndex(reviewsDir);
+            const oldDirectoryMtime = fs.statSync(reviewsDir).mtimeMs;
+            const oldFileMtime = fs.statSync(olderPath).mtimeMs;
+            fs.utimesSync(olderPath, new Date(oldFileMtime - 120_000), new Date(oldFileMtime - 120_000));
+            writeArtifact(reviewsDir, 'T-003-task-mode.json');
+            fs.utimesSync(reviewsDir, new Date(oldDirectoryMtime - 120_000), new Date(oldDirectoryMtime - 120_000));
+            assert.equal(isIndexStale(resolveIndexPath(reviewsDir), reviewsDir), true);
+
+            assert.equal(upsertEntry(reviewsDir, 'T-002-preflight.json').status, 'updated');
+            const loaded = loadIndex(reviewsDir);
+            assert.equal(loaded.source, 'cache');
+            assert.equal(loaded.index.entries.find(entry => entry.fileName === 'T-001-task-mode.json')?.mtimeMs,
+                fs.statSync(olderPath).mtimeMs);
+            assert.ok(loaded.index.entries.some(entry => entry.fileName === 'T-003-task-mode.json'));
+        });
+
+        it('rebuilds an expired index before updating another entry', () => {
+            const olderPath = writeArtifact(reviewsDir, 'T-001-task-mode.json');
+            writeArtifact(reviewsDir, 'T-002-preflight.json');
+            const { index } = loadIndex(reviewsDir);
+            const indexPath = resolveIndexPath(reviewsDir);
+            writeIndex(indexPath, { ...index, generatedAtMs: Date.now() - 120_000 });
+            const oldMtime = fs.statSync(olderPath).mtimeMs;
+            fs.utimesSync(olderPath, new Date(oldMtime - 120_000), new Date(oldMtime - 120_000));
+            assert.equal(isIndexStale(indexPath, reviewsDir), true);
+
+            assert.equal(upsertEntry(reviewsDir, 'T-002-preflight.json').status, 'updated');
+            const loaded = loadIndex(reviewsDir);
+            assert.equal(loaded.source, 'cache');
+            assert.equal(loaded.index.entries.find(entry => entry.fileName === 'T-001-task-mode.json')?.mtimeMs,
+                fs.statSync(olderPath).mtimeMs);
+        });
+
         it('adds new entry to existing index', () => {
             writeArtifact(reviewsDir, 'T-001-task-mode.json', '{"task_id":"T-001"}');
             loadIndex(reviewsDir);
@@ -1041,6 +1077,42 @@ describe('reviews-index', () => {
     });
 
     describe('removeEntries', () => {
+        it('rebuilds a stale index before removing entries, even when the target is already gone', () => {
+            const keptPath = writeArtifact(reviewsDir, 'T-001-task-mode.json');
+            const removedPath = writeArtifact(reviewsDir, 'T-002-preflight.json');
+            loadIndex(reviewsDir);
+            const oldDirectoryMtime = fs.statSync(reviewsDir).mtimeMs;
+            const oldFileMtime = fs.statSync(keptPath).mtimeMs;
+            fs.utimesSync(keptPath, new Date(oldFileMtime - 120_000), new Date(oldFileMtime - 120_000));
+            fs.rmSync(removedPath);
+            writeArtifact(reviewsDir, 'T-003-task-mode.json');
+            fs.utimesSync(reviewsDir, new Date(oldDirectoryMtime - 120_000), new Date(oldDirectoryMtime - 120_000));
+            assert.equal(isIndexStale(resolveIndexPath(reviewsDir), reviewsDir), true);
+
+            removeEntries(reviewsDir, ['T-002-preflight.json']);
+            const loaded = loadIndex(reviewsDir);
+            assert.equal(loaded.source, 'cache');
+            assert.equal(loaded.index.entries.find(entry => entry.fileName === 'T-001-task-mode.json')?.mtimeMs,
+                fs.statSync(keptPath).mtimeMs);
+            assert.ok(loaded.index.entries.some(entry => entry.fileName === 'T-003-task-mode.json'));
+            assert.equal(loaded.index.entries.some(entry => entry.fileName === 'T-002-preflight.json'), false);
+        });
+
+        it('rebuilds an expired index even when no names match', () => {
+            const keptPath = writeArtifact(reviewsDir, 'T-001-task-mode.json');
+            const { index } = loadIndex(reviewsDir);
+            const indexPath = resolveIndexPath(reviewsDir);
+            writeIndex(indexPath, { ...index, generatedAtMs: Date.now() - 120_000 });
+            const oldMtime = fs.statSync(keptPath).mtimeMs;
+            fs.utimesSync(keptPath, new Date(oldMtime - 120_000), new Date(oldMtime - 120_000));
+            assert.equal(isIndexStale(indexPath, reviewsDir), true);
+
+            removeEntries(reviewsDir, ['T-999-task-mode.json']);
+            const loaded = loadIndex(reviewsDir);
+            assert.equal(loaded.source, 'cache');
+            assert.equal(loaded.index.entries[0]?.mtimeMs, fs.statSync(keptPath).mtimeMs);
+        });
+
         it('removes specified entries from index', () => {
             writeArtifact(reviewsDir, 'T-001-task-mode.json');
             writeArtifact(reviewsDir, 'T-001-preflight.json');
@@ -1087,9 +1159,11 @@ describe('reviews-index', () => {
             assert.equal(before, after);
         });
 
-        it('is a no-op when no index exists', () => {
-            // Should not throw
+        it('rebuilds when no index exists', () => {
+            writeArtifact(reviewsDir, 'T-002-task-mode.json');
             removeEntries(reviewsDir, ['T-001-task-mode.json']);
+            assert.ok(fs.existsSync(resolveIndexPath(reviewsDir)));
+            assert.ok(loadIndex(reviewsDir).index.entries.some(entry => entry.fileName === 'T-002-task-mode.json'));
         });
 
         it('handles empty filename array', () => {

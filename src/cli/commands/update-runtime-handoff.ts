@@ -5,6 +5,7 @@ import { isPathInsideRoot } from '../../core/paths';
 import { runContractMigrations } from '../../lifecycle/contract-migrations';
 import { type CheckUpdateRunnerOptions } from '../../lifecycle/check-update';
 import { runUpdate } from '../../lifecycle/update';
+import { traceUpdateProgress } from '../../lifecycle/update/update-progress';
 import { assertLifecycleLockHandoff } from '../../lifecycle/lock/lifecycle-lock-handoff';
 import { formatManifestResult, formatVerifyResult, runVerify, validateManifest } from '../../validators';
 
@@ -76,8 +77,12 @@ export function runUpdateRuntimeHandoff(request: HandoffRequest) {
 
 if (require.main === module) {
     try {
+        traceUpdateProgress('handoff:read-request');
         const request = JSON.parse(fs.readFileSync(0, 'utf8')) as HandoffRequest;
-        fs.writeSync(3, JSON.stringify({ result: runUpdateRuntimeHandoff(request) }));
+        traceUpdateProgress('handoff:run-lifecycle');
+        const result = runUpdateRuntimeHandoff(request);
+        traceUpdateProgress('handoff:write-response');
+        fs.writeSync(3, JSON.stringify({ result }));
     } catch (error) {
         fs.writeSync(3, JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
         process.exitCode = 1;

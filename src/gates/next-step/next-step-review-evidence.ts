@@ -1,3 +1,4 @@
+import { findLostReviewGateEvidence } from '../review/review-artifact-recovery';
 import { readInvocationVerifiedEventIndex, readTaskTimelineRouteQuery } from '../../gate-runtime/timeline/task-events-integrity';
 import { routePreparedAfter, routeLatestLane, routeLatestReuse, routeHasBoundedEvents, type TaskRouteQuery } from '../../gate-runtime/timeline/task-route-query';
 import { countNextStepWork } from '../../core/next-step-measurement';
@@ -486,7 +487,12 @@ export function findReviewGateStaleUpstreamRecovery(params: {
     requiredReviews: Record<string, boolean>;
     policyMode: EffectiveReviewExecutionPolicyMode;
     reviewStates: readonly ReviewArtifactState[];
-}): { downstreamReviewType: string; upstreamState: ReviewArtifactState; upstreamReviewType: string; latestReviewGateFailureSequence: number } | null {
+}): ({ kind: 'dependency-order'; violation: string } | {
+    kind: 'lost-review-evidence'; violation: string; reviewType: string | null;
+} | {
+    kind: 'stale-upstream'; downstreamReviewType: string; upstreamState: ReviewArtifactState; upstreamReviewType: string;
+    latestReviewGateFailureSequence: number;
+}) | null {
     return withNextStepReviewEvidenceSnapshot(params.eventsRoot, params.taskId, () => {
     const latestReviewGateFailureSequence = getLatestTaskSequenceForEventTypes(
         params.eventsRoot,
@@ -511,6 +517,32 @@ export function findReviewGateStaleUpstreamRecovery(params: {
     );
     if (latestCompileSequence == null || latestReviewGateFailureSequence <= latestCompileSequence) {
         return null;
+    }
+    const failure = readImmutableTaskTimelineEventLikes(params.eventsRoot, params.taskId, 'REVIEW_GATE_FAILED', 'trimmed')
+        .find(event => getTimelineEventTaskSequence(event) === latestReviewGateFailureSequence);
+    // The dependency validator checks all phases since the cycle boundary. Rebinding either context cannot
+    // remove an earlier invalid launch order; only a fresh ordered cycle can recover lost upstream evidence.
+    const failureDetails = isPlainRecord(failure?.details) ? failure.details : {};
+    const orderViolation = getStringArrayField(failureDetails.violations).find(violation =>
+        /^Required review '[^']+' started before upstream review '[^']+' completed\. Downstream review dependency order is invalid\.$/u.test(violation));
+    if (orderViolation) return { kind: 'dependency-order', violation: orderViolation };
+    const lostEvidence = findLostReviewGateEvidence(getStringArrayField(failureDetails.violations));
+    if (lostEvidence) {
+        // Match the generated filename, not a lane prefix or a similarly named ancestor directory.
+        const reviewType = params.requiredReviewTypes.find(reviewType => {
+            const prefix = `${params.taskId}-${reviewType}-`;
+            if (lostEvidence.includes(`${prefix}review-context.json'.`)
+                || lostEvidence.includes(`${prefix}findings-disposition.json' `)) return true;
+            return lostEvidence.split(`${prefix}findings-disposition-`).slice(1)
+                .some(suffix => /^[0-9a-f]{64}\.json' /u.test(suffix));
+        }) ?? null;
+        const events = readTaskTimelineRouteQuery(path.join(params.eventsRoot, `${params.taskId}.jsonl`), params.taskId)
+            ?? readImmutableTaskTimelineEventLikes(params.eventsRoot, params.taskId);
+        // An evidence-only restart retains compile. A replacement result must be validated by the review gate,
+        // rather than applying the old gate refusal to that new result and restarting the lane forever.
+        if (reviewType && (getIndexedLatestReviewEventSequence(events, 'REVIEW_RECORDED', reviewType) ?? -1)
+            > latestReviewGateFailureSequence) return null;
+        return { kind: 'lost-review-evidence', violation: lostEvidence, reviewType };
     }
     if (latestReviewGateFailureIsAuthorshipAttestationOnly(
         params.eventsRoot,
@@ -556,6 +588,7 @@ export function findReviewGateStaleUpstreamRecovery(params: {
                 continue;
             }
             return {
+                kind: 'stale-upstream',
                 downstreamReviewType,
                 upstreamState,
                 upstreamReviewType,

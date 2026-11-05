@@ -248,6 +248,20 @@ test('writeReviewArtifactJson redacts secret values before persisting artifacts'
     }
 });
 
+test('compact JSON preserves redaction and parsed evidence while removing indentation', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-compact-artifact-'));
+    try {
+        const pretty = path.join(root, 'pretty.json'), compact = path.join(root, 'compact.json');
+        const payload = { nested: { auth_token: 'fixture-secret', paths: ['alpha', 'beta'] } };
+        writeReviewArtifactJson(pretty, payload);
+        writeReviewArtifactJson(compact, payload, { compact: true });
+        const original = fs.readFileSync(pretty, 'utf8'), smaller = fs.readFileSync(compact, 'utf8');
+        assert.deepEqual(JSON.parse(smaller), JSON.parse(original));
+        assert.doesNotMatch(smaller, /fixture-secret/u);
+        assert.ok(Buffer.byteLength(smaller) < Buffer.byteLength(original));
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('review artifact JSON writers preserve valid escaping for redacted source assignments', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-review-artifact-json-escaping-'));
     const reviewsDir = createReviewsDir(tempDir);

@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { bindReviewerHandoffInputsOrRecordRejection } from './reviewer-handoff-input-rejection';
 import {
     buildReviewReceiptReviewerProvenance,
     assertValidTaskId,
@@ -98,7 +99,7 @@ export function createReviewInvocationHandlers(deps: ReviewInvocationHandlerDepe
             repoRoot
         });
         if (!fs.existsSync(contextPath) || !fs.statSync(contextPath).isFile()) {
-            throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}.`);
+            throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}. Run next-step to recover through fresh ordered reviews; do not reconstruct authenticated context by hand.`);
         }
         const { reviewerExecutionMode, reviewerIdentity, reviewerFallbackReason } = parseReviewerIdentity(
             options,
@@ -124,18 +125,12 @@ export function createReviewInvocationHandlers(deps: ReviewInvocationHandlerDepe
             contextPath,
             gateName: 'record-review-invocation'
         });
-        const promptBinding = resolveReviewerPromptArtifactBinding({
-            repoRoot,
-            contextPath,
-            reviewContext: parsedReviewContext,
-            gateName: 'record-review-invocation'
-        });
-        const handoffBindings = resolveReviewerHandoffBindings({
-            repoRoot,
-            contextPath,
-            reviewContext: parsedReviewContext,
-            gateName: 'record-review-invocation'
-        });
+        const inputOptions = { repoRoot, taskId, reviewType, contextPath, reviewContext: parsedReviewContext,
+            contextSha256: () => fileSha256(contextPath) || '', gateName: 'record-review-invocation' as const };
+        const { promptBinding, handoffBindings } = await bindReviewerHandoffInputsOrRecordRejection(inputOptions, () => ({
+            promptBinding: resolveReviewerPromptArtifactBinding(inputOptions),
+            handoffBindings: resolveReviewerHandoffBindings(inputOptions)
+        }));
         const currentRouting = parsedReviewContext.reviewer_routing
             && typeof parsedReviewContext.reviewer_routing === 'object'
             && !Array.isArray(parsedReviewContext.reviewer_routing)

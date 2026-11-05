@@ -1,3 +1,4 @@
+import { resolveRestartTaskIntentFromPreflightPath } from '../review-context/review-context-task-criteria-binding';
 import * as path from 'node:path';
 import {
     computeProtectedSnapshotDigest,
@@ -27,6 +28,7 @@ import {
     getShellSmokeEvidence,
     getShellSmokeEvidenceViolations
 } from '../diagnostics';
+import { readStartupEvidenceRecovery } from '../diagnostics/startup-evidence-recovery';
 import { getRulePackEvidence, getRulePackEvidenceViolations } from '../rule-pack';
 import {
     resolveRuntimeReviewerIdentity,
@@ -86,7 +88,6 @@ import {
     resolveCompletionReviewTrustSummary
 } from './completion-required-review-evidence';
 import { collectFullSuiteValidationEvidence } from './completion-full-suite-evidence';
-import { readTaskQueueEntries } from '../../core/task-queue-read';
 
 export { detectCodeChanged, preflightRequiresAnyReview } from '../preflight';
 
@@ -376,8 +377,19 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
     ensurePassedArtifactStatus(docImpactEvidence, 'Doc impact gate', errors);
     errors.push(...getTaskModeEvidenceViolations(taskModeEvidence));
     errors.push(...getRulePackEvidenceViolations(rulePackEvidence));
-    errors.push(...getHandshakeEvidenceViolations(handshakeEvidence));
-    errors.push(...getShellSmokeEvidenceViolations(shellSmokeEvidence));
+    const startupEvidenceViolations = [
+        ...getHandshakeEvidenceViolations(handshakeEvidence),
+        ...getShellSmokeEvidenceViolations(shellSmokeEvidence)
+    ];
+    errors.push(...startupEvidenceViolations);
+    // Lost or corrupt startup evidence binds no review: name Garda's rebuild (or the operator handoff) explicitly.
+    const startupEvidenceRecovery = startupEvidenceViolations.length > 0 && resolvedTaskId && timelinePath
+        ? readStartupEvidenceRecovery({
+            repoRoot, taskId: resolvedTaskId, taskModePath: options.taskModePath || '', timelinePath,
+            handshakeEvidence, shellSmokeEvidence
+        })
+        : null;
+    if (startupEvidenceRecovery) errors.push(startupEvidenceRecovery.guidance);
     errors.push(...dirtyWorkspaceProtectionEvidence.violations);
 
     // Post-task isolation mode enforcement complements the protected drift check above.
@@ -638,10 +650,13 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
 
     const status = errors.length > 0 ? 'FAILED' : 'PASSED';
     const outcome = errors.length > 0 ? 'FAIL' : 'PASS';
+    // The intent next-step classifies the task with: a restart then keeps the passed reviews' criteria binding.
     const currentTaskIntent = resolvedTaskId
-        ? readTaskQueueEntries(repoRoot).get(resolvedTaskId)?.title || taskModeEvidence.task_summary
+        ? resolveRestartTaskIntentFromPreflightPath(repoRoot, resolvedTaskId, preflightPath, taskModeEvidence)
+            || taskModeEvidence.task_summary
         : taskModeEvidence.task_summary;
-    const coherentCycleRestartCommand = stageSequence.violations.length > 0 && resolvedTaskId
+    const coherentCycleRestartCommand = (stageSequence.violations.length > 0
+        || startupEvidenceRecovery?.nextGate === 'restart-coherent-cycle') && resolvedTaskId
         ? buildCoherentCycleRestartCommand(
             repoRoot,
             resolvedTaskId,
@@ -684,7 +699,8 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
             normalizePath(preflightPath),
             taskModeEvidence.evidence_path,
             compileCommandsPath,
-            compileOutputFiltersPath
+            compileOutputFiltersPath,
+            currentTaskIntent
         )
         : null;
 

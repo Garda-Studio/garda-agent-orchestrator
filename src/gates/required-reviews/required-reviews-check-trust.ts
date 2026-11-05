@@ -14,7 +14,8 @@ import {
     getReviewFindingsEvidenceFromValidationArtifact,
     isTrivialReview
 } from '../completion';
-import { normalizePath, toPlainRecord } from '../shared/helpers';
+import { joinOrchestratorPath, normalizePath, toPlainRecord } from '../shared/helpers';
+import { rememberReviewTimelineSource } from '../review/review-artifact-recovery';
 import {
     buildReviewContextPreflightDiffExpectations,
     getReviewContextContractViolations
@@ -136,6 +137,10 @@ export function validateReviewArtifactGateEligibility(options: {
         : '';
     const canonicalSourceOfTruth = normalizeSourceOfTruthValue(options.canonicalSourceOfTruth);
     const repoRoot = options.repoRoot || null;
+    if (repoRoot && resolvedTaskId && options.timelineEvents) {
+        rememberReviewTimelineSource(options.timelineEvents,
+            joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${resolvedTaskId}.jsonl`)));
+    }
     const currentExecutionProvider = normalizeSourceOfTruthValue(options.executionProvider);
     const resolvedRoutingIdentity = resolveReviewContextRoutingIdentity({
         reviewerRouting: routingMetadata,

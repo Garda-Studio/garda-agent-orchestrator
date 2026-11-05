@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { cleanupCompactAtTaskBoundary } from '../../../../core/compact/lifecycle';
 import { cleanupTaskValidationOutput } from '../../../../core/validation-output-retention';
+import { removeTaskReviewerInputCopies } from '../../../../gates/review/review-prompt-artifact';
+import { removeTaskReviewCopies } from '../../../../gates/review/review-copy-cleanup';
 
 import { writeFileAtomically } from '../../../../core/filesystem';
 import { isTaskQueueDoneStatus } from '../../../../core/active-task-state';
@@ -1131,6 +1133,13 @@ export async function reconcileSuccessfulCompletionFinalizationAsync(
         runFinalCloseoutMaintenance({ repoRoot, bundleRoot: orchestratorRoot, taskId });
     } catch (error: unknown) {
         console.warn(`Final closeout cleanup pending: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+        // The task is closed: its disposable reviewer-input copies are no longer needed. Other tasks keep theirs.
+        removeTaskReviewerInputCopies({ repoRoot, taskId });
+        removeTaskReviewCopies({ repoRoot, taskId });
+    } catch (error: unknown) {
+        console.warn(`Reviewer input copy cleanup pending: ${error instanceof Error ? error.message : String(error)}`);
     }
     for (const note of cleanupTaskValidationOutput(repoRoot, new Set([
         taskId, ...decomposedParentStatusSync.updated_task_ids

@@ -263,7 +263,7 @@ import {
             assert.ok(promptArtifactText.includes('- Matches current preflight: true'));
             assert.ok(promptArtifactText.includes('- Matches current compile gate: true'));
             assert.ok(promptArtifactText.includes('- Cycle binding valid: true'));
-            assert.ok(promptArtifactText.includes('do not rerun full tests.'));
+            assert.ok(promptArtifactText.includes('Do not duplicate a relevant current test run.'));
             assert.ok(promptArtifactText.includes('follow the focused-self-validation contract in this handoff'));
             assert.ok(promptArtifactText.includes('never invoke Garda or write task-owned validation logs'));
             assert.equal(promptArtifactText.includes('gate run-intermediate-command'), false);
@@ -1016,7 +1016,7 @@ import {
             assert.ok(promptArtifactText.includes('- Required before this review: yes'));
             assert.ok(promptArtifactText.includes('- Placement: after_compile_before_reviews'));
             assert.ok(promptArtifactText.includes('- Duration: 1m 30s (90000 ms)'));
-            assert.ok(promptArtifactText.includes('do not rerun full tests.'));
+            assert.ok(promptArtifactText.includes('Do not duplicate a relevant current test run.'));
             assert.ok(promptArtifactText.includes('follow the focused-self-validation contract in this handoff'));
             assert.equal(promptArtifactText.includes('gate run-intermediate-command'), false);
             fs.rmSync(repoRoot, { recursive: true, force: true });
@@ -1103,7 +1103,7 @@ import {
             assert.equal(result.full_suite_validation?.artifact_freshness, 'current');
 
             const promptArtifactText = fs.readFileSync(outputPath.replace(/\.json$/, '.md'), 'utf8');
-            assert.ok(promptArtifactText.includes('current review-ready full-suite evidence already covers this review'));
+            assert.ok(promptArtifactText.includes('The configured test command passed for this cycle; this does not prove it covers the task.'));
             assert.ok(promptArtifactText.includes('follow the focused-self-validation contract in this handoff'));
             assert.equal(promptArtifactText.includes('gate run-intermediate-command'), false);
             fs.rmSync(repoRoot, { recursive: true, force: true });

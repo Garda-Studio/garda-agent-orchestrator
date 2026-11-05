@@ -423,4 +423,33 @@ describe('cli/commands/gates doc-impact', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
+    it('refuses a corrupt or non-object preflight with a typed refusal that names next-step and records nothing', () => {
+        const repoRoot = createTempRepo();
+        const taskId = 'T-903';
+        seedTaskQueue(repoRoot, taskId);
+        seedInitAnswers(repoRoot);
+        const preflightPath = writePreflight(repoRoot, taskId);
+        const eventsPath = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'task-events', taskId + '.jsonl');
+        const artifactPath = path.join(getReviewsRoot(repoRoot), taskId + '-doc-impact.json');
+        try {
+            for (const [content, reason] of [['{corrupt', /corrupt \(invalid JSON\)/u], ['null', /not a JSON object/u], ['[]', /not a JSON object/u]] as const) {
+                fs.writeFileSync(path.resolve(repoRoot, preflightPath), content, 'utf8');
+                const events = fs.existsSync(eventsPath) ? fs.readFileSync(eventsPath, 'utf8') : null;
+                const result = runDocImpactGateCommand({ repoRoot, taskId, preflightPath, decision: 'NO_DOC_UPDATES',
+                    behaviorChanged: false, changelogUpdated: false, rationale: 'Internal cleanup only.', emitMetrics: false });
+                assert.equal(result.exitCode, EXIT_GATE_FAILURE, content);
+                assert.equal(result.outputLines[0], 'DOC_IMPACT_GATE_REFUSED', content);
+                const output = result.outputLines.join('\n');
+                assert.match(output, reason);
+                assert.match(output, /Nothing was recorded and the preflight was not rebuilt\./u);
+                assert.match(output, /Recovery: run next-step for task 'T-903'/u);
+                assert.doesNotMatch(output, /\n\s+at /u, 'No stack trace');
+                assert.equal(fs.existsSync(artifactPath), false, 'No doc-impact artifact');
+                assert.equal(fs.existsSync(eventsPath) ? fs.readFileSync(eventsPath, 'utf8') : null, events, 'No task event');
+            }
+        } finally {
+            fs.rmSync(repoRoot, { recursive: true, force: true });
+        }
+    });
+
 });

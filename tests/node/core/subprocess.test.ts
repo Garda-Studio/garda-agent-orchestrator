@@ -963,7 +963,7 @@ describe('shutdown cleanup concurrency', () => {
         }
     });
 
-    it('prevents simultaneous Windows child timeouts from launching one helper per child', async () => {
+    it('prevents simultaneous Windows child timeouts from launching one helper per child', async (context) => {
         if (process.platform !== 'win32') return;
         const mutableChildProcess = require('node:child_process') as typeof childProcess;
         const originalSpawn = mutableChildProcess.spawn;
@@ -971,7 +971,8 @@ describe('shutdown cleanup concurrency', () => {
         const fakeChildren: childProcess.ChildProcess[] = [];
         const pendingResults: Array<Promise<unknown>> = [];
         const helperCallbacks: Array<(error: Error | null, stdout: string, stderr: string) => void> = [];
-        const helperTargetCounts: number[] = [];
+        const helperTargets: string[][] = [];
+        let releaseHelpers = false;
 
         try {
             (mutableChildProcess as any).spawn = function () {
@@ -988,22 +989,23 @@ describe('shutdown cleanup concurrency', () => {
             };
             (mutableChildProcess as any).execFile = function (...invocation: any[]) {
                 const options = invocation[2] as { env?: NodeJS.ProcessEnv };
-                helperTargetCounts.push(
-                    (options.env?.GARDA_PROCESS_TREE_TARGETS ?? '').split(';').filter(Boolean).length
-                );
-                helperCallbacks.push(invocation[3]);
+                helperTargets.push((options.env?.GARDA_PROCESS_TREE_TARGETS ?? '').split(';').filter(Boolean));
+                const callback = invocation[3] as (error: Error | null, stdout: string, stderr: string) => void;
+                if (releaseHelpers) queueMicrotask(() => callback(null, '1\n', ''));
+                else helperCallbacks.push(callback);
                 return new EventEmitter();
             };
 
-            // The timeout must exceed the time needed to start every fake child so all timers really
-            // fire together; with 10 ms a slow runner split them across two drains.
+            // Expire all timers in the same turn, independently of how long child setup takes.
+            context.mock.timers.enable({ apis: ['setTimeout'] });
             for (let index = 0; index < SHUTDOWN_CLEANUP_CONCURRENCY * 3; index += 1) {
                 pendingResults.push(spawnStreamed('mock-command', [], { timeoutMs: 200 }));
             }
-            await new Promise((resolve) => setTimeout(resolve, 400));
+            context.mock.timers.tick(200);
+            await new Promise((resolve) => setImmediate(resolve));
             assert.deepEqual(
-                helperTargetCounts,
-                [fakeChildren.length],
+                helperTargets.map((targets) => targets.map((target) => target.split(',')[0])),
+                [fakeChildren.map((child) => String(child.pid))],
                 'simultaneous child timeouts were not coalesced into one bounded helper launch'
             );
 
@@ -1011,9 +1013,13 @@ describe('shutdown cleanup concurrency', () => {
             for (const child of fakeChildren) child.emit('close', 1, 'SIGKILL');
             await Promise.all(pendingResults);
         } finally {
-            for (const callback of helperCallbacks) callback(null, '0\n', '');
+            // A failed assertion must not leave a helper drain running into the next test.
+            releaseHelpers = true;
+            for (const callback of helperCallbacks.splice(0)) callback(null, '1\n', '');
             for (const child of fakeChildren) child.emit('close', 1, 'SIGKILL');
             await Promise.allSettled(pendingResults);
+            await new Promise((resolve) => setImmediate(resolve));
+            context.mock.timers.reset();
             (mutableChildProcess as any).spawn = originalSpawn;
             (mutableChildProcess as any).execFile = originalExecFile;
         }
@@ -1054,7 +1060,7 @@ describe('shutdown cleanup concurrency', () => {
                 const options = invocation[2] as { env?: NodeJS.ProcessEnv };
                 helperEnvironments.push(options.env ?? {});
                 const callback = invocation[3] as (error: Error | null, stdout: string, stderr: string) => void;
-                queueMicrotask(() => callback(null, '0\n', ''));
+                queueMicrotask(() => callback(null, '1\n', ''));
                 return new EventEmitter();
             };
 
@@ -1068,13 +1074,17 @@ describe('shutdown cleanup concurrency', () => {
 
             signalHandler('SIGTERM');
             await new Promise((resolve) => setImmediate(resolve));
+            for (const child of fakeChildren) child.emit('close', 1, 'SIGKILL');
+            assert.ok(cleanup, 'coordinator should expose bounded child cleanup');
+            await cleanup;
 
             assert.ok(helperEnvironments.length > 1, 'oversized target registry was not chunked');
-            assert.equal(
-                helperEnvironments.reduce(function (count, environment) {
-                    return count + (environment.GARDA_PROCESS_TREE_TARGETS ?? '').split(';').filter(Boolean).length;
-                }, 0),
-                childCount,
+            assert.deepEqual(
+                helperEnvironments.flatMap((environment) => (
+                    (environment.GARDA_PROCESS_TREE_TARGETS ?? '').split(';').filter(Boolean)
+                        .map((target) => target.split(',')[0])
+                )),
+                fakeChildren.map((child) => String(child.pid)),
                 'chunked helper launches did not receive every admitted child identity'
             );
             for (const environment of helperEnvironments) {
@@ -1090,13 +1100,11 @@ describe('shutdown cleanup concurrency', () => {
                 );
             }
 
-            for (const child of fakeChildren) child.emit('close', 1, 'SIGKILL');
-            assert.ok(cleanup, 'coordinator should expose bounded child cleanup');
-            await cleanup;
             await Promise.all(pendingResults);
         } finally {
             for (const child of fakeChildren) child.emit('close', 1, 'SIGKILL');
             await Promise.allSettled(pendingResults);
+            if (cleanup) await cleanup;
             if (originalInheritedProbe === undefined) delete process.env[inheritedProbeName];
             else process.env[inheritedProbeName] = originalInheritedProbe;
             dispose();

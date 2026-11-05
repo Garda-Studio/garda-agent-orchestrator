@@ -101,6 +101,8 @@ export interface NextStepReviewCycleAutoSplitPrompt {
 export interface ReviewCycleGuardReadEvaluationResult {
     evaluation: ReviewCycleGuardEvaluation;
     latestFailedReview: NextStepReviewCycleLatestFailedReview | null;
+    /** Lanes whose current recorded result lost its immutable snapshot: lost evidence of that review only. */
+    lostCurrentResultReviewTypes?: string[];
 }
 
 export interface ReviewCycleGuardReadAttempt {
@@ -118,6 +120,7 @@ export interface ReviewCycleGuardReadResult {
     attempts: ReviewCycleGuardReadAttempt[];
     timelineValid: boolean;
     latestFailedReview: NextStepReviewCycleLatestFailedReview | null;
+    lostCurrentResultReviewTypes: string[];
 }
 
 export interface ReviewCycleArtifactVerdictResult {

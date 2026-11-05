@@ -109,9 +109,13 @@ export function ensureContainedDirectory(
     let current = binding.root;
     for (const component of relative ? relative.split(path.sep) : []) {
         current = path.join(current, component);
-        assertExistingPathIdentity(binding);
         const created = !lstatIfPresent(current);
-        if (created) fs.mkdirSync(current);
+        if (created) {
+            // Re-inspecting the whole bound chain, including components created so far, is only needed
+            // right before a mutation; the final assertion below covers the traversal without mutation.
+            assertExistingPathIdentity(binding);
+            fs.mkdirSync(current);
+        }
         const stat = lstatFileIdentitySync(current);
         if (!stat.isDirectory() || stat.isSymbolicLink()) {
             throw new Error(`Destination parent is not a directory: ${current}`);
@@ -143,8 +147,10 @@ function writeTempAndReplace(
     try {
         writeTemp(tempPath);
         assertExistingPathIdentity(tempBinding);
-        bindContainedDestination(root, tempPath);
         if (preserveExistingMode && existing?.isFile()) {
+            // chmod follows links, so the temporary file is inspected first; without it the binding below
+            // inspects the same path with nothing in between.
+            bindContainedDestination(root, tempPath);
             fs.chmodSync(tempPath, existing.mode & 0o777);
         }
         const readyTemp = bindContainedDestination(root, tempPath);
@@ -185,6 +191,11 @@ export function copyContainedFile(
         const observed = lstatFileIdentitySync(sourcePath);
         if (observed.dev !== source.dev || observed.ino !== source.ino || observed.nlink !== 1) {
             throw new Error(`Copy source identity changed: ${sourcePath}`);
+        }
+        // Windows CopyFile keeps the source modification time; POSIX copies stamp the copy time.
+        // Keep the source time everywhere so reproducible archive times survive a bundle sync.
+        if (fs.lstatSync(tempPath).mtimeMs !== observed.mtimeMs) {
+            fs.utimesSync(tempPath, observed.atimeMs / 1000, observed.mtimeMs / 1000);
         }
     }, false, onReplaced);
 }
@@ -268,6 +279,16 @@ function assertRemovalMountBoundary(
     if (!stat) throw new Error(`Cleanup destination disappeared during mount inspection: ${candidate}`);
     if (stat.dev !== rootDevice || mountPoints.has(removalKey(candidate))) {
         throw new Error(`Refusing cleanup across mounted directory boundary: ${candidate}`);
+    }
+}
+
+/** Check ancestors as well as the entry before incrementally traversing a removal tree. */
+export function assertBoundContainedRemovalBoundary(binding: ContainedDestination): void {
+    assertContainedDestination(binding);
+    const mountPoints = mountedDirectoryPaths();
+    const rootDevice = binding.existing[0].dev;
+    for (const entry of binding.existing.slice(1)) {
+        assertRemovalMountBoundary(entry.path, rootDevice, mountPoints);
     }
 }
 

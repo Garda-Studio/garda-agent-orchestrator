@@ -2,7 +2,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const BUILD_ROOT_LOCK_TIMEOUT_MS = 120000;
+// Outlasts the stale window, so a waiter survives a slow peer build and can still reclaim a dead owner's lock.
+const BUILD_ROOT_LOCK_TIMEOUT_MS = 20 * 60 * 1000;
 const BUILD_ROOT_LOCK_METADATA_GRACE_MS = 30000;
 const BUILD_ROOT_LOCK_STALE_MS = 15 * 60 * 1000;
 const BUILD_ROOT_LOCK_BACKOFF_BASE_MS = 50;

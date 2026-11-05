@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { withPackageRootLock } from './package-root-lock';
 import { readPackedTarball, type PackedFile, type PackedTarball } from './package-surface-tar';
 import {
     PACKAGE_SURFACE_LIFECYCLE_SCRIPTS,
@@ -441,20 +442,45 @@ export function installedPackageBytes(directory: string): number {
     return bytes;
 }
 
+/**
+ * Builds the publish runtime, materializes the legacy compatibility file, packs and removes the file again while no other
+ * process reads or packs the same repository root, so that a concurrent reader never lists the transient file.
+ */
+function packCurrentSurface(repoRoot: string, npmInvocation: { command: string; argsPrefix: string[] }, scratch: string): string {
+    return withPackageRootLock(repoRoot, () => {
+        let stdout = '';
+        let packError: unknown = null;
+        try {
+            preparePackageSurface(repoRoot);
+            stdout = runRequiredProcess(
+                repoRoot,
+                'npm pack',
+                npmInvocation.command,
+                [...npmInvocation.argsPrefix, 'pack', '--pack-destination', scratch, '--json', '--silent', '--ignore-scripts']
+            );
+        } catch (error: unknown) {
+            packError = error;
+        }
+        try {
+            removePackageSurfaceCompatibilityFile(repoRoot);
+        } catch (cleanupError: unknown) {
+            if (packError instanceof Error) {
+                throw new Error(`${packError.message}\n${String(cleanupError)}`);
+            }
+            throw cleanupError;
+        }
+        if (packError !== null) {
+            throw packError;
+        }
+        return stdout;
+    });
+}
+
 function runNpmPack(repoRoot: string): PackageSurfaceArtifact {
     const npmInvocation = resolveNpmInvocation();
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'gao-package-surface-'));
-    let artifact: PackageSurfaceArtifact | null = null;
-    let packError: unknown = null;
     try {
-        preparePackageSurface(repoRoot);
-        const stdout = runRequiredProcess(
-            repoRoot,
-            'npm pack',
-            npmInvocation.command,
-            [...npmInvocation.argsPrefix, 'pack', '--pack-destination', scratch, '--json', '--silent', '--ignore-scripts']
-        );
-        const report = parseNpmPackReport(stdout);
+        const report = parseNpmPackReport(packCurrentSurface(repoRoot, npmInvocation, scratch));
         if (path.basename(report.filename) !== report.filename || !report.filename.endsWith('.tgz')) {
             throw new Error(`npm pack reported an unsafe tarball filename: ${report.filename}`);
         }
@@ -473,31 +499,10 @@ function runNpmPack(repoRoot: string): PackageSurfaceArtifact {
             throw new Error(`Offline install omitted the packed package: ${report.name}`);
         }
         const installedSizeBytes = installedPackageBytes(path.join(installRoot, 'node_modules'));
-        artifact = buildPackageSurfaceArtifact(tarball, report, installedSizeBytes);
-    } catch (error: unknown) {
-        packError = error;
-    }
-    let cleanupError: unknown = null;
-    try {
-        removePackageSurfaceCompatibilityFile(repoRoot);
-    } catch (error: unknown) {
-        cleanupError = error;
+        return buildPackageSurfaceArtifact(tarball, report, installedSizeBytes);
     } finally {
         fs.rmSync(scratch, { recursive: true, force: true });
     }
-    if (cleanupError !== null) {
-        if (packError instanceof Error) {
-            throw new Error(`${packError.message}\n${String(cleanupError)}`);
-        }
-        throw cleanupError;
-    }
-    if (packError !== null) {
-        throw packError;
-    }
-    if (artifact === null) {
-        throw new Error('npm pack completed without a package-surface artifact.');
-    }
-    return artifact;
 }
 
 export function collectCurrentPackageSurface(repoRoot: string): PackageSurfaceArtifact {

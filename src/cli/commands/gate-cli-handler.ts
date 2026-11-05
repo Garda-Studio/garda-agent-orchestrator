@@ -1,4 +1,4 @@
-import { parseOptions } from './cli-helpers';
+import { parseGateOptions as parseOptions } from './gate-reset-preflight';
 import type { ParsedOptionsRecord } from './shared-command-utils';
 
 export type GateOptionDefinitions = Record<string, {
@@ -24,6 +24,8 @@ interface GateCliHandlerConfig<TCommandOptions, TResult> {
     readonly parseConfig?: {
         readonly allowPositionals?: boolean;
         readonly maxPositionals?: number;
+        readonly allowResetPreflight?: boolean;
+        readonly defaultPreflightForTask?: boolean;
     };
     readonly skipParsing?: boolean;
     readonly mapOptions?: (parsed: ParsedGateArguments) => TCommandOptions;

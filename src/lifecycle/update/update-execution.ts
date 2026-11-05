@@ -23,6 +23,7 @@ import { restoreRollbackSnapshot } from '../common';
 import { getLiveVersionPayload, type ResolvedUpdateSources } from './update-source';
 import { readPreservableCompileGateCommandFromFile } from '../agent-init/contract-migrations';
 import { captureWorkflowConfigMigration, recordWorkflowConfigMigration } from '../../core/workflow-config-migration';
+import { traceUpdateProgress } from './update-progress';
 
 export interface InstallRunnerOptions {
     targetRoot: string;
@@ -274,6 +275,7 @@ export function executeUpdatePipelineStages(options: {
 
     try {
         currentStage = 'INSTALL';
+        traceUpdateProgress('lifecycle:install');
         if (installRunner) {
             installRunner({
                 targetRoot: normalizedTarget,
@@ -307,6 +309,7 @@ export function executeUpdatePipelineStages(options: {
             manifestStatus = 'SKIPPED_DRY_RUN';
         } else {
             currentStage = 'MATERIALIZATION';
+            traceUpdateProgress('lifecycle:materialization');
             if (materializationRunner) {
                 const materializationResult = materializationRunner({
                     targetRoot: normalizedTarget,
@@ -374,6 +377,7 @@ export function executeUpdatePipelineStages(options: {
             materializationStatus = 'PASS';
 
             currentStage = 'CONTRACT_MIGRATIONS';
+            traceUpdateProgress('lifecycle:contract-migrations');
             if (contractMigrationRunner) {
                 const migResult = contractMigrationRunner({
                     rootPath: normalizedTarget,
@@ -387,6 +391,7 @@ export function executeUpdatePipelineStages(options: {
             }
 
             currentStage = 'VERIFY';
+            traceUpdateProgress('lifecycle:verify');
             if (skipVerify) {
                 verifyStatus = 'SKIPPED';
             } else if (verifyRunner) {
@@ -401,6 +406,7 @@ export function executeUpdatePipelineStages(options: {
             }
 
             currentStage = 'MANIFEST_VALIDATION';
+            traceUpdateProgress('lifecycle:manifest-validation');
             if (skipManifestValidation) {
                 manifestStatus = 'SKIPPED';
             } else if (manifestRunner) {
@@ -411,6 +417,7 @@ export function executeUpdatePipelineStages(options: {
             }
 
             currentStage = 'INVARIANT_CHECK';
+            traceUpdateProgress('lifecycle:invariant-check');
             const invariantResult = validateBundleInvariants(
                 path.join(normalizedTarget, resolveBundleName()),
                 expectedInvariantPaths

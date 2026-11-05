@@ -6,6 +6,7 @@ import { withLifecycleOperationLock } from '../lock/lifecycle-lock';
 import { runGc } from '../cleanup/cleanup-orchestration';
 import { loadRuntimeRetentionPolicy, resolveRuntimeRetentionPolicyConfigPath } from './runtime-retention-policy';
 import type { GcResult } from '../cleanup/cleanup-types';
+import { pruneNodeCompileCache, type CompileCachePruneOptions, type CompileCachePruneResult } from './node-compile-cache-maintenance';
 import {
     runScheduledAutoBackupMaintenance,
     type ScheduledAutoBackupResult
@@ -22,6 +23,7 @@ export interface DailyRetentionMaintenanceOptions {
     targetRoot: string;
     bundleRoot: string;
     now?: Date;
+    compileCache?: CompileCachePruneOptions;
 }
 
 export interface DailyRetentionMaintenanceResult {
@@ -49,6 +51,7 @@ export interface DailyRetentionMaintenanceResult {
         selected_task_limit: number;
     };
     scheduled_backup?: ScheduledAutoBackupResult;
+    compile_cache?: CompileCachePruneResult;
 }
 
 function pad2(value: number): string {
@@ -77,7 +80,13 @@ function readExistingSuccessfulSentinel(reportPath: string): boolean {
 
 function writeMaintenanceReport(reportPath: string, result: DailyRetentionMaintenanceResult): void {
     fs.mkdirSync(path.dirname(reportPath), { recursive: true });
-    writeFileAtomically(reportPath, JSON.stringify(result, null, 2) + '\n', { encoding: 'utf8' });
+    // The daily sentinel must succeed independently of advisory cache diagnostics.
+    writeFileAtomically(reportPath, JSON.stringify({ ...result, compile_cache: undefined }, null, 2) + '\n', { encoding: 'utf8' });
+    if (result.compile_cache) {
+        try {
+            writeFileAtomically(reportPath, JSON.stringify(result, null, 2) + '\n', { encoding: 'utf8' });
+        } catch { /* Keep the successful sentinel and return diagnostics in memory. */ }
+    }
 }
 
 function summarizeGcResult(gcResult: GcResult, selectedTaskLimit: number): NonNullable<DailyRetentionMaintenanceResult['gc_result']> {
@@ -140,12 +149,21 @@ export function runDailyRetentionMaintenance(
     }
 
     if (readExistingSuccessfulSentinel(base.report_path)) {
-        return {
+        const skipped: DailyRetentionMaintenanceResult = {
             ...base,
             status: 'SKIPPED_ALREADY_RAN',
             skipped_reason: 'daily_sentinel_present',
             scheduled_backup: runScheduledBackupForDailyMaintenance(options, localDate)
         };
+        try {
+            withLifecycleOperationLock(options.targetRoot, 'daily-retention-cache-trash', () => {
+                skipped.lock_acquired = true;
+                skipped.compile_cache = pruneNodeCompileCache({
+                    ...options.compileCache, now, dryRun: base.dry_run, trashOnly: true, ignoreThrottle: false
+                });
+            });
+        } catch { /* A busy lifecycle lock must not change the daily sentinel result. */ }
+        return skipped;
     }
 
     try {
@@ -156,7 +174,10 @@ export function runDailyRetentionMaintenance(
                     status: 'SKIPPED_ALREADY_RAN',
                     lock_acquired: true,
                     skipped_reason: 'daily_sentinel_present_after_lock',
-                    scheduled_backup: runScheduledBackupForDailyMaintenance(options, localDate)
+                    scheduled_backup: runScheduledBackupForDailyMaintenance(options, localDate),
+                    compile_cache: pruneNodeCompileCache({
+                        ...options.compileCache, now, dryRun: base.dry_run, trashOnly: true, ignoreThrottle: false
+                    })
                 };
             }
 
@@ -183,7 +204,10 @@ export function runDailyRetentionMaintenance(
                 skipped_reason: null,
                 error: status === 'FAILED' ? `retention maintenance gc result was ${gcResult.result}` : null,
                 gc_result: gcSummary,
-                scheduled_backup: runScheduledBackupForDailyMaintenance(options, localDate)
+                scheduled_backup: runScheduledBackupForDailyMaintenance(options, localDate),
+                compile_cache: pruneNodeCompileCache({
+                    ...options.compileCache, now, dryRun: base.dry_run, ignoreThrottle: false, trashOnly: false
+                })
             };
             writeMaintenanceReport(base.report_path, result);
             return result;

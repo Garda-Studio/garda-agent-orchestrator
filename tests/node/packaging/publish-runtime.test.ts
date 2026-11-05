@@ -7,6 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { getRepoRoot } from '../../../scripts/node-foundation/build';
+import { withPackageRootLock } from '../../../scripts/node-foundation/release-validation/package-root-lock';
 import {
     extractManagedBlockFromContent,
     getTaskQueueRowsFromManagedBlock,
@@ -68,7 +69,10 @@ function copyPublishedPackageSurface(sourceRoot: string, packageRoot: string) {
 }
 
 function copyBuildFixture(repoRoot: string, fixtureRoot: string) {
-    copyPathSet(repoRoot, fixtureRoot, loadBuildFixtureItems(repoRoot));
+    // The package-surface measurement creates and removes template/CLAUDE.md in the shared repository root.
+    withPackageRootLock(repoRoot, () => {
+        copyPathSet(repoRoot, fixtureRoot, loadBuildFixtureItems(repoRoot));
+    });
 
     const realNodeModules = path.join(repoRoot, 'node_modules');
     const fixtureNodeModules = path.join(fixtureRoot, 'node_modules');

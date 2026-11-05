@@ -112,8 +112,13 @@ test('bounded mode matrix admits leaf-test and local-code repairs and determinis
     for (const category of policy.force_full_categories) {
         assert.equal(assess({ category }).mode, 'FULL', category);
     }
+    const owners: Record<string, string> = { api_contract: 'api', auth_or_permission: 'security', database: 'db',
+        dependency: 'dependency', infrastructure: 'infra', lockfile: 'dependency', schema_or_migration: 'db',
+        secret: 'security', security: 'security' };
     for (const signal of REVIEW_REMEDIATION_PROTECTED_BOUNDARY_SIGNALS) {
-        assert.equal(assess({ protectedBoundarySignals: [signal] }).mode, 'FULL', signal);
+        const assessment = assess({ protectedBoundarySignals: [signal] });
+        assert.equal(assessment.mode, owners[signal] ? 'DELTA' : 'FULL', signal);
+        assert.deepEqual(assessment.full_review_types, owners[signal] ? [owners[signal]] : [], signal);
     }
 });
 
@@ -129,9 +134,13 @@ test('policy migration surface permits explicit disables and custom lanes while 
     unsupported.delta_eligible_review_types = ['custom_lane'];
     assert.ok(getReviewRemediationModePolicyViolations(unsupported).some((entry) => entry.includes('unsupported')));
 
+    const custom = structuredClone(policy);
+    custom.delta_eligible_review_types = ['custom-lane'];
+    assert.deepEqual(getReviewRemediationModePolicyViolations(custom), []);
+
     const oversized = structuredClone(policy);
-    oversized.max_delta_changed_lines = 401;
-    assert.ok(getReviewRemediationModePolicyViolations(oversized).some((entry) => entry.includes('safety ceiling 400')));
+    oversized.max_delta_changed_lines = 241;
+    assert.ok(getReviewRemediationModePolicyViolations(oversized).some((entry) => entry.includes('safety ceiling 240')));
 });
 
 test('shipped and materialized workspace profiles expose the same explicit conservative policy', () => {

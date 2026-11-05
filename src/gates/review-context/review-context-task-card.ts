@@ -1,6 +1,8 @@
-import { readReviewValidationBytes, readQualityArtifactStat } from './review-validation-invocation';
+import { readReviewValidationBytes, readQualityArtifactStat, readReviewValidationNode } from './review-validation-invocation';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { readInvocationPathObservation } from '../../core/invocation-file-observation';
+import { createInvocationReadMemoKey } from '../../core/invocation-read-observation';
 import { stringSha256 } from '../../gate-runtime/hash';
 import { isPathRealpathInsideRoot } from '../shared/helpers';
 
@@ -11,10 +13,22 @@ export interface ReviewTaskCard {
     acceptance_criteria: string[];
 }
 
+const TASK_CARD = createInvocationReadMemoKey<ReviewTaskCard | null>('review-task-card');
+
 /** Only explicit task-id links in TASK.md may supply a local task card. */
 export function readReviewTaskCard(repoRoot: string, taskId: string | null): ReviewTaskCard | null {
+    if (!taskId) return null;
+    return readReviewValidationNode(TASK_CARD, () => [path.resolve(repoRoot), taskId],
+        () => readReviewTaskCardUncached(repoRoot, taskId));
+}
+
+function readReviewTaskCardUncached(repoRoot: string, taskId: string): ReviewTaskCard | null {
     const queue = path.join(repoRoot, 'TASK.md');
-    if (!taskId || !fs.existsSync(queue)) return null;
+    // Bind absence too, and reuse an observed regular file instead of probing it a second time.
+    const observed = readInvocationPathObservation(queue);
+    const observedRegular = observed && 'value' in observed.stat && observed.stat.value.isFile()
+        && 'value' in observed.targetStat && observed.targetStat.value.isFile();
+    if (!observedRegular && !fs.existsSync(queue)) return null;
     const links = [...readReviewValidationBytes(queue).toString('utf8').matchAll(/\[([^\]]+)\]\(([^)]+)\)/gu)]
         .filter(match => match[1] === taskId).map(match => match[2]);
     const targets = [...new Set(links)];
@@ -29,7 +43,7 @@ export function readReviewTaskCard(repoRoot: string, taskId: string | null): Rev
     if (!isPathRealpathInsideRoot(file, repoRoot) || readQualityArtifactStat(file).size > 256 * 1024)
         throw new Error('Missing, external or oversized linked task card for ' + taskId);
     const bytes = readReviewValidationBytes(file).toString('utf8');
-    const lines = bytes.split(/\r?\n/u);
+    const lines = bytes.split(/\r\n?|\n/u);
     const starts = lines.flatMap((line, index) => {
         const heading = /^(#{1,6})\s+(.+)$/u.exec(line);
         if (!heading) return [];

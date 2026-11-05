@@ -1,11 +1,15 @@
 import * as fs from 'node:fs';
 import { getFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
 import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { inspectFullSuiteReports, type FullSuiteReportAttempt } from '../full-suite/full-suite-report-evidence';
 import { readBoundedTaskPlanFile } from '../../core/task-plan-read';
 import { type FullSuiteValidationPlacement } from '../../core/workflow-config';
 import { isFullSuiteNotRequiredForDocsOnlyScope } from '../full-suite/full-suite-validation-results';
 import { collectOrderedTimelineEvents } from '../completion/completion-evidence';
+import { inspectTaskEventFile } from '../../gate-runtime/task-events';
+import { readAuthenticatedCompileReplay } from '../review/review-artifact-recovery';
+import { readReviewValidationBytes } from './review-validation-invocation';
 import {
     loadFullSuiteValidationConfig,
     type FullSuiteValidationResult
@@ -166,6 +170,69 @@ function formatFullSuiteEvidenceReference(
         `status=${evidence.status || 'missing'}, freshness=${evidence.artifact_freshness || 'missing'}, ` +
         `cycle_binding_valid=${evidence.cycle_binding_valid == null ? 'unknown' : String(evidence.cycle_binding_valid)}` +
         `${evidence.mismatch_reason ? `, mismatch_reason='${evidence.mismatch_reason}'` : ''}`;
+}
+
+/** Accept changed suite bytes only when the new passing result was published by the gate. */
+function isEquivalentRebuiltFullSuite(options: {
+    repoRoot: string;
+    taskId: string | null;
+    previous: ReviewContextFullSuiteValidationEvidence;
+    current: ReviewContextFullSuiteValidationEvidence;
+}): boolean {
+    const { previous, current, repoRoot, taskId } = options;
+    if (!taskId || previous.status !== 'PASSED' || current.status !== 'PASSED'
+        || previous.exit_code !== 0 || current.exit_code !== 0
+        || previous.timed_out !== false || current.timed_out !== false
+        || !previous.available || !current.available
+        || previous.artifact_freshness !== 'current' || current.artifact_freshness !== 'current'
+        || previous.cycle_binding_valid !== true || current.cycle_binding_valid !== true
+        || !previous.artifact_sha256 || !current.artifact_sha256
+        || !previous.command || previous.command !== current.command
+        || previous.enabled !== true || current.enabled !== true
+        || previous.placement !== current.placement
+        || !previous.cycle_binding || !current.cycle_binding
+        || !isDeepStrictEqual(previous.violations, current.violations)
+        || !isDeepStrictEqual(previous.warnings, current.warnings)) {
+        return false;
+    }
+    const timelinePath = joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${taskId}.jsonl`));
+    const sameCycle = isDeepStrictEqual(previous.cycle_binding, current.cycle_binding);
+    if (!sameCycle) {
+        if (previous.cycle_binding.preflight_path !== current.cycle_binding.preflight_path
+            || !previous.cycle_binding.preflight_sha256
+            || previous.cycle_binding.preflight_sha256 !== current.cycle_binding.preflight_sha256
+            || !taskCycleScopeBindingsMatch(previous.cycle_binding, current.cycle_binding)) return false;
+        const replay = readAuthenticatedCompileReplay(timelinePath, taskId);
+        if (!replay?.timestamps.includes(previous.cycle_binding.compile_gate_timestamp || '')
+            || replay.timestamps.at(-1) !== current.cycle_binding.compile_gate_timestamp) return false;
+    }
+    let latest: Readonly<Record<string, unknown>> | null = null;
+    let previousNativeResult = false;
+    const inspection = inspectTaskEventFile(timelinePath, taskId, {
+        onIntegrityEvent: event => {
+            if (/^FULL_SUITE_VALIDATION_(?:PASSED|WARNED|FAILED|SKIPPED)$/u.test(String(event.event_type))) {
+                latest = event;
+            }
+            const details = asPlainRecord(event.details);
+            if (event.event_type === 'FULL_SUITE_VALIDATION_PASSED' && event.actor === 'gate' && event.outcome === 'PASS'
+                && details?.artifact_sha256 === previous.artifact_sha256
+                && normalizeNullablePath(details.artifact_path) === previous.artifact_path
+                && details.command === previous.command && details.exit_code === 0 && details.timed_out === false
+                && isDeepStrictEqual(details.cycle_binding, previous.cycle_binding)) previousNativeResult = true;
+        }
+    });
+    const event = latest as Readonly<Record<string, unknown>> | null;
+    const details = asPlainRecord(event?.details);
+    return inspection.status === 'PASS'
+        && (sameCycle || previousNativeResult)
+        && event?.event_type === 'FULL_SUITE_VALIDATION_PASSED'
+        && event.outcome === 'PASS'
+        && details?.artifact_sha256 === current.artifact_sha256
+        && normalizeNullablePath(details.artifact_path) === current.artifact_path
+        && details.command === current.command
+        && details.exit_code === 0
+        && details.timed_out === false
+        && isDeepStrictEqual(details.cycle_binding, current.cycle_binding);
 }
 
 export function readCurrentCompileGateEvidence(repoRoot: string, taskId: string | null): CurrentCompileGateEvidence {
@@ -378,7 +445,9 @@ export function getReviewContextFullSuiteValidationViolations(options: {
     }
     if (currentRequiresPreReviewBinding && !contextEvidence.artifact_sha256) {
         staleReasons.push('context full-suite artifact sha256 is missing');
-    } else if (currentRequiresPreReviewBinding && currentEvidence && contextEvidence.artifact_sha256 !== currentEvidence.artifact_sha256) {
+    } else if (currentRequiresPreReviewBinding && currentEvidence && contextEvidence.artifact_sha256 !== currentEvidence.artifact_sha256
+        && !isEquivalentRebuiltFullSuite({ repoRoot: options.repoRoot, taskId: options.taskId,
+            previous: contextEvidence, current: currentEvidence })) {
         staleReasons.push('context full-suite artifact sha256 does not match the current full-suite artifact');
     }
     const contextArtifactPath = contextEvidence.artifact_path == null
@@ -563,7 +632,7 @@ export function buildFullSuiteValidationEvidence(options: FullSuiteValidationEvi
         }
 
         if (cycleBindingValid && !docsOnlyExemption) {
-            const preflight = asPlainRecord(JSON.parse(fs.readFileSync(options.preflightPath, 'utf8')));
+            const preflight = asPlainRecord(JSON.parse(readReviewValidationBytes(options.preflightPath).toString('utf8')));
             const tests = Array.isArray(preflight?.changed_files) ? preflight.changed_files.map(String) : [];
             const exclusions = getFullSuiteTestSelectionViolations(options.repoRoot, fullSuiteValidationConfig.command, tests);
             if (exclusions.length) { cycleBindingValid = false; mismatchReason = exclusions.join(' '); }

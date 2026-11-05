@@ -419,6 +419,7 @@ export function buildReviewRemediationDeltaBase(options: {
     reviewType: string;
     reviewTreeStateSha256: string;
     changedFiles: readonly string[];
+    deferSnapshotPath?: (filePath: string) => boolean;
 }): ReviewRemediationDeltaBase {
     if (options.changedFiles.length > REVIEW_REMEDIATION_DELTA_MAX_SNAPSHOT_FILES) {
         throw new Error(
@@ -428,7 +429,10 @@ export function buildReviewRemediationDeltaBase(options: {
     const changedFiles = normalizeChangedFiles(options.changedFiles);
     let remainingSnapshotLines = REVIEW_REMEDIATION_DELTA_MAX_SNAPSHOT_LINES;
     let remainingSnapshotBytes = REVIEW_REMEDIATION_DELTA_MAX_SNAPSHOT_BYTES;
-    const entries = changedFiles.map((file) => {
+    const snapshotOrder = options.deferSnapshotPath
+        ? [...changedFiles.filter((file) => !options.deferSnapshotPath!(file)), ...changedFiles.filter(options.deferSnapshotPath)]
+        : changedFiles;
+    const entries = snapshotOrder.map((file) => {
         const built = buildEntry(options.repoRoot, file, remainingSnapshotLines, remainingSnapshotBytes);
         const entry = built.entry;
         remainingSnapshotLines -= entry.line_hashes?.length || 0;
@@ -437,7 +441,7 @@ export function buildReviewRemediationDeltaBase(options: {
             remainingSnapshotLines = 0;
         }
         return entry;
-    });
+    }).sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
     const base = {
         schema_version: REVIEW_REMEDIATION_DELTA_BASE_SCHEMA_VERSION,
         task_id: String(options.taskId || '').trim(),

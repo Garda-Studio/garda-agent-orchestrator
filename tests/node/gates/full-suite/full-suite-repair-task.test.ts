@@ -15,6 +15,13 @@ import {
 import {
     restoreFullSuiteRepairWip
 } from '../../../../src/gates/full-suite/full-suite-repair-task';
+import { hasFullSuiteRepairRestoreClearedEvidence, readSplitRequiredLatchEvidence } from '../../../../src/gates/next-step/next-step-split-required-latch';
+import { inspectTaskEventFile } from '../../../../src/gate-runtime/timeline/task-events-integrity';
+import { withTaskTimelineFileReadSnapshot } from '../../../../src/gate-runtime/timeline/task-timeline-read-snapshot';
+import { assertFullSuiteRepairParentWipPreserved } from '../../../../src/gates/parent-audit/parent-audit-full-suite-wip';
+import { readParentEvents } from '../../../../src/gates/parent-audit/parent-audit-auth';
+import { parentEventHash } from '../../../../src/gates/parent-audit/parent-audit-contract';
+import { computeTaskCriteriaBinding, hasTaskCriteriaChanged } from '../../../../src/gates/review-context/review-context-task-criteria-binding';
 import {
     acquireFilesystemLock,
     releaseFilesystemLock
@@ -310,6 +317,8 @@ describe('full-suite repair task materialization', () => {
 
     it('suspends staged, unstaged, and task-owned ignored scratch, then restores them', () => {
         const { repoRoot, preflightPath, fullSuitePath } = makeRepo();
+        const criteria = () => computeTaskCriteriaBinding({ repoRoot, taskId: TASK_ID, preflight: { task_intent: 'Repair the suite' } });
+        const beforeHandoff = criteria();
         const appPath = path.join(repoRoot, 'src', 'app.ts');
         fs.writeFileSync(appPath, 'export const value = 2;\n', 'utf8');
         runGit(repoRoot, ['add', 'src/app.ts']);
@@ -332,6 +341,16 @@ describe('full-suite repair task materialization', () => {
         assert.equal(materialized.status, 'MATERIALIZED', materialized.output_lines.join('\n'));
         assertOperatorNextActionOutput(materialized.output_lines, 'FULL_SUITE_REPAIR_TASK_MATERIALIZED');
         assert.ok(materialized.wip_manifest_path);
+        assert.equal(hasTaskCriteriaChanged(beforeHandoff, criteria()), false, 'the authenticated WIP note is bookkeeping');
+        const materializationBefore = fs.readFileSync(materialized.artifact_path, 'utf8');
+        try {
+            const altered = JSON.parse(materializationBefore) as Record<string, unknown>;
+            altered.wip_manifest_sha256 = '0'.repeat(64);
+            writeJson(materialized.artifact_path, altered);
+            assert.equal(hasTaskCriteriaChanged(beforeHandoff, criteria()), true, 'a changed handoff artifact fails closed');
+        } finally {
+            fs.writeFileSync(materialized.artifact_path, materializationBefore);
+        }
         assert.equal(normalizeNewlines(fs.readFileSync(appPath, 'utf8')), 'export const value = 1;\n');
         assert.equal(runGit(repoRoot, ['diff', '--name-only']).trim(), '');
         assert.equal(runGit(repoRoot, ['diff', '--name-only', '--cached']).trim(), '');
@@ -349,6 +368,15 @@ describe('full-suite repair task materialization', () => {
         assert.equal(readTaskQueueStatusToken(queue.rows.find(row => row.taskId === CHILD_TASK_ID)?.status ?? null), 'TODO');
         assert.match(fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8'), new RegExp(`\\| ${TASK_ID} \\| .*SPLIT_REQUIRED .*\\|`));
         markRepairChildDone(repoRoot);
+        const eventsRoot = path.join(repoRoot, 'garda-agent-orchestrator/runtime/task-events');
+        const latchEvidence = readSplitRequiredLatchEvidence({ eventsRoot, reviewsRoot: path.dirname(fullSuitePath), taskId: TASK_ID });
+        const clearance = { eventsRoot, taskId: TASK_ID, latchEvidence };
+        assert.equal(hasFullSuiteRepairRestoreClearedEvidence(clearance), false, 'Completed children alone cannot clear the latch');
+        const parentEvents = readParentEvents(repoRoot, TASK_ID);
+        const archiveContract = { task_id: TASK_ID, child_task_ids: CHILD_TASK_IDS,
+            decomposition_sha256: parentEventHash(parentEvents.find(event => event.event_type === 'SPLIT_REQUIRED_LATCHED')) };
+        assert.throws(() => assertFullSuiteRepairParentWipPreserved(repoRoot, archiveContract, parentEvents),
+            /no authenticated successful restore/u, 'Archive existence alone cannot certify restored parent WIP');
 
         const restored = restoreMaterializedWip({
             repoRoot,
@@ -358,6 +386,35 @@ describe('full-suite repair task materialization', () => {
 
         assert.equal(restored.status, 'RESTORED', restored.output_lines.join('\n'));
         assertOperatorNextActionOutput(restored.output_lines, 'FULL_SUITE_REPAIR_WIP_RESTORED');
+        assert.equal(hasFullSuiteRepairRestoreClearedEvidence(clearance), true,
+            'The native, bound WIP restore must resume its parent instead of reactivating its permanent latch');
+        assert.equal(assertFullSuiteRepairParentWipPreserved(repoRoot, archiveContract, readParentEvents(repoRoot, TASK_ID)), true);
+        const restoredManifest = JSON.parse(fs.readFileSync(materialized.wip_manifest_path!, 'utf8')) as {
+            patches: { unstaged: { path: string } }
+        };
+        const patchPath = path.resolve(repoRoot, restoredManifest.patches.unstaged.path);
+        const originalPatch = fs.readFileSync(patchPath);
+        try {
+            fs.appendFileSync(patchPath, 'archive corruption');
+            assert.throws(() => assertFullSuiteRepairParentWipPreserved(repoRoot, archiveContract, readParentEvents(repoRoot, TASK_ID)),
+                /byte count mismatch|sha256 mismatch/u, 'A restored event cannot excuse a changed WIP archive');
+        } finally { fs.writeFileSync(patchPath, originalPatch); }
+        assert.throws(() => assertFullSuiteRepairParentWipPreserved(repoRoot,
+            { ...archiveContract, child_task_ids: [CHILD_TASK_ID, TASK_ID + '-WRONG'] }, readParentEvents(repoRoot, TASK_ID)),
+        /bindings changed/u, 'The restored archive belongs to its exact native repair child set');
+        assert.equal(hasFullSuiteRepairRestoreClearedEvidence({ ...clearance, latchEvidence: { ...latchEvidence, guard_kind: 'review_cycle' } }), false);
+        assert.equal(hasFullSuiteRepairRestoreClearedEvidence({ ...clearance, latchEvidence: { ...latchEvidence, artifact_sha256: '0'.repeat(64) } }), false);
+        const timelinePath = path.join(eventsRoot, TASK_ID + '.jsonl');
+        withTaskTimelineFileReadSnapshot(timelinePath, () => {
+            assert.match(inspectTaskEventFile(timelinePath, TASK_ID).status, /^PASS/u);
+            assert.equal(hasFullSuiteRepairRestoreClearedEvidence(clearance), true,
+                'Effect execution can reuse a verified capture created before the invocation observation');
+        });
+        const originalTimeline = fs.readFileSync(timelinePath, 'utf8');
+        try {
+            fs.writeFileSync(timelinePath, originalTimeline.replace('FULL_SUITE_REPAIR_WIP_RESTORED', 'FULL_SUITE_REPAIR_WIP_TAMPERED'));
+            assert.equal(hasFullSuiteRepairRestoreClearedEvidence(clearance), false, 'An unauthenticated or corrupt restore cannot clear the latch');
+        } finally { fs.writeFileSync(timelinePath, originalTimeline); }
         assert.equal(normalizeNewlines(fs.readFileSync(appPath, 'utf8')), 'export const value = 3;\n');
         assert.match(runGit(repoRoot, ['diff', '--cached', '--', 'src/app.ts']), /\+export const value = 2;/);
         assert.match(runGit(repoRoot, ['diff', '--', 'src/app.ts']), /[-]export const value = 2;[\s\S]*[+]export const value = 3;/);

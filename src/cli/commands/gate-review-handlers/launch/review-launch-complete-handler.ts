@@ -22,11 +22,13 @@ import { readDependencyTimelineEvents } from '../result/review-dependency-timeli
 import { buildRecordReviewResultCommand } from './reviewer-handoff-support';
 import { isPlannedReviewerIdentity } from '../../../../gate-runtime/review/reviewer-identity-contract';
 import { writeFileAtomically } from '../../../../core/filesystem';
+import { preserveReviewerOutput } from '../../../../gates/review/review-output-copy';
 import { buildOperatorNextActionBlock } from '../../../../gates/shared/operator-action-output';
 import {
     getReviewerLaunchLaneReservationPath,
     withReviewerLaunchLaneTransaction
 } from './reviewer-launch-lane-transaction';
+import { bindReviewerHandoffInputsOrRecordRejection } from './reviewer-handoff-input-rejection';
 import {
     findMatchingReviewerLaunchCompletedEvent
 } from './review-launch-artifact-fields';
@@ -205,7 +207,7 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
         repoRoot
     });
     if (!fs.existsSync(contextPath) || !fs.statSync(contextPath).isFile()) {
-        throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}.`);
+        throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}. Run next-step to recover through fresh ordered reviews; do not reconstruct authenticated context by hand.`);
     }
     const { reviewerExecutionMode, reviewerIdentity } = parseReviewerIdentity(
         options,
@@ -271,17 +273,20 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
         contextPath,
         gateName: 'complete-reviewer-launch'
     });
-    const promptBinding = resolveReviewerPromptArtifactBinding({
+    const { promptBinding, handoffBindings } = await bindReviewerHandoffInputsOrRecordRejection({
         repoRoot,
+        taskId,
+        reviewType,
         contextPath,
-        reviewContext: parsedReviewContext,
-        gateName: 'complete-reviewer-launch'
-    });
-    const handoffBindings = resolveReviewerHandoffBindings({
-        repoRoot,
-        contextPath,
-        reviewContext: parsedReviewContext,
-        gateName: 'complete-reviewer-launch'
+        contextSha256,
+        gateName: 'complete-reviewer-launch',
+        reviewContext: parsedReviewContext
+    }, () => {
+        const bindingOptions = { repoRoot, contextPath, reviewContext: parsedReviewContext, gateName: 'complete-reviewer-launch' };
+        return {
+            promptBinding: resolveReviewerPromptArtifactBinding(bindingOptions),
+            handoffBindings: resolveReviewerHandoffBindings(bindingOptions)
+        };
     });
     const reviewTreeStateSha256 = getReviewTreeStateSha256(parsedReviewContext);
     const originalArtifactText = fs.readFileSync(launchArtifactPath, 'utf8');
@@ -498,6 +503,16 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
             launch_completed_at_utc: launchCompletedAtUtc
         };
     if (!recoveringPersistedCompletion) {
+        const outputPath = getStringField(completedArtifact, 'review_output_path', 'reviewOutputPath');
+        const outputCopy = outputPath ? preserveReviewerOutput({ repoRoot, taskId, reviewType, outputPath }) : null;
+        if (outputPath && !outputCopy && fs.existsSync(path.resolve(repoRoot, outputPath))) {
+            throw new Error('Cannot preserve the completed reviewer output at its bound task-owned path.');
+        }
+        if (outputCopy) {
+            completedArtifact.review_output_sha256 = outputCopy.sha256;
+            completedArtifact.review_output_source_mtime_utc = outputCopy.sourceMtimeUtc;
+            completedArtifact.review_output_source_mtime_ms = outputCopy.sourceMtimeMs;
+        }
         if (launchInputAttestation.artifactPath) {
             completedArtifact.launch_input_artifact_path = normalizePath(launchInputAttestation.artifactPath);
         }

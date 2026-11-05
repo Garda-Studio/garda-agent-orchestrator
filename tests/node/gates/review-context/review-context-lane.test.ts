@@ -185,6 +185,7 @@ describe('catalog-backed review context lane binding', () => {
             preflight: optionalPreflight,
             repoRoot: process.cwd()
         }), {
+            acceptanceCriteria: [],
             changedFiles: ['src/architecture.ts'],
             categoryIds: ['maintainability']
         });

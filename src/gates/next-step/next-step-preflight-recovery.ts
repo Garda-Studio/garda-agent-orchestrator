@@ -87,6 +87,11 @@ export interface CoherentCycleReadiness {
     ready: boolean;
     reason: string;
     command: string | null;
+    /**
+     * Set on a ready result when the latest preflight was refreshed in the original task entry after the only
+     * compile pass. That pass cannot anchor the refreshed preflight, so the compile route must run compile-gate again.
+     */
+    compilePassBeforePreflight?: { compileSequence: number; preflightSequence: number };
 }
 
 const COHERENT_CYCLE_BOUNDARY_EVENTS = new Set([
@@ -836,6 +841,8 @@ function isOriginalEntryImplementationRefresh(events: TimelineEventEntry[], pref
 export function readPendingPreflightRefresh(eventsRoot: string, taskId: string): {
     nextGate: 'load-rule-pack' | 'handshake-diagnostics' | 'shell-smoke-preflight' | 'classify-change' | 'restart-coherent-cycle';
     reason: string;
+    /** The latest coherent-cycle boundary; REVIEW_PHASE_STARTED means reviews of this cycle are under way. */
+    boundaryEventType?: string;
 } | null {
     const errors: string[] = [];
     const events = readOrderedRouteEvents(path.join(eventsRoot, `${taskId}.jsonl`), errors);
@@ -844,6 +851,7 @@ export function readPendingPreflightRefresh(eventsRoot: string, taskId: string):
     if (!boundary) return null;
     if (!isOriginalEntryImplementationRefresh(events, events[events.length - 1].sequence + 1)) {
         return {
+            boundaryEventType: boundary.event_type,
             nextGate: 'restart-coherent-cycle',
             reason: 'The pending workspace refresh follows a review, completion or re-entry boundary. Rebuild its diagnostic prefix and durable restart evidence together before reclassification.'
         };
@@ -947,6 +955,46 @@ export function readCoherentCycleReadiness(
             events,
             (entry) => entry.event_type === 'COMPILE_GATE_PASSED' && entry.sequence > latestPreflight.sequence
         );
+        if (latestBoundary?.event_type === 'IMPLEMENTATION_STARTED' && !latestCompilePass) {
+            if (!isOriginalEntryImplementationRefresh(events, latestPreflight.sequence)) {
+                // Re-entry still owes its durable restart receipt after the next compile, so compiling first would
+                // only be repeated by the restart. Recover through the real restart flow right away.
+                const compileEvidence = safeReadJson(path.join(reviewsRoot, `${taskId}-compile-gate.json`));
+                const taskModePayload = taskModePath ? safeReadJson(taskModePath) : null;
+                return {
+                    ready: false,
+                    reason: `Latest PREFLIGHT_CLASSIFIED (seq ${latestPreflight.sequence}) follows IMPLEMENTATION_STARTED ` +
+                        `(seq ${latestBoundary.sequence}), but no compile pass belongs to the refreshed preflight cycle. ` +
+                        'Run restart-coherent-cycle to rebuild ordered implementation and compile evidence before reviews or completion.',
+                    command: buildCoherentCycleRestartCommand(repoRoot, taskId, normalizePath(preflightPath), taskModePath,
+                        typeof compileEvidence?.commands_path === 'string' && compileEvidence.commands_path.trim()
+                            ? compileEvidence.commands_path.trim() : getDefaultCommandsPath(repoRoot),
+                        typeof compileEvidence?.output_filters_path === 'string' && compileEvidence.output_filters_path.trim()
+                            ? compileEvidence.output_filters_path.trim() : getDefaultOutputFiltersPath(repoRoot),
+                        { requiresOperatorConfirmation: isPlainRecord(taskModePayload)
+                            && (taskModePayload.orchestrator_work === true || taskModePayload.workflow_config_work === true), taskIntent })
+                };
+            }
+            // The original task entry refreshed its preflight (for example after a failed compile or an edit
+            // before any review). No restart is owed: compile-gate runs again after the new preflight and
+            // records a fresh, correctly ordered pass. A compile artifact that still binds the same preflight
+            // bytes is the one thing that could hide this, so report the older pass for the compile route.
+            const compilePassBeforePreflight = findLatestTimelineEvent(
+                events,
+                (entry) => entry.event_type === 'COMPILE_GATE_PASSED'
+            );
+            if (compilePassBeforePreflight) {
+                return {
+                    ready: true,
+                    reason: 'Latest preflight has current-cycle handshake and shell-smoke evidence; compile must run again after it.',
+                    command: null,
+                    compilePassBeforePreflight: {
+                        compileSequence: compilePassBeforePreflight.sequence,
+                        preflightSequence: latestPreflight.sequence
+                    }
+                };
+            }
+        }
         if (latestBoundary && latestCompilePass && !isOriginalEntryImplementationRefresh(events, latestPreflight.sequence)) {
             const restartCompletedEvent = findLatestTimelineEvent(
                 events,

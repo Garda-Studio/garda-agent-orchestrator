@@ -2,6 +2,7 @@ import { assertExplicitCliTrustOverride } from '../../lifecycle/update-trust';
 import { runCheckUpdate } from '../../lifecycle/check-update';
 import { runUpdateFromGit } from '../../lifecycle/update-git';
 import { runRollback } from '../../lifecycle/rollback';
+import { traceUpdateProgress } from '../../lifecycle/update/update-progress';
 import {
     bold,
     cyan,
@@ -245,6 +246,7 @@ function formatHumanUpdateOutput(result: Record<string, unknown>): void {
 }
 
 export async function handleUpdate(commandArgv: string[], packageJson: PackageJsonLike): Promise<void> {
+    traceUpdateProgress('cli:update');
     if (commandArgv.length > 0 && String(commandArgv[0] || '').trim().toLowerCase() === 'git') {
         await handleUpdateGit(commandArgv.slice(1), packageJson);
         return;

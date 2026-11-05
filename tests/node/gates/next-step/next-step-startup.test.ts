@@ -285,12 +285,16 @@ function seedRulePack(repoRoot: string, taskId: string, stage: 'TASK_ENTRY' | 'P
 }
 
 function seedHandshake(repoRoot: string, taskId: string): void {
-    writeJson(path.join(reviewsRoot(repoRoot), `${taskId}-handshake.json`), { task_id: taskId, status: 'PASS' });
+    writeJson(path.join(reviewsRoot(repoRoot), `${taskId}-handshake.json`), {
+        task_id: taskId, event_source: 'handshake-diagnostics', status: 'PASS'
+    });
     appendEvent(repoRoot, taskId, 'HANDSHAKE_DIAGNOSTICS_RECORDED');
 }
 
 function seedShellSmoke(repoRoot: string, taskId: string): void {
-    writeJson(path.join(reviewsRoot(repoRoot), `${taskId}-shell-smoke.json`), { task_id: taskId, status: 'PASS' });
+    writeJson(path.join(reviewsRoot(repoRoot), `${taskId}-shell-smoke.json`), {
+        task_id: taskId, event_source: 'shell-smoke-preflight', status: 'PASS'
+    });
     appendEvent(repoRoot, taskId, 'SHELL_SMOKE_PREFLIGHT_RECORDED');
 }
 
@@ -924,6 +928,10 @@ describe('gates/next-step startup routing', () => {
         assert.equal(failedHandshake.next_gate, 'handshake-diagnostics');
         assert.match(failedHandshake.reason, /did not pass/u);
 
+        // Usable handshake evidence: a failed shell smoke is retried, not treated as lost startup evidence.
+        writeJson(path.join(reviewsRoot(repoRoot), `${TASK_ID}-handshake.json`), {
+            task_id: TASK_ID, event_source: 'handshake-diagnostics', status: 'PASS'
+        });
         appendEvent(repoRoot, TASK_ID, 'HANDSHAKE_DIAGNOSTICS_RECORDED', 'PASS', { passed: true });
         appendEvent(repoRoot, TASK_ID, 'SHELL_SMOKE_PREFLIGHT_RECORDED', 'FAIL', { passed: false });
 
@@ -1247,7 +1255,7 @@ describe('gates/next-step startup routing', () => {
 
         seedShellSmoke(repoRoot, TASK_ID);
         const stalePreflight = resolveNextStep({ taskId: TASK_ID, repoRoot });
-        assert.equal(stalePreflight.next_gate, 'classify-change');
+        assert.equal(stalePreflight.next_gate, 'classify-change', stalePreflight.reason);
         assert.match(stalePreflight.reason, /Preflight evidence is older than the latest TASK_MODE_ENTERED/);
         assert.ok(stalePreflight.commands[0].command.includes('--changed-file "src/app.ts"'));
     });

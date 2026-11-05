@@ -1,5 +1,8 @@
+import { LOST_LAUNCH_CONTROL_RECOVERY, preserveReviewContextCopy } from '../../../../gates/review/review-artifact-recovery';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { stringSha256 } from '../../../../gate-runtime/hash';
+import { readTaskCriteriaBinding } from '../../../../gates/review-context/review-context-task-criteria-binding';
 import {
     applyReviewerRoutingMetadata,
     assertValidTaskId,
@@ -172,7 +175,7 @@ async function handleRecordReviewRouting(gateArgv: string[]): Promise<void> {
         repoRoot
     });
     if (!fs.existsSync(contextPath) || !fs.statSync(contextPath).isFile()) {
-        throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}.`);
+        throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}. Run next-step to recover through fresh ordered reviews; do not reconstruct authenticated context by hand.`);
     }
 
     const reviewerIdentity = resolveReviewerIdentityOption(options, taskId, reviewType);
@@ -204,7 +207,7 @@ async function handleRecordReviewRouting(gateArgv: string[]): Promise<void> {
     if (laneReservationExists && !laneReservation) {
         throw new Error(
             `Reviewer launch lane reservation must contain valid JSON object metadata: ` +
-            `${normalizePath(laneReservationPath)}.`
+            `${normalizePath(laneReservationPath)}. ${LOST_LAUNCH_CONTROL_RECOVERY}`
         );
     }
     if (laneReservation) {
@@ -299,7 +302,7 @@ async function handleRecordReviewRouting(gateArgv: string[]): Promise<void> {
                     `Reviewer launch control artifact is ${launchArtifactExists ? 'malformed' : 'missing'} for ` +
                     `recorded ${latestLaunchEvent?.eventType || 'lane reservation'} attempt ` +
                     `'${latestLaunchEvent?.attemptId || 'unknown'}': ${normalizePath(launchArtifactPath)}. ` +
-                    'Restore or fail the recorded attempt before rerouting.'
+                    LOST_LAUNCH_CONTROL_RECOVERY
                 );
             }
             continue;
@@ -340,7 +343,7 @@ async function handleRecordReviewRouting(gateArgv: string[]): Promise<void> {
         timelineEvents,
         taskModePath: String(options.taskModePath || '').trim()
     });
-    assertNoCurrentCycleReviewRecordedBeforeRouting(timelineEvents, reviewType);
+    assertNoCurrentCycleReviewRecordedBeforeRouting(timelineEvents, reviewType, taskId);
 
     const parsedReviewContext = JSON.parse(fs.readFileSync(contextPath, 'utf8')) as Record<string, unknown>;
     assertReviewContextContractOrThrow({
@@ -404,13 +407,26 @@ async function handleRecordReviewRouting(gateArgv: string[]): Promise<void> {
             reviewerSessionId: reviewerIdentity,
             fallbackReason: reviewerFallbackReason
         });
+        const routedContextText = fs.readFileSync(contextPath, 'utf8');
+        if (stringSha256(routedContextText) !== routingUpdate.contextSha256) {
+            throw new Error('Review context changed while binding reviewer routing.');
+        }
+        const routedContext = JSON.parse(routedContextText) as Record<string, unknown>;
+        const taskCriteria = readTaskCriteriaBinding(routedContext.task_criteria_binding);
+        const originalCriteria = readTaskCriteriaBinding(parsedReviewContext.task_criteria_binding);
+        if ((taskCriteria?.sha256 ?? null) !== (originalCriteria?.sha256 ?? null)) {
+            throw new Error('Task criteria changed while binding reviewer routing.');
+        }
+        preserveReviewContextCopy({ repoRoot, taskId, reviewType, contextPath }, routedContextText);
         const routedEvent = await emitReviewerDelegationRoutedEventAsync(
             orchestratorRoot,
             taskId,
             reviewType,
             reviewerExecutionMode,
             reviewerIdentity,
-            reviewerFallbackReason
+            reviewerFallbackReason,
+            { reviewContextSha256: routingUpdate.contextSha256, taskCriteriaBindingSha256: taskCriteria?.sha256,
+                taskCriteriaBindingSchema: taskCriteria?.schema }
         );
         if (!routedEvent || taskEventAppendHasBlockingFailure(routedEvent, false)) {
             routingError = new Error(

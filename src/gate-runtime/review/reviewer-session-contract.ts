@@ -17,4 +17,4 @@ export const REVIEWER_SESSION_REUSE_BOUNDARY_INSTRUCTION =
     'Reusing a prior review artifact or receipt is valid only through explicit current-cycle reuse evidence; reusing the same reviewer session for a new mandatory review is not valid fresh-context launch evidence.';
 
 export const REVIEWER_CLEANUP_AFTER_RECEIPT_INSTRUCTION =
-    'After the review receipt is persisted, close or release the reviewer sub-agent session.';
+    'After the review receipt is persisted, close or release the reviewer sub-agent session. Keep it open until the result is accepted and the receipt is persisted. If the report is rejected, ask the same open reviewer to correct it through the bound correction flow.';

@@ -1,3 +1,4 @@
+import { LOST_LAUNCH_CONTROL_RECOVERY } from '../../../../gates/review/review-artifact-recovery';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -22,6 +23,7 @@ import {
 import {
     REVIEW_CONTEXT_OPAQUE_HANDOFF_INSTRUCTION
 } from '../../../../gate-runtime/reviewer-session-contract';
+import { bindReviewerHandoffInputsOrRecordRejection } from './reviewer-handoff-input-rejection';
 import {
     getReviewerLaunchLaneReservationPath,
     REVIEWER_LAUNCH_LANE_RESERVATION_EVIDENCE_TYPE,
@@ -227,7 +229,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         repoRoot
     });
     if (!fs.existsSync(contextPath) || !fs.statSync(contextPath).isFile()) {
-        throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}.`);
+        throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}. Run next-step to recover through fresh ordered reviews; do not reconstruct authenticated context by hand.`);
     }
     const reviewerIdentity = resolveReviewerIdentityOption(options, taskId, reviewType);
     const { reviewerExecutionMode, reviewerFallbackReason } = parseReviewerIdentity(
@@ -243,14 +245,17 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
     const preflightSha256 = fileSha256(preflightPath);
     const timelinePath = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${taskId}.jsonl`));
     const timelineEvents = readDependencyTimelineEvents(timelinePath);
-    assertPrepareReviewerLaunchDependencyReadiness({
+    await bindReviewerHandoffInputsOrRecordRejection({
+        repoRoot, taskId, reviewType, contextPath, gateName: 'prepare-reviewer-launch',
+        contextSha256: () => fileSha256(contextPath) || ''
+    }, () => assertPrepareReviewerLaunchDependencyReadiness({
         taskId,
         preflightPath,
         preflightPayload,
         reviewType,
         timelineEvents,
         taskModePath: String(options.taskModePath || '').trim()
-    });
+    }));
     assertReviewContextContractOrThrow({
         taskId,
         reviewType,
@@ -332,20 +337,20 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
     if (!contextSha256) {
         throw new Error(`Reviewer launch preparation requires a hashable review-context artifact: ${normalizePath(contextPath)}.`);
     }
+    const existingArtifact = readJsonObjectIfPresent(launchArtifactPath);
+    let supersededPreparedEvidence: Record<string, unknown> | undefined;
+    const existingAttemptSuperseded = existingArtifact
+        ? isReviewerLaunchAttemptSupersededByAuthenticatedRestart(
+            timelinePath, taskId, reviewType, launchArtifactPath, existingArtifact,
+            (evidence) => { supersededPreparedEvidence = evidence; }
+        ) : false;
     const laneReservationPath = getReviewerLaunchLaneReservationPath(canonicalLaunchArtifactPath);
     const laneReservationExists = fs.existsSync(laneReservationPath);
     const laneReservation = readJsonObjectIfPresent(laneReservationPath);
-    if (laneReservation) {
-        assertArtifactReviewLaneEvidence(
-            laneReservation,
-            reviewLaneContract,
-            'Reviewer launch lane reservation'
-        );
-    }
     if (laneReservationExists && !laneReservation) {
         throw new Error(
             `Reviewer launch lane reservation must contain valid JSON object metadata: ` +
-            `${normalizePath(laneReservationPath)}.`
+            `${normalizePath(laneReservationPath)}. ${LOST_LAUNCH_CONTROL_RECOVERY}`
         );
     }
     let reservedLaunchArtifactPath = '';
@@ -413,17 +418,25 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
             );
         }
     }
-    const existingArtifact = readJsonObjectIfPresent(launchArtifactPath);
+    if (laneReservation) {
+        const reservationBelongsToSupersededAttempt = supersededPreparedEvidence
+            && reviewerLaunchPathsEqual(reservedLaunchArtifactPath, launchArtifactPath)
+            && ['reviewer_launch_attempt_id', 'review_context_sha256', 'routing_event_sha256', 'launch_binding_sha256']
+                .every((field) => laneReservation[field] === supersededPreparedEvidence![field]);
+        assertArtifactReviewLaneEvidence(laneReservation, reviewLaneContract, 'Reviewer launch lane reservation',
+            reservationBelongsToSupersededAttempt ? supersededPreparedEvidence : undefined);
+    }
     if (existingArtifact) {
         assertArtifactReviewLaneEvidence(
             existingArtifact,
             reviewLaneContract,
-            'Reviewer launch artifact'
+            'Reviewer launch artifact',
+            supersededPreparedEvidence
         );
     }
     if (fs.existsSync(launchArtifactPath) && !existingArtifact) {
         throw new Error(
-            `Reviewer launch artifact must contain valid JSON object metadata: ${normalizePath(launchArtifactPath)}.`
+            `Reviewer launch artifact must contain valid JSON object metadata: ${normalizePath(launchArtifactPath)}. ${LOST_LAUNCH_CONTROL_RECOVERY}`
         );
     }
     const existingAttestationState = existingArtifact
@@ -432,15 +445,6 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
     const existingLaunchAttemptId = existingArtifact
         ? getStringField(existingArtifact, 'reviewer_launch_attempt_id', 'reviewerLaunchAttemptId')
         : '';
-    const existingAttemptSuperseded = existingArtifact
-        ? isReviewerLaunchAttemptSupersededByAuthenticatedRestart(
-            timelinePath,
-            taskId,
-            reviewType,
-            launchArtifactPath,
-            existingArtifact
-        )
-        : false;
     if (existingAttestationState === 'delegation_started' && !existingAttemptSuperseded) {
         throw new Error(
             `The immutable reviewer launch attempt is already delegation_started for '${reviewType}'. ` +
@@ -453,22 +457,29 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         && !existingAttemptSuperseded
         && !isCompletedReviewerLaunchAttemptConsumed(timelineEvents, existingArtifact)
     ) {
+        if (getStringField(existingArtifact, 'review_context_sha256', 'reviewContextSha256') !== contextSha256) {
+            throw new Error(`The immutable reviewer launch attempt is already launched for '${reviewType}', but its control artifact has a stale context binding at `
+                + `${normalizePath(launchArtifactPath)}. ${LOST_LAUNCH_CONTROL_RECOVERY}`);
+        }
         throw new Error(
             `The immutable reviewer launch attempt is already launched for '${reviewType}'. ` +
-            'Record its invocation/result instead of preparing another attempt.'
+            'Run record-review-invocation, then record-review-result for this attempt instead of preparing another attempt.'
         );
     }
-    const promptBinding = resolveReviewerPromptArtifactBinding({
+    const { promptBinding, handoffBindings } = await bindReviewerHandoffInputsOrRecordRejection({
         repoRoot,
+        taskId,
+        reviewType,
         contextPath,
-        reviewContext: parsedReviewContext,
-        gateName: 'prepare-reviewer-launch'
-    });
-    const handoffBindings = resolveReviewerHandoffBindings({
-        repoRoot,
-        contextPath,
-        reviewContext: parsedReviewContext,
-        gateName: 'prepare-reviewer-launch'
+        contextSha256,
+        gateName: 'prepare-reviewer-launch',
+        reviewContext: parsedReviewContext
+    }, () => {
+        const bindingOptions = { repoRoot, contextPath, reviewContext: parsedReviewContext, gateName: 'prepare-reviewer-launch' };
+        return {
+            promptBinding: resolveReviewerPromptArtifactBinding(bindingOptions),
+            handoffBindings: resolveReviewerHandoffBindings(bindingOptions)
+        };
     });
     const promptPath = promptBinding.promptPath;
     const scopedDiffHandoffPaths = getReviewerScopedDiffHandoffPaths(repoRoot, parsedReviewContext);
@@ -524,7 +535,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         if (reservedArtifactExists && !reservedArtifact) {
             throw new Error(
                 `Reserved reviewer launch artifact must contain valid JSON object metadata: ` +
-                `${normalizePath(reservedLaunchArtifactPath)}.`
+                `${normalizePath(reservedLaunchArtifactPath)}. ${LOST_LAUNCH_CONTROL_RECOVERY}`
             );
         }
         const reservedActiveState = reservedArtifact
@@ -580,7 +591,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         if (!eventArtifact) {
             throw new Error(
                 `Current reviewer launch telemetry references a missing or malformed control artifact: ` +
-                `${normalizePath(eventArtifactPath)}. Restore or fail the recorded attempt before preparing another.`
+                `${normalizePath(eventArtifactPath)}. ${LOST_LAUNCH_CONTROL_RECOVERY}`
             );
         }
         const eventActiveState = getActiveLaneArtifactState(eventArtifactPath, eventArtifact);
@@ -594,7 +605,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         if (!eventArtifactExists) {
             throw new Error(
                 `Current reviewer launch telemetry references a missing control artifact: ` +
-                `${normalizePath(eventArtifactPath)}.`
+                `${normalizePath(eventArtifactPath)}. ${LOST_LAUNCH_CONTROL_RECOVERY}`
             );
         }
     }

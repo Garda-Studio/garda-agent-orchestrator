@@ -35,6 +35,7 @@ import {
     getReviewerLaunchLaneReservationPath,
     withReviewerLaunchLaneTransaction
 } from './reviewer-launch-lane-transaction';
+import { bindReviewerHandoffInputsOrRecordRejection } from './reviewer-handoff-input-rejection';
 import {
     findMatchingReviewerDelegationStartedEvent,
     isValidUtcIso8601Timestamp,
@@ -207,7 +208,7 @@ return async function handleRecordReviewerDelegationStarted(gateArgv: string[]):
         repoRoot
     });
     if (!fs.existsSync(contextPath) || !fs.statSync(contextPath).isFile()) {
-        throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}.`);
+        throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}. Run next-step to recover through fresh ordered reviews; do not reconstruct authenticated context by hand.`);
     }
     const runtimeIdentity = resolveRuntimeReviewerIdentity({
         repoRoot,
@@ -302,17 +303,22 @@ return async function handleRecordReviewerDelegationStarted(gateArgv: string[]):
         contextPath,
         gateName: 'record-reviewer-delegation-started'
     });
-    const promptBinding = resolveReviewerPromptArtifactBinding({
+    const { promptBinding, handoffBindings } = await bindReviewerHandoffInputsOrRecordRejection({
         repoRoot,
+        taskId,
+        reviewType,
         contextPath,
-        reviewContext: parsedReviewContext,
-        gateName: 'record-reviewer-delegation-started'
-    });
-    const handoffBindings = resolveReviewerHandoffBindings({
-        repoRoot,
-        contextPath,
-        reviewContext: parsedReviewContext,
-        gateName: 'record-reviewer-delegation-started'
+        contextSha256,
+        gateName: 'record-reviewer-delegation-started',
+        reviewContext: parsedReviewContext
+    }, () => {
+        const bindingOptions = {
+            repoRoot, contextPath, reviewContext: parsedReviewContext, gateName: 'record-reviewer-delegation-started'
+        };
+        return {
+            promptBinding: resolveReviewerPromptArtifactBinding(bindingOptions),
+            handoffBindings: resolveReviewerHandoffBindings(bindingOptions)
+        };
     });
     const reviewTreeStateSha256 = getReviewTreeStateSha256(parsedReviewContext);
     const originalArtifactText = fs.readFileSync(launchArtifactPath, 'utf8');

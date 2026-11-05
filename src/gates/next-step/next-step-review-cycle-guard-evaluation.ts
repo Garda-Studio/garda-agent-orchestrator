@@ -61,6 +61,7 @@ export function readReviewCycleGuardEvaluation(
             diagnostics,
             evaluation.violations.length > 0 || currentScopeEvaluation.violations.length > 0
         ),
-        latestFailedReview: reviewCycleAttempts.latestFailedReview
+        latestFailedReview: reviewCycleAttempts.latestFailedReview,
+        lostCurrentResultReviewTypes: reviewCycleAttempts.lostCurrentResultReviewTypes
     };
 }
