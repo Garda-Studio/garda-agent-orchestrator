@@ -414,6 +414,40 @@ test('runNodeFoundationTests distributes spare CPU slots across active workers',
     }
 });
 
+test('runNodeFoundationTests applies a suite shard watchdog that the environment override still wins over', async (context) => {
+    const { buildResult, cleanup } = createBuildResultFixture(2);
+    context.after(cleanup);
+    const originalArgv = process.argv;
+    const originalShardTimeoutEnv = process.env.GARDA_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS;
+    context.after(() => {
+        process.argv = originalArgv;
+        if (originalShardTimeoutEnv === undefined) delete process.env.GARDA_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS;
+        else process.env.GARDA_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS = originalShardTimeoutEnv;
+    });
+    context.mock.method(mutableBuildModule, 'buildPublishRuntime', () => buildResult);
+    context.mock.method(mutableBuildModule, 'buildNodeFoundation', () => buildResult);
+    let observedShardArgs: string[][] = [];
+    let observedLogs: string[] = [];
+    context.mock.method(console, 'log', (...args: unknown[]) => { observedLogs.push(args.map(String).join(' ')); });
+    context.mock.method(mutableChildProcess, 'spawn', (_: string, args: readonly string[] = []) => {
+        observedShardArgs.push(Array.from(args));
+        return createCompletingNodeTestChild();
+    });
+    const runtimeLine = () => observedLogs.find((line) => line.includes('NODE_FOUNDATION_TEST_SHARD_RUNTIME')) ?? '';
+
+    for (const [environment, expected] of [[undefined, 'timeout_ms=1800000'], ['0', 'timeout_ms=0']] as const) {
+        if (environment === undefined) delete process.env.GARDA_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS;
+        else process.env.GARDA_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS = environment;
+        process.argv = ['node', 'scripts/node-foundation/test.js', '--garda-shard-timeout-ms', '1800000'];
+        observedShardArgs = [];
+        observedLogs = [];
+        assert.equal(await testModule.runNodeFoundationTests(), 0);
+        assert.ok(runtimeLine().includes(expected), runtimeLine());
+        assert.ok(observedShardArgs.every((args) => !args.some((arg) => arg.startsWith('--garda-shard-timeout-ms'))
+            && !args.includes('1800000')), 'the suite option is not forwarded to node --test');
+    }
+});
+
 test('runNodeFoundationTests keeps each worker concurrency positive when CPU availability shrinks', async (context) => {
     const { buildResult, cleanup } = createBuildResultFixture(2);
     context.after(cleanup);

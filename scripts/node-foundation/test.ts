@@ -48,6 +48,8 @@ const GARDA_SHARDS_OPTION = '--garda-shards';
 const GARDA_SHARD_CONCURRENCY_OPTION = '--garda-shard-concurrency';
 const GARDA_SHARD_LOG_DIR_OPTION = '--garda-shard-log-dir';
 const GARDA_DURATION_FILE_OPTION = '--garda-duration-file';
+// A suite's own watchdog, for example the slow packaging suite; the environment override still wins.
+const GARDA_SHARD_TIMEOUT_MS_OPTION = '--garda-shard-timeout-ms';
 const NODE_FOUNDATION_BASELINE_SINGLE_FILE_SHARD_MIN_DURATION_MS = 60_000;
 const NODE_FOUNDATION_SINGLE_FILE_SHARD_MIN_DURATION_MS = 4 * 60_000;
 const NODE_FOUNDATION_ISOLATED_TEST_PATHS = new Set<string>([
@@ -154,6 +156,7 @@ function splitForwardedTestArgs(forwardedArgs: string[]): {
     requestedShardConcurrency: number | null;
     requestedShardLogDir: string | null;
     requestedDurationFile: string | null;
+    requestedShardTimeoutMs: number | null;
 } {
     const optionArgs: string[] = [];
     const fileTargets: string[] = [];
@@ -161,6 +164,7 @@ function splitForwardedTestArgs(forwardedArgs: string[]): {
     let requestedShardConcurrency: number | null = null;
     let requestedShardLogDir: string | null = null;
     let requestedDurationFile: string | null = null;
+    let requestedShardTimeoutMs: number | null = null;
     let expectsOptionValue = false;
     let positionalOnly = false;
 
@@ -210,6 +214,15 @@ function splitForwardedTestArgs(forwardedArgs: string[]): {
             continue;
         }
 
+        if (arg === GARDA_SHARD_TIMEOUT_MS_OPTION || arg.startsWith(`${GARDA_SHARD_TIMEOUT_MS_OPTION}=`)) {
+            const { value, consumedNext } = readOptionValue(forwardedArgs, index, GARDA_SHARD_TIMEOUT_MS_OPTION);
+            requestedShardTimeoutMs = parsePositiveInteger(value, GARDA_SHARD_TIMEOUT_MS_OPTION);
+            if (consumedNext) {
+                index += 1;
+            }
+            continue;
+        }
+
         if (arg === GARDA_DURATION_FILE_OPTION || arg.startsWith(`${GARDA_DURATION_FILE_OPTION}=`)) {
             const { value, consumedNext } = readOptionValue(forwardedArgs, index, GARDA_DURATION_FILE_OPTION);
             requestedDurationFile = value;
@@ -245,7 +258,8 @@ function splitForwardedTestArgs(forwardedArgs: string[]): {
         requestedShardCount,
         requestedShardConcurrency,
         requestedShardLogDir,
-        requestedDurationFile
+        requestedDurationFile,
+        requestedShardTimeoutMs
     };
 }
 
@@ -611,6 +625,9 @@ interface NodeFoundationTestShardScheduleSummary {
     estimatedWallMs: number;
 }
 
+// Set once from --garda-shard-timeout-ms for the invocation; the environment override still wins.
+let suiteShardTimeoutMs: number | null = null;
+
 function resolveNodeTestShardRuntimeConfig(
     requestedShardConcurrency: number | null = null
 ): NodeTestShardRuntimeConfig {
@@ -625,7 +642,7 @@ function resolveNodeTestShardRuntimeConfig(
     return {
         timeoutMs: configuredTimeout
             ? parseNonNegativeInteger(configuredTimeout, NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS_ENV)
-            : DEFAULT_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS,
+            : suiteShardTimeoutMs ?? DEFAULT_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS,
         heartbeatMs: configuredHeartbeat
             ? parseNonNegativeInteger(configuredHeartbeat, NODE_FOUNDATION_TEST_SHARD_HEARTBEAT_MS_ENV)
             : DEFAULT_NODE_FOUNDATION_TEST_SHARD_HEARTBEAT_MS,
@@ -1898,8 +1915,10 @@ export async function runNodeFoundationTests(): Promise<number> {
         requestedShardCount,
         requestedShardConcurrency,
         requestedShardLogDir,
-        requestedDurationFile
+        requestedDurationFile,
+        requestedShardTimeoutMs
     } = splitForwardedTestArgs(forwardedArgs);
+    suiteShardTimeoutMs = requestedShardTimeoutMs;
     const selectedTestFiles = resolveSelectedTestFiles(buildResult, compiledTestFiles, fileTargets);
     const telemetryPath = resolveDurationTelemetryPath(buildResult.repoRoot, requestedDurationFile);
     const telemetry = readTestDurationTelemetry(telemetryPath);

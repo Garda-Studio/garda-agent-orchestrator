@@ -18,7 +18,7 @@ const FORBIDDEN_PUBLISHED_ROOTS = ['.node-build', '.scripts-build', 'src', 'test
 const NPM_PACK_TIMEOUT_MS = 120_000;
 const NPM_INSTALL_TARBALL_TIMEOUT_MS = process.platform === 'win32' ? 300_000 : 120_000;
 // Leave time for process-tree cleanup and the test's own failure report before the shard watchdog
-// (600s; 1800s in Windows release validation, where Node 22 re-reads every file identity through descriptors).
+// (1800s for this packaging suite through test:packaging; Node 22 on Windows re-reads every file identity through descriptors).
 const PACKAGE_UPDATE_TIMEOUT_MS = process.platform === 'win32' ? 900_000 : 300_000;
 const LOCAL_TARBALL_INSTALL_BUDGET_MS = process.platform === 'win32' ? 180_000 : 60_000;
 const CLI_COLD_START_BUDGET_MS = 10_000;
