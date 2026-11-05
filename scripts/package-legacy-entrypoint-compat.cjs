@@ -3,6 +3,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { withPackageRootLock } = require('./node-foundation/package-root-lock.cjs');
 
 const repoRoot = process.cwd();
 const canonicalPath = path.join(repoRoot, 'template', 'entrypoints', 'canonical-rule-index.md');
@@ -44,9 +45,9 @@ function removeLegacyClaudeTemplate() {
 
 const action = process.argv[2] || '';
 if (action === 'create') {
-  createLegacyClaudeTemplate();
+  withPackageRootLock(repoRoot, createLegacyClaudeTemplate);
 } else if (action === 'remove') {
-  removeLegacyClaudeTemplate();
+  withPackageRootLock(repoRoot, removeLegacyClaudeTemplate);
 } else {
   console.error('Usage: node scripts/package-legacy-entrypoint-compat.cjs <create|remove>');
   process.exit(2);

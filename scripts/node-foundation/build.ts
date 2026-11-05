@@ -82,7 +82,7 @@ export interface RepoCliSyncFsLike {
 }
 
 const DEFAULT_REPO_CLI_SYNC_FS: RepoCliSyncFsLike = fs;
-const SCRIPT_RUNTIME_SUPPORT_FILES = Object.freeze(['build-root-lock.cjs', 'build-scripts.cjs']);
+const SCRIPT_RUNTIME_SUPPORT_FILES = Object.freeze(['build-root-lock.cjs', 'build-scripts.cjs', 'package-root-lock.cjs']);
 const SOURCE_MAPPING_URL_COMMENT_RE = /(\r?\n)\/\/# sourceMappingURL=[^\r\n]+\.map\s*$/u;
 const INPUT_FILE_EXTENSIONS = new Set(['.cjs', '.js', '.json', '.ts']);
 

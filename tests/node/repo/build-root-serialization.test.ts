@@ -672,6 +672,7 @@ test(`build-scripts cache invalidates when script dependency ${dependency} chang
         writeTextFile(compiledEntryPath, 'void 0;\n');
         writeTextFile(path.join(buildRoot, 'src', 'bin', 'garda.js'), 'void 0;\n');
         writeTextFile(path.join(buildRoot, 'scripts', 'node-foundation', 'build-root-lock.cjs'), 'module.exports = {};\n');
+        writeTextFile(path.join(buildRoot, 'scripts', 'node-foundation', 'package-root-lock.cjs'), 'module.exports = {};\n');
         const before = buildScriptsWrapper.buildScriptsInputFingerprint(tempRoot);
         writeTextFile(path.join(buildRoot, 'scripts-build-fingerprint.json'), JSON.stringify(before));
         assert.equal(buildScriptsWrapper.getScriptsBuildReuseStatus(
@@ -776,6 +777,7 @@ function createReusableBuildFixture(kind: BuildInputFingerprint['kind']): {
     writeTextFile(runtimeJsonPath, '{}\n');
     writeTextFile(supportPath, 'module.exports = {};\n');
     writeTextFile(buildScriptsSupportPath, 'module.exports = {};\n');
+    writeTextFile(path.join(buildRoot, 'scripts', 'node-foundation', 'package-root-lock.cjs'), 'module.exports = {};\n');
 
     const fingerprint = kind === 'node-foundation'
         ? buildNodeFoundationInputFingerprint(repoRoot)
