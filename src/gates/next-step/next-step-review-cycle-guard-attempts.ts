@@ -8,9 +8,9 @@ import {
 import {
     extractReviewVerdictToken
 } from '../../gate-runtime/review-context';
-import { resolveValidatedReviewCycleArtifactForVerdict, getReviewCycleValidationArtifactVerdict,
-    getReviewHistoryIntegrityViolations } from '../review-attempts/review-history-integrity';
+import { resolveValidatedReviewCycleArtifactForVerdict, getReviewCycleValidationArtifactVerdict } from '../review-attempts/review-history-integrity';
 import { inspectTaskEventFile } from '../../gate-runtime/task-events';
+import { isAuthenticatedReviewRestartEvent } from '../../gate-runtime/review/review-restart-boundary';
 import {
     type TimelineEventEntry
 } from '../completion/completion-evidence';
@@ -94,16 +94,16 @@ function getReviewCycleAttemptScopeHash(
 }
 
 function getTimelineReviewFailure(eventType: string, details: Record<string, unknown> | null, outcome: string | null): boolean | null {
+    const normalizedOutcome = String(outcome || '').trim().toUpperCase();
+    if (normalizedOutcome === 'FAIL') {
+        return true;
+    }
     const verdictToken = String(details?.verdict_token || details?.verdictToken || '').trim().toUpperCase();
     if (verdictToken.endsWith('FAILED')) {
         return true;
     }
     if (verdictToken.endsWith('PASSED')) {
         return false;
-    }
-    const normalizedOutcome = String(outcome || '').trim().toUpperCase();
-    if (normalizedOutcome === 'FAIL') {
-        return true;
     }
     if (
         eventType === 'REVIEW_RECORDED'
@@ -315,19 +315,38 @@ function readReviewCycleGuardAttemptsUnlocked(
     const timelineIsValid = (): boolean => {
         if (malformedReviewCycleEvent) return false;
         if (!lostSupersededSnapshot) return true;
-        // An earlier attempt in the same history cannot disappear merely because a later result exists.
-        // The full history audit admits only a precisely recorded, authenticated recovery of the lost bytes.
-        const events: Array<Readonly<Record<string, unknown>>> = [];
-        const inspection = inspectTaskEventFile(resolvedPath, taskId, { onIntegrityEvent: event => events.push(event) });
+        // Authenticate the timeline before using it to separate open attempts from closed archives.
+        const openRecords: Array<Readonly<Record<string, unknown>>> = [];
+        const inspection = inspectTaskEventFile(resolvedPath, taskId, { onIntegrityEvent: event => {
+            if (isAuthenticatedReviewRestartEvent(event, taskId)) openRecords.length = 0;
+            else if (event.event_type === 'REVIEW_RECORDED') openRecords.push(event);
+        } });
         if (inspection.status !== 'PASS' || inspection.violations.length) return false;
-        const counted = events.filter(event => {
-            if (event.event_type !== 'REVIEW_RECORDED') return true;
-            const details = event.details && typeof event.details === 'object' && !Array.isArray(event.details)
-                ? event.details as Record<string, unknown> : {};
-            return !excludedReviewTypes.has(getTimelineReviewType(details));
+        const latestByLane = new Map<string, number>();
+        const detailsOf = (event: Readonly<Record<string, unknown>>): Record<string, unknown> | null => (
+            event.details && typeof event.details === 'object' && !Array.isArray(event.details)
+                ? event.details as Record<string, unknown> : null
+        );
+        openRecords.forEach((event, index) => latestByLane.set(getTimelineReviewType(detailsOf(event)), index));
+        return openRecords.every((event, index) => {
+            const details = detailsOf(event), lane = getTimelineReviewType(details);
+            const hasReceiptSnapshot = Boolean(getTimelineDetailText(details, ['receipt_snapshot_path', 'receiptSnapshotPath'])
+                || getTimelineDetailText(details, ['receipt_snapshot_sha256', 'receiptSnapshotSha256']));
+            if (excludedReviewTypes.has(lane) || latestByLane.get(lane) === index
+                || !hasReceiptSnapshot
+                || !getTimelineDetailText(details, ['review_artifact_snapshot_path', 'reviewArtifactSnapshotPath'])) return true;
+            // An earlier committed receipt in the open cycle is still relied upon. Closed archives are checked
+            // by the full audit, while the latest lost result is routed to lane-specific recovery.
+            try {
+                const options = { artifactIndex, repoRoot, taskId, reviewType: lane, details };
+                const artifact = resolveValidatedReviewCycleArtifactForVerdict(options);
+                if (artifact.invalidSnapshot) return false;
+                const sha256 = normalizeReviewCycleSha256(details?.review_artifact_snapshot_sha256 ?? details?.reviewArtifactSnapshotSha256);
+                return sha256 !== null && getReviewCycleValidationArtifactVerdict({ ...options, reviewArtifactSha256: sha256 })?.invalidSnapshot !== true;
+            } catch {
+                return false;
+            }
         });
-        return getReviewHistoryIntegrityViolations({ repoRoot, reviewsRoot: resolveReviewCycleReviewsRoot(repoRoot),
-            taskId, timelineEvents: counted, includeSuperseded: true }).length === 0;
     };
     const handleLine = (rawLine: string): boolean => {
         const line = rawLine.trim();

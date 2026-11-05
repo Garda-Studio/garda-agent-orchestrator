@@ -89,12 +89,13 @@ for (const scenario of scenarios) test('earlier review receipt authentication: '
         const original = fs.readFileSync(receipts[0]);
         fs.appendFileSync(receipts[0], ' ');
         const changed = sample(true), native = sample(false);
-        assert.equal(native.result.evaluation.should_block, true);
-        assert.ok(native.result.evaluation.violations.some(violation => violation.metric === 'timeline_integrity'));
         if (scenario.closed) {
             assert.equal(changed.accepted, 1, 'A8 permits unused archives only after an authenticated native boundary');
             assert.equal(changed.result.evaluation.should_block, false);
+            assert.deepEqual(native.result, changed.result, 'the native guard also leaves closed archives to the full audit');
         } else {
+            assert.equal(native.result.evaluation.should_block, true);
+            assert.ok(native.result.evaluation.violations.some(violation => violation.metric === 'timeline_integrity'));
             assert.deepEqual(changed.result, native.result, 'no authenticated restart closed the first attempt');
             assert.equal(changed.accepted, 0, 'a compact result cannot skip another attempt in the same cycle');
         }

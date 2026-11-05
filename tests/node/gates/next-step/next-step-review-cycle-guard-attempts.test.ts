@@ -9,6 +9,8 @@ import {
 import {
     readReviewCycleGuardAttempts
 } from '../../../../src/gates/next-step/next-step-review-cycle-guard-attempts';
+import { validateClosedReviewOutcome } from '../../../../src/gates/review-attempts/review-closed-cycle-facts';
+import { createReviewAttemptArtifactIndex } from '../../../../src/gates/review-attempts/review-attempt-artifact-index';
 import {
     buildReviewFindingsValidationArtifact,
     getReviewFindingsValidationArtifactPath,
@@ -183,6 +185,12 @@ describe('gates/next-step review cycle guard attempts', () => {
             'a restart that keeps the test result does not repeat it, so its lost evidence is still offered');
         appendEvent(repoRoot, TASK_ID, 'REVIEW_CYCLE_RESTARTED', 'PASS', { invalidated_review_types: ['test'] });
         assert.deepEqual(read(['test']).lostCurrentResultReviewTypes, [], 'a started repeat is not offered again');
+
+        const timelinePath = path.join(eventsRoot(repoRoot), `${TASK_ID}.jsonl`);
+        const signedTimeline = fs.readFileSync(timelinePath, 'utf8');
+        fs.writeFileSync(timelinePath, signedTimeline.replace('agent:code-1', 'agent:code-x'));
+        assert.equal(read(['test']).timelineValid, false,
+            'superseded snapshot loss must not make an altered timeline trustworthy');
     });
 
     it('does not block closeout when successful non-test review attempts exceed the total limit', () => {
@@ -1620,6 +1628,15 @@ describe('gates/next-step review cycle guard attempts', () => {
         const forgedSnapshotPath = path.join(reviewsRoot(repoRoot), `${TASK_ID}-security-artifact-${passSha256}.md`);
         fs.writeFileSync(forgedSnapshotPath, passContent, 'utf8');
         const mismatchedSnapshotSha256 = sha256Text('different snapshot content');
+        const closedFact = validateClosedReviewOutcome({
+            repoRoot, taskId: TASK_ID, artifactIndex: createReviewAttemptArtifactIndex(reviewsRoot(repoRoot), TASK_ID),
+            eventSha256: 'a'.repeat(64), cadenceFailed: false,
+            event: { event_type: 'REVIEW_RECORDED', outcome: 'FAIL', sequence: 0, timestamp_utc: '', details: {
+                review_type: 'security', verdict_token: 'SECURITY REVIEW PASSED',
+                review_artifact_snapshot_path: forgedSnapshotPath, review_artifact_snapshot_sha256: passSha256
+            } }
+        });
+        assert.equal(closedFact.failed, true, 'the authenticated closed-cycle reducer also keeps an explicit failure');
         for (let index = 0; index < 2; index += 1) {
             appendEvent(repoRoot, TASK_ID, 'REVIEW_RECORDED', 'FAIL', {
                 review_type: 'security',
@@ -1627,6 +1644,7 @@ describe('gates/next-step review cycle guard attempts', () => {
                 review_context_sha256: sha256Text(`forged-security-context-${index}`),
                 review_artifact_snapshot_path: forgedSnapshotPath,
                 review_artifact_snapshot_sha256: mismatchedSnapshotSha256,
+                ...(index === 1 ? { verdict_token: 'SECURITY REVIEW PASSED' } : {}),
                 summary: `explicit security failure with forged PASS snapshot ${index}`
             });
         }
