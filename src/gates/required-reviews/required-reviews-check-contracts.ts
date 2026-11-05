@@ -403,6 +403,17 @@ export interface ReviewPolicyAdoption {
 
 // Bookkeeping that differs for every rebuild, and the review-lane selection an operator approves.
 const ADOPTABLE_SNAPSHOT_FIELDS = new Set(['lock_timestamp_utc', 'config_hashes', 'config_hash', 'snapshot_hash', 'review_lane_selection']);
+// Config files whose effect on the task is compared field by field; any other changed file hash is a change the
+// operator would not see (for example workflow-config.json, which later gates trust through this snapshot).
+const ADOPTABLE_CONFIG_HASHES = new Set(['profiles', 'review_capabilities']);
+
+function describeChangedEntries(label: string, before: unknown, after: unknown): string[] {
+    const left = (before && typeof before === 'object' ? before : {}) as Record<string, unknown>;
+    const right = (after && typeof after === 'object' ? after : {}) as Record<string, unknown>;
+    return [...new Set([...Object.keys(left), ...Object.keys(right)])].sort()
+        .filter((key) => canonicalJson(left[key]) !== canonicalJson(right[key]))
+        .map((key) => `${label}${key}: ${canonicalJson(left[key] ?? null)} -> ${canonicalJson(right[key] ?? null)}`);
+}
 
 function canonicalJson(value: unknown): string {
     if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
@@ -437,15 +448,22 @@ export function readReviewPolicyAdoption(
             const { runtime_active_profile: _c, runtime_profile_source: _d, ...rebuiltSource } = snapshot.source;
             return canonicalJson(frozenSource) !== canonicalJson(rebuiltSource);
         });
-    const before = frozenSnapshot.review_lane_selection.profile_review_policy as Record<string, unknown>;
-    const after = snapshot.review_lane_selection.profile_review_policy as Record<string, unknown>;
-    const laneChanges = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
-        .filter((lane) => canonicalJson(before[lane]) !== canonicalJson(after[lane]))
-        .map((lane) => `${lane}: ${canonicalJson(before[lane] ?? null)} -> ${canonicalJson(after[lane] ?? null)}`);
-    if (laneChanges.length === 0
-        && canonicalJson(frozenSnapshot.review_lane_selection) !== canonicalJson(snapshot.review_lane_selection)) {
-        laneChanges.push('review lane capabilities or safety floors');
+    for (const key of [...new Set([...Object.keys(frozenSnapshot.config_hashes), ...Object.keys(snapshot.config_hashes)])].sort()) {
+        if (!ADOPTABLE_CONFIG_HASHES.has(key) && frozenSnapshot.config_hashes[key] !== snapshot.config_hashes[key]) {
+            unadoptableChanges.push(`config_hashes.${key}`);
+        }
     }
+    const before = frozenSnapshot.review_lane_selection;
+    const after = snapshot.review_lane_selection;
+    // Every lane-selection difference is shown, so a lost lane cannot hide behind a stricter-looking one.
+    const laneChanges = [
+        ...describeChangedEntries('', before.profile_review_policy, after.profile_review_policy),
+        ...describeChangedEntries('capability ', before.review_capabilities, after.review_capabilities),
+        ...describeChangedEntries('active ', before.effective_review_policy, after.effective_review_policy),
+        ...(canonicalJson(before.safety_floors_applied) === canonicalJson(after.safety_floors_applied) ? []
+            : [`safety floors: ${canonicalJson(before.safety_floors_applied)} -> ${canonicalJson(after.safety_floors_applied)}`])
+    ];
+    if (laneChanges.length === 0) unadoptableChanges.push('no visible review-lane change to approve');
     return { drift, laneChanges, unadoptableChanges, snapshot };
 }
 

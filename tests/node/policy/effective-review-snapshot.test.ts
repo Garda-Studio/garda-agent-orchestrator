@@ -41,6 +41,7 @@ import {
 import {
     REVIEW_CONTRACTS,
     readConfiguredReviewContracts,
+    readReviewPolicyAdoption,
     readTaskProfilePolicyDrift,
     resolveExpectedReviewVerdicts,
     validatePreflightForReview
@@ -1240,6 +1241,19 @@ test('downstream routing preserves frozen policy across non-routing profile drif
         ));
         // Operator-approved re-entry checks the same drift the refusal reports before adopting the change.
         assert.equal(readTaskProfilePolicyDrift(bundleRoot, frozenProfileSnapshot), 'review lane policy');
+        const adoption = readReviewPolicyAdoption(bundleRoot, frozenProfileSnapshot);
+        assert.ok(adoption.laneChanges.some((change) => /^code: .* -> false$/u.test(change)), adoption.laneChanges.join('; '));
+        // The code lane is a safety floor here, so it stays active and no `active code` change is reported.
+        assert.equal(adoption.laneChanges.some((change) => change.startsWith('active code: ')),
+            frozenProfileSnapshot.review_lane_selection.effective_review_policy.code
+                !== adoption.snapshot?.review_lane_selection.effective_review_policy.code);
+        assert.deepEqual(adoption.unadoptableChanges, []);
+
+        // A workflow-config edit riding along with the lane change would rebind later gates' trusted config hash.
+        const workflowConfigPath = path.join(configDir, 'workflow-config.json');
+        const workflowConfig = JSON.parse(fs.readFileSync(workflowConfigPath, 'utf8')) as Record<string, unknown>;
+        fs.writeFileSync(workflowConfigPath, `${JSON.stringify({ ...workflowConfig, synthetic_drift_probe: true }, null, 2)}\n`, 'utf8');
+        assert.ok(readReviewPolicyAdoption(bundleRoot, frozenProfileSnapshot).unadoptableChanges.includes('config_hashes.workflow_config'));
     } finally {
         fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
