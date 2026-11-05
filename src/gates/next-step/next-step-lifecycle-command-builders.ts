@@ -336,6 +336,33 @@ export function buildEnterTaskModeCommand(
     return parts.join(' ');
 }
 
+/**
+ * Task-mode re-entry that adopts an operator-approved review-policy change. Re-entry cannot drop a protected
+ * task's authorization, so the command keeps its orchestrator and workflow-config flags and planned scope.
+ */
+export function buildReviewPolicyAdoptionCommand(
+    repoRoot: string,
+    cliPrefix: string,
+    taskId: string,
+    taskEntry: TaskQueueEntry | null,
+    provider: string | null,
+    taskMode: Record<string, unknown> | null,
+    policyDigest: string
+): string {
+    // The unfinished-task route returns before this one, so the base command carries no active-task grant.
+    const parts = [buildEnterTaskModeCommand(repoRoot, cliPrefix, taskId, taskEntry, provider, taskMode, [])
+        .replace(/ --repo-root "\."$/u, '')];
+    const protectedWork = taskMode?.orchestrator_work === true || taskMode?.workflow_config_work === true;
+    if (protectedWork && Array.isArray(taskMode?.planned_changed_files)) {
+        for (const file of taskMode.planned_changed_files.map(String)) parts.push(`--planned-changed-file ${quoteCommandValue(file)}`);
+    }
+    if (taskMode?.orchestrator_work === true) parts.push('--orchestrator-work');
+    if (taskMode?.workflow_config_work === true) parts.push('--workflow-config-work');
+    parts.push(`--adopt-changed-review-policy ${quoteCommandValue(policyDigest)}`, ...buildProtectedOperatorConfirmationCommandParts(),
+        '--repo-root "."');
+    return parts.join(' ');
+}
+
 export function buildOrchestratorWorkRestartCommand(
     repoRoot: string,
     cliPrefix: string,

@@ -1,4 +1,5 @@
 // Extracted from required-reviews-check.ts; keep behavior changes in the facade tests.
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { buildReviewVerdictTokenSet } from '../../gate-runtime/review-context';
@@ -398,6 +399,11 @@ export interface ReviewPolicyAdoption {
     laneChanges: string[];
     /** Snapshot fields outside review-lane selection that also changed; any of them makes the drift unadoptable. */
     unadoptableChanges: string[];
+    /**
+     * Binds an operator's approval to exactly this proposal: the frozen snapshot it replaces and the review-lane
+     * selection and config hashes it adopts. Any later change to the proposal changes the digest.
+     */
+    digest: string | null;
     snapshot: TaskProfilePolicySnapshot | null;
 }
 
@@ -435,7 +441,7 @@ export function readReviewPolicyAdoption(
     lockTimestampUtc = frozenSnapshot.lock_timestamp_utc
 ): ReviewPolicyAdoption {
     const drift = readTaskProfilePolicyDrift(bundleRoot, frozenSnapshot);
-    if (!drift) return { drift: null, laneChanges: [], unadoptableChanges: [], snapshot: null };
+    if (!drift) return { drift: null, laneChanges: [], unadoptableChanges: [], digest: null, snapshot: null };
     const snapshot = rebuildTaskProfilePolicySnapshot(bundleRoot, frozenSnapshot, lockTimestampUtc);
     const frozen = frozenSnapshot as unknown as Record<string, unknown>;
     const rebuilt = snapshot as unknown as Record<string, unknown>;
@@ -464,7 +470,12 @@ export function readReviewPolicyAdoption(
             : [`safety floors: ${canonicalJson(before.safety_floors_applied)} -> ${canonicalJson(after.safety_floors_applied)}`])
     ];
     if (laneChanges.length === 0) unadoptableChanges.push('no visible review-lane change to approve');
-    return { drift, laneChanges, unadoptableChanges, snapshot };
+    const digest = createHash('sha256').update(canonicalJson({
+        frozen_snapshot_hash: frozenSnapshot.snapshot_hash,
+        review_lane_selection: after,
+        config_hashes: snapshot.config_hashes
+    })).digest('hex');
+    return { drift, laneChanges, unadoptableChanges, digest, snapshot };
 }
 
 function assertReviewProfileInputsCurrent(

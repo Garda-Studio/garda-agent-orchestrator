@@ -209,7 +209,7 @@ interface WalkContext {
     fixPending: boolean;
     injected: boolean;
     approveInjectedRestart?: boolean;
-    policyReentryAttempted?: boolean;
+    policyAdoptionApproved?: boolean;
     applied: string[];
     qualityReworkApplied: boolean;
     /** Content before the agent's late edits, so it can revert them when next-step asks. null = the file did not exist. */
@@ -883,6 +883,14 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
             && context.scenario.expectedGuidance?.test(result.reason + ' ' + result.commands.map(entry => entry.command).join(' '))) {
             return { outcome: 'blocked', detail: result.reason };
         }
+        const adoption = injection && command && !context.policyAdoptionApproved
+            ? approvePolicyAdoption(injection, result.next_gate, command) : null;
+        if (adoption) {
+            context.policyAdoptionApproved = true;
+            command = adoption;
+            step.command = command;
+            step.userApproval = true;
+        }
         if (injection && context.injected && result.status === 'BLOCKED' && command
             && command.includes('--operator-confirmed') && /<[^>]+>/u.test(command) && /operator|confirmation/iu.test(result.reason)) {
             return { outcome: 'blocked', detail: result.reason + '\nHuman command after confirmation: ' + command };
@@ -1001,17 +1009,8 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
         }
         await runStep(context, step, command);
         if (step.gate === 'record-reviewer-delegation-started' && step.exitCode === 0) beginReviewer(context, command, lane, step.index);
-        const policyReentry = injection && !context.policyReentryAttempted
-            ? policyReentryCommand(injection, step, context.steps, !context.approveInjectedRestart || context.steps.some(entry => entry.userApproval)) : null;
-        if (policyReentry) {
-            context.policyReentryAttempted = true;
-            const recovery = await runCommand(policyReentry);
-            (step.preparation ??= []).push({ command: policyReentry, output: recovery.output });
-            clockOffsetMs += 1;
-            if (recovery.threw) { step.threw = true; step.output += '\nPolicy re-entry: ' + recovery.output; }
-            if (recovery.exitCode !== 0) return { outcome: 'blocked', detail: 'Policy re-entry: ' + recovery.output };
-            continue;
-        }
+        // A changed review policy is resolved through the navigator's adoption route, where the modeled user approves.
+        if (injection && isReviewPolicyRefusal(injection, step)) continue;
         // A reset needs operator confirmation the synthetic agent does not have. The navigator's preview must
         // run cleanly; the walk then ends at that explicit operator handoff instead of re-reading the same step.
         if (injection && context.injected && isOperatorResetHandoff(result, command) && step.exitCode === 0) {
@@ -1027,19 +1026,24 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
     return { outcome: 'step_limit', detail: '' };
 }
 
+/** The POST_PREFLIGHT refusal of a changed review policy; the navigator then offers its adoption route. */
+export function isReviewPolicyRefusal(injection: SweepInjection, step: WalkStep): boolean {
+    return injection.disturbances.some(entry => entry.kind === 'change-policy') && step.gate === 'load-rule-pack'
+        && !!step.exitCode && /Task profile policy inputs changed after preflight/u.test(step.output);
+}
+
+const OPERATOR_CONFIRMATION_TIME_PLACEHOLDER = '<ISO-8601 timestamp>';
+
 /**
- * Follow the gate's policy-change recovery. The modeled user made the policy change and approves adopting it,
- * so the agent fills in the time of that approval; an entry that already carried another approval is not reused.
+ * The modeled user made the policy change and approves adopting the lane changes the navigator shows, once.
+ * The agent fills in the time of that approval in the navigator's own adoption command, digest included.
  */
-export function policyReentryCommand(injection: SweepInjection, refused: WalkStep, steps: readonly WalkStep[], userApproved: boolean,
+export function approvePolicyAdoption(injection: SweepInjection, nextGate: string | null, command: string,
     approvedAtUtc = new Date().toISOString()): string | null {
-    if (!userApproved || !injection.disturbances.some(entry => entry.kind === 'change-policy')
-        || refused.gate !== 'load-rule-pack' || !refused.exitCode
-        || !/Task profile policy inputs changed after preflight[\s\S]*--adopt-changed-review-policy/u.test(refused.output)) return null;
-    const entry = [...steps].reverse().find(step => step.gate === 'enter-task-mode' && step.exitCode === 0 && step.command);
-    return entry?.command && !splitCommandLine(entry.command).some(part => ['--operator-confirmed', '--operator-confirmed-at-utc'].includes(part))
-        ? entry.command + ' --adopt-changed-review-policy --operator-confirmed yes --operator-confirmed-at-utc ' + JSON.stringify(approvedAtUtc)
-        : null;
+    if (nextGate !== 'enter-task-mode' || !injection.disturbances.some(entry => entry.kind === 'change-policy')
+        || !/\s--adopt-changed-review-policy\s+"?[a-f0-9]{64}"?\s/u.test(command)
+        || !command.includes(OPERATOR_CONFIRMATION_TIME_PLACEHOLDER)) return null;
+    return command.replace(OPERATOR_CONFIRMATION_TIME_PLACEHOLDER, approvedAtUtc);
 }
 
 /** Finish the task's planned work if an early injected edit made navigation skip the implementation prompt. */

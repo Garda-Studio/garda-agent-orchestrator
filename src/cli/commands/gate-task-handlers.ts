@@ -86,7 +86,7 @@ export async function handleEnterTaskMode(gateArgv: string[]): Promise<void> {
         '--orchestrator-work': { key: 'orchestratorWork', type: 'boolean' },
         '--workflow-config-work': { key: 'workflowConfigWork', type: 'boolean' },
         '--upgrade-existing-task-mode': { key: 'upgradeExistingTaskMode', type: 'boolean' },
-        '--adopt-changed-review-policy': { key: 'adoptChangedReviewPolicy', type: 'boolean' },
+        '--adopt-changed-review-policy': { key: 'adoptChangedReviewPolicy', type: 'string' },
         '--operator-confirmed': { key: 'operatorConfirmed', type: 'string' },
         '--operator-confirmed-at-utc': { key: 'operatorConfirmedAtUtc', type: 'string' },
         '--provider': { key: 'provider', type: 'string' },

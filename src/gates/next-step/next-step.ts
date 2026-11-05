@@ -453,6 +453,7 @@ import {
     buildCompileGateCommand,
     buildCompletionGateCommand,
     buildEnterTaskModeCommand,
+    buildReviewPolicyAdoptionCommand,
     buildOrchestratorWorkRestartCommand,
     buildPostPreflightRulePackBindCommand,
     buildPostPreflightRulePackCommandForFiles,
@@ -2692,7 +2693,8 @@ function readProfilePolicyAdoptionRoute(
     repoRoot: string,
     taskMode: Record<string, unknown> | null,
     rulePack: Record<string, unknown> | null,
-    events: readonly { event_type: string; sequence: number; details?: Record<string, unknown> | null }[]
+    events: readonly { event_type: string; sequence: number; details?: Record<string, unknown> | null }[],
+    buildAdoptionCommand: (policyDigest: string) => string
 ): NonNullable<NextStepStartupRouteOptions['profilePolicyAdoption']> | null {
     const reason = readProfilePolicyRefusal(rulePack, events);
     const frozen = taskMode?.profile_policy_snapshot;
@@ -2702,7 +2704,8 @@ function readProfilePolicyAdoptionRoute(
             path.join(repoRoot, resolveBundleNameForTarget(repoRoot)), frozen as unknown as TaskProfilePolicySnapshot
         );
         return adoption.drift
-            ? { reason, laneChanges: adoption.laneChanges, unadoptableChanges: adoption.unadoptableChanges }
+            ? { reason, laneChanges: adoption.laneChanges, unadoptableChanges: adoption.unadoptableChanges,
+                command: buildAdoptionCommand(adoption.digest ?? '') }
             : null;
     } catch {
         // Unreadable policy inputs leave the ordinary rule-pack route, whose gate reports them.
@@ -4000,7 +4003,10 @@ export function resolveNextStepDecisionRoute(
         shellSmokePreflightPassed: isGatePassed(summary, 'shell-smoke-preflight'),
         shellSmokePreflightCommand,
         coherentCycleRestartCommand: startupEvidenceRestartCommand,
-        profilePolicyAdoption: readProfilePolicyAdoptionRoute(repoRoot, taskMode, rulePack, closeoutTimelineSnapshot.events)
+        profilePolicyAdoption: readProfilePolicyAdoptionRoute(repoRoot, taskMode, rulePack, closeoutTimelineSnapshot.events,
+            (policyDigest) => buildReviewPolicyAdoptionCommand(
+                repoRoot, cliPrefix, taskId, taskEntry, defaultExecutionProvider, taskMode, policyDigest
+            ))
     });
     if (!startupRoute) {
         const attachedPlanFailure = readAttachedTaskPlanIntegrityFailure(repoRoot, taskId, taskMode);

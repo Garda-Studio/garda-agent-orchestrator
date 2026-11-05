@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 
 import {
     buildOrchestratorWorkRestartCommand,
+    buildReviewPolicyAdoptionCommand,
     withNextStepCommandWorkspaceReadSnapshot
 } from '../../../../src/gates/next-step/next-step-lifecycle-command-builders';
 
@@ -83,6 +84,34 @@ describe('gates/next-step lifecycle command builders', () => {
         } finally {
             childProcess.execFileSync = original;
             for (const root of roots) fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it('keeps a protected task\'s authorization and scope in the review-policy adoption command', () => {
+        const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-policy-adoption-command-'));
+        try {
+            const digest = 'a'.repeat(64);
+            const protectedTask = {
+                task_id: 'T-123', entry_mode: 'EXPLICIT_TASK_EXECUTION', effective_depth: 2, task_summary: 'Adopt lanes',
+                provider: 'Codex', orchestrator_work: true, workflow_config_work: true,
+                planned_changed_files: ['src/app.ts', 'garda-agent-orchestrator/live/config/workflow-config.json']
+            };
+            const command = buildReviewPolicyAdoptionCommand(repoRoot, 'node bin/garda.js', 'T-123', null, 'Codex', protectedTask, digest);
+            for (const part of ['--orchestrator-work', '--workflow-config-work', '--planned-changed-file "src/app.ts"',
+                '--planned-changed-file "garda-agent-orchestrator/live/config/workflow-config.json"',
+                `--adopt-changed-review-policy "${digest}"`, '--operator-confirmed yes', '--operator-confirmed-at-utc "<ISO-8601 timestamp>"']) {
+                assert.ok(command.includes(part), `${part} missing from ${command}`);
+            }
+            assert.ok(command.endsWith('--repo-root "."'), command);
+            assert.equal(command.match(/--repo-root/gu)?.length, 1, command);
+
+            // An ordinary task keeps its usual re-entry scope and gains only the approval parts.
+            const ordinary = buildReviewPolicyAdoptionCommand(repoRoot, 'node bin/garda.js', 'T-123', null, 'Codex',
+                { ...protectedTask, orchestrator_work: false, workflow_config_work: false }, digest);
+            assert.ok(!ordinary.includes('--planned-changed-file') && !ordinary.includes('--orchestrator-work'), ordinary);
+            assert.ok(ordinary.includes(`--adopt-changed-review-policy "${digest}"`), ordinary);
+        } finally {
+            fs.rmSync(repoRoot, { recursive: true, force: true });
         }
     });
 

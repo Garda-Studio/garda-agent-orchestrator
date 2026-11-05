@@ -257,7 +257,7 @@ export interface NextStepStartupRouteOptions {
      * A still-current POST_PREFLIGHT refusal for changed task profile policy, with what adopting it would change.
      * Only reverting the change or operator-approved adoption (task-mode re-entry) resolves it.
      */
-    profilePolicyAdoption?: { reason: string; laneChanges: string[]; unadoptableChanges: string[] } | null;
+    profilePolicyAdoption?: { reason: string; laneChanges: string[]; unadoptableChanges: string[]; command: string } | null;
 }
 
 function commandForStartupCycleGate(
@@ -351,18 +351,16 @@ export function resolveNextStepStartupRoute(
         };
     }
     if (adoption) {
-        // The unfinished-task route returns earlier, so this entry command carries no operator confirmation yet.
         return {
             status: 'BLOCKED',
             nextGate: 'enter-task-mode',
             title: 'Ask the operator to approve the changed review policy, or revert it.',
             reason: `${adoption.reason} Review lanes would change: ${adoption.laneChanges.join('; ')}. `
                 + 'Reloading rules or refreshing preflight keeps refusing. Revert the change and rerun the navigator, '
-                + 'or show the operator these lane changes and, after a yes, run the command below with the time of that approval; '
+                + 'or show the operator these lane changes and, after a yes, run the command below with the time of that approval. '
+                + 'The command carries the digest of exactly these changes and is refused if the policy changes again; '
                 + 'the navigator then refreshes rules, preflight and reviews.',
-            commands: [buildCommand('Adopt the changed review lanes after operator confirmation',
-                `${options.enterTaskModeCommand} --adopt-changed-review-policy `
-                + '--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"')]
+            commands: [buildCommand('Adopt the changed review lanes after operator confirmation', adoption.command)]
         };
     }
 

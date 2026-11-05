@@ -82,22 +82,23 @@ test('resolveNextStepStartupRoute asks the operator about a changed review polic
         + 'The task keeps the review policy frozen at task-mode entry.';
     // The failed POST_PREFLIGHT load also leaves the rule-pack gate unpassed.
     const refused = { loadRulePackPassed: false, rulePackStage: 'POST_PREFLIGHT', preflightExists: true };
+    const command = 'node bin/garda.js gate enter-task-mode --task-id "T-1" --adopt-changed-review-policy "<digest>" '
+        + '--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>" --repo-root "."';
     const route = resolveNextStepStartupRoute(baseOptions({
         ...refused,
-        profilePolicyAdoption: { reason: refusal, laneChanges: ['code: true -> "auto"'], unadoptableChanges: [] }
+        profilePolicyAdoption: { reason: refusal, laneChanges: ['code: true -> "auto"'], unadoptableChanges: [], command }
     }));
 
     assert.ok(route);
     assert.equal(route.nextGate, 'enter-task-mode');
     assert.ok(route.reason.startsWith(refusal));
-    assert.match(route.reason, /Review lanes would change: code: true -> "auto"\. [\s\S]*Revert the change/u);
-    assert.equal(route.commands[0].command, 'node bin/garda.js gate enter-task-mode --task-id "T-1" '
-        + '--adopt-changed-review-policy --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"');
+    assert.match(route.reason, /Review lanes would change: code: true -> "auto"\. [\s\S]*Revert the change[\s\S]*digest/u);
+    assert.equal(route.commands[0].command, command);
 
     // A change beyond review lanes offers no adoption command: revert it or reset the task.
     const unadoptable = resolveNextStepStartupRoute(baseOptions({
         ...refused,
-        profilePolicyAdoption: { reason: refusal, laneChanges: [], unadoptableChanges: ['finding_policy', 'review_finding_policy'] }
+        profilePolicyAdoption: { reason: refusal, laneChanges: [], unadoptableChanges: ['finding_policy', 'review_finding_policy'], command }
     }));
     assert.equal(unadoptable?.nextGate, 'enter-task-mode');
     assert.match(unadoptable?.reason ?? '', /also alters finding_policy, review_finding_policy[\s\S]*reset the task/u);

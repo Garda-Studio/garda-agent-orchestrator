@@ -222,8 +222,12 @@ function adoptChangedReviewPolicy(
     orchestratorRoot: string,
     taskId: string,
     frozen: TaskProfilePolicySnapshot | null,
+    approvedDigest: string,
     options: Pick<EnterTaskModeCommandOptions, 'operatorConfirmed' | 'operatorConfirmedAtUtc'>
 ): TaskProfilePolicySnapshot {
+    if (!/^[a-f0-9]{64}$/u.test(approvedDigest)) {
+        throw new Error('--adopt-changed-review-policy requires the policy digest the navigator showed with the review-lane changes.');
+    }
     const adoption = frozen ? readReviewPolicyAdoption(orchestratorRoot, frozen, new Date().toISOString()) : null;
     if (!adoption?.snapshot) {
         throw new Error(`--adopt-changed-review-policy applies only when the review policy frozen for ${taskId} has changed inputs; none changed.`);
@@ -231,6 +235,11 @@ function adoptChangedReviewPolicy(
     if (adoption.unadoptableChanges.length > 0) {
         throw new Error(`--adopt-changed-review-policy adopts review-lane changes only, but the change for ${taskId} also alters `
             + `${adoption.unadoptableChanges.join(', ')}. Revert those changes, or ask the operator to reset the task.`);
+    }
+    if (adoption.digest !== approvedDigest) {
+        // The operator approved what the navigator showed; a proposal that changed since then was never approved.
+        throw new Error(`The review-policy change for ${taskId} differs from the one approved (digest ${approvedDigest}); `
+            + `it is now ${adoption.laneChanges.join('; ')}. Rerun the navigator, show the operator the current changes and ask again.`);
     }
     validateFreshOperatorConfirmation({
         actionLabel: 'Adopting the changed task review policy',
@@ -410,8 +419,10 @@ function runEnterTaskModeWithOwnershipLock(
     const frozenProfilePolicySnapshot = readReusableProfilePolicySnapshot(repoRoot, taskId, artifactPath, {
         requireSnapshot: profilesConfigExists
     });
-    const reusableProfilePolicySnapshot = parseBooleanOption(options.adoptChangedReviewPolicy, false)
-        ? adoptChangedReviewPolicy(orchestratorRoot, taskId, frozenProfilePolicySnapshot, options)
+    const approvedPolicyDigest = options.adoptChangedReviewPolicy === undefined ? null
+        : String(options.adoptChangedReviewPolicy).trim().toLowerCase();
+    const reusableProfilePolicySnapshot = approvedPolicyDigest !== null
+        ? adoptChangedReviewPolicy(orchestratorRoot, taskId, frozenProfilePolicySnapshot, approvedPolicyDigest, options)
         : frozenProfilePolicySnapshot;
     const previousTaskMode = readImplementationTaskMode(repoRoot, taskId);
     const preserveOwnershipBaseline = !!previousTaskMode && (

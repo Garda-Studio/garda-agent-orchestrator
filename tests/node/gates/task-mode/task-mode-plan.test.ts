@@ -17,6 +17,7 @@ import {
 } from '../../../../src/gates/task-mode';
 import {runEnterTaskModeCommand} from '../../../../src/cli/commands/gates';
 import { handleEnterTaskMode } from '../../../../src/cli/commands/gate-task-handlers';
+import { readReviewPolicyAdoption } from '../../../../src/gates/required-reviews/required-reviews-check-contracts';
 import { EXIT_GATE_FAILURE } from '../../../../src/cli/exit-codes';
 import {serializeTaskPlan, validateTaskPlan} from '../../../../src/schemas/task-plan';
 import {formatCompletionGateResult} from '../../../../src/gates/completion';
@@ -1552,12 +1553,19 @@ test('runEnterTaskModeCommand records task-selected and runtime profiles separat
         assert.equal(rerunEvidence.profile_policy_snapshot_hash, firstSnapshotHash);
 
         // Only an operator-approved re-entry adopts the changed review policy, and it keeps the task's own profile.
+        // The navigator shows the lane changes with the digest that binds the operator's approval to them.
+        const shown = readReviewPolicyAdoption(bundleDir, artifact.profile_policy_snapshot);
+        assert.match(shown.digest ?? '', /^[a-f0-9]{64}$/u);
         const reenter = (overrides: Record<string, unknown>) => runEnterTaskModeWithDefaultRouting({
             repoRoot: tmpDir, taskId: 'T-100', entryMode: 'EXPLICIT_TASK_EXECUTION', requestedDepth: 1, effectiveDepth: 1,
-            taskSummary: 'Profile routing test rerun', emitMetrics: false, adoptChangedReviewPolicy: true, ...overrides
+            taskSummary: 'Profile routing test rerun', emitMetrics: false, adoptChangedReviewPolicy: shown.digest, ...overrides
         });
         assert.throws(() => reenter({}), /--operator-confirmed requires the exact value "yes"/u);
         assert.throws(() => reenter({ operatorConfirmed: 'yes' }), /requires --operator-confirmed-at-utc/u);
+        const confirmedNow = () => ({ operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() });
+        assert.throws(() => reenter({ ...confirmedNow(), adoptChangedReviewPolicy: 'yes' }), /requires the policy digest the navigator showed/u);
+        assert.throws(() => reenter({ ...confirmedNow(), adoptChangedReviewPolicy: 'b'.repeat(64) }),
+            /differs from the one approved[\s\S]*ask again/u, 'an approval of another proposal adopts nothing');
         assert.equal(JSON.parse(fs.readFileSync(artifactPath, 'utf8')).profile_policy_snapshot.snapshot_hash, firstSnapshotHash,
             'a refused adoption keeps the frozen policy');
         const taskQueuePath = path.join(tmpDir, 'TASK.md');
