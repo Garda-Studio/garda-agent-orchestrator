@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { createHash } from 'node:crypto';
 import { splitCommandLine } from '../../../../src/core/command-line';
 import { resolveTaskQueueTransactionLockPath } from '../../../../src/core/task-queue/task-queue-repository';
 import { handleSet } from '../../../../src/cli/commands/workflow/workflow-command-set';
@@ -94,17 +95,26 @@ function staleUpstreamMetadata(): WalkScenario {
 
 function downstreamMetadataAfterRepeatedRecord(): WalkScenario {
     let repeated = false;
+    let scopedBytes: Buffer | undefined;
+    let contextBytes: Buffer | undefined;
     return {
         id: 'coverage-downstream-rebind-lost-scoped', edits: EDITS, requiredLanes: ['code', 'security', 'test'],
         expectedReviews: { code: 1, security: 1, test: 1 }, expectedModes: ['code:FULL', 'security:FULL', 'test:FULL'],
-        expectedGates: ['build-scoped-diff', 'restart-coherent-cycle'], expectedFailingGates: ['required-reviews-check'],
-        disturbanceReason: 'Re-record unchanged authenticated retained code output after downstream reviews, then lose security scoped metadata.',
+        // A consumed attempt cannot be recorded twice; the accepted context retains its authenticated scope metadata.
+        expectedGates: ['build-scoped-diff'],
+        disturbanceReason: 'Refuse re-recording a consumed code attempt after downstream reviews, then lose security scoped metadata.',
         prepare: async (root, steps, run) => {
-            if (!steps.length) repeated = false;
+            if (!steps.length) { repeated = false; scopedBytes = undefined; contextBytes = undefined; }
             const last = steps.at(-1);
-            if (last?.gate === 'required-reviews-check' && last.exitCode
-                && !last.output.includes('Downstream review dependency order is invalid')) {
-                throw new Error('Only the deliberately reversed review-record order may fail review validation.');
+            if (last?.gate === 'required-reviews-check' && last.exitCode === 0 && scopedBytes && contextBytes) {
+                const retained = fs.readFileSync(path.join(root, REVIEWS, 'T-WALK-security-review-context.json'));
+                const context = JSON.parse(retained.toString('utf8'));
+                const receipt = JSON.parse(fs.readFileSync(path.join(root, REVIEWS, 'T-WALK-security-receipt.json'), 'utf8'));
+                if (!retained.equals(contextBytes)
+                    || JSON.stringify(context.scoped_diff?.metadata) !== JSON.stringify(JSON.parse(scopedBytes.toString('utf8')))
+                    || receipt.review_context_sha256 !== createHash('sha256').update(retained).digest('hex')) {
+                    throw new Error('Accepted security context no longer authenticates its retained scoped metadata.');
+                }
             }
             if (repeated || last?.gate !== 'record-review-result' || !last.command?.includes('--review-type "test"')) return;
             repeated = true;
@@ -114,8 +124,19 @@ function downstreamMetadataAfterRepeatedRecord(): WalkScenario {
             if (outputIndex < 0) throw new Error('Native code record command has no output path.');
             // Read the already authenticated retained bytes directly; never recreate the consumed transport file.
             argv[outputIndex + 1] = path.join(root, REVIEWS, 'T-WALK-code-review-output.md');
-            await run(argv.slice(argv.indexOf('gate') + 1));
-            fs.unlinkSync(path.join(root, REVIEWS, 'T-WALK-security-scoped.json'));
+            const timeline = path.join(root, 'garda-agent-orchestrator/runtime/task-events/T-WALK.jsonl');
+            const timelineBefore = fs.readFileSync(timeline);
+            try {
+                await run(argv.slice(argv.indexOf('gate') + 1));
+                throw new Error('A consumed reviewer attempt was accepted twice.');
+            } catch (error) {
+                if (!(error instanceof Error) || !error.message.includes('Cannot authenticate the completed reviewer output binding')) throw error;
+            }
+            if (!fs.readFileSync(timeline).equals(timelineBefore)) throw new Error('Refused re-record changed task history.');
+            const scoped = path.join(root, REVIEWS, 'T-WALK-security-scoped.json');
+            scopedBytes = fs.readFileSync(scoped);
+            contextBytes = fs.readFileSync(path.join(root, REVIEWS, 'T-WALK-security-review-context.json'));
+            fs.unlinkSync(scoped);
         }
     };
 }

@@ -2128,12 +2128,16 @@ export function readReviewArtifactState(
                     failureReason = correction.artifact.recovery.reason;
                 } else if (correction.artifact.state === 'REVIEW_OUTPUT_CORRECTION_REQUIRED'
                     && correction.artifact.recovery.selected_transport === 'wait_for_original_reviewer') {
-                    failureKind = 'review-correction-full-review-required';
-                    failureReason = 'The original reviewer correction transport is unavailable; repeat this review in FULL.';
+                    failureKind = 'review-correction-wait-original-reviewer';
+                    failureReason = 'The original reviewer has not yet returned an authenticated correction.';
                 } else if (correction.artifact.state === 'REVIEW_OUTPUT_CORRECTION_REQUIRED'
                     && correction.artifact.recovery.selected_transport === 'correction_only_invocation') {
-                    failureKind = 'review-correction-full-review-required';
-                    failureReason = 'A separate correction reviewer cannot replace the original reviewer; repeat this review in FULL.';
+                    // A pending or stateless transport does not prove the original reviewer has gone away.
+                    const closed = correction.artifact.transport_binding?.session_availability === 'closed';
+                    failureKind = closed ? 'review-correction-full-review-required' : 'review-correction-wait-original-reviewer';
+                    failureReason = closed
+                        ? 'The original reviewer session is closed; repeat this review in FULL.'
+                        : 'A separate correction reviewer cannot replace the original reviewer.';
                 } else if (correction.artifact.state === 'REVIEW_OUTPUT_CORRECTION_REQUIRED'
                     && !correction.artifact.binding.findings_semantic_fingerprint
                     && !['live_reviewer_continuation', 'api_conversation_continuation']

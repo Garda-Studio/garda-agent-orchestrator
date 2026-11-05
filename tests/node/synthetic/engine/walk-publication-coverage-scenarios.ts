@@ -21,13 +21,14 @@ function publication(kind: 'delegation-start' | 'launch-complete' | 'correction-
         edits: [{ path: 'src/app.ts', append: '// publication recovery\n' }, { path: 'tests/app.test.ts', append: '// publication recovery\n' }],
         expectedReviews: correction ? { code: 1 } : { code: 1, test: 1 },
         expectedModes: correction ? ['code:FULL'] : ['code:FULL', 'test:FULL'],
-        expectedRoutes: [correction ? 'src/gates/next-step/next-step-review-reuse-routing.ts:259:16'
-            : 'src/gates/next-step/next-step-review-readiness-routing.ts:' + (kind === 'delegation-start' ? '181:20' : '208:20')],
-        expectedGates: correction ? ['record-review-output-correction-transport'] : [],
+        // An interrupted transport publication must wait for the same reviewer, not launch a replacement.
+        expectedRoutes: correction ? ['src/gates/next-step/next-step-review-reuse-routing.ts:209:16']
+            : ['src/gates/next-step/next-step-review-readiness-routing.ts:'
+            + (kind === 'delegation-start' ? '181:20' : '208:20')],
         ...(correction ? { disturbances: [{ kind: 'invalid-report-shape' as const, lane: 'code' }],
             reviewerAttestation: 'provider-no-live-receipt' as const, expectedFailingGates: ['record-review-result'],
-            expectedBlockedGate: 'record-review-output-correction-invocation',
-            expectedGuidance: /Launch exactly one clean-context correction-only reviewer/u } : {}),
+            expectedBlockedGate: 'wait-for-original-reviewer',
+            expectedGuidance: /same open reviewer.*session is gone.*restart-review-cycle/isu } : {}),
         disturbanceReason: 'Interrupt the real native ' + gate + ' at a debugger breakpoint after durable publication and before its next authenticated write.',
         execute: async (root, step) => {
             if (owner || step.gate !== gate) return false;

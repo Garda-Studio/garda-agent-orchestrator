@@ -1028,6 +1028,17 @@ test('readReviewArtifactState rejects malformed findings JSON instead of derivin
     const rejectedPath = path.join(reviewsRoot, 'legacy-rejected-output.md');
     fs.writeFileSync(rejectedPath, '{broken');
     const validationPath = getReviewFindingsValidationArtifactPath(artifactPath);
+    const pending = buildReviewOutputCorrectionArtifact({ taskId: 'T-100', reviewType: 'code',
+        rejectedOutputPath: artifactPath, rejectedOutputSha256: sha256File(artifactPath),
+        reviewContextPath: contextPath, reviewContextSha256: contextSha256, reviewTreeStateSha256: TREE_STATE_SHA256,
+        reviewerIdentity: 'agent:original-reviewer', reviewerAttemptId: 'attempt-1', reviewerInvocationEventSha256: 'a'.repeat(64),
+        validationArtifactPath: validationPath, validationArtifactSha256: sha256File(validationPath),
+        violations: ['report contains an unknown field.'], sessionAvailability: 'pending' });
+    assert.equal(pending.recovery.selected_transport, 'correction_only_invocation');
+    writeJson(correctionPath, pending);
+    assert.deepEqual(readReviewOutputCorrectionArtifact(correctionPath).violations, []);
+    assert.equal(readReviewArtifactState(reviewsRoot, 'T-100', 'code', preflightPath, null,
+        findingsPreflightPayload()).failureKind, 'review-correction-wait-original-reviewer');
     const legacy = buildReviewOutputCorrectionArtifact({ taskId: 'T-100', reviewType: 'code',
         rejectedOutputPath: rejectedPath, rejectedOutputSha256: sha256File(rejectedPath),
         reviewContextPath: contextPath, reviewContextSha256: contextSha256, reviewTreeStateSha256: TREE_STATE_SHA256,
