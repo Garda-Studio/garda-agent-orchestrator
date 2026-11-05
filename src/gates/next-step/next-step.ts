@@ -4676,7 +4676,12 @@ export function resolveNextStepDecisionRoute(
     const invalidatedReviewTypes = incompleteReview || lostCurrentResultReviewTypes.length
         ? collectUnpassedRestartInvalidatedReviewTypes({ reviewsRoot, taskId, requiredReviewTypes }) : [];
     const lostRecordedReviewTypes = incompleteReview
-        ? collectLostRecordedReviewEvidenceTypes({ repoRoot, reviewsRoot, taskId }) : [];
+        ? collectLostRecordedReviewEvidenceTypes({ repoRoot, reviewsRoot, taskId }).filter(reviewType => {
+            // A complete-looking receipt with invalid provenance must reach the existing trust check. If its
+            // provenance is valid, changed recorded bytes are still lost evidence and must trigger recovery.
+            const state = reviewStates.find(candidate => candidate.reviewType === reviewType);
+            return !state || !state.ready || reviewStateHasSatisfiedEvidence(repoRoot, eventsRoot, taskId, state);
+        }) : [];
     const lostHistoryReviewType = requiredReviewTypes.find(reviewType => !invalidatedReviewTypes.includes(reviewType)
         && (lostCurrentResultReviewTypes.includes(reviewType) || lostRecordedReviewTypes.includes(reviewType)));
     if (lostHistoryReviewType && preflight) {

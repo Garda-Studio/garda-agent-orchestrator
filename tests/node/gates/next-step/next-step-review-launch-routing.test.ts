@@ -3484,6 +3484,12 @@ describe('gates/next-step', () => {
         writeReviewEvidence(repoRoot, TASK_ID, 'code');
         const receiptPath = path.join(reviewsRoot(repoRoot), `${TASK_ID}-code-receipt.json`);
         const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8')) as Record<string, unknown>;
+        writeJson(receiptPath, { ...receipt, unrelated_changed_field: 'changed after recording' });
+        const changedBytes = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(changedBytes.next_gate, 'restart-review-cycle', changedBytes.reason);
+        assert.ok(changedBytes.commands[0].command.includes('--review-evidence-only'));
+        assert.ok(changedBytes.commands[0].command.includes('--review-type "code"'));
+
         receipt.reviewer_provenance = {
             ...(receipt.reviewer_provenance as Record<string, unknown>),
             event_sha256: 'b'.repeat(64)
@@ -3492,6 +3498,7 @@ describe('gates/next-step', () => {
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
 
+        assert.equal(result.status, 'BLOCKED');
         assert.equal(result.next_gate, 'record-review-result', result.reason);
         assert.equal(result.review.next_review_type, 'code');
         assert.ok(result.reason.includes('fresh delegated-review launch evidence is missing, stale, or spoof-like'));
