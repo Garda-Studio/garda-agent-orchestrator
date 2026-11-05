@@ -324,19 +324,7 @@ export function validatePreflightForReview(
                         frozenProfileSnapshot.review_lane_selection.review_capabilities,
                         currentCatalog
                     );
-                    const liveProfileSnapshot = buildTaskProfilePolicySnapshot(
-                        bundleRoot,
-                        frozenProfileSnapshot.source.task_profile,
-                        {
-                            reviewExecutionPolicyMode: frozenProfileSnapshot.review_execution_policy.mode,
-                            reviewExecutionPolicyConfigured: frozenProfileSnapshot.review_execution_policy.configured,
-                            fullSuiteValidationEnabled:
-                                frozenProfileSnapshot.review_execution_policy.full_suite_validation?.enabled,
-                            fullSuiteValidationPlacement:
-                                frozenProfileSnapshot.review_execution_policy.full_suite_validation?.placement,
-                            lockTimestampUtc: frozenProfileSnapshot.lock_timestamp_utc
-                        }
-                    );
+                    const liveProfileSnapshot = buildLiveTaskProfilePolicySnapshot(bundleRoot, frozenProfileSnapshot);
                     assertReviewProfileInputsCurrent(frozenProfileSnapshot, liveProfileSnapshot, currentCatalog);
                     assertEffectiveReviewSnapshotCurrent(
                         snapshot,
@@ -363,11 +351,52 @@ export function validatePreflightForReview(
     };
 }
 
+function buildLiveTaskProfilePolicySnapshot(
+    bundleRoot: string,
+    frozenSnapshot: TaskProfilePolicySnapshot
+): TaskProfilePolicySnapshot {
+    return buildTaskProfilePolicySnapshot(bundleRoot, frozenSnapshot.source.task_profile, {
+        reviewExecutionPolicyMode: frozenSnapshot.review_execution_policy.mode,
+        reviewExecutionPolicyConfigured: frozenSnapshot.review_execution_policy.configured,
+        fullSuiteValidationEnabled: frozenSnapshot.review_execution_policy.full_suite_validation?.enabled,
+        fullSuiteValidationPlacement: frozenSnapshot.review_execution_policy.full_suite_validation?.placement,
+        lockTimestampUtc: frozenSnapshot.lock_timestamp_utc
+    });
+}
+
+/**
+ * Names the review-policy inputs that changed since a task-mode snapshot froze them, or returns null.
+ * Task-mode re-entry uses it to replace a snapshot that review routing would refuse.
+ */
+export function readTaskProfilePolicyDrift(bundleRoot: string, frozenSnapshot: TaskProfilePolicySnapshot): string | null {
+    const currentCatalog = readReviewCatalogConfigFile(
+        path.join(bundleRoot, 'live', 'config', 'review-catalog.json'),
+        { knownSkillIds: collectKnownReviewSkillIds(readSkillsHeadlinesIfPresent(bundleRoot)?.payload.skills) }
+    );
+    return describeReviewProfileInputDrift(
+        frozenSnapshot, buildLiveTaskProfilePolicySnapshot(bundleRoot, frozenSnapshot), currentCatalog
+    );
+}
+
 function assertReviewProfileInputsCurrent(
     frozenSnapshot: TaskProfilePolicySnapshot,
     liveSnapshot: TaskProfilePolicySnapshot,
     currentCatalog: Parameters<typeof resolveProfileReviewCatalogPolicy>[3]
 ): void {
+    const inputDetails = describeReviewProfileInputDrift(frozenSnapshot, liveSnapshot, currentCatalog);
+    if (inputDetails) {
+        throw new Error(
+            `Task profile policy inputs changed after preflight (${inputDetails}). ` +
+            'Re-enter task mode and generate a fresh preflight before review routing.'
+        );
+    }
+}
+
+function describeReviewProfileInputDrift(
+    frozenSnapshot: TaskProfilePolicySnapshot,
+    liveSnapshot: TaskProfilePolicySnapshot,
+    currentCatalog: Parameters<typeof resolveProfileReviewCatalogPolicy>[3]
+): string | null {
     const profileInputKeys = ['profiles', 'review_capabilities', 'token_economy', 'skill_packs', 'paths'];
     const changedInputs = profileInputKeys.filter(
         (key) => frozenSnapshot.config_hashes[key] !== liveSnapshot.config_hashes[key]
@@ -384,11 +413,6 @@ function assertReviewProfileInputsCurrent(
         liveSnapshot.review_lane_selection.review_capabilities,
         currentCatalog
     );
-    if (changedInputs.length > 0 || livePolicy.policy_sha256 !== frozenPolicy.policy_sha256) {
-        const inputDetails = changedInputs.length > 0 ? changedInputs.join(', ') : 'review lane policy';
-        throw new Error(
-            `Task profile policy inputs changed after preflight (${inputDetails}). ` +
-            'Re-enter task mode and generate a fresh preflight before review routing.'
-        );
-    }
+    if (changedInputs.length === 0 && livePolicy.policy_sha256 === frozenPolicy.policy_sha256) return null;
+    return changedInputs.length > 0 ? changedInputs.join(', ') : 'review lane policy';
 }

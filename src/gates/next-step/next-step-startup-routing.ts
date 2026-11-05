@@ -253,6 +253,8 @@ export interface NextStepStartupRouteOptions {
     failedPublicationRecovery?: { reason: string; command: string } | null;
     /** Evaluated only where re-entry would otherwise be recommended, so ordinary routing does no extra work. */
     lostTaskModePolicyRecovery?: () => { reason: string; command: string } | null;
+    /** The current POST_PREFLIGHT refusal for changed task profile policy; only task-mode re-entry resolves it. */
+    profilePolicyReentryReason?: string | null;
 }
 
 function commandForStartupCycleGate(
@@ -330,6 +332,17 @@ export function resolveNextStepStartupRoute(
             commands: [
                 buildCommand('Enter task mode', options.enterTaskModeCommand)
             ]
+        };
+    }
+
+    if (options.profilePolicyReentryReason) {
+        return {
+            status: 'BLOCKED',
+            nextGate: 'enter-task-mode',
+            title: 'Re-enter task mode to freeze the changed review policy.',
+            reason: `${options.profilePolicyReentryReason} Reloading rules or refreshing preflight keeps the refused policy; `
+                + 'task-mode re-entry freezes the current one, and the navigator then refreshes rules, preflight and reviews.',
+            commands: [buildCommand('Re-enter task mode', options.enterTaskModeCommand)]
         };
     }
 

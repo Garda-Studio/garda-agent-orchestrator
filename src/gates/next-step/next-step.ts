@@ -2683,6 +2683,30 @@ function resolveRulePackStage(rulePack: Record<string, unknown> | null): string 
     return typeof rulePack?.stage === 'string' ? rulePack.stage.trim() || null : null;
 }
 
+/** A POST_PREFLIGHT refusal for changed task profile policy stays current until task mode is re-entered. */
+function readProfilePolicyReentryReason(
+    rulePack: Record<string, unknown> | null,
+    events: readonly { event_type: string; sequence: number; details?: Record<string, unknown> | null }[]
+): string | null {
+    if (resolveRulePackStage(rulePack) !== 'POST_PREFLIGHT' || rulePack?.status === 'PASSED') return null;
+    const stages = rulePack?.stages;
+    const postPreflight = stages && typeof stages === 'object' ? (stages as Record<string, unknown>).post_preflight : null;
+    const violations = postPreflight && typeof postPreflight === 'object'
+        ? (postPreflight as Record<string, unknown>).violations : null;
+    const reason = Array.isArray(violations)
+        ? violations.find((entry): entry is string => typeof entry === 'string'
+            && entry.includes('Task profile policy inputs changed after preflight'))
+        : undefined;
+    if (!reason) return null;
+    let refusedAt = -1, enteredAt = -1;
+    for (const event of events) {
+        if (event.event_type === 'RULE_PACK_LOAD_FAILED'
+            && String(event.details?.stage || '').trim().toUpperCase() === 'POST_PREFLIGHT') refusedAt = Math.max(refusedAt, event.sequence);
+        else if (event.event_type === 'TASK_MODE_ENTERED') enteredAt = Math.max(enteredAt, event.sequence);
+    }
+    return refusedAt > enteredAt ? reason : null;
+}
+
 export function createNextStepDecisionRouteCoordinator(
     binding: AuthenticatedNextStepDecisionBinding
 ): (
@@ -3949,7 +3973,8 @@ export function resolveNextStepDecisionRoute(
         handshakeDiagnosticsCommand,
         shellSmokePreflightPassed: isGatePassed(summary, 'shell-smoke-preflight'),
         shellSmokePreflightCommand,
-        coherentCycleRestartCommand: startupEvidenceRestartCommand
+        coherentCycleRestartCommand: startupEvidenceRestartCommand,
+        profilePolicyReentryReason: readProfilePolicyReentryReason(rulePack, closeoutTimelineSnapshot.events)
     });
     if (!startupRoute) {
         const attachedPlanFailure = readAttachedTaskPlanIntegrityFailure(repoRoot, taskId, taskMode);

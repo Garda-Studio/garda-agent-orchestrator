@@ -36,6 +36,7 @@ import {
     readTaskQueueMetadata
 } from '../../../../gates/task-audit/task-audit-summary-collectors';
 import * as gateHelpers from '../../../../gates/shared/helpers';
+import { readTaskProfilePolicyDrift } from '../../../../gates/required-reviews/required-reviews-check-contracts';
 import {
     resolveTaskProfileSelection
 } from '../../../../policy/task-profile-selection';
@@ -212,6 +213,15 @@ function readReusableProfilePolicySnapshot(
     return null;
 }
 
+function hasTaskProfilePolicyDrift(orchestratorRoot: string, snapshot: TaskProfilePolicySnapshot): boolean {
+    try {
+        return readTaskProfilePolicyDrift(orchestratorRoot, snapshot) !== null;
+    } catch {
+        // Unreadable policy inputs are refused by the gates that consume them; re-entry keeps the frozen snapshot.
+        return false;
+    }
+}
+
 export interface EnterTaskModeCommandOptions {
     repoRoot?: string;
     taskId?: unknown;
@@ -375,9 +385,13 @@ function runEnterTaskModeWithOwnershipLock(
 
     const profilesConfigPath = path.join(orchestratorRoot, 'live', 'config', 'profiles.json');
     const profilesConfigExists = fs.existsSync(profilesConfigPath) && fs.statSync(profilesConfigPath).isFile();
-    const reusableProfilePolicySnapshot = readReusableProfilePolicySnapshot(repoRoot, taskId, artifactPath, {
+    const frozenProfilePolicySnapshot = readReusableProfilePolicySnapshot(repoRoot, taskId, artifactPath, {
         requireSnapshot: profilesConfigExists
     });
+    // Review routing refuses a snapshot whose review-policy inputs changed and asks for re-entry,
+    // so re-entry freezes the current policy instead of the refused one.
+    const reusableProfilePolicySnapshot = frozenProfilePolicySnapshot && profilesConfigExists
+        && hasTaskProfilePolicyDrift(orchestratorRoot, frozenProfilePolicySnapshot) ? null : frozenProfilePolicySnapshot;
     const previousTaskMode = readImplementationTaskMode(repoRoot, taskId);
     const preserveOwnershipBaseline = !!previousTaskMode && (
         previousTaskMode.evidence_status !== 'EVIDENCE_FILE_MISSING' || !!previousTaskMode.timeline_artifact_path

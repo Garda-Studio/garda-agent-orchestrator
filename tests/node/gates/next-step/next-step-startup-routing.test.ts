@@ -77,6 +77,24 @@ test('resolveNextStepStartupRoute preserves legacy task-entry fallbacks after st
     assert.equal(route.commands[0].label, 'Load TASK_ENTRY rules');
 });
 
+test('resolveNextStepStartupRoute re-enters task mode for a changed review policy instead of reloading rules', () => {
+    const refusal = 'Task profile policy inputs changed after preflight (review lane policy). '
+        + 'Re-enter task mode and generate a fresh preflight before review routing.';
+    const route = resolveNextStepStartupRoute(baseOptions({
+        // The failed POST_PREFLIGHT load also leaves the rule-pack gate unpassed.
+        loadRulePackPassed: false,
+        rulePackStage: 'POST_PREFLIGHT',
+        preflightExists: true,
+        profilePolicyReentryReason: refusal
+    }));
+
+    assert.ok(route);
+    assert.equal(route.nextGate, 'enter-task-mode');
+    assert.ok(route.reason.startsWith(refusal));
+    assert.equal(route.commands[0].label, 'Re-enter task mode');
+    assert.equal(route.commands[0].command, 'node bin/garda.js gate enter-task-mode --task-id "T-1"');
+});
+
 test('resolveNextStepStartupRoute returns null after startup gates are satisfied', () => {
     assert.equal(resolveNextStepStartupRoute(baseOptions()), null);
 });

@@ -41,6 +41,7 @@ import {
 import {
     REVIEW_CONTRACTS,
     readConfiguredReviewContracts,
+    readTaskProfilePolicyDrift,
     resolveExpectedReviewVerdicts,
     validatePreflightForReview
 } from '../../../src/gates/required-reviews/required-reviews-check-contracts';
@@ -1226,6 +1227,8 @@ test('downstream routing preserves frozen policy across non-routing profile drif
         fs.appendFileSync(path.join(configDir, 'profiles.json'), '\n', 'utf8');
 
         assert.deepEqual(validatePreflightForReview(preflightPath, 'T-729-3').errors, []);
+        assert.equal(readTaskProfilePolicyDrift(bundleRoot, frozenProfileSnapshot), null,
+            'non-routing profile bytes keep the frozen snapshot reusable on re-entry');
 
         const profilesPath = path.join(configDir, 'profiles.json');
         const profiles = JSON.parse(fs.readFileSync(profilesPath, 'utf8')) as Record<string, any>;
@@ -1235,6 +1238,8 @@ test('downstream routing preserves frozen policy across non-routing profile drif
         assert.ok(validatePreflightForReview(preflightPath, 'T-729-3').errors.some(
             (error) => /profile policy inputs changed after preflight \(review lane policy\)/iu.test(error)
         ));
+        // Re-entry sees the same drift the refusal reports, so it freezes the current policy instead.
+        assert.equal(readTaskProfilePolicyDrift(bundleRoot, frozenProfileSnapshot), 'review lane policy');
     } finally {
         fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
