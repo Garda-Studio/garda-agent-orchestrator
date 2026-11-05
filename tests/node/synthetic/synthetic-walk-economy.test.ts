@@ -526,12 +526,14 @@ test('an early injected edit does not replace the task\'s still-pending implemen
     assert.equal(needsInjectedImplementation(['repeat-last'], false, 'compile-gate'), false);
 });
 
-test('policy recovery follows the explicit re-entry instruction without inventing approval', () => {
+test('policy recovery adopts the change only with the modeled user approval', () => {
     const injection: SweepInjection = { seed: 42, baseline: 'clean-pass', step: 1, gate: 'load-rule-pack', disturbances: [{ kind: 'change-policy' }] };
     const entry = { ...blankStep(0), gate: 'enter-task-mode', exitCode: 0, command: 'node garda gate enter-task-mode --task-id T-WALK' };
     const refused = { ...blankStep(1), gate: 'load-rule-pack', exitCode: 3,
-        output: 'Task profile policy inputs changed after preflight (review lane policy). Re-enter task mode and generate a fresh preflight before review routing.' };
-    assert.equal(policyReentryCommand(injection, refused, [entry, refused], true), entry.command);
+        output: 'Task profile policy inputs changed after preflight (review lane policy). The task keeps the review policy frozen at task-mode entry: '
+            + 'revert the change, or after the operator approves it re-enter task mode with --adopt-changed-review-policy and fresh operator confirmation.' };
+    assert.equal(policyReentryCommand(injection, refused, [entry, refused], true, '2026-11-05T12:00:00.000Z'), entry.command
+        + ' --adopt-changed-review-policy --operator-confirmed yes --operator-confirmed-at-utc "2026-11-05T12:00:00.000Z"');
     assert.equal(policyReentryCommand(injection, refused, [entry, refused], false), null, 'A post-review-gate change still needs the user approval');
     assert.equal(policyReentryCommand({ ...injection, disturbances: [{ kind: 'change-criteria' }] }, refused, [entry, refused], true), null);
     assert.equal(policyReentryCommand(injection, { ...refused, output: 'Different failure' }, [entry, refused], true), null);

@@ -1228,7 +1228,7 @@ test('downstream routing preserves frozen policy across non-routing profile drif
 
         assert.deepEqual(validatePreflightForReview(preflightPath, 'T-729-3').errors, []);
         assert.equal(readTaskProfilePolicyDrift(bundleRoot, frozenProfileSnapshot), null,
-            'non-routing profile bytes keep the frozen snapshot reusable on re-entry');
+            'non-routing profile bytes are not a review-policy change');
 
         const profilesPath = path.join(configDir, 'profiles.json');
         const profiles = JSON.parse(fs.readFileSync(profilesPath, 'utf8')) as Record<string, any>;
@@ -1238,7 +1238,7 @@ test('downstream routing preserves frozen policy across non-routing profile drif
         assert.ok(validatePreflightForReview(preflightPath, 'T-729-3').errors.some(
             (error) => /profile policy inputs changed after preflight \(review lane policy\)/iu.test(error)
         ));
-        // Re-entry sees the same drift the refusal reports, so it freezes the current policy instead.
+        // Operator-approved re-entry checks the same drift the refusal reports before adopting the change.
         assert.equal(readTaskProfilePolicyDrift(bundleRoot, frozenProfileSnapshot), 'review lane policy');
     } finally {
         fs.rmSync(tmpRoot, { recursive: true, force: true });

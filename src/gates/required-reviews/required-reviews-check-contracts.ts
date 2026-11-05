@@ -355,18 +355,31 @@ function buildLiveTaskProfilePolicySnapshot(
     bundleRoot: string,
     frozenSnapshot: TaskProfilePolicySnapshot
 ): TaskProfilePolicySnapshot {
+    return rebuildTaskProfilePolicySnapshot(bundleRoot, frozenSnapshot, frozenSnapshot.lock_timestamp_utc);
+}
+
+/**
+ * The frozen snapshot rebuilt from the current review-policy inputs. The task's own profile, review execution,
+ * full-suite and follow-up closure choices stay as frozen, so only the inputs the drift check compares can change.
+ */
+export function rebuildTaskProfilePolicySnapshot(
+    bundleRoot: string,
+    frozenSnapshot: TaskProfilePolicySnapshot,
+    lockTimestampUtc: string
+): TaskProfilePolicySnapshot {
     return buildTaskProfilePolicySnapshot(bundleRoot, frozenSnapshot.source.task_profile, {
         reviewExecutionPolicyMode: frozenSnapshot.review_execution_policy.mode,
         reviewExecutionPolicyConfigured: frozenSnapshot.review_execution_policy.configured,
         fullSuiteValidationEnabled: frozenSnapshot.review_execution_policy.full_suite_validation?.enabled,
         fullSuiteValidationPlacement: frozenSnapshot.review_execution_policy.full_suite_validation?.placement,
-        lockTimestampUtc: frozenSnapshot.lock_timestamp_utc
+        reviewFollowUpTaskClosurePolicy: frozenSnapshot.review_follow_up_task_closure_policy,
+        lockTimestampUtc
     });
 }
 
 /**
  * Names the review-policy inputs that changed since a task-mode snapshot froze them, or returns null.
- * Task-mode re-entry uses it to replace a snapshot that review routing would refuse.
+ * Review routing refuses on it; operator-approved task-mode re-entry adopts the changed inputs only when it is set.
  */
 export function readTaskProfilePolicyDrift(bundleRoot: string, frozenSnapshot: TaskProfilePolicySnapshot): string | null {
     const currentCatalog = readReviewCatalogConfigFile(
@@ -387,7 +400,9 @@ function assertReviewProfileInputsCurrent(
     if (inputDetails) {
         throw new Error(
             `Task profile policy inputs changed after preflight (${inputDetails}). ` +
-            'Re-enter task mode and generate a fresh preflight before review routing.'
+            'The task keeps the review policy frozen at task-mode entry: revert the change, or after the operator ' +
+            'approves it re-enter task mode with --adopt-changed-review-policy and fresh operator confirmation, ' +
+            'then generate a fresh preflight before review routing.'
         );
     }
 }

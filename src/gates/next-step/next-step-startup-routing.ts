@@ -336,13 +336,18 @@ export function resolveNextStepStartupRoute(
     }
 
     if (options.profilePolicyReentryReason) {
+        const confirmation = /\s--operator-confirmed\s/u.test(options.enterTaskModeCommand)
+            ? '' : ' --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"';
         return {
             status: 'BLOCKED',
             nextGate: 'enter-task-mode',
-            title: 'Re-enter task mode to freeze the changed review policy.',
-            reason: `${options.profilePolicyReentryReason} Reloading rules or refreshing preflight keeps the refused policy; `
-                + 'task-mode re-entry freezes the current one, and the navigator then refreshes rules, preflight and reviews.',
-            commands: [buildCommand('Re-enter task mode', options.enterTaskModeCommand)]
+            title: 'Ask the operator to approve the changed review policy, or revert it.',
+            reason: `${options.profilePolicyReentryReason} Reloading rules or refreshing preflight keeps refusing. `
+                + 'Revert the change to the review-policy configuration and rerun the navigator, or ask the operator '
+                + 'to approve adopting it for this task and, after a yes, run the command below with the time of that approval; '
+                + 'the navigator then refreshes rules, preflight and reviews.',
+            commands: [buildCommand('Adopt the changed review policy after operator confirmation',
+                `${options.enterTaskModeCommand} --adopt-changed-review-policy${confirmation}`)]
         };
     }
 

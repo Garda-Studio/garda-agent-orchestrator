@@ -77,9 +77,9 @@ test('resolveNextStepStartupRoute preserves legacy task-entry fallbacks after st
     assert.equal(route.commands[0].label, 'Load TASK_ENTRY rules');
 });
 
-test('resolveNextStepStartupRoute re-enters task mode for a changed review policy instead of reloading rules', () => {
+test('resolveNextStepStartupRoute asks the operator about a changed review policy instead of reloading rules', () => {
     const refusal = 'Task profile policy inputs changed after preflight (review lane policy). '
-        + 'Re-enter task mode and generate a fresh preflight before review routing.';
+        + 'The task keeps the review policy frozen at task-mode entry.';
     const route = resolveNextStepStartupRoute(baseOptions({
         // The failed POST_PREFLIGHT load also leaves the rule-pack gate unpassed.
         loadRulePackPassed: false,
@@ -91,8 +91,17 @@ test('resolveNextStepStartupRoute re-enters task mode for a changed review polic
     assert.ok(route);
     assert.equal(route.nextGate, 'enter-task-mode');
     assert.ok(route.reason.startsWith(refusal));
-    assert.equal(route.commands[0].label, 'Re-enter task mode');
-    assert.equal(route.commands[0].command, 'node bin/garda.js gate enter-task-mode --task-id "T-1"');
+    assert.match(route.reason, /Revert the change[\s\S]*ask the operator/u);
+    assert.equal(route.commands[0].command, 'node bin/garda.js gate enter-task-mode --task-id "T-1" '
+        + '--adopt-changed-review-policy --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"');
+
+    // A command that already carries the operator confirmation (for example for unfinished tasks) gets only the flag.
+    const confirmed = 'node bin/garda.js gate enter-task-mode --task-id "T-1" --operator-confirmed yes '
+        + '--operator-confirmed-at-utc "<ISO-8601 timestamp>" --repo-root "."';
+    const confirmedRoute = resolveNextStepStartupRoute(baseOptions({
+        enterTaskModeCommand: confirmed, loadRulePackPassed: false, profilePolicyReentryReason: refusal
+    }));
+    assert.equal(confirmedRoute?.commands[0].command, confirmed + ' --adopt-changed-review-policy');
 });
 
 test('resolveNextStepStartupRoute returns null after startup gates are satisfied', () => {

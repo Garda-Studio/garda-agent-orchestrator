@@ -1027,14 +1027,19 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
     return { outcome: 'step_limit', detail: '' };
 }
 
-/** Follow the gate's explicit policy-change recovery without inventing an operator approval. */
-export function policyReentryCommand(injection: SweepInjection, refused: WalkStep, steps: readonly WalkStep[], userApproved: boolean): string | null {
+/**
+ * Follow the gate's policy-change recovery. The modeled user made the policy change and approves adopting it,
+ * so the agent fills in the time of that approval; an entry that already carried another approval is not reused.
+ */
+export function policyReentryCommand(injection: SweepInjection, refused: WalkStep, steps: readonly WalkStep[], userApproved: boolean,
+    approvedAtUtc = new Date().toISOString()): string | null {
     if (!userApproved || !injection.disturbances.some(entry => entry.kind === 'change-policy')
         || refused.gate !== 'load-rule-pack' || !refused.exitCode
-        || !/Task profile policy inputs changed after preflight[\s\S]*Re-enter task mode and generate a fresh preflight/u.test(refused.output)) return null;
+        || !/Task profile policy inputs changed after preflight[\s\S]*--adopt-changed-review-policy/u.test(refused.output)) return null;
     const entry = [...steps].reverse().find(step => step.gate === 'enter-task-mode' && step.exitCode === 0 && step.command);
     return entry?.command && !splitCommandLine(entry.command).some(part => ['--operator-confirmed', '--operator-confirmed-at-utc'].includes(part))
-        ? entry.command : null;
+        ? entry.command + ' --adopt-changed-review-policy --operator-confirmed yes --operator-confirmed-at-utc ' + JSON.stringify(approvedAtUtc)
+        : null;
 }
 
 /** Finish the task's planned work if an early injected edit made navigation skip the implementation prompt. */

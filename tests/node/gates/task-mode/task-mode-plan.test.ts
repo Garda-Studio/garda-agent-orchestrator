@@ -1550,6 +1550,28 @@ test('runEnterTaskModeCommand records task-selected and runtime profiles separat
         assert.equal(rerunEvidence.evidence_status, 'PASS');
         assert.equal(rerunEvidence.profile_policy_snapshot_status, 'PASS');
         assert.equal(rerunEvidence.profile_policy_snapshot_hash, firstSnapshotHash);
+
+        // Only an operator-approved re-entry adopts the changed review policy, and it keeps the task's own profile.
+        const reenter = (overrides: Record<string, unknown>) => runEnterTaskModeWithDefaultRouting({
+            repoRoot: tmpDir, taskId: 'T-100', entryMode: 'EXPLICIT_TASK_EXECUTION', requestedDepth: 1, effectiveDepth: 1,
+            taskSummary: 'Profile routing test rerun', emitMetrics: false, adoptChangedReviewPolicy: true, ...overrides
+        });
+        assert.throws(() => reenter({}), /--operator-confirmed requires the exact value "yes"/u);
+        assert.throws(() => reenter({ operatorConfirmed: 'yes' }), /requires --operator-confirmed-at-utc/u);
+        assert.equal(JSON.parse(fs.readFileSync(artifactPath, 'utf8')).profile_policy_snapshot.snapshot_hash, firstSnapshotHash,
+            'a refused adoption keeps the frozen policy');
+        const taskQueuePath = path.join(tmpDir, 'TASK.md');
+        fs.writeFileSync(taskQueuePath, fs.readFileSync(taskQueuePath, 'utf8').replace('| fast | fixture |', '| balanced | fixture |'), 'utf8');
+        assert.equal(reenter({ operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() }).exitCode, 0);
+        const adopted = JSON.parse(fs.readFileSync(artifactPath, 'utf8')).profile_policy_snapshot;
+        assert.notEqual(adopted.snapshot_hash, firstSnapshotHash);
+        assert.equal(adopted.review_lane_selection.effective_review_policy.test, true, 'the approved review-lane change applies');
+        assert.equal(adopted.source.task_profile, 'fast', 'the task profile frozen at first entry is kept');
+        assert.equal(adopted.source.effective_profile, 'fast');
+        assert.equal(adopted.review_finding_policy.policy_id, 'custom');
+        assert.equal(getTaskModeEvidence(tmpDir, 'T-100').profile_policy_snapshot_hash, adopted.snapshot_hash);
+        assert.throws(() => reenter({ operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() }),
+            /applies only when the review policy frozen for T-100 has changed inputs/u);
     } finally {
         cleanupDir(tmpDir);
     }

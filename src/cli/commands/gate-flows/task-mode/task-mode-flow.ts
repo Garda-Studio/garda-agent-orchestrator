@@ -36,7 +36,11 @@ import {
     readTaskQueueMetadata
 } from '../../../../gates/task-audit/task-audit-summary-collectors';
 import * as gateHelpers from '../../../../gates/shared/helpers';
-import { readTaskProfilePolicyDrift } from '../../../../gates/required-reviews/required-reviews-check-contracts';
+import {
+    readTaskProfilePolicyDrift,
+    rebuildTaskProfilePolicySnapshot
+} from '../../../../gates/required-reviews/required-reviews-check-contracts';
+import { parseOperatorConfirmationYes, validateFreshOperatorConfirmation } from '../../../../core/operator-confirmation';
 import {
     resolveTaskProfileSelection
 } from '../../../../policy/task-profile-selection';
@@ -213,13 +217,28 @@ function readReusableProfilePolicySnapshot(
     return null;
 }
 
-function hasTaskProfilePolicyDrift(orchestratorRoot: string, snapshot: TaskProfilePolicySnapshot): boolean {
-    try {
-        return readTaskProfilePolicyDrift(orchestratorRoot, snapshot) !== null;
-    } catch {
-        // Unreadable policy inputs are refused by the gates that consume them; re-entry keeps the frozen snapshot.
-        return false;
+/**
+ * A task keeps the review policy frozen at its first entry. Only an operator-approved re-entry adopts changed
+ * review-policy inputs, and it keeps the task's own profile and the other frozen choices.
+ */
+function adoptChangedReviewPolicy(
+    orchestratorRoot: string,
+    taskId: string,
+    frozen: TaskProfilePolicySnapshot | null,
+    options: Pick<EnterTaskModeCommandOptions, 'operatorConfirmed' | 'operatorConfirmedAtUtc'>
+): TaskProfilePolicySnapshot {
+    const drift = frozen ? readTaskProfilePolicyDrift(orchestratorRoot, frozen) : null;
+    if (!frozen || !drift) {
+        throw new Error(`--adopt-changed-review-policy applies only when the review policy frozen for ${taskId} has changed inputs; none changed.`);
     }
+    validateFreshOperatorConfirmation({
+        actionLabel: 'Adopting the changed task review policy',
+        confirmed: parseOperatorConfirmationYes(options.operatorConfirmed),
+        confirmedAtUtc: String(options.operatorConfirmedAtUtc || '').trim(),
+        requireConfirmedAtUtc: true,
+        instruction: `Review policy inputs changed for ${taskId} (${drift}). Ask the operator to approve the changed policy, or revert the change.`
+    });
+    return rebuildTaskProfilePolicySnapshot(orchestratorRoot, frozen, new Date().toISOString());
 }
 
 export interface EnterTaskModeCommandOptions {
@@ -235,6 +254,7 @@ export interface EnterTaskModeCommandOptions {
     orchestratorWork?: unknown;
     workflowConfigWork?: unknown;
     upgradeExistingTaskMode?: unknown;
+    adoptChangedReviewPolicy?: unknown;
     operatorConfirmed?: unknown;
     operatorConfirmedAtUtc?: unknown;
     allowedDirtyWorkflowConfigFiles?: unknown;
@@ -388,10 +408,9 @@ function runEnterTaskModeWithOwnershipLock(
     const frozenProfilePolicySnapshot = readReusableProfilePolicySnapshot(repoRoot, taskId, artifactPath, {
         requireSnapshot: profilesConfigExists
     });
-    // Review routing refuses a snapshot whose review-policy inputs changed and asks for re-entry,
-    // so re-entry freezes the current policy instead of the refused one.
-    const reusableProfilePolicySnapshot = frozenProfilePolicySnapshot && profilesConfigExists
-        && hasTaskProfilePolicyDrift(orchestratorRoot, frozenProfilePolicySnapshot) ? null : frozenProfilePolicySnapshot;
+    const reusableProfilePolicySnapshot = parseBooleanOption(options.adoptChangedReviewPolicy, false)
+        ? adoptChangedReviewPolicy(orchestratorRoot, taskId, frozenProfilePolicySnapshot, options)
+        : frozenProfilePolicySnapshot;
     const previousTaskMode = readImplementationTaskMode(repoRoot, taskId);
     const preserveOwnershipBaseline = !!previousTaskMode && (
         previousTaskMode.evidence_status !== 'EVIDENCE_FILE_MISSING' || !!previousTaskMode.timeline_artifact_path
