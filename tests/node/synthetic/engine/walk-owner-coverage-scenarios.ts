@@ -8,8 +8,9 @@ import { runGit } from '../../cli/commands/gate-test-helpers';
 import { EXIT_GATE_FAILURE } from '../../../../src/cli/exit-codes';
 
 const REVIEWS = 'garda-agent-orchestrator/runtime/reviews/';
-const FULL_ACTIVE = 'src/gates/next-step/next-step-full-suite-routing.ts:315:16';
-const FULL_DEAD = 'src/gates/next-step/next-step-full-suite-routing.ts:365:12';
+// The active and dead owner decisions retain their distinct recovery routes after source lines moved.
+const FULL_ACTIVE = 'src/gates/next-step/next-step-full-suite-routing.ts:330:16';
+const FULL_DEAD = 'src/gates/next-step/next-step-full-suite-routing.ts:380:12';
 const RECIPE_ACTIVE = 'src/gates/next-step/next-step-validation-routes.ts:48:36';
 const EDITS = [{ path: 'src/app.ts', append: '// owner coverage\n' }, { path: 'tests/app.test.ts', append: '// owner coverage\n' }];
 

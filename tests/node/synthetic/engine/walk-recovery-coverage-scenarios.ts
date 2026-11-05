@@ -17,12 +17,15 @@ function family(id: string): WalkScenario {
 export const RECOVERY_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
     ...(['disposition', 'disposition-snapshot', 'prompt'] as const).map(kind => ({ ...CLEAN,
         id: 'coverage-lost-review-' + kind, disturbanceReason: 'Delete authenticated test-review ' + kind + ' before the review gate.',
-        expectedReviews: { code: 2, test: 2 }, expectedModes: ['code:FULL', 'test:FULL', 'code:FULL', 'test:FULL'],
-        expectedFailingGates: ['required-reviews-check'], expectedGates: ['restart-coherent-cycle'],
+        // Lost review evidence repeats only its lane; a verified prompt copy needs no repeat.
+        expectedReviews: kind === 'prompt' ? { code: 1, test: 1 } : { code: 1, test: 2 },
+        expectedModes: kind === 'prompt' ? ['code:FULL', 'test:FULL'] : ['code:FULL', 'test:FULL', 'test:FULL'],
+        expectedFailingGates: kind === 'prompt' ? [] : ['required-reviews-check'],
+        expectedGates: kind === 'prompt' ? [] : ['restart-review-cycle'],
         prepare: async (root: string, steps: readonly import('./navigator-walk').WalkStep[]) => {
             const last = steps.at(-1);
             if (last?.gate === 'required-reviews-check' && last.exitCode) {
-                if (!last.output.includes('Recovery:') || !last.output.includes('restart-coherent-cycle')) {
+                if (!last.output.includes('Recovery:') || !last.output.includes('authenticated review-evidence-only recovery')) {
                     throw new Error('Review integrity refusal lost its concrete recovery instruction.');
                 }
             }
@@ -51,11 +54,11 @@ export const RECOVERY_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
     { ...CLEAN, id: 'coverage-stateless-output-correction', reviewerAttestation: 'controller',
         disturbances: [{ kind: 'invalid-report-shape', lane: 'code' }],
         expectedReviews: { code: 1 }, expectedModes: ['code:FULL'], expectedFailingGates: ['record-review-result'],
-        expectedBlockedGate: 'record-review-output-correction-invocation', expectedGuidance: /correction-only reviewer/iu },
+        // A broken authentic report stays with its original reviewer until recorded or the session is gone.
+        expectedBlockedGate: 'wait-for-original-reviewer', expectedGuidance: /same open reviewer.*session is gone.*restart-review-cycle/isu },
     { ...CLEAN, id: 'coverage-missing-correction-package',
         disturbanceReason: 'Replace report bytes after authenticated launch completion; rejection cannot publish a correction package.',
-        expectedReviews: { code: 2, test: 1 }, expectedModes: ['code:FULL', 'code:FULL', 'test:FULL'],
-        expectedGates: ['restart-coherent-cycle'], expectedFailingGates: ['record-review-result'],
+        // A digest-bound completed output replaces modified transport bytes before validation.
         prepare: async (root, steps) => {
             if (steps.at(-1)?.gate !== 'complete-reviewer-launch' || steps.at(-1)?.exitCode !== 0
                 || steps.filter(step => step.gate === 'complete-reviewer-launch').length !== 1) return;

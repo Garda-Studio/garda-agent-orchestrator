@@ -210,8 +210,8 @@ export function resolveFailedReviewRemediationRoute(
             status: 'BLOCKED',
             nextGate: 'wait-for-original-reviewer',
             title: `Wait for the original '${options.reviewType}' reviewer to correct its report.`,
-            reason: `${options.failureReason || 'The original reviewer continuation is unavailable.'} ` +
-                'Keep the same reviewer open and restore its authenticated continuation; do not launch another reviewer.',
+            reason: buildWaitForOriginalReviewerReason(options.failureReason,
+                options.commands.restartReviewCycle.command),
             commands: []
         };
     }
@@ -582,4 +582,12 @@ export function resolveReviewGateStaleUpstreamRecoveryRoute(
             `${options.reviewerReadinessChain} ${options.reviewContextChain}`,
         commands: [options.commands.buildReviewContext]
     };
+}
+
+function buildWaitForOriginalReviewerReason(failureReason: string | null, restartCommand: string): string {
+    return `${failureReason || 'The original reviewer continuation is unavailable.'} ` +
+        'Ask the same open reviewer to correct its report and restore its authenticated continuation; do not launch another reviewer. ' +
+        'If the original reviewer session is gone or its correction cannot be authenticated, replace all eight <analysis> ' +
+        'fields with task-specific details (at least 120 characters total; name an affected file), then run this ' +
+        `affected-review restart: ${restartCommand}`;
 }

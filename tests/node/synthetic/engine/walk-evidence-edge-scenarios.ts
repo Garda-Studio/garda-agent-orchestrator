@@ -65,8 +65,7 @@ export const EVIDENCE_EDGE_WALK_SCENARIOS: readonly WalkScenario[] = [
     {
         ...CLEAN, id: 'coverage-completed-launch-output-loss',
         disturbanceReason: 'Lose actual reviewer output after native launch completion, before result acceptance.',
-        expectedReviews: { code: 2, test: 1 }, expectedModes: ['code:FULL', 'code:FULL', 'test:FULL'],
-        expectedGates: ['restart-review-cycle'],
+        // A digest-bound copy of completed reviewer output is restored; the review is not repeated.
         prepare: async (root, steps) => {
             const last = steps.at(-1);
             if (last?.gate !== 'complete-reviewer-launch' || last.exitCode !== 0
@@ -181,11 +180,19 @@ export const EVIDENCE_EDGE_WALK_SCENARIOS: readonly WalkScenario[] = [
     ...(['handshake', 'shell-smoke'] as const).map((kind): WalkScenario => ({
         ...CLEAN, id: 'coverage-lost-startup-' + kind,
         disturbanceReason: 'Lose the native ' + kind + ' artifact after the startup sequence passed.',
-        expectedFailingGates: ['classify-change'],
-        expectedBlockedGate: 'classify-change', expectedGuidance: /Ask the operator.*reset the task \(garda gate task-reset\), then enter it again/u,
-        expectedReviews: {}, expectedModes: [],
+        // Startup evidence binds no review: rebuild it, then run the as-yet unstarted reviews once.
+        expectedGates: [kind === 'handshake' ? 'handshake-diagnostics' : 'shell-smoke-preflight'],
         prepare: async (root, steps) => {
             const last = steps.at(-1);
+            if (last?.gate === 'classify-change') {
+                const handshakes = steps.filter(step => step.gate === 'handshake-diagnostics');
+                const smokes = steps.filter(step => step.gate === 'shell-smoke-preflight');
+                if (handshakes.length !== (kind === 'handshake' ? 2 : 1) || smokes.length !== 2
+                    || !steps.some(step => step.reason.includes('binds no review'))
+                    || steps.some(step => step.gate === 'record-reviewer-delegation-started')) {
+                    throw new Error('Lost startup evidence must be rebuilt before the first planned review.');
+                }
+            }
             if (last?.gate === 'shell-smoke-preflight' && last.exitCode === 0
                 && steps.filter(step => step.gate === 'shell-smoke-preflight').length === 1) {
                 fs.unlinkSync(path.join(root, REVIEWS, 'T-WALK-' + kind + '.json'));
@@ -195,8 +202,7 @@ export const EVIDENCE_EDGE_WALK_SCENARIOS: readonly WalkScenario[] = [
     {
         ...CLEAN, id: 'coverage-lost-code-context-before-test',
         disturbanceReason: 'Lose the accepted code context before the downstream test review starts.',
-        expectedReviews: { code: 2, test: 1 }, expectedModes: ['code:FULL', 'code:FULL', 'test:FULL'],
-        expectedGates: ['restart-coherent-cycle'],
+        // A digest-bound review context is restored without repeating the accepted code review.
         prepare: async (root, steps) => {
             const last = steps.at(-1);
             if (last?.gate === 'record-review-result' && last.exitCode === 0

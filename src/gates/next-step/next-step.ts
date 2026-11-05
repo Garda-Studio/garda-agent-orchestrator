@@ -5331,6 +5331,7 @@ export function resolveNextStepDecisionRoute(
                 })
                 : null;
             const correctionRestartRecovery = state.failureKind === 'review-correction-full-review-required'
+                || state.failureKind === 'review-correction-wait-original-reviewer'
                 || state.failureKind === 'review-correction-transport-selection-required'
                 || (state.failureKind === 'review-validation-rejected'
                     && (!reviewerResultRecoveryIdentity?.ready || Boolean(state.reviewOutputCorrectionArtifactPath)));
