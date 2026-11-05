@@ -4060,11 +4060,17 @@ export function resolveNextStepDecisionRoute(
                     const reviewContext = JSON.parse(fs.readFileSync(state.contextPath, 'utf8')) as Record<string, unknown>;
                     assertReviewTreeStateFresh({ repoRoot, reviewContext, contextPath: state.contextPath, gateName: gate });
                 } catch { continue; }
-                return { status: 'BLOCKED', nextGate: gate, title: `Finish the started '${state.reviewType}' review.`,
+                const finish = {
+                    title: `Finish the started '${state.reviewType}' review.`,
                     reason: 'Review policy inputs changed while this reviewer was already working. Finish and record the '
                         + 'authenticated result against its unchanged frozen context before asking the operator about adoption. '
                         + 'After the result is recorded, the policy change still requires approval or reversion.',
-                    commands: [{ label: 'Finish the started review', command }] };
+                    commands: [{ label: 'Finish the started review', command }]
+                };
+                // Literal gates keep the route visible to the navigator's source route inventory.
+                if (gate === 'complete-reviewer-launch') return { status: 'BLOCKED', nextGate: 'complete-reviewer-launch', ...finish };
+                if (gate === 'record-review-invocation') return { status: 'BLOCKED', nextGate: 'record-review-invocation', ...finish };
+                return { status: 'BLOCKED', nextGate: 'record-review-result', ...finish };
             }
             return null;
         },
