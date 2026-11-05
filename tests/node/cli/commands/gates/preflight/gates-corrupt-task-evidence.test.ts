@@ -107,6 +107,31 @@ function damageHandshake(handshake: string, content: string | null): void {
     else fs.writeFileSync(handshake, content);
 }
 
+test('lost startup and corrupt preflight name the authenticated snapshot before requesting restart', { timeout: 300_000 }, () => {
+    const repoRoot = fixture();
+    try {
+        runShellSmokeForTask(repoRoot, TASK_ID);
+        fs.appendFileSync(path.join(repoRoot, 'src/app.ts'), '\nexport const changed = true;\n');
+        const reviewsRoot = getReviewsRoot(repoRoot);
+        const preflight = path.join(reviewsRoot, `${TASK_ID}-preflight.json`);
+        const snapshot = path.join(reviewsRoot, `${TASK_ID}-preflight-snapshot.json`);
+        runClassifyChangeCommand({ repoRoot, taskId: TASK_ID, taskIntent: 'Update app flow',
+            changedFiles: ['src/app.ts'], outputPath: preflight, emitMetrics: false });
+        fs.writeFileSync(preflight, '{broken');
+        fs.writeFileSync(path.join(reviewsRoot, `${TASK_ID}-handshake.json`), '{broken');
+        const decision = nextStep(repoRoot);
+        assert.equal(decision.next_gate, 'startup-evidence-recovery', decision.reason);
+        assert.match(decision.reason, /Ask the operator to restore the original authenticated preflight evidence/u);
+        assert.ok(decision.reason.includes(snapshot.replace(/\\/gu, '/')));
+        assert.match(decision.reason, /sha256 [a-f0-9]{64}/u);
+        assert.deepEqual(decision.commands, []);
+        assert.equal(fs.readFileSync(preflight, 'utf8'), '{broken');
+        fs.copyFileSync(snapshot, preflight);
+        // This minimal fixture has not yet loaded its post-preflight rule pack.
+        assert.equal(nextStep(repoRoot).next_gate, 'load-rule-pack');
+    } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+});
+
 // Operator decision 2026-11-04: lost or corrupt startup evidence binds no review. Before preflight Garda repeats the
 // startup checks through the real gates (new evidence, new authenticated events) instead of asking for task-reset.
 test('real CLI rebuilds lost or corrupt handshake evidence before preflight through the startup gates', { timeout: 300_000 }, () => {

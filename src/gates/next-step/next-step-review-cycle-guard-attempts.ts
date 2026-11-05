@@ -8,7 +8,9 @@ import {
 import {
     extractReviewVerdictToken
 } from '../../gate-runtime/review-context';
-import { resolveValidatedReviewCycleArtifactForVerdict, getReviewCycleValidationArtifactVerdict } from '../review-attempts/review-history-integrity';
+import { resolveValidatedReviewCycleArtifactForVerdict, getReviewCycleValidationArtifactVerdict,
+    getReviewHistoryIntegrityViolations } from '../review-attempts/review-history-integrity';
+import { inspectTaskEventFile } from '../../gate-runtime/task-events';
 import {
     type TimelineEventEntry
 } from '../completion/completion-evidence';
@@ -297,6 +299,7 @@ function readReviewCycleGuardAttemptsUnlocked(
     let latestFailedReview: NextStepReviewCycleLatestFailedReview | null = null;
     // A lost or altered immutable snapshot is lost evidence of that review only, never a damaged timeline.
     const latestRecordedByLane = new Map<string, { sequence: number; lostSnapshot: boolean }>();
+    let lostSupersededSnapshot = false;
     let latestAllLaneRestartSequence = -1;
     const latestLaneRestartSequence = new Map<string, number>();
     let sequence = 0;
@@ -309,6 +312,23 @@ function readReviewCycleGuardAttemptsUnlocked(
         .filter(([lane, latest]) => latest.lostSnapshot && latest.sequence > latestAllLaneRestartSequence
             && latest.sequence > (latestLaneRestartSequence.get(lane) ?? -1))
         .map(([lane]) => lane);
+    const timelineIsValid = (): boolean => {
+        if (malformedReviewCycleEvent) return false;
+        if (!lostSupersededSnapshot) return true;
+        // An earlier attempt in the same history cannot disappear merely because a later result exists.
+        // The full history audit admits only a precisely recorded, authenticated recovery of the lost bytes.
+        const events: Array<Readonly<Record<string, unknown>>> = [];
+        const inspection = inspectTaskEventFile(resolvedPath, taskId, { onIntegrityEvent: event => events.push(event) });
+        if (inspection.status !== 'PASS' || inspection.violations.length) return false;
+        const counted = events.filter(event => {
+            if (event.event_type !== 'REVIEW_RECORDED') return true;
+            const details = event.details && typeof event.details === 'object' && !Array.isArray(event.details)
+                ? event.details as Record<string, unknown> : {};
+            return !excludedReviewTypes.has(getTimelineReviewType(details));
+        });
+        return getReviewHistoryIntegrityViolations({ repoRoot, reviewsRoot: resolveReviewCycleReviewsRoot(repoRoot),
+            taskId, timelineEvents: counted, includeSuperseded: true }).length === 0;
+    };
     const handleLine = (rawLine: string): boolean => {
         const line = rawLine.trim();
         if (!line) {
@@ -359,6 +379,9 @@ function readReviewCycleGuardAttemptsUnlocked(
             ? getReviewCycleArtifactVerdict(artifactIndex, repoRoot, taskId, reviewType, event.details, verdictCache)
             : { failed: null, invalidSnapshot: false };
         const countedLane = reviewType.trim().toLowerCase();
+        if (!excludedReviewTypes.has(countedLane) && latestRecordedByLane.get(countedLane)?.lostSnapshot) {
+            lostSupersededSnapshot = true;
+        }
         latestRecordedByLane.set(countedLane, { sequence: event.sequence, lostSnapshot: artifactVerdict.invalidSnapshot });
         if (artifactVerdict.invalidSnapshot && excludedReviewTypes.has(countedLane)) {
             // Excluded review types never count toward the guard, so their lost history changes nothing here.
@@ -416,7 +439,7 @@ function readReviewCycleGuardAttemptsUnlocked(
                 if (handleLine(line)) {
                     return {
                         attempts: countNextStepArrayCopy('visit:next-step-review-cycle-guard-attempts:copy:554', [...attemptsByKey.values()]).sort((left, right) => (countNextStepWork('visit:next-step-review-cycle-guard-attempts:event:554'), left.lastSequence - right.lastSequence)),
-                        timelineValid: !malformedReviewCycleEvent,
+                        timelineValid: timelineIsValid(),
                         latestFailedReview,
                         lostCurrentResultReviewTypes: lostCurrentResultReviewTypes()
                     };
@@ -427,7 +450,7 @@ function readReviewCycleGuardAttemptsUnlocked(
         if (pending.trim() && handleLine(pending.replace(/\r$/, ''))) {
             return {
                 attempts: countNextStepArrayCopy('visit:next-step-review-cycle-guard-attempts:copy:564', [...attemptsByKey.values()]).sort((left, right) => (countNextStepWork('visit:next-step-review-cycle-guard-attempts:event:564'), left.lastSequence - right.lastSequence)),
-                timelineValid: !malformedReviewCycleEvent,
+                timelineValid: timelineIsValid(),
                 latestFailedReview,
                 lostCurrentResultReviewTypes: lostCurrentResultReviewTypes()
             };
@@ -438,7 +461,7 @@ function readReviewCycleGuardAttemptsUnlocked(
 
     return {
         attempts: countNextStepArrayCopy('visit:next-step-review-cycle-guard-attempts:copy:574', [...attemptsByKey.values()]).sort((left, right) => (countNextStepWork('visit:next-step-review-cycle-guard-attempts:event:574'), left.lastSequence - right.lastSequence)),
-        timelineValid: !malformedReviewCycleEvent,
+        timelineValid: timelineIsValid(),
         latestFailedReview,
         lostCurrentResultReviewTypes: lostCurrentResultReviewTypes()
     };

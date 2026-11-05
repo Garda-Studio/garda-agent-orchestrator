@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { parseCanonicalActiveTaskQueue } from '../../core/task-md-table';
 import { readTaskQueueStatusToken } from '../../core/active-task-state';
 import { inspectTaskEventFile } from '../../gate-runtime/task-events';
+import { withLifecycleRuntimeMutationGeneration } from '../../lifecycle/runtime-mutation-generation';
 import { joinOrchestratorPath, resolvePathInsideRepo } from '../shared/helpers';
 
 /** Task-owned copies can be discarded independently, even when their bytes are identical. */
@@ -13,18 +14,22 @@ export function resolveTaskReviewCopyDirectories(repoRoot: string, taskId: strin
 }
 
 export function removeTaskReviewCopies(options: { repoRoot: string; taskId: string; removeLegacy?: boolean }): void {
-    for (const directory of resolveTaskReviewCopyDirectories(options.repoRoot, options.taskId)) {
-        if (!resolvePathInsideRepo(directory, options.repoRoot, { allowMissing: true, enforceInside: true })) continue;
-        // Do not traverse a redirected cache parent, including links that remain inside the repository.
-        const parent = path.dirname(directory);
-        if (!fs.existsSync(parent)) continue;
-        const actual = fs.realpathSync(parent);
-        const expected = path.resolve(parent);
-        if ((process.platform === 'win32' ? actual.toLowerCase() : actual)
-            !== (process.platform === 'win32' ? expected.toLowerCase() : expected)) continue;
-        fs.rmSync(directory, { recursive: true, force: true });
-    }
-    if (options.removeLegacy !== false) removeUnreferencedLegacyReviewCopies(options);
+    const directories = resolveTaskReviewCopyDirectories(options.repoRoot, options.taskId);
+    if (!directories.some(directory => fs.existsSync(path.dirname(directory)))) return;
+    withLifecycleRuntimeMutationGeneration(joinOrchestratorPath(options.repoRoot, ''), 'review-copy-cleanup', () => {
+        for (const directory of directories) {
+            if (!resolvePathInsideRepo(directory, options.repoRoot, { allowMissing: true, enforceInside: true })) continue;
+            // Do not traverse a redirected cache parent, including links that remain inside the repository.
+            const parent = path.dirname(directory);
+            if (!fs.existsSync(parent)) continue;
+            const actual = fs.realpathSync(parent);
+            const expected = path.resolve(parent);
+            if ((process.platform === 'win32' ? actual.toLowerCase() : actual)
+                !== (process.platform === 'win32' ? expected.toLowerCase() : expected)) continue;
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+        if (options.removeLegacy !== false) removeUnreferencedLegacyReviewCopies(options);
+    });
 }
 
 /** Older shared copies may be needed by any open task. Treat ambiguous history as open. */

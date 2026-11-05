@@ -81,6 +81,12 @@ interface NonCanonicalMutationCapability {
 }
 
 const WRITER_COVERAGE_EDGES = Object.freeze({
+    reviewCopyCleanup: {
+        candidatePath: 'src/gates/review/review-copy-cleanup.ts',
+        ownerPath: 'src/gates/review/review-copy-cleanup.ts',
+        edgeSourcePath: 'src/gates/review/review-copy-cleanup.ts',
+        edgeMarker: "withLifecycleRuntimeMutationGeneration(joinOrchestratorPath(options.repoRoot, ''), 'review-copy-cleanup'"
+    },
     ruleRefreshReportWrite: {
         candidatePath: 'src/lifecycle/update/rule-refresh-report-store.ts',
         ownerPath: 'src/lifecycle/update/rule-refresh-report-store.ts',
@@ -405,7 +411,9 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // update-availability-source only reads the bundle version from the now mutation-capable bundle sync module.
 // 2026-11-03 update diagnostics and cache audit: 117 bounded files / 27 edges; progress writes only to stderr;
 // busy cache rename errors remain advisory and update reporting excludes them from console warnings.
-const BOUNDED_MUTATION_SURFACE_SHA256 = '915051b7cd0dddc4a8b1314f8cd130e16cfc1a8fd086d5357946f8c77d9ec515';
+// 2026-11-05 audit: compact review serialization retains its existing owner. Task-owned and legacy review-copy
+// cleanup now owns its mutation journal; include that writer in the sealed surface (118 files / 28 edges).
+const BOUNDED_MUTATION_SURFACE_SHA256 = 'f763df8aff50f597b23fb7a3fd6532680045cfc1e2c63f7ee0f6e8e036f7d03f';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',
@@ -468,6 +476,7 @@ function resolveBoundedMutationSurfaceRoots(repoRoot: string): string[] {
     return [
         path.join(repoRoot, 'src', 'gate-runtime', 'review', 'review-artifacts.ts'),
         path.join(repoRoot, 'src', 'gate-runtime', 'timeline', 'task-events-io.ts'),
+        path.join(repoRoot, 'src', 'gates', 'review', 'review-copy-cleanup.ts'),
         path.join(repoRoot, 'src', 'lifecycle'),
         path.join(repoRoot, 'src', 'materialization', 'install'),
         path.join(repoRoot, 'src', 'materialization', 'install.ts')

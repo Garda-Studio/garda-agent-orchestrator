@@ -480,11 +480,11 @@ test('after a failed review, changed numbered card criteria repeat every review 
     }
 });
 
-test('after a failed review, whitespace-only card edits keep DELTA', () => {
+test('after a failed review, card line endings and trailing whitespace keep DELTA', () => {
     const result = criteriaScenario('T-criteria-failed-whitespace', {
         recordBinding: true,
         afterFailedReview: (repoRoot) => fs.writeFileSync(path.join(repoRoot, 'docs', 'cards.md'),
-            fs.readFileSync(path.join(repoRoot, 'docs', 'cards.md'), 'utf8').replace('1. Rounds half up', '1.  Rounds   half up  ')
+            fs.readFileSync(path.join(repoRoot, 'docs', 'cards.md'), 'utf8').replace('1. Rounds half up', '1. Rounds half up  ')
                 .replace(/\n/gu, '\r\n'), 'utf8')
     });
     try {
@@ -492,6 +492,16 @@ test('after a failed review, whitespace-only card edits keep DELTA', () => {
     } finally {
         cleanup(result);
     }
+});
+
+test('after a failed review, internal card whitespace changes the signed criteria', () => {
+    const result = criteriaScenario('T-criteria-failed-internal-whitespace', {
+        recordBinding: true,
+        afterFailedReview: (repoRoot) => fs.writeFileSync(path.join(repoRoot, 'docs', 'cards.md'),
+            fs.readFileSync(path.join(repoRoot, 'docs', 'cards.md'), 'utf8').replace('Rounds half up', 'Rounds  half up'), 'utf8')
+    });
+    try { assertFull(result, /task_criteria_or_policy|task criteria/iu); }
+    finally { cleanup(result); }
 });
 
 test('after a failed review, a context without a criteria binding keeps the older comparison', () => {

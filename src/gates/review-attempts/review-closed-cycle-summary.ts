@@ -115,7 +115,8 @@ export function projectClosedReviewGuard(state: ClosedReviewProducerState, confi
     const failures = Object.entries(state.latestFailureTransitionByLane).filter(([lane]) => !excluded.has(lane))
         .map(([, failure]) => failure).sort((a, b) => a.sequence - b.sequence);
     return { evaluation: extendReviewCycleGuardEvaluation(all, current, diagnostics,
-        all.violations.length > 0 || current.violations.length > 0), latestFailedReview: failures.at(-1) ?? null };
+        all.violations.length > 0 || current.violations.length > 0), latestFailedReview: failures.at(-1) ?? null,
+        lostCurrentResultReviewTypes: [] };
 }
 
 export interface ClosedReviewNavigationBinding {

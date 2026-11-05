@@ -5,7 +5,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { canRestoreReviewContextCopy, canRestoreReviewerInputsBeforeHandoff, preserveReviewContextCopy, restoreReviewContextCopy,
-    findRestorableReviewContexts, findReviewContextRecoveryCandidates, sameReviewContextPath } from '../../../../src/gates/review/review-artifact-recovery';
+    findRestorableReviewContexts, findReviewContextRecoveryCandidates, readPreservedReviewContextCopy,
+    sameReviewContextPath } from '../../../../src/gates/review/review-artifact-recovery';
 import type { ReviewArtifactState } from '../../../../src/gates/next-step/next-step-review-artifact-readers';
 import { appendTaskEvent } from '../../../../src/gate-runtime/task-events';
 
@@ -45,6 +46,10 @@ test('a context copy needs its external digest, the canonical destination and un
         fs.unlinkSync(copy);
         assert.equal(restoreReviewContextCopy(options, digest, damaged), false);
         const legacy = path.join(repoRoot, 'runtime', 'tmp', '.review-context-cache', digest);
+        fs.writeFileSync(legacy, text);
+        assert.equal(readPreservedReviewContextCopy(options, digest)?.toString('utf8'), text);
+        fs.writeFileSync(legacy, 'tampered legacy copy');
+        assert.equal(readPreservedReviewContextCopy(options, digest), null);
         fs.writeFileSync(legacy, text);
         assert.equal(restoreReviewContextCopy(options, digest, damaged), true, 'an older open task can still use its verified copy');
     } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
