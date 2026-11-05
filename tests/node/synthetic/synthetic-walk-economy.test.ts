@@ -313,7 +313,6 @@ test('DELTA and unknown launches are safety findings whenever FULL is required, 
     for (const [step, disturbances, launches, expected] of [
         [26, ['reset-task'], ['code:DELTA', 'test:FULL'], 'code:reset'],
         [26, ['change-criteria'], ['code:DELTA', 'test:FULL'], 'code:criteria'],
-        [26, ['change-policy'], ['code:DELTA', 'test:FULL'], 'code:criteria'],
         [26, ['edit-production', lostCode], ['code:DELTA', 'test:DELTA'], 'code:lost-evidence-with-fix'],
         [20, ['stale-lock'], ['test:DELTA'], 'test:not-run'],
         [14, ['edit-production'], ['code:DELTA', 'test:FULL'], 'code:first-review']
@@ -322,6 +321,10 @@ test('DELTA and unknown launches are safety findings whenever FULL is required, 
         const invalid = verdict(step, disturbances, launches, facts).excess.filter(entry => entry.kind === 'delta-where-full');
         assert.deepEqual(invalid.map(entry => entry.lane + ':' + entry.rule), [expected], disturbances.join(','));
     }
+    // An adopted review-lane change keeps the passed code review: a relaunch is extra, not a FULL the rules require.
+    assert.equal(reviewEconomyBound(26, ['change-policy'], CLEAN).find(entry => entry.lane === 'code')?.rule, 'policy');
+    assert.deepEqual(excess(26, ['change-policy'], []), []);
+    assert.deepEqual(excess(26, ['change-policy'], ['code:DELTA']), ['extra-launch:code']);
     assert.deepEqual(excess(20, ['stale-lock'], ['test:unknown']), ['unknown-mode:test']);
     assert.deepEqual(excess(26, ['reset-task'], ['code:unknown', 'test:FULL']), ['unknown-mode:code']);
     assert.deepEqual(excess(26, ['reset-task'], ['code:FULL', 'code:DELTA', 'test:FULL']),
