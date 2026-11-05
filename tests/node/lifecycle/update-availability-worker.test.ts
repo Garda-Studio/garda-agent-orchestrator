@@ -30,7 +30,8 @@ ${holdMetadata ? `const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify
     t.after(() => {
         if (previous.npm === undefined) delete process.env.npm_execpath; else process.env.npm_execpath = previous.npm;
         if (previous.enabled === undefined) delete process.env.GARDA_UPDATE_CHECK; else process.env.GARDA_UPDATE_CHECK = previous.enabled;
-        fs.rmSync(root, { recursive: true, force: true });
+        // A detached scheduler a test launched may still write its cache on a slow runner (ENOTEMPTY otherwise).
+        fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
     return { root, calls, releaseMetadata: () => fs.writeFileSync(release, 'continue') };
 }
