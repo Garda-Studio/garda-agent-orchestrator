@@ -677,12 +677,15 @@ export async function runBuildReviewContextCommand(
     const effectivePersistedRemediationReuseRequired = persistedRemediationReuseRequired
         || persistedRemediationReusePolicy.persistedRemediationReuseRequired;
     let previousReviewContextReuseSha256: string | null = null;
+    let previousReviewContextText: string | null = null;
     if (fs.existsSync(outputPath) && fs.statSync(outputPath).isFile()) {
         try {
+            previousReviewContextText = fs.readFileSync(outputPath, 'utf8');
             previousReviewContextReuseSha256 = computeReviewContextReuseHash(
-                JSON.parse(fs.readFileSync(outputPath, 'utf8')) as Record<string, unknown>
+                JSON.parse(previousReviewContextText) as Record<string, unknown>
             );
         } catch {
+            previousReviewContextText = null;
             previousReviewContextReuseSha256 = null;
         }
     }
@@ -781,6 +784,7 @@ export async function runBuildReviewContextCommand(
                     preflightPayload,
                     reviewContextPath: outputPath,
                     previousReviewContextReuseSha256,
+                    previousReviewContextText,
                     timelineEventsSummary: timelineSummary,
                     remediationPreservedScopeMismatchReason:
                         effectiveRemediationPreservedScopeMismatchReason || null,

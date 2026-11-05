@@ -108,6 +108,20 @@ test('resolveNextStepStartupRoute asks the operator about a changed review polic
     assert.equal(resolveNextStepStartupRoute(baseOptions({ ...refused, profilePolicyAdoption: null }))?.nextGate, 'load-rule-pack');
 });
 
+test('startup finishes an authenticated pending review before policy adoption, but never before task-mode recovery', () => {
+    const pending = { status: 'BLOCKED' as const, nextGate: 'complete-reviewer-launch', title: 'Finish review',
+        reason: 'Frozen context is current', commands: [{ label: 'Finish review', command: 'complete' }] };
+    const adoption = { reason: 'policy changed', laneChanges: ['code: true -> auto'], unadoptableChanges: [], command: 'adopt' };
+    assert.deepEqual(resolveNextStepStartupRoute(baseOptions({ profilePolicyAdoption: adoption,
+        pendingPolicyReview: () => pending })), pending);
+    assert.equal(resolveNextStepStartupRoute(baseOptions({ profilePolicyAdoption: adoption,
+        pendingPolicyReview: () => null }))?.nextGate, 'enter-task-mode');
+    assert.equal(resolveNextStepStartupRoute(baseOptions({ enterTaskModePassed: false,
+        profilePolicyAdoption: adoption, pendingPolicyReview: () => pending }))?.nextGate, 'enter-task-mode');
+    assert.equal(resolveNextStepStartupRoute(baseOptions({ unapprovedActiveTaskOwners: ['T-2'],
+        profilePolicyAdoption: adoption, pendingPolicyReview: () => pending }))?.nextGate, 'enter-task-mode');
+});
+
 test('resolveNextStepStartupRoute returns null after startup gates are satisfied', () => {
     assert.equal(resolveNextStepStartupRoute(baseOptions()), null);
 });

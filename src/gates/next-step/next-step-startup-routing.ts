@@ -258,6 +258,8 @@ export interface NextStepStartupRouteOptions {
      * Only reverting the change or operator-approved adoption (task-mode re-entry) resolves it.
      */
     profilePolicyAdoption?: { reason: string; laneChanges: string[]; unadoptableChanges: string[]; command: string } | null;
+    /** Finish only an already-started review on the frozen policy before considering adoption. */
+    pendingPolicyReview?: () => NextStepStartupRoute | null;
 }
 
 function commandForStartupCycleGate(
@@ -337,6 +339,9 @@ export function resolveNextStepStartupRoute(
             ]
         };
     }
+
+    const pendingPolicyReview = options.pendingPolicyReview?.();
+    if (pendingPolicyReview) return pendingPolicyReview;
 
     const adoption = options.profilePolicyAdoption;
     if (adoption && adoption.unadoptableChanges.length > 0) {

@@ -421,6 +421,7 @@ import {
 } from './next-step-review-command-builders';
 import { buildCoherentCycleRestartCommand } from '../completion/completion-reporting';
 import { getReviewLifecycleGuard } from '../review/review-lifecycle-guard';
+import { assertReviewTreeStateFresh } from '../review/review-tree-state';
 
 /** Review-phase gates the review lifecycle guard refuses once the current cycle passed its review gate. */
 const CLOSED_CYCLE_REVIEW_PHASE_GATES: ReadonlySet<string> = new Set([
@@ -4003,6 +4004,70 @@ export function resolveNextStepDecisionRoute(
         shellSmokePreflightPassed: isGatePassed(summary, 'shell-smoke-preflight'),
         shellSmokePreflightCommand,
         coherentCycleRestartCommand: startupEvidenceRestartCommand,
+        pendingPolicyReview: () => {
+            if (!preflight || lostPreflight || !preflightCycleReadiness.ready || !effectiveStrictPreGuardWorkspaceReadiness.ready
+                || reviewGateAlreadyPassed || !isTaskQueueActiveStatus(taskEntry?.status ?? null)
+                || !isPlainRecord(taskMode?.profile_policy_snapshot)) return null;
+            const pending = reviewStates.filter(state => state.contextCurrent && !state.reviewFindingsValidationRejected)
+                .map(state => ({ state, launch: getCurrentReviewerLaunchArtifactEvidenceForInvocation(repoRoot, eventsRoot, taskId, state) }))
+                .filter(({ state, launch }) => launch.path && launch.reviewerIdentity && (
+                    launch.state === 'delegation_started' || launch.state === 'completion_recovery'
+                    || (launch.state === 'launched'
+                        && !completedLaunchHasRecordedResult({ eventsRoot, taskId, reviewType: state.reviewType, launch }))
+                ));
+            if (!pending.length) return null;
+            try {
+                const proposal = readReviewPolicyAdoption(path.join(repoRoot, resolveBundleNameForTarget(repoRoot)),
+                    taskMode.profile_policy_snapshot as unknown as TaskProfilePolicySnapshot);
+                if (!proposal.drift || !proposal.snapshot || proposal.unadoptableChanges.length > 0
+                    || buildCurrentProtectedScopeTaskModeRestartRoute()) return null;
+            } catch { return null; }
+            for (const { state, launch } of pending) {
+                if (!launch.path || !launch.reviewerIdentity) continue;
+                let gate: string;
+                let command: string;
+                if ((launch.state === 'delegation_started' || launch.state === 'completion_recovery') && launch.launchInputMode) {
+                    gate = 'complete-reviewer-launch';
+                    command = buildCompleteReviewerLaunchCommand({
+                        cliPrefix, taskId, reviewType: state.reviewType, reviewerIdentity: launch.reviewerIdentity,
+                        launchArtifactPath: launch.path, launchInputMode: launch.launchInputMode,
+                        launchInputArtifactPath: launch.launchInputArtifactPath, launchInputSha256: launch.launchInputSha256,
+                        providerInvocationId: launch.providerInvocationId, controllerInvocationId: launch.controllerInvocationId,
+                        attestationSource: launch.attestationSource, recordInvocation: true
+                    });
+                } else if (launch.state === 'launched'
+                    && !completedLaunchHasRecordedResult({ eventsRoot, taskId, reviewType: state.reviewType, launch })) {
+                    if (!timelineHasDelegatedReviewInvocationForCurrentContext(repoRoot, eventsRoot, taskId, state)) {
+                        gate = 'record-review-invocation';
+                        command = buildRecordReviewerInvocationCommand(repoRoot, cliPrefix, taskId, state.reviewType,
+                            launch.reviewerIdentity, launch.path, taskModePath);
+                    } else {
+                        if (!launch.reviewOutputPath || !resolveReviewedTreeUpstreamReadiness({
+                            repoRoot, taskId, reviewType: state.reviewType,
+                            reviewContextSha256: readReviewArtifactFileSha256(state.contextPath) || '',
+                            preflightPath, preflightPayload: preflight, taskModePath
+                        }).ready) continue;
+                        gate = 'record-review-result';
+                        command = buildRecordReviewResultCommand(repoRoot, cliPrefix, taskId, state.reviewType,
+                            launch.reviewerIdentity, preflightCommandPath, taskModePath, launch.reviewOutputPath);
+                    }
+                } else continue;
+                if (getReviewLifecycleGuard(repoRoot, taskId, gate, 'review_phase').status !== 'ALLOW'
+                    || findRecordedReviewerHandoffInputRefusal({ repoRoot, eventsRoot, taskId, reviewType: state.reviewType,
+                        contextPath: state.contextPath, gateName: gate,
+                        dependencyOptions: { preflightPath, preflightPayload: preflight, taskModePath } })) continue;
+                try {
+                    const reviewContext = JSON.parse(fs.readFileSync(state.contextPath, 'utf8')) as Record<string, unknown>;
+                    assertReviewTreeStateFresh({ repoRoot, reviewContext, contextPath: state.contextPath, gateName: gate });
+                } catch { continue; }
+                return { status: 'BLOCKED', nextGate: gate, title: `Finish the started '${state.reviewType}' review.`,
+                    reason: 'Review policy inputs changed while this reviewer was already working. Finish and record the '
+                        + 'authenticated result against its unchanged frozen context before asking the operator about adoption. '
+                        + 'After the result is recorded, the policy change still requires approval or reversion.',
+                    commands: [{ label: 'Finish the started review', command }] };
+            }
+            return null;
+        },
         profilePolicyAdoption: readProfilePolicyAdoptionRoute(repoRoot, taskMode, rulePack, closeoutTimelineSnapshot.events,
             (policyDigest) => buildReviewPolicyAdoptionCommand(
                 repoRoot, cliPrefix, taskId, taskEntry, defaultExecutionProvider, taskMode, policyDigest

@@ -253,6 +253,7 @@ export async function tryReuseReviewEvidence(options: {
     preflightPayload: Record<string, unknown>;
     reviewContextPath: string;
     previousReviewContextReuseSha256?: string | null;
+    previousReviewContextText?: string | null;
     timelineEventsSummary?: TimelineEventsSummaryResult | null;
     remediationPreservedScopeMismatchReason?: string | null;
     remediationFixBaseTreeStateSha256s?: readonly string[] | null;
@@ -414,6 +415,8 @@ export async function tryReuseReviewEvidence(options: {
             reviewType: options.reviewType,
             preflightPayload: options.preflightPayload,
             previousReviewContextReuseSha256: options.previousReviewContextReuseSha256,
+            previousReviewContextText: options.previousReviewContextText,
+            currentReviewContext,
             timelineEvents,
             latestCompilePassSequence,
             nonTestReviewScope,

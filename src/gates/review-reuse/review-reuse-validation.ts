@@ -46,6 +46,7 @@ import {
     getReviewLaneArtifactEvidenceViolations,
     isCustomReviewLaneInSnapshot
 } from '../review-context/review-context-lane';
+import { matchesReviewPolicyLaneReuse } from './review-reuse-policy-lane';
 
 export interface HistoricalReviewReuseCandidate {
     telemetryReceiptPath: string;
@@ -451,6 +452,8 @@ export function validateHistoricalReviewReuseCandidate(options: {
     reviewType: string;
     preflightPayload: Record<string, unknown>;
     previousReviewContextReuseSha256?: string | null;
+    previousReviewContextText?: string | null;
+    currentReviewContext?: Record<string, unknown>;
     timelineEvents: readonly ReviewDependencyTimelineEvent[];
     latestCompilePassSequence: number;
     nonTestReviewScope: boolean;
@@ -558,6 +561,11 @@ export function validateHistoricalReviewReuseCandidate(options: {
     ].filter((value): value is string => !!value);
     const historicalSchema3ContextReuseHashMatches = !!options.currentSchema3ContextReuseSha256
         && acceptableContextReuseHashes.includes(options.currentSchema3ContextReuseSha256);
+    const policyLaneReuseMatches = options.currentReviewContext && matchesReviewPolicyLaneReuse({
+        previousContextText: options.previousReviewContextText,
+        currentContext: options.currentReviewContext,
+        receipt: receipt as unknown as Record<string, unknown>
+    });
 
     if (isCustomReviewLaneInSnapshot(options.preflightPayload, options.reviewType)) {
         try {
@@ -567,7 +575,7 @@ export function validateHistoricalReviewReuseCandidate(options: {
                 reviewType: options.reviewType,
                 label: `Prior review receipt for '${options.reviewType}'`
             });
-            if (laneEvidenceViolations.length > 0) {
+            if (laneEvidenceViolations.length > 0 && !policyLaneReuseMatches) {
                 return { accepted: false, reason: laneEvidenceViolations.join(' ') };
             }
         } catch (error: unknown) {
@@ -842,10 +850,10 @@ export function validateHistoricalReviewReuseCandidate(options: {
     }
 
     const contextHashMatches = !!expectedContextSha256 && expectedContextSha256 === options.currentReviewContextSha256;
-    const receiptContextReuseHashMatches = !!options.currentContextReuseSha256
+    const receiptContextReuseHashMatches = !!policyLaneReuseMatches || (!!options.currentContextReuseSha256
         && !!expectedContextReuseSha256
-        && expectedContextReuseSha256 === options.currentContextReuseSha256;
-    const contextReuseHashMatches = [
+        && expectedContextReuseSha256 === options.currentContextReuseSha256);
+    const contextReuseHashMatches = !!policyLaneReuseMatches || [
         options.currentContextReuseSha256,
         options.currentSchema3ContextReuseSha256
     ].some((value) => !!value && acceptableContextReuseHashes.includes(value));
