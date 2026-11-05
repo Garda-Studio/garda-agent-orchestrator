@@ -46,9 +46,19 @@ interface RollbackRecord {
     pathType: string;
 }
 
-function bindPreSyncBundleToSnapshot(targetRoot: string, bundleRoot: string, snapshotPath: string, records: RollbackRecord[], lifecycleLockHandoff: unknown): void {
+interface PreSyncBundlePlan {
+    readonly backupRoot: string;
+    readonly bundleName: string;
+    readonly fromVersion: unknown;
+    readonly allowedItems: ReadonlySet<string>;
+    readonly preexistingMap: Readonly<Record<string, unknown>>;
+    /** Snapshot paths whose content the pre-sync backup supplies; copying the synced bundle there first is wasted work. */
+    readonly replacedSnapshotPaths: ReadonlySet<string>;
+}
+
+function planPreSyncBundleSnapshot(targetRoot: string, bundleRoot: string, lifecycleLockHandoff: unknown): PreSyncBundlePlan | null {
     const sentinel = readUpdateSentinel(bundleRoot);
-    if (!sentinel || sentinel.phase !== 'lifecycle') return;
+    if (!sentinel || sentinel.phase !== 'lifecycle') return null;
     const inheritedOwner = lifecycleLockHandoff === undefined ? null : assertLifecycleLockHandoff(targetRoot, lifecycleLockHandoff);
     const ownerPath = path.join(getLifecycleOperationLockPath(targetRoot), 'owner.json');
     assertNoLinkedPathComponents(targetRoot, ownerPath);
@@ -67,7 +77,6 @@ function bindPreSyncBundleToSnapshot(targetRoot: string, bundleRoot: string, sna
     const backupsRoot = path.join(bundleRoot, 'runtime', 'bundle-backups');
     const backupRoot = path.resolve(String(sentinel.syncBackupRoot || ''));
     assertNoLinkedPathComponents(bundleRoot, backupsRoot);
-    assertNoLinkedPathComponents(bundleRoot, snapshotPath);
     const backupName = path.relative(backupsRoot, backupRoot);
     if (!backupName || backupName.startsWith('..') || path.isAbsolute(backupName)
         || backupName.includes(path.sep) || !/^\d{8}-\d{6}(?:-\d{3})?$/.test(backupName)) {
@@ -97,7 +106,27 @@ function bindPreSyncBundleToSnapshot(targetRoot: string, bundleRoot: string, sna
         throw new Error('Update sync backup metadata does not cover the current sync plan and VERSION.');
     }
     const bundleName = resolveBundleName();
-    for (const [item, existed] of Object.entries(metadata.preexistingMap)) {
+    const replacedSnapshotPaths = new Set<string>();
+    for (const item of Object.keys(metadata.preexistingMap)) {
+        // The nested live version payload is replaced inside the copied live tree, which stays a normal snapshot entry.
+        if (item !== 'live/version.json') replacedSnapshotPaths.add(`${bundleName}/${item}`);
+    }
+    return {
+        backupRoot,
+        bundleName,
+        fromVersion: sentinel.fromVersion,
+        allowedItems,
+        preexistingMap: metadata.preexistingMap,
+        replacedSnapshotPaths
+    };
+}
+
+function bindPreSyncBundleToSnapshot(
+    targetRoot: string, bundleRoot: string, snapshotPath: string, records: RollbackRecord[], plan: PreSyncBundlePlan
+): void {
+    const { backupRoot, bundleName, allowedItems } = plan;
+    assertNoLinkedPathComponents(bundleRoot, snapshotPath);
+    for (const [item, existed] of Object.entries(plan.preexistingMap)) {
         if (!allowedItems.has(item) || typeof existed !== 'boolean') {
             throw new Error(`Update sync backup contains an invalid bundle item: ${item}`);
         }
@@ -129,8 +158,8 @@ function bindPreSyncBundleToSnapshot(targetRoot: string, bundleRoot: string, sna
         }
     }
     const versionPath = path.join(snapshotPath, bundleName, 'VERSION');
-    if (typeof sentinel.fromVersion !== 'string'
-        || fs.readFileSync(versionPath, 'utf8').trim() !== sentinel.fromVersion) {
+    if (typeof plan.fromVersion !== 'string'
+        || fs.readFileSync(versionPath, 'utf8').trim() !== plan.fromVersion) {
         throw new Error('Rollback snapshot VERSION differs from the current update generation.');
     }
 }
@@ -300,8 +329,11 @@ function runValidatedUpdate(
         ensureContainedDirectory(normalizedTarget, path.dirname(rollbackSnapshotPath));
         traceUpdateProgress('lifecycle:snapshot');
         const rollbackItems = getUpdateRollbackItems(normalizedTarget, sources.initAnswersResolvedPath);
-        rollbackRecords = createRollbackSnapshot(normalizedTarget, rollbackSnapshotPath, rollbackItems) as RollbackRecord[];
-        bindPreSyncBundleToSnapshot(normalizedTarget, bundleRoot, rollbackSnapshotPath, rollbackRecords, options.lifecycleLockHandoff);
+        const preSyncPlan = planPreSyncBundleSnapshot(normalizedTarget, bundleRoot, options.lifecycleLockHandoff);
+        rollbackRecords = createRollbackSnapshot(normalizedTarget, rollbackSnapshotPath, rollbackItems, {
+            contentDeferredPaths: preSyncPlan?.replacedSnapshotPaths
+        }) as RollbackRecord[];
+        if (preSyncPlan) bindPreSyncBundleToSnapshot(normalizedTarget, bundleRoot, rollbackSnapshotPath, rollbackRecords, preSyncPlan);
         writeRollbackRecords(rollbackSnapshotPath, rollbackRecords);
         rollbackRecordCount = rollbackRecords.length;
         rollbackSnapshotCreated = true;

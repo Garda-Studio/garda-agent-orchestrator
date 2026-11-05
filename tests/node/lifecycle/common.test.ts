@@ -388,6 +388,52 @@ describe('createRollbackSnapshot and restoreRollbackSnapshot', () => {
         }
     });
 
+    it('records content-deferred paths like every other path and seals only after the caller supplies them', () => {
+        const dir = mkTmpDir();
+        try {
+            fs.writeFileSync(path.join(dir, 'kept.txt'), 'kept');
+            fs.mkdirSync(path.join(dir, 'deferred'));
+            fs.writeFileSync(path.join(dir, 'deferred', 'inner.txt'), 'synced');
+            const snapshotRoot = path.join(dir, '_snapshot');
+            const items = ['kept.txt', 'deferred', 'missing.txt'];
+            const plain = createRollbackSnapshot(dir, path.join(dir, '_plain'), items);
+
+            const records = createRollbackSnapshot(dir, snapshotRoot, items, {
+                contentDeferredPaths: new Set(['deferred', 'missing.txt'])
+            });
+
+            assert.deepEqual(records, plain);
+            assert.equal(fs.readFileSync(path.join(snapshotRoot, 'kept.txt'), 'utf8'), 'kept');
+            assert.equal(fs.existsSync(path.join(snapshotRoot, 'deferred')), false);
+            assert.throws(() => writeRollbackRecords(snapshotRoot, records), /type mismatch/);
+
+            fs.mkdirSync(path.join(snapshotRoot, 'deferred'));
+            fs.writeFileSync(path.join(snapshotRoot, 'deferred', 'inner.txt'), 'original');
+            writeRollbackRecords(snapshotRoot, records);
+            assert.deepEqual(readRollbackRecords(snapshotRoot), plain);
+        } finally {
+            removePathRecursive(dir);
+        }
+    });
+
+    it('still refuses a linked source below a content-deferred path', { skip: !symlinkSupported }, () => {
+        const dir = mkTmpDir();
+        try {
+            const outside = path.join(dir, 'outside');
+            fs.mkdirSync(outside);
+            fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret');
+            fs.mkdirSync(path.join(dir, 'deferred'));
+            fs.symlinkSync(outside, path.join(dir, 'deferred', 'link'), 'junction');
+            const snapshotRoot = path.join(dir, '_snapshot');
+            assert.throws(() => createRollbackSnapshot(dir, snapshotRoot, ['deferred'], {
+                contentDeferredPaths: new Set(['deferred'])
+            }), /symlink or junction/);
+            assert.equal(fs.existsSync(snapshotRoot), false);
+        } finally {
+            removePathRecursive(dir);
+        }
+    });
+
     it('writes and reads rollback records metadata', () => {
         const dir = mkTmpDir();
         try {
