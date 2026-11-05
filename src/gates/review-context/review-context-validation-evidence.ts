@@ -9,6 +9,7 @@ import { isFullSuiteNotRequiredForDocsOnlyScope } from '../full-suite/full-suite
 import { collectOrderedTimelineEvents } from '../completion/completion-evidence';
 import { inspectTaskEventFile } from '../../gate-runtime/task-events';
 import { readAuthenticatedCompileReplay } from '../review/review-artifact-recovery';
+import { readReviewValidationBytes } from './review-validation-invocation';
 import {
     loadFullSuiteValidationConfig,
     type FullSuiteValidationResult
@@ -631,7 +632,7 @@ export function buildFullSuiteValidationEvidence(options: FullSuiteValidationEvi
         }
 
         if (cycleBindingValid && !docsOnlyExemption) {
-            const preflight = asPlainRecord(JSON.parse(fs.readFileSync(options.preflightPath, 'utf8')));
+            const preflight = asPlainRecord(JSON.parse(readReviewValidationBytes(options.preflightPath).toString('utf8')));
             const tests = Array.isArray(preflight?.changed_files) ? preflight.changed_files.map(String) : [];
             const exclusions = getFullSuiteTestSelectionViolations(options.repoRoot, fullSuiteValidationConfig.command, tests);
             if (exclusions.length) { cycleBindingValid = false; mismatchReason = exclusions.join(' '); }

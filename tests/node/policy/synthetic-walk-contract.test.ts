@@ -228,6 +228,10 @@ test('numeric and source-set envelopes stay finite and never permit constant-wor
             changes: Array<{ route: string; metric: string; previousExpected: number; expected: number; tolerance: number;
                 previousLimit: number; limit: number }>;
         };
+        release144TimelineCalibration: {
+            changes: Array<{ route: string; state?: string; metric: string; previousExpected: number; expected: number;
+                tolerance: number; previousLimit: number; observed: number; limit: number; commits: string[]; reason: string }>;
+        };
     };
     const calibration = evidence.round7CounterCalibration;
     assert.deepEqual(calibration.changes, [
@@ -271,6 +275,8 @@ test('numeric and source-set envelopes stay finite and never permit constant-wor
         const budget = baseline.routes[change.route][change.metric];
         const limit = budget.expected + budget.tolerance;
         const recalibration = calibration.changes.find(entry => entry.route === change.route && entry.metric === change.metric);
+        const releaseCalibration = evidence.release144TimelineCalibration.changes.find(entry => !entry.state
+            && entry.route === change.route && entry.metric === change.metric);
         if (recalibration) {
             assert.equal(change.previousLimit, recalibration.previousExpected);
             assert.equal(change.additionalTolerance, recalibration.tolerance);
@@ -279,8 +285,10 @@ test('numeric and source-set envelopes stay finite and never permit constant-wor
             assert.equal(budget.tolerance, recalibration.tolerance);
             assert.equal(limit, recalibration.limit);
         }
-        assert.equal(limit, change.previousLimit + change.additionalTolerance
-            + (recalibration ? recalibration.expected - recalibration.previousExpected : 0));
+        const previousLimit = change.previousLimit + change.additionalTolerance
+            + (recalibration ? recalibration.expected - recalibration.previousExpected : 0);
+        if (releaseCalibration) assert.equal(releaseCalibration.previousLimit, previousLimit);
+        assert.equal(limit, previousLimit + (releaseCalibration ? releaseCalibration.limit - releaseCalibration.previousLimit : 0));
         const measurement: NonNullable<WalkStep['measurement']> = change.metric === 'timeline_bytes'
             ? { phases_ms: {}, work: { timeline_bytes: limit + 1 } }
             : { phases_ms: {}, work: {}, io: { lstatSync: { count: limit + 1, total_ms: 0, max_ms: 0, throws: 0 } } };
@@ -296,6 +304,66 @@ test('numeric and source-set envelopes stay finite and never permit constant-wor
     const route = 'DONE/(done)', hash = baseline.routes[route]['file_hash:file'];
     const growing = [0, 1].map(index => ({ ...step(index, 10, hash.expected + index), route }));
     assert.ok(analyzeWalkMetrics([result(growing)], baseline, false).anomalies.some(entry => entry.kind === 'counter-growth'));
+});
+
+test('1.4.4 timeline calibrations are attributed and stop at the observed limit', () => {
+    const baseline = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-baseline.json', 'utf8')) as CounterBaseline;
+    const evidence = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-calibration-evidence.json', 'utf8')) as {
+        release144TimelineCalibration: { changes: Array<{ route: string; state?: string; metric: string; previousExpected: number;
+            expected: number; tolerance: number; previousLimit: number; observed: number; limit: number; commits: string[]; reason: string;
+            oldObserved?: number; eventTypeDeltas?: Record<string, number>; taskModeAddedBytes?: number }> };
+    };
+    for (const change of evidence.release144TimelineCalibration.changes) {
+        const budget = (change.state ? baseline.states?.[change.state]?.routes[change.route] : baseline.routes[change.route])?.[change.metric];
+        assert.ok(budget, change.route);
+        assert.equal(change.previousExpected + change.tolerance, change.previousLimit);
+        assert.ok(change.expected >= change.previousExpected);
+        assert.ok(change.commits.length > 0 && change.reason.length > 0);
+        assert.equal(budget.expected, change.expected);
+        assert.equal(budget.tolerance, change.tolerance);
+        assert.equal(budget.expected + budget.tolerance, change.limit);
+        assert.equal(change.limit, change.observed);
+        if (change.eventTypeDeltas && change.oldObserved !== undefined && change.taskModeAddedBytes !== undefined) {
+            const accountedBytes = Object.values(change.eventTypeDeltas).reduce((sum, bytes) => sum + bytes, 0) + change.taskModeAddedBytes;
+            assert.equal(accountedBytes, change.observed - change.oldObserved, change.route);
+        }
+        assert.equal(budget.growthTolerance ?? 0, 0);
+        const over = { ...step(0), route: change.route, counterState: change.state,
+            measurement: { phases_ms: {}, work: { timeline_bytes: change.limit + 1 } } };
+        assert.ok(analyzeWalkMetrics([result([over])], baseline, false).anomalies
+            .some(entry => entry.kind === 'counter-budget' && entry.metric === change.metric));
+    }
+});
+
+test('1.4.4 preflight snapshot ACL calibrations are attributed and bounded', () => {
+    const baseline = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-baseline.json', 'utf8')) as CounterBaseline;
+    const evidence = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-calibration-evidence.json', 'utf8')) as {
+        release144SnapshotAclCalibration: { changes: Array<{ route: string; state?: string; metric: string;
+            previousExpected: number; expected: number; tolerance: number; previousLimit: number; observed: number;
+            limit: number; commits: string[]; reason: string;
+            measurements: Array<{ oldObserved: number; observed: number; snapshotCount?: number; additionalAclSiblingCount?: number }> }> };
+    };
+    for (const change of evidence.release144SnapshotAclCalibration.changes) {
+        const budget = (change.state ? baseline.states?.[change.state]?.routes[change.route] : baseline.routes[change.route])?.[change.metric];
+        assert.ok(budget, change.route);
+        assert.equal(change.previousExpected + change.tolerance, change.previousLimit);
+        assert.ok(change.expected >= change.previousExpected);
+        assert.ok(change.commits.includes('057c596c') && change.reason.length > 0);
+        assert.ok(change.measurements.length > 0);
+        assert.ok(change.measurements.every(measurement => measurement.observed - measurement.oldObserved
+            === 2 * (measurement.additionalAclSiblingCount ?? measurement.snapshotCount ?? 1)));
+        assert.equal(Math.max(...change.measurements.map(measurement => measurement.observed)), change.observed);
+        assert.equal(budget.expected, change.expected);
+        assert.equal(budget.tolerance, change.tolerance);
+        assert.equal(budget.expected + budget.tolerance, change.limit);
+        assert.equal(change.limit, change.observed);
+        assert.equal(budget.growthTolerance ?? 0, 0);
+        const probe = change.metric.replace(/^file_probes:/u, '');
+        const over = { ...step(0), route: change.route, counterState: change.state,
+            measurement: { phases_ms: {}, work: {}, io: { [probe]: { count: change.limit + 1, total_ms: 0, max_ms: 0, throws: 0 } } } };
+        assert.ok(analyzeWalkMetrics([result([over])], baseline, false).anomalies
+            .some(entry => entry.kind === 'counter-budget' && entry.metric === change.metric));
+    }
 });
 
 test('growth means the same inputs cost more with history; a new evidence file is a reported state difference', () => {
