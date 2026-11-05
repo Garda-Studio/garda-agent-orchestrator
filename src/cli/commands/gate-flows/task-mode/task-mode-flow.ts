@@ -36,10 +36,7 @@ import {
     readTaskQueueMetadata
 } from '../../../../gates/task-audit/task-audit-summary-collectors';
 import * as gateHelpers from '../../../../gates/shared/helpers';
-import {
-    readTaskProfilePolicyDrift,
-    rebuildTaskProfilePolicySnapshot
-} from '../../../../gates/required-reviews/required-reviews-check-contracts';
+import { readReviewPolicyAdoption } from '../../../../gates/required-reviews/required-reviews-check-contracts';
 import { parseOperatorConfirmationYes, validateFreshOperatorConfirmation } from '../../../../core/operator-confirmation';
 import {
     resolveTaskProfileSelection
@@ -218,8 +215,8 @@ function readReusableProfilePolicySnapshot(
 }
 
 /**
- * A task keeps the review policy frozen at its first entry. Only an operator-approved re-entry adopts changed
- * review-policy inputs, and it keeps the task's own profile and the other frozen choices.
+ * A task keeps the review policy frozen at its first entry. Only an operator-approved re-entry adopts a changed
+ * review-lane selection; any other policy change must be reverted or the task reset.
  */
 function adoptChangedReviewPolicy(
     orchestratorRoot: string,
@@ -227,18 +224,23 @@ function adoptChangedReviewPolicy(
     frozen: TaskProfilePolicySnapshot | null,
     options: Pick<EnterTaskModeCommandOptions, 'operatorConfirmed' | 'operatorConfirmedAtUtc'>
 ): TaskProfilePolicySnapshot {
-    const drift = frozen ? readTaskProfilePolicyDrift(orchestratorRoot, frozen) : null;
-    if (!frozen || !drift) {
+    const adoption = frozen ? readReviewPolicyAdoption(orchestratorRoot, frozen, new Date().toISOString()) : null;
+    if (!adoption?.snapshot) {
         throw new Error(`--adopt-changed-review-policy applies only when the review policy frozen for ${taskId} has changed inputs; none changed.`);
+    }
+    if (adoption.unadoptableChanges.length > 0) {
+        throw new Error(`--adopt-changed-review-policy adopts review-lane changes only, but the change for ${taskId} also alters `
+            + `${adoption.unadoptableChanges.join(', ')}. Revert those changes, or ask the operator to reset the task.`);
     }
     validateFreshOperatorConfirmation({
         actionLabel: 'Adopting the changed task review policy',
         confirmed: parseOperatorConfirmationYes(options.operatorConfirmed),
         confirmedAtUtc: String(options.operatorConfirmedAtUtc || '').trim(),
         requireConfirmedAtUtc: true,
-        instruction: `Review policy inputs changed for ${taskId} (${drift}). Ask the operator to approve the changed policy, or revert the change.`
+        instruction: `Review policy changed for ${taskId} (${adoption.laneChanges.join('; ')}). `
+            + 'Ask the operator to approve these review-lane changes, or revert them.'
     });
-    return rebuildTaskProfilePolicySnapshot(orchestratorRoot, frozen, new Date().toISOString());
+    return adoption.snapshot;
 }
 
 export interface EnterTaskModeCommandOptions {

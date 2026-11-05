@@ -253,8 +253,11 @@ export interface NextStepStartupRouteOptions {
     failedPublicationRecovery?: { reason: string; command: string } | null;
     /** Evaluated only where re-entry would otherwise be recommended, so ordinary routing does no extra work. */
     lostTaskModePolicyRecovery?: () => { reason: string; command: string } | null;
-    /** The current POST_PREFLIGHT refusal for changed task profile policy; only task-mode re-entry resolves it. */
-    profilePolicyReentryReason?: string | null;
+    /**
+     * A still-current POST_PREFLIGHT refusal for changed task profile policy, with what adopting it would change.
+     * Only reverting the change or operator-approved adoption (task-mode re-entry) resolves it.
+     */
+    profilePolicyAdoption?: { reason: string; laneChanges: string[]; unadoptableChanges: string[] } | null;
 }
 
 function commandForStartupCycleGate(
@@ -335,19 +338,31 @@ export function resolveNextStepStartupRoute(
         };
     }
 
-    if (options.profilePolicyReentryReason) {
-        const confirmation = /\s--operator-confirmed\s/u.test(options.enterTaskModeCommand)
-            ? '' : ' --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"';
+    const adoption = options.profilePolicyAdoption;
+    if (adoption && adoption.unadoptableChanges.length > 0) {
+        return {
+            status: 'BLOCKED',
+            nextGate: 'enter-task-mode',
+            title: 'Revert the review-policy change, or ask the operator to reset the task.',
+            reason: `${adoption.reason} The change also alters ${adoption.unadoptableChanges.join(', ')}, which a running task `
+                + 'cannot adopt. Reloading rules or refreshing preflight keeps refusing: revert the change to the profile '
+                + 'configuration and rerun the navigator, or ask the operator to reset the task.',
+            commands: []
+        };
+    }
+    if (adoption) {
+        // The unfinished-task route returns earlier, so this entry command carries no operator confirmation yet.
         return {
             status: 'BLOCKED',
             nextGate: 'enter-task-mode',
             title: 'Ask the operator to approve the changed review policy, or revert it.',
-            reason: `${options.profilePolicyReentryReason} Reloading rules or refreshing preflight keeps refusing. `
-                + 'Revert the change to the review-policy configuration and rerun the navigator, or ask the operator '
-                + 'to approve adopting it for this task and, after a yes, run the command below with the time of that approval; '
+            reason: `${adoption.reason} Review lanes would change: ${adoption.laneChanges.join('; ')}. `
+                + 'Reloading rules or refreshing preflight keeps refusing. Revert the change and rerun the navigator, '
+                + 'or show the operator these lane changes and, after a yes, run the command below with the time of that approval; '
                 + 'the navigator then refreshes rules, preflight and reviews.',
-            commands: [buildCommand('Adopt the changed review policy after operator confirmation',
-                `${options.enterTaskModeCommand} --adopt-changed-review-policy${confirmation}`)]
+            commands: [buildCommand('Adopt the changed review lanes after operator confirmation',
+                `${options.enterTaskModeCommand} --adopt-changed-review-policy `
+                + '--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"')]
         };
     }
 

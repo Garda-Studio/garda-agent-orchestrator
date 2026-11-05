@@ -186,7 +186,8 @@ import {
 import {
     selectTaskEntryRulePackFileNames
 } from '../rule-pack/rule-pack-selection';
-import { readFailedTaskModePublicationRecoveryRoute, readLostTaskModePolicyRecoveryRoute, readTaskModeProtectedManifestRecoveryRoute } from './next-step-startup-routing';
+import { readFailedTaskModePublicationRecoveryRoute, readLostTaskModePolicyRecoveryRoute, readTaskModeProtectedManifestRecoveryRoute, type NextStepStartupRouteOptions } from './next-step-startup-routing';
+import { readReviewPolicyAdoption } from '../required-reviews/required-reviews-check-contracts';
 import { hasAuthenticatedZeroDiffAuditScope } from './next-step-preflight-workspace-readiness';
 import {
     readCompileReadiness,
@@ -2683,8 +2684,33 @@ function resolveRulePackStage(rulePack: Record<string, unknown> | null): string 
     return typeof rulePack?.stage === 'string' ? rulePack.stage.trim() || null : null;
 }
 
-/** A POST_PREFLIGHT refusal for changed task profile policy stays current until task mode is re-entered. */
-function readProfilePolicyReentryReason(
+/**
+ * A POST_PREFLIGHT refusal for changed task profile policy that is still current: it is newer than the latest
+ * task-mode entry and the frozen policy still differs from the live inputs (a reverted change clears it).
+ */
+function readProfilePolicyAdoptionRoute(
+    repoRoot: string,
+    taskMode: Record<string, unknown> | null,
+    rulePack: Record<string, unknown> | null,
+    events: readonly { event_type: string; sequence: number; details?: Record<string, unknown> | null }[]
+): NonNullable<NextStepStartupRouteOptions['profilePolicyAdoption']> | null {
+    const reason = readProfilePolicyRefusal(rulePack, events);
+    const frozen = taskMode?.profile_policy_snapshot;
+    if (!reason || !isPlainRecord(frozen)) return null;
+    try {
+        const adoption = readReviewPolicyAdoption(
+            path.join(repoRoot, resolveBundleNameForTarget(repoRoot)), frozen as unknown as TaskProfilePolicySnapshot
+        );
+        return adoption.drift
+            ? { reason, laneChanges: adoption.laneChanges, unadoptableChanges: adoption.unadoptableChanges }
+            : null;
+    } catch {
+        // Unreadable policy inputs leave the ordinary rule-pack route, whose gate reports them.
+        return null;
+    }
+}
+
+function readProfilePolicyRefusal(
     rulePack: Record<string, unknown> | null,
     events: readonly { event_type: string; sequence: number; details?: Record<string, unknown> | null }[]
 ): string | null {
@@ -3974,7 +4000,7 @@ export function resolveNextStepDecisionRoute(
         shellSmokePreflightPassed: isGatePassed(summary, 'shell-smoke-preflight'),
         shellSmokePreflightCommand,
         coherentCycleRestartCommand: startupEvidenceRestartCommand,
-        profilePolicyReentryReason: readProfilePolicyReentryReason(rulePack, closeoutTimelineSnapshot.events)
+        profilePolicyAdoption: readProfilePolicyAdoptionRoute(repoRoot, taskMode, rulePack, closeoutTimelineSnapshot.events)
     });
     if (!startupRoute) {
         const attachedPlanFailure = readAttachedTaskPlanIntegrityFailure(repoRoot, taskId, taskMode);

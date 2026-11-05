@@ -80,28 +80,31 @@ test('resolveNextStepStartupRoute preserves legacy task-entry fallbacks after st
 test('resolveNextStepStartupRoute asks the operator about a changed review policy instead of reloading rules', () => {
     const refusal = 'Task profile policy inputs changed after preflight (review lane policy). '
         + 'The task keeps the review policy frozen at task-mode entry.';
+    // The failed POST_PREFLIGHT load also leaves the rule-pack gate unpassed.
+    const refused = { loadRulePackPassed: false, rulePackStage: 'POST_PREFLIGHT', preflightExists: true };
     const route = resolveNextStepStartupRoute(baseOptions({
-        // The failed POST_PREFLIGHT load also leaves the rule-pack gate unpassed.
-        loadRulePackPassed: false,
-        rulePackStage: 'POST_PREFLIGHT',
-        preflightExists: true,
-        profilePolicyReentryReason: refusal
+        ...refused,
+        profilePolicyAdoption: { reason: refusal, laneChanges: ['code: true -> "auto"'], unadoptableChanges: [] }
     }));
 
     assert.ok(route);
     assert.equal(route.nextGate, 'enter-task-mode');
     assert.ok(route.reason.startsWith(refusal));
-    assert.match(route.reason, /Revert the change[\s\S]*ask the operator/u);
+    assert.match(route.reason, /Review lanes would change: code: true -> "auto"\. [\s\S]*Revert the change/u);
     assert.equal(route.commands[0].command, 'node bin/garda.js gate enter-task-mode --task-id "T-1" '
         + '--adopt-changed-review-policy --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"');
 
-    // A command that already carries the operator confirmation (for example for unfinished tasks) gets only the flag.
-    const confirmed = 'node bin/garda.js gate enter-task-mode --task-id "T-1" --operator-confirmed yes '
-        + '--operator-confirmed-at-utc "<ISO-8601 timestamp>" --repo-root "."';
-    const confirmedRoute = resolveNextStepStartupRoute(baseOptions({
-        enterTaskModeCommand: confirmed, loadRulePackPassed: false, profilePolicyReentryReason: refusal
+    // A change beyond review lanes offers no adoption command: revert it or reset the task.
+    const unadoptable = resolveNextStepStartupRoute(baseOptions({
+        ...refused,
+        profilePolicyAdoption: { reason: refusal, laneChanges: [], unadoptableChanges: ['finding_policy', 'review_finding_policy'] }
     }));
-    assert.equal(confirmedRoute?.commands[0].command, confirmed + ' --adopt-changed-review-policy');
+    assert.equal(unadoptable?.nextGate, 'enter-task-mode');
+    assert.match(unadoptable?.reason ?? '', /also alters finding_policy, review_finding_policy[\s\S]*reset the task/u);
+    assert.deepEqual(unadoptable?.commands, []);
+
+    // Without a current drift (for example after a revert) the ordinary rule reload resumes.
+    assert.equal(resolveNextStepStartupRoute(baseOptions({ ...refused, profilePolicyAdoption: null }))?.nextGate, 'load-rule-pack');
 });
 
 test('resolveNextStepStartupRoute returns null after startup gates are satisfied', () => {

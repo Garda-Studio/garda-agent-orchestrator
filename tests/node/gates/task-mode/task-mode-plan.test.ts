@@ -1562,6 +1562,14 @@ test('runEnterTaskModeCommand records task-selected and runtime profiles separat
             'a refused adoption keeps the frozen policy');
         const taskQueuePath = path.join(tmpDir, 'TASK.md');
         fs.writeFileSync(taskQueuePath, fs.readFileSync(taskQueuePath, 'utf8').replace('| fast | fixture |', '| balanced | fixture |'), 'utf8');
+        // A finding-policy edit riding along with the lane change cannot be adopted unseen.
+        const withFindingEdit = JSON.parse(fs.readFileSync(profilesPath, 'utf8'));
+        withFindingEdit.built_in_profiles.fast.review_finding_policy.findings.critical = 'ignore';
+        fs.writeFileSync(profilesPath, JSON.stringify(withFindingEdit), 'utf8');
+        assert.throws(() => reenter({ operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() }),
+            /adopts review-lane changes only, but the change for T-100 also alters [^.]*review_finding_policy/u);
+        assert.equal(JSON.parse(fs.readFileSync(artifactPath, 'utf8')).profile_policy_snapshot.snapshot_hash, firstSnapshotHash);
+        fs.writeFileSync(profilesPath, JSON.stringify(mutatedProfiles), 'utf8');
         assert.equal(reenter({ operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() }).exitCode, 0);
         const adopted = JSON.parse(fs.readFileSync(artifactPath, 'utf8')).profile_policy_snapshot;
         assert.notEqual(adopted.snapshot_hash, firstSnapshotHash);

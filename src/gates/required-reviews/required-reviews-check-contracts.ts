@@ -391,6 +391,64 @@ export function readTaskProfilePolicyDrift(bundleRoot: string, frozenSnapshot: T
     );
 }
 
+export interface ReviewPolicyAdoption {
+    /** The drift the POST_PREFLIGHT refusal reports, or null when the frozen policy is current. */
+    drift: string | null;
+    /** Review-lane settings the adoption would change, as `lane: before -> after`. */
+    laneChanges: string[];
+    /** Snapshot fields outside review-lane selection that also changed; any of them makes the drift unadoptable. */
+    unadoptableChanges: string[];
+    snapshot: TaskProfilePolicySnapshot | null;
+}
+
+// Bookkeeping that differs for every rebuild, and the review-lane selection an operator approves.
+const ADOPTABLE_SNAPSHOT_FIELDS = new Set(['lock_timestamp_utc', 'config_hashes', 'config_hash', 'snapshot_hash', 'review_lane_selection']);
+
+function canonicalJson(value: unknown): string {
+    if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+    if (value && typeof value === 'object') {
+        return `{${Object.keys(value).sort().map((key) =>
+            `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`).join(',')}}`;
+    }
+    return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * What adopting the current review-policy inputs would freeze for a task. Adoption covers review-lane selection
+ * only: a rebuilt snapshot that also changes another part of the policy (finding policy, depth, triggers, the
+ * effective profile and so on) is reported as unadoptable instead of being adopted unseen.
+ */
+export function readReviewPolicyAdoption(
+    bundleRoot: string,
+    frozenSnapshot: TaskProfilePolicySnapshot,
+    lockTimestampUtc = frozenSnapshot.lock_timestamp_utc
+): ReviewPolicyAdoption {
+    const drift = readTaskProfilePolicyDrift(bundleRoot, frozenSnapshot);
+    if (!drift) return { drift: null, laneChanges: [], unadoptableChanges: [], snapshot: null };
+    const snapshot = rebuildTaskProfilePolicySnapshot(bundleRoot, frozenSnapshot, lockTimestampUtc);
+    const frozen = frozenSnapshot as unknown as Record<string, unknown>;
+    const rebuilt = snapshot as unknown as Record<string, unknown>;
+    const unadoptableChanges = [...new Set([...Object.keys(frozen), ...Object.keys(rebuilt)])].sort()
+        .filter((key) => !ADOPTABLE_SNAPSHOT_FIELDS.has(key))
+        .filter((key) => {
+            if (key !== 'source') return canonicalJson(frozen[key]) !== canonicalJson(rebuilt[key]);
+            // The workspace's own active profile is informational; the task's effective profile is not.
+            const { runtime_active_profile: _a, runtime_profile_source: _b, ...frozenSource } = frozenSnapshot.source;
+            const { runtime_active_profile: _c, runtime_profile_source: _d, ...rebuiltSource } = snapshot.source;
+            return canonicalJson(frozenSource) !== canonicalJson(rebuiltSource);
+        });
+    const before = frozenSnapshot.review_lane_selection.profile_review_policy as Record<string, unknown>;
+    const after = snapshot.review_lane_selection.profile_review_policy as Record<string, unknown>;
+    const laneChanges = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
+        .filter((lane) => canonicalJson(before[lane]) !== canonicalJson(after[lane]))
+        .map((lane) => `${lane}: ${canonicalJson(before[lane] ?? null)} -> ${canonicalJson(after[lane] ?? null)}`);
+    if (laneChanges.length === 0
+        && canonicalJson(frozenSnapshot.review_lane_selection) !== canonicalJson(snapshot.review_lane_selection)) {
+        laneChanges.push('review lane capabilities or safety floors');
+    }
+    return { drift, laneChanges, unadoptableChanges, snapshot };
+}
+
 function assertReviewProfileInputsCurrent(
     frozenSnapshot: TaskProfilePolicySnapshot,
     liveSnapshot: TaskProfilePolicySnapshot,
