@@ -131,6 +131,7 @@ describe('cli/commands/gates command help and syntax remediation', () => {
                 expectedSnippets: [
                     'gate record-review-result',
                     'close or release the delegated reviewer after the receipt persists',
+                    'With --check-only, validate the draft',
                     '--reviewer-execution-mode "delegated_subagent"'
                 ]
             },

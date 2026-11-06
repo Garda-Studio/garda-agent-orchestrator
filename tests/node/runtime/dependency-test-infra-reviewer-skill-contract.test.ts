@@ -127,7 +127,7 @@ test('test strategy and its materialized checklist retain distinct-failure overl
 
 test('infra implementation advice cannot authorize mandatory-review commands or platform claims', context => {
     const fixture = materializeSkill(context, SKILLS[2]);
-    assert.match(fixture.instructions, /mandatory reviewer, never run Garda, edit source, deploy\/apply resources, access live infrastructure or credentials, or run Terraform plan/u);
+    assert.match(fixture.instructions, /mandatory reviewer, run the handoff's required read-only `record-review-result --check-only` command, but do not run other Garda commands, edit source, deploy\/apply resources, access live infrastructure or credentials, or run Terraform plan/u);
     assert.match(fixture.instructions, /checklist below never grant command authority/u);
     assert.match(fixture.instructions, /Only the separately authorized implementation executor may select and run infrastructure commands/u);
     assert.doesNotMatch(fixture.instructions, /Execute the actual lint\/template\/validate\/plan commands from/u);

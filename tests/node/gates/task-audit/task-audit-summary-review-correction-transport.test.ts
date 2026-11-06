@@ -8,13 +8,16 @@ import {
     buildReviewOutputCorrectionArtifact,
     buildReviewOutputCorrectionApiContinuationAcceptance,
     buildReviewOutputCorrectionCorrectionOnlyAcceptance,
+    buildReviewOutputCorrectionHandoff,
     buildReviewOutputCorrectionLiveContinuationAcceptance,
     buildReviewOutputCorrectionTransportSelection,
     computeReviewOutputCorrectionProviderCapabilitiesSha256,
     readReviewOutputCorrectionArtifact,
     persistReviewOutputCorrection,
     persistReviewOutputCorrectionTransportSelection,
-    REVIEW_OUTPUT_CORRECTION_FAIL_CLOSED_ATTESTATION_SOURCE
+    resolveLegacyReviewOutputCorrectionTransport,
+    REVIEW_OUTPUT_CORRECTION_FAIL_CLOSED_ATTESTATION_SOURCE,
+    type ReviewOutputCorrectionArtifact
 } from '../../../../src/gates/review/review-output-correction';
 import type { ReviewReuseTelemetryEventLike } from '../../../../src/gates/review-reuse/review-reuse-telemetry';
 import {
@@ -86,6 +89,45 @@ function reviewerInvocationEvent(options: {
     };
 }
 
+/**
+ * Rewrites a package's recovery to what Garda persisted before provider-agnostic correction: the
+ * capability-gated transport choice and its instruction text. Current code no longer produces correction-only
+ * or capability-gated packages, but the audit must still reconstruct historical ones exactly.
+ */
+function toLegacyCorrectionPackage(
+    artifact: ReviewOutputCorrectionArtifact,
+    correctionArtifactPath: string | null
+): ReviewOutputCorrectionArtifact {
+    const binding = artifact.transport_binding!;
+    const legacy = resolveLegacyReviewOutputCorrectionTransport({
+        diagnostics: artifact.diagnostics,
+        capabilities: { gate_normalization: false, ...binding.provider_capabilities },
+        correctionAttempt: artifact.recovery.correction_attempt,
+        maxCorrectionAttempts: artifact.recovery.max_correction_attempts,
+        findingsSemanticFingerprint: artifact.binding.findings_semantic_fingerprint,
+        sessionAvailability: binding.session_availability
+    });
+    const unhashed: Record<string, unknown> = {
+        ...artifact,
+        state: legacy.transport === 'full_reviewer_relaunch' ? 'FULL_REVIEW_REQUIRED' : 'REVIEW_OUTPUT_CORRECTION_REQUIRED',
+        recovery: {
+            ...artifact.recovery,
+            selected_transport: legacy.transport,
+            available_transports: legacy.available,
+            reason: legacy.reason,
+            handoff: buildReviewOutputCorrectionHandoff({
+                transport: legacy.transport,
+                reviewerIdentity: artifact.binding.reviewer_identity,
+                correctionArtifactPath,
+                correctionAttempt: artifact.recovery.correction_attempt,
+                legacyInstructions: true
+            })
+        }
+    };
+    delete unhashed.artifact_sha256;
+    return { ...unhashed, artifact_sha256: sha256RedactedJsonPayload(unhashed) } as unknown as ReviewOutputCorrectionArtifact;
+}
+
 function writeSelectedCorrectionFixture(options: {
     repoRoot?: string;
     persistInitial?: boolean;
@@ -107,6 +149,8 @@ function writeSelectedCorrectionFixture(options: {
     correctionAttempt?: number;
     maxCorrectionAttempts?: number;
     selectTransport?: boolean;
+    /** Persist the package as a pre-provider-agnostic (historical) correction package. */
+    legacyTransport?: boolean;
 }): {
     artifactPath: string;
     artifactSha256: string;
@@ -166,6 +210,7 @@ function writeSelectedCorrectionFixture(options: {
         sessionAvailability: 'pending',
         now: '2026-08-21T00:00:00.000Z'
     });
+    if (options.legacyTransport) initial = toLegacyCorrectionPackage(initial, null);
     if (options.persistInitial) {
         assert.ok(options.repoRoot);
         initial = persistReviewOutputCorrection({
@@ -174,14 +219,38 @@ function writeSelectedCorrectionFixture(options: {
             rawOutput: rejectedOutputContent,
             artifact: initial
         }).artifact;
+        if (options.legacyTransport) {
+            // Persistence rebuilds the handoff with current instruction text; restore the historical bytes.
+            const legacyInitial = toLegacyCorrectionPackage(initial, artifactPath);
+            if (legacyInitial.artifact_sha256 !== initial.artifact_sha256) {
+                fs.rmSync(path.join(options.reviewsRoot, `${path.basename(artifactPath, '.json')}-attempt-`
+                    + `${initial.recovery.correction_attempt}-${fileSha256(artifactPath)}.json`), { force: true });
+                initial = legacyInitial;
+                fs.writeFileSync(artifactPath, `${JSON.stringify(initial, null, 2)}\n`, 'utf8');
+                fs.copyFileSync(artifactPath, path.join(options.reviewsRoot, `${path.basename(artifactPath, '.json')}-attempt-`
+                    + `${initial.recovery.correction_attempt}-${fileSha256(artifactPath)}.json`));
+            }
+        }
     } else {
         fs.writeFileSync(artifactPath, `${JSON.stringify(initial, null, 2)}\n`, 'utf8');
     }
     const previousFileSha256 = fileSha256(artifactPath) || '';
+    const legacySelection = options.legacyTransport && options.selectTransport !== false
+        && initial.state !== 'FULL_REVIEW_REQUIRED' && options.sessionAvailability !== 'available';
     const selected = options.selectTransport === false
         ? initial
         : initial.state === 'FULL_REVIEW_REQUIRED'
         ? initial
+        : legacySelection
+        ? toLegacyCorrectionPackage(buildReviewOutputCorrectionTransportSelection({
+            artifactPath,
+            artifact: initial,
+            sessionAvailability: options.sessionAvailability as 'closed' | 'stateless',
+            reviewerIdentity: options.reviewerIdentity,
+            providerInvocationId: options.providerInvocationId,
+            attestationSource: options.attestationSource || REVIEW_OUTPUT_CORRECTION_FAIL_CLOSED_ATTESTATION_SOURCE,
+            now: '2026-08-21T00:01:00.000Z'
+        }), artifactPath)
         : options.sessionAvailability === 'available'
             ? (options.capabilities.live_reviewer_continuation
                 ? buildReviewOutputCorrectionLiveContinuationAcceptance : buildReviewOutputCorrectionApiContinuationAcceptance)({
@@ -230,7 +299,7 @@ function writeSelectedCorrectionFixture(options: {
         `${options.taskId}-${options.reviewType}-output-correction-attempt-${options.correctionAttempt || 1}`
             + `-${selectedFileSha256}.json`
     );
-    if (!options.persistInitial) fs.copyFileSync(artifactPath, snapshotPath);
+    if (!options.persistInitial || legacySelection) fs.copyFileSync(artifactPath, snapshotPath);
     return {
         artifactPath,
         artifactSha256: selected.artifact_sha256 || '',
@@ -436,7 +505,8 @@ describe('gates/task-audit-summary review correction transport', () => {
         const persisted = writeSelectedCorrectionFixture({
             repoRoot, persistInitial: true, reviewsRoot, taskId, reviewType: 'code', reviewerIdentity,
             providerId: 'Codex', providerInvocationId: '/root/original-reviewer',
-            reviewerInvocationEventSha256: '8'.repeat(64), capabilities, sessionAvailability: 'stateless'
+            reviewerInvocationEventSha256: '8'.repeat(64), capabilities, sessionAvailability: 'stateless',
+            legacyTransport: true
         });
         const selectedBytes = fs.readFileSync(persisted.artifactPath);
         const selected = readReviewOutputCorrectionArtifact(persisted.artifactPath).artifact!;
@@ -632,7 +702,7 @@ describe('gates/task-audit-summary review correction transport', () => {
                 repoRoot, persistInitial: true, reviewsRoot, taskId, reviewType: 'code',
                 reviewerIdentity: 'agent:persisted-reviewer', providerId: 'Codex',
                 providerInvocationId: '/root/persisted-reviewer', reviewerInvocationEventSha256: '8'.repeat(64),
-                capabilities, sessionAvailability: 'stateless' as const, correctionAttempt
+                capabilities, sessionAvailability: 'stateless' as const, correctionAttempt, legacyTransport: true
             };
             if (correctionAttempt > 1) writeSelectedCorrectionFixture({
                 ...persistedOptions, correctionAttempt: 1, selectTransport: false
@@ -2498,7 +2568,8 @@ describe('gates/task-audit-summary review correction transport', () => {
             providerInvocationId: 'provider-security-1',
             reviewerInvocationEventSha256: '5'.repeat(64),
             capabilities: correctionOnlyCapabilities,
-            sessionAvailability: 'closed'
+            sessionAvailability: 'closed',
+            legacyTransport: true
         });
         const acceptedSecurity = buildReviewOutputCorrectionCorrectionOnlyAcceptance({
             artifactPath: persistedSecurity.artifactPath,
@@ -2523,7 +2594,8 @@ describe('gates/task-audit-summary review correction transport', () => {
             reviewerInvocationEventSha256: '4'.repeat(64),
             capabilities: fullRelaunchCapabilities,
             sessionAvailability: 'stateless',
-            correctionAttempt: 2
+            correctionAttempt: 2,
+            legacyTransport: true
         });
         const fullArtifact = readReviewOutputCorrectionArtifact(persistedFull.artifactPath).artifact!;
         const events = [

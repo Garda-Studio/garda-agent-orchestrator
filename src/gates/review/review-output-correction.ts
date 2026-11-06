@@ -328,6 +328,8 @@ export function buildReviewOutputCorrectionHandoff(options: {
     reviewerIdentity: string;
     correctionArtifactPath?: string | null;
     correctionAttempt?: number;
+    /** Audit only: reproduce the instruction text that packages persisted before provider-agnostic correction carry. */
+    legacyInstructions?: boolean;
 }): ReviewOutputCorrectionHandoff {
     const launchInputArtifactPath = options.correctionArtifactPath
         ? normalizePath(options.correctionArtifactPath)
@@ -348,7 +350,9 @@ export function buildReviewOutputCorrectionHandoff(options: {
                 'Continue the named delegated reviewer with only ReviewerCorrectionInputArtifactPath. ' +
                 'The reviewer must apply the bound validator diagnostics, preserve any existing findings, and return exactly one corrected JSON object. ' +
                 'Keep the same reviewer session open until the result is accepted and its receipt is persisted; then close or release it. ' +
-                'Write the returned object to the original ReviewOutputPath and use the navigator-provided recording commands.'
+                (options.legacyInstructions
+                    ? 'Pipe the returned object to the navigator-provided record-review-result command.'
+                    : 'Write the returned object to the original ReviewOutputPath and use the navigator-provided recording commands.')
         };
     }
     if (options.transport === 'api_conversation_continuation') {
@@ -359,7 +363,9 @@ export function buildReviewOutputCorrectionHandoff(options: {
             fork_context: null,
             instruction:
                 'Continue the bound provider conversation with only ReviewerCorrectionInputArtifactPath. ' +
-                'Return exactly one corrected JSON object preserving any existing findings, write it to the original ReviewOutputPath, then use the navigator-provided recording commands. ' +
+                (options.legacyInstructions
+                    ? 'Return exactly one corrected JSON object preserving any existing findings, then pipe it to the navigator-provided record-review-result command. '
+                    : 'Return exactly one corrected JSON object preserving any existing findings, write it to the original ReviewOutputPath, then use the navigator-provided recording commands. ') +
                 'Keep the conversation available for correction until the result is accepted and its receipt is persisted.'
         };
     }
@@ -557,6 +563,61 @@ export function resolveReviewOutputCorrectionTransport(options: {
     }
     // A closed or unreachable reviewer cannot provide a correction to this launch.
     // Historical API and correction-only packages remain readable.
+    return {
+        transport: 'full_reviewer_relaunch',
+        reason: 'The original reviewer correction transport is unavailable; repeat this review in FULL.',
+        available
+    };
+}
+
+/**
+ * The capability-gated transport choice that packages persisted before provider-agnostic correction recorded.
+ * Audit only: it lets a historical package re-derive its exact predecessor bytes. Never use it for routing.
+ */
+export function resolveLegacyReviewOutputCorrectionTransport(
+    options: Parameters<typeof resolveReviewOutputCorrectionTransport>[0]
+): ReturnType<typeof resolveReviewOutputCorrectionTransport> {
+    const limit = options.maxCorrectionAttempts ?? DEFAULT_REVIEW_OUTPUT_CORRECTION_LIMIT;
+    const available: ReviewOutputCorrectionTransport[] = [];
+    if (options.capabilities.gate_normalization) available.push('gate_normalization');
+    if (options.capabilities.live_reviewer_continuation) available.push('live_reviewer_continuation');
+    if (options.capabilities.api_conversation_continuation) available.push('api_conversation_continuation');
+    if (options.capabilities.correction_only_invocation) available.push('correction_only_invocation');
+    available.push('full_reviewer_relaunch');
+    const forceReasons = (options.forceFullReviewReasons || []).map((reason) => reason.trim()).filter(Boolean);
+    if (forceReasons.length > 0) {
+        return { transport: 'full_reviewer_relaunch', reason: forceReasons.join(' '), available };
+    }
+    if (options.correctionAttempt > limit) {
+        return {
+            transport: 'full_reviewer_relaunch',
+            reason: `Correction recovery exhausted its bound of ${limit} attempt(s).`,
+            available
+        };
+    }
+    const mechanicalOnly = options.diagnostics.length > 0
+        && options.diagnostics.every((diagnostic) => diagnostic.mechanically_correctable);
+    if (options.findingsSemanticFingerprint !== null && mechanicalOnly && options.capabilities.gate_normalization) {
+        return { transport: 'gate_normalization', reason: 'All violations are mechanically derivable bindings.', available };
+    }
+    if (
+        options.capabilities.live_reviewer_continuation
+        && !['closed', 'stateless', 'not_applicable'].includes(options.sessionAvailability || 'available')
+    ) {
+        return {
+            transport: 'live_reviewer_continuation',
+            reason: options.sessionAvailability === 'pending'
+                ? 'The provider declares live continuation; controller availability must be attested.'
+                : 'The original delegated reviewer session is available.',
+            available
+        };
+    }
+    if (options.capabilities.api_conversation_continuation) {
+        return { transport: 'api_conversation_continuation', reason: 'The provider supports bound conversation continuation.', available };
+    }
+    if (options.findingsSemanticFingerprint !== null && options.capabilities.correction_only_invocation) {
+        return { transport: 'correction_only_invocation', reason: 'Use one bounded correction-only invocation.', available };
+    }
     return {
         transport: 'full_reviewer_relaunch',
         reason: 'The original reviewer correction transport is unavailable; repeat this review in FULL.',

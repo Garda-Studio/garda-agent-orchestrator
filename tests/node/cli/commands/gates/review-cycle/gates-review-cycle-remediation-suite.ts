@@ -2229,8 +2229,11 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
             'Persisted pre-transport correction recovery fixture.', { task_id: taskId, review_type: 'security',
                 correction_artifact_path: persistedCorrection.artifactPath,
                 correction_package_sha256: fileSha256(persistedCorrection.artifactPath) }, { actor: 'orchestrator' });
+        // Any provider: the calling agent asks its own reviewer to correct the report, with a FULL rerun fallback.
         const transportRoute = resolveNextStepAfterEffects(taskId, repoRoot);
-        assert.equal(transportRoute.next_gate, 'record-review-output-correction-transport', transportRoute.reason);
+        assert.equal(transportRoute.next_gate, 'record-review-result', transportRoute.reason);
+        assert.match(transportRoute.reason, /Ask your reviewer to correct its report/u);
+        assert.match(transportRoute.commands[1]?.command || '', /--review-type "security".*--review-evidence-only/u);
         const correction = persistedCorrection.artifact;
         const rejectedPath = path.resolve(repoRoot, correction.binding.original_output_path);
         const auditBytes = fs.readFileSync(rejectedPath);
@@ -2238,7 +2241,8 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
         fs.unlinkSync(launchPath);
         const route = resolveNextStepAfterEffects(taskId, repoRoot);
         assert.equal(route.next_gate, 'restart-review-cycle', route.reason);
-        assert.match(route.title, /reviewer identity before transport selection/u);
+        // A lost launch record cannot bind a correction: only this review reruns FULL.
+        assert.match(route.title, /fresh full 'security' reviewer/u);
         assert.match(route.commands[0].command, /--review-type "security".*--review-evidence-only/u);
         const preservedPaths = [preflightPath, path.join(reviewsRoot, `${taskId}-compile-gate.json`),
             ...['code', 'test', 'refactor'].map(lane => path.join(reviewsRoot, `${taskId}-${lane}-receipt.json`))];

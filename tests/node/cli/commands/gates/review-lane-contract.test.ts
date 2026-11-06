@@ -180,6 +180,9 @@ async function seedCustomReviewCliFixture(
     capabilities[reviewType] = true;
     writeJsonObject(capabilitiesPath, capabilities);
     writeJsonObject(path.join(configRoot, 'review-catalog.json'), customCatalogDocument());
+    // Review-policy inputs are frozen at task-mode entry; later drift blocks fresh review preparation.
+    const pathsConfigPath = path.join(configRoot, 'paths.json');
+    writeJsonObject(pathsConfigPath, { triggers: { [reviewType]: ['^src/app\\.ts$'] } });
     initializeGitRepo(repoRoot);
     fs.writeFileSync(
         path.join(repoRoot, 'src', 'app.ts'),
@@ -252,8 +255,6 @@ async function seedCustomReviewCliFixture(
     writeCompilePassEvidence(repoRoot, taskId, preflightPath);
 
     const reviewsRoot = getReviewsRoot(repoRoot);
-    const pathsConfigPath = path.join(configRoot, 'paths.json');
-    writeJsonObject(pathsConfigPath, { triggers: { [reviewType]: ['^src/app\\.ts$'] } });
     const scopedDiffMetadataPath = path.join(reviewsRoot, `${taskId}-${reviewType}-scoped.json`);
     buildScopedDiff({
         reviewType,

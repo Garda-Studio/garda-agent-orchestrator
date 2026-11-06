@@ -1859,13 +1859,13 @@ describe('cli/commands/gates review launch completion', () => {
         const recordResultCommand = complete.logs.find((line) => line.startsWith('RecordReviewResultCommand: ')) || '';
         const reviewOutputPath = String(completedArtifact.review_output_path);
         assert.ok(recordResultCommand.includes('node garda-agent-orchestrator/bin/garda.js gate record-review-result'));
-        assert.ok(recordResultCommand.includes(`--task-id '${taskId}'`));
-        assert.ok(recordResultCommand.includes("--review-type 'code'"));
-        assert.ok(recordResultCommand.includes(`--preflight-path '${path.relative(repoRoot, fixture.preflightPath).replace(/\\/g, '/')}'`));
-        assert.ok(recordResultCommand.includes(`--review-context-path '${path.relative(repoRoot, fixture.reviewContextPath).replace(/\\/g, '/')}'`));
-        assert.ok(recordResultCommand.includes(`--review-output-path '${path.relative(repoRoot, reviewOutputPath).replace(/\\/g, '/')}'`));
-        assert.ok(recordResultCommand.includes("--reviewer-execution-mode 'delegated_subagent'"));
-        assert.ok(recordResultCommand.includes(`--reviewer-identity '${fixture.reviewerIdentity}'`));
+        assert.ok(recordResultCommand.includes(`--task-id "${taskId}"`));
+        assert.ok(recordResultCommand.includes('--review-type "code"'));
+        assert.ok(recordResultCommand.includes(`--preflight-path "${path.relative(repoRoot, fixture.preflightPath).replace(/\\/g, '/')}"`));
+        assert.ok(recordResultCommand.includes(`--review-context-path "${path.relative(repoRoot, fixture.reviewContextPath).replace(/\\/g, '/')}"`));
+        assert.ok(recordResultCommand.includes(`--review-output-path "${path.relative(repoRoot, reviewOutputPath).replace(/\\/g, '/')}"`));
+        assert.ok(recordResultCommand.includes('--reviewer-execution-mode "delegated_subagent"'));
+        assert.ok(recordResultCommand.includes(`--reviewer-identity "${fixture.reviewerIdentity}"`));
         const events = readTaskTimelineEvents(repoRoot, taskId);
         assert.equal(events.filter((event) => event.event_type === 'REVIEWER_INVOCATION_ATTESTED').length, 1);
 
@@ -1915,7 +1915,7 @@ describe('cli/commands/gates review launch completion', () => {
 
         assert.equal(complete.exitCode, 0, complete.errors.join('\n'));
         const recordResultCommand = complete.logs.find((line) => line.startsWith('RecordReviewResultCommand: ')) || '';
-        assert.ok(recordResultCommand.includes("--review-output-path '<ReviewOutputPath>'"), recordResultCommand);
+        assert.ok(recordResultCommand.includes('--review-output-path "<ReviewOutputPath>"'), recordResultCommand);
         assert.ok(!recordResultCommand.includes('--review-output-stdin'));
 
         fs.rmSync(repoRoot, { recursive: true, force: true });
