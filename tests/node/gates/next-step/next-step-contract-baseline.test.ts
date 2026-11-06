@@ -118,7 +118,7 @@ function appendEvent(
         timestamp_utc: timestampUtc,
         details,
         integrity: {
-            schema_version: 1,
+            schema_version: previousIntegrity?.schema_version === 2 ? 2 : 1,
             task_sequence: taskSequence,
             prev_event_sha256: typeof previousIntegrity?.event_sha256 === 'string'
                 ? previousIntegrity.event_sha256
@@ -160,7 +160,7 @@ function inflateTaskTimeline(repoRoot: string, taskId: string, minimumBytes: num
                 padding: 'x'.repeat(2048)
             },
             integrity: {
-                schema_version: 1,
+                schema_version: previousIntegrity?.schema_version === 2 ? 2 : 1,
                 task_sequence: taskSequence,
                 prev_event_sha256: previousHash,
                 event_sha256: null

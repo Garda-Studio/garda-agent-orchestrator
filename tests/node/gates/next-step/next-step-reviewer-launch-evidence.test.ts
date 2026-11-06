@@ -97,7 +97,7 @@ function appendEvent(
         timestamp_utc: '2026-06-01T00:00:00.000Z',
         details,
         integrity: {
-            schema_version: 1,
+            schema_version: previousIntegrity?.schema_version === 2 ? 2 : 1,
             task_sequence: taskSequence,
             prev_event_sha256: previousEventSha256,
             event_sha256: null
