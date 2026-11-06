@@ -262,6 +262,16 @@ function validateTargets(command: string, targets: string[], root: string, inspe
     return inputsCaptured;
 }
 
+/** Name the real reason a narrowed command was refused instead of a generic "in-scope failure". */
+function failCarriedTargets(error: unknown): never {
+    const reason = (error instanceof Error ? error.message : String(error))
+        .replace(/^Task-scoped test selection rejected: /u, '');
+    fail('every test target of the earlier failed selection must still run under the new command, and this command '
+        + 'could not be shown to run one of them: ' + reason
+        + ' Change the command so it runs each target (for Maven: the module that contains it via -pl, and the class '
+        + 'in -Dtest, or -Dit.test for failsafe integration tests), then select again.');
+}
+
 function validateRelevance(taskId: string, reason: string, targets: string[], taskFiles: string[]): void {
     if (reason.length < 20 || !reason.includes(taskId) || /<[^>]+>/u.test(reason)
         || !/\b(?:asserts|covers|exercises|guards|validates|verifies)\b/iu.test(reason)) {
@@ -355,7 +365,7 @@ export function resolveTaskTestSelectionAuthority(
     const retargetedRequirements = [...new Set([...requiredByCommand]
         .filter(([failedCommand]) => failedCommand !== command).flatMap(([, required]) => required))];
     try { validateTargets(command, retargetedRequirements, root); }
-    catch { fail('an unresolved in-scope failing test cannot be dropped by narrowing.'); }
+    catch (error) { failCarriedTargets(error); }
     const blockedCommand = unresolvedOutOfScopeCommand(roots, taskId);
     let recordedFailures = readRecordedOutOfScopeFailures(root, taskId);
     if (blockedCommand && command !== blockedCommand) {
@@ -404,7 +414,7 @@ export function resolveTaskTestSelectionAuthority(
             if (isPlainRecord(previousAuthority) && previousAuthority.command !== command && Array.isArray(previousAuthority.targets)) {
                 const protectedTargets = previousAuthority.targets.flatMap(target => isPlainRecord(target) && typeof target.path === 'string' ? [target.path] : []);
                 try { validateTargets(command, protectedTargets, root); }
-                catch { fail('an unresolved in-scope failing test cannot be dropped by narrowing.'); }
+                catch (error) { failCarriedTargets(error); }
             }
         }
     }

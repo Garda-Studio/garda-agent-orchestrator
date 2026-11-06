@@ -647,7 +647,7 @@ test('a selected regression failure is in task scope and cannot be dropped by na
         assert.deepEqual(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.targets, [TARGET, SECOND_TARGET]);
         const repeat = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
         assert.notEqual(repeat.exitCode, 0, repeat.outputText);
-        assert.throws(() => select(f.root), /in-scope failing test cannot be dropped/);
+        assert.throws(() => select(f.root), /every test target of the earlier failed selection must still run under the new command.*could not be shown to run.*command must execute the declared test target/su);
         assert.deepEqual(readRecordedOutOfScopeFailures(f.root, TASK_ID), []);
     } finally { f.cleanup(); }
 });
