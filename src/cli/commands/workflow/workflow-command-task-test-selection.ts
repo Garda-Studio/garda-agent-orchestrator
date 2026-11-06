@@ -361,6 +361,13 @@ export function resolveTaskTestSelectionAuthority(
         const scopeKey = (file: string) => process.platform === 'win32' ? normalizePath(file).toLowerCase() : normalizePath(file);
         const protectedTests = new Set([...bound.plannedFiles, ...preflight.changedFiles, ...previousTargets].map(scopeKey));
         const refs = details.out_of_scope_failure_refs.map(String);
+        // Every reference must name a repository file; anything else (log noise an older Garda parsed) proves nothing.
+        if (refs.some(ref => path.isAbsolute(ref) || normalizePath(ref).split('/').includes('..')
+            || !fs.existsSync(path.join(root, ref)) || !fs.statSync(path.join(root, ref)).isFile())) {
+            fail(`the recorded failure of '${blockedCommand}' names out-of-scope references that are not repository files, `
+                + 'so it cannot show which failing tests are unrelated. Select the same command again and rerun '
+                + 'full-suite-validation through next-step; the current run attributes failures to their test files.');
+        }
         if (refs.some(ref => protectedTests.has(scopeKey(ref)))) fail('an in-scope failing test cannot be dropped by narrowing.');
         // Explicit regression relationships survive narrowing as well as current changed tests.
         validateTargets(command, [...new Set([...allTargets, ...previousTargets])], root);
