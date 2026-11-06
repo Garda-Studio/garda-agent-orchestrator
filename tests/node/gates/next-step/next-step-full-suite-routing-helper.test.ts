@@ -72,6 +72,19 @@ describe('next-step full-suite route helper', () => {
         assert.match(route?.reason || '', /after compile-gate and before launching independent reviewers/);
         assert.equal(route?.commands[0]?.command, BASE_OPTIONS.command);
     });
+    it('offers selecting only the task tests when the recorded selection is the project-wide command', () => {
+        const reselect = 'garda workflow set --full-suite-command "<command that runs only this task\'s tests and required regressions>" --task-id "T-1"';
+        for (const [placement, nextReviewType] of [['after_compile_before_reviews', 'code'], ['before_test_review', 'test']] as const) {
+            const route = resolveNextStepFullSuiteValidationRoute({ ...BASE_OPTIONS, placement, nextReviewType,
+                testSelectionReselectCommand: reselect });
+            assert.equal(route?.nextGate, 'full-suite-validation');
+            assert.equal(route?.commands[0]?.command, BASE_OPTIONS.command);
+            assert.equal(route?.commands[1]?.command, reselect);
+            assert.match(route?.reason || '', /current task selection is the configured project-wide command/u);
+        }
+        const plain = resolveNextStepFullSuiteValidationRoute({ ...BASE_OPTIONS, placement: 'after_compile_before_reviews', nextReviewType: 'code' });
+        assert.equal(plain?.commands.length, 1);
+    });
 
     it('routes before-test placement only when test is the next review lane', () => {
         const route = resolveNextStepFullSuiteValidationRoute(BASE_OPTIONS);

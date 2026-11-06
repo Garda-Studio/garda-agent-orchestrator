@@ -4922,6 +4922,8 @@ export function resolveNextStepDecisionRoute(
         testSelectionReferenceCommand: loadFullSuiteValidationConfig(repoRoot).command,
         testSelectionRequiresConfirmation: requireSelectionConfirmation
     };
+    const selectedProjectCommand = taskFullSuite.selection.status === 'current' && changedTests.length > 0
+        && taskFullSuite.selection.command === selectionRouteOptions.testSelectionReferenceCommand;
     const fullSuiteRepairTaskCommand =
         `${cliPrefix} gate materialize-full-suite-repair-task --task-id "${taskId}" --preflight-path "${preflightCommandPath}" --full-suite-artifact-path "${toRepoDisplayPath(repoRoot, readinessArtifacts.paths.fullSuiteValidationPath)}" --repo-root "."`;
     const failureArtifact = readinessArtifacts.fullSuiteValidation;
@@ -4987,6 +4989,7 @@ export function resolveNextStepDecisionRoute(
             configPath: fullSuiteSummary.config_path,
             commandText: fullSuiteConfig.command,
             ...selectionRouteOptions,
+            ...(selectedProjectCommand ? { testSelectionReselectCommand: selectionRouteOptions.testSelectionCommand } : {}),
             outOfScopeFailure,
             timeoutForecastLine: fullSuiteTimeoutForecastLine,
             command: fullSuiteCommand,

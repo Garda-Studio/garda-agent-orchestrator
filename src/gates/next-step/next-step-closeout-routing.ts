@@ -1,4 +1,3 @@
-import { TASK_TEST_SELECTION_GUIDANCE } from './next-step-full-suite-routing';
 import {
     getActiveTaskLifecycleGateIds,
     resolveFirstActiveTaskLifecycleGate
@@ -138,7 +137,7 @@ export function resolvePostReviewCloseoutRouteFromState(
             notRequiredForDocsOnly: state.fullSuiteNotRequiredForDocsOnly,
             placement: state.fullSuitePlacement,
             configPath: state.fullSuiteConfigPath,
-            commandText: state.fullSuiteCommandText + ". " + TASK_TEST_SELECTION_GUIDANCE,
+            commandText: state.fullSuiteCommandText,
             testSelectionRoute: state.fullSuiteTestSelectionRoute,
             timeoutForecastLine: state.fullSuiteTimeoutForecastLine,
             command: closeoutCommand(
@@ -210,7 +209,7 @@ export function resolvePostReviewCloseoutRoute(
                         : 'Run full-suite validation.',
                     reason:
                         `Effective workflow config enables full-suite validation at ${options.fullSuite.configPath} with placement '${options.fullSuite.placement}'. ` +
-                        `Command: ${options.fullSuite.commandText}. ${options.fullSuite.timeoutForecastLine || ''}`.trim(),
+                        `Selected task test command: ${options.fullSuite.commandText}. ${options.fullSuite.timeoutForecastLine || ''}`.trim(),
                     commands: [options.fullSuite.command]
                 };
             },
