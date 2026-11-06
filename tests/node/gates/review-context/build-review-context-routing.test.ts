@@ -1,3 +1,4 @@
+import { admitLegacyFullSuiteFixture, appendFixtureCompileEvent } from '../../task-test-selection-fixtures';
 import { describe, it } from 'node:test';
 import {
     assert,
@@ -191,12 +192,14 @@ import {
                 task_id: 'T-920',
                 required_reviews: { test: true }
             }, null, 2), 'utf8');
+            admitLegacyFullSuiteFixture(repoRoot, 'T-920', preflightPath);
             const preflightSha256 = sha256Text(fs.readFileSync(preflightPath, 'utf8'));
             const compileGateTimestamp = '2026-05-05T00:00:00.000Z';
-            fs.writeFileSync(path.join(orchestratorRoot, 'runtime', 'task-events', 'T-920.jsonl'), JSON.stringify({
+            const compileEvent = {
                 event_type: 'COMPILE_GATE_PASSED',
                 timestamp_utc: compileGateTimestamp
-            }) + '\n', 'utf8');
+            };
+            appendFixtureCompileEvent(repoRoot, 'T-920', compileEvent.timestamp_utc, {});
             fs.writeFileSync(path.join(reviewsRoot, 'T-920-compile-gate.json'), JSON.stringify({
                 timestamp_utc: '2026-05-05T00:00:00.250Z',
                 status: 'PASSED'
@@ -959,12 +962,14 @@ import {
                 task_id: 'T-927',
                 required_reviews: { code: true }
             }, null, 2), 'utf8');
+            admitLegacyFullSuiteFixture(repoRoot, 'T-927', preflightPath);
             const preflightSha256 = sha256Text(fs.readFileSync(preflightPath, 'utf8'));
             const compileGateTimestamp = '2026-05-05T00:30:00.000Z';
-            fs.writeFileSync(path.join(orchestratorRoot, 'runtime', 'task-events', 'T-927.jsonl'), JSON.stringify({
+            const compileEvent = {
                 event_type: 'COMPILE_GATE_PASSED',
                 timestamp_utc: compileGateTimestamp
-            }) + '\n', 'utf8');
+            };
+            appendFixtureCompileEvent(repoRoot, 'T-927', compileEvent.timestamp_utc, {});
             fs.writeFileSync(path.join(reviewsRoot, 'T-927-compile-gate.json'), JSON.stringify({
                 timestamp_utc: '2026-05-05T00:30:00.250Z',
                 status: 'PASSED'
@@ -1052,12 +1057,14 @@ import {
                 task_id: 'T-928',
                 required_reviews: { code: true }
             }, null, 2), 'utf8');
+            admitLegacyFullSuiteFixture(repoRoot, 'T-928', preflightPath);
             const preflightSha256 = sha256Text(fs.readFileSync(preflightPath, 'utf8'));
             const compileGateTimestamp = '2026-05-05T00:40:00.000Z';
-            fs.writeFileSync(path.join(orchestratorRoot, 'runtime', 'task-events', 'T-928.jsonl'), JSON.stringify({
+            const compileEvent = {
                 event_type: 'COMPILE_GATE_PASSED',
                 timestamp_utc: compileGateTimestamp
-            }) + '\n', 'utf8');
+            };
+            appendFixtureCompileEvent(repoRoot, 'T-928', compileEvent.timestamp_utc, {});
             fs.writeFileSync(path.join(reviewsRoot, 'T-928-compile-gate.json'), JSON.stringify({
                 timestamp_utc: '2026-05-05T00:40:00.250Z',
                 status: 'PASSED'
@@ -2177,14 +2184,21 @@ import {
                 runtimeIdentityStatus: 'resolved'
             });
             const preflightPath = path.join(reviewsRoot, 'T-922-preflight.json');
+            fs.writeFileSync(path.join(orchestratorRoot, 'live/config/workflow-config.json'), JSON.stringify({
+                full_suite_validation: { enabled: true, command: 'npm test', placement: 'before_test_review',
+                    timeout_ms: 600000, green_summary_max_lines: 5, red_failure_chunk_lines: 50,
+                    out_of_scope_failure_policy: 'AUDIT_AND_BLOCK' }
+            }));
             fs.writeFileSync(preflightPath, JSON.stringify({
                 task_id: 'T-922',
                 required_reviews: { test: true }
             }, null, 2), 'utf8');
-            const changedFilesSha = '1'.repeat(64);
-            const scopeSha = '2'.repeat(64);
-            const scopeContentSha = '3'.repeat(64);
-            fs.writeFileSync(path.join(orchestratorRoot, 'runtime', 'task-events', 'T-922.jsonl'), JSON.stringify({
+            admitLegacyFullSuiteFixture(repoRoot, 'T-922', preflightPath);
+            const currentScope = JSON.parse(fs.readFileSync(preflightPath, 'utf8')).metrics;
+            const changedFilesSha = currentScope.changed_files_sha256;
+            const scopeSha = currentScope.scope_sha256;
+            const scopeContentSha = currentScope.scope_content_sha256;
+            const compileEvent = {
                 event_type: 'COMPILE_GATE_PASSED',
                 timestamp_utc: '2026-05-05T00:05:00.000Z',
                 details: {
@@ -2194,7 +2208,8 @@ import {
                     preflight_scope_sha256: scopeSha,
                     preflight_scope_content_sha256: scopeContentSha
                 }
-            }) + '\n', 'utf8');
+            };
+            appendFixtureCompileEvent(repoRoot, 'T-922', compileEvent.timestamp_utc, compileEvent.details);
             fs.writeFileSync(path.join(reviewsRoot, 'T-922-compile-gate.json'), JSON.stringify({
                 timestamp_utc: '2026-05-05T00:05:00.250Z',
                 status: 'PASSED',

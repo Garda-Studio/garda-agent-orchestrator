@@ -11,31 +11,31 @@ const snapshotDigest = 'a'.repeat(64); // resolveSweepArtifact binds the actual 
 const cases = [
     // After the handoff the reviewer reads its inputs from disk: without a recorded post-run proof, only that review repeats
     // (after prepare only, the failed-launch recovery gives a fresh attempt before the launch is counted, so the lane counts once).
-    { group: 'handoff-prepared', step: 17, gate: 'record-reviewer-delegation-started', file: 'code-role-prompt.md', freshAttempt: true },
-    { group: 'handoff-started', step: 18, gate: 'complete-reviewer-launch', file: 'code-prompt-template.md', repeat: 'code' },
-    { group: 'handoff-finished', step: 19, gate: 'record-review-result', file: 'code-review-context.md', repeat: 'code' },
-    { group: 'rebuilt-context', step: 18, gate: 'complete-reviewer-launch', file: 'code-review-context.json', repeat: 'code' },
-    { group: 'prepared-context', step: 17, gate: 'record-reviewer-delegation-started', file: 'code-review-context.json' },
-    { group: 'finished-context', step: 19, gate: 'record-review-result', file: 'code-review-context.json', repeat: 'code' },
-    { group: 'recompiled-task-evidence', step: 19, gate: 'record-review-result', file: 'compile-gate.json' },
-    { group: 'lost-launch-control', step: 17, gate: 'record-reviewer-delegation-started', file: 'code-reviewer-launch.json',
+    { group: 'handoff-prepared', step: 18, gate: 'record-reviewer-delegation-started', file: 'code-role-prompt.md', freshAttempt: true },
+    { group: 'handoff-started', step: 19, gate: 'complete-reviewer-launch', file: 'code-prompt-template.md', repeat: 'code' },
+    { group: 'handoff-finished', step: 20, gate: 'record-review-result', file: 'code-review-context.md', repeat: 'code' },
+    { group: 'rebuilt-context', step: 19, gate: 'complete-reviewer-launch', file: 'code-review-context.json', repeat: 'code' },
+    { group: 'prepared-context', step: 18, gate: 'record-reviewer-delegation-started', file: 'code-review-context.json' },
+    { group: 'finished-context', step: 20, gate: 'record-review-result', file: 'code-review-context.json', repeat: 'code' },
+    { group: 'recompiled-task-evidence', step: 20, gate: 'record-review-result', file: 'compile-gate.json' },
+    { group: 'lost-launch-control', step: 18, gate: 'record-reviewer-delegation-started', file: 'code-reviewer-launch.json',
         inputPath: 'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/code/reviewer-launch.json', operatorControl: true },
-    { group: 'lost-launch-input', step: 17, gate: 'record-reviewer-delegation-started', file: 'code-reviewer-launch-input.json',
+    { group: 'lost-launch-input', step: 18, gate: 'record-reviewer-delegation-started', file: 'code-reviewer-launch-input.json',
         inputPath: 'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/code/reviewer-launch-input.json' },
-    { group: 'recorded-report', step: 20, gate: 'build-review-context', file: 'code.md', repeat: 'code' },
-    { group: 'recorded-receipt', step: 20, gate: 'build-review-context', file: 'code-receipt.json', repeat: 'code' },
-    { group: 'recorded-validation', step: 20, gate: 'build-review-context', file: 'code-findings-validation.json', repeat: 'code' },
+    { group: 'recorded-report', step: 21, gate: 'build-review-context', file: 'code.md', repeat: 'code' },
+    { group: 'recorded-receipt', step: 21, gate: 'build-review-context', file: 'code-receipt.json', repeat: 'code' },
+    { group: 'recorded-validation', step: 21, gate: 'build-review-context', file: 'code-findings-validation.json', repeat: 'code' },
     // A lost snapshot of the current test result is lost evidence of that review only: no operator stop, no reset.
-    { group: 'immutable-report', step: 26, gate: 'required-reviews-check', file: `test-artifact-${snapshotDigest}.md`, repeat: 'test' },
-    { group: 'immutable-receipt', step: 26, gate: 'required-reviews-check', file: `test-receipt-${snapshotDigest}.json`, repeat: 'test' },
-    { group: 'immutable-validation', step: 26, gate: 'required-reviews-check', file: `test-findings-validation-${snapshotDigest}.json`, repeat: 'test' },
+    { group: 'immutable-report', step: 27, gate: 'required-reviews-check', file: `test-artifact-${snapshotDigest}.md`, repeat: 'test' },
+    { group: 'immutable-receipt', step: 27, gate: 'required-reviews-check', file: `test-receipt-${snapshotDigest}.json`, repeat: 'test' },
+    { group: 'immutable-validation', step: 27, gate: 'required-reviews-check', file: `test-findings-validation-${snapshotDigest}.json`, repeat: 'test' },
     // The recorded result proved these inputs intact after the run: the exact copy restores them and nothing repeats,
     // the same in the dependency gate (upstream-*) and in required-reviews-check (recorded-input).
-    { group: 'upstream-build', step: 20, gate: 'build-review-context', file: 'code-review-context.md' },
-    { group: 'upstream-launch', step: 22, gate: 'prepare-reviewer-launch', file: 'code-review-context.md' },
-    { group: 'recorded-input', step: 26, gate: 'required-reviews-check', file: 'test-review-context.md' },
-    { group: 'disposition', step: 26, gate: 'required-reviews-check', file: 'test-findings-disposition.json', repeat: 'test' },
-    { group: 'disposition-snapshot', step: 26, gate: 'required-reviews-check', file: `test-findings-disposition-${snapshotDigest}.json`, repeat: 'test' }
+    { group: 'upstream-build', step: 21, gate: 'build-review-context', file: 'code-review-context.md' },
+    { group: 'upstream-launch', step: 23, gate: 'prepare-reviewer-launch', file: 'code-review-context.md' },
+    { group: 'recorded-input', step: 27, gate: 'required-reviews-check', file: 'test-review-context.md' },
+    { group: 'disposition', step: 27, gate: 'required-reviews-check', file: 'test-findings-disposition.json', repeat: 'test' },
+    { group: 'disposition-snapshot', step: 27, gate: 'required-reviews-check', file: `test-findings-disposition-${snapshotDigest}.json`, repeat: 'test' }
 ];
 
 for (const kind of ['delete-artifact', 'corrupt-artifact'] as const) {
@@ -54,6 +54,7 @@ for (const kind of ['delete-artifact', 'corrupt-artifact'] as const) {
                 const results: WalkResult[] = [];
                 for (const step of new Set(cases.map(entry => entry.step))) {
                     results.push(...await walkTaskFamily(template, baseline, variants.filter(variant => variant.injection?.step === step)));
+                    console.log(`${kind}: recovery family completed at step ${step}`);
                 }
                 for (const [index, entry] of cases.entries()) {
                     await t.test(entry.group, () => {
@@ -109,11 +110,11 @@ test('upstream prompt loss without an exact recovery copy repeats only that revi
         const removed = new Set<string>();
         const variants: WalkScenario[] = (['delete-artifact', 'corrupt-artifact'] as const).map(kind => ({
             ...baseline, id: 'review-recovery-uncached-upstream-' + kind, expectedReviews: {}, expectedModes: [],
-            injection: { seed: 1785881697, baseline: baseline.id, step: 20, gate: 'build-review-context',
+            injection: { seed: 1785881697, baseline: baseline.id, step: 21, gate: 'build-review-context',
                 disturbances: [{ kind, artifact: { path: 'garda-agent-orchestrator/runtime/reviews/T-WALK-code-review-context.md', kind: 'context' } }] },
             prepare: async (repoRoot, steps, run) => {
                 await baseline.prepare?.(repoRoot, steps, run);
-                if (steps.length !== 20 || removed.has(kind)) return;
+                if (steps.length !== 21 || removed.has(kind)) return;
                 const context = JSON.parse(fs.readFileSync(path.join(repoRoot,
                     'garda-agent-orchestrator/runtime/reviews/T-WALK-code-review-context.json'), 'utf8'));
                 const digest = String(context.rule_context.artifact_sha256);
@@ -155,7 +156,7 @@ test('a tampered or missing copy of a recorded review input repeats only that re
         const otherCopies = new Map<string, boolean[]>();
         const variants: WalkScenario[] = (['tampered', 'missing'] as const).map(copy => ({
             ...baseline, id: 'review-recovery-recorded-input-copy-' + copy, expectedReviews: {}, expectedModes: [],
-            injection: { seed: 1785881697, baseline: baseline.id, step: 26, gate: 'required-reviews-check',
+            injection: { seed: 1785881697, baseline: baseline.id, step: 27, gate: 'required-reviews-check',
                 disturbances: [{ kind: 'corrupt-artifact', artifact: {
                     path: 'garda-agent-orchestrator/runtime/reviews/T-WALK-test-review-context.md', kind: 'context' } }] },
             prepare: async (repoRoot, steps, run) => {
@@ -163,7 +164,7 @@ test('a tampered or missing copy of a recorded review input repeats only that re
                 observed.set(copy, [...observed.get(copy) ?? [], fs.existsSync(copies(repoRoot))]);
                 observedExtra.set(copy, [...observedExtra.get(copy) ?? [], extraCopies(repoRoot, 'T-WALK').map(dir => fs.existsSync(dir))]);
                 otherCopies.set(copy, extraCopies(repoRoot, 'T-OTHER').map(dir => fs.existsSync(path.join(dir, 'shared'))));
-                if (steps.length !== 26 || changed.has(copy)) return;
+                if (steps.length !== 27 || changed.has(copy)) return;
                 for (const dir of extraCopies(repoRoot, 'T-OTHER')) {
                     fs.mkdirSync(dir, { recursive: true });
                     fs.writeFileSync(path.join(dir, 'shared'), 'another active task');

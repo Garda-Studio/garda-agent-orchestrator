@@ -510,8 +510,13 @@ export function detectOutOfScopeFailures(outputLines: string[], taskChangedFiles
 
 function collectFailureFileRefs(outputLines: string[]): string[] {
     const failureFileRefs: string[] = [];
+    let failedTapTest = false;
 
     for (const line of outputLines) {
+        if (/^\s*(?:not )?ok\s+\d+\b/u.test(line)) failedTapTest = /^\s*not ok\b/u.test(line);
+        const tapLocation = failedTapTest ? /^\s*location:\s*['"](.+?):\d+(?::\d+)?['"]\s*$/u.exec(line) : null;
+        if (tapLocation) { failureFileRefs.push(normalizePath(tapLocation[1])); continue; }
+        if (/^\s*\.\.\.\s*$/u.test(line)) failedTapTest = false;
         // A launcher reports the failed invocation, not the source owning an assertion.
         if (/\bCommand failed:/iu.test(line)) continue;
         const testLocation = /^\s*test at (.+?):\d+(?::\d+)?\s*$/u.exec(line);

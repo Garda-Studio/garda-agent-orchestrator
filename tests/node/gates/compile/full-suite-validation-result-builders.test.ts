@@ -1,5 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import {
     buildDocsOnlyNotRequiredResult,
@@ -19,6 +23,42 @@ import { countTextChars } from '../../../../src/gate-runtime/text-utils';
 
 describe('gates/full-suite-validation', () => {
     describe('detectOutOfScopeFailures', () => {
+        it('attributes a real native TAP failure to its owning test file', context => {
+            const scratchRoot = fs.realpathSync.native(os.tmpdir());
+            const repoRoot = fs.mkdtempSync(path.join(scratchRoot, 'garda-tap-scope-'));
+            context.after(() => {
+                assert.equal(path.dirname(repoRoot), scratchRoot);
+                fs.rmSync(repoRoot, { recursive: true, force: true });
+            });
+            const target = 'tests/module-debt.test.cjs';
+            fs.mkdirSync(path.join(repoRoot, 'tests'));
+            fs.writeFileSync(path.join(repoRoot, target),
+                "require('node:test').test('ModuleBoundaryTest', () => { throw new Error('module debt'); });\n");
+            const childEnv = { ...process.env };
+            delete childEnv.NODE_TEST_CONTEXT;
+            const result = spawnSync(process.execPath, ['--test', '--test-reporter=tap', target], {
+                cwd: repoRoot, env: childEnv, encoding: 'utf8', windowsHide: true, timeout: 10000
+            });
+            assert.equal(result.status, 1, result.stderr);
+            const output = result.stdout.split(/\r?\n/u);
+            assert.equal(detectOutOfScopeFailures(output, ['tests/current.test.cjs'], repoRoot), true);
+            assert.equal(detectOutOfScopeFailures(output, [target], repoRoot), false);
+        });
+
+        it('attributes Node 22 TAP failures to their location without counting successful tests', () => {
+            const output = [
+                'ok 1 - current task test',
+                "  location: 'tests/current.test.js:1:1'",
+                'not ok 2 - unrelated module',
+                '  ---',
+                "  location: 'tests/module-debt.test.js:4:9'",
+                "  error: 'module debt'",
+                '  ...'
+            ];
+            assert.equal(detectOutOfScopeFailures(output, ['tests/current.test.js']), true);
+            assert.equal(detectOutOfScopeFailures(output, ['tests/module-debt.test.js']), false);
+        });
+
         it('returns true when failure references unrelated file', () => {
             assert.equal(
                 detectOutOfScopeFailures(['error at src/unrelated/bar.ts:5 something'], ['src/gates/foo.ts']),

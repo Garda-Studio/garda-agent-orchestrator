@@ -1,3 +1,4 @@
+import { runFullSuiteValidationWithSelection as runFullSuiteValidationCommand } from '../../../../task-test-selection-fixtures';
 import * as compileGate from '../../../../../../src/gates/compile/compile-gate';
 import { describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,8 +12,10 @@ import {
 import { buildDefaultWorkflowConfig } from '../../../../../../src/core/workflow-config';
 import { buildSharedStartTaskWorkflowContent } from '../../../../../../src/materialization/content-builders';
 import {
-    runClassifyChangeCommand, runCompileGateCommand, runFullSuiteValidationCommand,
-    runHandshakeDiagnosticsCommand, runRecordStrictDecompositionDecisionCommand,
+    runClassifyChangeCommand,
+    runCompileGateCommand,
+    runHandshakeDiagnosticsCommand,
+    runRecordStrictDecompositionDecisionCommand,
     runShellSmokePreflightCommand
 } from '../../../../../../src/cli/commands/gates';
 import { getWorkspaceSnapshot } from '../../../../../../src/gates/compile/compile-gate';

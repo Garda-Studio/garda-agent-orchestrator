@@ -3,7 +3,8 @@ import { resolveWorkflowConfigPath } from '../../core/full-suite-validation-conf
 import { loadFullSuiteValidationConfig, type FullSuiteValidationConfig } from '../../core/full-suite-validation-config';
 import { readTaskTestSelection, type CurrentTaskTestSelection } from '../../cli/commands/workflow/workflow-command-task-test-selection';
 
-export function loadTaskFullSuiteConfig(repoRoot: string, taskId: string | null | undefined): {
+export function loadTaskFullSuiteConfig(repoRoot: string, taskId: string | null | undefined,
+    reviewedPreflightSha256?: string | null): {
     config: FullSuiteValidationConfig; selection: CurrentTaskTestSelection;
 } {
     const config = loadFullSuiteValidationConfig(repoRoot);
@@ -12,6 +13,11 @@ export function loadTaskFullSuiteConfig(repoRoot: string, taskId: string | null 
     const selection = readTaskTestSelection({ targetRoot: repoRoot, bundleRoot,
         configPath,
         optionalSkillSelectionPolicyPath: path.join(bundleRoot, 'live/config/optional-skill-selection-policy.json') }, taskId || '');
+    const reviewed = selection.reviewedPreflight;
+    if (selection.status === 'stale' && reviewedPreflightSha256 && reviewed?.sha256 === reviewedPreflightSha256) {
+        return { config: { ...config, command: reviewed.command },
+            selection: { status: 'current', command: reviewed.command, targets: [...reviewed.targets] } };
+    }
     return { config: selection.status === 'current' && selection.command
         ? { ...config, command: selection.command } : config, selection };
 }

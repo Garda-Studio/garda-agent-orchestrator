@@ -1,3 +1,4 @@
+import { runFullSuiteValidationWithSelection as runFullSuiteValidationCommand } from '../../task-test-selection-fixtures';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -5,7 +6,13 @@ import * as path from 'node:path';
 
 // Executes native next-step effect plans before returning the actual routing decision.
 import { resolveNextStep } from './next-step-test-support';
-import { runRestartCoherentCycleCommand, runRecordStrictDecompositionDecisionCommand, runBuildReviewContextCommand, runCompileGateCommand, runFullSuiteValidationCommand, runLoadRulePackCommand } from '../../../../src/cli/commands/gates';
+import {
+    runRestartCoherentCycleCommand,
+    runRecordStrictDecompositionDecisionCommand,
+    runBuildReviewContextCommand,
+    runCompileGateCommand,
+    runLoadRulePackCommand
+} from '../../../../src/cli/commands/gates';
 import { runIntermediateCommandCommand } from '../../../../src/cli/commands/gates';
 import { buildFullSuiteValidationEvidence, getReviewContextFullSuiteValidationViolations } from '../../../../src/gates/review-context/review-context-validation-evidence';
 import { hasReportedFailedTestCase, readReportedTestCases } from '../../../../src/cli/commands/gate-flows/command-run/intermediate-command-scope';

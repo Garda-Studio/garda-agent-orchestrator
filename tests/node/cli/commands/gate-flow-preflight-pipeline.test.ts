@@ -1,3 +1,4 @@
+import { prepareFixtureTaskTestSelection, runFullSuiteValidationWithSelection as runFullSuiteValidationCommand } from '../../task-test-selection-fixtures';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -23,7 +24,6 @@ import {
 } from '../../../../src/cli/commands/gate-flows/recovery/recovery-flow-preflight-pipeline';
 import {
     runCompileGateCommand,
-    runFullSuiteValidationCommand,
     runRequiredReviewsCheckCommand
 } from '../../../../src/cli/commands/gates';
 import { EXIT_GATE_FAILURE } from '../../../../src/cli/exit-codes';
@@ -1014,6 +1014,7 @@ describe('review and full-suite shared preflight pipeline migration', () => {
                 taskId,
                 taskSummary: 'Block executable full-suite without compile evidence'
             }).exitCode, 0);
+            prepareFixtureTaskTestSelection(repoRoot, taskId, preflightPath);
 
             const result = await runFullSuiteValidationCommand({
                 repoRoot,
@@ -1079,6 +1080,7 @@ describe('review and full-suite shared preflight pipeline migration', () => {
                 taskId,
                 taskSummary: 'Reject cached full-suite success without compile evidence'
             }).exitCode, 0);
+            prepareFixtureTaskTestSelection(repoRoot, taskId, preflightPath);
 
             const artifactPath = path.join(
                 getReviewsRoot(repoRoot),

@@ -48,11 +48,11 @@ test('recorded lost receipt and findings-validation snapshots recover, but later
             checked = true;
         } };
         const variant: WalkScenario = { ...scenario, id: 'lost-test-history-receipt', expectedReviews: {}, expectedModes: [],
-            injection: { seed: 1785881697, baseline: clean.id, step: 26, gate: 'required-reviews-check',
+            injection: { seed: 1785881697, baseline: clean.id, step: 27, gate: 'required-reviews-check',
                 disturbances: [{ kind: 'delete-artifact', artifact: { kind: 'receipt',
                     path: `garda-agent-orchestrator/runtime/reviews/T-WALK-test-receipt-${'0'.repeat(64)}.json` } }] } };
         const validationVariant: WalkScenario = { ...scenario, id: 'lost-test-history-findings-validation', expectedReviews: {}, expectedModes: [],
-            injection: { seed: 1785881697, baseline: clean.id, step: 26, gate: 'required-reviews-check',
+            injection: { seed: 1785881697, baseline: clean.id, step: 27, gate: 'required-reviews-check',
                 disturbances: [{ kind: 'delete-artifact', artifact: { kind: 'report',
                     path: `garda-agent-orchestrator/runtime/reviews/T-WALK-test-findings-validation-${'0'.repeat(64)}.json` } }] } };
         const template = await createWalkTemplate(path.resolve('.'));

@@ -228,6 +228,32 @@ function rewriteValidationBindings(options: {
 }
 
 describe('gates/completion — findings disposition evidence', () => {
+    it('compares follow-up receipt paths with native case semantics while retaining path identity', () => {
+        const taskId = 'T-979-receipt-path-case';
+        const fixture = seedCompletionFixture({ taskId, findingSeverity: 'low' });
+        try {
+            const materialized = materializeReviewFindingsFollowUpTasks({ repoRoot: fixture.repoRoot, taskId, reviewType: 'code' });
+            assert.equal(materialized.status, 'MATERIALIZED', materialized.violations.join('\n'));
+            const receiptPath = path.join(fixture.reviewsRoot, `${taskId}-code-receipt.json`);
+            const validationPath = path.join(fixture.reviewsRoot, `${taskId}-code-findings-validation.json`);
+            const validationText = fs.readFileSync(validationPath, 'utf8');
+            const preflight = JSON.parse(fs.readFileSync(fixture.preflightPath, 'utf8')) as Record<string, unknown>;
+            const check = (expectedReceiptPath: string) => validateReviewFindingsDispositionEvidence({
+                repoRoot: fixture.repoRoot, receipt: JSON.parse(fs.readFileSync(receiptPath, 'utf8')), receiptPath,
+                reviewArtifactPath: path.join(fixture.reviewsRoot, `${taskId}-code.md`),
+                expectedTaskId: taskId, expectedReviewType: 'code', expectedReceiptPath,
+                validationArtifact: JSON.parse(validationText), validationArtifactPath: validationPath.replace(/\\/gu, '/'),
+                validationArtifactSha256: sha256Text(validationText),
+                policyResolution: resolveLockedReviewFindingPolicyFromPreflight(preflight), authenticatedPreflight: preflight
+            });
+            const sameFile = check(receiptPath.toUpperCase());
+            assert.equal(sameFile.valid, process.platform === 'win32', sameFile.violations.join('\n'));
+            const otherFile = check(path.join(fixture.reviewsRoot, `${taskId}-test-receipt.json`));
+            assert.equal(otherFile.valid, false);
+            assert.match(otherFile.violations.join('\n'), /source receipt path mismatch/u);
+        } finally { fs.rmSync(fixture.repoRoot, { recursive: true, force: true }); }
+    });
+
     it('accepts intact validated findings and disposition evidence', () => {
         const fixture = seedCompletionFixture({ taskId: 'T-979-30-valid-findings-disposition' });
         try {

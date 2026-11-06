@@ -1,3 +1,4 @@
+import { activateStartedFixtureTask, selectConfiguredTaskTests } from '../../task-test-selection-fixtures';
 import { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -411,6 +412,7 @@ export function writeReviewCycleContinuation(
 }
 
 export function seedStartedTask(repoRoot: string, taskId: string): void {
+    activateStartedFixtureTask(repoRoot, taskId);
     writeJson(path.join(reviewsRoot(repoRoot), `${taskId}-task-mode.json`), buildTaskModeArtifact({
         taskId,
         entryMode: 'EXPLICIT_TASK_EXECUTION',
@@ -636,6 +638,9 @@ export function writePreflight(
     const boundPreflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>;
     appendEvent(repoRoot, taskId, 'PREFLIGHT_CLASSIFIED', 'INFO', {
         output_path: normalizeForTimeline(preflightPath),
+        output_sha256: fileSha256(preflightPath),
+        scope_sha256: snapshot.scope_sha256,
+        scope_content_sha256: snapshot.scope_content_sha256,
         effective_review_snapshot: boundPreflight.effective_review_snapshot
     });
     if (options.seedPostPreflight !== false) {
@@ -665,6 +670,7 @@ export function seedCompilePass(repoRoot: string, taskId: string, timestampUtc?:
         scope_sha256: snapshot.scope_sha256
     });
     appendEvent(repoRoot, taskId, 'COMPILE_GATE_PASSED', 'PASS', {}, timestampUtc);
+    selectConfiguredTaskTests(repoRoot, taskId);
 }
 
 export function writeGitAutoPreflight(
@@ -703,6 +709,9 @@ export function writeGitAutoPreflight(
     const boundPreflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>;
     appendEvent(repoRoot, taskId, 'PREFLIGHT_CLASSIFIED', 'INFO', {
         output_path: normalizeForTimeline(preflightPath),
+        output_sha256: fileSha256(preflightPath),
+        scope_sha256: snapshot.scope_sha256,
+        scope_content_sha256: snapshot.scope_content_sha256,
         effective_review_snapshot: boundPreflight.effective_review_snapshot
     });
     seedPostPreflightRulePack(repoRoot, taskId, preflightPath);

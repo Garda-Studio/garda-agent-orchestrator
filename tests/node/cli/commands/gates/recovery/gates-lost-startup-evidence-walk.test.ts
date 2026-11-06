@@ -27,8 +27,8 @@ const CASES = [
     { step: 12, gate: 'compile-gate', loss: 'delete-artifact', recovery: 'restart-coherent-cycle' },
     { step: 12, gate: 'compile-gate', loss: 'corrupt-artifact', recovery: 'restart-coherent-cycle' },
     // After passed reviews: the restart keeps them and completion reaches DONE without repeating them.
-    { step: 28, gate: 'doc-impact-gate', loss: 'delete-artifact', recovery: 'restart-coherent-cycle' },
-    { step: 29, gate: 'completion-gate', loss: 'corrupt-artifact', recovery: 'restart-coherent-cycle' }
+    { step: 29, gate: 'doc-impact-gate', loss: 'delete-artifact', recovery: 'restart-coherent-cycle' },
+    { step: 30, gate: 'completion-gate', loss: 'corrupt-artifact', recovery: 'restart-coherent-cycle' }
 ] as const;
 
 test('lost or corrupt handshake evidence is rebuilt by Garda before and after preflight without repeating reviews',

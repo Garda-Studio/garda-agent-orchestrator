@@ -1,3 +1,4 @@
+import { selectConfiguredTaskTests, runFullSuiteValidationWithSelection as runFullSuiteValidationCommand } from '../../task-test-selection-fixtures';
 import { withInvocationReadObservation } from '../../../../src/core/invocation-read-observation';
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import { appendTaskEvent } from '../../../../src/gate-runtime/task-events';
@@ -51,8 +52,12 @@ import {
 } from '../../cli/commands/gate-test-repo-bootstrap';
 import { removeTempRepoWithRetry } from '../../cli/commands/gate-test-repo-bootstrap';
 import { handleWorkflow } from '../../../../src/cli/commands/workflow-command';
-import { runBuildReviewContextCommand, runClassifyChangeCommand, runCompileGateCommand,
-    runFullSuiteValidationCommand, runLoadRulePackCommand } from '../../../../src/cli/commands/gates';
+import {
+    runBuildReviewContextCommand,
+    runClassifyChangeCommand,
+    runCompileGateCommand,
+    runLoadRulePackCommand
+} from '../../../../src/cli/commands/gates';
 import { executeValidationRecipe } from '../../../../src/gates/project-validation/execution';
 import { evaluateValidationAttempt } from '../../../../src/gates/project-validation/result-evaluation';
 import { runCliWithCapturedOutput } from '../../cli/commands/gate-test-cli-capture';
@@ -144,7 +149,11 @@ function declaredNavigationFixture(disabled = false, delayed = false, twoRecipes
     return { repoRoot, taskId, starts, preflightPath, cleanup: () => removeTempRepoWithRetry(repoRoot),
         publish: () => runQualityChecklistCommand({ repoRoot, taskId, preflightPath, answersPath, emitMetrics: false }),
         next: () => resolveNextStep({ repoRoot, taskId }),
-        compile: () => runCompileGateCommand({ repoRoot, taskId, preflightPath, emitMetrics: false }),
+        compile: async () => {
+            const result = await runCompileGateCommand({ repoRoot, taskId, preflightPath, emitMetrics: false });
+            if (result.exitCode === 0) selectConfiguredTaskTests(repoRoot, taskId);
+            return result;
+        },
         suite: async () => {
             const testContext = process.env.NODE_TEST_CONTEXT;
             try {

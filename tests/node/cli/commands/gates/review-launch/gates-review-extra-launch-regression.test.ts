@@ -13,32 +13,32 @@ test('real review gates keep the unaffected result and restore a corrupt output'
         assert.ok(baseline);
         const variants: WalkScenario[] = [
             { ...baseline, id: 'kept-test-after-lost-code-disposition', expectedReviews: {}, expectedModes: [],
-                injection: { seed: 1785881697, baseline: baseline.id, step: 26, gate: 'required-reviews-check',
+                injection: { seed: 1785881697, baseline: baseline.id, step: 27, gate: 'required-reviews-check',
                     disturbances: [{ kind: 'delete-artifact', artifact: {
                         path: 'garda-agent-orchestrator/runtime/reviews/T-WALK-code-findings-disposition.json', kind: 'report'
                     } }] } },
             { ...baseline, id: 'corrupt-open-code-review-output', expectedReviews: {}, expectedModes: [],
-                injection: { seed: 1785881697, baseline: baseline.id, step: 19, gate: 'record-review-result',
+                injection: { seed: 1785881697, baseline: baseline.id, step: 20, gate: 'record-review-result',
                     disturbances: [{ kind: 'corrupt-artifact', artifact: {
                         path: 'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/code/review-output-aaaaaaaaaaaaaaaa.md', kind: 'report'
                     } }] } },
             { ...baseline, id: 'deleted-open-code-review-output', expectedReviews: {}, expectedModes: [],
-                injection: { seed: 1785881697, baseline: baseline.id, step: 19, gate: 'record-review-result',
+                injection: { seed: 1785881697, baseline: baseline.id, step: 20, gate: 'record-review-result',
                     disturbances: [{ kind: 'delete-artifact', artifact: {
                         path: 'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/code/review-output-aaaaaaaaaaaaaaaa.md', kind: 'report'
                     } }] } },
             { ...baseline, id: 'corrupt-test-output-and-test-edit', expectedReviews: {}, expectedModes: [],
-                injection: { seed: 1785881697, baseline: baseline.id, step: 25, gate: 'record-review-result',
+                injection: { seed: 1785881697, baseline: baseline.id, step: 26, gate: 'record-review-result',
                     disturbances: [{ kind: 'corrupt-artifact', artifact: {
                         path: 'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/test/review-output-aaaaaaaaaaaaaaaa.md', kind: 'report'
                     } }, { kind: 'edit-test' }] } },
             { ...baseline, id: 'restored-test-output-retouched-after-test-edit', expectedReviews: {}, expectedModes: [],
-                injection: { seed: 1785881697, baseline: baseline.id, step: 25, gate: 'record-review-result',
+                injection: { seed: 1785881697, baseline: baseline.id, step: 26, gate: 'record-review-result',
                     disturbances: [{ kind: 'corrupt-artifact', artifact: {
                         path: 'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/test/review-output-aaaaaaaaaaaaaaaa.md', kind: 'report'
                     } }, { kind: 'edit-test' }] },
                 execute: async (root, step) => {
-                    if (step.index === 26 && step.gate === 'record-review-result') {
+                    if (step.index === 27 && step.gate === 'record-review-result') {
                         const launch = JSON.parse(fs.readFileSync(path.join(root,
                             'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/test/reviewer-launch.json'), 'utf8')) as {
                                 review_output_sha256: string; review_output_path: string;
@@ -53,13 +53,13 @@ test('real review gates keep the unaffected result and restore a corrupt output'
                 } },
             ...(['missing', 'tampered'] as const).map(kind => ({
                 ...baseline, id: `${kind}-test-output-copy`, expectedReviews: {}, expectedModes: [],
-                injection: { seed: 1785881697, baseline: baseline.id, step: 25, gate: 'record-review-result',
+                injection: { seed: 1785881697, baseline: baseline.id, step: 26, gate: 'record-review-result',
                     disturbances: [{ kind: 'corrupt-artifact' as const, artifact: {
                         path: 'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/test/review-output-aaaaaaaaaaaaaaaa.md',
                         kind: 'report' as const
                     } }] },
                 execute: async (root: string, step: { index: number; gate: string | null }) => {
-                    if (step.index === 26 && step.gate === 'record-review-result') {
+                    if (step.index === 27 && step.gate === 'record-review-result') {
                         const launch = JSON.parse(fs.readFileSync(path.join(root,
                             'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/test/reviewer-launch.json'), 'utf8')) as { review_output_sha256: string };
                         assert.match(launch.review_output_sha256, /^[a-f0-9]{64}$/u);

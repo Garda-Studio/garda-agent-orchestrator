@@ -14,6 +14,7 @@ import * as path from 'node:path';
 import * as childProcess from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {sha256RedactedJsonPayload} from '../../../../src/core/redaction';
+import { prepareFixtureTaskTestSelection } from '../../task-test-selection-fixtures';
 
 import {
     runClassifyChangeCommand,
@@ -1222,6 +1223,7 @@ export function writeCompilePassEvidence(repoRoot: string, taskId: string, prefl
     const reviewsRoot = getReviewsRoot(repoRoot);
     const crypto = require('node:crypto');
     prepareReviewDiffFixture(repoRoot, preflightPath);
+    prepareFixtureTaskTestSelection(repoRoot, taskId, preflightPath);
     const preflightText = fs.readFileSync(preflightPath, 'utf8');
     const preflight = JSON.parse(preflightText) as Record<string, unknown>;
     const changedFiles = Array.isArray(preflight.changed_files)

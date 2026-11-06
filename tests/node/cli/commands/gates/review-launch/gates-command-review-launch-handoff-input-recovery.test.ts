@@ -18,7 +18,7 @@ test('reviewer templates changed before the launch is prepared are rebuilt, neve
         assert.ok(baseline);
         // Step 16 of the clean-pass baseline is the code lane's prepare-reviewer-launch; no reviewer has started yet.
         const variant: WalkScenario = { ...baseline, id: 'handoff-inputs-corrupt-s16', expectedReviews: {}, expectedModes: [],
-            injection: { seed: 0, baseline: baseline.id, step: 16, gate: 'prepare-reviewer-launch',
+            injection: { seed: 0, baseline: baseline.id, step: 17, gate: 'prepare-reviewer-launch',
                 disturbances: [corruptTemplate('prompt-template'), corruptTemplate('output-template')] } };
         const template = await createWalkTemplate(path.resolve('.'));
         try {

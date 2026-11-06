@@ -596,6 +596,8 @@ describe('gates/next-step review cycle guard split', () => {
         assert.equal(promptText.includes('If the workspace contains parent diff, create a split checkpoint'), false);
         assert.equal(promptText.includes('create a split checkpoint before child execution'), false);
 
+        // Recover a lost mutable latch from the retained manifest, rather than reusing a current trusted latch.
+        fs.unlinkSync(latchPath);
         const preflightPath = path.join(reviewsRoot(repoRoot), `${TASK_ID}-preflight.json`);
         const reviewCycleGuard = readReviewCycleGuardEvaluation(repoRoot, eventsRoot(repoRoot), TASK_ID);
         const rerunLatch = materializeSplitRequiredLatch({

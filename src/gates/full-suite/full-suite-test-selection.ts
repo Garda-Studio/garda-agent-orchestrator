@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { parseCommandChain } from '../../core/command-line';
 import { getClassificationConfig } from '../preflight/classify-change-config';
-import { matchAnyRegex } from '../../gate-runtime/text-utils';
+import { isTestScopePath } from '../../core/file-role-bindings';
 import { createInvocationReadMemoKey, memoizeInvocationRead } from '../../core/invocation-read-observation';
 
 const CHANGED_TEST_PATHS = createInvocationReadMemoKey<readonly string[]>('changed-test-paths');
@@ -14,8 +14,8 @@ function isExistingDirectory(repoRoot: string, value: string): boolean {
 export function getChangedTestPaths(repoRoot: string, changedFiles: readonly string[]): readonly string[] {
     const files = changedFiles.map(file => file.replace(/\\/gu, '/'));
     return memoizeInvocationRead(CHANGED_TEST_PATHS, JSON.stringify([path.resolve(repoRoot), files]), () => {
-        const patterns = getClassificationConfig(repoRoot).test_trigger_regexes;
-        return Object.freeze(files.filter(file => matchAnyRegex(file, patterns, { caseInsensitive: true })
+        const classification = getClassificationConfig(repoRoot);
+        return Object.freeze(files.filter(file => isTestScopePath(file, classification.test_trigger_regexes, classification.file_roles)
             && fs.existsSync(path.resolve(repoRoot, file))));
     }).value;
 }
@@ -27,7 +27,7 @@ export function getExcludedChangedTests(repoRoot: string, command: string, chang
 
 /** Reuse an invocation's already classified, existing test paths without probing them again. */
 export function getExcludedTestPaths(repoRoot: string, command: string, tests: readonly string[]): string[] {
-    const patterns = getClassificationConfig(repoRoot).test_trigger_regexes;
+    const classification = getClassificationConfig(repoRoot);
     if (!tests.length) return [];
     let tokens: string[];
     try { const chain = parseCommandChain(command); if (chain.length !== 1) return []; tokens = chain[0]; }
@@ -49,7 +49,7 @@ export function getExcludedTestPaths(repoRoot: string, command: string, tests: r
         && (executable.startsWith('pytest') || tokens.includes('--test') || tokens.includes('pytest')))
         || /^(?:vitest|jest)(?:\.cmd|\.exe)?$/u.test(executable)) {
         const targets = tokens.slice(1).filter(token => !token.startsWith('-') && !token.includes('=')
-            && (matchAnyRegex(token.split('::')[0], patterns, { caseInsensitive: true })
+            && (isTestScopePath(token.split('::')[0], classification.test_trigger_regexes, classification.file_roles)
                 || isExistingDirectory(repoRoot, token)))
             .map(token => token.split('::')[0].replace(/\\/gu, '/').replace(/^\.\//u, ''));
         if (targets.length && targets.every(target => !/[*?\[\]{}]/u.test(target))) {

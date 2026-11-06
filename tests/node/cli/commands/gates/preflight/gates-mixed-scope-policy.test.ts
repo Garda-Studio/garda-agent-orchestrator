@@ -1,3 +1,5 @@
+import { runFullSuiteValidationWithSelection as runFullSuiteValidationCommand } from '../../../../task-test-selection-fixtures';
+import { buildDefaultWorkflowConfig } from '../../../../../../src/core/workflow-config';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -6,7 +8,7 @@ import { beforeEach, it, type TestContext } from 'node:test';
 import { runClassifyChangeCommand } from '../../../../../../src/cli/commands/gates';
 import { applyEffectiveTaskPolicyToPreflightResult } from '../../../../../../src/cli/commands/gate-flows/compile/compile-flow-classify';
 import { buildDomainReviewSurface } from '../../../../../../src/cli/commands/gate-flows/compile/compile-flow-shared-evidence';
-import { runFullSuiteValidationCommand } from '../../../../../../src/cli/commands/gate-flows/full-suite/full-suite-validation-flow';
+
 import { readReviewCatalogConfigFile } from '../../../../../../src/core/review-catalog';
 import { isFullSuiteNotRequiredForDocsOnlyScope } from '../../../../../../src/gates/full-suite/full-suite-validation';
 import { classifyChange, getClassificationConfig, getReviewCapabilities } from '../../../../../../src/gates/preflight/classify-change';
@@ -71,6 +73,7 @@ function createPolicyRoot(): string {
     }));
     writeFile(root, `${configRoot}/workflow-config.json`, JSON.stringify({
         full_suite_validation: {
+            ...buildDefaultWorkflowConfig().full_suite_validation,
             enabled: true,
             command: 'node suite-fixture.cjs',
             timeout_ms: 30000,

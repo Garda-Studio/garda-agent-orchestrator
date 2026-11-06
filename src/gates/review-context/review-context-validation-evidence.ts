@@ -76,6 +76,8 @@ interface FullSuiteValidationEvidenceOptions {
     reviewType: string;
     preflightPath: string;
     preflightSha256: string | null;
+    /** Only inspection of an existing context may use its authenticated reviewed-tree selection. */
+    reviewedPreflightSha256?: string | null;
 }
 
 const SUITE_SCOPE_PREFLIGHT_MAX_BYTES = 1024 * 1024;
@@ -328,16 +330,21 @@ export function getReviewContextFullSuiteValidationViolations(options: {
     preflightSha256: string | null;
     reviewContext: Record<string, unknown> | null;
 }): string[] {
+    const reviewContext = asPlainRecord(options.reviewContext);
+    const rawContextEvidence = asPlainRecord(reviewContext?.full_suite_validation);
+    const reviewedPreflightSha256 = reviewContext?.preflight_sha256 === options.preflightSha256
+        && rawContextEvidence?.available === true
+        && isReviewReadyFullSuiteStatus(normalizeFullSuiteValidationStatus(rawContextEvidence.status))
+        ? options.preflightSha256 : null;
     const currentEvidence = buildFullSuiteValidationEvidence({
         repoRoot: options.repoRoot,
         taskId: options.taskId,
         reviewType: options.reviewType,
         preflightPath: options.preflightPath,
-        preflightSha256: options.preflightSha256
+        preflightSha256: options.preflightSha256,
+        reviewedPreflightSha256
     });
-    const currentConfig = loadTaskFullSuiteConfig(options.repoRoot, options.taskId).config;
-    const reviewContext = asPlainRecord(options.reviewContext);
-    const rawContextEvidence = asPlainRecord(reviewContext?.full_suite_validation);
+    const currentConfig = loadTaskFullSuiteConfig(options.repoRoot, options.taskId, reviewedPreflightSha256).config;
     const currentRequiresPreReviewBinding = currentEvidence?.required_for_review === true;
     if (!currentEvidence && !rawContextEvidence) {
         return [];
@@ -490,7 +497,7 @@ export function getReviewContextFullSuiteValidationViolations(options: {
 }
 
 export function buildFullSuiteValidationEvidence(options: FullSuiteValidationEvidenceOptions): ReviewContextFullSuiteValidationEvidence | null {
-    const taskFullSuite = loadTaskFullSuiteConfig(options.repoRoot, options.taskId);
+    const taskFullSuite = loadTaskFullSuiteConfig(options.repoRoot, options.taskId, options.reviewedPreflightSha256);
     const fullSuiteValidationConfig = taskFullSuite.config;
     const shouldRenderEvidence = fullSuiteValidationConfig.enabled === true || options.reviewType === 'test';
     if (!shouldRenderEvidence) {

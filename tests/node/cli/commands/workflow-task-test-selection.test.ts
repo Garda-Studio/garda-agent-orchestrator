@@ -290,6 +290,13 @@ test('explicitly keeping the configured command needs one selection and survives
         assert.equal(suite.exitCode, 0, suite.outputText);
         assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current');
         assert.deepEqual(fs.readFileSync(f.configPath), before);
+        fs.writeFileSync(path.join(f.root, 'README.md'), '# Current task documentation\n');
+        assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current',
+            'An ordinary documentation extension preserves the task selection on unchanged code.');
+        assert.deepEqual(fs.readFileSync(f.configPath), before);
+        fs.appendFileSync(path.join(f.root, SOURCE), '// A production edit still expires the selection.\n');
+        assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'stale',
+            'A documentation extension cannot hide a simultaneous production edit.');
     } finally { f.cleanup(); }
 });
 

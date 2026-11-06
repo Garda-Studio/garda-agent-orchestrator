@@ -1,3 +1,4 @@
+import { selectConfiguredTaskTests, runFullSuiteValidationWithSelection as runFullSuiteValidationCommand } from '../../../../task-test-selection-fixtures';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -7,7 +8,6 @@ import {
     runClassifyChangeCommand,
     runCompileGateCommand,
     runEnterTaskModeCommand,
-    runFullSuiteValidationCommand,
     runHandshakeDiagnosticsCommand,
     runLoadRulePackCommand,
     runRecordNoOpCommand,
@@ -208,6 +208,7 @@ describe('record-no-op current preflight admission', () => {
             const noOpRoute = resolveNextStep({ taskId: TASK_ID, repoRoot: fixture.repoRoot });
             assert.equal(noOpRoute.next_gate, 'record-no-op', noOpRoute.reason);
             assert.equal(fixture.record(explicit ? fixture.preflightPath : undefined).exitCode, 0);
+            selectConfiguredTaskTests(fixture.repoRoot, TASK_ID, fixture.preflightPath);
             const suiteRoute = resolveNextStep({ taskId: TASK_ID, repoRoot: fixture.repoRoot });
             assert.equal(suiteRoute.next_gate, 'full-suite-validation', suiteRoute.reason);
             const suite = await runFullSuiteValidationCommand(compileOptions);

@@ -17,6 +17,7 @@ import {
     type SemanticCycleReboundArtifact
 } from '../../../../src/gates/semantic-cycle-resume/semantic-cycle-transaction-types';
 import * as fx from '../next-step/next-step-review-reuse-fixtures';
+import { recordFixturePreflightClassification, selectConfiguredTaskTests } from '../../task-test-selection-fixtures';
 
 const {
     ALL_REVIEW_FLAGS,
@@ -206,6 +207,7 @@ function createRoutingFixture(recordCommitEvent = true): RoutingFixture {
         includeDomainScopeFingerprints: true
     });
     fs.appendFileSync(initialPreflightPath, '\n', 'utf8');
+    recordFixturePreflightClassification(repoRoot, TASK_ID, initialPreflightPath);
     seedCompilePass(repoRoot, TASK_ID);
     seedFullSuiteValidation(repoRoot, TASK_ID);
     for (const reviewType of REBOUND_REVIEW_TYPES) {
@@ -218,6 +220,7 @@ function createRoutingFixture(recordCommitEvent = true): RoutingFixture {
         reviewPolicyMode: 'strict_sequential',
         includeDomainScopeFingerprints: true
     });
+    selectConfiguredTaskTests(repoRoot, TASK_ID, preflightPath);
     const target = latestLifecyclePosition(taskEventsPath);
     const { artifacts, preservedEvidenceHashes } = buildArtifacts(repoRoot, target);
     const manifest = buildCommittedManifest(taskEventsPath, source, target, artifacts);

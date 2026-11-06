@@ -25,7 +25,7 @@ test('a review whose receipt or report was lost after the review gate repeats in
         const lost = [['code', 'T-WALK-code-receipt.json', 'receipt'], ['test', 'T-WALK-test.md', 'report']] as const;
         const variants: WalkScenario[] = lost.map(([lane, file, kind]) => ({ ...baseline, id: 'lost-' + lane + '-after-review-gate',
             expectedReviews: {}, expectedModes: [],
-            injection: { seed: 0, baseline: baseline.id, step: 28, gate: 'doc-impact-gate', economy: CLEAN,
+            injection: { seed: 0, baseline: baseline.id, step: 29, gate: 'doc-impact-gate', economy: CLEAN,
                 disturbances: [{ kind: 'delete-artifact', artifact: { path: 'garda-agent-orchestrator/runtime/reviews/' + file, kind } }] } }));
         const template = await createWalkTemplate(path.resolve('.'));
         try {
@@ -53,7 +53,7 @@ test('an edit together with one deleted or damaged review receipt repeats that r
             ['code', 'edit-production', 'corrupt-artifact']] as const;
         const variants: WalkScenario[] = cases.map(([lane, edit, loss]) => ({ ...baseline, id: edit + '-with-' + loss + '-' + lane + '-receipt',
             expectedReviews: {}, expectedModes: [],
-            injection: { seed: 0, baseline: baseline.id, step: 26, gate: 'required-reviews-check', economy: CLEAN,
+            injection: { seed: 0, baseline: baseline.id, step: 27, gate: 'required-reviews-check', economy: CLEAN,
                 disturbances: [{ kind: edit }, { kind: loss, artifact: {
                     path: 'garda-agent-orchestrator/runtime/reviews/T-WALK-' + lane + '-receipt.json', kind: 'receipt' } }] } }));
         const template = await createWalkTemplate(path.resolve('.'));

@@ -1,3 +1,5 @@
+import { runFullSuiteValidationWithSelection as runFullSuiteValidationCommand,
+    selectConfiguredTaskTests } from '../../../../task-test-selection-fixtures';
 import { describe, it, type TestContext } from 'node:test';
 import { createHash } from 'node:crypto';
 import {
@@ -10,9 +12,11 @@ import { writeBalancedProfilesConfig, writeBudgetOutputFilters } from '../../gat
 import { buildDefaultWorkflowConfig } from '../../../../../../src/core/workflow-config';
 import { buildSharedStartTaskWorkflowContent } from '../../../../../../src/materialization/content-builders';
 import {
-    runBuildReviewContextCommand, runClassifyChangeCommand,
-    runCompileGateCommand, runFullSuiteValidationCommand,
-    runHandshakeDiagnosticsCommand, runShellSmokePreflightCommand,
+    runBuildReviewContextCommand,
+    runClassifyChangeCommand,
+    runCompileGateCommand,
+    runHandshakeDiagnosticsCommand,
+    runShellSmokePreflightCommand,
     runRestartCoherentCycleCommand
 } from '../../../../../../src/cli/commands/gates';
 import { resolveNextStep } from '../../../../../../src/gates/next-step/next-step';
@@ -168,7 +172,10 @@ async function exerciseFreshness(
             outputFiltersPath, operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString()
         })).exitCode, 0);
         const afterCompile = resolveNextStep({ repoRoot, taskId });
-        assert.equal(afterCompile.next_gate, 'full-suite-validation', afterCompile.reason);
+        assert.equal(afterCompile.next_gate, 'task-test-selection', afterCompile.reason);
+        selectConfiguredTaskTests(repoRoot, taskId, preflightPath);
+        const afterSelection = resolveNextStep({ repoRoot, taskId });
+        assert.equal(afterSelection.next_gate, 'full-suite-validation', afterSelection.reason);
         assert.equal((await runFullSuiteValidationCommand({ repoRoot, taskId, preflightPath })).exitCode, 0);
         const currentSuite = readRecord(path.join(reviewsRoot, `${taskId}-full-suite-validation.json`));
         const currentBinding = currentSuite.cycle_binding as Record<string, unknown>;

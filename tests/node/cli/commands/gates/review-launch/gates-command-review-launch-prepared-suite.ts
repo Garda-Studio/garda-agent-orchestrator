@@ -1,4 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
+import { prepareFixtureTaskTestSelection } from '../../../../task-test-selection-fixtures';
+import { buildDefaultWorkflowConfig } from '../../../../../../src/core/workflow-config';
 import {
     assert,
     buildReviewContext,
@@ -389,6 +391,7 @@ describe('completed reviewer launch attempt lifecycle', () => {
 function enableAfterCompileFullSuiteEvidence(repoRoot: string, taskId: string, preflightPath: string): void {
     fs.writeFileSync(path.join(repoRoot, 'garda-agent-orchestrator', 'live', 'config', 'workflow-config.json'), JSON.stringify({
         full_suite_validation: {
+            ...buildDefaultWorkflowConfig().full_suite_validation,
             enabled: true,
             command: 'npm test',
             placement: 'after_compile_before_reviews'
@@ -397,6 +400,7 @@ function enableAfterCompileFullSuiteEvidence(repoRoot: string, taskId: string, p
             mode: 'parallel_all'
         }
     }, null, 2) + '\n', 'utf8');
+    prepareFixtureTaskTestSelection(repoRoot, taskId, preflightPath);
     const latestCompile = [...readTaskTimelineEvents(repoRoot, taskId)]
         .reverse()
         .find((event) => event.event_type === 'COMPILE_GATE_PASSED');

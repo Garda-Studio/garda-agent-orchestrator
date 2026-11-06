@@ -15,7 +15,9 @@ import { computeSnapshotFingerprint, createWorkspaceSnapshotRequest, readHeadSha
 import { findOtherActiveImplementationOwners, findUnapprovedActiveImplementationOwners } from '../../../gates/workspace/active-implementation-ownership';
 import { inspectReviewerFocusedValidationCommand } from '../../../gates/review/review-findings-schema';
 import { getClassificationConfig } from '../../../gates/preflight/classify-change-config';
-import { matchAnyRegex } from '../../../gate-runtime/text-utils';
+import { isSafeOrdinaryDocumentationPath } from '../../../gates/preflight/classify-change-doc-safety';
+import { buildScopeContentFingerprint } from '../../../gates/compile/compile-gate';
+import { isTestScopePath } from '../../../core/file-role-bindings';
 import { validateFullSuiteCommandContract } from '../gate-flows/full-suite/full-suite-command-contract';
 import { readValidationFile } from '../../../core/project-validation-identity';
 import { isPlainRecord } from '../../../core/records';
@@ -124,8 +126,9 @@ function readCurrentTask(roots: WorkflowCommandRoots, taskId: string, requireAct
 }
 
 /** Trust only the latest classified bytes in this task entry and an unchanged native scope. */
-function readCurrentPreflight(roots: WorkflowCommandRoots, taskId: string, entryHash: string): {
+function readCurrentPreflight(roots: WorkflowCommandRoots, taskId: string, entryHash: string, allowDocsOnlyExtension = false): {
     hash: string; changedFiles: string[]; scope: TaskTestSelectionAuthority['preflight_scope'];
+    classification?: ReturnType<typeof getClassificationConfig>;
 } {
     const eventsRoot = path.join(roots.bundleRoot, 'runtime/task-events');
     const timeline = path.join(eventsRoot, `${taskId}.jsonl`);
@@ -180,6 +183,7 @@ function readCurrentPreflight(roots: WorkflowCommandRoots, taskId: string, entry
             : typeof preflight.include_untracked === 'boolean' ? [preflight.include_untracked] : [true, false];
         const request = createWorkspaceSnapshotRequest(roots.targetRoot);
         let current: ReturnType<typeof request.read> | undefined;
+        let classification: ReturnType<typeof getClassificationConfig> | undefined;
         for (const includeUntracked of candidates) {
             const snapshot = request.read(source, includeUntracked, authorized);
             if (snapshot.scope_sha256 === metrics.scope_sha256
@@ -187,6 +191,19 @@ function readCurrentPreflight(roots: WorkflowCommandRoots, taskId: string, entry
                 && snapshot.changed_files_sha256 === metrics.changed_files_sha256
                 && snapshot.changed_lines_total === metrics.changed_lines_total
                 && isDeepStrictEqual(snapshot.changed_files, changedFiles)) { current = snapshot; break; }
+            // Existing decisions survive the same ordinary-docs extension that compile/review reuse
+            // accepts. Reuse the snapshot's captured content observations; never admit executable,
+            // test, config or removed scope, or use this exception to authorize a new selection.
+            const added = allowDocsOnlyExtension && !split
+                ? snapshot.changed_files.filter(file => !changedFiles.includes(file)) : [];
+            if (added.length && changedFiles.every(file => snapshot.changed_files.includes(file))) {
+                const docsClassification = classification ??= getClassificationConfig(roots.targetRoot);
+                if (added.every(file => isSafeOrdinaryDocumentationPath(file, docsClassification))
+                    && buildScopeContentFingerprint(roots.targetRoot, source, changedFiles) === metrics.scope_content_sha256) {
+                    current = snapshot;
+                    break;
+                }
+            }
         }
         if (!current || metrics.changed_files_sha256 !== pathListSha256(changedFiles)
             || details.scope_sha256 !== metrics.scope_sha256 || details.scope_content_sha256 !== metrics.scope_content_sha256) {
@@ -198,7 +215,7 @@ function readCurrentPreflight(roots: WorkflowCommandRoots, taskId: string, entry
         if (split && request.hasHeadChanges(changedFiles)) {
             fail('preflight files differ from the current worktree; refresh preflight.');
         }
-        return { hash: file.identity.sha256, changedFiles,
+        return { hash: file.identity.sha256, changedFiles, ...(classification ? { classification } : {}),
             scope: { scope_sha256: String(metrics.scope_sha256), scope_content_sha256: String(metrics.scope_content_sha256) } };
     });
 }
@@ -285,13 +302,13 @@ export function resolveTaskTestSelectionAuthority(
     for (const target of targets) readTarget(root, target);
     const preflight = readCurrentPreflight(roots, taskId, bound.entryHash);
     const classification = getClassificationConfig(root);
-    if (targets.some(target => !matchAnyRegex(target, classification.test_trigger_regexes, { caseInsensitive: true }))) {
+    if (targets.some(target => !isTestScopePath(target, classification.test_trigger_regexes, classification.file_roles))) {
         fail('every selected target must be classified as a repository test.');
     }
     const reason = options.taskTestSelectionReason.trim();
     validateRelevance(taskId, reason, targets, [...new Set([...bound.plannedFiles, ...preflight.changedFiles])]);
     const changedTests = preflight.changedFiles.map(canonicalTarget)
-        .filter(target => matchAnyRegex(target, classification.test_trigger_regexes, { caseInsensitive: true })
+        .filter(target => isTestScopePath(target, classification.test_trigger_regexes, classification.file_roles)
             && fs.existsSync(path.join(root, target))).sort();
     // A repeated selection cannot erase regression coverage while a run is failing.
     // Carry every target from failed selections until that command actually passes.
@@ -413,6 +430,8 @@ export interface CurrentTaskTestSelection {
     status: 'missing' | 'current' | 'stale';
     command: string | null;
     targets: string[];
+    /** Authenticated decision for recording an already-finished review of this exact preflight. */
+    reviewedPreflight?: { sha256: string; command: string; targets: string[] };
 }
 
 const TASK_TEST_SELECTION_READ = createInvocationReadMemoKey<CurrentTaskTestSelection>('task-test-selection');
@@ -420,12 +439,15 @@ const TASK_TEST_SELECTION_READ = createInvocationReadMemoKey<CurrentTaskTestSele
 export function readTaskTestSelection(roots: WorkflowCommandRoots, taskId: string): CurrentTaskTestSelection {
     const current = memoizeInvocationRead(TASK_TEST_SELECTION_READ, JSON.stringify([roots, taskId]),
         () => readTaskTestSelectionUncached(roots, taskId)).value;
-    return { ...current, targets: [...current.targets] };
+    return { ...current, targets: [...current.targets], ...(current.reviewedPreflight ? {
+        reviewedPreflight: { ...current.reviewedPreflight, targets: [...current.reviewedPreflight.targets] }
+    } : {}) };
 }
 
 function readTaskTestSelectionUncached(roots: WorkflowCommandRoots, taskId: string): CurrentTaskTestSelection {
     const missing: CurrentTaskTestSelection = { status: 'missing', command: null, targets: [] };
     let staleTargets: string[] = [];
+    let reviewedPreflight: CurrentTaskTestSelection['reviewedPreflight'];
     if (!taskId) return missing;
     try {
         assertValidTaskId(taskId);
@@ -455,14 +477,18 @@ function readTaskTestSelectionUncached(roots: WorkflowCommandRoots, taskId: stri
                 || (authority.require_operator_confirmation === true && !authority.operator_confirmed_at_utc)) return stale;
             const current = readCurrentTask(roots, taskId, false);
             if (current.entryHash !== authority.task_mode_entry_sha256 || current.artifactHash !== authority.task_mode_artifact_sha256
-                || readHeadSha(roots.targetRoot) !== authority.head_sha
-                || !isDeepStrictEqual(authority.targets.map(target => readTarget(roots.targetRoot, target.path)), authority.targets)) return stale;
-            const preflight = readCurrentPreflight(roots, taskId, current.entryHash);
+                || readHeadSha(roots.targetRoot) !== authority.head_sha) return stale;
+            // A later edit expires execution authority, but does not erase the decision on the tree a
+            // completed reviewer saw. Keep its signed preflight pin without additional filesystem reads.
+            reviewedPreflight = { sha256: authority.preflight_sha256, command: authority.command, targets: [...stale.targets] };
+            stale.reviewedPreflight = reviewedPreflight;
+            if (!isDeepStrictEqual(authority.targets.map(target => readTarget(roots.targetRoot, target.path)), authority.targets)) return stale;
+            const preflight = readCurrentPreflight(roots, taskId, current.entryHash, true);
             if (preflight.hash !== authority.preflight_sha256
                 && !isDeepStrictEqual(preflight.scope, authority.preflight_scope)) return stale;
-            const patterns = getClassificationConfig(roots.targetRoot).test_trigger_regexes;
+            const classification = preflight.classification ?? getClassificationConfig(roots.targetRoot);
             const changedTests = preflight.changedFiles.map(canonicalTarget)
-                .filter(target => matchAnyRegex(target, patterns, { caseInsensitive: true })
+                .filter(target => isTestScopePath(target, classification.test_trigger_regexes, classification.file_roles)
                     && (() => {
                         const absolute = path.join(roots.targetRoot, target);
                         const observed = readInvocationPathObservation(absolute);
@@ -484,5 +510,5 @@ function readTaskTestSelectionUncached(roots: WorkflowCommandRoots, taskId: stri
             }
             return { status: 'current', command: authority.command, targets: stale.targets };
         });
-    } catch { return { status: 'stale', command: null, targets: staleTargets }; }
+    } catch { return { status: 'stale', command: null, targets: staleTargets, ...(reviewedPreflight ? { reviewedPreflight } : {}) }; }
 }

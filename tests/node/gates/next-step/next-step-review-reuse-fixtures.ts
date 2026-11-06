@@ -1,3 +1,4 @@
+import { activateStartedFixtureTask, selectConfiguredTaskTests } from '../../task-test-selection-fixtures';
 import { afterEach } from 'node:test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -323,7 +324,7 @@ export function appendEvent(
         timestamp_utc: timestampUtc || new Date().toISOString(),
         details,
         integrity: {
-            schema_version: 1,
+            schema_version: 2,
             task_sequence: taskSequence,
             prev_event_sha256: previousEventSha256,
             event_sha256: null
@@ -341,6 +342,7 @@ export function appendEvent(
 }
 
 export function seedStartedTask(repoRoot: string, taskId: string): void {
+    activateStartedFixtureTask(repoRoot, taskId);
     writeJson(path.join(reviewsRoot(repoRoot), `${taskId}-task-mode.json`), buildTaskModeArtifact({
         taskId,
         entryMode: 'EXPLICIT_TASK_EXECUTION',
@@ -638,6 +640,9 @@ export function writePreflight(
     });
     appendEvent(repoRoot, taskId, 'PREFLIGHT_CLASSIFIED', 'INFO', {
         output_path: normalizeForTimeline(preflightPath),
+        output_sha256: fileSha256(preflightPath),
+        scope_sha256: snapshot.scope_sha256,
+        scope_content_sha256: snapshot.scope_content_sha256,
         effective_review_snapshot: effectiveReviewSnapshot
     });
     if (options.seedPostPreflight !== false) {
@@ -672,6 +677,7 @@ export function seedCompilePass(
         scope_sha256: snapshot.scope_sha256
     });
     appendEvent(repoRoot, taskId, 'COMPILE_GATE_PASSED', 'PASS', {}, timestampUtc);
+    selectConfiguredTaskTests(repoRoot, taskId);
 }
 
 export function writeGitAutoPreflight(

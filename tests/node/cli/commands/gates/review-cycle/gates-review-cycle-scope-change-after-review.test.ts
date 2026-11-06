@@ -10,9 +10,10 @@ import { removeWalkDirectory } from '../../../../synthetic/engine/walk-checkpoin
 // A change while reviews are under way follows the operator's review rules through the real navigator and gates:
 // kept outside a review's scope, DELTA for a small fix inside it, and a finished review is recorded, not relaunched.
 
-// The clean-pass baseline: code launches at 18 and records at 19, test launches at 24 and records at 25.
+// The clean-pass baseline includes the task's test selection before the two delegated reviews.
 const CLEAN: EconomyFacts = { dependencies: {}, scope: ['src/app.ts', 'tests/app.test.ts'], reviews: [
-    { lane: 'code', mode: 'FULL', launched: 18, recorded: 19 }, { lane: 'test', mode: 'FULL', launched: 24, recorded: 25 }] };
+    { lane: 'code', mode: 'FULL', launched: 18, completed: 19, recorded: 20 },
+    { lane: 'test', mode: 'FULL', launched: 24, completed: 25, recorded: 26 }] };
 
 interface Case {
     kind: 'edit-production' | 'edit-test' | 'edit-document';
@@ -24,18 +25,18 @@ interface Case {
 
 const CASES: Case[] = [
     // Both reviews passed: a small production fix repeats both in DELTA.
-    { kind: 'edit-production', step: 26, gate: 'required-reviews-check', reviews: ['code:FULL', 'test:FULL', 'code:DELTA', 'test:DELTA'] },
+    { kind: 'edit-production', step: 27, gate: 'required-reviews-check', reviews: ['code:FULL', 'test:FULL', 'code:DELTA', 'test:DELTA'] },
     // Both reviews passed: a small test fix repeats only the test review in DELTA.
-    { kind: 'edit-test', step: 26, gate: 'required-reviews-check', reviews: ['code:FULL', 'test:FULL', 'test:DELTA'] },
+    { kind: 'edit-test', step: 27, gate: 'required-reviews-check', reviews: ['code:FULL', 'test:FULL', 'test:DELTA'] },
     // The code reviewer finished, unrecorded: a document change records it and repeats nothing.
-    { kind: 'edit-document', step: 19, gate: 'record-review-result', reviews: ['code:FULL', 'test:FULL'] },
+    { kind: 'edit-document', step: 20, gate: 'record-review-result', reviews: ['code:FULL', 'test:FULL'] },
     // Operator answer 1: the finished code review is recorded against its tree, then the small fix repeats it in DELTA.
-    { kind: 'edit-production', step: 19, gate: 'record-review-result', reviews: ['code:FULL', 'code:DELTA', 'test:FULL'] },
+    { kind: 'edit-production', step: 20, gate: 'record-review-result', reviews: ['code:FULL', 'code:DELTA', 'test:FULL'] },
     // Operator answer 1: the finished test review is recorded; the small fix repeats code and test in DELTA.
-    { kind: 'edit-production', step: 25, gate: 'record-review-result', reviews: ['code:FULL', 'test:FULL', 'code:DELTA', 'test:DELTA'] },
+    { kind: 'edit-production', step: 26, gate: 'record-review-result', reviews: ['code:FULL', 'test:FULL', 'code:DELTA', 'test:DELTA'] },
     // Operator answer 1 for a test fix: the finished test review is recorded against its tree (its upstream code
     // review counts on that tree); the small test fix repeats only the test review, in DELTA.
-    { kind: 'edit-test', step: 25, gate: 'record-review-result', reviews: ['code:FULL', 'test:FULL', 'test:DELTA'] }
+    { kind: 'edit-test', step: 26, gate: 'record-review-result', reviews: ['code:FULL', 'test:FULL', 'test:DELTA'] }
 ];
 
 const describe = (result: WalkResult): string => result.scenarioId + ': ' + result.outcome + ' ' + result.detail.slice(0, 400)
