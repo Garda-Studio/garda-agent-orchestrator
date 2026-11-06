@@ -151,6 +151,8 @@ export function resolveReviewCycleGuardDecisionRoute(options: {
     formatArtifactPath: (artifactPath: string) => string;
     presentArtifacts: NextStepDecisionRoutePayload['presentArtifacts'];
     defaultMissingArtifacts: NextStepDecisionRoutePayload['missingArtifacts'];
+    /** Side-effect-free preview of the operator reset that is the executable way out of damaged review history. */
+    taskResetPreviewCommand?: string;
 }): NextStepGuardDecision {
     const evaluation = options.evaluation;
     if (!evaluation) {
@@ -180,7 +182,8 @@ export function resolveReviewCycleGuardDecisionRoute(options: {
                 nextGate: 'review-cycle-attempt-guard',
                 title: 'Ask the operator to repair authenticated review history.',
                 reason: evaluation.summary_line,
-                commands: [],
+                commands: options.taskResetPreviewCommand
+                    ? [buildCommand('Preview task reset after preserving evidence', options.taskResetPreviewCommand)] : [],
                 reviewCycleBlock: { ...reviewCycleBlock, reason: evaluation.summary_line, auto_split_enabled: false,
                     operator_decision_required: true, wait_for_operator: true,
                     choices: ['restore_authenticated_history', 'task_reset'],

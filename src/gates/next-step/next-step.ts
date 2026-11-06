@@ -8,7 +8,7 @@ import { withInvocationReadObservation } from '../../core/invocation-read-observ
 import { countNextStepWork, countNextStepArrayCopy, measureNextStepPhase, withNextStepMeasurement } from '../../core/next-step-measurement';
 import { formatInstalledBundleMaintenanceGuidance } from '../protected-control-plane/installed-bundle-guard';
 import { ExpectedRedEvidenceError, taskRequiresExpectedRed } from '../test-first/expected-red-evidence';
-import { preflightSnapshotPath, readLostPreflightSnapshot } from '../preflight/preflight-restoration';
+import { readLostPreflightSnapshot } from '../preflight/preflight-restoration';
 import { findLatestTimelineEvent } from './next-step-timeline-readers';
 import { resolveAuthoritativeReviewValidationObligations } from '../review-context/review-context-coverage';
 import { resolveValidationSemanticReviewLanes } from '../../policy/effective-review-snapshot';
@@ -191,7 +191,7 @@ import {
 import {
     selectTaskEntryRulePackFileNames
 } from '../rule-pack/rule-pack-selection';
-import { readFailedTaskModePublicationRecoveryRoute, readLostTaskModePolicyRecoveryRoute, readTaskModeProtectedManifestRecoveryRoute, type NextStepStartupRouteOptions } from './next-step-startup-routing';
+import { readFailedTaskModePublicationRecoveryRoute, readLostTaskModePolicyRecoveryRoute, readTaskModeProtectedManifestRecoveryRoute, readTaskTimelineIntegrityRoute, type NextStepStartupRouteOptions } from './next-step-startup-routing';
 import { readReviewPolicyAdoption } from '../required-reviews/required-reviews-check-contracts';
 import { hasAuthenticatedZeroDiffAuditScope } from './next-step-preflight-workspace-readiness';
 import {
@@ -3360,6 +3360,12 @@ export function resolveNextStepDecisionRoute(
         warnings: [] as string[],
         sourceRuntimeStaleness
     };
+    // No gate can append to a timeline that fails integrity, so every later route (effects included) would repeat.
+    const timelineIntegrityRoute = summary.integrity_status === 'FAILED'
+        ? readTaskTimelineIntegrityRoute(taskEventsPath, taskId, cliPrefix) : null;
+    if (timelineIntegrityRoute) {
+        return buildResult({ ...resultBase, ...timelineIntegrityRoute });
+    }
     const initialEffectRoute = buildPendingNextStepEffectRoute({
         effects,
         repoRoot,
@@ -3446,26 +3452,16 @@ export function resolveNextStepDecisionRoute(
         const reason = `${recovery.violations.join(' ')} ${recovery.guidance} `
             + `('${route.nextGate}' would refuse on this startup evidence.)`;
         if (!recovery.recoverable) {
+            // Only the operator can continue; the command is the side-effect-free preview of that reset.
             return {
                 status: 'BLOCKED', nextGate: 'startup-evidence-recovery',
-                title: 'Recover lost or corrupt startup evidence with the operator.', reason, commands: []
+                title: 'Recover lost or corrupt startup evidence with the operator.', reason,
+                commands: [buildCommand('Preview task reset after preserving evidence',
+                    `${cliPrefix} gate task-reset --task-id ${quoteCommandValue(taskId)} --reopen --dry-run --repo-root "."`)]
             };
         }
-        if (recovery.nextGate === 'restart-coherent-cycle' && !preflight) {
-            // The restart needs the old preflight as input. Do not send it a missing or corrupt file and loop.
-            const retained = readLostPreflightSnapshot(repoRoot, taskId, preflightPath);
-            const guidance = retained?.text
-                ? `Ask the operator to restore the original authenticated preflight evidence from '${normalizePath(preflightSnapshotPath(preflightPath))}' `
-                    + `(sha256 ${retained.sha256}) to '${normalizePath(preflightPath)}', then run next-step again. `
-                    + 'If that exact snapshot is unavailable, preserve the task evidence and source work, reset the task and enter it again.'
-                : 'Ask the operator to preserve the task evidence and source work, reset the task (garda gate task-reset), then enter it again.';
-            return {
-                status: 'BLOCKED', nextGate: 'startup-evidence-recovery',
-                title: 'Restore preflight evidence before rebuilding startup evidence.',
-                reason: `${recovery.violations.join(' ')} The previous preflight is missing or unreadable, so restart-coherent-cycle cannot use it. ${guidance}`,
-                commands: []
-            };
-        }
+        // A missing or corrupt classified preflight never yields the restart here: readStartupEvidenceRecovery then
+        // rebuilds the startup chain first and classify-change classifies the preflight again after it.
         const command = recovery.nextGate === 'restart-coherent-cycle'
             ? buildCommand('Restart coherent cycle', startupEvidenceRestartCommand())
             : recovery.nextGate === 'handshake-diagnostics'
@@ -4089,7 +4085,8 @@ export function resolveNextStepDecisionRoute(
         profilePolicyAdoption: readProfilePolicyAdoptionRoute(repoRoot, taskMode, rulePack, closeoutTimelineSnapshot.events,
             (policyDigest) => buildReviewPolicyAdoptionCommand(
                 repoRoot, cliPrefix, taskId, taskEntry, defaultExecutionProvider, taskMode, policyDigest
-            ))
+            )),
+        taskResetPreviewCommand: `${cliPrefix} gate task-reset --task-id ${quoteCommandValue(taskId)} --reopen --dry-run --repo-root "."`
     });
     if (!startupRoute) {
         const attachedPlanFailure = readAttachedTaskPlanIntegrityFailure(repoRoot, taskId, taskMode);
@@ -4658,6 +4655,7 @@ export function resolveNextStepDecisionRoute(
         },
         resolveDecisionRoute: ({ evaluation, latestFailedReview }) => resolveReviewCycleGuardDecisionRoute({
             evaluation,
+            taskResetPreviewCommand: `${cliPrefix} gate task-reset --task-id ${quoteCommandValue(taskId)} --reopen --dry-run --repo-root "."`,
             getPendingRequiredReviewTypes: () => requiredReviewTypes.filter((reviewType) => {
                 const state = reviewStates.find((candidate) => candidate.reviewType === reviewType);
                 return !state || !reviewSatisfiedForCloseout(state);

@@ -335,6 +335,13 @@ function readReviewCycleGuardAttemptsUnlocked(
             if (excludedReviewTypes.has(lane) || latestByLane.get(lane) === index
                 || !hasReceiptSnapshot
                 || !getTimelineDetailText(details, ['review_artifact_snapshot_path', 'reviewArtifactSnapshotPath'])) return true;
+            // A later reuse record of the lane rebinds this very immutable snapshot: losing it is the loss of the latest
+            // result, which lane-specific recovery repeats, never damaged history of a separate earlier result.
+            const latest = detailsOf(openRecords[latestByLane.get(lane) ?? index]);
+            const snapshotSha256 = (record: Record<string, unknown> | null) => normalizeReviewCycleSha256(
+                record?.review_artifact_snapshot_sha256 ?? record?.reviewArtifactSnapshotSha256);
+            if (latest?.reused_existing_review === true && snapshotSha256(details) !== null
+                && snapshotSha256(latest) === snapshotSha256(details)) return true;
             // An earlier committed receipt in the open cycle is still relied upon. Closed archives are checked
             // by the full audit, while the latest lost result is routed to lane-specific recovery.
             try {

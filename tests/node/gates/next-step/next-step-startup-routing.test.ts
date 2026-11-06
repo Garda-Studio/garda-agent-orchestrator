@@ -1,10 +1,42 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { withInvocationReadObservation } from '../../../../src/core/invocation-read-observation';
+import { inspectTaskEventFile, withTaskTimelineReadSnapshot } from '../../../../src/gate-runtime/task-events';
 
 import {
+    readTaskTimelineIntegrityRoute,
     resolveNextStepStartupRoute,
     type NextStepStartupRouteOptions
 } from '../../../../src/gates/next-step/next-step-startup-routing';
+
+test('timeline integrity routing reuses the inspected snapshot without file probes or subprocesses', t => {
+    const eventsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-integrity-route-'));
+    const timeline = path.join(eventsRoot, 'T-SNAPSHOT.jsonl');
+    fs.writeFileSync(timeline, '{broken\n');
+    try {
+        withInvocationReadObservation(() => withTaskTimelineReadSnapshot(eventsRoot, 'T-SNAPSHOT', () => {
+            assert.equal(inspectTaskEventFile(timeline, 'T-SNAPSHOT').status, 'FAILED');
+            const nativeFs = require('node:fs') as typeof import('node:fs');
+            const childProcess = require('node:child_process') as typeof import('node:child_process');
+            const mocks = [
+                ...(['existsSync', 'statSync', 'lstatSync', 'realpathSync', 'openSync', 'readSync', 'readFileSync'] as const)
+                    .map(method => t.mock.method(nativeFs, method, () => { throw new Error('Unexpected file probe: ' + method); })),
+                ...(['execSync', 'execFileSync', 'spawnSync'] as const)
+                    .map(method => t.mock.method(childProcess, method, () => { throw new Error('Unexpected subprocess: ' + method); }))
+            ];
+            try {
+                const route = readTaskTimelineIntegrityRoute(timeline, 'T-SNAPSHOT', 'garda');
+                assert.ok(route);
+                assert.equal(route.nextGate, 'task-reset');
+                assert.match(route.commands[0].command, /--reopen --dry-run/u);
+                for (const mock of mocks) assert.equal(mock.mock.callCount(), 0);
+            } finally { for (const mock of mocks) mock.mock.restore(); }
+        }));
+    } finally { fs.rmSync(eventsRoot, { recursive: true, force: true }); }
+});
 
 function baseOptions(overrides?: Partial<NextStepStartupRouteOptions>): NextStepStartupRouteOptions {
     return {
@@ -103,6 +135,14 @@ test('resolveNextStepStartupRoute asks the operator about a changed review polic
     assert.equal(unadoptable?.nextGate, 'enter-task-mode');
     assert.match(unadoptable?.reason ?? '', /also alters finding_policy, review_finding_policy[\s\S]*reset the task/u);
     assert.deepEqual(unadoptable?.commands, []);
+    // With the reset preview available, the operator handoff names it as its executable command.
+    const reset = 'garda gate task-reset --task-id "T-1" --reopen --dry-run --repo-root "."';
+    const unadoptableWithReset = resolveNextStepStartupRoute(baseOptions({
+        ...refused, taskResetPreviewCommand: reset,
+        profilePolicyAdoption: { reason: refusal, laneChanges: [], unadoptableChanges: ['review_finding_policy'], command }
+    }));
+    assert.equal(unadoptableWithReset?.nextGate, 'enter-task-mode');
+    assert.deepEqual(unadoptableWithReset?.commands.map(entry => entry.command), [reset]);
 
     // Without a current drift (for example after a revert) the ordinary rule reload resumes.
     assert.equal(resolveNextStepStartupRoute(baseOptions({ ...refused, profilePolicyAdoption: null }))?.nextGate, 'load-rule-pack');

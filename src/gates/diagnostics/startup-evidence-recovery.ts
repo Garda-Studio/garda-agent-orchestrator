@@ -61,6 +61,7 @@ interface StartupEvent {
     passed: boolean;
     authenticated: boolean;
     taskEntryRulePack: boolean;
+    outputPath: string;
 }
 
 function toStartupEvent(event: Readonly<Record<string, unknown>>, position: number): StartupEvent {
@@ -70,8 +71,25 @@ function toStartupEvent(event: Readonly<Record<string, unknown>>, position: numb
         position,
         passed: event.outcome === 'PASS' || details?.passed === true,
         authenticated: event.actor === 'gate' && isPlainRecord(event.integrity),
-        taskEntryRulePack: String(details?.stage || '').trim().toUpperCase() === 'TASK_ENTRY'
+        taskEntryRulePack: String(details?.stage || '').trim().toUpperCase() === 'TASK_ENTRY',
+        outputPath: typeof details?.output_path === 'string' ? details.output_path : ''
     };
+}
+
+/** The classified preflight is gone when its file is missing or no longer a JSON object of this task. */
+function classifiedPreflightLost(repoRoot: string, taskId: string, outputPath: string): boolean {
+    if (!outputPath) return false;
+    const root = path.resolve(repoRoot);
+    const file = path.resolve(root, outputPath);
+    const relative = path.relative(root, file);
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return false;
+    try {
+        const payload: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+        return !isPlainRecord(payload) || payload.task_id !== taskId;
+    } catch (error) {
+        // Only a missing or unparseable file is lost; an unreadable path keeps its ordinary refusal.
+        return (error as NodeJS.ErrnoException).code === 'ENOENT' || error instanceof SyntaxError;
+    }
 }
 
 function findLast(events: readonly StartupEvent[], predicate: (event: StartupEvent) => boolean): StartupEvent | null {
@@ -190,7 +208,10 @@ export function readStartupEvidenceRecovery(params: {
         return operator('A startup diagnostics event in the current task cycle was not recorded by a Garda gate.');
     }
 
-    if (latestPreflight) {
+    // A restart needs the classified preflight as input. When that file is gone too, the preflight is classified again
+    // anyway, so the startup chain is rebuilt as before preflight and classify-change then restores the startup order.
+    const preflightLost = !!latestPreflight && classifiedPreflightLost(params.repoRoot, params.taskId, latestPreflight.outputPath);
+    if (latestPreflight && !preflightLost) {
         // The current preflight was classified after a passed handshake and a passed shell smoke bound to it.
         const beforePreflight = cycle.filter((event) => event.position < latestPreflight.position);
         const rulePack = findLast(beforePreflight, (event) => event.type === 'RULE_PACK_LOADED' && event.taskEntryRulePack);
@@ -220,6 +241,9 @@ export function readStartupEvidenceRecovery(params: {
     if (!rulePack || !handshakeEvent) {
         return operator('The startup evidence has no HANDSHAKE_DIAGNOSTICS_RECORDED event after TASK_ENTRY rules in the current cycle.');
     }
+    const preflightState = preflightLost
+        ? 'the classified preflight is lost too and is classified again after it'
+        : 'no preflight exists yet in this cycle';
     return {
         recoverable: true,
         stage,
@@ -227,9 +251,9 @@ export function readStartupEvidenceRecovery(params: {
         lostEvidence,
         violations,
         guidance: handshakeLost
-            ? 'Lost or damaged startup evidence binds no review and no preflight exists yet in this cycle. '
+            ? `Lost or damaged startup evidence binds no review and ${preflightState}. `
                 + 'Run handshake-diagnostics again, then shell-smoke-preflight, then continue with next-step.'
-            : 'Lost or damaged shell-smoke evidence binds no review and no preflight exists yet in this cycle. '
+            : `Lost or damaged shell-smoke evidence binds no review and ${preflightState}. `
                 + 'Run shell-smoke-preflight again, then continue with next-step.'
     };
 }

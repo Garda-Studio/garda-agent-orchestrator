@@ -189,6 +189,55 @@ export function readFailedTaskModePublicationRecoveryRoute(
  * matches the recorded evidence. A frozen policy is never regenerated and enter-task-mode refuses to replace it,
  * so recommending re-entry would recommend a command that refuses. The way out is an operator reset and re-entry.
  */
+const UNPARSEABLE_TIMELINE_LINE = /^Task timeline contains invalid JSON at line (\d+)\.$/u;
+
+/**
+ * No gate appends to a timeline that fails integrity, so every later route (effects included) would repeat forever.
+ * Only the operator can repair task history, and Garda never edits or trusts it. When the only violations are
+ * unparseable lines, those bytes are no authenticated event and every authenticated event still verifies: removing
+ * exactly those lines keeps every passed review. Any other violation means authenticated history itself changed.
+ * Both routes name the side-effect-free reset preview as their executable command. Called only when the task audit
+ * already reports a failed integrity status, so a healthy timeline costs nothing; the inspection is the invocation's
+ * memoized read.
+ */
+export function readTaskTimelineIntegrityRoute(
+    timelinePath: string, taskId: string, cliPrefix: string
+): { status: 'BLOCKED'; nextGate: string; title: string; reason: string; commands: NextStepCommand[] } | null {
+    const inspection = inspectTaskEventFile(timelinePath, taskId);
+    // A read failure or a concurrent change is no evidence about content; its gate reports it on the next read.
+    if (inspection.status !== 'FAILED' || inspection.violations.length === 0
+        || inspection.violations.some(violation => /^Task timeline (?:read failed|snapshot changed)/u.test(violation))) return null;
+    const commands = [buildCommand('Preview task reset after preserving evidence',
+        `${cliPrefix} gate task-reset --task-id ${quoteCommandValue(taskId)} --reopen --dry-run --repo-root "."`)];
+    const lines = inspection.violations.map(violation => UNPARSEABLE_TIMELINE_LINE.exec(violation)?.[1] ?? null);
+    if (inspection.parse_errors > 0 && lines.every(line => line !== null)) {
+        return {
+            status: 'BLOCKED',
+            nextGate: 'task-reset',
+            title: 'Ask the operator to remove unparseable task timeline lines.',
+            reason: `Task timeline ${normalizePath(timelinePath)} has ${lines.length} unparseable line(s): ${lines.join(', ')}. `
+                + 'They are no authenticated event and every authenticated event still verifies, but no gate can append to a timeline '
+                + 'that fails integrity, so the task cannot continue. Ask the operator to keep a copy of the timeline, remove exactly '
+                + `these lines, run ${cliPrefix} repair rebuild-indexes --confirm --repo-root ".", then run next-step: every passed `
+                + 'review is kept. Garda never edits task history itself. If the operator does not repair it, the alternative is an '
+                + 'audited task reset, which repeats the reviews; the command below only previews it.',
+            commands
+        };
+    }
+    return {
+        status: 'BLOCKED',
+        nextGate: 'task-reset',
+        title: 'Ask the operator to restore authentic task history.',
+        reason: `Task timeline ${normalizePath(timelinePath)} fails integrity: ${inspection.violations.slice(0, 3).join(' ')} `
+            + 'Authenticated task history changed, so no gate can append and Garda trusts none of it. Ask the operator to '
+            + 'restore the authentic timeline from a preserved copy, run '
+            + `${cliPrefix} repair rebuild-indexes --confirm --repo-root ".", then run next-step: reviews whose evidence `
+            + 'is intact are kept. Without an authentic copy, preserve the evidence and source work and reset the task, which '
+            + 'repeats the reviews; the command below only previews it.',
+        commands
+    };
+}
+
 export function readLostTaskModePolicyRecoveryRoute(
     repoRoot: string, eventsRoot: string, taskId: string, cliPrefix: string, reviewsRoot: string, taskModePath: string
 ): { reason: string; command: string } | null {
@@ -258,6 +307,8 @@ export interface NextStepStartupRouteOptions {
      * Only reverting the change or operator-approved adoption (task-mode re-entry) resolves it.
      */
     profilePolicyAdoption?: { reason: string; laneChanges: string[]; unadoptableChanges: string[]; command: string } | null;
+    /** Side-effect-free preview of the operator reset an unadoptable policy change leaves as the Garda way out. */
+    taskResetPreviewCommand?: string;
     /** Finish only an already-started review on the frozen policy before considering adoption. */
     pendingPolicyReview?: () => NextStepStartupRoute | null;
 }
@@ -352,7 +403,8 @@ export function resolveNextStepStartupRoute(
             reason: `${adoption.reason} The change also alters ${adoption.unadoptableChanges.join(', ')}, which a running task `
                 + 'cannot adopt. Reloading rules or refreshing preflight keeps refusing: revert the change to the profile '
                 + 'configuration and rerun the navigator, or ask the operator to reset the task.',
-            commands: []
+            commands: options.taskResetPreviewCommand
+                ? [buildCommand('Preview task reset after preserving evidence', options.taskResetPreviewCommand)] : []
         };
     }
     if (adoption) {

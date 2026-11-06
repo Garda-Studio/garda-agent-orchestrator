@@ -68,10 +68,11 @@ export const RECOVERY_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
             fs.writeFileSync(launch.review_output_path, JSON.stringify(report, null, 2) + '\n');
             const now = new Date(); fs.utimesSync(launch.review_output_path, now, now);
         } },
+    // Only unparseable bytes: the operator handoff names the line and keeps every passed review if it is removed.
     { ...family('coverage-optional-skill-activation'), id: 'coverage-malformed-task-events',
         disturbanceReason: 'Append malformed timeline bytes before optional-skill activation.',
         expectedReviews: {}, expectedModes: [], expectedGates: [],
-        expectedBlockedGate: 'task-events-summary', expectedGuidance: /malformed/iu,
+        expectedBlockedGate: 'task-reset', expectedGuidance: /unparseable line[\s\S]*task-reset --task-id "T-WALK" --reopen --dry-run/iu,
         prepare: async (root, steps) => {
             if (steps.at(-1)?.gate === 'classify-change' && steps.at(-1)?.exitCode === 0) {
                 fs.appendFileSync(path.join(root, BUNDLE, 'runtime/task-events', TASK + '.jsonl'), '{bad\n');

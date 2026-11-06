@@ -20,8 +20,8 @@ Result: **32 → 24 exemptions**. All 23 A/B proofs hold; eight C entries have p
 | `gate:startup-readiness` | A | Proof holds | A8 |
 | `next-step-review-lifecycle-routes.ts:205:12` | A | Citation fixed; proof holds | A9 |
 | `next-step-decision-route-groups.ts:342:12` | A | Citation fixed; proof holds | A10 |
-| `next-step-startup-routing.ts:357:16` | A | Citation fixed; proof holds | A11 |
-| `next-step-startup-routing.ts:369:16` | A | Proof holds | A11 |
+| `next-step-startup-routing.ts:409:16` | A | Citation fixed; proof holds | A11 |
+| `next-step-startup-routing.ts:421:16` | A | Proof holds | A11 |
 | `gate:reviewer-launch-retry` | B | Proof holds | B1 |
 | `gate:review-evidence-refresh` | B | Proof holds | B1 |
 | `next-step-review-reuse-routing.ts:330:16` | B | Proof holds | B1 |
@@ -30,7 +30,7 @@ Result: **32 → 24 exemptions**. All 23 A/B proofs hold; eight C entries have p
 | `next-step-review-reuse-routing.ts:381:16` | B | Proof holds | B1 |
 | `next-step-pre-review-routing.ts:230:20` | B | Proof holds | B2 |
 | `next-step-pre-review-routing.ts:147:20` | B | Citation fixed; proof holds | B3 |
-| `next-step.ts:3445:20` | B | Proof holds | B4 |
+| `next-step.ts:3451:20` | B | Proof holds | B4 |
 | `gate:await-project-validation` | C | Now covered by a new scenario | `coverage-declared-recipe-in-flight` |
 | `next-step-validation-routes.ts:48:36` | C | Now covered by a new scenario | `coverage-declared-recipe-in-flight` |
 | `next-step-full-suite-routing.ts:315:16` | C | Now covered by a new scenario | `coverage-full-suite-owner-in-flight` |

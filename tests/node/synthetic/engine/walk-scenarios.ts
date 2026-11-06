@@ -13,6 +13,7 @@ import { FINAL_COVERAGE_WALK_SCENARIOS } from './walk-final-coverage-scenarios';
 import { BOUNDARY_COVERAGE_WALK_SCENARIOS } from './walk-boundary-coverage-scenarios';
 import { OWNER_COVERAGE_WALK_SCENARIOS } from './walk-owner-coverage-scenarios';
 import { PUBLICATION_COVERAGE_WALK_SCENARIOS } from './walk-publication-coverage-scenarios';
+import { ROUTE_CLOSURE_WALK_SCENARIOS } from './walk-route-closure-scenarios';
 
 const SOURCE_EDIT: WalkEdit = { path: 'src/app.ts', append: 'export const changed = true;\n' };
 const TEST_EDIT: WalkEdit = { path: 'tests/app.test.ts', append: '// covered\n' };
@@ -48,6 +49,7 @@ export const WALK_SCENARIOS: readonly WalkScenario[] = [
     ...FULL_SUITE_CHILD_WALK_SCENARIOS,
     ...EVIDENCE_EDGE_WALK_SCENARIOS,
     ...REUSE_COVERAGE_WALK_SCENARIOS,
+    ...ROUTE_CLOSURE_WALK_SCENARIOS,
     // These are invalid operator inputs, not fabricated gate-owned lifecycle evidence. The routing
     // contract requires an exact repair handoff before any lifecycle command may execute.
     ...[
