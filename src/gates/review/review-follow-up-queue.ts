@@ -259,6 +259,7 @@ function buildExpectedDispositionFollowUpFingerprintIndex(params: {
     taskId: string;
     reviewType: string;
     expectedFollowUpCount: number;
+    extraItems?: Record<string, unknown>[];
 }): Map<string, string> | null {
     if (params.dispositionArtifact.task_id !== params.taskId || params.dispositionArtifact.review_type !== params.reviewType) {
         return null;
@@ -277,6 +278,7 @@ function buildExpectedDispositionFollowUpFingerprintIndex(params: {
             isPlainRecord(item) && item.action === 'create_follow_up'
         ))
         : [];
+    dispositionItems.push(...(params.extraItems || []));
     if (dispositionItems.length !== params.expectedFollowUpCount) {
         return null;
     }
@@ -323,6 +325,11 @@ export function followUpArtifactMatchesCurrentTaskQueue(params: {
     if (Array.isArray(params.artifact.violations) && params.artifact.violations.length > 0) {
         return false;
     }
+    const sourceCount = Array.isArray(params.dispositionArtifact.items)
+        ? params.dispositionArtifact.items.filter(item => isPlainRecord(item) && item.action === 'create_follow_up').length : 0;
+    const expectedCount = sourceCount;
+    // Callers may hold either the review-only disposition count or the complete lane registry count.
+    if (params.expectedFollowUpCount !== sourceCount && params.expectedFollowUpCount !== expectedCount) return false;
     const items = Array.isArray(params.artifact.items) ? params.artifact.items : [];
     const followUpItems = items.filter((item): item is Record<string, unknown> => (
         isPlainRecord(item) && item.action === 'create_follow_up'
@@ -337,10 +344,10 @@ export function followUpArtifactMatchesCurrentTaskQueue(params: {
     const summaryFollowUpCount = typeof summary?.follow_up_obligation_count === 'number'
         ? summary.follow_up_obligation_count
         : null;
-    if (summaryFollowUpCount !== params.expectedFollowUpCount) {
+    if (summaryFollowUpCount !== expectedCount) {
         return false;
     }
-    if (followUpItems.length !== params.expectedFollowUpCount) {
+    if (followUpItems.length !== expectedCount) {
         return false;
     }
     const expectedFingerprints = buildExpectedDispositionFollowUpFingerprintIndex({
@@ -348,13 +355,14 @@ export function followUpArtifactMatchesCurrentTaskQueue(params: {
         dispositionArtifactSha256: params.dispositionArtifactSha256,
         taskId: params.taskId,
         reviewType: params.reviewType,
-        expectedFollowUpCount: params.expectedFollowUpCount
+        expectedFollowUpCount: expectedCount,
+        extraItems: []
     });
-    if (!expectedFingerprints || expectedFingerprints.size !== params.expectedFollowUpCount) {
+    if (!expectedFingerprints || expectedFingerprints.size !== expectedCount) {
         return false;
     }
     if (followUpItems.length === 0) {
-        return params.expectedFollowUpCount === 0 && params.artifact.status === 'NOT_REQUIRED';
+        return expectedCount === 0 && params.artifact.status === 'NOT_REQUIRED';
     }
     const taskQueueFollowUpFingerprintIndex = params.taskQueueFollowUpFingerprintIndex
         ?? readTaskQueueFollowUpFingerprintIndex(params.repoRoot, params.taskId);

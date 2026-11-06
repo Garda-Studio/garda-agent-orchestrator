@@ -456,10 +456,11 @@ function buildReviewGateHelpEntries(
         },
         'materialize-review-follow-up-tasks': {
             ...createGateHelpEntry(
-                'Materialize idempotent F-suffixed backlog tasks from accepted review_findings_disposition and validation artifacts, carrying severity, evidence, remediation, receipt hashes, validation hashes, and a stable fingerprint.',
+                'Materialize idempotent F-suffixed backlog tasks from accepted review findings. Use review-type recorded-out-of-scope for separate grouped test-run obligations, regardless of review lanes or review follow-up policy.',
                 [
                     `${cliPrefix} gate materialize-review-follow-up-tasks --task-id "${TASK_ID_PLACEHOLDER}" --review-type "<review-type>" --disposition-artifact-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-<review-type>-findings-disposition.json`)}" --repo-root "."`,
-                    `${cliPrefix} gate materialize-review-follow-up-tasks --task-id "${TASK_ID_PLACEHOLDER}" --review-type "<review-type>" --disposition-artifact-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-<review-type>-findings-disposition.json`)}" --receipt-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-<review-type>-receipt.json`)}" --artifact-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-<review-type>-findings-follow-ups.json`)}" --repo-root "."`
+                    `${cliPrefix} gate materialize-review-follow-up-tasks --task-id "${TASK_ID_PLACEHOLDER}" --review-type "<review-type>" --disposition-artifact-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-<review-type>-findings-disposition.json`)}" --receipt-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-<review-type>-receipt.json`)}" --artifact-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-<review-type>-findings-follow-ups.json`)}" --repo-root "."`,
+                    `${cliPrefix} gate materialize-review-follow-up-tasks --task-id "${TASK_ID_PLACEHOLDER}" --review-type recorded-out-of-scope --repo-root "."`
                 ],
                 true
             )
@@ -498,7 +499,7 @@ function buildLifecycleGateHelpEntries(
         },
         'materialize-full-suite-repair-task': {
             ...createSingleUsageEntry(
-                'Validate an audited two-or-more-child repair handoff for an exhausted full-suite timeout blocker, suspend task-owned parent WIP, and latch the parent as split-required.',
+                'Validate an audited repair handoff with one or more meaningful linked children for an exhausted full-suite timeout blocker or an AUDIT_AND_BLOCK out-of-scope failure. Declare one repair task with independent Repair scope paths (more only for independent repairs), without asking the operator, then run the printed command to suspend parent WIP and latch the repair handoff.',
                 `${cliPrefix} gate materialize-full-suite-repair-task --task-id "${TASK_ID_PLACEHOLDER}" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --full-suite-artifact-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-full-suite-validation.json`)}" --repo-root "."`,
                 true
             )

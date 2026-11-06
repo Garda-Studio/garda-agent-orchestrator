@@ -6,7 +6,7 @@ import { readTaskQueueStatusToken } from '../../core/active-task-state';
 import {
     extractExplicitLinkedChildTaskIds,
     readTaskQueueEntries,
-    resolveSplitRequiredDecompositionState,
+    childSetQuality,
     type TaskQueueEntry
 } from '../next-step/next-step-task-queue';
 import { joinOrchestratorPath } from '../shared/helpers';
@@ -51,19 +51,28 @@ export function resolveFullSuiteRepairDecompositionState(
         };
     }
 
-    const state = resolveSplitRequiredDecompositionState(taskEntries, parentTaskId);
+    // Repair handoffs share child quality checks, but have their own cardinality rule.
+    // A strict/split-required decomposition still requires two or more children.
+    const linkedChildTaskIds = extractExplicitLinkedChildTaskIds(
+        parentEntry.notes || null, taskEntries.keys(), parentTaskId
+    ).filter((childTaskId) => childTaskId !== parentTaskId);
+    const state = {
+        linkedChildTaskIds,
+        missingChildTaskIds: linkedChildTaskIds.filter((childTaskId) => !taskEntries.has(childTaskId)),
+        ...childSetQuality(taskEntries, linkedChildTaskIds)
+    };
     const violations: string[] = [];
-    if (state.linkedChildTaskIds.length < 2) {
+    if (state.linkedChildTaskIds.length < 1) {
         violations.push(
-            'full-suite repair decomposition requires at least two meaningful linked child tasks; '
-            + 'a singular repair_task_proposal.suggested_task_id is diagnostic guidance, not split provenance.'
+            'full-suite repair handoff requires at least one meaningful linked child task; '
+            + 'repair_task_proposal.suggested_task_id alone does not declare or link a repair row.'
         );
     }
     if (state.missingChildTaskIds.length > 0) {
         violations.push(`linked repair child rows are missing from TASK.md: ${state.missingChildTaskIds.join(', ')}.`);
     }
     if (!options.allowCompletedChildren && state.terminalChildTaskIds.length > 0) {
-        violations.push(`terminal child tasks cannot establish a new repair split: ${state.terminalChildTaskIds.join(', ')}.`);
+        violations.push(`terminal child tasks cannot establish a new repair handoff: ${state.terminalChildTaskIds.join(', ')}.`);
     }
     if (state.placeholderChildTaskIds.length > 0) {
         violations.push(`placeholder child tasks are not repair work packages: ${state.placeholderChildTaskIds.join(', ')}.`);
@@ -126,11 +135,18 @@ function isRepairQualifiedTimeoutPolicy(timeoutPolicy: Record<string, unknown> |
         && isPlainRecord(timeoutPolicy.repair_task_proposal);
 }
 
+export function isBlockingOutOfScopeFullSuiteFailure(artifact: unknown): boolean {
+    return isPlainRecord(artifact) && artifact.status === 'FAILED'
+        && artifact.out_of_scope_failure_detected === true
+        && artifact.out_of_scope_audit_verdict === 'BLOCKED'
+        && artifact.out_of_scope_failure_policy === 'AUDIT_AND_BLOCK';
+}
+
 export function isRepairQualifiedFullSuiteArtifact(
     artifact: unknown,
     parentTaskId: string
 ): boolean {
-    if (!isPlainRecord(artifact) || artifact.timed_out !== true) {
+    if (!isPlainRecord(artifact)) {
         return false;
     }
     const cycleBinding = isPlainRecord(artifact.cycle_binding)
@@ -151,7 +167,8 @@ export function isRepairQualifiedFullSuiteArtifact(
     const timeoutPolicy = isPlainRecord(artifact.timeout_policy)
         ? artifact.timeout_policy
         : null;
-    return isRepairQualifiedTimeoutPolicy(timeoutPolicy);
+    return isBlockingOutOfScopeFullSuiteFailure(artifact)
+        || (artifact.timed_out === true && isRepairQualifiedTimeoutPolicy(timeoutPolicy));
 }
 
 function latestFullSuiteLifecycleRequiresRepair(eventsRoot: string, parentTaskId: string): boolean {
@@ -172,7 +189,8 @@ function latestFullSuiteLifecycleRequiresRepair(eventsRoot: string, parentTaskId
         const timeoutPolicy = details && isPlainRecord(details.timeout_policy)
             ? details.timeout_policy
             : null;
-        return details?.timed_out === true && isRepairQualifiedTimeoutPolicy(timeoutPolicy);
+        return isBlockingOutOfScopeFullSuiteFailure(details)
+            || (details?.timed_out === true && isRepairQualifiedTimeoutPolicy(timeoutPolicy));
     }
     return false;
 }

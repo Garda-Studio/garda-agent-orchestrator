@@ -1,3 +1,4 @@
+import { createInvocationReadMemoKey, memoizeInvocationRead, registerInvocationDependency } from './invocation-read-observation';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { assertWorkflowTransactionReadable } from './workflow-transaction-state';
@@ -47,7 +48,19 @@ export const DEFAULT_FULL_SUITE_VALIDATION_CONFIG: FullSuiteValidationConfig = O
     placement: 'after_compile_before_reviews'
 });
 
+const WORKFLOW_CONFIG_PATH = createInvocationReadMemoKey<string>('full-suite-workflow-config-path');
+
 export function resolveWorkflowConfigPath(repoRoot: string): string {
+    return memoizeInvocationRead(WORKFLOW_CONFIG_PATH, path.resolve(repoRoot), () => {
+        const resolved = resolveWorkflowConfigPathUncached(repoRoot);
+        registerInvocationDependency({}, () => {
+            if (resolveWorkflowConfigPathUncached(repoRoot) !== resolved) throw new Error('Full-suite workflow config path changed during invocation.');
+        });
+        return resolved;
+    }).value;
+}
+
+function resolveWorkflowConfigPathUncached(repoRoot: string): string {
     const configPath = joinOrchestratorPath(repoRoot, path.join('live', 'config', 'workflow-config.json'));
     return resolveReadableWorkflowConfigPath(repoRoot, configPath);
 }

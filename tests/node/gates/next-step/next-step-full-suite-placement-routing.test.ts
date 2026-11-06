@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
     buildDefaultWorkflowConfig,
+    buildEventIntegrityHash,
     commitGitFixturePaths,
     formatNextStepText,
     getGitFixtureHead,
@@ -26,7 +27,8 @@ import {
     seedPostPreflightRulePack,
     normalizeForTimeline,
     writePreflight,
-    seedCompilePass,
+    seedCompilePass as seedCompilePassEvidence,
+    seedConfiguredTaskTestSelection,
     buildReviewContextScopeFixture,
     writeReviewEvidence,
     seedReviewGatePass,
@@ -39,6 +41,11 @@ import {
 import {
     buildFullSuiteValidationEvidence
 } from '../../../../src/gates/review-context/review-context-validation-evidence';
+
+function seedCompilePass(...args: Parameters<typeof seedCompilePassEvidence>): void {
+    seedCompilePassEvidence(...args);
+    seedConfiguredTaskTestSelection(args[0], args[1]);
+}
 
 function appendRepairTaskRow(repoRoot: string, taskId = `${TASK_ID}-F1`): void {
     const taskPath = path.join(repoRoot, 'TASK.md');
@@ -478,6 +485,7 @@ describe('gates/next-step', () => {
 
         writeAfterCompileFullSuiteWorkflowConfig(repoRoot, 'npm run test:changed');
         commitGitFixturePaths(repoRoot, ['garda-agent-orchestrator/live/config/workflow-config.json']);
+        seedConfiguredTaskTestSelection(repoRoot, TASK_ID);
 
 
 
@@ -523,6 +531,7 @@ describe('gates/next-step', () => {
 
         writeAfterCompileFullSuiteWorkflowConfig(repoRoot, 'npm run test:changed');
         commitGitFixturePaths(repoRoot, ['garda-agent-orchestrator/live/config/workflow-config.json']);
+        seedConfiguredTaskTestSelection(repoRoot, TASK_ID);
 
 
 
@@ -590,6 +599,7 @@ describe('gates/next-step', () => {
 
         writeAfterCompileFullSuiteWorkflowConfig(repoRoot, 'npm test');
         commitGitFixturePaths(repoRoot, ['garda-agent-orchestrator/live/config/workflow-config.json']);
+        seedConfiguredTaskTestSelection(repoRoot, TASK_ID);
 
 
 
@@ -651,6 +661,7 @@ describe('gates/next-step', () => {
 
         });
         commitGitFixturePaths(repoRoot, ['garda-agent-orchestrator/live/config/workflow-config.json']);
+        seedConfiguredTaskTestSelection(repoRoot, TASK_ID);
 
 
 
@@ -2277,6 +2288,7 @@ describe('gates/next-step', () => {
 
         });
         commitGitFixturePaths(repoRoot, ['garda-agent-orchestrator/live/config/workflow-config.json']);
+        seedConfiguredTaskTestSelection(repoRoot, TASK_ID);
 
 
 
@@ -2565,11 +2577,22 @@ describe('gates/next-step', () => {
 
             .join('\n');
 
-        fs.writeFileSync(timelinePath, updatedTimeline, 'utf8');
+        let previousHash: string | null = null;
+        const authenticatedTimeline = updatedTimeline.split('\n').filter(Boolean).map(line => {
+            const event = JSON.parse(line) as Record<string, unknown>;
+            const integrity = event.integrity as Record<string, unknown>;
+            integrity.prev_event_sha256 = previousHash;
+            integrity.event_sha256 = null;
+            integrity.event_sha256 = buildEventIntegrityHash(event);
+            previousHash = String(integrity.event_sha256);
+            return JSON.stringify(event);
+        }).join('\n') + '\n';
+        fs.writeFileSync(timelinePath, authenticatedTimeline, 'utf8');
 
         seedCompilePass(repoRoot, TASK_ID, '2099-01-01T00:00:03.000Z');
 
-        writeReviewEvidence(repoRoot, TASK_ID, 'code');
+        // Refresh the code context while retaining the older receipt: code review still needs recovery.
+        writeFullSuiteBoundReviewContext(repoRoot, TASK_ID, 'code');
 
 
 
@@ -2742,7 +2765,7 @@ describe('gates/next-step', () => {
 
 
 
-    it('records full-suite as not required for docs-only scopes when full-suite config is enabled', () => {
+    it('records full-suite as not required for docs-only scopes without walking changed tests', context => {
 
         const repoRoot = makeTempRepo();
 
@@ -2851,7 +2874,10 @@ describe('gates/next-step', () => {
 
 
 
+        const selection = require('../../../../src/gates/full-suite/full-suite-test-selection') as typeof import('../../../../src/gates/full-suite/full-suite-test-selection');
+        const walk = context.mock.method(selection, 'getChangedTestPaths');
         const beforeSkip = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(walk.mock.callCount(), 0);
 
         assert.equal(beforeSkip.next_gate, 'full-suite-validation', beforeSkip.reason);
 
@@ -2868,6 +2894,7 @@ describe('gates/next-step', () => {
         seedFullSuiteValidation(repoRoot, TASK_ID, 'SKIPPED', '2099-01-01T00:00:05.000Z');
 
         const afterSkip = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(walk.mock.callCount(), 0);
 
         assert.equal(afterSkip.next_gate, 'completion-gate', afterSkip.reason);
 

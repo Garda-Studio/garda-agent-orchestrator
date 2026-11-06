@@ -36,9 +36,9 @@ function splitRequiredWipGuidance(taskId: string, cliPrefix = 'node bin/garda.js
 }
 
 function decomposedChildFullSuiteScopeCheckpoint(): string {
-    return 'Before entering the selected child task, inspect workflow-config.full_suite_validation.command against that child scope. ' +
-        'If it still includes suspended sibling tests, use the existing workflow set --full-suite-command route with required operator confirmation before enter-task-mode; ' +
-        'keep current-child tests covered, exclude suspended siblings, leave an already-suitable command unchanged, and never retarget during an active child cycle.';
+    return 'Enter the selected child task and refresh its preflight, then use the task-scoped test-selection route for that child scope. ' +
+        'Keep current-child tests covered and exclude suspended sibling tests. Confirm an already-suitable command through the same task-scoped selection; ' +
+        'operator confirmation is required only when task_test_selection.require_operator_confirmation is enabled. Refresh the selection during the active child cycle when its scope changes.';
 }
 
 function formatChildChain(taskId: string, childRoute: TerminalChildRoute): string {

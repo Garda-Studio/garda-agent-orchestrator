@@ -6,7 +6,7 @@ import { isPlainRecord } from '../../core/records';
 import { extractExplicitLinkedChildTaskIds, readDecomposedTaskProvenance, type TaskQueueEntry } from '../next-step/next-step-task-queue';
 import { transitionDecomposedParentsToDone } from '../next-step/next-step-task-queue-transitions';
 import { createNextStepEffectPlanner, type NextStepEffectController } from '../next-step/next-step-effects';
-import { hasBoundParentCompletionPolicy, readParentCompletionContract, registerParentCompletionContract, requiresParentCompletionContract } from './parent-audit-contract';
+import { hasBoundParentCompletionPolicy, hasFullSuiteRepairParentHandoff, readParentCompletionContract, registerParentCompletionContract, requiresParentCompletionContract } from './parent-audit-contract';
 import { parentRecordDigest, parentRecordVersionPath, readParentRecord, readParentEvents } from './parent-audit-auth';
 import { inspectParentCompletion } from './parent-audit-state';
 import { readParentValidations } from './parent-audit-validation';
@@ -22,7 +22,7 @@ export function resolveParentAuditNavigation(options: {
     const { repoRoot: root, taskId, taskEntry: entry, taskEntries: entries, cliPrefix } = options;
     if (!isTaskQueueDecomposedStatus(entry?.status ?? null) && !isTaskQueueDoneStatus(entry?.status ?? null)) return null;
     const children = extractExplicitLinkedChildTaskIds(entry?.notes ?? null, entries.keys(), taskId);
-    if (children.length < 2) return null;
+    if (children.length < 2 && (children.length !== 1 || !hasFullSuiteRepairParentHandoff(root, taskId))) return null;
     const command = (phase: string, argumentsText = '') => `${cliPrefix} gate parent-audit --task-id "${taskId}" --phase ${phase}${argumentsText} --repo-root "."`;
     const route = (title: string, reason: string, phase: string | null, args = '') => ({
         status: 'DECOMPOSED' as const, nextGate: phase ? 'parent-audit' : null, title, reason,

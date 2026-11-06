@@ -4,8 +4,10 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { isolateTestRunnerEnvironment } from '../../process-environment-fixtures';
+import { withCurrentTaskTestSelectionFixture } from './task-test-selection-fixture';
 
 beforeEach((context) => (context as TestContext).after(isolateTestRunnerEnvironment()));
+beforeEach(withCurrentTaskTestSelectionFixture);
 
 import { EXIT_GATE_FAILURE } from '../../../../src/cli/exit-codes';
 import { UNCONFIGURED_FULL_SUITE_VALIDATION_COMMAND } from '../../../../src/core/constants';
@@ -407,7 +409,7 @@ describe('gates/full-suite-validation', () => {
             assert.equal(artifact.status, 'PASSED');
             assert.deepEqual(artifact.command_provenance, {
                 schema_version: 1,
-                source: 'workflow_config.full_suite_validation.command',
+                source: 'task_scoped_test_selection',
                 execution_mode: 'DIRECT_ARGV',
                 validation_status: 'PASSED',
                 rejection_reason: null,
@@ -1013,7 +1015,7 @@ describe('gates/full-suite-validation', () => {
             assert.equal(artifact.exit_code, null);
             assert.deepEqual(artifact.command_provenance, {
                 schema_version: 1,
-                source: 'workflow_config.full_suite_validation.command',
+                source: 'task_scoped_test_selection',
                 execution_mode: 'DIRECT_ARGV',
                 validation_status: 'REJECTED',
                 rejection_reason: 'SHELL_CONTROL_OPERATOR',

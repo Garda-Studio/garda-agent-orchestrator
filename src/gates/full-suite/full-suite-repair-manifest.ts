@@ -504,8 +504,8 @@ export function parseRepairWipManifest(repoRoot: string, manifestPath: string, v
     const childTaskIds = Array.isArray(value.child_task_ids)
         ? value.child_task_ids
         : [];
-    if (childTaskIds.length < 2) {
-        violations.push('WIP manifest child_task_ids must contain at least two repair child task ids.');
+    if (childTaskIds.length < 1) {
+        violations.push('WIP manifest child_task_ids must contain at least one repair child task id.');
     }
     const normalizedChildTaskIds = childTaskIds.map((entry) => (
         typeof entry === 'string' ? entry.trim() : ''
@@ -521,7 +521,7 @@ export function parseRepairWipManifest(repoRoot: string, manifestPath: string, v
         violations.push('WIP manifest child_task_ids entries must be unique.');
     }
     if (Object.prototype.hasOwnProperty.call(value, 'child_task_id')) {
-        violations.push('WIP manifest child_task_id is not allowed; a repair split requires child_task_ids.');
+        violations.push('WIP manifest child_task_id is not allowed; a repair handoff requires child_task_ids.');
     }
     if (schemaVersion === WIP_MANIFEST_SCHEMA_VERSION) {
         const childScopes = parseRepairChildScopeEvidence(

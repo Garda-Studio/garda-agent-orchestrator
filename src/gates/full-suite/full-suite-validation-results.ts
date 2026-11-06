@@ -426,7 +426,7 @@ export function buildValidationResult(
         }
         if (outOfScopeDetected && auditVerdict === 'BLOCKED') {
             violations.push(
-                'Out-of-scope test failures detected. Policy AUDIT_AND_BLOCK requires resolution before DONE. ' +
+                'Out-of-scope test failures detected. Policy AUDIT_AND_BLOCK requires passing task validation before DONE. Narrow the task test selection and record outside failures in the grouped follow-up, or use the linked repair handoff or operator-approved scope widening. ' +
                 'Review the full output artifact for details.'
             );
         }
@@ -466,6 +466,7 @@ export function buildValidationResult(
         failure_chunks: failureChunks,
         out_of_scope_failure_policy: config.out_of_scope_failure_policy,
         out_of_scope_failure_detected: outOfScopeDetected,
+        out_of_scope_failure_refs: failureScope.outsideRefs,
         out_of_scope_audit_verdict: auditVerdict,
         harness_failure_detected: harnessFailure.detected,
         harness_failure_audit_verdict: harnessFailure.detected ? 'WARNED' : 'NOT_APPLICABLE',
@@ -482,7 +483,7 @@ function failurePathKey(file: string): string {
 }
 
 function inspectFailureScope(outputLines: string[], taskChangedFiles: string[], repoRoot?: string) {
-    const result = { outside: false, inside: false, unresolved: false };
+    const result = { outside: false, inside: false, unresolved: false, outsideRefs: [] as string[] };
     if (!taskChangedFiles.length) return result;
     const changed = new Set(taskChangedFiles.map(failurePathKey));
     const references = collectFailureFileRefs(outputLines);
@@ -498,7 +499,7 @@ function inspectFailureScope(outputLines: string[], taskChangedFiles: string[], 
             }
         }
         if (changed.has(failurePathKey(source))) result.inside = true;
-        else result.outside = true;
+        else { result.outside = true; result.outsideRefs.push(source); }
     }
     return result;
 }

@@ -1,3 +1,5 @@
+import { readInvocationFileContent, readInvocationPathObservation } from '../../core/invocation-file-observation';
+import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead } from '../../core/invocation-read-observation';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -73,6 +75,8 @@ export type ResolvedWorkspaceSnapshot = WorkspaceSnapshot & { cache_hit: boolean
 
 export interface WorkspaceSnapshotRequest {
     readonly repo_root: string;
+    hasUnstagedChanges(relativePaths: readonly string[]): boolean;
+    hasHeadChanges(relativePaths: readonly string[]): boolean;
     read(
         detectionSource: string,
         includeUntracked: boolean,
@@ -519,12 +523,36 @@ function deepFreezeSnapshot<T>(value: T): T {
  * object, including the same cached failure, while a later request starts from
  * a new workspace generation.
  */
+const INVOCATION_SNAPSHOT_REQUEST = createInvocationReadMemoKey<WorkspaceSnapshotRequest>('workspace-snapshot-request');
+
 export function createWorkspaceSnapshotRequest(repoRoot: string): WorkspaceSnapshotRequest {
+    return memoizeInvocationRead(INVOCATION_SNAPSHOT_REQUEST, path.resolve(repoRoot),
+        () => createWorkspaceSnapshotRequestUncached(repoRoot)).value;
+}
+
+function createWorkspaceSnapshotRequestUncached(repoRoot: string): WorkspaceSnapshotRequest {
     const resolvedRepoRoot = path.resolve(repoRoot);
     const entries = new Map<string, WorkspaceSnapshotRequestEntry>();
     const gitGeneration = createWorkspaceSnapshotGitGeneration(resolvedRepoRoot);
     const request = Object.freeze({
         repo_root: normalizePath(resolvedRepoRoot),
+        hasHeadChanges(relativePaths: readonly string[]): boolean {
+            const keys = new Set(relativePaths.map(normalizePath));
+            // Reuse the fingerprint's invocation-memoized status read. A clean
+            // scope needs no separate diff; dirty index/worktree layers can
+            // cancel each other, so retain the exact HEAD comparison for them.
+            if (!readGitFingerprintStatusEntries(resolvedRepoRoot, false).some(entry => !entry.untracked
+                && (!keys.size || keys.has(entry.path) || (entry.previousPath !== null && keys.has(entry.previousPath))))) return false;
+            const diff = spawnSyncWithTimeout('git',
+                ['--literal-pathspecs', '-C', resolvedRepoRoot, 'diff', '--quiet', 'HEAD', '--', ...relativePaths],
+                { timeoutMs: DEFAULT_GIT_TIMEOUT_MS, stdio: 'ignore' });
+            return !!diff.error || diff.timedOut || diff.status !== 0;
+        },
+        hasUnstagedChanges(relativePaths: readonly string[]): boolean {
+            const keys = new Set(relativePaths.map(normalizePath));
+            return gitGeneration.readClassification([]).changes.some(change => change.layer === 'unstaged'
+                && (!keys.size || keys.has(change.path) || (change.previousPath !== null && keys.has(change.previousPath))));
+        },
         read(
             detectionSource: string,
             includeUntracked: boolean,
@@ -821,7 +849,49 @@ function forgetInProcessSnapshots(repoRoot: string): boolean {
  * Read HEAD SHA cheaply via git rev-parse.
  * Returns null on any failure (no-commit repo, not a git repo, etc.).
  */
+const INVOCATION_HEAD = createInvocationReadMemoKey<string | null | undefined>('workspace-head');
+
+/** Reuse native file observations for the files ref backend; unknown backends retain live Git. */
+function readInvocationHead(repoRoot: string): string | null | undefined {
+    if (!isInvocationReadObservationActive()) return undefined;
+    return memoizeInvocationRead(INVOCATION_HEAD, path.resolve(repoRoot), () => {
+        const text = (file: string): string | null => {
+            readInvocationPathObservation(file);
+            try { return readInvocationFileContent(file, 16 * 1024 * 1024)?.copyBytes().toString('utf8').trim() ?? null; }
+            catch (error) {
+                if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return null;
+                throw error;
+            }
+        };
+        try {
+            const dotGit = path.join(path.resolve(repoRoot), '.git');
+            readInvocationPathObservation(dotGit);
+            if (fs.lstatSync(dotGit).isFile()) text(dotGit);
+            const gitDir = resolveGitMetadataDirectory(repoRoot);
+            if (!gitDir) return undefined;
+            const common = text(path.join(gitDir, 'commondir'));
+            const commonDir = common ? path.resolve(gitDir, common) : gitDir;
+            let value = text(path.join(gitDir, 'HEAD'));
+            for (let depth = 0; depth < 8 && value; depth++) {
+                if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(value)) return value;
+                const ref = /^ref: (refs\/[A-Za-z0-9_./-]+)$/u.exec(value)?.[1];
+                if (!ref || ref.split('/').some(part => !part || part === '.' || part === '..') || ref.includes('..')) return undefined;
+                const refDir = /^refs\/(?:bisect|worktree|rewritten)\//u.test(ref) ? gitDir : commonDir;
+                value = text(path.join(refDir, ref));
+                if (!value) {
+                    const packed = text(path.join(commonDir, 'packed-refs'));
+                    value = packed?.split(/\r?\n/u).map(line => line.split(' '))
+                        .find(parts => parts.length === 2 && parts[1] === ref)?.[0] ?? null;
+                }
+            }
+            return undefined;
+        } catch { return undefined; }
+    }).value;
+}
+
 export function readHeadSha(repoRoot: string): string | null {
+    const observed = readInvocationHead(repoRoot);
+    if (observed !== undefined) return observed;
     try {
         const result = spawnSyncWithTimeout('git', ['-C', String(repoRoot), 'rev-parse', 'HEAD'], {
             encoding: 'utf8',

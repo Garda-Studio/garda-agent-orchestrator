@@ -695,7 +695,7 @@ function normalizeChildScopePart(value: string | null): string {
     return String(value || '').trim().toLowerCase().replace(/\s+/gu, ' ');
 }
 
-function childSetQuality(taskEntries: Map<string, TaskQueueEntry>, childTaskIds: string[]): Omit<
+export function childSetQuality(taskEntries: Map<string, TaskQueueEntry>, childTaskIds: string[]): Omit<
     SplitRequiredDecompositionState,
     'ready' | 'linkedChildTaskIds' | 'missingChildTaskIds' | 'childRoute'
 > {

@@ -678,6 +678,31 @@ export function resolveTaskQueueTerminalDecisionRoute(options: {
             extractExplicitLinkedChildTaskIds
         );
         const hasChildren = hasLinkedChildTasks(options.taskEntries, options.taskId);
+        // A single authenticated repair child is executable without claiming a
+        // two-child decomposition transition. Keep the repair latch until restore.
+        if (options.fullSuiteArtifactPath) {
+            const repair = resolveFullSuiteRepairDecompositionState(options.repoRoot, options.taskId,
+                { allowCompletedChildren: true, requireChildScopes: true });
+            const repairChildTaskId = repair.child_task_ids[0];
+            const repairChild = options.taskEntries.get(repairChildTaskId);
+            if (repair.ready && repair.child_task_ids.length === 1 && repairChild && !isTaskQueueDoneStatus(repairChild.status)) {
+                const evidence = readFullSuiteRepairTaskMaterializationEvidence({
+                    repoRoot: options.repoRoot, reviewsRoot: options.reviewsRoot, taskId: options.taskId,
+                    fullSuiteArtifactPath: options.fullSuiteArtifactPath, childTaskId: null, childTaskIds: repair.child_task_ids
+                });
+                if (latchEvidence.valid && evidence.materialized) {
+                    return {
+                        status: 'BLOCKED', nextGate: 'child-task',
+                        title: 'Continue the linked full-suite repair task.',
+                        reason: `The authenticated full-suite repair handoff contains one independent child (${repairChildTaskId}). `
+                            + 'Parent WIP remains suspended and the repair latch remains active until the child is DONE and parent WIP is restored. '
+                            + 'Continue the child, then return to the parent navigator; passing validation is still required before DONE.',
+                        commands: [buildContinueChildCommand(options.cliPrefix, { taskId: repairChildTaskId })!],
+                        missingArtifacts: [], presentArtifacts: options.corePresentArtifacts, finalReport: null
+                    };
+                }
+            }
+        }
         if (!hasChildren) {
             const continuationClearance = assessReviewCycleContinuationSplitLatchClearance({
                 eventsRoot: options.eventsRoot,

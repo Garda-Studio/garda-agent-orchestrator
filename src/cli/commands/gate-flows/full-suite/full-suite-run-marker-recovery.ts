@@ -10,7 +10,6 @@ import {
     buildFullSuiteTimeoutForecast,
     buildFullSuiteValidationOutputTelemetry,
     formatFullSuiteTimeoutForecast,
-    loadFullSuiteValidationConfig,
     persistFullSuiteFailureEvidence,
     recordFullSuiteValidationDuration,
     resolveFullSuiteTimeoutBlockerEvidence,
@@ -19,6 +18,7 @@ import {
     type FullSuiteValidationCycleBinding,
     type FullSuiteValidationResult
 } from '../../../../gates/full-suite/full-suite-validation';
+import { loadTaskFullSuiteConfig } from '../../../../gates/full-suite/task-full-suite-config';
 import {
     buildRawOutputRetentionEvidence,
     serializeCapturedOutputLines
@@ -197,7 +197,7 @@ export async function runFullSuiteRunMarkerRecoveryCommand(
         '--repo-root "."'
     ].join(' ');
     const nextRecoveryCommand = buildNextStepCommand(repoRoot, taskId);
-    const config = loadFullSuiteValidationConfig(repoRoot);
+    const config = loadTaskFullSuiteConfig(repoRoot, taskId).config;
     const existingTerminalEvidence = status === 'CLEARED_DEAD_MARKER'
         ? readCurrentSuccessfulFullSuiteTerminalEvidence({
             repoRoot,
@@ -569,7 +569,7 @@ async function materializeInterruptedFullSuiteTimeoutEvidence(options: {
     const eventsRoot = gateHelpers.joinOrchestratorPath(options.repoRoot, path.join('runtime', 'task-events'));
     const artifactPath = path.join(reviewsRoot, `${options.taskId}-full-suite-validation.json`);
     const outputArtifactPath = path.join(reviewsRoot, `${options.taskId}-full-suite-output.log`);
-    const config = loadFullSuiteValidationConfig(options.repoRoot);
+    const config = loadTaskFullSuiteConfig(options.repoRoot, options.taskId).config;
     const timeoutMs = options.summary?.timeoutMs || config.timeout_ms;
     const timeoutRetryCount = Number.isSafeInteger(config.timeout_retry_count)
         && (config.timeout_retry_count ?? 0) >= 0

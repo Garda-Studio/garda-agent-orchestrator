@@ -135,7 +135,7 @@ export interface FullSuiteTimeoutPolicyEvidence {
 export interface FullSuiteCommandProvenance {
     command_descriptor?: import('../../core/validation-command-contract').ValidationCommandDescriptor;
     schema_version: 1;
-    source: 'workflow_config.full_suite_validation.command';
+    source: 'workflow_config.full_suite_validation.command' | 'task_scoped_test_selection';
     execution_mode: 'DIRECT_ARGV';
     validation_status: 'PASSED' | 'REJECTED';
     rejection_reason: 'SHELL_CONTROL_OPERATOR' | 'SHELL_INTERPRETER' | 'INVALID_ARGUMENT_SYNTAX' | null;
@@ -163,6 +163,7 @@ export interface FullSuiteValidationResult {
     failure_chunks: string[][];
     out_of_scope_failure_policy: OutOfScopeFailurePolicy;
     out_of_scope_failure_detected: boolean;
+    out_of_scope_failure_refs?: string[];
     out_of_scope_audit_verdict: 'BLOCKED' | 'WARNED' | 'NOT_APPLICABLE';
     harness_failure_detected?: boolean;
     harness_failure_audit_verdict?: 'WARNED' | 'NOT_APPLICABLE';
@@ -180,6 +181,7 @@ export interface FullSuiteValidationResult {
     cycle_binding?: FullSuiteValidationCycleBinding;
     failure_evidence?: FullSuiteFailureEvidence | null;
     report_attempts?: FullSuiteReportAttempt[];
+    task_test_execution_proof?: import('../../core/validation-report-contract').ValidationReportCapture[];
 }
 
 export interface FullSuiteFailureEvidenceCopiedLog {

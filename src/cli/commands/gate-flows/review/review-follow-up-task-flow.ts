@@ -1,6 +1,7 @@
 import {
     materializeReviewFindingsFollowUpTasks
 } from '../../../../gates/review/review-findings-follow-up-tasks';
+import { materializeRecordedOutOfScopeFollowUps } from '../../../../gates/full-suite/recorded-out-of-scope-follow-ups';
 import {
     EXIT_GATE_FAILURE,
     EXIT_SUCCESS
@@ -20,6 +21,9 @@ export function runMaterializeReviewFollowUpTasksCommand(
     options: ParsedOptionsRecord
 ): ReviewFollowUpTaskCommandResult {
     const repoRoot = normalizePathValue(options.repoRoot || '.');
+    if (options.reviewType === 'recorded-out-of-scope') {
+        return materializeRecordedOutOfScopeFollowUps(repoRoot, parseRequiredText(options.taskId, 'TaskId'));
+    }
     const result = materializeReviewFindingsFollowUpTasks({
         repoRoot,
         taskId: parseRequiredText(options.taskId, 'TaskId'),

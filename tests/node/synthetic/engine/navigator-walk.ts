@@ -18,6 +18,7 @@ import { DEFAULT_BUNDLE_NAME } from '../../../../src/core/constants';
 import { PROJECT_MEMORY_REQUIRED_FILE_NAMES } from '../../../../src/core/project-memory';
 import { handleSetup } from '../../../../src/cli/commands/setup';
 import { handleGate } from '../../../../src/cli/commands/gate-command';
+import { handleWorkflow } from '../../../../src/cli/commands/workflow-command';
 import { splitCommandLine } from '../../../../src/core/command-line';
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import { executeNextStepEffects, resolveNextStep } from '../../../../src/gates/next-step';
@@ -45,6 +46,7 @@ const MAX_SAME_COMMAND = 3;
 const REVIEWER_WORK_MS = 11_000;
 const COMPILE_COMMAND = 'node scripts/build-check.cjs';
 const FULL_SUITE_COMMAND = 'node scripts/full-suite-check.cjs';
+const WALK_PACKAGE_JSON = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
 const COMPILE_FAILURE_FLAG = '.git/walk-fail-compile';
 const FULL_SUITE_FAILURE_FLAG = '.git/walk-fail-full-suite';
 const REVIEW_SKILLS = ['testing-strategy', 'performance-review', 'api-contract-review', 'architecture-review', 'refactor-playbook'];
@@ -67,7 +69,9 @@ export type WalkDisturbance =
     | { kind: 'after-done-edit'; edit: WalkEdit };
 
 export interface WalkScenario {
+    preferredOutOfScopeRepair?: boolean;
     id: string;
+    testSelectionCommand?: string;
     /** Named fixture state with separately measured budgets; never an exemption from growth checks. */
     counterState?: string;
     mode?: 'strict_sequential' | 'parallel_all' | 'test_after_code' | 'code_first_optional';
@@ -119,6 +123,7 @@ export interface WalkScenario {
     expectedBlockedGate?: string | null;
     expectedTerminalStatus?: 'BLOCKED' | 'DECOMPOSED';
     expectedGuidance?: RegExp;
+    expectedDoneGuidance?: RegExp;
     trackedFiles?: number;
     injection?: SweepInjection;
     /** Explicit number of distinct policy changes the modeled operator agrees to adopt. Default: one. */
@@ -388,6 +393,13 @@ function applyEdits(repoRoot: string, edits: readonly WalkEdit[]): void {
 
 async function runCommand(command: string): Promise<{ exitCode: number; output: string; threw?: boolean }> {
     const argv = splitCommandLine(command);
+    if (argv.includes('workflow')) {
+        const output: string[] = [];
+        try {
+            await hideConsole(output, async () => handleWorkflow(argv.slice(argv.indexOf('workflow') + 1), WALK_PACKAGE_JSON));
+            return { exitCode: 0, output: output.join('\n') };
+        } catch (error) { return { exitCode: 1, threw: true, output: String(error) }; }
+    }
     const gateIndex = argv.indexOf('gate');
     if (gateIndex >= 0) return runGate(argv.slice(gateIndex + 1));
     if (argv.includes('next-step') && argumentValue(command, '--effect-plan-sha256')) {
@@ -580,6 +592,7 @@ export function admittedCounterState(state: string | undefined, events: WalkResu
         : state === 'full-suite-child-tree' ? 'FULL_SUITE_REPAIR_TASK_MATERIALIZED' : undefined;
     if (taskId !== WALK_TASK_ID && parentAdmission && parentEvents.some(event => event.type === parentAdmission)) return state;
     const admission: Record<string, string> = {
+        'test-selection-module': 'TASK_MODE_ENTERED',
         'test-first-recorded-red': 'TEST_FIRST_EXPECTED_FAILURE_RECORDED',
         'optional-skill-activation': 'SKILL_SELECTED',
         'strict-split-decision': 'STRICT_DECOMPOSITION_DECISION_RECORDED',
@@ -790,8 +803,22 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
             && result.reason.includes('If your reviewer cannot be reached')) {
             command = result.commands.find(entry => entry.command.includes('restart-review-cycle'))?.command ?? command;
         }
+        if (context.scenario.preferredOutOfScopeRepair && result.next_gate === 'task-test-selection'
+            && result.commands.some(entry => entry.command.includes('materialize-full-suite-repair-task'))) {
+            command = result.commands.find(entry => entry.command.includes('materialize-full-suite-repair-task'))?.command ?? command;
+            result.next_gate = 'materialize-full-suite-repair-task';
+        }
         const lane = command ? argumentValue(command, '--review-type') : '';
         if (command) {
+            if (result.next_gate === 'task-test-selection') {
+                command = command.replace('<task behavior and regression relationships>',
+                    'the status renderer changes and task acceptance criteria');
+                if (context.scenario.testSelectionCommand) {
+                    const args = splitCommandLine(command);
+                    args[args.indexOf('--full-suite-command') + 1] = context.scenario.testSelectionCommand;
+                    command = args.map(arg => JSON.stringify(arg)).join(' ');
+                }
+            }
             command = fillProviderValues(command, 'walk-' + (lane || 'task') + '-' + String(context.reviewsByLane[lane] ?? 0),
                 (context.scenario.fix ?? context.scenario.edits).map((edit) => edit.path));
             if (context.scenario.separateReviewInvocation && result.next_gate === 'complete-reviewer-launch') {
@@ -958,7 +985,7 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
             context.implemented = true; context.preservedImplementation = false;
             if (!preserved && context.scenario.edits.length) { seen.delete(stateKey); continue; }
         }
-        if (!command || !splitCommandLine(command).includes('gate')) {
+        if (!command || (!splitCommandLine(command).includes('gate') && result.next_gate !== 'task-test-selection')) {
             if (isDeadEnd(result)) return { outcome: 'dead_end', detail: result.next_gate + ': ' + result.reason };
             const action = await captureArtifactReads(repoRoot, () => actWithoutGate(context, result));
             step.reads = action.reads;
@@ -1321,6 +1348,10 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
             + 'GARDA_SYNTHETIC_WALK_ONLY=' + scenario.id,
         ...extra
     } });
+    if (result.outcome === 'done' && scenario.expectedDoneGuidance
+        && !scenario.expectedDoneGuidance.test(result.steps.at(-1)?.reason || '')) {
+        add('contract', 'walk:done-guidance:' + scenario.id, 'DONE must disclose the recorded out-of-scope failures.');
+    }
     if (result.eventReadError && result.outcome === 'done' || result.steps.some(step => step.eventReadError && step.status === 'DONE')) {
         add('safety', 'walk:accepted-corrupt-events:' + scenario.id, 'Native DONE cannot be accepted with unreadable task events: ' + (result.eventReadError ?? 'see step diagnostics'));
     }

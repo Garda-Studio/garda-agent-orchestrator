@@ -4,6 +4,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
+import { appendMandatoryTaskEvent, readTaskTimelineJsonlEntries } from '../../../../src/gate-runtime/task-events';
+import { computeSnapshotFingerprint } from '../../../../src/gates/workspace/workspace-snapshot-cache';
 
 import { normalizeReviewCatalog } from '../../../../src/core/review-catalog';
 import type { ReviewCapabilitiesConfigMap } from '../../../../src/core/review-capabilities';
@@ -698,6 +700,9 @@ export function writePreflight(
     });
     appendEvent(repoRoot, taskId, 'PREFLIGHT_CLASSIFIED', 'INFO', {
         output_path: normalizeForTimeline(preflightPath),
+        output_sha256: fileSha256(preflightPath),
+        scope_sha256: snapshot.scope_sha256,
+        scope_content_sha256: snapshot.scope_content_sha256,
         effective_review_snapshot: effectiveReviewSnapshot
     });
     if (options.seedPostPreflight !== false) {
@@ -739,6 +744,29 @@ export function seedCompilePass(
         scope_sha256: snapshot.scope_sha256
     });
     appendEvent(repoRoot, taskId, 'COMPILE_GATE_PASSED', 'PASS', {}, timestampUtc);
+}
+
+/** Explicit default-command choice for routing fixtures; the native reader still validates every binding. */
+export function seedConfiguredTaskTestSelection(repoRoot: string, taskId: string): void {
+    const bundleRoot = path.join(repoRoot, 'garda-agent-orchestrator');
+    const config = JSON.parse(fs.readFileSync(path.join(bundleRoot, 'live/config/workflow-config.json'), 'utf8'));
+    if (!config.full_suite_validation.enabled) return;
+    const entry = [...readTaskTimelineJsonlEntries(path.join(eventsRoot(repoRoot), `${taskId}.jsonl`))].reverse()
+        .find(item => item.record?.event_type === 'TASK_MODE_ENTERED');
+    if (!entry) throw new Error('Task entry is required before choosing fixture tests');
+    const preflightPath = path.join(reviewsRoot(repoRoot), `${taskId}-preflight.json`);
+    const workspace = computeSnapshotFingerprint(repoRoot, 'explicit_changed_files', true, []);
+    appendMandatoryTaskEvent(bundleRoot, taskId, 'TASK_TEST_SELECTION_RECORDED', 'PASS',
+        'Routing fixture explicitly keeps the configured project test command.', { task_test_selection_authority: {
+            schema_version: 1, origin: 'task_scoped_test_selection', decision_utc: new Date().toISOString(),
+            task_id: taskId, workspace_root: fs.realpathSync.native(repoRoot),
+            workspace_fingerprint: workspace.fingerprint, head_sha: workspace.headSha,
+            task_mode_entry_sha256: sha256Text(entry.rawLine.trim()),
+            task_mode_artifact_sha256: fileSha256(path.join(reviewsRoot(repoRoot), `${taskId}-task-mode.json`)),
+            preflight_sha256: fileSha256(preflightPath), changed_tests: [], targets: [],
+            command: config.full_suite_validation.command, require_operator_confirmation: false,
+            reason: `${taskId} verifies the current application behavior through the configured tests.`
+        } }, { actor: 'task-selection-command' });
 }
 
 export function writeGitAutoPreflight(

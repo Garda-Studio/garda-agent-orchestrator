@@ -79,7 +79,9 @@ export function handleExplain(options: ParsedOptionsRecord): WorkflowExplainResu
             'When review_cycle_guard.action is WARN_ONLY, next-step continues to the next gate but prints the review-cycle violation under Warnings.',
             `Task reset: confirmed reset mutations are disabled by default and require audited opt-in with workflow set --task-reset on ${WORKFLOW_SET_CONFIRMATION_EXAMPLE}.`,
             'Optional quality checks: advisory self-check rules are default-enabled, run before expensive gates when routed by next-step, are configurable through guarded workflow settings, and do not replace compile, review, or full-suite validation.',
-            'workflow set changes require explicit operator approval with --operator-confirmed yes and --operator-confirmed-at-utc, except a standalone --garda-self-guard on change. A true no-op needs no approval unless repairing task-reset audit evidence; agents must not approve workflow-config mutations for themselves.',
+            'Audited task-scoped test selection accepts declared task files or current authenticated preflight changed files. Unchanged regression targets need a reason relating them to a task file; the enabled gate and supported focused runner remain mandatory. Operator confirmation is required when task_test_selection.require_operator_confirmation is enabled.',
+            'The selector records a task-scoped command in the authenticated task timeline. The shared full-suite command is preserved; task cycle, semantic preflight scope and test content changes invalidate the selection.',
+            'Ordinary workflow set changes require explicit operator approval with --operator-confirmed yes and --operator-confirmed-at-utc, except a standalone --garda-self-guard on change. A true no-op needs no approval unless repairing task-reset audit evidence; agents must not approve workflow-config mutations for themselves.',
             'Task reset dry-run remains available while disabled because it only reports reset scope and does not mutate task status or artifacts.'
         ]
     };

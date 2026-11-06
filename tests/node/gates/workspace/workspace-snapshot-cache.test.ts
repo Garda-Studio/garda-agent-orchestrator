@@ -1,3 +1,5 @@
+import { withInvocationReadObservation } from '../../../../src/core/invocation-read-observation';
+import { withInvocationGitReadObservation } from '../../../../src/core/invocation-git-observation';
 import { describe, it, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -127,7 +129,85 @@ describe('gates/workspace-snapshot-cache', () => {
         );
     });
 
+    it('shares staged scope observations and detects unstaged task files without another Git command', () => {
+        fs.writeFileSync(path.join(repoRoot, 'file.ts'), 'export const a = 2;\n');
+        execFileSync('git', ['-C', repoRoot, 'add', 'file.ts']);
+        fs.writeFileSync(path.join(repoRoot, 'file.ts'), 'export const a = 3;\n');
+        withInvocationReadObservation(() => {
+            const request = createWorkspaceSnapshotRequest(repoRoot);
+            request.read('git_staged_only', false, []);
+            assert.strictEqual(createWorkspaceSnapshotRequest(repoRoot), request);
+            const native = require('node:child_process') as typeof import('node:child_process');
+            const exec = mock.method(native, 'execFileSync', () => { throw new Error('Unexpected extra Git command'); });
+            const spawn = mock.method(native, 'spawnSync', () => { throw new Error('Unexpected extra Git command'); });
+            try {
+                assert.equal(request.hasUnstagedChanges(['file.ts']), true);
+                assert.equal(request.hasUnstagedChanges(['other.ts']), false);
+                assert.equal(exec.mock.callCount(), 0);
+                assert.equal(spawn.mock.callCount(), 0);
+            } finally { exec.mock.restore(); spawn.mock.restore(); }
+        });
+    });
+
+    it('reuses fingerprint Git status for clean HEAD scopes without another subprocess', () => {
+        const native = require('node:child_process') as typeof import('node:child_process');
+        const spawn = mock.method(native, 'spawnSync');
+        try {
+            withInvocationGitReadObservation(() => withInvocationReadObservation(() => {
+                computeSnapshotFingerprint(repoRoot, 'git_auto', false, []);
+                const calls = spawn.mock.callCount();
+                assert.ok(calls > 0);
+                assert.equal(createWorkspaceSnapshotRequest(repoRoot).hasHeadChanges(['file.ts']), false);
+                assert.equal(createWorkspaceSnapshotRequest(repoRoot).hasHeadChanges([]), false);
+                assert.equal(spawn.mock.callCount(), calls);
+            }));
+        } finally { spawn.mock.restore(); }
+    });
+
+    it('HEAD scope checks preserve staged, unstaged, rename and cancelling-layer semantics and fail closed', () => {
+        const original = fs.readFileSync(path.join(repoRoot, 'file.ts'));
+        const changed = 'export const a = 2;\n';
+        const check = (expected: boolean, paths = ['file.ts']) =>
+            assert.equal(createWorkspaceSnapshotRequest(repoRoot).hasHeadChanges(paths), expected);
+        fs.writeFileSync(path.join(repoRoot, 'file.ts'), changed);
+        check(true);
+        check(false, ['other.ts']);
+        execFileSync('git', ['-C', repoRoot, 'add', 'file.ts']);
+        check(true);
+        fs.writeFileSync(path.join(repoRoot, 'file.ts'), original);
+        check(false);
+        fs.writeFileSync(path.join(repoRoot, 'file.ts'), changed);
+        execFileSync('git', ['-C', repoRoot, 'mv', 'file.ts', 'renamed.ts']);
+        check(true);
+        check(true, ['renamed.ts']);
+        const native = require('node:child_process') as typeof import('node:child_process');
+        const spawn = native.spawnSync;
+        const failed = mock.method(native, 'spawnSync', (...args: Parameters<typeof spawn>) =>
+            args[1]?.includes('--quiet') ? { status: null, error: new Error('probe failed') } : spawn(...args));
+        try { check(true); } finally { failed.mock.restore(); }
+        fs.renameSync(path.join(repoRoot, '.git'), path.join(repoRoot, '.git-unavailable'));
+        assert.throws(() => check(true), /git|fingerprint/iu);
+    });
+
     describe('readHeadSha', () => {
+        it('shares HEAD file evidence and detects a detached HEAD changing during an invocation', () => {
+            const expected = readHeadSha(repoRoot);
+            withInvocationReadObservation(() => {
+                assert.equal(readHeadSha(repoRoot), expected);
+                assert.equal(readHeadSha(repoRoot), expected);
+            });
+            assert.throws(() => withInvocationReadObservation(() => {
+                assert.equal(readHeadSha(repoRoot), expected);
+                fs.writeFileSync(path.join(repoRoot, '.git', 'HEAD'), '1'.repeat(40) + '\n');
+                readHeadSha(repoRoot);
+            }), /changed|identity|observation/i);
+        });
+        it('reads packed branch refs through authenticated invocation observations', () => {
+            const expected = readHeadSha(repoRoot);
+            execFileSync('git', ['pack-refs', '--all'], { cwd: repoRoot });
+            assert.equal(withInvocationReadObservation(() => readHeadSha(repoRoot)), expected);
+        });
+
         it('returns HEAD sha for a valid repo', () => {
             const sha = readHeadSha(repoRoot);
             assert.ok(sha, 'HEAD sha should be non-null');
@@ -685,6 +765,8 @@ describe('gates/workspace-snapshot-cache', () => {
             assert.strictEqual(resolveWorkspaceSnapshotRequest(repoRoot, request), request);
             const forgedRequest = {
                 repo_root: repoRoot,
+                hasHeadChanges: request.hasHeadChanges,
+                hasUnstagedChanges: request.hasUnstagedChanges,
                 read: request.read
             };
             const rejectsForgedRequest = /not factory-authenticated for the requested repository root/u;

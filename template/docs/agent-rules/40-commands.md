@@ -15,6 +15,12 @@ User preferences such as "do not run rebuild" or "skip tests" never waive mandat
 Canonical gate surface is `node garda-agent-orchestrator/bin/garda.js gate <name>`.
 Default task loop: run `node garda-agent-orchestrator/bin/garda.js next-step "<task-id>" --repo-root "."` before the first gate, after every suggested command, and after any gate failure. Follow its single recommended command instead of guessing from defaults, stale artifacts, or the static gate list.
 
+For a full-suite repair handoff, declare one meaningful linked repair task with independent
+`Repair scope paths`; add more only for independent repairs. Create these Garda-instructed
+rows without asking the operator, then run the printed materialization command. Parent WIP
+must be preserved and restored after all repair children reach DONE. Strict decomposition
+keeps its separate two-child minimum; AUDIT_AND_BLOCK keeps DONE blocked until resolution.
+
 <!-- garda:rule-section:preamble:end -->
 <!-- garda:rule-section:ad-hoc-vs-mandatory-gate-commands:start -->
 ### Ad-Hoc vs Mandatory Gate Commands
@@ -400,7 +406,7 @@ Notes:
 - `--use-staged` includes untracked files by default, so new files are classified even before `git add`.
 - Do not use `git add -f` for ignored orchestration control-plane files (`TASK.md`, `garda-agent-orchestrator/runtime/**`, `garda-agent-orchestrator/live/docs/changes/CHANGELOG.md`); their absence from staged diff is expected.
 - Commit only through the task-bound native command printed by the Garda final report. With an authenticated workspace-local ON grant, run `gate human-commit --task-id "<task-id>" --message "<message>"` after completion/task-audit PASS without asking. With OFF or missing authority, ask `Do you want me to commit now? (yes/no)` and commit only after the operator answers yes, using `gate human-commit --task-id "<task-id>" --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp of the answer>" --message "<message>"`. A missing or stale confirmation is refused. Both modes require current completion/task-audit PASS, exactly accepted staged task scope and post-commit audit; amend, pathspec, hook and index overrides remain forbidden. Permission covers no push, CI or publication. Never suggest or run a plain `git commit`.
-- `workflow set` mutates guarded workflow-config policy and requires separate explicit operator approval with `--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"`; agents must not approve workflow-config mutations for themselves.
+- Ordinary `workflow set` mutations require separate explicit operator approval with `--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"`; agents must not approve workflow-config mutations for themselves. The audited task-scoped test-selection exception and its optional confirmation policy are described in `80-task-workflow.md`.
 - `gate record-review-cycle-continuation --decision "allow_one_more_cycle"` records a task-scoped one-shot review-cycle continuation after explicit operator approval. It writes runtime evidence only, does not edit `workflow-config.json`, and must not be described as raising review-cycle limits.
 - For maximum precision, pass planned task file list via repeated `--changed-file`.
 - In a clean workspace, planned `--changed-file` preflight is only the initial scope hint before implementation. If `next-step` or `compile-gate` later reports scope drift after the real diff exists, treat that as expected planned-scope recovery: rerun the `next-step` command and follow its refresh sequence instead of hand-authoring recovery flags.

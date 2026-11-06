@@ -1,4 +1,5 @@
-import { describe, it } from 'node:test';
+import { beforeEach, describe, it } from 'node:test';
+import { withCurrentTaskTestSelectionFixture } from './task-test-selection-fixture';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -15,6 +16,7 @@ import { buildTaskModeArtifact } from '../../../../src/gates/task-mode';
 import { buildEventIntegrityHash } from '../../../../src/gate-runtime/task-events';
 import { runCliWithCapturedOutput } from '../../cli/commands/gate-test-helpers';
 import { getWorkspaceSnapshot } from '../next-step/next-step-test-support';
+beforeEach(withCurrentTaskTestSelectionFixture);
 
 function writeFullSuitePreflight(
     repoRoot: string,

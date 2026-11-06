@@ -31,7 +31,7 @@ StateRoute[child_creation]: next_action=route_decomposed_parent; command={{CHILD
 8. The `validation_lane` runs the configured full-suite command directly as advisory continuity evidence; do not wrap it in `run-intermediate-command`, whose command-source grammar may reject valid full-suite commands. It creates no linked child, implementation commit, review receipt, completion evidence, or release claim.
 9. Before `child_creation`, write the root-cause work-package contract at `WorkPackageContractPath`. Group work by logical root cause or invariant, map every validated finding and downstream obligation to an owning package, and never create one child per finding.
 10. Create ordinary linked child tasks with parent-derived suffix task IDs only after validation passes and the work-package contract is complete. Then rerun `next-step` on the parent so the gate transitions it to `DECOMPOSED`.
-11. Before entering any ordinary child task, inspect the configured `workflow-config.full_suite_validation.command` against that child scope. If it still includes suspended sibling tests, retarget it through the existing audited workflow-config route before `enter-task-mode`; keep current-child tests covered, exclude suspended sibling tests, and leave an already-suitable command unchanged.
+11. Enter each ordinary child task and refresh preflight, then record its task-scoped test selection. Keep current-child tests covered and exclude suspended sibling tests. Keep an already-suitable command through the same selector; operator confirmation is required only when `task_test_selection.require_operator_confirmation` is enabled. Refresh the selection during an active child cycle when scope changes.
 12. Do not run new compile, review, full-suite, completion, or final-closeout gates on the parent merely to make preserved work appear committable.
 13. Execute ordinary child tasks sequentially through their own `next-step` and mandatory gates.
 
@@ -45,7 +45,7 @@ StateRoute[child_creation]: next_action=route_decomposed_parent; command={{CHILD
 - Do not use the repair/validation lane to implement additional feature scope; it may only identify or repair compile/test breakage caused by the preserved parent diff.
 - Do not treat repair/validation edits as reviewed, completed, committable, or release-ready. Any file-changing repair work must be owned and completed by a later ordinary child task with normal gates.
 - Do not run review/doc/completion gates inside the repair/validation lane; those belong to the later ordinary child tasks after the baseline is stable.
-- Do not auto-edit workflow config, broaden a focused child test command to all project tests, skip operator approval for protected config changes, or retarget full-suite validation during an active child cycle.
+- Do not auto-edit workflow config, broaden a focused child test command to all project tests, skip operator approval for protected config changes.
 - Do not discard, revert, stash, shrink, or reshape parent diff only to bypass the guard; preserve operator work unless the operator explicitly chooses a reset or discard path.
 - Do not start a child task on an unscoped dirty workspace. Prefer the clean workspace produced by WIP capture or an approved checkpoint; use staged or explicit changed-file scope only for deliberate child-owned edits made afterward.
 - Do not mark the parent DONE merely because child tasks were created.

@@ -131,7 +131,7 @@ describe('cli/commands/gates command help and syntax remediation', () => {
                 expectedSnippets: [
                     'gate record-review-result',
                     'close or release the delegated reviewer after the receipt persists',
-                    'With --check-only, validate the draft',
+                    'With --check-only, validate the draft against the current launch and findings contract',
                     '--reviewer-execution-mode "delegated_subagent"'
                 ]
             },
@@ -154,6 +154,14 @@ describe('cli/commands/gates command help and syntax remediation', () => {
                 assert.ok(combinedOutput.includes(snippet), `${helpCase.argv.join(' ')} must include '${snippet}'`);
             }
         }
+    });
+
+    it('documents a single full-suite repair child and the authorized materialization command', () => {
+        const help = buildGateHelpText('materialize-full-suite-repair-task');
+        assert.match(help, /one or more meaningful linked children/u);
+        assert.match(help, /independent Repair scope paths.*more only for independent repairs/u);
+        assert.match(help, /without asking the operator.*run the printed command/u);
+        assert.doesNotMatch(help, /two-or-more|multi-child|at least two/u);
     });
 
     it('prints help successfully for every public gate subcommand', async () => {

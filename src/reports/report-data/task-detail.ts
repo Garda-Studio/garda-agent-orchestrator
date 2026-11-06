@@ -21,6 +21,7 @@ import {
     type FullSuiteTimeoutRepairTaskProposal,
     type FullSuiteValidationResult
 } from '../../gates/full-suite/full-suite-validation';
+import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_SELECTION } from '../../gates/full-suite/task-full-suite-config';
 import { getTaskModeEvidence, readOptionalMarkdownWorkingPlan } from '../../gates/task-mode';
 import {
     getReviewFollowUpTaskClosurePolicySnapshotViolations,
@@ -384,7 +385,8 @@ function buildFullSuiteSummary(
     eventsRoot: string,
     reviewsRoot: string
 ): ReportFullSuiteSummary {
-    const config = loadFullSuiteValidationConfig(repoRoot);
+    const taskFullSuite = loadTaskFullSuiteConfig(repoRoot, taskId);
+    const config = taskFullSuite.config;
     const timeoutForecast = buildFullSuiteTimeoutForecast(repoRoot, config);
     const preflightPath = path.join(reviewsRoot, `${taskId}-preflight.json`);
     const preflight = safeReadJsonRecord(preflightPath);
@@ -407,6 +409,13 @@ function buildFullSuiteSummary(
         latestCompileGateTimestamp: readLatestCompileGateTimestamp(eventsRoot, taskId),
         cycleBinding
     });
+    if (fullSuiteRequired && taskFullSuite.selection.status !== 'current') {
+        freshness.freshness = 'stale';
+        freshness.mismatchReason = taskFullSuite.selection.status === 'stale' ? STALE_TASK_TEST_SELECTION : MISSING_TASK_TEST_SELECTION;
+    } else if (artifact && typeof artifact.command === 'string' && artifact.command !== config.command) {
+        freshness.freshness = 'stale';
+        freshness.mismatchReason = 'Full-suite artifact command does not match the current task command.';
+    }
     const stat = artifactExists ? fs.statSync(artifactPath) : null;
     return {
         state: resolveFullSuiteState({

@@ -469,6 +469,7 @@ export function formatWorkflowSetSummaryOutput(result: WorkflowSetResult): strin
         `ChangedFields: ${formatWorkflowFieldList(result.changed_fields)}`,
         `NoOpFields: ${formatWorkflowFieldList(result.noop_fields)}`
     ];
+    if (result.task_test_selection_command) lines.push(`TaskTestSelectionCommand: ${result.task_test_selection_command}`);
     if (result.audit_path) {
         lines.push(`AuditPath: ${result.audit_path}`);
     }

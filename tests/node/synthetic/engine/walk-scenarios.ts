@@ -1,4 +1,5 @@
 import type { WalkEdit, WalkScenario } from './navigator-walk';
+import { TEST_SELECTION_WALK_SCENARIOS } from './walk-test-selection-scenarios';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { COVERAGE_WALK_SCENARIOS } from './walk-coverage-scenarios';
@@ -35,6 +36,7 @@ const FOUR_LANE_EDITS: WalkEdit[] = [
 // a small fix without a protected signal repeats in DELTA, a larger one restarts from the first review in FULL,
 // reviews the fix did not reach stay accepted, and documents never trigger a review.
 export const WALK_SCENARIOS: readonly WalkScenario[] = [
+    ...TEST_SELECTION_WALK_SCENARIOS,
     ...OWNER_COVERAGE_WALK_SCENARIOS,
     ...PUBLICATION_COVERAGE_WALK_SCENARIOS,
     ...BOUNDARY_COVERAGE_WALK_SCENARIOS,

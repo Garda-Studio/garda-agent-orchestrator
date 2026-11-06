@@ -7,6 +7,15 @@ import { collectFullSuiteValidationEvidence } from '../../../../src/gates/comple
 import { getFullSuiteTestSelectionViolations } from '../../../../src/gates/full-suite/full-suite-test-selection';
 
 describe('current task test selection', () => {
+    it('rejects both assignment and separate-argument skip selectors even without changed tests', t => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-skip-selection-'));
+        t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+        for (const command of ['node --test --test-skip-pattern=widget', 'node --test --test-skip-pattern widget',
+            'pytest --deselect=tests/test_widget.py::test_widget', 'mvn verify -DskipTests']) {
+            assert.ok(getFullSuiteTestSelectionViolations(root, command, []).some(value => value.includes('skips tests')), command);
+        }
+        assert.deepEqual(getFullSuiteTestSelectionViolations(root, 'mvn verify -DskipTests=false', []), []);
+    });
     it('rejects the OnlineSample previous-task selector instead of accepting its green exit', t => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-test-selection-'));
         t.after(() => fs.rmSync(root, { recursive: true, force: true }));

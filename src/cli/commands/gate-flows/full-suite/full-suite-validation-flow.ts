@@ -51,6 +51,8 @@ import {
     formatGeneratedLockCleanupObservation
 } from './full-suite-validation-lock-cleanup';
 import { getFullSuiteTestSelectionViolations } from '../../../../gates/full-suite/full-suite-test-selection';
+import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_SELECTION } from '../../../../gates/full-suite/task-full-suite-config';
+import { startTaskTestExecutionProof, completeTaskTestExecutionProof, taskTestExecutionProofSatisfied } from '../../../../gates/full-suite/task-test-execution-proof';
 import { validateFullSuiteCommandContract } from './full-suite-command-contract';
 import { buildWorkflowConfigWorkBlockedResult } from './full-suite-validation-workflow-config';
 import {
@@ -148,7 +150,8 @@ export async function runFullSuiteValidationCommand(
         timelineReadiness
     } = runFullSuiteValidationPreflightPipeline(options);
 
-    const config = loadFullSuiteValidationConfig(repoRoot);
+    const taskConfig = loadTaskFullSuiteConfig(repoRoot, taskId);
+    const config = taskConfig.config;
     const reviewsRoot = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'reviews'));
     const eventsRoot = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events'));
     fs.mkdirSync(reviewsRoot, { recursive: true });
@@ -257,8 +260,13 @@ export async function runFullSuiteValidationCommand(
     const commandContract = commandIsUnconfigured
         ? null
         : validateFullSuiteCommandContract(config.command);
+    if (commandContract && taskConfig.selection.status === 'current') {
+        commandContract.provenance.source = 'task_scoped_test_selection';
+    }
     if (commandContract?.supported) {
-        const selectionViolations = getFullSuiteTestSelectionViolations(repoRoot, config.command, changedFiles);
+        const selectionViolations = taskConfig.selection.status === 'stale' ? [STALE_TASK_TEST_SELECTION]
+            : taskConfig.selection.status === 'missing' ? [MISSING_TASK_TEST_SELECTION]
+            : getFullSuiteTestSelectionViolations(repoRoot, config.command, changedFiles);
         if (selectionViolations.length) {
             commandContract.supported = false;
             commandContract.violation = selectionViolations.join(' ');
@@ -276,7 +284,8 @@ export async function runFullSuiteValidationCommand(
             cycleBinding
         })
         : null;
-    if (reboundResult && commandContract) {
+    if (reboundResult && commandContract
+        && taskTestExecutionProofSatisfied(config.command, taskConfig.selection.targets, reboundResult.task_test_execution_proof)) {
         const retainedReboundResult = normalizeSuccessfulFullSuiteOutputRetention(repoRoot, outputArtifactPath, reboundResult);
         retainedReboundResult.command_provenance = commandContract.provenance;
         await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot, eventsRoot, taskId, artifactPath, retainedReboundResult.status, retainedReboundResult, {
@@ -439,6 +448,7 @@ export async function runFullSuiteValidationCommand(
     const timeoutCleanupObservations: string[] = [];
     const timeoutAttempts: FullSuiteTimeoutAttemptEvidence[] = [];
     const reportAttempts: FullSuiteReportAttempt[] = [];
+    let taskProof: ReturnType<typeof completeTaskTestExecutionProof> = { reports: [], violations: [] };
     // Failed admission must never enter another run's terminal cleanup.
     const runMarkerOwner = writeFullSuiteValidationRunMarker({
         repoRoot,
@@ -452,6 +462,7 @@ export async function runFullSuiteValidationCommand(
         for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
             let reportStart: Awaited<ReturnType<typeof startFullSuiteReports>> = null;
             try {
+                const proofStart = startTaskTestExecutionProof(repoRoot, config.command, taskConfig.selection.targets);
                 reportStart = await startFullSuiteReports({ repoRoot, taskId, reviewsRoot, eventsRoot, command: config.command,
                     declarations: config.report_files, attempt, changedFiles });
                 const execution = await executeCommandAsync(config.command, {
@@ -467,6 +478,7 @@ export async function runFullSuiteValidationCommand(
                 commandExitCode = execution.exitCode;
                 timedOut = execution.timedOut;
                 cancelled = execution.cancelled;
+                taskProof = completeTaskTestExecutionProof(repoRoot, proofStart);
                 const attemptLines = maxAttempts > 1 && (attempt > 1 || execution.timedOut)
                     ? [`FULL_SUITE_ATTEMPT ${attempt}/${maxAttempts}`]
                     : [];
@@ -528,11 +540,18 @@ export async function runFullSuiteValidationCommand(
             timedOut,
             outputLines,
             outputArtifactPath,
-            changedFiles,
+            [...new Set([...changedFiles, ...taskConfig.selection.targets])],
             cycleBinding,
             repoRoot
         );
         result.command_provenance = commandContract.provenance;
+        if (taskProof.reports.length) result.task_test_execution_proof = taskProof.reports;
+        if (taskProof.violations.length) {
+            result.status = 'FAILED';
+            result.violations.push(...taskProof.violations);
+            result.failure_chunks.push(taskProof.violations);
+            result.compact_summary = taskProof.violations.slice(0, executionConfig.green_summary_max_lines);
+        }
         if (config.report_files?.length) {
             result.report_attempts = reportAttempts;
             const reportViolations = reportAttempts.at(-1)?.violations ?? ['Declared full-suite report observation did not complete.'];
@@ -600,6 +619,12 @@ export async function runFullSuiteValidationCommand(
             baselineFileHashes: postWorkflowConfigChanges.baseline_file_hashes,
             currentFileHashes: postWorkflowConfigChanges.current_file_hashes
         });
+        if (taskConfig.selection.status === 'current') {
+            const after = loadTaskFullSuiteConfig(repoRoot, taskId);
+            if (after.selection.status !== 'current' || after.config.command !== config.command) {
+                postWorkflowConfigViolations.push(STALE_TASK_TEST_SELECTION);
+            }
+        }
         if (postWorkflowConfigViolations.length > 0) {
             const blockedResult = buildWorkflowConfigWorkBlockedResult(
                 config,
@@ -695,6 +720,9 @@ export async function runFullSuiteValidationCommand(
             timeout_forecast: result.timeout_forecast,
             cycle_binding: result.cycle_binding,
             out_of_scope_audit_verdict: result.out_of_scope_audit_verdict,
+            out_of_scope_failure_detected: result.out_of_scope_failure_detected,
+            out_of_scope_failure_policy: result.out_of_scope_failure_policy,
+            out_of_scope_failure_refs: result.out_of_scope_failure_refs,
             violations: result.violations,
             warnings: result.warnings,
             output_telemetry: result.output_telemetry,

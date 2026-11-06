@@ -102,6 +102,7 @@ import {
     readConfiguredFullSuiteCommandForCompileGate,
     readCurrentTaskSummary
 } from './compile-flow-shared-evidence';
+import { loadTaskFullSuiteConfig } from '../../../../gates/full-suite/task-full-suite-config';
 import {
     evaluateGateFlowOptionalSkillSelection,
     evaluateGateFlowStartupDiagnostics
@@ -202,6 +203,14 @@ export async function runCompileGateCommand(options: CompileGateCommandOptions):
                 allowFullTestCompileCommand,
                 allowFullTestCompileCommandReason
             });
+            const taskFullSuite = loadTaskFullSuiteConfig(repoRoot, resolvedTaskId);
+            if (taskFullSuite.selection.status === 'current' && taskFullSuite.config.command !== fullSuiteCommand) {
+                validateCompileGateCommand(configuredCompileGateCommand.command, configuredCompileGateCommand.configPath, {
+                    fullSuiteCommand: taskFullSuite.config.command,
+                    allowFullTestCompileCommand,
+                    allowFullTestCompileCommandReason
+                });
+            }
             compileCommands = [configuredCompileGateCommand.command];
         } else {
             compileCommands = [];

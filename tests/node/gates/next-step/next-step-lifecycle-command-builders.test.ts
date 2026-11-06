@@ -7,11 +7,24 @@ import { execFileSync } from 'node:child_process';
 
 import {
     buildOrchestratorWorkRestartCommand,
+    buildEnterTaskModeCommand,
     buildReviewPolicyAdoptionCommand,
     withNextStepCommandWorkspaceReadSnapshot
 } from '../../../../src/gates/next-step/next-step-lifecycle-command-builders';
 
 describe('gates/next-step lifecycle command builders', () => {
+    it('builds an operator-confirmed scope upgrade while preserving planned files and protected authorizations', () => {
+        const command = buildEnterTaskModeCommand(process.cwd(), 'garda', 'T-UPGRADE', null, 'Codex', {
+            planned_changed_files: ['tests/task.test.ts'], task_summary: 'Verify task behavior', provider: 'Codex',
+            requested_depth: 2, orchestrator_work: true, workflow_config_work: true
+        }, [], ['tests/task.test.ts', 'src/approved-repair.ts']);
+        for (const flag of ['--upgrade-existing-task-mode', '--orchestrator-work', '--workflow-config-work',
+            '--operator-confirmed yes', '--operator-confirmed-at-utc',
+            '--planned-changed-file "tests/task.test.ts"', '--planned-changed-file "src/approved-repair.ts"']) {
+            assert.ok(command.includes(flag), command);
+        }
+        assert.equal(command.split('--planned-changed-file "tests/task.test.ts"').length, 2);
+    });
     it('retains Git failure fallback within an invocation and retries in the next invocation', (context) => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-command-read-failure-'));
         context.after(() => fs.rmSync(root, { recursive: true, force: true }));

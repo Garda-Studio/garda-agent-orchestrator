@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { parseTaskMdTableRow, replaceTaskMdTableCell } from '../../../../src/core/task-md-table';
 
 import {
     materializeFullSuiteRepairTask
@@ -93,7 +94,7 @@ function writeRepairDecomposition(repoRoot: string, childTaskIds: string[]): voi
 }
 
 describe('next-step full-suite repair child handoff', () => {
-    it('rejects direct child execution when a singular child is presented as a split', () => {
+    it('blocks a single repair child until its handoff is materialized', () => {
         const repoRoot = makeTempRepo();
         seedExhaustedTimeout(repoRoot);
         const childTaskId = `${TASK_ID}-F1`;
@@ -103,7 +104,7 @@ describe('next-step full-suite repair child handoff', () => {
 
         assert.equal(result.status, 'BLOCKED');
         assert.equal(result.next_gate, 'full-suite-repair-child-handoff');
-        assert.match(result.reason, /at least two meaningful linked child tasks/);
+        assert.match(result.reason, /materialization artifact is missing/);
         assert.ok(result.commands[0].command.includes(`next-step "${TASK_ID}"`));
     });
 
@@ -229,6 +230,28 @@ describe('next-step full-suite repair child handoff', () => {
         });
         assert.equal(beforeMaterialization.next_gate, 'full-suite-repair-child-handoff');
         assert.match(beforeMaterialization.reason, /materialization artifact is missing/);
+    });
+
+    it('routes one materialized repair child without requiring or claiming decomposition', () => {
+        const repoRoot = makeTempRepo();
+        const { preflightPath, fullSuitePath } = seedExhaustedTimeout(repoRoot);
+        const childTaskId = `${TASK_ID}-F1`;
+        writeRepairDecomposition(repoRoot, [childTaskId]);
+        const queuePath = path.join(repoRoot, 'TASK.md');
+        fs.writeFileSync(queuePath, fs.readFileSync(queuePath, 'utf8').replace(`| ${TASK_ID} | TODO |`, `| ${TASK_ID} | IN_PROGRESS |`));
+        const materialized = materializeFullSuiteRepairTask({ repoRoot, taskId: TASK_ID, preflightPath,
+            fullSuiteArtifactPath: fullSuitePath });
+        assert.equal(materialized.status, 'MATERIALIZED', materialized.output_lines.join('\n'));
+        const parent = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(parent.next_gate, 'child-task', parent.reason);
+        assert.match(parent.commands[0].command, new RegExp(`next-step "${childTaskId}"`));
+        assert.match(fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8'), /SPLIT_REQUIRED/u);
+        assert.equal(resolveNextStep({ taskId: childTaskId, repoRoot }).next_gate, 'enter-task-mode');
+        const taskPath = path.join(repoRoot, 'TASK.md');
+        fs.writeFileSync(taskPath, fs.readFileSync(taskPath, 'utf8').split('\n').map(line =>
+            parseTaskMdTableRow(line)[0]?.trimmed === childTaskId ? replaceTaskMdTableCell(line, 1, ' DONE ')! : line).join('\n'));
+        const completed = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(completed.next_gate, 'restore-full-suite-repair-wip', completed.reason);
     });
 
     it('allows child task startup only after the multi-child handoff is materialized', () => {

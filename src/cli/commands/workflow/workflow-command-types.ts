@@ -123,6 +123,7 @@ export interface WorkflowSetResult extends WorkflowCommandResultBase {
     changed_fields: string[];
     noop_fields: string[];
     audit_path: string | null;
+    task_test_selection_command?: string;
     protected_manifest_path: string | null;
 }
 

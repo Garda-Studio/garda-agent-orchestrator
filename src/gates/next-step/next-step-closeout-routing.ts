@@ -39,6 +39,7 @@ export interface FullSuiteCloseoutOptions {
     placement: string;
     configPath: string;
     commandText: string;
+    testSelectionRoute?: CloseoutRoutingRoute | null;
     timeoutForecastLine: string | null;
     command: CloseoutRoutingCommand;
 }
@@ -80,6 +81,7 @@ export interface PostReviewCloseoutRouteState {
     fullSuitePlacement: string;
     fullSuiteConfigPath: string;
     fullSuiteCommandText: string;
+    fullSuiteTestSelectionRoute?: CloseoutRoutingRoute | null;
     fullSuiteTimeoutForecastLine: string | null;
     fullSuiteCommand: string;
     projectMemoryRequired: boolean;
@@ -137,6 +139,7 @@ export function resolvePostReviewCloseoutRouteFromState(
             placement: state.fullSuitePlacement,
             configPath: state.fullSuiteConfigPath,
             commandText: state.fullSuiteCommandText + ". " + TASK_TEST_SELECTION_GUIDANCE,
+            testSelectionRoute: state.fullSuiteTestSelectionRoute,
             timeoutForecastLine: state.fullSuiteTimeoutForecastLine,
             command: closeoutCommand(
                 state.fullSuiteNotRequiredForDocsOnly ? 'Record full-suite not required' : 'Run full-suite validation',
@@ -182,6 +185,9 @@ export function resolvePostReviewCloseoutRoute(
                     commands: [options.requiredReviews.command]
                 },
             'full-suite-validation': () => {
+                if (!options.fullSuite.notRequiredForDocsOnly && options.fullSuite.testSelectionRoute) {
+                    return options.fullSuite.testSelectionRoute;
+                }
                 if (options.fullSuite.gatePassed) {
                     return null;
                 }

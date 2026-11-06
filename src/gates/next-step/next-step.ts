@@ -1,4 +1,8 @@
-import { getFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
+import { recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
+import { getChangedTestPaths, getExcludedTestPaths, formatFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
+import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_SELECTION } from '../full-suite/task-full-suite-config';
+import { taskTestExecutionProofSatisfied } from '../full-suite/task-test-execution-proof';
+import { buildTaskTestSelectionCommand, resolveTestSelectionRoute, resolveOutOfScopeFullSuiteRoute } from './next-step-full-suite-routing';
 import { withInvocationGitReadObservation } from '../../core/invocation-git-observation';
 import { withInvocationReadObservation } from '../../core/invocation-read-observation';
 import { countNextStepWork, countNextStepArrayCopy, measureNextStepPhase, withNextStepMeasurement } from '../../core/next-step-measurement';
@@ -92,6 +96,7 @@ import {
 } from '../full-suite/full-suite-repair-task';
 import {
     findFullSuiteRepairChildHandoffState,
+    isBlockingOutOfScopeFullSuiteFailure,
     resolveFullSuiteRepairDecompositionState
 } from '../full-suite/full-suite-repair-decomposition';
 import {
@@ -343,6 +348,7 @@ import {
 import {
     materializeSplitRequiredLatch,
     readSplitRequiredLatchEvidence,
+    hasFullSuiteRepairRestoreClearedEvidence,
     sanitizeScopeBudgetGuardSummary,
 } from './next-step-split-required-latch';
 import {
@@ -532,7 +538,7 @@ export type NextStepFullSuiteSummary = {
     command: string;
     placement: FullSuiteValidationPlacement;
     config_path: string;
-    config_source: 'effective_workflow_config';
+    config_source: 'effective_workflow_config' | 'task_test_selection';
 } | {
     enabled: null;
     command: null;
@@ -2998,8 +3004,9 @@ export function resolveNextStepDecisionRoute(
         timelineBoundReviewDependencyGraph ?? frozenReviewDependencyGraph,
         !!frozenReviewPolicy && hasCurrentReviewDependencyGraphContract(frozenReviewPolicy)
     );
+    const taskFullSuite = loadTaskFullSuiteConfig(repoRoot, taskId);
     const fullSuiteConfig = bindFullSuiteValidationBarrier(
-        loadFullSuiteValidationConfig(repoRoot),
+        taskFullSuite.config,
         reviewDependencyGraph
     );
     const fullSuiteTimeoutForecast = fullSuiteConfig.enabled
@@ -3030,13 +3037,17 @@ export function resolveNextStepDecisionRoute(
         summary,
         repoRoot
     );
-    const fullSuiteCurrentArtifactMatchesConfig = !fullSuiteConfig.enabled
+    const fullSuiteCurrentArtifactMatchesConfig = (taskFullSuite.selection.status === 'current' || fullSuiteNotRequiredForCurrentScope) && (!fullSuiteConfig.enabled
         || (
             readinessArtifacts.fullSuiteValidation != null
             && readinessArtifacts.fullSuiteValidation.enabled === true
             && String(readinessArtifacts.fullSuiteValidation.command || '').trim() === fullSuiteConfig.command
             && String(readinessArtifacts.fullSuiteValidation.placement || '').trim() === fullSuiteConfig.placement
-        );
+            // Successful execution proof must never hide a failed run or its remediation route.
+            && (readinessArtifacts.fullSuiteValidation.status === 'FAILED'
+                || taskTestExecutionProofSatisfied(fullSuiteConfig.command, taskFullSuite.selection.targets,
+                    readinessArtifacts.fullSuiteValidation.task_test_execution_proof))
+        ));
     const fullSuiteCurrentArtifactMatchesCycleAndConfig = fullSuiteCurrentArtifactMatchesCycle
         && fullSuiteCurrentArtifactMatchesConfig;
     const semanticFullSuiteReusable = isFullSuiteSatisfiedBySemanticCycleResume({
@@ -3065,7 +3076,8 @@ export function resolveNextStepDecisionRoute(
         fullSuiteCurrentArtifactMatchesCycleAndConfig,
         fullSuiteLifecycleGatePassed
     );
-    const fullSuiteGatePassed = semanticFullSuiteReusable
+    const fullSuiteGatePassed = !fullSuiteNotRequiredForCurrentScope && fullSuiteConfig.enabled && taskFullSuite.selection.status !== 'current'
+        ? false : semanticFullSuiteReusable
         ? true
         : fullSuiteNotRequiredForDocsOnly
         ? hasAcceptedDocsOnlyFullSuiteSkipArtifact(
@@ -3084,7 +3096,7 @@ export function resolveNextStepDecisionRoute(
         command: fullSuiteConfig.command,
         placement: fullSuiteConfig.placement,
         config_path: toRepoDisplayPath(repoRoot, resolveWorkflowConfigPath(repoRoot)),
-        config_source: 'effective_workflow_config',
+        config_source: taskFullSuite.selection.status === 'current' ? 'task_test_selection' : 'effective_workflow_config',
         recommended_timeout_seconds: fullSuiteTimeoutForecast?.recommended_timeout_seconds ?? null,
         timeout_forecast_note: fullSuiteTimeoutForecastLine,
         performance_guidance_note: formatFullSuitePerformanceGuidance(fullSuiteConfig.command),
@@ -3474,7 +3486,7 @@ export function resolveNextStepDecisionRoute(
         status: route.status,
         nextGate: route.nextGate,
         title: route.title,
-        reason: route.reason,
+        reason: route.reason + (route.status === 'DONE' ? ' ' + recordedOutOfScopeNotice(repoRoot, taskId) : ''),
         commands: route.commands,
         missingArtifacts: route.missingArtifacts ?? resultBase.missingArtifacts,
         presentArtifacts: route.presentArtifacts ?? coreArtifacts.present,
@@ -3648,10 +3660,10 @@ export function resolveNextStepDecisionRoute(
             return {
                 status: 'BLOCKED',
                 nextGate: 'full-suite-repair-child-handoff',
-                title: 'Complete the multi-child full-suite repair handoff before executing this child.',
+                title: 'Complete the linked full-suite repair handoff before executing this child.',
                 reason:
                     `Repair child ${taskId} is linked from parent ${repairChildHandoff.parent_task_id}, but its authenticated ` +
-                    `two-or-more-child decomposition handoff is not current. ${reason} ` +
+                    `one-or-more-child repair handoff is not current. ${reason} ` +
                     'Do not enter task mode, classify, compile, review, or complete the repair child until the parent materializes the validated handoff.',
                 commands: [
                     buildCommand(
@@ -4894,9 +4906,47 @@ export function resolveNextStepDecisionRoute(
             commands: [{ label: 'Bind current audited no-op', command: auditedNoOpCommand }]
         });
     }
+    const changedTestsScope = Array.isArray(preflight?.changed_files) ? preflight.changed_files.map(String) : [];
+    const fullSuiteSelectionRequired = fullSuiteConfig.enabled && !fullSuiteNotRequiredForCurrentScope;
+    const changedTests = fullSuiteSelectionRequired ? getChangedTestPaths(repoRoot, changedTestsScope) : [];
+    const excludedTests = fullSuiteSelectionRequired
+        ? getExcludedTestPaths(repoRoot, fullSuiteConfig.command, changedTests) : [];
+    const selectionPolicy = isPlainRecord(workflowConfigRecord?.task_test_selection)
+        ? workflowConfigRecord.task_test_selection : null;
+    const requireSelectionConfirmation = selectionPolicy?.require_operator_confirmation === true;
+    const selectionRouteOptions = {
+        testSelectionViolations: taskFullSuite.selection.status === 'stale'
+            ? [STALE_TASK_TEST_SELECTION] : taskFullSuite.selection.status === 'missing'
+                ? [MISSING_TASK_TEST_SELECTION] : formatFullSuiteTestSelectionViolations(excludedTests),
+        testSelectionCommand: buildTaskTestSelectionCommand(cliPrefix, taskId,
+            changedTests, requireSelectionConfirmation,
+            loadFullSuiteValidationConfig(repoRoot).command),
+        testSelectionRequiresConfirmation: requireSelectionConfirmation
+    };
+    const fullSuiteRepairTaskCommand =
+        `${cliPrefix} gate materialize-full-suite-repair-task --task-id "${taskId}" --preflight-path "${preflightCommandPath}" --full-suite-artifact-path "${toRepoDisplayPath(repoRoot, readinessArtifacts.paths.fullSuiteValidationPath)}" --repo-root "."`;
+    const failureArtifact = readinessArtifacts.fullSuiteValidation;
+    const restoredOutOfScopeRepair = failureArtifact && fullSuiteCurrentArtifactMatchesCycleAndConfig
+        && isBlockingOutOfScopeFullSuiteFailure(failureArtifact) && (() => {
+            const latchEvidence = readSplitRequiredLatchEvidence({ reviewsRoot, eventsRoot, taskId });
+            return hasFullSuiteRepairRestoreClearedEvidence({ eventsRoot, taskId, latchEvidence })
+                && readFullSuiteRepairTaskMaterializationEvidence({ repoRoot, reviewsRoot, taskId,
+                    fullSuiteArtifactPath: readinessArtifacts.paths.fullSuiteValidationPath, childTaskId: null }).materialized;
+        })();
+    const outOfScopeFailure = failureArtifact && fullSuiteCurrentArtifactMatchesCycleAndConfig && isBlockingOutOfScopeFullSuiteFailure(failureArtifact)
+        ? {
+            refs: Array.isArray(failureArtifact.out_of_scope_failure_refs)
+                ? failureArtifact.out_of_scope_failure_refs.map(String)
+                : Array.isArray(failureArtifact.failure_chunks) ? failureArtifact.failure_chunks.flat().map(String) : [],
+            repairCommand: fullSuiteRepairTaskCommand,
+            narrowCommand: buildTaskTestSelectionCommand(cliPrefix, taskId,
+                [...new Set([...changedTests, ...taskFullSuite.selection.targets])],
+                requireSelectionConfirmation, fullSuiteConfig.command),
+            ...(restoredOutOfScopeRepair ? { restoredRepairValidationCommand: fullSuiteCommand } : {}),
+            widenScopeCommand: buildEnterTaskModeCommand(repoRoot, cliPrefix, taskId, taskEntry,
+                defaultExecutionProvider, taskMode, undefined, [...changedTestsScope, '<operator-approved repair source path>'])
+        } : null;
     const resolveFullSuiteLifecycleRoute = () => {
-        const fullSuiteRepairTaskCommand =
-            `${cliPrefix} gate materialize-full-suite-repair-task --task-id "${taskId}" --preflight-path "${preflightCommandPath}" --full-suite-artifact-path "${toRepoDisplayPath(repoRoot, readinessArtifacts.paths.fullSuiteValidationPath)}" --repo-root "."`;
         const fullSuiteRunMarkerRecoveryCommand =
             `${cliPrefix} gate full-suite-run-marker-recovery --task-id "${taskId}" --preflight-path "${preflightCommandPath}" --repo-root "."`;
         const fullSuiteRunMarkerCleanupCommand =
@@ -4921,9 +4971,8 @@ export function resolveNextStepDecisionRoute(
             targetedDiagnosticRetryReason: fullSuiteTargetedDiagnosticEvidence.reason,
             configPath: fullSuiteSummary.config_path,
             commandText: fullSuiteConfig.command,
-            testSelectionViolations: fullSuiteConfig.enabled && !fullSuiteNotRequiredForCurrentScope
-                ? getFullSuiteTestSelectionViolations(repoRoot, fullSuiteConfig.command,
-                    Array.isArray(preflight?.changed_files) ? preflight.changed_files.map(String) : []) : [],
+            ...selectionRouteOptions,
+            outOfScopeFailure,
             timeoutForecastLine: fullSuiteTimeoutForecastLine,
             command: fullSuiteCommand,
             runMarkerRecoveryCommand: fullSuiteRunMarkerRecoveryCommand,
@@ -6154,6 +6203,7 @@ export function resolveNextStepDecisionRoute(
             fullSuitePlacement: fullSuiteConfig.placement,
             fullSuiteConfigPath: fullSuiteSummary.config_path,
             fullSuiteCommandText: fullSuiteConfig.command,
+            fullSuiteTestSelectionRoute: resolveTestSelectionRoute(selectionRouteOptions) ?? resolveOutOfScopeFullSuiteRoute(outOfScopeFailure),
             fullSuiteTimeoutForecastLine,
             fullSuiteCommand,
             projectMemoryRequired: projectMemoryEvidence.required,
@@ -6187,7 +6237,7 @@ export function resolveNextStepDecisionRoute(
         status: postReviewDecision.status,
         nextGate: postReviewDecision.nextGate,
         title: postReviewDecision.title,
-        reason: postReviewDecision.reason,
+        reason: postReviewDecision.reason + (postReviewDecision.status === 'DONE' ? ' ' + recordedOutOfScopeNotice(repoRoot, taskId) : ''),
         commands: postReviewDecision.commands
     });
 

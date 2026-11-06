@@ -289,7 +289,8 @@ export function buildEnterTaskModeCommand(
     taskEntry: TaskQueueEntry | null,
     provider: string | null,
     taskMode: Record<string, unknown> | null = null,
-    unapprovedActiveTaskOwners?: readonly string[]
+    unapprovedActiveTaskOwners?: readonly string[],
+    scopeUpgradeFiles?: readonly string[]
 ): string {
     const requestedDepth = taskMode
         ? resolveDefaultDepthFromTaskMode(taskMode)
@@ -318,10 +319,10 @@ export function buildEnterTaskModeCommand(
         }
     }
     const owners = unapprovedActiveTaskOwners ?? findUnapprovedActiveImplementationOwners(repoRoot, taskId);
-    if (owners.length > 0) {
+    if (owners.length > 0 || scopeUpgradeFiles) {
         for (const owner of owners) parts.push(`--allow-active-task ${quoteCommandValue(owner)}`);
-        const plannedFiles = Array.isArray(taskMode?.planned_changed_files)
-            ? taskMode.planned_changed_files.map(String) : [];
+        const plannedFiles = [...new Set([...(Array.isArray(taskMode?.planned_changed_files)
+            ? taskMode.planned_changed_files.map(String) : []), ...scopeUpgradeFiles ?? []])];
         for (const file of plannedFiles.length > 0 ? plannedFiles : ['<task-owned-file>']) {
             parts.push(`--planned-changed-file ${quoteCommandValue(file)}`);
         }

@@ -1,5 +1,7 @@
 import * as fs from 'node:fs';
 import { getFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
+import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_SELECTION } from '../full-suite/task-full-suite-config';
+import { taskTestExecutionProofSatisfied } from '../full-suite/task-test-execution-proof';
 import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { inspectFullSuiteReports, type FullSuiteReportAttempt } from '../full-suite/full-suite-report-evidence';
@@ -11,7 +13,6 @@ import { inspectTaskEventFile } from '../../gate-runtime/task-events';
 import { readAuthenticatedCompileReplay } from '../review/review-artifact-recovery';
 import { readReviewValidationBytes } from './review-validation-invocation';
 import {
-    loadFullSuiteValidationConfig,
     type FullSuiteValidationResult
 } from '../full-suite/full-suite-validation';
 import {
@@ -334,7 +335,7 @@ export function getReviewContextFullSuiteValidationViolations(options: {
         preflightPath: options.preflightPath,
         preflightSha256: options.preflightSha256
     });
-    const currentConfig = loadFullSuiteValidationConfig(options.repoRoot);
+    const currentConfig = loadTaskFullSuiteConfig(options.repoRoot, options.taskId).config;
     const reviewContext = asPlainRecord(options.reviewContext);
     const rawContextEvidence = asPlainRecord(reviewContext?.full_suite_validation);
     const currentRequiresPreReviewBinding = currentEvidence?.required_for_review === true;
@@ -357,7 +358,7 @@ export function getReviewContextFullSuiteValidationViolations(options: {
     }
     if (currentRequiresPreReviewBinding && currentEvidence.command !== currentConfig.command) {
         currentEvidenceFailures.push(
-            `current full-suite command '${currentEvidence.command || 'missing'}' does not match workflow-config command '${currentConfig.command || 'missing'}'`
+            `current full-suite command '${currentEvidence.command || 'missing'}' does not match effective task command '${currentConfig.command || 'missing'}'`
         );
     }
     if (currentRequiresPreReviewBinding && currentEvidence.enabled !== currentConfig.enabled) {
@@ -468,7 +469,7 @@ export function getReviewContextFullSuiteValidationViolations(options: {
     }
     if (contextEvidence.command !== currentConfig.command) {
         staleReasons.push(
-            `context full-suite command '${contextEvidence.command || 'missing'}' does not match workflow-config command '${currentConfig.command || 'missing'}'`
+            `context full-suite command '${contextEvidence.command || 'missing'}' does not match effective task command '${currentConfig.command || 'missing'}'`
         );
     }
     if (contextEvidence.placement !== currentConfig.placement) {
@@ -489,7 +490,8 @@ export function getReviewContextFullSuiteValidationViolations(options: {
 }
 
 export function buildFullSuiteValidationEvidence(options: FullSuiteValidationEvidenceOptions): ReviewContextFullSuiteValidationEvidence | null {
-    const fullSuiteValidationConfig = loadFullSuiteValidationConfig(options.repoRoot);
+    const taskFullSuite = loadTaskFullSuiteConfig(options.repoRoot, options.taskId);
+    const fullSuiteValidationConfig = taskFullSuite.config;
     const shouldRenderEvidence = fullSuiteValidationConfig.enabled === true || options.reviewType === 'test';
     if (!shouldRenderEvidence) {
         return null;
@@ -634,8 +636,15 @@ export function buildFullSuiteValidationEvidence(options: FullSuiteValidationEvi
         if (cycleBindingValid && !docsOnlyExemption) {
             const preflight = asPlainRecord(JSON.parse(readReviewValidationBytes(options.preflightPath).toString('utf8')));
             const tests = Array.isArray(preflight?.changed_files) ? preflight.changed_files.map(String) : [];
-            const exclusions = getFullSuiteTestSelectionViolations(options.repoRoot, fullSuiteValidationConfig.command, tests);
+            const exclusions = taskFullSuite.selection.status === 'stale' ? [STALE_TASK_TEST_SELECTION]
+                : taskFullSuite.selection.status === 'missing' ? [MISSING_TASK_TEST_SELECTION]
+                : String(raw.command || '').trim() !== fullSuiteValidationConfig.command
+                    ? ['Full-suite artifact command does not match the current task command.']
+                    : getFullSuiteTestSelectionViolations(options.repoRoot, fullSuiteValidationConfig.command, tests);
             if (exclusions.length) { cycleBindingValid = false; mismatchReason = exclusions.join(' '); }
+            if (!taskTestExecutionProofSatisfied(fullSuiteValidationConfig.command, taskFullSuite.selection.targets, raw.task_test_execution_proof)) {
+                cycleBindingValid = false; mismatchReason = 'Maven target execution proof is missing or invalid; rerun full-suite validation for fresh Surefire/Failsafe reports.';
+            }
         }
         const reports = ['PASSED', 'WARNED'].includes(String(raw.status))
             ? inspectFullSuiteReports({ repoRoot: options.repoRoot, taskId: String(options.taskId),

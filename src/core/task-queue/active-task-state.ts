@@ -4,6 +4,7 @@ import * as path from 'node:path';
 
 import { assertValidTaskId } from '../../gate-runtime/task-events-helpers';
 import { parseCanonicalActiveTaskQueue } from '../task-md-table';
+import { isPlainRecord } from '../records';
 import { readTaskQueueStatusToken } from './task-queue-status';
 
 export * from './task-queue-status';
@@ -59,6 +60,14 @@ const RUNTIME_RECOVERY_EVENTS = new Set([
     'REVIEW_PHASE_STARTED'
 ]);
 
+function isRestoredRepairParent(event: Record<string, unknown>, taskId: string): boolean {
+    if (event.event_type !== 'FULL_SUITE_REPAIR_WIP_RESTORED' || event.outcome !== 'PASS' || event.task_id !== taskId
+        || !isPlainRecord(event.details) || !isPlainRecord(event.details.parent_status_sync)) return false;
+    const resume = event.details.parent_status_sync;
+    return resume.task_id === taskId && resume.next_status === 'IN_PROGRESS'
+        && ['updated', 'already_synced'].includes(String(resume.outcome));
+}
+
 export function collectRuntimeTaskState(bundleRoot: string): RuntimeTaskState {
     const activeTaskIds = new Set<string>();
     const ambiguousTaskIds = new Set<string>();
@@ -110,7 +119,7 @@ export function collectRuntimeTaskState(bundleRoot: string): RuntimeTaskState {
                         hasLifecycleEvidence = true;
                         latestEventSequence += 1;
                     }
-                    if (RUNTIME_RECOVERY_EVENTS.has(eventType)) {
+                    if (RUNTIME_RECOVERY_EVENTS.has(eventType) || isRestoredRepairParent(parsed, taskId)) {
                         latestRestartSequence = latestEventSequence;
                     }
                     if (eventType === 'COMPLETION_GATE_PASSED') {

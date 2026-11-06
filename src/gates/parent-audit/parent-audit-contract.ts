@@ -28,6 +28,12 @@ function readDecompositionEvent(events: Record<string, unknown>[]) {
             && isPlainRecord(event.details) && event.details.decision === 'split-required'));
 }
 
+export function hasFullSuiteRepairParentHandoff(root: string, taskId: string): boolean {
+    const event = readDecompositionEvent(readParentEvents(root, taskId));
+    return event?.event_type === 'SPLIT_REQUIRED_LATCHED'
+        && isPlainRecord(event.details) && event.details.guard_kind === 'full_suite_repair';
+}
+
 export function hasBoundParentCompletionPolicy(root: string, taskId: string): boolean {
     const declared = ['strict-decomposition-decision', 'split-required'].some(kind => {
         const bytes = readTransactionBytes(root, joinOrchestratorPath(root, `runtime/reviews/${taskId}-${kind}.json`));
@@ -184,10 +190,14 @@ export function registerParentCompletionContract(root: string, taskId: string, o
         const { entries } = readParentQueue(root), parent = entries.get(taskId);
         if (!parent) throw new Error('Parent task is missing.');
         const children = extractExplicitLinkedChildTaskIds(parent.notes, entries.keys(), taskId);
-        if (children.length < 2 || children.some(id => !entries.has(id))) throw new Error('Parent requires a complete explicit child graph.');
         const events = readParentEvents(root, taskId);
         const entry = [...events].reverse().find(event => event.event_type === 'TASK_MODE_ENTERED');
         const split = readDecompositionEvent(events);
+        const repairHandoff = split?.event_type === 'SPLIT_REQUIRED_LATCHED'
+            && isPlainRecord(split.details) && split.details.guard_kind === 'full_suite_repair';
+        if (children.length < (repairHandoff ? 1 : 2) || children.some(id => !entries.has(id))) {
+            throw new Error('Parent requires a complete explicit child graph.');
+        }
         if (split && entry && events.indexOf(split) < events.indexOf(entry)) throw new Error('Native decomposition belongs to an earlier task cycle.');
         const kind = split ? split.event_type === 'SPLIT_REQUIRED_LATCHED' ? 'guard' : 'strict' : 'manual';
         let policy: ParentCompletionPolicy, compatibility = false;

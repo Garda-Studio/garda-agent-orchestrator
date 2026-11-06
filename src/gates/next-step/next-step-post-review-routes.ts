@@ -1,3 +1,4 @@
+import { recordedOutOfScopeFollowUpViolations } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { resolveRestartTaskIntent } from '../review-context/review-context-task-criteria-binding';
 import * as path from 'node:path';
 import { buildCoherentCycleRestartCommand } from '../completion/completion-reporting';
@@ -349,6 +350,14 @@ function resolveGroupedFollowUpDecisionRoute(
     authorshipDefaults: Record<string, boolean>
 ): PostReviewRoute | null {
     const allRequiredReviewLanesSatisfied = Object.values(authorshipDefaults).every(Boolean);
+    if (allRequiredReviewLanesSatisfied
+        && recordedOutOfScopeFollowUpViolations(options.repoRoot, options.taskId).length) {
+        return { status: 'BLOCKED', nextGate: 'materialize-review-follow-up-tasks',
+            title: 'Materialize recorded out-of-scope failures.',
+            reason: 'Create and verify the recorded failure follow-up before closeout, independently of review lanes and review follow-up policy.',
+            commands: [buildCommand('Materialize recorded failure follow-up',
+                `${options.cliPrefix} gate materialize-review-follow-up-tasks --task-id "${options.taskId}" --review-type recorded-out-of-scope --repo-root "."`)] };
+    }
     const state = allRequiredReviewLanesSatisfied
         ? options.reviewStates.find((candidate) => (
             candidate.reviewFollowUpMaterializationMode === 'grouped_by_parent'
