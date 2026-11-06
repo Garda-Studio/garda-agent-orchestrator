@@ -1920,7 +1920,9 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         fs.writeFileSync(timelinePath, `${timelineLines.join('\n')}\n`, 'utf8');
         const corruptedTimelineResult = resolveNextStep({ taskId: TASK_ID, repoRoot });
         assert.equal(corruptedTimelineResult.status, 'BLOCKED');
-        assert.equal(corruptedTimelineResult.next_gate, 'restart-review-cycle');
+        // A tampered authenticated event blocks every append, so no restart can run; the operator restores history.
+        assert.equal(corruptedTimelineResult.next_gate, 'task-reset');
+        assert.match(corruptedTimelineResult.reason, /fails integrity.*restore the authentic timeline/su);
         assert.doesNotMatch(corruptedTimelineResult.title, /Recover failed 'code' delegated reviewer launch/);
         assert.ok(corruptedTimelineResult.commands.every((entry) => !entry.command.includes('record-review-result')));
     });
