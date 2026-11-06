@@ -106,7 +106,8 @@ describe('gates/next-step review cycle guard config', () => {
         assert.equal(result.next_gate, 'workflow-config-validation');
         assert.ok(result.reason.includes('workflow-config.scope_budget_guard.action'));
         assert.ok(result.commands[0].command.includes('workflow validate'));
-        assert.equal(result.full_suite_validation.config_source, 'effective_workflow_config');
+        // Without a current task selection the configured command is only a reference to narrow from.
+        assert.equal(result.full_suite_validation.config_source, 'project_command_reference');
         assert.equal(result.full_suite_validation.command, 'npm test');
         assert.equal(preflightPath.endsWith(`${TASK_ID}-preflight.json`), true);
     });

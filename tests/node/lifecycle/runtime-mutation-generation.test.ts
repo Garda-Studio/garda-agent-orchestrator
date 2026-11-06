@@ -417,7 +417,9 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // directory walk inspects the bound chain before each creation instead of before each component, the temporary file is
 // inspected once before the identity check unless a mode copy needs it, and the update snapshot skips copying bundle
 // items that the sync backup replaces right afterwards (createRollbackSnapshot stays inside its generation journal).
-const BOUNDED_MUTATION_SURFACE_SHA256 = '6b31a6932f5dba958fdd2ec54a916710832cf56b04fd3055d4925be0478c6b15';
+// 2026-11-06 read-reuse audit: review-artifacts.ts only shares already admitted bytes and their hash with other readers
+// of the same identity-checked file; no writer, journal owner or mutation edge changes.
+const BOUNDED_MUTATION_SURFACE_SHA256 = 'ec7daddd4fbb627064da7c3ede7c2fb1cf274fc3a61925545f984111574e7791';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',
