@@ -344,7 +344,11 @@ export function resolveTaskTestSelectionAuthority(
         if (failure?.record?.actor !== 'gate' || failure.record.outcome !== 'FAIL'
             || !isPlainRecord(details) || !Array.isArray(details.out_of_scope_failure_refs)
             || !details.out_of_scope_failure_refs.length || typeof details.artifact_path !== 'string') {
-            fail('AUDIT_AND_BLOCK unresolved failure lacks authenticated out-of-scope artifact evidence; use repair or approved scope widening.');
+            fail(`the unresolved failure of '${blockedCommand}' has no authenticated out-of-scope failure references `
+                + '(for example it was recorded by an older Garda), so narrowing cannot prove that only unrelated tests are dropped. '
+                + `Select '${blockedCommand}' again for this task and rerun full-suite-validation through next-step: the current run `
+                + 'records which failures are outside the task, after which a narrowed selection is accepted and those failures '
+                + 'go to the grouped follow-up task. Use repair or approved scope widening only for failures inside the task.');
         }
         const failureIndex = entries.indexOf(failure!);
         const cycle = [...entries.slice(0, failureIndex)].reverse().find(entry => entry.record?.event_type === 'TASK_MODE_ENTERED');
