@@ -73,8 +73,8 @@ const loseLatestSnapshot = (root: string, lane: string) => {
     remove(path.resolve(root, snapshot));
 };
 
-function policyChange(id: string, step: number, gate: string, route: string, extra: Partial<WalkScenario> = {}): WalkScenario {
-    const injection: SweepInjection = { seed: SEED, baseline: 'clean-pass', step, gate, disturbances: [{ kind: 'change-policy' }] };
+function policyChange(id: string, gate: string, route: string, extra: Partial<WalkScenario> = {}): WalkScenario {
+    const injection: SweepInjection = { seed: SEED, baseline: 'clean-pass', step: -1, gate, checkpoint: { lane: 'code' }, disturbances: [{ kind: 'change-policy' }] };
     return { ...CLEAN, id, injection, disturbanceReason: 'Change the task profile review policy at ' + gate + '.',
         expectedRoutes: [NEXT + route, NEXT + 'next-step-startup-routing.ts:411:16', NEXT + 'next-step-pre-review-routing.ts:285:16'], ...extra };
 }
@@ -279,7 +279,7 @@ export const ROUTE_CLOSURE_WALK_SCENARIOS: readonly WalkScenario[] = [
     guardedReusedSnapshotLoss(),
     // A policy change while a reviewer is working: finish and record it on its frozen context, then adopt; passed
     // reviews on unchanged code are kept (the standalone checks are in synthetic-policy-reuse.test.ts).
-    policyChange('coverage-policy-change-delegated-review', 18, 'complete-reviewer-launch', 'next-step.ts:4079:65'),
-    policyChange('coverage-policy-change-unrecorded-review', 19, 'record-review-result', 'next-step.ts:4081:24'),
-    policyChange('coverage-policy-change-unattested-review', 19, 'record-review-invocation', 'next-step.ts:4080:65', { separateReviewInvocation: true })
+    policyChange('coverage-policy-change-delegated-review', 'complete-reviewer-launch', 'next-step.ts:4079:65'),
+    policyChange('coverage-policy-change-unrecorded-review', 'record-review-result', 'next-step.ts:4081:24'),
+    policyChange('coverage-policy-change-unattested-review', 'record-review-invocation', 'next-step.ts:4080:65', { separateReviewInvocation: true })
 ];

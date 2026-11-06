@@ -1920,6 +1920,11 @@ export async function runNodeFoundationTests(): Promise<number> {
     } = splitForwardedTestArgs(forwardedArgs);
     suiteShardTimeoutMs = requestedShardTimeoutMs;
     const selectedTestFiles = resolveSelectedTestFiles(buildResult, compiledTestFiles, fileTargets);
+    // Explicit long walks have durable progress and may run for days. Keep the heartbeat,
+    // but impose no default idle deadline; the existing CLI/env overrides still win.
+    if (suiteShardTimeoutMs === null && selectedTestFiles.some(file => /synthetic-navigator-walk\.test\.js$/u.test(file))
+        && (process.env.GARDA_SYNTHETIC_WALK_LEVEL && process.env.GARDA_SYNTHETIC_WALK_LEVEL !== 'sample'
+            || process.env.GARDA_SYNTHETIC_WALK_ONLY || process.env.GARDA_SYNTHETIC_WALK_DISTURBANCE)) suiteShardTimeoutMs = 0;
     const telemetryPath = resolveDurationTelemetryPath(buildResult.repoRoot, requestedDurationFile);
     const telemetry = readTestDurationTelemetry(telemetryPath);
     const partialTestSelectionOption = findPartialTestSelectionOption(optionArgs);

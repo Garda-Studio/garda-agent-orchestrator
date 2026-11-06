@@ -10,6 +10,7 @@ import { readImmutableValidationEventSnapshot } from '../../../src/gates/project
 import { runIntermediateCommandCommand } from '../../../src/cli/commands/gates';
 import { handleGate } from '../../../src/cli/commands/gate-command';
 import { captureWalkOutput } from './engine/walk-output';
+import type { SweepInjection } from './engine/walk-sweep';
 
 test('coverage policy-change checkpoints each keep one code and one test review', { timeout: 7200000 }, async () => {
     const scenarios = WALK_SCENARIOS.filter(scenario => scenario.id.startsWith('coverage-policy-change-'));
@@ -45,18 +46,21 @@ function changeLane(repoRoot: string, lane: string) {
     fs.writeFileSync(file, JSON.stringify(profiles, null, 2) + '\n');
 }
 
-for (const [injectionStep, injectionGate] of [[20, 'complete-reviewer-launch'], [21, 'record-review-result'],
-    [24, 'prepare-reviewer-launch']] as const)
-test(`policy adoption at step ${injectionStep} carries focused execution and passed review through coherent-cycle recovery`, { timeout: 7200000 }, async () => {
+// Quality-checklist preparation can add a step; gate/lane checkpoints follow the actual lifecycle.
+for (const [injectionGate, injectionLane] of [['complete-reviewer-launch', 'code'], ['record-review-result', 'code'],
+    ['prepare-reviewer-launch', 'security']] as const)
+test(`policy adoption at ${injectionGate}/${injectionLane} carries focused execution and passed review through coherent-cycle recovery`, { timeout: 7200000 }, async () => {
     const base = WALK_SCENARIOS.find(scenario => scenario.id === 'security-refactor-pass');
     assert.ok(base);
     const template = await createWalkTemplate(path.resolve('.'));
+    const injection: SweepInjection = { seed: 1785881697, baseline: base.id, step: -1, gate: injectionGate,
+        checkpoint: { lane: injectionLane }, disturbances: [{ kind: 'change-policy' }] };
     let inspectedFrozenEvidence = false;
     let checkedNewLaunch = false;
     try {
         const result = await walkTask(template, { ...base, id: 'focused-validation-policy-change',
             execute: async (repoRoot, step) => {
-                if (injectionStep === 24 && !checkedNewLaunch && step.index >= 24) {
+                if (injectionGate === 'prepare-reviewer-launch' && !checkedNewLaunch && injection.step >= 0 && step.index >= injection.step) {
                     const preflight = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews/T-WALK-preflight.json');
                     if (validatePreflightForReview(preflight, 'T-WALK').errors.some(error => error.includes('policy inputs changed'))) {
                         checkedNewLaunch = true;
@@ -81,12 +85,11 @@ test(`policy adoption at step ${injectionStep} carries focused execution and pas
                     'the started reviewer retains its authenticated frozen validation obligations');
                 return false;
             },
-            injection: { seed: 1785881697, baseline: base.id, step: injectionStep, gate: injectionGate,
-                disturbances: [{ kind: 'change-policy' }] } });
-        if (result.outcome !== 'done') fs.writeFileSync(path.join(os.tmpdir(), `focused-policy-carry-failure-${injectionStep}.json`), JSON.stringify(result, null, 2));
+            injection });
+        if (result.outcome !== 'done') fs.writeFileSync(path.join(os.tmpdir(), `focused-policy-carry-failure-${injectionGate}.json`), JSON.stringify(result, null, 2));
         assert.equal(result.outcome, 'done', result.detail);
-        if (injectionStep === 24) assert.ok(checkedNewLaunch, 'both fresh context and launch must refuse before executable adoption');
-        if (injectionStep !== 24) assert.ok(inspectedFrozenEvidence, 'finish the started review before adoption');
+        if (injectionGate === 'prepare-reviewer-launch') assert.ok(checkedNewLaunch, 'both fresh context and launch must refuse before executable adoption');
+        if (injectionGate !== 'prepare-reviewer-launch') assert.ok(inspectedFrozenEvidence, 'finish the started review before adoption');
         assert.deepEqual(result.sweep?.applied, ['change-policy']);
         assert.ok(!result.steps.some(step => step.gate === 'project-validation-evidence'),
             'adoption and recovery must retain usable authenticated execution evidence');
@@ -128,7 +131,7 @@ test('adoption, rerun, coherent recovery and second adoption finish with passed 
                 }
                 return false;
             },
-            injection: { seed: 1785881697, baseline: base.id, step: 24, gate: 'prepare-reviewer-launch',
+            injection: { seed: 1785881697, baseline: base.id, step: -1, gate: 'prepare-reviewer-launch', checkpoint: { lane: 'security' },
                 disturbances: [{ kind: 'change-policy' }] } });
         fs.writeFileSync(path.join(os.tmpdir(), 'rerun-recovery-second-adoption.json'), JSON.stringify(result, null, 2));
         assert.equal(result.outcome, 'done', result.detail);
@@ -156,14 +159,14 @@ test('an adoption without retained carry authority routes to a real focused reru
                 }
                 return false;
             },
-            injection: { seed: 1785881697, baseline: base.id, step: 24, gate: 'prepare-reviewer-launch',
+            injection: { seed: 1785881697, baseline: base.id, step: -1, gate: 'prepare-reviewer-launch', checkpoint: { lane: 'security' },
                 disturbances: [{ kind: 'change-policy' }] } });
         fs.writeFileSync(path.join(os.tmpdir(), 'legacy-adoption-without-carry.json'), JSON.stringify(result, null, 2));
         assert.ok(removed);
         assert.equal(result.outcome, 'done', result.detail);
         const adoption = result.events.find(event => event.type === 'TASK_MODE_ENTERED' && event.details.review_policy_adoption)!;
         assert.equal((adoption.details.review_policy_adoption as { validation_carry: unknown }).validation_carry, null);
-        assert.ok(result.steps.some(step => step.index > 24 && step.gate === 'run-intermediate-command'),
+        assert.ok(result.steps.some(step => step.index > result.sweep!.step && step.gate === 'run-intermediate-command'),
             'missing historical carry must yield an executable focused-test route');
         assert.equal(result.reviewsByLane.code, 1);
     } finally { fs.rmSync(template, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
@@ -175,7 +178,7 @@ test('a policy change finishes and reuses an already-started reviewer', { timeou
     const template = await createWalkTemplate(path.resolve('.'));
     try {
         const result = await walkTask(template, { ...base, id: 'pending-review-policy-change',
-            injection: { seed: 1785881697, baseline: base.id, step: 18, gate: 'complete-reviewer-launch',
+            injection: { seed: 1785881697, baseline: base.id, step: -1, gate: 'complete-reviewer-launch', checkpoint: { lane: 'code' },
                 disturbances: [{ kind: 'change-policy' }] } });
         assert.equal(result.outcome, 'done', result.detail);
         assert.deepEqual(result.sweep?.applied, ['change-policy']);
@@ -183,7 +186,7 @@ test('a policy change finishes and reuses an already-started reviewer', { timeou
         assert.equal(result.reviewsByLane.test, 1);
         assert.ok(result.events.some(event => event.type === 'REVIEW_RECORDED'
             && event.details.reused_existing_review === true && event.details.review_type === 'code'));
-        const recorded = result.steps.findIndex(step => step.index >= 18 && step.gate === 'record-review-result' && step.exitCode === 0);
+        const recorded = result.steps.findIndex(step => step.index >= result.sweep!.step && step.gate === 'record-review-result' && step.exitCode === 0);
         const adopted = result.steps.findIndex(step => step.gate === 'enter-task-mode' && step.userApproval);
         assert.ok(recorded >= 0 && adopted > recorded, 'record the frozen review before policy adoption');
     } finally {
@@ -197,11 +200,11 @@ test('an approved code-policy change keeps an already recorded custom review', {
     const template = await createWalkTemplate(path.resolve('.'));
     try {
         const result = await walkTask(template, { ...base, id: 'custom-policy-preserves-review', failures: {}, fix: undefined,
-            injection: { seed: 1785881697, baseline: base.id, step: 27, gate: 'build-review-context',
+            injection: { seed: 1785881697, baseline: base.id, step: -1, gate: 'build-review-context', checkpoint: { lane: 'test' },
                 disturbances: [{ kind: 'change-policy' }] } });
         assert.equal(result.outcome, 'done', result.detail);
         assert.deepEqual(result.sweep?.applied, ['change-policy']);
-        assert.ok(result.steps.some(step => step.index < 27 && step.gate === 'record-review-result'
+        assert.ok(result.steps.some(step => step.index < result.sweep!.step && step.gate === 'record-review-result'
             && step.command?.includes('--review-type "custom-quality"') && step.exitCode === 0));
         assert.ok(result.steps.some(step => step.gate === 'enter-task-mode' && step.userApproval));
         assert.equal(result.reviewsByLane['custom-quality'], 1, 'the passed custom lane must not launch again');

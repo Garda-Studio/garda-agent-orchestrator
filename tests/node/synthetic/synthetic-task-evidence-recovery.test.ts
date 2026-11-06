@@ -17,7 +17,7 @@ test('a finished review survives loss of both preflight and its retained copy', 
         injection: {
             seed: 1785881697,
             baseline: baseline.id,
-            step: 19,
+            step: -1, checkpoint: { lane: 'code' },
             gate: 'record-review-result',
             disturbances: [
                 { kind: 'delete-artifact', artifact: {
@@ -55,7 +55,7 @@ test('a lost preflight and changed reviewed tree require a new review', { timeou
         injection: {
             seed: 1785881697,
             baseline: baseline.id,
-            step: 19,
+            step: -1, checkpoint: { lane: 'code' },
             gate: 'record-review-result',
             disturbances: [
                 { kind: 'delete-artifact', artifact: {
@@ -91,7 +91,7 @@ test('a lost full-suite result and changed reviewed tree require a new review', 
         injection: {
             seed: 1785881697,
             baseline: baseline.id,
-            step: 22,
+            step: -1, checkpoint: { lane: 'test' },
             gate: 'prepare-reviewer-launch',
             disturbances: [
                 { kind: 'delete-artifact', artifact: {

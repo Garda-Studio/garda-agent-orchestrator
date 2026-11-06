@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { Session } from 'node:inspector';
 import { beginRouteObservation, reachedRoutePoints } from './walk-routes';
 import { captureArtifactReads, disturbanceId, hasHumanRecovery, isActionableIntegrityRefusal, isCompletedSweepReset, isOutOfOrderRefusal, isUncaughtGateError, missingWalkMilestones,
-    mutateSweepFile, resetPlannedFiles, resolveSweepArtifact, walkRestarts, wrongGateArgv, type ArtifactRead, type SweepDisturbance, type SweepInjection } from './walk-sweep';
+    mutateSweepFile, resetPlannedFiles, resolveSweepArtifact, walkInjectionDue, walkRestarts, wrongGateArgv, type ArtifactRead, type SweepDisturbance, type SweepInjection } from './walk-sweep';
 import { removeWalkDirectory, restoreWalkCheckpoint } from './walk-checkpoint';
 import { walkWorkspaceFingerprint, walkNonGitWorkspaceFingerprint, WalkProgressGuard } from './walk-progress';
 import { artifactLane, economyExcessByLane, economyRecoveryStep, judgeReviewEconomy, ECONOMY_RULES, SWEEP_EDITS, type EconomyFacts } from './walk-economy';
@@ -738,7 +738,7 @@ async function runStep(context: WalkContext, step: WalkStep, command: string): P
     }
 }
 
-async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{ outcome: WalkOutcome; detail: string }> {
+async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint?: SweepInjection): Promise<{ outcome: WalkOutcome; detail: string }> {
     const { repoRoot, steps } = context;
     const seen = new Set<string>();
     const progress = new WalkProgressGuard(MAX_SAME_COMMAND);
@@ -854,6 +854,10 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
         step.coreMs = diagnostic?.core_ms ?? measurement?.phases_ms.total ?? ms;
         step.outsideCoreMs = diagnostic?.outside_core_ms ?? Math.max(0, ms - step.coreMs);
         step.cpuProfile = cpuProfile;
+        if (checkpoint && walkInjectionDue(checkpoint, index, step.gate, lane)) {
+            checkpoint.step = index;
+            return { outcome: 'agent_stuck', detail: 'Synthetic checkpoint before ' + step.gate + '/' + lane };
+        }
         steps.push(step);
         if (result.status === 'DONE') {
             const afterDone = takeDisturbance(context, 'after-done-edit', '');
@@ -861,8 +865,9 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1): Promise<{
             return { outcome: 'done', detail: '' };
         }
         const injection = context.scenario.injection;
-        if (injection && !context.injected && index === injection.step) {
+        if (injection && !context.injected && walkInjectionDue(injection, index, step.gate, lane)) {
             if (step.gate !== injection.gate) return { outcome: 'agent_stuck', detail: 'Replay diverged before injection: expected ' + injection.gate + ', got ' + step.gate };
+            injection.step = index;
             context.injected = true;
             context.approveInjectedRestart = shouldApproveInjectedRestart(injection, taskEventRecords);
             step.disturbances = injection.disturbances.map(disturbanceId);
@@ -1175,7 +1180,8 @@ export async function walkTask(templateRoot: string, scenario: WalkScenario): Pr
 }
 
 /** A family shares one exact prefix and restores the same absolute fixture path for each variant. */
-export async function walkTaskFamily(templateRoot: string, scenario: WalkScenario, variants: WalkScenario[] = []): Promise<WalkResult[]> {
+export async function walkTaskFamily(templateRoot: string, scenario: WalkScenario, variants: WalkScenario[] = [],
+    onResult?: (result: WalkResult) => void): Promise<WalkResult[]> {
     // A standalone synthetic repository must not inherit the caller's Git config/index/worktree overrides.
     // This is fixture isolation: the real key-creation check stays enabled and runs against native Git metadata.
     const inherited = Object.entries(process.env).filter(([name]) => /^(?:GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_INDEX_FILE|GIT_CONFIG(?:_|$))/iu.test(name));
@@ -1185,7 +1191,7 @@ export async function walkTaskFamily(templateRoot: string, scenario: WalkScenari
     // exercises no network transport, so the documented opt-out keeps that unrelated writer out of the fixture.
     const updateCheck = process.env[UPDATE_CHECK_OPT_OUT_ENV];
     process.env[UPDATE_CHECK_OPT_OUT_ENV] = '0';
-    try { return await walkIsolatedTaskFamily(templateRoot, scenario, variants); }
+    try { return await walkIsolatedTaskFamily(templateRoot, scenario, variants, onResult); }
     finally {
         for (const [name, value] of inherited) process.env[name] = value;
         if (updateCheck === undefined) delete process.env[UPDATE_CHECK_OPT_OUT_ENV];
@@ -1193,7 +1199,8 @@ export async function walkTaskFamily(templateRoot: string, scenario: WalkScenari
     }
 }
 
-async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenario, variants: WalkScenario[]): Promise<WalkResult[]> {
+async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenario, variants: WalkScenario[],
+    onResult?: (result: WalkResult) => void): Promise<WalkResult[]> {
     const started = performance.now();
     const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-walk-'));
     fs.cpSync(templateRoot, repoRoot, { recursive: true });
@@ -1295,10 +1302,21 @@ async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenar
                     elapsedMs: performance.now() - (variants.length ? continuationStarted : started), trackedFiles: active.scenario.trackedFiles,
                     ...(injection ? { sweep: { ...injection, disturbances: injection.disturbances.map(disturbanceId), applied: active.applied } } : {}) };
             };
-            if (!variants.length) return [await finish(context)];
-            const target = variants[0].injection!.step;
-            const prefix = await walkSteps(context, 0, target);
-            if (context.steps.length !== target) throw new Error('Baseline stopped before checkpoint: ' + prefix.detail);
+            if (!variants.length) {
+                const result = await finish(context);
+                onResult?.(result);
+                return [result];
+            }
+            const selected = variants[0].injection!;
+            if (selected.checkpoint) {
+                if (variants.some(entry => entry.injection?.gate !== selected.gate
+                    || JSON.stringify(entry.injection.checkpoint) !== JSON.stringify(selected.checkpoint))) throw new Error('A named checkpoint family must use the same gate/lane');
+                selected.step = -1;
+            }
+            const prefix = await walkSteps(context, 0, selected.checkpoint ? -1 : selected.step, selected.checkpoint ? selected : undefined);
+            const target = selected.step;
+            if (target < 0 || context.steps.length !== target) throw new Error('Baseline stopped before checkpoint: ' + prefix.detail);
+            if (selected.checkpoint) for (const variant of variants) variant.injection!.step = target;
             const checkpoint = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-walk-checkpoint-'));
             const checkpointClock = clockOffsetMs;
             fs.cpSync(repoRoot, checkpoint, { recursive: true, preserveTimestamps: true });
@@ -1311,8 +1329,9 @@ async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenar
                     reviewerLaunchCommands: { ...context.reviewerLaunchCommands }, reviews: structuredClone(context.reviews),
                     disturbances: structuredClone(context.disturbances), injected: false, applied: [] };
                 const controlResult = await finish(control, target);
-                if (controlResult.outcome !== 'done') throw new Error('Checkpoint control failed before disturbances at ' + target + ': ' + controlResult.detail);
                 controlResult.checkpointControl = { baseline: scenario.id, step: target };
+                onResult?.(controlResult);
+                if (controlResult.outcome !== 'done') throw new Error('Checkpoint control failed before disturbances at ' + target + ': ' + controlResult.detail);
                 results.push(controlResult);
                 for (const variant of variants) {
                     if (variant.injection?.step !== target) throw new Error('A checkpoint family must use the same step');
@@ -1326,7 +1345,9 @@ async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenar
                         reviewerLaunchCommands: { ...context.reviewerLaunchCommands }, reviews: structuredClone(context.reviews),
                         disturbances: structuredClone(context.disturbances), injected: false, applied: [] };
                     if (results.length) for (const step of active.steps) step.reusedPrefix = true;
-                    results.push(await finish(active, target));
+                    const result = await finish(active, target);
+                    onResult?.(result);
+                    results.push(result);
                 }
                 return results;
             } finally { removeWalkDirectory(checkpoint); }

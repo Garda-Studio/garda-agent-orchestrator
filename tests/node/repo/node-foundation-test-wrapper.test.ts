@@ -448,6 +448,34 @@ test('runNodeFoundationTests applies a suite shard watchdog that the environment
     }
 });
 
+test('explicit navigator walks keep heartbeats without a default shard deadline, with overrides respected', async (context) => {
+    const { buildResult, cleanup } = createBuildResultFixture();
+    context.after(cleanup);
+    addCompiledTestFile(buildResult, 'tests/node/synthetic/synthetic-navigator-walk.test.js');
+    const originalArgv = process.argv, level = process.env.GARDA_SYNTHETIC_WALK_LEVEL;
+    context.after(() => {
+        process.argv = originalArgv;
+        if (level === undefined) delete process.env.GARDA_SYNTHETIC_WALK_LEVEL;
+        else process.env.GARDA_SYNTHETIC_WALK_LEVEL = level;
+    });
+    context.mock.method(mutableBuildModule, 'buildPublishRuntime', () => buildResult);
+    context.mock.method(mutableBuildModule, 'buildNodeFoundation', () => buildResult);
+    context.mock.method(mutableChildProcess, 'spawn', () => createCompletingNodeTestChild());
+    let logs: string[] = [];
+    context.mock.method(console, 'log', (...args: unknown[]) => { logs.push(args.map(String).join(' ')); });
+    process.env.GARDA_SYNTHETIC_WALK_LEVEL = 'full';
+    for (const [option, env, expected] of [[[], undefined, 0], [['--garda-shard-timeout-ms', '12345'], undefined, 12345],
+        [['--garda-shard-timeout-ms', '12345'], '67890', 67890]] as const) {
+        if (env === undefined) delete process.env.GARDA_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS;
+        else process.env.GARDA_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS = env;
+        process.argv = ['node', 'test.js', ...option, 'tests/node/synthetic/synthetic-navigator-walk.test.ts'];
+        logs = [];
+        assert.equal(await testModule.runNodeFoundationTests(), 0);
+        assert.ok(logs.some(line => line.includes('SHARD_RUNTIME') && line.includes('timeout_ms=' + expected)
+            && /heartbeat_ms=[1-9]/u.test(line)), logs.join('\n'));
+    }
+});
+
 test('runNodeFoundationTests keeps each worker concurrency positive when CPU availability shrinks', async (context) => {
     const { buildResult, cleanup } = createBuildResultFixture(2);
     context.after(cleanup);

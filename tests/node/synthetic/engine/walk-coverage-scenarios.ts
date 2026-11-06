@@ -110,7 +110,7 @@ export const COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
             ...(installed ? { expectedBlockedGate: undefined, expectedGates: ['activate-optional-skill'],
                 expectedReviews: { code: 1, api: 1, test: 1 }, expectedModes: ['code:FULL', 'api:FULL', 'test:FULL'] } : {})
         })),
-    handoff('full-suite-timeout', 'full-suite-timeout-repair-task', /at least two meaningful independently scoped repair child tasks/iu, {
+    handoff('full-suite-timeout', 'full-suite-timeout-repair-task', /one meaningful linked (?:repair|child) task/iu, {
         expectedFailingGates: ['full-suite-validation'],
         configure: configureSuiteTimeout
     }),

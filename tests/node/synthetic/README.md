@@ -52,7 +52,6 @@ On Windows, put the system `tar.exe` first on `PATH`. For example, in PowerShell
 
 ```powershell
 $env:PATH = "$env:SystemRoot\System32;$env:PATH"
-$env:GARDA_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS = '7200000'
 $env:GARDA_SYNTHETIC_WALK_LEVEL = 'sample'
 $env:GARDA_SYNTHETIC_WALK_JOBS = '2'
 $env:GARDA_SYNTHETIC_WALK_REPORT = "$env:TEMP\garda-walk-sample"
@@ -71,17 +70,57 @@ Set `GARDA_SYNTHETIC_WALK_LEVEL` to:
 
 The existing normal-suite sample remains `tests/node/cli/commands/gates/review-cycle/gates-review-cycle-synthetic-walk.test.ts`. The short stand-contract tests are `tests/node/policy/synthetic-walk-contract.test.ts`. Neither normal test path dispatches a full or sweep run. Output capture belongs to the gate's asynchronous context and forwards Node's test protocol; a sentinel regression checks that an earlier failed test remains visible and its child process exits nonzero.
 
+### Durable progress and resume
+
+Each finished scenario, including each restored sweep control and variant, is immediately written to
+`scenarios/<id-hash>.json` using a temporary file and atomic rename. Records contain the complete
+result and its per-scenario findings, a run identity and a checksum. Temporary, corrupt or mismatched
+records are unfinished. The parent prints one `Walk finished/total id outcome elapsed=... counts ETA=...`
+line per completion (parallel workers are polled every 250 ms). `progress.json` and
+`partial-findings.json` are replaced atomically after every observed completion. Partial findings judge
+outcomes, handoff/guidance, review counts/modes, expected gates/source routes, loops and review economy;
+coverage and cross-scenario counter budgets are explicitly incomplete until final aggregation.
+During sweep planning the total grows to include generated variants and controls. ETA uses this
+invocation's completion rate; before a fresh completion it is unknown. Reused results are labelled.
+
+To continue an interrupted run, stop its entire process tree, keep the same code and selection, and set:
+
+```powershell
+$env:GARDA_SYNTHETIC_WALK_LEVEL = 'full' # or the earlier level
+$env:GARDA_SYNTHETIC_WALK_JOBS = '10'   # may differ from the earlier run
+$env:GARDA_SYNTHETIC_WALK_RESUME = 'C:\reports\earlier-walk'
+# Preserve the earlier seed/provider/ONLY/disturbance/replay/quiet/diagnostics settings.
+# Remove a stale REPORT setting to continue in the earlier directory:
+Remove-Item Env:GARDA_SYNTHETIC_WALK_REPORT -ErrorAction SilentlyContinue
+node scripts/node-foundation/build-scripts.cjs test.js tests/node/synthetic/synthetic-navigator-walk.test.ts
+```
+
+`REPORT` may instead name a new empty directory; reused records are copied there. Resume verifies
+`run-manifest.json` and the canonical `run-inputs.json` hash before reusing or overwriting evidence.
+Seed, level, provider, selection/scenario manifest, source commit, source bytes, Node version and OS
+must match; changed inputs cause a clear refusal. Pre-checkpoint reports without these files cannot
+be resumed. Finished failures are reused too; use a fresh run after changing code. Only missing or
+invalid scenarios execute. A sweep family is reusable only with its completion marker and all matching
+control/variant records. A partial family reruns entirely, restoring a fresh control first and preserving
+shared-prefix accounting. The final results, findings, coverage, budgets and reports use all results.
+Do not run concurrent writers against a report directory.
+
+Explicit full/sweep/selected walks have no default Node test or shard idle timeout. Heartbeats remain
+enabled. `GARDA_NODE_FOUNDATION_TEST_SHARD_TIMEOUT_MS` (including `0` to disable) and
+`--garda-shard-timeout-ms` still override the shard deadline; the environment takes precedence.
+The ordinary discovery sample retains its 30-minute Node test limit.
+
 ### Coverage evidence
 
 `walk-routes.ts` parses the TypeScript AST of every source file in `src/gates/next-step/` and the explicitly listed external native route builder `src/gates/parent-audit/parent-audit-navigation.ts`. Both are instrumented and retained as run inputs. It inventories executable `nextGate`/`next_gate` assignments, including conditional alternatives, and objects whose status expression can produce BLOCKED. Comments, interface types and timeline events merely labelled BLOCKED do not count. Source IDs are file:line:column; source edits deliberately invalidate old exemptions. Tests pin a minimum source inventory and representative unusual routes, and exercise conditional extraction and negative cases. An imported or computed gate/status expression that cannot be resolved causes an explicit `unresolved-source-*` accounting failure even if no scenario reaches it; extend the extractor before claiming coverage of that syntax.
 
-A test-only module loader instruments source expressions in memory. Object identity follows the selected route through property reads, spreads, result builders and the output renderer. Evaluating a candidate does not count as reaching it, even if its text equals the selected candidate. No source or built production file is rewritten. Each step records status, gate, lane-qualified route and source point IDs. Effect-command returns are recorded too; coverage counts each gate/source point once per physical step. Worker `trace-*.json` / `results.json` files retain commands, outcomes, artifact inputs, measurements and task event counts. Each report scenario retains its terminal route, full refusal/error detail and replay. `run-inputs.json` hashes the stand and modified production inputs; `run-inputs/` retains their source and baseline bytes alongside the original source commit.
+A test-only module loader instruments source expressions in memory. Object identity follows the selected route through property reads, spreads, result builders and the output renderer. Evaluating a candidate does not count as reaching it, even if its text equals the selected candidate. No source or built production file is rewritten. Each step records status, gate, lane-qualified route and source point IDs. Effect-command returns are recorded too; coverage counts each gate/source point once per physical step. Atomic `scenarios/*.json` records and the final merged `results.json` retain commands, outcomes, artifact inputs, measurements and task event counts. Each report scenario retains its terminal route, full refusal/error detail and replay. `run-inputs.json` hashes all stand, production, template and fixture inputs (tracked files, deletions and untracked source files); `run-inputs/` retains their source and baseline bytes alongside the original source commit.
 
 `navigator-walk.json` and `navigator-walk.md` contain reached and unreached gates and BLOCKED points, with step counts. `known-uncovered-routes.json` is an array of `{ "id": "gate:... or source:line:column", "reason": "concrete external prerequisite" }`. A removed/unknown ID, empty explanation or "hard to reach" explanation fails. A full/sweep run fails for every uncovered entry without an explanation. The current 24 exemptions retain 14 dormant native-graph entries, nine historical-format entries, and one interrupted correction state that additionally needs unavailable reviewer identity. Each proof and native producer is audited in `coverage-exemption-audit.md`. Current native review gates produce schema 4 and reject downgrades; current JSON findings still use their real dispositions. The dead `startup-readiness` string fallback's containing BLOCKED source point still needs coverage. Remaining unexplained gaps are failures. Read `coverage.unaccounted` for the exact outstanding list. `known-walk-findings.json` also stays empty.
 
 `engine/walk-route-closure-scenarios.ts` closes routes the families above never reached. Each scenario deletes or changes one file at a fixed moment of an ordinary task (startup, preflight, task-mode, correction package, launch input, context, prompt, snapshot, receipt or launch evidence; a token-economy or review-lane policy change), never writes authenticated evidence, and pins the selected source route in `expectedRoutes`. Recoverable losses must reach DONE with only the rule-required repeat (the affected lane once in FULL); a lost frozen task policy, an unprovable startup timeline and an unadoptable policy change end at an operator handoff that names the side-effect-free `task-reset --reopen --dry-run` preview. Routes proven unreachable for current gates (correction-only invocation and pending transport selection since provider-agnostic correction, a failure kind without a producer, a discarded effect-execution result and two dead duplicates) are explained in `known-uncovered-routes.json` instead.
 
-The malformed-timeline cases must stop before pending effects and name the reset preview. A separate modeled operator repair removes only the unparseable line, rebuilds derived indexes and reaches DONE with code=1/test=1. The upstream-prompt loss before downstream launch must pass both review gates after evidence-only recovery with code=2/test=1. `synthetic-policy-reuse.test.ts` also checks all three `coverage-policy-change-*` checkpoints explicitly: each retains code=1/test=1, both FULL.
+The malformed-timeline cases must stop before pending effects and name the reset preview. A separate modeled operator repair removes only the unparseable line, rebuilds derived indexes and reaches DONE with code=1/test=1. The upstream-prompt loss before downstream launch must pass both review gates after evidence-only recovery with code=2/test=1. Scripted policy/evidence-loss injections select their checkpoint by gate and review lane; quality-checklist preparation can add lifecycle steps, so they do not use fixed offsets. Generated sweep manifests retain exact numeric replay indices. `synthetic-policy-reuse.test.ts` also checks all three `coverage-policy-change-*` checkpoints explicitly: each retains code=1/test=1, both FULL.
 
 ### Disturbances and replay
 

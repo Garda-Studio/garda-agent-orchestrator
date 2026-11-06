@@ -13,6 +13,8 @@ const CHILD_FILES = ['scripts/full-suite-check.cjs', 'tests/timeout-repair.test.
 const TITLES = ['Repair the full suite timeout command', 'Verify the full suite timeout repair'];
 
 function repairScenario(escapeChildScope = false, failParentValidation = false): WalkScenario {
+    // A timeout repair needs one linked child; fault variants retain two independent scopes.
+    const childFiles = CHILD_FILES.slice(0, escapeChildScope || failParentValidation ? 2 : 1);
     const timeout = COVERAGE_WALK_SCENARIOS.find(scenario => scenario.id === 'coverage-full-suite-timeout')!;
     let currentTask = TASK, materialized = false, restored = false;
     const implemented = new Set<string>(), committed = new Set<string>();
@@ -20,8 +22,8 @@ function repairScenario(escapeChildScope = false, failParentValidation = false):
         ...timeout, id: 'coverage-full-suite-' + (escapeChildScope ? 'child-scope-escape' : 'wip-restoration'), counterState: 'full-suite-child-tree',
         expectedBlockedGate: undefined, expectedGuidance: undefined,
         expectedGates: ['restore-full-suite-repair-wip', 'parent-audit'],
-        expectedReviews: { code: 3, security: 2, performance: 2, test: 3 },
-        expectedModes: [...LANES.map(lane => lane + ':FULL'), ...LANES.map(lane => lane + ':FULL'), 'code:FULL', 'test:FULL'],
+        expectedReviews: { code: childFiles.length + 1, security: childFiles.length, performance: childFiles.length, test: childFiles.length + 1 },
+        expectedModes: [...childFiles.flatMap(() => LANES.map(lane => lane + ':FULL')), 'code:FULL', 'test:FULL'],
         ...(escapeChildScope ? {
             disturbanceReason: 'Edit a parent source file after native repair-child entry, outside the immutable repair scope.',
             expectedBlockedGate: 'full-suite-repair-child-scope', expectedGuidance: /immutable|isolated|suspended parent WIP/iu,
@@ -57,8 +59,8 @@ function repairScenario(escapeChildScope = false, failParentValidation = false):
                 } else if (!materialized && last?.gate === 'full-suite-validation' && last.exitCode !== 0) {
                     const queue = path.join(root, 'TASK.md');
                     fs.writeFileSync(queue, fs.readFileSync(queue, 'utf8').replace('Synthetic navigator walk.',
-                        'Decomposition source: orchestrator; child tasks: `T-WALK-F1`, `T-WALK-F2`.')
-                        + CHILD_FILES.map((file, index) =>
+                        'Repair handoff source: orchestrator; child tasks: ' + childFiles.map((_file, index) => '`T-WALK-F' + (index + 1) + '`').join(', ') + '.')
+                        + childFiles.map((file, index) =>
                             `| ${TASK}-F${index + 1} | TODO | P1 | workflow/timeout-${index + 1} | ${TITLES[index]} | synthetic | 2026-11-01 | strict | Child of ${TASK}. Repair scope paths: \`${file}\`; Required reviews: ${LANES.join(', ')}. |\n`).join(''));
                     await run(['materialize-full-suite-repair-task', '--task-id', TASK,
                         '--preflight-path', BUNDLE + '/runtime/reviews/' + TASK + '-preflight.json',
@@ -92,7 +94,7 @@ function repairScenario(escapeChildScope = false, failParentValidation = false):
                     const code = await runHumanCommitCommand(['--operator-confirmed', 'yes', '--operator-confirmed-at-utc', new Date().toISOString(),
                         '--task-id', currentTask, '-m', 'test: accept native timeout repair ' + currentTask], { cwd: root });
                     if (code !== 0) throw new Error('Native timeout child SOURCE was refused: ' + currentTask);
-                    committed.add(currentTask); currentTask = childIndex === 0 ? TASK + '-F2' : TASK;
+                    committed.add(currentTask); currentTask = childIndex + 1 < childFiles.length ? TASK + '-F2' : TASK;
                 }
             }
         },
