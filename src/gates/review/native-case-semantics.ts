@@ -10,7 +10,7 @@ import type { QualityValidationObligation } from '../quality-checklist/quality-c
 import { validationPaths } from '../project-validation/authority';
 import type { ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
 import { readTaskOwnedIntermediateExecutionEvidence } from './focused-intermediate-evidence';
-import { collectRemediationOriginCandidates } from '../review-remediation/review-remediation-origin';
+import { iterateRemediationOriginCandidates } from '../review-remediation/review-remediation-origin';
 import { collectRemediationLaneHistory } from '../review-remediation/review-remediation-scope-review-types';
 import { validateReviewRemediationBaselineArtifact } from '../review-remediation/review-remediation-baseline';
 import { resolveFailedReviewTaskCriteriaChange } from '../review-remediation/review-remediation-task-criteria';
@@ -45,9 +45,18 @@ export interface NativeCaseResolution {
  * current process evidence: the caller must first authenticate the latest matching successful run.
  */
 function readReviewedSemanticBindings(repoRoot: string, taskId: string, reviewTypes: string[], taskIntent: string): QualityValidationObligation[] {
-    const candidates = collectRemediationOriginCandidates({ repoRoot, taskId, requiredReviewTypes: reviewTypes });
+    const candidates = iterateRemediationOriginCandidates({ repoRoot, taskId, requiredReviewTypes: reviewTypes,
+        mayIncludeBaseline: baseline => {
+            const coverage = isPlainRecord(baseline) && isPlainRecord(baseline.origin_coverage_contract)
+                ? baseline.origin_coverage_contract : null;
+            return Array.isArray(coverage?.obligations) && coverage.obligations.some(obligation =>
+                isPlainRecord(obligation) && isPlainRecord(obligation.validation_binding)
+                && isPlainRecord(obligation.validation_binding.case_execution)
+                && !obligation.validation_binding.case_execution.expected_failure);
+        } });
     const history = collectRemediationLaneHistory({ repoRoot, taskId });
-    for (const candidate of candidates.filter(candidate => !candidate.failed)) {
+    for (const candidate of candidates) {
+        if (candidate.failed) continue;
         const details = history.lanes.get(candidate.reviewType)?.details;
         const hash = String(details?.remediation_baseline_snapshot_sha256 ?? '');
         const baseline = validateReviewRemediationBaselineArtifact({

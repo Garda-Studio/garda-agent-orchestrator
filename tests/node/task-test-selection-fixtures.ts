@@ -8,10 +8,8 @@ import { getChangedTestPaths } from '../../src/gates/full-suite/full-suite-test-
 import { isFullSuiteNotRequiredForDocsOnlyScope } from '../../src/gates/full-suite/full-suite-validation';
 import { loadTaskFullSuiteConfig } from '../../src/gates/full-suite/task-full-suite-config';
 import { buildTaskTestSelectionCommand } from '../../src/gates/next-step/next-step-full-suite-routing';
-import { quoteCommandValue } from '../../src/gates/next-step/next-step-command-formatters';
 import { parseCommandChain } from '../../src/core/command-line';
 
-const TASK_COMMAND_PLACEHOLDER = '<command that runs only this task\'s tests and required regressions>';
 import { getWorkspaceSnapshot } from '../../src/gates/compile/compile-gate';
 import { appendMandatoryTaskEvent, buildEventIntegrityHash } from '../../src/gate-runtime/task-events';
 import { fileSha256 } from '../../src/gate-runtime/hash';
@@ -77,11 +75,12 @@ export function selectConfiguredTaskTests(repoRoot: string, taskId: string, pref
     const selected = loadTaskFullSuiteConfig(repoRoot, taskId).selection;
     if (selected.status === 'current' && selected.command === config.command) return;
     const targets = getChangedTestPaths(repoRoot, Array.isArray(preflight.changed_files) ? preflight.changed_files.map(String) : []);
-    // Replace the quoted placeholder with the quoted configured command, so a command with quotes stays one argument.
-    const command = buildTaskTestSelectionCommand('garda', taskId, targets, false)
-        .replace(quoteCommandValue(TASK_COMMAND_PLACEHOLDER), () => quoteCommandValue(config.command))
-        .replace('<task behavior and regression relationships>', 'the current task behavior and acceptance criteria');
-    const args = parseCommandChain(command)[0].slice(1);
+    const command = buildTaskTestSelectionCommand('garda', taskId, targets, false);
+    // Substitute parsed argv values: a quoted executable inside the test command must
+    // remain one --full-suite-command value, including Windows paths containing spaces.
+    const args = parseCommandChain(command)[0].slice(1).map(arg => arg
+        .replace('<command that runs only this task\'s tests and required regressions>', config.command)
+        .replace('<task behavior and regression relationships>', 'the current task behavior and acceptance criteria'));
     const previousCwd = process.cwd();
     const log = console.log;
     try {

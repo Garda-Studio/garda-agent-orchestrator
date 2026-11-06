@@ -1,3 +1,4 @@
+import { readInvocationTextFile } from '../../core/invocation-file-observation';
 import { readTaskTimelineCadenceWindow } from '../../gate-runtime/timeline/task-events-integrity';
 import { selectReviewCadence } from '../review-attempts/review-cadence-window';
 import { countNextStepWork } from '../../core/next-step-measurement';
@@ -307,7 +308,7 @@ function preflightScopeCategory(preflight: Record<string, unknown> | null): stri
 
 function readJsonRecordOrNull(filePath: string): Record<string, unknown> | null {
     try {
-        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        const parsed = JSON.parse(readInvocationTextFile(filePath));
         return isPlainRecord(parsed) ? parsed : null;
     } catch {
         return null;

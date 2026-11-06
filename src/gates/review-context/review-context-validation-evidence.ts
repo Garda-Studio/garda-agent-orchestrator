@@ -273,7 +273,7 @@ export function readCurrentCompileGateEvidence(repoRoot: string, taskId: string 
         };
     }
     try {
-        const raw = asPlainRecord(JSON.parse(fs.readFileSync(compileGateArtifactPath, 'utf8'))) || {};
+        const raw = asPlainRecord(JSON.parse(readInvocationTextFile(compileGateArtifactPath))) || {};
         return {
             artifact_path: normalizedArtifactPath,
             artifact_timestamp_utc: String(raw.timestamp_utc || '').trim() || null,
@@ -589,7 +589,7 @@ export function buildFullSuiteValidationEvidence(options: FullSuiteValidationEvi
     }
 
     try {
-        const raw = asPlainRecord(JSON.parse(fs.readFileSync(artifactPath, 'utf8'))) || {};
+        const raw = asPlainRecord(JSON.parse(readInvocationTextFile(artifactPath))) || {};
         const artifactPlacement = normalizeFullSuiteValidationPlacementEvidence(raw.placement);
         const cycleBinding = asPlainRecord(raw.cycle_binding) as FullSuiteValidationResult['cycle_binding'] | null;
         let matchesCurrentPreflight: boolean | null = null;
@@ -838,3 +838,4 @@ export function buildFullSuiteValidationEvidenceMarkdown(evidence: ReviewContext
     }
     return lines;
 }
+import { readInvocationTextFile } from '../../core/invocation-file-observation';

@@ -1,3 +1,4 @@
+import { readInvocationTextFile } from '../../core/invocation-file-observation';
 import { isInvocationReadObservationActive } from '../../core/invocation-read-observation';
 import { readTaskTimelineNavigationQuery } from '../../gate-runtime/timeline/task-events-integrity';
 import { navigationRawEvents, navigationQueryForEvents, navigationLatestEvent, navigationEventSequence,
@@ -259,7 +260,7 @@ function readReviewCycleExcludedReviewTypes(repoRoot: string): string[] {
     }
     let rawConfig: unknown;
     try {
-        rawConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+        rawConfig = JSON.parse(readInvocationTextFile(configPath));
     } catch {
         return normalizeReviewCycleGuardConfig(undefined).excluded_review_types;
     }

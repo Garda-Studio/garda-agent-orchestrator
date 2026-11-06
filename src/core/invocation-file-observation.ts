@@ -229,6 +229,23 @@ export function readInvocationFileContent(filePath: string, maximumBytes = Infin
     return readInvocationFileContentWithObservation(filePath, maximumBytes)?.content ?? null;
 }
 
+/** Ordinary read-only consumers share bytes with hash/contained readers. Action/transaction
+ * readers keep their native reads; the observation still validates every alias at invocation exit. */
+export function readInvocationFileBytes(filePath: string): Buffer {
+    const content = readInvocationFileContent(filePath);
+    if (!content) return fs.readFileSync(filePath);
+    if (content.size <= MAX_RETAINED_FILE_BYTES) return content.copyBytes();
+    // Preserve the original reader's size contract without retaining unbounded payloads.
+    const bytes = fs.readFileSync(filePath);
+    if (createHash('sha256').update(bytes).digest('hex') !== content.sha256)
+        throw new Error('Invocation file changed after observation: ' + filePath);
+    return bytes;
+}
+
+export function readInvocationTextFile(filePath: string): string {
+    return readInvocationFileBytes(filePath).toString('utf8');
+}
+
 export function readInvocationFileContentWithObservation(filePath: string, maximumBytes = Infinity): InvocationFileContentRead | null {
     const alias = readInvocationPathObservation(filePath);
     if (!alias) return null;

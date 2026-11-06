@@ -1,5 +1,6 @@
 import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead, registerInvocationDependency } from '../../core/invocation-read-observation';
 import { countNextStepWork } from '../../core/next-step-measurement';
+import { invocationExpectedStatMatches, readInvocationFileContent, readInvocationFileContentWithObservation } from '../../core/invocation-file-observation';
 import { createHash } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as fs from 'node:fs';
@@ -1107,6 +1108,12 @@ function assertReviewArtifactByteBudget(snapshot: ReviewArtifactReadSnapshotStat
 
 function readReviewArtifactBytesBounded(filePath: string, identity: fs.Stats): Buffer | null {
     countNextStepWork('artifact_bytes:' + filePath);
+    const observed = readInvocationFileContentWithObservation(filePath, identity.size);
+    if (observed) {
+        // Snapshot admission still checks live identity, containment, byte/count bounds and ACLs.
+        // Share bytes with other readers only when they describe that exact admitted file.
+        return invocationExpectedStatMatches(observed.alias, identity) ? observed.content.copyBytes() : null;
+    }
     const handle = fs.openSync(filePath, 'r');
     try {
         const openedIdentity = fs.fstatSync(handle);
@@ -1190,7 +1197,8 @@ function readReviewArtifactCanonicalSnapshot(filePath: string): ReviewArtifactFi
         if (!sameReviewArtifactFileIdentity(completeIdentity, afterRead)) {
             return cacheInvalidReviewArtifactRead(snapshot, cacheKey, true, resolvedPath);
         }
-        const sha256 = createHash('sha256').update(content).digest('hex').toLowerCase();
+        const sha256 = readInvocationFileContent(resolvedPath)?.sha256
+            ?? createHash('sha256').update(content).digest('hex').toLowerCase();
         snapshot.reads.set(cacheKey, {
             content,
             exists: true,

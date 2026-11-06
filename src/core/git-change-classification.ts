@@ -1,3 +1,4 @@
+import { readInvocationFileBytes } from './invocation-file-observation';
 import { filterUntrackedBuildOutputPaths } from './build-output-paths';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -603,7 +604,7 @@ function readWorktreeSnapshot(repoRoot: string, filePath: string): ContentSnapsh
         if (stat.size > MAX_CLASSIFICATION_CONTENT_BYTES) {
             return { kind: 'unavailable', content: null };
         }
-        const content = fs.readFileSync(resolvedPath);
+        const content = readInvocationFileBytes(resolvedPath);
         return content.length <= MAX_CLASSIFICATION_CONTENT_BYTES
             ? { kind: 'file', content }
             : { kind: 'unavailable', content: null };

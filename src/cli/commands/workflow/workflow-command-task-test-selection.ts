@@ -6,7 +6,7 @@ import { parseCommandChain } from '../../../core/command-line';
 import { joinOrchestratorPath, normalizePath } from '../../../core/orchestrator-paths';
 import { parseCanonicalActiveTaskQueue } from '../../../core/task-md-table';
 import { isTaskQueueActiveStatus, resolveActiveTaskIds } from '../../../core/task-queue/active-task-state';
-import { appendMandatoryTaskEvent, assertValidTaskId, inspectTaskEventFile, readTaskTimelineJsonlEntries, withTaskTimelineReadSnapshot } from '../../../gate-runtime/task-events';
+import { appendMandatoryTaskEvent, assertValidTaskId, inspectTaskEventFile, readTaskTimelineJsonlEntries, withTaskTimelineReadSnapshot, type TaskTimelineJsonlEntry } from '../../../gate-runtime/task-events';
 import { stringSha256 } from '../../../gate-runtime/hash';
 import { getTaskModeEvidence } from '../../../gates/task-mode/task-mode';
 import { createInvocationReadMemoKey, memoizeInvocationRead, isInvocationReadObservationActive } from '../../../core/invocation-read-observation';
@@ -45,11 +45,21 @@ export interface TaskTestSelectionAuthority {
     operator_confirmed_at_utc?: string;
     reason: string;
     targets: Array<{ path: string; sha256: string }>;
+    /** Files inspected to admit the command; older decisions retain the native validation path. */
+    command_inputs?: Array<{ path: string; sha256: string }>;
     recorded_out_of_scope_failures?: RecordedOutOfScopeFailure[];
 }
 
 function fail(reason: string): never {
     throw new Error(`Task-scoped test selection rejected: ${reason}`);
+}
+
+function latestEntry(entries: readonly TaskTimelineJsonlEntry[], matches: (entry: TaskTimelineJsonlEntry) => boolean,
+    afterIndex = -1): TaskTimelineJsonlEntry | undefined {
+    for (let index = entries.length - 1; index > afterIndex; index -= 1) {
+        if (matches(entries[index])) return entries[index];
+    }
+    return undefined;
 }
 
 function canonicalTarget(value: string): string {
@@ -107,7 +117,7 @@ function readCurrentTask(roots: WorkflowCommandRoots, taskId: string, requireAct
     return withTaskTimelineReadSnapshot(eventsRoot, taskId, () => {
         if (inspectTaskEventFile(timeline, taskId).status !== 'PASS') fail('current native task timeline is missing or invalid.');
         const entries = readTaskTimelineJsonlEntries(timeline);
-        const entry = [...entries].reverse().find(item => item.record?.event_type === 'TASK_MODE_ENTERED');
+        const entry = latestEntry(entries, item => item.record?.event_type === 'TASK_MODE_ENTERED');
         const evidence = getTaskModeEvidence(roots.targetRoot, taskId);
         if (entry?.record?.outcome !== 'PASS' || evidence.evidence_status !== 'PASS'
             || evidence.identity_backfilled_from_legacy || !evidence.evidence_hash
@@ -126,7 +136,8 @@ function readCurrentTask(roots: WorkflowCommandRoots, taskId: string, requireAct
 }
 
 /** Trust only the latest classified bytes in this task entry and an unchanged native scope. */
-function readCurrentPreflight(roots: WorkflowCommandRoots, taskId: string, entryHash: string, allowDocsOnlyExtension = false): {
+function readCurrentPreflight(roots: WorkflowCommandRoots, taskId: string, entryHash: string, allowDocsOnlyExtension = false,
+    selected?: Pick<TaskTestSelectionAuthority, 'preflight_sha256' | 'preflight_scope'>): {
     hash: string; changedFiles: string[]; scope: TaskTestSelectionAuthority['preflight_scope'];
     classification?: ReturnType<typeof getClassificationConfig>;
 } {
@@ -143,8 +154,8 @@ function readCurrentPreflight(roots: WorkflowCommandRoots, taskId: string, entry
         if (modeIndex < 0 || classifiedIndex <= modeIndex || stringSha256(entries[modeIndex].rawLine.trim()) !== entryHash) {
             fail('a current authenticated preflight for this task-mode cycle is required.');
         }
-        const latestAttempt = [...entries.slice(classifiedIndex + 1)].reverse().find(item =>
-            ['PREFLIGHT_STARTED', 'PREFLIGHT_FAILED', 'PREFLIGHT_EVIDENCE_RESTORED'].includes(String(item.record?.event_type)));
+        const latestAttempt = latestEntry(entries, item =>
+            ['PREFLIGHT_STARTED', 'PREFLIGHT_FAILED', 'PREFLIGHT_EVIDENCE_RESTORED'].includes(String(item.record?.event_type)), classifiedIndex);
         if (latestAttempt && latestAttempt.record?.event_type !== 'PREFLIGHT_EVIDENCE_RESTORED') {
             fail('the latest preflight attempt is not classified; refresh preflight.');
         }
@@ -171,6 +182,11 @@ function readCurrentPreflight(roots: WorkflowCommandRoots, taskId: string, entry
         }
         const changedFiles = preflight.changed_files as string[];
         const metrics = preflight.metrics;
+        // A different authenticated scope already disproves the old selection. Reject before
+        // asking Git for live scope; successful admission still performs every freshness check.
+        if (selected && file.identity.sha256 !== selected.preflight_sha256
+            && !isDeepStrictEqual({ scope_sha256: metrics.scope_sha256, scope_content_sha256: metrics.scope_content_sha256 },
+                selected.preflight_scope)) fail('the authenticated preflight differs from the selected task scope.');
         const source = typeof preflight.detection_source === 'string' ? preflight.detection_source : '';
         const split = parseSplitCheckpointDetectionSource(source);
         if (!['git_auto', 'explicit_changed_files', 'git_staged_only', 'git_staged_plus_untracked'].includes(source) && !split) {
@@ -220,11 +236,13 @@ function readCurrentPreflight(roots: WorkflowCommandRoots, taskId: string, entry
     });
 }
 
-function validateTargets(command: string, targets: string[], root: string, inspectConfiguration = true): void {
+function validateTargets(command: string, targets: string[], root: string, inspectConfiguration = true,
+    captureInput?: (relative: string, sha256: string) => void): boolean {
     const direct = validateFullSuiteCommandContract(command);
     if (!direct.supported) fail(direct.violation || 'unsupported direct argv command.');
     const tokens = parseCommandChain(command)[0];
-    const containerIncludes = createTaskTestCommandContainerChecker(command, root, inspectConfiguration);
+    const containerIncludes = createTaskTestCommandContainerChecker(command, root, inspectConfiguration, captureInput);
+    let inputsCaptured = true;
     for (const target of targets) {
         // The existing focused validator admits exactly one target. Validate each
         // member against the same argv, removing only the other declared targets.
@@ -233,11 +251,15 @@ function validateTargets(command: string, targets: string[], root: string, inspe
             return normalized === target || !targets.includes(normalized);
         }).map(token => JSON.stringify(token)).join(' ');
         const inspected = inspectReviewerFocusedValidationCommand(singleTargetCommand, root);
-        if ((!inspected.syntax_supported || inspected.target !== target)
-            && !containerIncludes(target)) {
+        if (inspected.syntax_supported && inspected.target === target) {
+            // Focused admission also inspects directory membership and compiled Maven classes.
+            // File hashes from the container checker cannot replace those live checks.
+            inputsCaptured = false;
+        } else if (!containerIncludes(target)) {
             fail(`command must execute the declared test target '${target}' through a supported native validation runner. ${inspected.violations.join(' ')}`);
         }
     }
+    return inputsCaptured;
 }
 
 function validateRelevance(taskId: string, reason: string, targets: string[], taskFiles: string[]): void {
@@ -390,9 +412,11 @@ export function resolveTaskTestSelectionAuthority(
     if (!direct.supported) fail(direct.violation || 'unsupported direct argv command.');
     const violations = getFullSuiteTestSelectionViolations(root, command, preflight.changedFiles);
     if (violations.length) fail(violations.join(' '));
+    const commandInputs = new Map<string, string>();
+    let inputsCaptured = false;
     if (command !== current.full_suite_validation.command) {
         if (!targets.length) fail('a task-scoped override requires at least one --focused-required-test-path.');
-        validateTargets(command, allTargets, root);
+        inputsCaptured = validateTargets(command, allTargets, root, true, (relative, sha256) => commandInputs.set(relative, sha256));
     }
     const workspace = computeSnapshotFingerprint(root, 'explicit_changed_files', true, allTargets);
     if (!workspace.headSha) fail('a real Git worktree is required.');
@@ -402,6 +426,8 @@ export function resolveTaskTestSelectionAuthority(
         preflight_sha256: preflight.hash, preflight_scope: preflight.scope, changed_tests: changedTests, command,
         require_operator_confirmation: current.task_test_selection?.require_operator_confirmation === true,
         reason, targets: allTargets.map(target => readTarget(root, target)),
+        ...(inputsCaptured && commandInputs.size > 0
+            ? { command_inputs: [...commandInputs].map(([path, sha256]) => ({ path, sha256 })) } : {}),
         ...(recordedFailures.length ? { recorded_out_of_scope_failures: recordedFailures } : {}) };
 }
 
@@ -412,6 +438,7 @@ export function assertTaskTestSelectionCurrent(roots: WorkflowCommandRoots, auth
     if (current.entryHash !== authority.task_mode_entry_sha256 || current.artifactHash !== authority.task_mode_artifact_sha256
         || preflight.hash !== authority.preflight_sha256
         || workspace.fingerprint !== authority.workspace_fingerprint || workspace.headSha !== authority.head_sha
+        || (authority.command_inputs && !isDeepStrictEqual(authority.command_inputs.map(input => readTarget(roots.targetRoot, input.path)), authority.command_inputs))
         || !isDeepStrictEqual(authority.targets.map(target => readTarget(roots.targetRoot, target.path)), authority.targets)) {
         fail('task cycle, worktree or test target content changed before publication.');
     }
@@ -435,28 +462,49 @@ export interface CurrentTaskTestSelection {
 }
 
 const TASK_TEST_SELECTION_READ = createInvocationReadMemoKey<CurrentTaskTestSelection>('task-test-selection');
+interface AuthenticatedTaskTestSelection {
+    selection: CurrentTaskTestSelection;
+    authority?: TaskTestSelectionAuthority;
+}
+const TASK_TEST_SELECTION_AUTHORITY = createInvocationReadMemoKey<AuthenticatedTaskTestSelection>('task-test-selection-authority');
+
+function selectionReadKey(roots: WorkflowCommandRoots, taskId: string): string {
+    return JSON.stringify([path.resolve(roots.targetRoot), path.resolve(roots.bundleRoot), path.resolve(roots.configPath), taskId]);
+}
 
 export function readTaskTestSelection(roots: WorkflowCommandRoots, taskId: string): CurrentTaskTestSelection {
-    const current = memoizeInvocationRead(TASK_TEST_SELECTION_READ, JSON.stringify([roots, taskId]),
+    const current = memoizeInvocationRead(TASK_TEST_SELECTION_READ,
+        selectionReadKey(roots, taskId),
         () => readTaskTestSelectionUncached(roots, taskId)).value;
     return { ...current, targets: [...current.targets], ...(current.reviewedPreflight ? {
         reviewedPreflight: { ...current.reviewedPreflight, targets: [...current.reviewedPreflight.targets] }
     } : {}) };
 }
 
-function readTaskTestSelectionUncached(roots: WorkflowCommandRoots, taskId: string): CurrentTaskTestSelection {
+/** The existing reviewed-preflight exception does not authorize executing tests on the current worktree. */
+export function readReviewedTaskTestSelection(roots: WorkflowCommandRoots, taskId: string, preflightSha256: string): CurrentTaskTestSelection | null {
+    const reviewed = readAuthenticatedTaskTestSelection(roots, taskId).selection.reviewedPreflight;
+    return reviewed?.sha256 === preflightSha256
+        ? { status: 'current', command: reviewed.command, targets: [...reviewed.targets] } : null;
+}
+
+function readAuthenticatedTaskTestSelection(roots: WorkflowCommandRoots, taskId: string): AuthenticatedTaskTestSelection {
+    return memoizeInvocationRead(TASK_TEST_SELECTION_AUTHORITY, selectionReadKey(roots, taskId),
+        () => captureTaskTestSelectionAuthority(roots, taskId)).value;
+}
+
+function captureTaskTestSelectionAuthority(roots: WorkflowCommandRoots, taskId: string): AuthenticatedTaskTestSelection {
     const missing: CurrentTaskTestSelection = { status: 'missing', command: null, targets: [] };
     let staleTargets: string[] = [];
-    let reviewedPreflight: CurrentTaskTestSelection['reviewedPreflight'];
-    if (!taskId) return missing;
+    if (!taskId) return { selection: missing };
     try {
         assertValidTaskId(taskId);
         const eventsRoot = path.join(roots.bundleRoot, 'runtime/task-events');
         const timeline = path.join(eventsRoot, `${taskId}.jsonl`);
         return withTaskTimelineReadSnapshot(eventsRoot, taskId, () => {
             const entries = readTaskTimelineJsonlEntries(timeline);
-            const entry = [...entries].reverse().find(item => item.record?.event_type === 'TASK_TEST_SELECTION_RECORDED');
-            if (!entry) return missing;
+            const entry = latestEntry(entries, item => item.record?.event_type === 'TASK_TEST_SELECTION_RECORDED');
+            if (!entry) return { selection: missing };
             const details = entry.record?.details;
             const candidate = isPlainRecord(details) ? details.task_test_selection_authority : null;
             const stale: CurrentTaskTestSelection = { status: 'stale', command: null, targets: [] };
@@ -469,21 +517,42 @@ function readTaskTestSelectionUncached(roots: WorkflowCommandRoots, taskId: stri
                 || typeof candidate.require_operator_confirmation !== 'boolean'
                 || !Array.isArray(candidate.changed_tests) || !candidate.changed_tests.every(item => typeof item === 'string')
                 || !Array.isArray(candidate.targets) || !candidate.targets.every(item => isPlainRecord(item)
-                    && typeof item.path === 'string' && typeof item.sha256 === 'string' && /^[a-f0-9]{64}$/u.test(item.sha256))) return stale;
+                    && typeof item.path === 'string' && typeof item.sha256 === 'string' && /^[a-f0-9]{64}$/u.test(item.sha256))) return { selection: stale };
             const authority = candidate as unknown as TaskTestSelectionAuthority;
             stale.targets = authority.targets.map(target => target.path);
             staleTargets = stale.targets;
             if (authority.workspace_root !== fs.realpathSync.native(roots.targetRoot)
-                || (authority.require_operator_confirmation === true && !authority.operator_confirmed_at_utc)) return stale;
-            const current = readCurrentTask(roots, taskId, false);
-            if (current.entryHash !== authority.task_mode_entry_sha256 || current.artifactHash !== authority.task_mode_artifact_sha256
-                || readHeadSha(roots.targetRoot) !== authority.head_sha) return stale;
+                || (authority.require_operator_confirmation === true && !authority.operator_confirmed_at_utc)) return { selection: stale };
+            // Admission already validated task-mode semantics. Bind its exact authenticated bytes
+            // through the invocation's contained-file observation instead of opening another ACL snapshot.
+            const modeEntry = latestEntry(entries, item => item.record?.event_type === 'TASK_MODE_ENTERED');
+            const entryHash = modeEntry ? stringSha256(modeEntry.rawLine.trim()) : null;
+            const modePath = normalizePath(path.relative(roots.targetRoot,
+                path.join(roots.bundleRoot, 'runtime/reviews', `${taskId}-task-mode.json`)));
+            if (modeEntry?.record?.outcome !== 'PASS' || entryHash !== authority.task_mode_entry_sha256
+                || readTarget(roots.targetRoot, modePath).sha256 !== authority.task_mode_artifact_sha256
+                || readHeadSha(roots.targetRoot) !== authority.head_sha) return { selection: stale };
             // A later edit expires execution authority, but does not erase the decision on the tree a
             // completed reviewer saw. Keep its signed preflight pin without additional filesystem reads.
-            reviewedPreflight = { sha256: authority.preflight_sha256, command: authority.command, targets: [...stale.targets] };
-            stale.reviewedPreflight = reviewedPreflight;
+            stale.reviewedPreflight = { sha256: authority.preflight_sha256, command: authority.command, targets: [...stale.targets] };
+            return { selection: stale, authority };
+        });
+    } catch { return { selection: { status: 'stale', command: null, targets: staleTargets } }; }
+}
+
+function readTaskTestSelectionUncached(roots: WorkflowCommandRoots, taskId: string): CurrentTaskTestSelection {
+    let stale: CurrentTaskTestSelection = { status: 'stale', command: null, targets: [] };
+    if (!taskId) return { status: 'missing', command: null, targets: [] };
+    try {
+        assertValidTaskId(taskId);
+        const eventsRoot = path.join(roots.bundleRoot, 'runtime/task-events');
+        return withTaskTimelineReadSnapshot(eventsRoot, taskId, () => {
+            const captured = readAuthenticatedTaskTestSelection(roots, taskId);
+            stale = captured.selection;
+            const authority = captured.authority;
+            if (!authority) return stale;
             if (!isDeepStrictEqual(authority.targets.map(target => readTarget(roots.targetRoot, target.path)), authority.targets)) return stale;
-            const preflight = readCurrentPreflight(roots, taskId, current.entryHash, true);
+            const preflight = readCurrentPreflight(roots, taskId, authority.task_mode_entry_sha256, true, authority);
             if (preflight.hash !== authority.preflight_sha256
                 && !isDeepStrictEqual(preflight.scope, authority.preflight_scope)) return stale;
             const classification = preflight.classification ?? getClassificationConfig(roots.targetRoot);
@@ -494,21 +563,23 @@ function readTaskTestSelectionUncached(roots: WorkflowCommandRoots, taskId: stri
                         const observed = readInvocationPathObservation(absolute);
                         return observed ? 'value' in observed.targetStat : fs.existsSync(absolute);
                     })()).sort();
-            const workspace = computeSnapshotFingerprint(roots.targetRoot, 'explicit_changed_files', true, stale.targets);
-            if (current.entryHash !== authority.task_mode_entry_sha256 || current.artifactHash !== authority.task_mode_artifact_sha256
-                || readHeadSha(roots.targetRoot) !== authority.head_sha
-                || !isDeepStrictEqual(changedTests, authority.changed_tests)
-                || workspace.fingerprint !== authority.workspace_fingerprint || workspace.headSha !== authority.head_sha
-                || !isDeepStrictEqual(authority.targets.map(target => readTarget(roots.targetRoot, target.path)), authority.targets)) return stale;
+            // HEAD, target content and current native preflight scope were checked above. A second
+            // explicit-path workspace fingerprint only re-probes those same inputs.
+            if (!isDeepStrictEqual(changedTests, authority.changed_tests)) return stale;
             const config = JSON.parse(readValidationFile(roots.targetRoot,
                 normalizePath(path.relative(roots.targetRoot, roots.configPath))).bytes.toString('utf8')) as WorkflowFileConfigData;
             const blockedCommand = unresolvedOutOfScopeCommand(roots, taskId);
             if (blockedCommand && authority.command !== blockedCommand) return stale;
             if (getFullSuiteTestSelectionViolations(roots.targetRoot, authority.command, preflight.changedFiles).length) return stale;
-            if (authority.command !== config.full_suite_validation.command) {
+            if (authority.command_inputs !== undefined && !Array.isArray(authority.command_inputs)) return stale;
+            if (authority.command_inputs?.length) {
+                if (!Array.isArray(authority.command_inputs) || !authority.command_inputs.every(input => isPlainRecord(input)
+                    && typeof input.path === 'string' && typeof input.sha256 === 'string' && /^[a-f0-9]{64}$/u.test(input.sha256))
+                    || !isDeepStrictEqual(authority.command_inputs.map(input => readTarget(roots.targetRoot, input.path)), authority.command_inputs)) return stale;
+            } else if (authority.command !== config.full_suite_validation.command) {
                 validateTargets(authority.command, [...new Set([...stale.targets, ...changedTests])], roots.targetRoot, false);
             }
             return { status: 'current', command: authority.command, targets: stale.targets };
         });
-    } catch { return { status: 'stale', command: null, targets: staleTargets, ...(reviewedPreflight ? { reviewedPreflight } : {}) }; }
+    } catch { return stale; }
 }

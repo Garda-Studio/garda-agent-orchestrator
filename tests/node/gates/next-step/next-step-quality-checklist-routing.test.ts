@@ -1,5 +1,6 @@
 import { selectConfiguredTaskTests, runFullSuiteValidationWithSelection as runFullSuiteValidationCommand } from '../../task-test-selection-fixtures';
 import { withInvocationReadObservation } from '../../../../src/core/invocation-read-observation';
+import { resolveNextStep as inspectNextStep } from '../../../../src/gates/next-step/next-step';
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import { appendTaskEvent } from '../../../../src/gate-runtime/task-events';
 import { taskCadenceHeadPath } from '../../../../src/gate-runtime/timeline/task-cadence-runtime';
@@ -880,6 +881,26 @@ describe('gates/next-step quality checklist routing', () => {
             assert.equal(fs.readFileSync(answersPath, 'utf8'), '{unsafe canonical json');
         });
     }
+
+    it('marks the project test command as reference while quality effects are pending', () => {
+        const repoRoot = makeTempRepo();
+        writeWorkflowConfig(repoRoot, { fullSuiteEnabled: true });
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true });
+        let measurement: NextStepMeasurement | undefined;
+        const result = withNextStepMeasurement(() => inspectNextStep({ taskId: TASK_ID, repoRoot }), value => { measurement = value; });
+        assert.equal(result.status, 'BLOCKED');
+        assert.equal(result.next_gate, 'next-step-effect', result.reason);
+        assert.equal(result.full_suite_validation.config_source, 'project_command_reference');
+        assert.match(result.full_suite_validation.note, /reference only.*not the agent's task test selection/iu);
+        assert.ok(result.commands.every(command => command.command !== result.full_suite_validation.command));
+        const configs = ['profiles.json', 'paths.json', 'isolation-mode.json', 'package.json', 'review-capabilities.json', 'workflow-config.json'];
+        for (const name of configs) {
+            const reads = Object.entries(measurement!.work).filter(([key]) => key.startsWith('payload_read:') && path.basename(key) === name);
+            if (['profiles.json', 'workflow-config.json'].includes(name)) assert.ok(reads.length > 0, name);
+            for (const [key, count] of reads) assert.equal(count, 1, key);
+        }
+    });
 
     it('withholds the quality checklist command until the materialized answers are complete', () => {
         const repoRoot = makeTempRepo();

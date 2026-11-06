@@ -644,6 +644,22 @@ describe('next-step reviewer launch evidence helpers', () => {
         });
 
         assert.equal(getCurrentReviewerLaunchArtifactEvidenceForInvocation(repoRoot, eventsRoot(repoRoot), TASK_ID, state).state, 'launched');
+        let filteredMeasurement: NextStepMeasurement | undefined;
+        let rejected = 0;
+        withNextStepMeasurement(() => withInvocationReadObservation(() => {
+            const filtered = getCurrentReviewerLaunchArtifactEvidenceForInvocation(repoRoot, eventsRoot(repoRoot), TASK_ID, state, launch => {
+                assert.equal(launch.sha256, launchArtifactSha256);
+                assert.equal(launch.reviewContextSha256, fileSha256(contextPath));
+                rejected += 1;
+                return true;
+            });
+            assert.equal(filtered.state, 'missing_or_invalid');
+        }), measurement => { filteredMeasurement = measurement; });
+        assert.equal(rejected, 1);
+        const inputPath = String(JSON.parse(fs.readFileSync(launchArtifactPath, 'utf8')).reviewer_launch_input_artifact_path);
+        assert.equal(filteredMeasurement?.work['timeline_capture:' + inputPath] ?? 0, 0,
+            'A rejected consumed launch does not open its ACL-protected input snapshot.');
+        assert.equal(getCurrentReviewerLaunchArtifactEvidenceForInvocation(repoRoot, eventsRoot(repoRoot), TASK_ID, state, () => false).state, 'launched');
         assert.equal(timelineHasDelegatedReviewInvocationForCurrentContext(repoRoot, eventsRoot(repoRoot), TASK_ID, state), true);
         assert.match(
             buildReviewerReadinessChainSummary(

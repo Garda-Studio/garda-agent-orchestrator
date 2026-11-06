@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import { handleWorkflow } from '../../../../src/cli/commands/workflow-command';
 import { withInvocationReadObservation } from '../../../../src/core/invocation-read-observation';
 import { withInvocationGitReadObservation } from '../../../../src/core/invocation-git-observation';
+import { withNextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import { buildDefaultWorkflowConfig, normalizeOptionalQualityChecksConfig } from '../../../../src/core/workflow-config';
 import { resolveWorkflowRoots } from '../../../../src/cli/commands/workflow/workflow-command-state';
 import { assertTaskTestSelectionCurrent, resolveTaskTestSelectionAuthority } from '../../../../src/cli/commands/workflow/workflow-command-task-test-selection';
@@ -659,7 +660,12 @@ test('a production scope or content change re-asks selection; an equivalent pref
         assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current');
         fs.writeFileSync(path.join(f.root, 'src/extra.js'), 'export const extra = 1;\n');
         classifyCurrent(f);
-        assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'stale');
+        withNextStepMeasurement(() => withInvocationReadObservation(() => {
+            assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'stale');
+        }), measurement => {
+            assert.equal(Object.entries(measurement.work).filter(([key]) => /^subprocess\..*\.git$/u.test(key))
+                .reduce((sum, [, count]) => sum + count, 0), 0, 'An already changed preflight rejects without Git.');
+        });
         assert.equal(resolveNextStep({ repoRoot: f.root, taskId: TASK_ID }).task_id, TASK_ID);
         select(f.root);
         fs.appendFileSync(path.join(f.root, 'src/extra.js'), '// revised production behavior\n');
@@ -668,9 +674,39 @@ test('a production scope or content change re-asks selection; an equivalent pref
     } finally { f.cleanup(); }
 });
 
-test('the current-selection reader has constant Maven POM reads for one and 100 targets', () => {
-    const native = require('node:fs') as { readFileSync: typeof fs.readFileSync };
-    const read = native.readFileSync;
+for (const mutation of ['pom', 'duplicate-source', 'compiled-class'] as const) {
+    test(`focused Maven selection revalidates ${mutation} outside git_staged_only scope`, () => {
+        const f = fixture({ noPlanned: true });
+        try {
+            const target = 'src/test/java/example/StatusTest.java';
+            fs.mkdirSync(path.dirname(path.join(f.root, target)), { recursive: true });
+            fs.writeFileSync(path.join(f.root, 'pom.xml'), '<project/>');
+            fs.writeFileSync(path.join(f.root, target), 'package example; class StatusTest {}');
+            assert.equal(runGit(f.root, ['add', 'pom.xml', target]).status, 0);
+            assert.equal(runGit(f.root, ['commit', '-qm', 'Seed focused Maven fixture']).status, 0);
+            fs.appendFileSync(path.join(f.root, target), '\n// task regression\n');
+            assert.equal(runGit(f.root, ['add', target]).status, 0);
+            classifyCurrent(f);
+            const preflightPath = path.join(f.bundle, 'runtime/reviews', `${TASK_ID}-preflight.json`);
+            capture(() => runClassifyChangeCommand({ repoRoot: f.root, taskId: TASK_ID, useStaged: true,
+                includeUntracked: false, taskIntent: 'Update Status test behavior.', outputPath: preflightPath, emitMetrics: false }));
+            assert.equal(JSON.parse(fs.readFileSync(preflightPath, 'utf8')).detection_source, 'git_staged_only');
+            select(f.root, { command: 'mvn -o -Dtest=StatusTest test', targets: [target],
+                reason: `${TASK_ID} verifies current changed Status test behavior` });
+            assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current');
+            if (mutation === 'pom') {
+                fs.writeFileSync(path.join(f.root, 'pom.xml'), '<project><build><testSourceDirectory>other-tests</testSourceDirectory></build></project>');
+            } else {
+                const extra = mutation === 'duplicate-source' ? 'src/test/java/other/StatusTest.java' : 'target/test-classes/other/StatusTest.class';
+                fs.mkdirSync(path.dirname(path.join(f.root, extra)), { recursive: true });
+                fs.writeFileSync(path.join(f.root, extra), mutation === 'duplicate-source' ? 'package other; class StatusTest {}' : 'class bytes');
+            }
+            assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'stale');
+        } finally { f.cleanup(); }
+    });
+}
+
+test('selection binds each Maven POM once and rejects changes without rerunning command admission', () => {
     const measurements: number[] = [];
     for (const count of [1, 100]) {
         const f = fixture({ noPlanned: true });
@@ -680,26 +716,33 @@ test('the current-selection reader has constant Maven POM reads for one and 100 
             fs.mkdirSync(path.dirname(path.join(f.root, targets[0])), { recursive: true });
             fs.writeFileSync(path.join(f.root, 'backend/pom.xml'), '<project><modules><module>application</module></modules></project>');
             fs.writeFileSync(path.join(f.root, module, 'pom.xml'), '<project/>');
+            // Unchanged runner configuration is outside the task's changed-file scope.
+            assert.equal(runGit(f.root, ['add', 'backend/pom.xml', module + '/pom.xml']).status, 0);
+            assert.equal(runGit(f.root, ['commit', '-qm', 'Seed disposable Maven configuration']).status, 0);
             for (const target of targets) fs.writeFileSync(path.join(f.root, target), `package example; class ${path.basename(target, '.java')} {}`);
             classifyCurrent(f);
             const command = 'mvn -f backend/pom.xml -pl application verify';
             select(f.root, { command, targets, reason: `${TASK_ID} verifies current changed Status test behavior` });
-            let pomReads = 0;
-            native.readFileSync = ((...args: Parameters<typeof read>) => {
-                if (String(args[0]) === path.join(f.root, 'backend/pom.xml')) pomReads++;
-                return read(...args);
-            }) as typeof read;
-            try {
-                withInvocationReadObservation(() => {
-                    const selection = loadTaskFullSuiteConfig(f.root, TASK_ID).selection;
-                    assert.equal(selection.status, 'current');
-                    assert.equal(selection.targets.length, count);
-                });
-                measurements.push(pomReads);
-            } finally { native.readFileSync = read; }
-        } finally { native.readFileSync = read; f.cleanup(); }
+            withNextStepMeasurement(() => withInvocationReadObservation(() => {
+                const selection = loadTaskFullSuiteConfig(f.root, TASK_ID).selection;
+                assert.equal(selection.status, 'current');
+                assert.equal(selection.targets.length, count);
+                // Equivalent callers share the admission and its dependencies during this invocation.
+                assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current');
+            }), measurement => measurements.push(measurement.work['file_hash:' + path.join(f.root, 'backend/pom.xml')] ?? 0));
+            for (const pom of ['backend/pom.xml', module + '/pom.xml']) {
+                const absolute = path.join(f.root, pom), original = fs.readFileSync(absolute);
+                try {
+                    assert.throws(() => withInvocationReadObservation(() => {
+                        assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current');
+                        fs.appendFileSync(absolute, '<!-- changed after observation -->');
+                    }), /changed|identity|observation/iu);
+                    assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'stale');
+                } finally { fs.writeFileSync(absolute, original); }
+            }
+        } finally { f.cleanup(); }
     }
-    assert.ok(measurements[0] > 0);
+    assert.equal(measurements[0], 1);
     assert.equal(measurements[1], measurements[0]);
 });
 
@@ -730,6 +773,31 @@ test('a selection bound to an older HEAD is rejected without rebuilding Git scop
             assert.equal(gitCalls, 0);
         } finally { native.spawnSync = spawn; native.execFileSync = exec; }
     } finally { f.cleanup(); }
+});
+
+test('reviewed selection uses its exact preflight pin without Git and never authorizes a fresh run after source changes', () => {
+    const f = fixture();
+    const native = require('node:child_process') as typeof import('node:child_process');
+    const spawn = native.spawnSync, exec = native.execFileSync;
+    try {
+        select(f.root);
+        const pin = fileSha256(path.join(f.bundle, 'runtime/reviews', `${TASK_ID}-preflight.json`))!;
+        fs.appendFileSync(path.join(f.root, SOURCE), '// later source change\n');
+        let gitCalls = 0;
+        native.spawnSync = ((...args: Parameters<typeof spawn>) => { if (/^git(?:\.exe)?$/iu.test(path.basename(args[0]))) gitCalls++; return spawn(...args); }) as typeof spawn;
+        native.execFileSync = ((...args: Parameters<typeof exec>) => { if (/^git(?:\.exe)?$/iu.test(path.basename(args[0]))) gitCalls++; return exec(...args); }) as typeof exec;
+        try {
+            withInvocationGitReadObservation(() => withInvocationReadObservation(() => {
+                assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID, pin).selection.status, 'current');
+                assert.equal(gitCalls, 0, 'inspection of the reviewed tree must not calculate current Git scope');
+                assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'stale');
+                assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID, '0'.repeat(64)).selection.status, 'stale');
+            }));
+        } finally { native.spawnSync = spawn; native.execFileSync = exec; }
+        assert.equal(runGit(f.root, ['add', SOURCE]).status, 0);
+        assert.equal(runGit(f.root, ['commit', '-qm', 'Move reviewed selection fixture HEAD']).status, 0);
+        withInvocationReadObservation(() => assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID, pin).selection.status, 'stale'));
+    } finally { native.spawnSync = spawn; native.execFileSync = exec; f.cleanup(); }
 });
 
 test('current split-checkpoint selection reuses Git observations without a per-call HEAD diff', async () => {

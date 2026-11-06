@@ -1,3 +1,4 @@
+import { readInvocationTextFile } from '../../core/invocation-file-observation';
 import { readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
 import { recordedOutOfScopeFollowUpViolations } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { getChangedTestPaths, getExcludedTestPaths, formatFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
@@ -539,7 +540,7 @@ export type NextStepFullSuiteSummary = {
     command: string;
     placement: FullSuiteValidationPlacement;
     config_path: string;
-    config_source: 'effective_workflow_config' | 'task_test_selection';
+    config_source: 'effective_workflow_config' | 'task_test_selection' | 'project_command_reference';
 } | {
     enabled: null;
     command: null;
@@ -754,7 +755,7 @@ function readLastCompilePlanDriftExtraFiles(options: {
 }): string[] {
     let evidence: unknown = null;
     try {
-        evidence = JSON.parse(fs.readFileSync(path.join(options.reviewsRoot, `${options.taskId}-compile-gate.json`), 'utf8'));
+        evidence = JSON.parse(readInvocationTextFile(path.join(options.reviewsRoot, `${options.taskId}-compile-gate.json`)));
     } catch {
         return [];
     }
@@ -844,7 +845,8 @@ function readLatestTaskEventSequence(
 /** A consumed launch must not be sent back to record-review-result merely because the workspace changed. */
 function completedLaunchHasRecordedResult(options: {
     eventsRoot: string; taskId: string; reviewType: string;
-    launch: ReturnType<typeof getCurrentReviewerLaunchArtifactEvidenceForInvocation>;
+    launch: Pick<ReturnType<typeof getCurrentReviewerLaunchArtifactEvidenceForInvocation>,
+        'state' | 'sha256' | 'reviewContextSha256' | 'reviewerIdentity'>;
 }): boolean {
     const { eventsRoot, taskId, reviewType, launch } = options;
     if (launch.state !== 'launched' || !launch.sha256 || !launch.reviewContextSha256 || !launch.reviewerIdentity) return false;
@@ -1138,7 +1140,7 @@ function readFullSuiteManualRetryEvidence(options: {
     }
     let evidence: Record<string, unknown>;
     try {
-        const parsed = JSON.parse(fs.readFileSync(evidencePath, 'utf8')) as unknown;
+        const parsed = JSON.parse(readInvocationTextFile(evidencePath)) as unknown;
         if (!isPlainRecord(parsed)) {
             return { available: false, reason: null };
         }
@@ -1443,7 +1445,7 @@ function readWorkflowConfigRecordForNextStep(repoRoot: string): Record<string, u
 
     let workflowConfig: unknown;
     try {
-        workflowConfig = JSON.parse(fs.readFileSync(workflowConfigPath, 'utf8'));
+        workflowConfig = JSON.parse(readInvocationTextFile(workflowConfigPath));
     } catch (error: unknown) {
         throw new Error(
             `Workflow config at '${toRepoDisplayPath(repoRoot, workflowConfigPath)}' is not valid JSON: ${error instanceof Error ? error.message : String(error)}`
@@ -3005,7 +3007,27 @@ export function resolveNextStepDecisionRoute(
         timelineBoundReviewDependencyGraph ?? frozenReviewDependencyGraph,
         !!frozenReviewPolicy && hasCurrentReviewDependencyGraphContract(frozenReviewPolicy)
     );
-    const taskFullSuite = loadTaskFullSuiteConfig(repoRoot, taskId);
+    const validationInspection = isTaskQueueDoneStatus(taskEntry?.status || null) ? 'retained_completed' : 'active';
+    const parentExecutionSuspended = isTaskQueueSplitRequiredStatus(taskEntry?.status || null)
+        || isDecomposedParentTask(taskEntry);
+    const qualityChecklistReadiness = preflight && !parentExecutionSuspended
+        ? readQualityChecklistReadiness({
+            repoRoot,
+            reviewsRoot,
+            taskId,
+            preflight,
+            preflightPath,
+            preflightSha256,
+            workflowConfig: workflowConfigRecord,
+            inspection: validationInspection,
+            effects
+        })
+        : null;
+    // A pending effect is an unconditional read barrier below. Selection freshness cannot
+    // affect that plan; inspect it on the following invocation after the effect has run.
+    const taskFullSuite = effects.pendingPlan()
+        ? { config: loadFullSuiteValidationConfig(repoRoot), selection: { status: 'missing' as const, command: null, targets: [] } }
+        : loadTaskFullSuiteConfig(repoRoot, taskId);
     const fullSuiteConfig = bindFullSuiteValidationBarrier(
         taskFullSuite.config,
         reviewDependencyGraph
@@ -3097,17 +3119,19 @@ export function resolveNextStepDecisionRoute(
         command: fullSuiteConfig.command,
         placement: fullSuiteConfig.placement,
         config_path: toRepoDisplayPath(repoRoot, resolveWorkflowConfigPath(repoRoot)),
-        config_source: taskFullSuite.selection.status === 'current' ? 'task_test_selection' : 'effective_workflow_config',
+        config_source: taskFullSuite.selection.status === 'current' ? 'task_test_selection' : 'project_command_reference',
         recommended_timeout_seconds: fullSuiteTimeoutForecast?.recommended_timeout_seconds ?? null,
         timeout_forecast_note: fullSuiteTimeoutForecastLine,
         performance_guidance_note: formatFullSuitePerformanceGuidance(fullSuiteConfig.command),
-        note: fullSuiteConfig.enabled && fullSuiteNotRequiredForDocsOnly
+        note: (taskFullSuite.selection.status !== 'current'
+            ? 'Project command reference only; this is not the agent\'s task test selection. ' : '')
+            + (fullSuiteConfig.enabled && fullSuiteNotRequiredForDocsOnly
             ? 'Full-suite validation is enabled, but this docs-only scope only requires a NOT_REQUIRED artifact.'
             : fullSuiteConfig.enabled && fullSuiteNotRequiredForZeroDiffNoReviewableScope
             ? 'Full-suite validation is enabled, but this BASELINE_ONLY pre-implementation scope has no reviewable diff and requires audited no-op evidence instead.'
             : fullSuiteConfig.enabled
             ? 'Full-suite validation is mandatory because the effective workflow config enables it.'
-            : 'Full-suite validation is disabled in the effective workflow config.'
+            : 'Full-suite validation is disabled in the effective workflow config.')
     };
     const projectMemoryEvidence = getProjectMemoryImpactLifecycleEvidence({
         repoRoot,
@@ -3119,7 +3143,6 @@ export function resolveNextStepDecisionRoute(
         preflightPath
     });
     const taskQueueFollowUpFingerprintIndex = buildTaskQueueFollowUpFingerprintIndex(taskEntries, taskId);
-    const validationInspection = isTaskQueueDoneStatus(taskEntry?.status || null) ? 'retained_completed' : 'active';
     const reviewStates = requiredReviewTypes.map((reviewType) => (
         readReviewArtifactState(
             reviewsRoot,
@@ -3292,21 +3315,6 @@ export function resolveNextStepDecisionRoute(
     });
 
     const sourceRuntimeStaleness = detectSourceCheckoutRuntimeStaleness(repoRoot);
-    const parentExecutionSuspended = isTaskQueueSplitRequiredStatus(taskEntry?.status || null)
-        || isDecomposedParentTask(taskEntry);
-    const qualityChecklistReadiness = preflight && !parentExecutionSuspended
-        ? readQualityChecklistReadiness({
-            repoRoot,
-            reviewsRoot,
-            taskId,
-            preflight,
-            preflightPath,
-            preflightSha256,
-            workflowConfig: workflowConfigRecord,
-            inspection: validationInspection,
-            effects
-        })
-        : null;
     // Register recovery after earlier planned effects and stop at their shared barrier. A restored file is
     // published only after the read snapshot closes, then navigation inspects the original checks again.
     let contextRecoveryScheduled = false;
@@ -4017,8 +4025,11 @@ export function resolveNextStepDecisionRoute(
             if (!preflight || lostPreflight || !preflightCycleReadiness.ready || !effectiveStrictPreGuardWorkspaceReadiness.ready
                 || reviewGateAlreadyPassed || !isTaskQueueActiveStatus(taskEntry?.status ?? null)
                 || !isPlainRecord(taskMode?.profile_policy_snapshot)) return null;
-            const pending = reviewStates.filter(state => state.contextCurrent && !state.reviewFindingsValidationRejected)
-                .map(state => ({ state, launch: getCurrentReviewerLaunchArtifactEvidenceForInvocation(repoRoot, eventsRoot, taskId, state) }))
+            const candidates = reviewStates.filter(state => state.contextCurrent && !state.reviewFindingsValidationRejected);
+            if (!candidates.length) return null;
+            const pending = candidates
+                .map(state => ({ state, launch: getCurrentReviewerLaunchArtifactEvidenceForInvocation(repoRoot, eventsRoot, taskId, state,
+                    launch => completedLaunchHasRecordedResult({ eventsRoot, taskId, reviewType: state.reviewType, launch })) }))
                 .filter(({ state, launch }) => launch.path && launch.reviewerIdentity && (
                     launch.state === 'delegation_started' || launch.state === 'completion_recovery'
                     || (launch.state === 'launched'
@@ -4066,7 +4077,7 @@ export function resolveNextStepDecisionRoute(
                         contextPath: state.contextPath, gateName: gate,
                         dependencyOptions: { preflightPath, preflightPayload: preflight, taskModePath } })) continue;
                 try {
-                    const reviewContext = JSON.parse(fs.readFileSync(state.contextPath, 'utf8')) as Record<string, unknown>;
+                    const reviewContext = JSON.parse(readInvocationTextFile(state.contextPath)) as Record<string, unknown>;
                     assertReviewTreeStateFresh({ repoRoot, reviewContext, contextPath: state.contextPath, gateName: gate });
                 } catch { continue; }
                 const finish = {

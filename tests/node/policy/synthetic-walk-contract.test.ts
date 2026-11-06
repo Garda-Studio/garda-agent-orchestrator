@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { beginRouteObservation, extractRoutes, observeRouteConstruction, reachedRoutePoints, readRouteInventory, routeCoverage } from '../synthetic/engine/walk-routes';
 import { analyzeWalkMetrics, anomalyFindings, fittedGrowth, workCounters, type CounterBaseline } from '../synthetic/engine/walk-metrics';
 import { walkFixtureByteNormalizer } from '../synthetic/engine/walk-byte-normalization';
@@ -228,8 +229,134 @@ test('a timed-out subprocess retry is a timing observation, while any other extr
     assert.ok(twoExtra.some(entry => entry.kind === 'counter-budget' && entry.observed === 3), 'Only the timed-out attempt is set aside');
 });
 
-test('numeric and source-set envelopes stay finite and never permit constant-work growth', () => {
+interface SelectionCounterCalibration {
+    unchangedSubprocessBudgetSha256: string;
+    changes: Array<{ route: string; state?: string; metric: string; expected: number; tolerance: number;
+        previousExpected?: number; previousLimit?: number; observed: number; limit: number;
+        constantWithEvents: boolean; growthTolerance: number; reason: string; commits: string[] }>;
+    historyProbes: Array<{ historyAdded: number; before: Record<string, number>; after: Record<string, number> }>;
+}
+
+function readSelectionCounterCalibration(): SelectionCounterCalibration {
+    return JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-calibration-evidence.json', 'utf8'))
+        .release144SelectionCounterCalibration as SelectionCounterCalibration;
+}
+
+/** Historical ledger tests keep testing their original limits; the current ledger is tested separately below. */
+function preSelectionCounterBaseline(): CounterBaseline {
     const baseline = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-baseline.json', 'utf8')) as CounterBaseline;
+    for (const change of readSelectionCounterCalibration().changes) {
+        const counters = change.state ? baseline.states![change.state].routes[change.route] : baseline.routes[change.route];
+        if (change.previousExpected === undefined) delete counters[change.metric];
+        else counters[change.metric] = { ...counters[change.metric], expected: change.previousExpected,
+            tolerance: change.previousLimit! - change.previousExpected };
+    }
+    return baseline;
+}
+
+test('selection calibration retains subprocess limits and rejects work above each measured bound', () => {
+    const baseline = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-baseline.json', 'utf8')) as CounterBaseline;
+    const calibration = readSelectionCounterCalibration();
+    const sections: Record<string, { routes: CounterBaseline['routes'] }> = { ordinary: baseline, ...baseline.states };
+    const subprocessBudgets = Object.entries(sections).flatMap(([state, section]) => Object.entries(section.routes)
+        .flatMap(([route, metrics]) => Object.entries(metrics).filter(([metric]) => metric.startsWith('subprocess:'))
+            .map(([metric, budget]) => [state + '|' + route + '|' + metric, budget] as const)))
+        .sort(([a], [b]) => a.localeCompare(b));
+    assert.equal(createHash('sha256').update(JSON.stringify(subprocessBudgets)).digest('hex'), calibration.unchangedSubprocessBudgetSha256);
+    assert.ok(calibration.changes.some(change => change.metric === 'visit:verified_timeline_selected_event'
+        && change.route === 'BLOCKED/task-test-selection'));
+    for (const change of calibration.changes) {
+        assert.ok(!change.metric.startsWith('subprocess:'), change.metric);
+        assert.ok(change.reason.length > 0 && change.commits.length > 0);
+        assert.equal(change.expected + change.tolerance, change.limit);
+        assert.equal(change.limit, change.observed);
+        assert.equal(change.growthTolerance, 0);
+        if (change.previousExpected !== undefined && change.metric !== 'visit:timeline_cloned_event') {
+            if (change.metric === 'payload_reads') assert.ok(change.tolerance <= change.previousLimit! - change.previousExpected);
+            else assert.equal(change.previousLimit! - change.previousExpected, change.tolerance);
+        }
+        const budget = (change.state ? baseline.states![change.state].routes[change.route] : baseline.routes[change.route])[change.metric];
+        assert.deepEqual(budget, { expected: change.expected, tolerance: change.tolerance,
+            constantWithEvents: change.constantWithEvents, growthTolerance: change.growthTolerance });
+        const workKey = change.metric === 'payload_reads' ? 'payload_read:fixture'
+            : change.metric === 'file_hash:file' ? 'file_hash:fixture' : change.metric;
+        const measurement: NonNullable<WalkStep['measurement']> = change.metric.startsWith('file_probes:')
+            ? { phases_ms: {}, work: {}, io: { [change.metric.slice('file_probes:'.length)]: {
+                count: change.limit + 1, total_ms: 0, max_ms: 0, throws: 0 } } }
+            : { phases_ms: {}, work: { [workKey]: change.limit + 1 } };
+        const over = { ...step(0), route: change.route, counterState: change.state, measurement };
+        assert.ok(analyzeWalkMetrics([result([over])], baseline, false).anomalies
+            .some(entry => entry.kind === 'counter-budget' && entry.metric === change.metric), change.route + '/' + change.metric);
+    }
+    for (const probe of calibration.historyProbes) {
+        assert.equal(probe.after.timeline_events - probe.before.timeline_events, probe.historyAdded);
+        for (const metric of Object.keys(probe.before).filter(metric => metric.startsWith('subprocess:')
+            || metric.startsWith('file_probes:') || ['file_hash:file', 'payload_reads'].includes(metric))) {
+            assert.equal(probe.after[metric], probe.before[metric], metric);
+        }
+        assert.equal(probe.before['visit:timeline_cloned_event'] ?? 0, 0);
+        assert.equal(probe.after['visit:timeline_cloned_event'] ?? 0, 0);
+    }
+});
+
+test('review fixes calibrate unique payload reads and the actual selection and native-ref routes', () => {
+    const calibration = readSelectionCounterCalibration() as SelectionCounterCalibration & { reviewFixes: {
+        payload: { before: number; after: number; namedInputs: Record<string, { before: number; after: number }>;
+            changes: Array<{ route: string; before: number; after: number; witnessId: string }> };
+        selectionRouteChanges: Array<{ metric: string; after: number; witnessId: string }>;
+        nativeRefCalibration: Array<{ route: string; referenceCommit: string; disposition: string;
+            acceptedNativeRefReads: Array<[string, number]>;
+            control: { route: string; nativeGit: number; commandGit: number; savedGit: number } }>;
+        freshnessRereads: Array<{ source: string; checks: string }>;
+        witnesses: Record<string, { route: string; command: string; counters: Record<string, number> }>;
+    } };
+    const fixes = calibration.reviewFixes;
+    assert.ok(fixes.payload.after < fixes.payload.before);
+    assert.equal(Object.keys(fixes.payload.namedInputs).length, 6);
+    for (const input of Object.values(fixes.payload.namedInputs)) {
+        assert.ok(input.before > 1);
+        assert.equal(input.after, 1);
+    }
+    assert.equal(fixes.payload.changes.length, 22);
+    for (const change of fixes.payload.changes) {
+        assert.ok(change.after < change.before, change.route);
+        const witness = fixes.witnesses[change.witnessId];
+        assert.equal(witness.route, change.route);
+        assert.equal(witness.counters.payload_reads, change.after);
+        const budget = calibration.changes.find(row => row.route === change.route && row.metric === 'payload_reads')!;
+        assert.equal(budget.limit, change.after);
+        assert.equal(budget.tolerance, 0);
+    }
+    assert.equal(fixes.selectionRouteChanges.length, 13);
+    for (const change of fixes.selectionRouteChanges) {
+        const witness = fixes.witnesses[change.witnessId];
+        assert.equal(witness.route, 'BLOCKED/task-test-selection');
+        assert.match(witness.command, /--full-suite-command/u);
+        assert.match(witness.command, /--focused-required-test-path/u);
+        assert.equal(witness.counters[change.metric], change.after);
+    }
+    assert.equal(fixes.nativeRefCalibration.length, 37);
+    for (const entry of fixes.nativeRefCalibration) {
+        assert.equal(entry.referenceCommit, '9cc56c65');
+        assert.equal(entry.control.route, entry.route);
+        assert.equal(entry.control.commandGit - entry.control.nativeGit, entry.control.savedGit);
+        assert.ok(entry.control.savedGit >= 0);
+        if (entry.control.savedGit) {
+            assert.equal(entry.disposition, 'accepted native-ref reads replacing Git subprocesses');
+            assert.ok(entry.acceptedNativeRefReads.some(([file, count]) => file.endsWith('/HEAD') && count === 1));
+        } else {
+            assert.equal(entry.disposition, 'retired native-ref attribution on this route');
+        }
+    }
+    assert.ok(fixes.freshnessRereads.length >= 5);
+    for (const reread of fixes.freshnessRereads) {
+        assert.ok(fs.existsSync(reread.source));
+        assert.ok(reread.checks.length > 0);
+    }
+});
+
+test('numeric and source-set envelopes stay finite and never permit constant-work growth', () => {
+    const baseline = preSelectionCounterBaseline();
     const evidence = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-calibration-evidence.json', 'utf8')) as {
         finishTolerance: { changes: Array<{ route: string; metric: string; previousLimit: number; additionalTolerance: number }> };
         round7CounterCalibration: {
@@ -318,7 +445,7 @@ test('numeric and source-set envelopes stay finite and never permit constant-wor
 });
 
 test('1.4.4 timeline calibrations are attributed and stop at the observed limit', () => {
-    const baseline = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-baseline.json', 'utf8')) as CounterBaseline;
+    const baseline = preSelectionCounterBaseline();
     const evidence = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-calibration-evidence.json', 'utf8')) as {
         release144TimelineCalibration: { changes: Array<{ route: string; state?: string; metric: string; previousExpected: number;
             expected: number; tolerance: number; previousLimit: number; observed: number; limit: number; commits: string[]; reason: string;
@@ -347,7 +474,7 @@ test('1.4.4 timeline calibrations are attributed and stop at the observed limit'
 });
 
 test('1.4.4 preflight snapshot ACL calibrations are attributed and bounded', () => {
-    const baseline = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-baseline.json', 'utf8')) as CounterBaseline;
+    const baseline = preSelectionCounterBaseline();
     const evidence = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-calibration-evidence.json', 'utf8')) as {
         release144SnapshotAclCalibration: { changes: Array<{ route: string; state?: string; metric: string;
             previousExpected: number; expected: number; tolerance: number; previousLimit: number; observed: number;

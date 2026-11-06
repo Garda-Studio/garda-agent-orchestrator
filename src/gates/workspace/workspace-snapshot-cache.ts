@@ -1,5 +1,5 @@
-import { readInvocationFileContent, readInvocationPathObservation } from '../../core/invocation-file-observation';
-import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead } from '../../core/invocation-read-observation';
+import { observedInvocationValue, readInvocationFileContent, readInvocationPathObservation } from '../../core/invocation-file-observation';
+import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead, registerInvocationDependency } from '../../core/invocation-read-observation';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -851,37 +851,95 @@ function forgetInProcessSnapshots(repoRoot: string): boolean {
  */
 const INVOCATION_HEAD = createInvocationReadMemoKey<string | null | undefined>('workspace-head');
 
+/** Deliberately only recognize the ordinary v0 files backend, not the entire Git config grammar.
+ * Includes, extensions, continuations and unfamiliar syntax must be interpreted by Git itself. */
+function hasOrdinaryFilesRefConfig(config: string | null): boolean {
+    if (!config) return false;
+    let section = '', formatSeen = false;
+    for (const raw of config.split(/\r?\n/u)) {
+        const line = raw.trim();
+        if (!line || /^[#;]/u.test(line)) continue;
+        const header = /^\[([a-zA-Z0-9.-]+)(?: "[^"\\]*")?\]$/u.exec(line);
+        if (header) {
+            section = header[1].toLowerCase();
+            if (['include', 'includeif', 'extensions'].includes(section)) return false;
+            continue;
+        }
+        const entry = /^([a-zA-Z][a-zA-Z0-9-]*)\s*=\s*([^\\]*)$/u.exec(line);
+        if (!section || !entry || !/^(?:[^"\\#;]*|"[^"\\]*")(?:\s*[#;].*)?$/u.test(entry[2])) return false;
+        if (section === 'core' && entry[1].toLowerCase() === 'repositoryformatversion') {
+            if (formatSeen || entry[2].trim() !== '0') return false;
+            formatSeen = true;
+        }
+    }
+    return formatSeen;
+}
+
+function isOrdinaryRefName(ref: string): boolean {
+    return /^refs\/[A-Za-z0-9_./-]+$/u.test(ref)
+        && !ref.split('/').some(part => !part || part.startsWith('.') || part.endsWith('.lock'))
+        && !ref.includes('..') && !ref.endsWith('.');
+}
+
 /** Reuse native file observations for the files ref backend; unknown backends retain live Git. */
 function readInvocationHead(repoRoot: string): string | null | undefined {
     if (!isInvocationReadObservationActive()) return undefined;
+    // These can redirect discovery, configuration or ref resolution. Do not approximate Git's rules.
+    const hasRedirect = () => Object.keys(process.env).some(key => /^GIT_(?:DIR|WORK_TREE|COMMON_DIR|NAMESPACE|CONFIG.*|OBJECT_DIRECTORY|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM)$/iu.test(key));
+    if (hasRedirect()) return undefined;
     return memoizeInvocationRead(INVOCATION_HEAD, path.resolve(repoRoot), () => {
+        registerInvocationDependency({}, () => {
+            if (hasRedirect()) throw new Error('Invocation Git discovery environment changed.');
+        });
         const text = (file: string): string | null => {
             readInvocationPathObservation(file);
-            try { return readInvocationFileContent(file, 16 * 1024 * 1024)?.copyBytes().toString('utf8').trim() ?? null; }
+            try { return readInvocationFileContent(file, 16 * 1024 * 1024)?.copyBytes().toString('utf8') ?? null; }
             catch (error) {
                 if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return null;
                 throw error;
             }
         };
+        const singleLine = (file: string): string | null => text(file)?.replace(/\r?\n$/u, '') ?? null;
         try {
             const dotGit = path.join(path.resolve(repoRoot), '.git');
-            readInvocationPathObservation(dotGit);
-            if (fs.lstatSync(dotGit).isFile()) text(dotGit);
-            const gitDir = resolveGitMetadataDirectory(repoRoot);
+            const gitStat = observedInvocationValue(readInvocationPathObservation(dotGit)!.stat);
+            const pointer = gitStat.isFile() ? /^gitdir: ([^\r\n]+)$/u.exec(singleLine(dotGit) ?? '')?.[1] : null;
+            const gitDir = gitStat.isDirectory() ? dotGit : pointer ? path.resolve(repoRoot, pointer) : null;
             if (!gitDir) return undefined;
-            const common = text(path.join(gitDir, 'commondir'));
+            const common = singleLine(path.join(gitDir, 'commondir'));
+            if (common !== null && (!common || /[\r\n]/u.test(common))) return undefined;
             const commonDir = common ? path.resolve(gitDir, common) : gitDir;
-            let value = text(path.join(gitDir, 'HEAD'));
-            for (let depth = 0; depth < 8 && value; depth++) {
-                if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(value)) return value;
+            if (!hasOrdinaryFilesRefConfig(text(path.join(commonDir, 'config')))) return undefined;
+            for (const name of ['objects', 'refs']) {
+                if (!observedInvocationValue(readInvocationPathObservation(path.join(commonDir, name))!.stat).isDirectory()) return undefined;
+            }
+            for (const dir of new Set([gitDir, commonDir])) {
+                const table = readInvocationPathObservation(path.join(dir, 'reftable'))!;
+                if ('value' in table.stat || !('code' in (table.stat.error as NodeJS.ErrnoException))
+                    || (table.stat.error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
+            }
+            let value = singleLine(path.join(gitDir, 'HEAD'));
+            for (let depth = 0; depth < 2 && value; depth++) {
+                if (/^[a-f0-9]{40}$/u.test(value)) return value;
+                if (depth !== 0) return undefined; // Let Git resolve symbolic-ref chains and their depth rules.
                 const ref = /^ref: (refs\/[A-Za-z0-9_./-]+)$/u.exec(value)?.[1];
-                if (!ref || ref.split('/').some(part => !part || part === '.' || part === '..') || ref.includes('..')) return undefined;
+                if (!ref || !isOrdinaryRefName(ref)) return undefined;
                 const refDir = /^refs\/(?:bisect|worktree|rewritten)\//u.test(ref) ? gitDir : commonDir;
-                value = text(path.join(refDir, ref));
-                if (!value) {
+                value = singleLine(path.join(refDir, ref));
+                if (value === null) {
                     const packed = text(path.join(commonDir, 'packed-refs'));
-                    value = packed?.split(/\r?\n/u).map(line => line.split(' '))
-                        .find(parts => parts.length === 2 && parts[1] === ref)?.[0] ?? null;
+                    const matches: string[] = [];
+                    let previous = '', canPeel = false;
+                    for (const line of packed?.replace(/\r?\n$/u, '').split(/\r?\n/u) ?? []) {
+                        if (line.startsWith('#')) continue;
+                        if (canPeel && /^\^[a-f0-9]{40}$/u.test(line)) { canPeel = false; continue; }
+                        const entry = /^([a-f0-9]{40}) (refs\/[^\s]+)$/u.exec(line);
+                        if (!entry || !isOrdinaryRefName(entry[2]) || entry[2] <= previous) return undefined;
+                        previous = entry[2]; canPeel = true;
+                        if (entry[2] === ref) matches.push(entry[1]);
+                    }
+                    if (matches.length !== 1) return undefined;
+                    value = matches[0];
                 }
             }
             return undefined;

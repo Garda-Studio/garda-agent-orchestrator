@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "provenance": "Initial undisturbed Windows Node 24 calibration: garda-walk-full-initial, 78 scenarios / 3478 calls. Per-call median plus observed spread; constant boundary counters retain zero growth allowance. Only subprocess, file probes, hashes, payload reads and timeline work are budgeted; all raw instrumentation remains in traces. Not calibrated on disturbed runs. Added post-DONE drift from the independently expected new-path refusal; existing budgets unchanged. Added three previously absent one-step operator-input handoff routes from garda-handoff-precheck-results.json (Windows, Node 24.22.1); existing route budgets unchanged. Added the previously omitted quality-checklist-rework evidence state: garda-stage-b-calibration-before, HEAD 2d074b6f, Windows Node 24.22.1, 36 calls, DONE; only its 26 observed overruns on classify-change (9), bind-rule-pack-to-preflight (13), compile-gate (4). Independent history-only probe garda-rework-history-probe.json: 14 to 19 events, identical hash inputs, hashes 16, payload reads 292, Git 18 and ACL 7 unchanged. All other budgets and all constant/growth declarations unchanged. Stage C: added 11 previously uncalibrated routes and four separately measured fixture states. Existing route entries are unchanged. History-only evidence and the justified 20-vs-18 Git count are retained in walk-counter-calibration-evidence.json. Added three native coverage routes (separate code/test invocation and review-cycle attempt guard): five added events leave constant counters unchanged. Evidence in walk-counter-calibration-evidence.json; original budgets unchanged. Finish: explicit numeric-width and source-set allowances for six existing findings, authorized by the finish brief; derivation and exact previous limits in walk-counter-calibration-evidence.json.finishTolerance. No expected value or constant-work growth tolerance changed. Release 1.4.4 raises only individually attributed timeline-byte and Windows preflight-snapshot ACL limits to measured values; see release144TimelineCalibration and release144SnapshotAclCalibration in walk-counter-calibration-evidence.json. Existing tolerances and growth rules remain unchanged.",
+  "provenance": "Initial undisturbed Windows Node 24 calibration: garda-walk-full-initial, 78 scenarios / 3478 calls. Per-call median plus observed spread; constant boundary counters retain zero growth allowance. Only subprocess, file probes, hashes, payload reads and timeline work are budgeted; all raw instrumentation remains in traces. Not calibrated on disturbed runs. Added post-DONE drift from the independently expected new-path refusal; existing budgets unchanged. Added three previously absent one-step operator-input handoff routes from garda-handoff-precheck-results.json (Windows, Node 24.22.1); existing route budgets unchanged. Added the previously omitted quality-checklist-rework evidence state: garda-stage-b-calibration-before, HEAD 2d074b6f, Windows Node 24.22.1, 36 calls, DONE; only its 26 observed overruns on classify-change (9), bind-rule-pack-to-preflight (13), compile-gate (4). Independent history-only probe garda-rework-history-probe.json: 14 to 19 events, identical hash inputs, hashes 16, payload reads 292, Git 18 and ACL 7 unchanged. All other budgets and all constant/growth declarations unchanged. Stage C: added 11 previously uncalibrated routes and four separately measured fixture states. Existing route entries are unchanged. History-only evidence and the justified 20-vs-18 Git count are retained in walk-counter-calibration-evidence.json. Added three native coverage routes (separate code/test invocation and review-cycle attempt guard): five added events leave constant counters unchanged. Evidence in walk-counter-calibration-evidence.json; original budgets unchanged. Finish: explicit numeric-width and source-set allowances for six existing findings, authorized by the finish brief; derivation and exact previous limits in walk-counter-calibration-evidence.json.finishTolerance. No expected value or constant-work growth tolerance changed. Release 1.4.4 raises only individually attributed timeline-byte and Windows preflight-snapshot ACL limits to measured values; see release144TimelineCalibration and release144SnapshotAclCalibration in walk-counter-calibration-evidence.json. Existing tolerances and growth rules remain unchanged. Final 1.4.4 selection/carry observations and exact required-input attribution: release144SelectionCounterCalibration in walk-counter-calibration-evidence.json. All Git/ACL limits and work-growth tolerances unchanged.",
   "routes": {
     "BLOCKED/bind-rule-pack-to-preflight": {
       "file_hash:file": {
-        "expected": 15,
+        "expected": 48,
         "tolerance": 1,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -16,31 +16,31 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 49,
+        "expected": 103,
         "tolerance": 2,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 483,
+        "expected": 639,
         "tolerance": 45,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 46,
+        "expected": 52,
         "tolerance": 2,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 438,
+        "expected": 487,
         "tolerance": 47,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 474,
+        "expected": 728,
         "tolerance": 22,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -272,7 +272,7 @@
     },
     "BLOCKED/build-review-context/code": {
       "file_hash:file": {
-        "expected": 15,
+        "expected": 67,
         "tolerance": 30,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -284,13 +284,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 53,
+        "expected": 71,
         "tolerance": 131,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 587,
+        "expected": 882,
         "tolerance": 593,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -308,13 +308,13 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 551,
+        "expected": 665,
         "tolerance": 703,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 534,
+        "expected": 844,
         "tolerance": 535,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -326,8 +326,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 302,
-        "tolerance": 177,
+        "expected": 162,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -552,7 +552,7 @@
     },
     "BLOCKED/build-review-context/db": {
       "file_hash:file": {
-        "expected": 34,
+        "expected": 88,
         "tolerance": 17,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -564,13 +564,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 140,
+        "expected": 150,
         "tolerance": 76,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 963,
+        "expected": 1202,
         "tolerance": 418,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -582,19 +582,19 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 141,
+        "expected": 147,
         "tolerance": 82,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 999,
+        "expected": 1024,
         "tolerance": 455,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 830,
+        "expected": 1258,
         "tolerance": 262,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -972,25 +972,25 @@
     },
     "BLOCKED/build-review-context/performance": {
       "file_hash:file": {
-        "expected": 22,
+        "expected": 84,
         "tolerance": 35,
         "constantWithEvents": true,
         "growthTolerance": 0
       },
       "file_probes:existsSync": {
-        "expected": 825,
+        "expected": 836,
         "tolerance": 1341,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 89,
+        "expected": 111,
         "tolerance": 155,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 795,
+        "expected": 1066,
         "tolerance": 822,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1002,19 +1002,19 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 99,
+        "expected": 109,
         "tolerance": 136,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 758,
+        "expected": 811,
         "tolerance": 1270,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 634,
+        "expected": 1124,
         "tolerance": 714,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1026,8 +1026,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 332,
-        "tolerance": 292,
+        "expected": 194,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -1252,7 +1252,7 @@
     },
     "BLOCKED/build-review-context/security": {
       "file_hash:file": {
-        "expected": 36,
+        "expected": 94,
         "tolerance": 18,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -1264,13 +1264,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 140,
+        "expected": 156,
         "tolerance": 90,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 1063,
+        "expected": 1326,
         "tolerance": 428,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1282,19 +1282,19 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 141,
+        "expected": 149,
         "tolerance": 88,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 999,
+        "expected": 1040,
         "tolerance": 738,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 913,
+        "expected": 1380,
         "tolerance": 299,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1392,7 +1392,7 @@
     },
     "BLOCKED/build-review-context/test": {
       "file_hash:file": {
-        "expected": 26,
+        "expected": 88,
         "tolerance": 39,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -1404,13 +1404,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 115,
+        "expected": 129,
         "tolerance": 157,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 876,
+        "expected": 1133,
         "tolerance": 870,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1422,7 +1422,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 129,
+        "expected": 141,
         "tolerance": 118,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1434,7 +1434,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 694,
+        "expected": 1138,
         "tolerance": 813,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -1446,8 +1446,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 356,
-        "tolerance": 327,
+        "expected": 207,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2092,7 +2092,7 @@
     },
     "BLOCKED/classify-change": {
       "file_hash:file": {
-        "expected": 11,
+        "expected": 45,
         "tolerance": 7,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -2104,31 +2104,31 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 36,
+        "expected": 92,
         "tolerance": 19,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 333,
+        "expected": 513,
         "tolerance": 187,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 40,
+        "expected": 48,
         "tolerance": 12,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 265,
+        "expected": 313,
         "tolerance": 210,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 324,
+        "expected": 600,
         "tolerance": 178,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -2220,7 +2220,7 @@
     },
     "BLOCKED/compile-gate": {
       "file_hash:file": {
-        "expected": 15,
+        "expected": 49,
         "tolerance": 8,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -2232,31 +2232,31 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 49,
+        "expected": 105,
         "tolerance": 16,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 534,
+        "expected": 708,
         "tolerance": 155,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 48,
+        "expected": 56,
         "tolerance": 8,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 499,
+        "expected": 595,
         "tolerance": 105,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 518,
+        "expected": 794,
         "tolerance": 167,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -2494,7 +2494,7 @@
     },
     "BLOCKED/complete-reviewer-launch/code": {
       "file_hash:file": {
-        "expected": 22,
+        "expected": 75,
         "tolerance": 29,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -2506,13 +2506,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 77,
+        "expected": 91,
         "tolerance": 133,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 711,
+        "expected": 939,
         "tolerance": 645,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -2530,13 +2530,13 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 645,
+        "expected": 673,
         "tolerance": 781,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 635,
+        "expected": 1055,
         "tolerance": 476,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -2548,8 +2548,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 335,
-        "tolerance": 220,
+        "expected": 175,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -2774,7 +2774,7 @@
     },
     "BLOCKED/complete-reviewer-launch/db": {
       "file_hash:file": {
-        "expected": 36,
+        "expected": 74,
         "tolerance": 8,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -2786,13 +2786,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 127,
+        "expected": 144,
         "tolerance": 43,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 998,
+        "expected": 1193,
         "tolerance": 89,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -2816,7 +2816,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 914,
+        "expected": 1250,
         "tolerance": 95,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -2828,7 +2828,7 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 526,
+        "expected": 150,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3194,7 +3194,7 @@
     },
     "BLOCKED/complete-reviewer-launch/performance": {
       "file_hash:file": {
-        "expected": 26,
+        "expected": 84,
         "tolerance": 39,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -3206,13 +3206,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 103,
+        "expected": 115,
         "tolerance": 163,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 877,
+        "expected": 1109,
         "tolerance": 838,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3224,7 +3224,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 109,
+        "expected": 119,
         "tolerance": 130,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3236,7 +3236,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 695,
+        "expected": 1120,
         "tolerance": 822,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3248,8 +3248,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 360,
-        "tolerance": 330,
+        "expected": 202,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -3474,25 +3474,25 @@
     },
     "BLOCKED/complete-reviewer-launch/security": {
       "file_hash:file": {
-        "expected": 42,
+        "expected": 96,
         "tolerance": 6,
         "constantWithEvents": true,
         "growthTolerance": 0
       },
       "file_probes:existsSync": {
-        "expected": 1350,
+        "expected": 1424,
         "tolerance": 314,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 161,
+        "expected": 201,
         "tolerance": 27,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 1140,
+        "expected": 1474,
         "tolerance": 72,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3504,19 +3504,19 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 153,
+        "expected": 177,
         "tolerance": 24,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 1064,
+        "expected": 1225,
         "tolerance": 197,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 1011,
+        "expected": 1502,
         "tolerance": 62,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3528,8 +3528,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 474,
-        "tolerance": 98,
+        "expected": 182,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -3546,7 +3546,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 292296,
+        "expected": 296538,
         "tolerance": 117447,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3614,25 +3614,25 @@
     },
     "BLOCKED/complete-reviewer-launch/test": {
       "file_hash:file": {
-        "expected": 32,
+        "expected": 94,
         "tolerance": 39,
         "constantWithEvents": true,
         "growthTolerance": 0
       },
       "file_probes:existsSync": {
-        "expected": 1042,
+        "expected": 1052,
         "tolerance": 1785,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 137,
+        "expected": 149,
         "tolerance": 157,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 972,
+        "expected": 1229,
         "tolerance": 870,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3644,7 +3644,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 141,
+        "expected": 153,
         "tolerance": 118,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3656,7 +3656,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 779,
+        "expected": 1238,
         "tolerance": 847,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3668,8 +3668,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 382,
-        "tolerance": 359,
+        "expected": 219,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -3754,7 +3754,7 @@
     },
     "BLOCKED/completion-gate": {
       "file_hash:file": {
-        "expected": 38,
+        "expected": 100,
         "tolerance": 38,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -3772,13 +3772,13 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 1004,
+        "expected": 1248,
         "tolerance": 849,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 100,
+        "expected": 113,
         "tolerance": 68,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3790,7 +3790,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 929,
+        "expected": 1349,
         "tolerance": 778,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3888,7 +3888,7 @@
     },
     "BLOCKED/doc-impact-gate": {
       "file_hash:file": {
-        "expected": 38,
+        "expected": 99,
         "tolerance": 38,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -3906,7 +3906,7 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 1000,
+        "expected": 1242,
         "tolerance": 849,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3918,7 +3918,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 103,
+        "expected": 116,
         "tolerance": 65,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -3930,7 +3930,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 924,
+        "expected": 1340,
         "tolerance": 778,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4028,7 +4028,7 @@
     },
     "BLOCKED/enter-task-mode": {
       "file_hash:file": {
-        "expected": 3,
+        "expected": 29,
         "tolerance": 1,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -4040,31 +4040,31 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 8,
+        "expected": 56,
         "tolerance": 6,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 211,
+        "expected": 342,
         "tolerance": 48,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 26,
+        "expected": 34,
         "tolerance": 4,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 277,
+        "expected": 358,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 213,
+        "expected": 437,
         "tolerance": 16,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4144,7 +4144,7 @@
     },
     "BLOCKED/full-suite-validation": {
       "file_hash:file": {
-        "expected": 15,
+        "expected": 67,
         "tolerance": 30,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -4156,13 +4156,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 51,
+        "expected": 69,
         "tolerance": 133,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 561,
+        "expected": 877,
         "tolerance": 512,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4180,13 +4180,13 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 544,
+        "expected": 674,
         "tolerance": 692,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 530,
+        "expected": 844,
         "tolerance": 534,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4198,8 +4198,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 300,
-        "tolerance": 178,
+        "expected": 161,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -4284,7 +4284,7 @@
     },
     "BLOCKED/handshake-diagnostics": {
       "file_hash:file": {
-        "expected": 9,
+        "expected": 37,
         "tolerance": 0,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -4296,31 +4296,31 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 28,
+        "expected": 80,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 292,
+        "expected": 465,
         "tolerance": 8,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 34,
+        "expected": 42,
         "tolerance": 2,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 231,
+        "expected": 311,
         "tolerance": 4,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 282,
+        "expected": 518,
         "tolerance": 8,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4400,7 +4400,7 @@
     },
     "BLOCKED/implementation": {
       "file_hash:file": {
-        "expected": 13,
+        "expected": 62,
         "tolerance": 52,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -4412,13 +4412,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 45,
+        "expected": 50,
         "tolerance": 213,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 447,
+        "expected": 563,
         "tolerance": 1229,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4430,7 +4430,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 42,
+        "expected": 48,
         "tolerance": 185,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4442,7 +4442,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 464,
+        "expected": 644,
         "tolerance": 1092,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4540,7 +4540,7 @@
     },
     "BLOCKED/load-rule-pack": {
       "file_hash:file": {
-        "expected": 11,
+        "expected": 45,
         "tolerance": 9,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -4552,31 +4552,31 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 41,
+        "expected": 97,
         "tolerance": 18,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 401,
+        "expected": 592,
         "tolerance": 244,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 38,
+        "expected": 46,
         "tolerance": 16,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 402,
+        "expected": 498,
         "tolerance": 191,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 355,
+        "expected": 631,
         "tolerance": 273,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -4790,7 +4790,7 @@
     },
     "BLOCKED/next-step-effect": {
       "file_hash:file": {
-        "expected": 8,
+        "expected": 50,
         "tolerance": 29,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -4802,31 +4802,31 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 33,
+        "expected": 51,
         "tolerance": 121,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 418,
+        "expected": 613,
         "tolerance": 461,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 38,
+        "expected": 54,
         "tolerance": 14,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 420,
+        "expected": 422,
         "tolerance": 642,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 306,
+        "expected": 494,
         "tolerance": 559,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5064,7 +5064,7 @@
     },
     "BLOCKED/prepare-reviewer-launch/code": {
       "file_hash:file": {
-        "expected": 20,
+        "expected": 73,
         "tolerance": 29,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -5076,13 +5076,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 71,
+        "expected": 85,
         "tolerance": 133,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 666,
+        "expected": 894,
         "tolerance": 641,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5100,13 +5100,13 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 600,
+        "expected": 625,
         "tolerance": 781,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 595,
+        "expected": 996,
         "tolerance": 476,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5344,7 +5344,7 @@
     },
     "BLOCKED/prepare-reviewer-launch/db": {
       "file_hash:file": {
-        "expected": 34,
+        "expected": 72,
         "tolerance": 8,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -5356,13 +5356,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 121,
+        "expected": 138,
         "tolerance": 43,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 961,
+        "expected": 1156,
         "tolerance": 89,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5386,7 +5386,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 882,
+        "expected": 1203,
         "tolerance": 95,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5398,7 +5398,7 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 511,
+        "expected": 147,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5764,7 +5764,7 @@
     },
     "BLOCKED/prepare-reviewer-launch/performance": {
       "file_hash:file": {
-        "expected": 24,
+        "expected": 82,
         "tolerance": 39,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -5776,13 +5776,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 97,
+        "expected": 109,
         "tolerance": 163,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 840,
+        "expected": 1072,
         "tolerance": 838,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5794,7 +5794,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 107,
+        "expected": 117,
         "tolerance": 130,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -5806,7 +5806,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 663,
+        "expected": 1073,
         "tolerance": 822,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6044,25 +6044,25 @@
     },
     "BLOCKED/prepare-reviewer-launch/security": {
       "file_hash:file": {
-        "expected": 40,
+        "expected": 94,
         "tolerance": 6,
         "constantWithEvents": true,
         "growthTolerance": 0
       },
       "file_probes:existsSync": {
-        "expected": 1250,
+        "expected": 1281,
         "tolerance": 314,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 155,
+        "expected": 195,
         "tolerance": 27,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 1103,
+        "expected": 1437,
         "tolerance": 72,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6074,19 +6074,19 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 151,
+        "expected": 175,
         "tolerance": 24,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 1019,
+        "expected": 1177,
         "tolerance": 197,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 979,
+        "expected": 1455,
         "tolerance": 62,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6098,8 +6098,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 459,
-        "tolerance": 98,
+        "expected": 179,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -6116,7 +6116,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 261069,
+        "expected": 265185,
         "tolerance": 117447,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6184,7 +6184,7 @@
     },
     "BLOCKED/prepare-reviewer-launch/test": {
       "file_hash:file": {
-        "expected": 30,
+        "expected": 92,
         "tolerance": 39,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -6196,13 +6196,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 131,
+        "expected": 143,
         "tolerance": 157,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 935,
+        "expected": 1192,
         "tolerance": 870,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6214,7 +6214,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 139,
+        "expected": 151,
         "tolerance": 118,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6226,7 +6226,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 747,
+        "expected": 1191,
         "tolerance": 847,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6324,7 +6324,7 @@
     },
     "BLOCKED/project-memory-impact": {
       "file_hash:file": {
-        "expected": 37,
+        "expected": 98,
         "tolerance": 38,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -6342,7 +6342,7 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 995,
+        "expected": 1237,
         "tolerance": 849,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6354,7 +6354,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 102,
+        "expected": 115,
         "tolerance": 66,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6366,7 +6366,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 913,
+        "expected": 1329,
         "tolerance": 778,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6464,7 +6464,7 @@
     },
     "BLOCKED/project-validation-evidence": {
       "file_hash:file": {
-        "expected": 22,
+        "expected": 79,
         "tolerance": 11,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -6476,31 +6476,31 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 125,
+        "expected": 149,
         "tolerance": 39,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 876,
+        "expected": 1158,
         "tolerance": 137,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 100,
+        "expected": 109,
         "tolerance": 11,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 1063,
+        "expected": 1123,
         "tolerance": 155,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 720,
+        "expected": 1182,
         "tolerance": 94,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6598,7 +6598,7 @@
     },
     "BLOCKED/quality-checklist": {
       "file_hash:file": {
-        "expected": 16,
+        "expected": 68,
         "tolerance": 30,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -6610,13 +6610,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 51,
+        "expected": 69,
         "tolerance": 135,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 558,
+        "expected": 874,
         "tolerance": 534,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6628,19 +6628,19 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 48,
+        "expected": 49,
         "tolerance": 77,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 524,
+        "expected": 654,
         "tolerance": 719,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 530,
+        "expected": 857,
         "tolerance": 548,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6878,7 +6878,7 @@
     },
     "BLOCKED/record-review-result/code": {
       "file_hash:file": {
-        "expected": 22,
+        "expected": 75,
         "tolerance": 29,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -6890,13 +6890,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 79,
+        "expected": 93,
         "tolerance": 133,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 728,
+        "expected": 956,
         "tolerance": 649,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6914,13 +6914,13 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 665,
+        "expected": 693,
         "tolerance": 785,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 639,
+        "expected": 1059,
         "tolerance": 476,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -6932,8 +6932,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 336,
-        "tolerance": 220,
+        "expected": 176,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -7158,7 +7158,7 @@
     },
     "BLOCKED/record-review-result/db": {
       "file_hash:file": {
-        "expected": 36,
+        "expected": 74,
         "tolerance": 8,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -7170,13 +7170,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 129,
+        "expected": 146,
         "tolerance": 43,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 1015,
+        "expected": 1210,
         "tolerance": 91,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7200,7 +7200,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 918,
+        "expected": 1254,
         "tolerance": 95,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7212,7 +7212,7 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 527,
+        "expected": 151,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7578,25 +7578,25 @@
     },
     "BLOCKED/record-review-result/performance": {
       "file_hash:file": {
-        "expected": 26,
+        "expected": 84,
         "tolerance": 39,
         "constantWithEvents": true,
         "growthTolerance": 0
       },
       "file_probes:existsSync": {
-        "expected": 967,
+        "expected": 969,
         "tolerance": 1592,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 105,
+        "expected": 117,
         "tolerance": 163,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 894,
+        "expected": 1126,
         "tolerance": 842,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7608,7 +7608,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 109,
+        "expected": 119,
         "tolerance": 130,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7620,7 +7620,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 699,
+        "expected": 1124,
         "tolerance": 822,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7632,8 +7632,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 361,
-        "tolerance": 330,
+        "expected": 203,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -7858,25 +7858,25 @@
     },
     "BLOCKED/record-review-result/security": {
       "file_hash:file": {
-        "expected": 42,
+        "expected": 96,
         "tolerance": 6,
         "constantWithEvents": true,
         "growthTolerance": 0
       },
       "file_probes:existsSync": {
-        "expected": 1366,
+        "expected": 1444,
         "tolerance": 314,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 163,
+        "expected": 203,
         "tolerance": 27,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 1159,
+        "expected": 1495,
         "tolerance": 72,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7888,19 +7888,19 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 153,
+        "expected": 177,
         "tolerance": 24,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 1084,
+        "expected": 1247,
         "tolerance": 199,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 1015,
+        "expected": 1506,
         "tolerance": 62,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7912,8 +7912,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 475,
-        "tolerance": 98,
+        "expected": 183,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -7930,7 +7930,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 302027,
+        "expected": 306269,
         "tolerance": 116273,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -7998,25 +7998,25 @@
     },
     "BLOCKED/record-review-result/test": {
       "file_hash:file": {
-        "expected": 32,
+        "expected": 94,
         "tolerance": 39,
         "constantWithEvents": true,
         "growthTolerance": 0
       },
       "file_probes:existsSync": {
-        "expected": 1058,
+        "expected": 1072,
         "tolerance": 1785,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 139,
+        "expected": 151,
         "tolerance": 157,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 989,
+        "expected": 1248,
         "tolerance": 870,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -8028,19 +8028,19 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 141,
+        "expected": 153,
         "tolerance": 118,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 954,
+        "expected": 955,
         "tolerance": 1333,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 783,
+        "expected": 1242,
         "tolerance": 847,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -8052,8 +8052,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 383,
-        "tolerance": 359,
+        "expected": 220,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -8278,7 +8278,7 @@
     },
     "BLOCKED/record-review-routing/code": {
       "file_hash:file": {
-        "expected": 20,
+        "expected": 73,
         "tolerance": 29,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -8290,13 +8290,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 71,
+        "expected": 85,
         "tolerance": 133,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 666,
+        "expected": 894,
         "tolerance": 641,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -8314,13 +8314,13 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 600,
+        "expected": 625,
         "tolerance": 781,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 595,
+        "expected": 996,
         "tolerance": 476,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -8558,7 +8558,7 @@
     },
     "BLOCKED/record-review-routing/db": {
       "file_hash:file": {
-        "expected": 34,
+        "expected": 72,
         "tolerance": 8,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -8570,13 +8570,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 121,
+        "expected": 138,
         "tolerance": 43,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 961,
+        "expected": 1156,
         "tolerance": 89,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -8600,7 +8600,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 882,
+        "expected": 1203,
         "tolerance": 95,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -8612,7 +8612,7 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 511,
+        "expected": 147,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -8978,7 +8978,7 @@
     },
     "BLOCKED/record-review-routing/performance": {
       "file_hash:file": {
-        "expected": 24,
+        "expected": 82,
         "tolerance": 39,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -8990,13 +8990,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 97,
+        "expected": 109,
         "tolerance": 163,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 840,
+        "expected": 1072,
         "tolerance": 838,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9008,7 +9008,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 107,
+        "expected": 117,
         "tolerance": 130,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9020,7 +9020,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 663,
+        "expected": 1073,
         "tolerance": 822,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9258,25 +9258,25 @@
     },
     "BLOCKED/record-review-routing/security": {
       "file_hash:file": {
-        "expected": 40,
+        "expected": 94,
         "tolerance": 6,
         "constantWithEvents": true,
         "growthTolerance": 0
       },
       "file_probes:existsSync": {
-        "expected": 1250,
+        "expected": 1281,
         "tolerance": 314,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 155,
+        "expected": 195,
         "tolerance": 27,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 1103,
+        "expected": 1437,
         "tolerance": 72,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9288,19 +9288,19 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 151,
+        "expected": 175,
         "tolerance": 24,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 1019,
+        "expected": 1177,
         "tolerance": 197,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 979,
+        "expected": 1455,
         "tolerance": 62,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9312,8 +9312,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 459,
-        "tolerance": 98,
+        "expected": 179,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -9330,7 +9330,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 260021,
+        "expected": 264137,
         "tolerance": 117447,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9398,7 +9398,7 @@
     },
     "BLOCKED/record-review-routing/test": {
       "file_hash:file": {
-        "expected": 30,
+        "expected": 92,
         "tolerance": 39,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -9410,13 +9410,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 131,
+        "expected": 143,
         "tolerance": 157,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 935,
+        "expected": 1192,
         "tolerance": 870,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9428,7 +9428,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 139,
+        "expected": 151,
         "tolerance": 118,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9440,7 +9440,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 747,
+        "expected": 1191,
         "tolerance": 847,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9678,7 +9678,7 @@
     },
     "BLOCKED/record-reviewer-delegation-started/code": {
       "file_hash:file": {
-        "expected": 22,
+        "expected": 75,
         "tolerance": 29,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -9690,13 +9690,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 77,
+        "expected": 91,
         "tolerance": 133,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 714,
+        "expected": 942,
         "tolerance": 649,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9714,13 +9714,13 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 649,
+        "expected": 677,
         "tolerance": 785,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 635,
+        "expected": 1043,
         "tolerance": 476,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -9958,7 +9958,7 @@
     },
     "BLOCKED/record-reviewer-delegation-started/db": {
       "file_hash:file": {
-        "expected": 36,
+        "expected": 74,
         "tolerance": 8,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -9970,13 +9970,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 127,
+        "expected": 144,
         "tolerance": 43,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 1001,
+        "expected": 1196,
         "tolerance": 91,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10000,7 +10000,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 914,
+        "expected": 1238,
         "tolerance": 95,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10012,7 +10012,7 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 526,
+        "expected": 150,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10378,7 +10378,7 @@
     },
     "BLOCKED/record-reviewer-delegation-started/performance": {
       "file_hash:file": {
-        "expected": 26,
+        "expected": 84,
         "tolerance": 39,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -10390,13 +10390,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 103,
+        "expected": 115,
         "tolerance": 163,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 880,
+        "expected": 1112,
         "tolerance": 842,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10408,7 +10408,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 109,
+        "expected": 119,
         "tolerance": 130,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10420,7 +10420,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 695,
+        "expected": 1108,
         "tolerance": 822,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10658,25 +10658,25 @@
     },
     "BLOCKED/record-reviewer-delegation-started/security": {
       "file_hash:file": {
-        "expected": 42,
+        "expected": 96,
         "tolerance": 6,
         "constantWithEvents": true,
         "growthTolerance": 0
       },
       "file_probes:existsSync": {
-        "expected": 1334,
+        "expected": 1386,
         "tolerance": 314,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 161,
+        "expected": 201,
         "tolerance": 27,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 1145,
+        "expected": 1481,
         "tolerance": 72,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10688,19 +10688,19 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 153,
+        "expected": 177,
         "tolerance": 24,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 1068,
+        "expected": 1231,
         "tolerance": 199,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 1011,
+        "expected": 1490,
         "tolerance": 62,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10712,8 +10712,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 474,
-        "tolerance": 98,
+        "expected": 182,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -10730,7 +10730,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 289396,
+        "expected": 293638,
         "tolerance": 117447,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10798,7 +10798,7 @@
     },
     "BLOCKED/record-reviewer-delegation-started/test": {
       "file_hash:file": {
-        "expected": 32,
+        "expected": 94,
         "tolerance": 39,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -10810,13 +10810,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 137,
+        "expected": 149,
         "tolerance": 157,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 975,
+        "expected": 1234,
         "tolerance": 870,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10828,19 +10828,19 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 141,
+        "expected": 153,
         "tolerance": 118,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 938,
+        "expected": 939,
         "tolerance": 1333,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 779,
+        "expected": 1226,
         "tolerance": 847,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -10852,8 +10852,8 @@
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 382,
-        "tolerance": 359,
+        "expected": 219,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -11066,7 +11066,7 @@
     },
     "BLOCKED/required-reviews-check": {
       "file_hash:file": {
-        "expected": 37,
+        "expected": 99,
         "tolerance": 38,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -11084,7 +11084,7 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 1063,
+        "expected": 1322,
         "tolerance": 934,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -11096,7 +11096,7 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 153,
+        "expected": 169,
         "tolerance": 126,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -11108,7 +11108,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 934,
+        "expected": 1380,
         "tolerance": 804,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -11974,7 +11974,7 @@
     },
     "BLOCKED/restart-review-cycle/performance": {
       "file_hash:file": {
-        "expected": 32,
+        "expected": 64,
         "tolerance": 27,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -11992,13 +11992,13 @@
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 944,
+        "expected": 1042,
         "tolerance": 251,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 68,
+        "expected": 82,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12010,7 +12010,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 931,
+        "expected": 992,
         "tolerance": 420,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12236,7 +12236,7 @@
     },
     "BLOCKED/restart-review-cycle/security": {
       "file_hash:file": {
-        "expected": 25,
+        "expected": 74,
         "tolerance": 0,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -12248,37 +12248,37 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 107,
+        "expected": 167,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 745,
+        "expected": 1034,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 58,
+        "expected": 72,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 792,
+        "expected": 936,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 747,
+        "expected": 1148,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "json_parse_verified_timeline_event": {
-        "expected": 42,
+        "expected": 43,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12302,7 +12302,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 196909,
+        "expected": 198953,
         "tolerance": 4096,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12314,7 +12314,7 @@
         "growthTolerance": 0
       },
       "timeline_events": {
-        "expected": 42,
+        "expected": 43,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12356,7 +12356,7 @@
         "growthTolerance": 0
       },
       "visit:verified_timeline_index_event": {
-        "expected": 42,
+        "expected": 43,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12364,7 +12364,7 @@
     },
     "BLOCKED/restart-review-cycle/test": {
       "file_hash:file": {
-        "expected": 23,
+        "expected": 67,
         "tolerance": 16,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -12376,13 +12376,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 115,
+        "expected": 154,
         "tolerance": 35,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 739,
+        "expected": 987,
         "tolerance": 157,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12400,13 +12400,13 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 790,
+        "expected": 928,
         "tolerance": 236,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 664,
+        "expected": 1004,
         "tolerance": 250,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12504,7 +12504,7 @@
     },
     "BLOCKED/run-intermediate-command": {
       "file_hash:file": {
-        "expected": 21,
+        "expected": 55,
         "tolerance": 0,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -12516,31 +12516,31 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 61,
+        "expected": 117,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 651,
+        "expected": 839,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 52,
+        "expected": 60,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 611,
+        "expected": 707,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 657,
+        "expected": 933,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12632,7 +12632,7 @@
     },
     "BLOCKED/shell-smoke-preflight": {
       "file_hash:file": {
-        "expected": 9,
+        "expected": 38,
         "tolerance": 0,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -12644,31 +12644,31 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 30,
+        "expected": 82,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 299,
+        "expected": 474,
         "tolerance": 8,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 34,
+        "expected": 42,
         "tolerance": 2,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 243,
+        "expected": 324,
         "tolerance": 4,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 287,
+        "expected": 527,
         "tolerance": 8,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12816,7 +12816,7 @@
     },
     "DONE/(done)": {
       "file_hash:file": {
-        "expected": 28,
+        "expected": 97,
         "tolerance": 35,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -12828,13 +12828,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 136,
+        "expected": 160,
         "tolerance": 138,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 3211,
+        "expected": 3543,
         "tolerance": 793,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -12846,19 +12846,19 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 148,
+        "expected": 170,
         "tolerance": 118,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 969,
+        "expected": 1032,
         "tolerance": 915,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 717,
+        "expected": 1197,
         "tolerance": 701,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -15062,7 +15062,7 @@
     },
     "BLOCKED/materialize-review-follow-up-tasks/recorded-out-of-scope": {
       "file_hash:file": {
-        "expected": 23,
+        "expected": 55,
         "tolerance": 0,
         "constantWithEvents": true,
         "growthTolerance": 0
@@ -15074,13 +15074,13 @@
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 91,
+        "expected": 117,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 749,
+        "expected": 775,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -15104,7 +15104,7 @@
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 660,
+        "expected": 848,
         "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -15202,25 +15202,25 @@
     },
     "BLOCKED/task-test-selection": {
       "file_hash:file": {
-        "expected": 15,
+        "expected": 95,
         "tolerance": 2,
         "constantWithEvents": true,
         "growthTolerance": 0
       },
       "file_probes:existsSync": {
-        "expected": 699.5,
+        "expected": 1046,
         "tolerance": 17,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:fstatSync": {
-        "expected": 53,
+        "expected": 191,
         "tolerance": 11,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:lstatSync": {
-        "expected": 549.5,
+        "expected": 1327,
         "tolerance": 62,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -15232,32 +15232,32 @@
         "growthTolerance": 0
       },
       "file_probes:realpathSync": {
-        "expected": 53,
+        "expected": 110,
         "tolerance": 14,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:realpathSync.native": {
-        "expected": 493.5,
+        "expected": 1258,
         "tolerance": 108,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "file_probes:statSync": {
-        "expected": 537,
+        "expected": 1360,
         "tolerance": 18,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "json_parse_verified_timeline_event": {
-        "expected": 17,
+        "expected": 82,
         "tolerance": 22,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "payload_reads": {
-        "expected": 298,
-        "tolerance": 8,
+        "expected": 161,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
@@ -15274,7 +15274,7 @@
         "growthTolerance": 0
       },
       "timeline_bytes": {
-        "expected": 129581.5,
+        "expected": 348571,
         "tolerance": 112473,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -15286,7 +15286,7 @@
         "growthTolerance": 0
       },
       "timeline_events": {
-        "expected": 17,
+        "expected": 82,
         "tolerance": 22,
         "constantWithEvents": false,
         "growthTolerance": 0
@@ -15322,14 +15322,20 @@
         "growthTolerance": 0
       },
       "visit:timeline_cloned_event": {
-        "expected": 17,
-        "tolerance": 5,
+        "expected": 0,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       },
       "visit:verified_timeline_index_event": {
-        "expected": 17,
+        "expected": 82,
         "tolerance": 22,
+        "constantWithEvents": false,
+        "growthTolerance": 0
+      },
+      "visit:verified_timeline_selected_event": {
+        "expected": 15,
+        "tolerance": 0,
         "constantWithEvents": false,
         "growthTolerance": 0
       }

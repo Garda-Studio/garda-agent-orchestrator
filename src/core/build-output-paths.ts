@@ -1,4 +1,4 @@
-import * as fs from 'node:fs';
+import { readInvocationTextFile } from './invocation-file-observation';
 import * as path from 'node:path';
 import { isRecognizedPackageName } from './constants';
 import { joinOrchestratorPath } from './orchestrator-paths';
@@ -16,7 +16,7 @@ const SOURCE_CHECKOUT_EXECUTABLE_PREFIX = 'dist/src/';
 
 function isGardaSourceCheckout(repoRoot: string): boolean {
     try {
-        const value: unknown = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+        const value: unknown = JSON.parse(readInvocationTextFile(path.join(repoRoot, 'package.json')));
         return value !== null && typeof value === 'object' && 'name' in value
             && isRecognizedPackageName(value.name);
     } catch {
@@ -37,7 +37,7 @@ export function normalizeUntrackedBuildOutputRegexes(value: unknown): string[] {
 function readBuildOutputMatchers(repoRoot: string): RegExp[] {
     const configPath = joinOrchestratorPath(repoRoot, 'live/config/paths.json');
     let data: Record<string, unknown> = {};
-    try { data = JSON.parse(fs.readFileSync(configPath, 'utf8')); }
+    try { data = JSON.parse(readInvocationTextFile(configPath)); }
     catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
     }

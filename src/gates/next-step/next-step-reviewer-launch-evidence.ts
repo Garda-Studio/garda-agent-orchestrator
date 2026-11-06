@@ -457,7 +457,8 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
     repoRoot: string,
     eventsRoot: string,
     taskId: string,
-    state: ReviewArtifactState
+    state: ReviewArtifactState,
+    skipRecordedLaunch?: (launch: Pick<CurrentReviewerLaunchArtifactEvidence, 'state' | 'sha256' | 'reviewContextSha256' | 'reviewerIdentity'>) => boolean
 ): CurrentReviewerLaunchArtifactEvidence {
     const missing: CurrentReviewerLaunchArtifactEvidence = {
         state: 'missing_or_invalid',
@@ -789,6 +790,11 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
             if (artifactState === 'missing_or_invalid') {
                 continue;
             }
+            // Pending-policy recovery does not consume the input/output of a launch whose
+            // result is already authenticated. A negative filter cannot admit launch evidence.
+            if (artifactState === 'launched' && skipRecordedLaunch?.({ state: artifactState,
+                sha256: launchArtifactSha256, reviewContextSha256: matchedReviewContextSha256,
+                reviewerIdentity: artifactReviewerIdentity })) return missing;
             // An attempt that never completed blocks routing and preparation for the lane until it is closed.
             const wasPreparedAttempt = artifactState === 'prepared';
             const unfinishedAttempt = wasPreparedAttempt || artifactState === 'delegation_started';
@@ -1191,14 +1197,16 @@ export function getCurrentReviewerLaunchArtifactEvidenceForInvocation(
     repoRoot: string,
     eventsRoot: string,
     taskId: string,
-    state: ReviewArtifactState
+    state: ReviewArtifactState,
+    skipRecordedLaunch?: (launch: Pick<CurrentReviewerLaunchArtifactEvidence, 'state' | 'sha256' | 'reviewContextSha256' | 'reviewerIdentity'>) => boolean
 ): CurrentReviewerLaunchArtifactEvidence {
     return withNextStepReviewEvidenceSnapshot(eventsRoot, taskId, () => (
         getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
             repoRoot,
             eventsRoot,
             taskId,
-            state
+            state,
+            skipRecordedLaunch
         )
     ));
 }
