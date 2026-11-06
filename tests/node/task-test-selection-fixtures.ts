@@ -74,7 +74,8 @@ export function selectConfiguredTaskTests(repoRoot: string, taskId: string, pref
     const selected = loadTaskFullSuiteConfig(repoRoot, taskId).selection;
     if (selected.status === 'current' && selected.command === config.command) return;
     const targets = getChangedTestPaths(repoRoot, Array.isArray(preflight.changed_files) ? preflight.changed_files.map(String) : []);
-    const command = buildTaskTestSelectionCommand('garda', taskId, targets, false, config.command)
+    const command = buildTaskTestSelectionCommand('garda', taskId, targets, false)
+        .replace('<command that runs only this task\'s tests and required regressions>', config.command)
         .replace('<task behavior and regression relationships>', 'the current task behavior and acceptance criteria');
     const args = parseCommandChain(command)[0].slice(1);
     const previousCwd = process.cwd();

@@ -56,7 +56,7 @@ describe('next-step full-suite route helper', () => {
                     widenScopeCommand: 'garda gate enter-task-mode --upgrade-existing-task-mode --operator-confirmed yes' } });
             assert.equal(route?.nextGate, 'materialize-full-suite-repair-task');
             assert.equal(route?.commands[0].command, BASE_OPTIONS.timeoutRepairTaskCommand);
-            assert.match(route?.reason || '', /ModuleBoundaryTest.*outside.*grouped follow-up/su);
+            assert.match(route?.reason || '', /ModuleBoundaryTest.*entire failed run.*grouped follow-up/su);
             assert.match(route?.reason || '', /gate enter-task-mode/u);
         }
     });
@@ -447,7 +447,24 @@ describe('test selection at the test boundary', () => {
             ['tests/one test.js', 'tests/two.test.js'], true);
         assert.match(command, /--focused-required-test-path "tests\/one test\.js" --focused-required-test-path "tests\/two\.test\.js"/u);
         assert.match(command, /--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp of operator approval>"/u);
+        assert.match(command, /--full-suite-command "<command that runs only this task's tests and required regressions>"/u);
         assert.doesNotMatch(BASE_OPTIONS.testSelectionCommand, /--operator-confirmed/u);
+    });
+
+    it('shows the project command only as a reference and accepts unattributed broad failure routing', () => {
+        const projectCommand = 'mvn -pl application -am verify';
+        const selection = resolveTestSelectionRoute({ ...BASE_OPTIONS,
+            testSelectionViolations: ['Select task tests'], testSelectionReferenceCommand: projectCommand });
+        assert.ok(selection!.reason.includes(`reference to narrow from): ${projectCommand}`));
+        assert.ok(!selection!.commands[0].command.includes(projectCommand));
+        const route = resolveOutOfScopeFullSuiteRoute({ refs: [], referenceCommand: projectCommand,
+            narrowCommand: BASE_OPTIONS.testSelectionCommand, followUpCommand: 'materialize-follow-up',
+            repairCommand: 'repair', widenScopeCommand: 'widen' });
+        assert.equal(route!.nextGate, 'task-test-selection');
+        assert.match(route!.reason, /not attributed.*no per-test attribution or rerun/u);
+        assert.deepEqual(route!.commands.slice(0, 2).map(item => item.command), [BASE_OPTIONS.testSelectionCommand, 'materialize-follow-up']);
+        assert.equal(resolveOutOfScopeFullSuiteRoute({ refs: [], followUpCommand: 'materialize-follow-up',
+            repairCommand: 'repair', widenScopeCommand: 'widen' })!.nextGate, 'materialize-review-follow-up-tasks');
     });
 
     it('routes before-completion exclusions through the same executable selector', () => {

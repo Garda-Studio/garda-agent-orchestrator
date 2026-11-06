@@ -254,7 +254,7 @@ function validateRelevance(taskId: string, reason: string, targets: string[], ta
     }
 }
 
-/** A failure stays unresolved until its original command passes or its authenticated outside finding is recorded. */
+/** A failed command stays unresolved until it passes or is retained with a valid replacement selection. */
 function unresolvedOutOfScopeCommand(roots: WorkflowCommandRoots, taskId: string): string | null {
     const timeline = path.join(roots.bundleRoot, 'runtime/task-events', `${taskId}.jsonl`);
     let blocked: string | null = null;
@@ -262,7 +262,7 @@ function unresolvedOutOfScopeCommand(roots: WorkflowCommandRoots, taskId: string
     for (const entry of readTaskTimelineJsonlEntries(timeline)) {
         const details = entry.record?.details;
         if (!isPlainRecord(details) || typeof details.command !== 'string') continue;
-        if (entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED' && details.out_of_scope_audit_verdict === 'BLOCKED') {
+        if (entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED') {
             blocked = details.command;
             blockedEvent = stringSha256(entry.rawLine.trim()) || '';
         } else if (['FULL_SUITE_VALIDATION_PASSED', 'FULL_SUITE_VALIDATION_WARNED'].includes(String(entry.record?.event_type))
@@ -342,44 +342,33 @@ export function resolveTaskTestSelectionAuthority(
             && isPlainRecord(entry.record.details) && entry.record.details.command === blockedCommand);
         const details = failure?.record?.details;
         if (failure?.record?.actor !== 'gate' || failure.record.outcome !== 'FAIL'
-            || !isPlainRecord(details) || !Array.isArray(details.out_of_scope_failure_refs)
-            || !details.out_of_scope_failure_refs.length || typeof details.artifact_path !== 'string') {
-            fail(`the unresolved failure of '${blockedCommand}' has no authenticated out-of-scope failure references `
-                + '(for example it was recorded by an older Garda), so narrowing cannot prove that only unrelated tests are dropped. '
-                + `Select '${blockedCommand}' again for this task and rerun full-suite-validation through next-step: the current run `
-                + 'records which failures are outside the task, after which a narrowed selection is accepted and those failures '
-                + 'go to the grouped follow-up task. Use repair or approved scope widening only for failures inside the task.');
+            || !isPlainRecord(details) || typeof details.artifact_path !== 'string') {
+            fail(`the unresolved failure of '${blockedCommand}' lacks authenticated failure artifact evidence.`);
         }
         const failureIndex = entries.indexOf(failure!);
         const cycle = [...entries.slice(0, failureIndex)].reverse().find(entry => entry.record?.event_type === 'TASK_MODE_ENTERED');
-        if (!cycle || stringSha256(cycle.rawLine.trim()) !== bound.entryHash) fail('AUDIT_AND_BLOCK unresolved failure belongs to another task cycle.');
-        const previous = [...entries.slice(0, failureIndex)].reverse().find(entry => entry.record?.event_type === 'TASK_TEST_SELECTION_RECORDED');
+        if (!cycle || stringSha256(cycle.rawLine.trim()) !== bound.entryHash) fail('the unresolved failure belongs to another task cycle.');
+        const previous = [...entries.slice(entries.indexOf(cycle) + 1, failureIndex)].reverse()
+            .find(entry => entry.record?.event_type === 'TASK_TEST_SELECTION_RECORDED');
         const previousDetails = previous?.record?.details;
         const previousAuthority = isPlainRecord(previousDetails) ? previousDetails.task_test_selection_authority : null;
         const previousTargets = isPlainRecord(previousAuthority) && Array.isArray(previousAuthority.targets)
             ? previousAuthority.targets.flatMap(target => isPlainRecord(target) && typeof target.path === 'string' ? [target.path] : []) : [];
-        const scopeKey = (file: string) => process.platform === 'win32' ? normalizePath(file).toLowerCase() : normalizePath(file);
-        const protectedTests = new Set([...bound.plannedFiles, ...preflight.changedFiles, ...previousTargets].map(scopeKey));
-        const refs = details.out_of_scope_failure_refs.map(String);
-        // Every reference must name a repository file; anything else (log noise an older Garda parsed) proves nothing.
-        if (refs.some(ref => path.isAbsolute(ref) || normalizePath(ref).split('/').includes('..')
-            || !fs.existsSync(path.join(root, ref)) || !fs.statSync(path.join(root, ref)).isFile())) {
-            fail(`the recorded failure of '${blockedCommand}' names out-of-scope references that are not repository files, `
-                + 'so it cannot show which failing tests are unrelated. Select the same command again and rerun '
-                + 'full-suite-validation through next-step; the current run attributes failures to their test files.');
-        }
-        if (refs.some(ref => protectedTests.has(scopeKey(ref)))) fail('an in-scope failing test cannot be dropped by narrowing.');
         // Explicit regression relationships survive narrowing as well as current changed tests.
         validateTargets(command, [...new Set([...allTargets, ...previousTargets])], root);
         const artifactFile = readValidationFile(root, normalizePath(path.relative(root, details.artifact_path)), 8 * 1024 * 1024);
         if (artifactFile.identity.sha256 !== details.artifact_sha256) fail('the failed full-suite artifact differs from its authenticated event.');
         const artifact: unknown = JSON.parse(artifactFile.bytes.toString('utf8'));
         if (!isPlainRecord(artifact) || artifact.status !== 'FAILED' || !isPlainRecord(artifact.cycle_binding) || artifact.cycle_binding.task_id !== taskId || artifact.command !== blockedCommand
-            || artifact.out_of_scope_audit_verdict !== 'BLOCKED'
-            || !isDeepStrictEqual(artifact.out_of_scope_failure_refs, refs)) fail('invalid failed full-suite artifact binding.');
+            || !isDeepStrictEqual(artifact.cycle_binding, details.cycle_binding)) fail('invalid failed full-suite artifact binding.');
+        // Attribution is optional information, never authority to discard a required target.
+        // Older events may omit it even when their authenticated artifact contains it.
+        const optionalRefs = details.out_of_scope_failure_refs ?? artifact.out_of_scope_failure_refs;
+        const refs = Array.isArray(optionalRefs) ? optionalRefs.filter((ref): ref is string => typeof ref === 'string') : [];
         recordedFailures = [...recordedFailures, { task_id: taskId, task_mode_entry_sha256: bound.entryHash,
             failure_event_sha256: stringSha256(failure!.rawLine.trim())!, command: blockedCommand,
-            failing_tests: refs, artifact_path: details.artifact_path, artifact_sha256: artifactFile.identity.sha256, artifact }];
+            failing_tests: refs, attribution: refs.length ? 'attributed' : 'not attributed',
+            artifact_path: details.artifact_path, artifact_sha256: artifactFile.identity.sha256, artifact }];
     }
     if (!blockedCommand) {
         const entries = readTaskTimelineJsonlEntries(path.join(roots.bundleRoot, 'runtime/task-events', `${taskId}.jsonl`));

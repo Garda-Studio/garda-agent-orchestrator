@@ -48,7 +48,7 @@ function capture<T>(run: () => T): T {
     try { return run(); } finally { console.log = log; }
 }
 
-function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolean; heldOwner?: boolean; noPlanned?: boolean; disableQuality?: boolean; unrelatedFailure?: boolean; afterCompile?: boolean } = {}) {
+function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolean; heldOwner?: boolean; noPlanned?: boolean; disableQuality?: boolean; unrelatedFailure?: boolean; afterCompile?: boolean; broadConfigured?: boolean } = {}) {
     const root = createTempRepo();
     const bundle = path.join(root, 'garda-agent-orchestrator');
     const configPath = path.join(bundle, 'live/config/workflow-config.json');
@@ -79,6 +79,7 @@ function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolea
         config.compile_gate.command = `node --check ${TARGET}`;
         config.full_suite_validation.command = `node --test ${SECOND_TARGET}`;
     }
+    if (options.broadConfigured) config.full_suite_validation.command = `node --test ${TARGET} ${SECOND_TARGET}`;
     config.task_test_selection.require_operator_confirmation = options.prompt === true;
     const input: Record<string, unknown> = { ...config };
     if (options.legacy) delete input.task_test_selection;
@@ -152,7 +153,7 @@ test('without planned files a current changed test is selected and native valida
         assert.deepEqual(before.changed_files, [TARGET]);
         assert.equal(getFullSuiteTestSelectionViolations(f.root, f.config.full_suite_validation.command, before.changed_files).length, 1);
         const routed = buildTaskTestSelectionCommand('node garda.js', TASK_ID, [TARGET], false)
-            .replace('<project test command that runs the selected tests>', `node --test ${TARGET}`)
+            .replace('<command that runs only this task\'s tests and required regressions>', `node --test ${TARGET}`)
             .replace('<task behavior and regression relationships>', 'the current widget test behavior');
         const result = capture(() => handleWorkflow(parseCommandChain(routed)[0].slice(3), PACKAGE_JSON));
         assert.ok(result && result.action === 'set' && result.audit_path);
@@ -194,7 +195,8 @@ test('a module command is task-scoped, runs in the gate, and expires when change
             const selectionRoute = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
             assert.equal(selectionRoute.next_gate, 'task-test-selection', JSON.stringify(selectionRoute));
             assert.match(selectionRoute.commands[0].command, /workflow set.*--task-id.*--focused-required-test-path/u);
-            assert.ok(selectionRoute.commands[0].command.includes(f.config.full_suite_validation.command));
+            assert.ok(!selectionRoute.commands[0].command.includes(f.config.full_suite_validation.command));
+            assert.ok(selectionRoute.reason.includes(f.config.full_suite_validation.command));
             assert.ok(selectionRoute.commands[0].command.includes(target));
             const command = 'backend/mvnw.cmd -f backend/pom.xml -pl application -am verify';
             const reason = `${TASK_ID} verifies partner isolation behavior`;
@@ -356,9 +358,9 @@ if (!fixed && ${failure === 'earlier reactor module'}) {
                 const route = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
                 assert.equal(route.next_gate, failure === 'selected method' ? 'implementation' : 'task-test-selection', route.reason);
                 if (failure === 'earlier reactor module') {
-                    assert.match(route.reason, /DependencyTest.*outside/su);
+                    assert.match(route.reason, /DependencyTest.*entire failed run/su);
                     assert.ok(route.commands.some(item => item.command.includes('materialize-full-suite-repair-task')));
-                } else assert.match(route.reason, /already failed.*fix the failures/su);
+                } else assert.match(route.reason, /already failed.*fix the failures in the selected task tests/su);
                 fs.appendFileSync(path.join(f.root, target), '// fixed\n');
                 preflightPath = classifyCurrent(f);
                 choose();
@@ -441,9 +443,11 @@ test('broad outside failure can be narrowed, remains authenticated after narrow 
         const { preflightPath, command } = await runBroadFailure(f);
         const route = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
         assert.equal(route.next_gate, 'task-test-selection', route.reason);
-        assert.ok(route.commands[0].command.includes(command));
+        assert.ok(!route.commands[0].command.includes(command));
+        assert.match(route.commands[0].command, /<command that runs only this task's tests and required regressions>/u);
         assert.ok(route.commands[0].command.includes(TARGET));
-        assert.equal(route.commands.length, 3);
+        assert.equal(route.commands.length, 4);
+        assert.match(route.commands[1].command, /materialize-review-follow-up-tasks.*recorded-out-of-scope/u);
         assert.ok(select(f.root));
         const records = readRecordedOutOfScopeFailures(f.root, TASK_ID);
         assert.equal(records.length, 1);
@@ -451,11 +455,13 @@ test('broad outside failure can be narrowed, remains authenticated after narrow 
         assert.deepEqual(records[0].failing_tests, [SECOND_TARGET]);
         assert.equal(records[0].task_mode_entry_sha256.length, 64);
         assert.equal(records[0].artifact_sha256.length, 64);
+        assert.equal(resolveNextStep({ repoRoot: f.root, taskId: TASK_ID }).next_gate, 'materialize-review-follow-up-tasks');
+        assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 0);
         const narrow = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
         assert.equal(narrow.exitCode, 0, narrow.outputText);
         assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current');
         assert.deepEqual(readRecordedOutOfScopeFailures(f.root, TASK_ID), records);
-        assert.equal(recordedOutOfScopeFollowUpViolations(f.root, TASK_ID).length, 1);
+        assert.equal(recordedOutOfScopeFollowUpViolations(f.root, TASK_ID).length, 0);
         assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 0);
         assert.deepEqual(recordedOutOfScopeFollowUpViolations(f.root, TASK_ID), []);
         assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 0);
@@ -469,6 +475,98 @@ test('broad outside failure can be narrowed, remains authenticated after narrow 
             recorded_out_of_scope_failures_notice: recordedOutOfScopeNotice(f.root, TASK_ID) });
         assert.match(text, /Task completed with recorded out-of-scope failures/);
         assert.ok(text.includes(SECOND_TARGET));
+    } finally { f.cleanup(); }
+});
+
+for (const format of ['old-format', 'old event with artifact refs', 'Maven noise', 'legacy noisy refs'] as const) {
+    test(`${format} broad failure narrows without attribution prerequisites and completes with a distinct follow-up`, async () => {
+        const f = fixture({ noPlanned: true, disableQuality: true, unrelatedFailure: true, afterCompile: true, broadConfigured: true });
+        try {
+            const { preflightPath, command } = await runBroadFailure(f);
+            const failure = [...readTaskTimelineJsonlEntries(f.timeline)].reverse().find(entry => entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED')!;
+            const details = { ...failure.record!.details as Record<string, unknown> };
+            const artifactPath = String(details.artifact_path);
+            const artifact = JSON.parse(fs.readFileSync(artifactPath, 'utf8'));
+            for (const record of [artifact, details]) {
+                if (record === artifact && format === 'old event with artifact refs') continue;
+                delete record.out_of_scope_failure_refs;
+                delete record.out_of_scope_audit_verdict;
+                delete record.out_of_scope_failure_detected;
+            }
+            const noise = ['14:19:54.151 [main] WARN Consumer inbox processing failed',
+                'org.hibernate.tool.schema.spi.CommandAcceptanceException: Error executing DDL',
+                '[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.2:test'];
+            if (format === 'Maven noise') artifact.failure_chunks = [noise];
+            if (format === 'legacy noisy refs') {
+                artifact.out_of_scope_failure_refs = ['14:19:54.151', 'java.lang.RuntimeException', 'org.apache.maven.plugins'];
+                details.out_of_scope_failure_refs = artifact.out_of_scope_failure_refs;
+            }
+            fs.writeFileSync(artifactPath, JSON.stringify(artifact, null, 2) + '\n');
+            details.artifact_sha256 = fileSha256(artifactPath)!;
+            appendMandatoryTaskEvent(f.bundle, TASK_ID, 'FULL_SUITE_VALIDATION_FAILED', 'FAIL', 'Older Garda failure evidence.', details, { actor: 'gate' });
+            const route = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
+            assert.equal(route.next_gate, 'task-test-selection', route.reason);
+            assert.match(route.commands[0].command, /<command that runs only this task's tests and required regressions>/u);
+            assert.ok(route.commands[0].command.includes(TARGET));
+            assert.ok(!route.commands[0].command.includes(command));
+            assert.throws(() => select(f.root, { command: `node --test ${HELD_TARGET}`, targets: [HELD_TARGET],
+                reason: `${TASK_ID} ${HELD_TARGET} guards ${TARGET}` }), /declared test target|changed test|in-scope failing test|include|excludes/i);
+            select(f.root);
+            const [record] = readRecordedOutOfScopeFailures(f.root, TASK_ID);
+            assert.equal(record.command, command);
+            assert.equal(record.failure_event_sha256.length, 64);
+            const attributed = format === 'legacy noisy refs' || format === 'old event with artifact refs';
+            assert.equal(record.attribution, attributed ? 'attributed' : 'not attributed');
+            assert.deepEqual(record.failing_tests, artifact.out_of_scope_failure_refs ?? []);
+            assert.equal(resolveNextStep({ repoRoot: f.root, taskId: TASK_ID }).next_gate, 'materialize-review-follow-up-tasks');
+            assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 0);
+            assert.deepEqual(recordedOutOfScopeFollowUpViolations(f.root, TASK_ID), []);
+            const rows = parseCanonicalActiveTaskQueue(fs.readFileSync(path.join(f.root, 'TASK.md'), 'utf8')).rows;
+            const followUp = rows.find(row => row.notes.includes('out_of_scope_follow_up=grouped'))!;
+            assert.equal(followUp.taskId, TASK_ID + '-1');
+            assert.ok(followUp.notes.includes(`Failed command: ${command}`));
+            assert.ok(followUp.notes.includes(`Artifact: ${record.artifact_path}`));
+            if (!attributed) assert.match(followUp.notes, /Tests: not attributed/u);
+            const narrowRoute = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
+            assert.equal(narrowRoute.next_gate, 'full-suite-validation', narrowRoute.reason);
+            const run = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
+            assert.equal(run.exitCode, 0, run.outputText);
+            const passed = JSON.parse(fs.readFileSync(artifactPath, 'utf8'));
+            const errors: string[] = [];
+            const evidence = collectFullSuiteValidationEvidence({ enabled: true, required: true,
+                reviewsRoot: path.join(f.bundle, 'runtime/reviews'), taskId: TASK_ID, repoRoot: f.root,
+                timelinePath: f.timeline, orderedEvents: collectOrderedTimelineEvents(f.timeline, errors),
+                expectedPreflightPath: preflightPath, expectedPreflightSha256: fileSha256(preflightPath)!,
+                expectedCompileGateTimestamp: passed.cycle_binding.compile_gate_timestamp,
+                expectedCommand: `node --test ${TARGET}`, fullSuiteNotRequiredForDocsOnly: false, errors });
+            assert.equal(evidence.status, 'PASSED');
+            assert.deepEqual(errors, []);
+            assert.equal(readRecordedOutOfScopeFailures(f.root, TASK_ID).length, 1);
+            assert.match(recordedOutOfScopeNotice(f.root, TASK_ID), /completed with recorded out-of-scope failures/u);
+            assert.equal(readTaskTimelineJsonlEntries(f.timeline).filter(entry => entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED').length, 2);
+        } finally { f.cleanup(); }
+    });
+}
+
+test('a narrowed failing run belongs to the task and cannot drop its required targets', async () => {
+    const f = fixture({ noPlanned: true, disableQuality: true, unrelatedFailure: true, afterCompile: true });
+    try {
+        await runBroadFailure(f);
+        select(f.root);
+        assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 0);
+        fs.writeFileSync(path.join(f.root, TARGET), "require('node:test').test('own failure', () => { throw new Error('fix this task'); });\n");
+        const preflightPath = classifyCurrent(f);
+        select(f.root);
+        assert.equal(capture(() => loadPostPreflightRulePack(f.root, TASK_ID, preflightPath)).exitCode, 0);
+        const compile = await runCompileGateCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath, emitMetrics: false });
+        assert.equal(compile.exitCode, 0, compile.outputLines.join('\n'));
+        const failed = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
+        assert.notEqual(failed.exitCode, 0, failed.outputText);
+        const route = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
+        assert.equal(route.next_gate, 'implementation', route.reason);
+        assert.throws(() => select(f.root, { command: `node --test ${HELD_TARGET}`, targets: [HELD_TARGET],
+            reason: `${TASK_ID} ${HELD_TARGET} guards ${TARGET}` }), /in-scope failing test cannot be dropped/u);
+        assert.equal(readRecordedOutOfScopeFailures(f.root, TASK_ID).length, 1);
     } finally { f.cleanup(); }
 });
 

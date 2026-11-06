@@ -1504,7 +1504,9 @@ export function seedFullSuiteValidation(
                 ? 'FULL_SUITE_VALIDATION_SKIPPED'
                 : 'FULL_SUITE_VALIDATION_FAILED',
         status === 'FAILED' ? 'FAIL' : 'PASS',
-        { cycle_binding: cycleBinding, command: 'npm test', placement },
+        { cycle_binding: cycleBinding, command: 'npm test', placement,
+            artifact_path: normalizeForTimeline(path.join(reviewsRoot(repoRoot), `${taskId}-full-suite-validation.json`)),
+            artifact_sha256: fileSha256(path.join(reviewsRoot(repoRoot), `${taskId}-full-suite-validation.json`)) },
         timestampUtc
     );
 }

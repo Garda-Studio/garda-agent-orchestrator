@@ -55,6 +55,7 @@ export interface NextStepFullSuiteValidationRoutingOptions {
     timeoutRepairTaskProposal: string | null;
     repeatedTimeoutBlockerAnalysis?: string | null;
     timeoutRepairTaskCommand?: string | null;
+    taskRepairCommand?: string;
     timeoutRepairTaskMaterialized?: boolean;
     timedOutRetryAvailable: boolean;
     transientRetryEvidenceAvailable: boolean;
@@ -66,7 +67,8 @@ export interface NextStepFullSuiteValidationRoutingOptions {
     testSelectionViolations?: readonly string[];
     testSelectionCommand: string;
     testSelectionRequiresConfirmation: boolean;
-    outOfScopeFailure?: { refs: readonly string[]; repairCommand: string; narrowCommand?: string; widenScopeCommand: string; restoredRepairValidationCommand?: string } | null;
+    testSelectionReferenceCommand?: string;
+    outOfScopeFailure?: { refs: readonly string[]; repairCommand: string; narrowCommand?: string; widenScopeCommand: string; restoredRepairValidationCommand?: string; followUpCommand?: string; referenceCommand?: string; failedCommand?: string } | null;
     timeoutForecastLine: string | null;
     command: string;
     runMarkerRecoveryCommand: string;
@@ -79,7 +81,8 @@ export interface NextStepFullSuiteValidationRoutingOptions {
 
 export const TASK_TEST_SELECTION_GUIDANCE =
     'Choose the tests that verify this task\'s changes and acceptance criteria; the selection applies to this task only. '
-    + 'Keep the configured command or choose a task-scoped command with focused test targets. ';
+    + 'Supply a command that runs only this task\'s tests and relevant regressions. Every changed test and every target carried from a failed selection must run. '
+    + 'Use the configured project command only as a reference to narrow from. ';
 
 export function resolveNextStepFullSuiteValidationRoute(
     options: NextStepFullSuiteValidationRoutingOptions
@@ -110,8 +113,14 @@ export function resolveNextStepFullSuiteValidationRoute(
 
 export function resolveOutOfScopeFullSuiteRoute(
     failure: NextStepFullSuiteValidationRoutingOptions['outOfScopeFailure']
-): (NextStepFullSuiteValidationRoute & { status: 'BLOCKED'; nextGate: 'task-test-selection' | 'materialize-full-suite-repair-task' | 'full-suite-validation' }) | null {
+): (NextStepFullSuiteValidationRoute & { status: 'BLOCKED'; nextGate: 'task-test-selection' | 'materialize-full-suite-repair-task' | 'full-suite-validation' | 'materialize-review-follow-up-tasks' }) | null {
     if (!failure) return null;
+    if (failure.followUpCommand && !failure.narrowCommand) {
+        return { status: 'BLOCKED', nextGate: 'materialize-review-follow-up-tasks',
+            title: 'Materialize the recorded broad failure follow-up.',
+            reason: 'The task selection retains its required tests. Preserve the failed command and authenticated artifact in a distinct grouped child follow-up; test attribution is optional.',
+            commands: [buildCommand('Materialize recorded failure follow-up', failure.followUpCommand)] };
+    }
     if (failure.restoredRepairValidationCommand) {
         return {
             status: 'BLOCKED', nextGate: 'full-suite-validation',
@@ -125,29 +134,34 @@ export function resolveOutOfScopeFullSuiteRoute(
     return {
         status: 'BLOCKED', nextGate: failure.narrowCommand ? 'task-test-selection' : 'materialize-full-suite-repair-task',
         title: 'Narrow test selection to this task’s tests and regressions.',
-        reason: `Failing tests outside the current task's preflight scope: ${failure.refs.join(', ') || 'see the full-suite output artifact'}. `
-            + 'The failing tests are outside this task’s scope. Narrow your selection to your task’s tests and relevant regressions. The failures are recorded in the grouped follow-up task with their command and authenticated full-suite artifact. In-scope failing tests and current changed tests must remain selected. '
-            + 'Declare one meaningful linked repair task in TASK.md for the failing out-of-scope tests, with independent Repair scope paths; '
+        reason: `Failed command: ${redactSecretText(failure.failedCommand || 'see the full-suite artifact')}. Attributed tests (optional): ${failure.refs.join(', ') || 'not attributed'}. `
+            + (failure.referenceCommand ? `Configured project command (reference to narrow from): ${redactSecretText(failure.referenceCommand)}. ` : '')
+            + 'Narrow your selection to your task’s tests and relevant regressions. The entire failed run is recorded in the grouped follow-up task with its command and authenticated full-suite artifact; no per-test attribution or rerun of the broad command is required. Carried regression targets and current changed tests must remain selected. '
+            + TASK_TEST_SELECTION_GUIDANCE
+            + 'After the narrowed selection is accepted, materialize the recorded failure follow-up. '
+            + 'For an alternative repair handoff: Declare one meaningful linked repair task in TASK.md for the task-owned failure, with independent Repair scope paths; '
             + 'declare more only when the repairs are independent. Garda-instructed repair rows are approved work: create them without asking the operator. '
             + 'Then run the printed materialization command to preserve parent WIP and execute the repair task(s). '
             + 'Alternatively, obtain explicit operator approval to widen this task\'s scope and update its acceptance criteria/plan, '
             + 'then run the scope-upgrade command with the approved repair paths. Refresh preflight, compile, select tests and validate again. '
             + `Operator-approved scope-upgrade command: ${failure.widenScopeCommand}`,
         commands: [...(failure.narrowCommand ? [buildCommand('Narrow this task’s test selection and record outside failures', failure.narrowCommand)] : []),
+            ...(failure.followUpCommand ? [buildCommand('Materialize recorded failure follow-up after selection', failure.followUpCommand)] : []),
             buildCommand('Materialize the linked out-of-scope full-suite repair', failure.repairCommand),
             buildCommand('Widen scope after explicit operator approval', failure.widenScopeCommand)]
     };
 }
 
 export function resolveTestSelectionRoute(options: Pick<NextStepFullSuiteValidationRoutingOptions,
-    'testSelectionViolations' | 'testSelectionCommand' | 'testSelectionRequiresConfirmation'>):
+    'testSelectionViolations' | 'testSelectionCommand' | 'testSelectionRequiresConfirmation' | 'testSelectionReferenceCommand'>):
     (NextStepFullSuiteValidationRoute & { status: 'BLOCKED'; nextGate: 'task-test-selection' }) | null {
     if (!options.testSelectionViolations?.length) return null;
     return { status: 'BLOCKED', nextGate: 'task-test-selection',
         title: 'Select tests for the implemented task before running validation.',
         reason: options.testSelectionViolations.join(' ') + ' Select your own task\'s tests with this command; '
             + 'do not manually change the project-wide test command. The selection is bound to this task and its current evidence. '
-            + 'The command and changed test files are prefilled. Supply the reason and change the command or add regression targets if needed. '
+            + 'Changed test files and carried regression targets are prefilled. Replace the command placeholder with your task-only test command and supply the reason. '
+            + (options.testSelectionReferenceCommand ? `Configured project command (reference to narrow from): ${redactSecretText(options.testSelectionReferenceCommand)}. ` : '')
             + (options.testSelectionRequiresConfirmation
                 ? 'Obtain genuine operator confirmation and use its fresh timestamp before running the command. ' : '')
             + TASK_TEST_SELECTION_GUIDANCE,
@@ -155,12 +169,11 @@ export function resolveTestSelectionRoute(options: Pick<NextStepFullSuiteValidat
 }
 
 export function buildTaskTestSelectionCommand(
-    cliPrefix: string, taskId: string, changedTests: readonly string[], requireConfirmation: boolean,
-    configuredCommand = '<project test command that runs the selected tests>'
+    cliPrefix: string, taskId: string, changedTests: readonly string[], requireConfirmation: boolean
 ): string {
     const parts = [
         `${cliPrefix} workflow set`,
-        `--full-suite-command ${quoteCommandValue(configuredCommand)}`,
+        `--full-suite-command ${quoteCommandValue('<command that runs only this task\'s tests and required regressions>')}`,
         `--task-id ${quoteCommandValue(taskId)}`,
         `--reason ${quoteCommandValue(`${taskId} verifies <task behavior and regression relationships>`)}`,
         ...changedTests.map(file => `--focused-required-test-path ${quoteCommandValue(file)}`)
@@ -168,6 +181,14 @@ export function buildTaskTestSelectionCommand(
     if (requireConfirmation) parts.push('--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp of operator approval>"');
     parts.push('--target-root "."');
     return parts.join(' ');
+}
+
+export function resolveTaskTestFailureRoute(command: string, repairCommand: string): NextStepFullSuiteValidationRoute & { status: 'BLOCKED'; nextGate: 'implementation' } {
+    return { status: 'BLOCKED', nextGate: 'implementation',
+        title: 'Fix the selected task tests before completion.',
+        reason: 'The selected task tests failed. Fix this task, refresh preflight and compile when implementation changes, then rerun its selected command. Required changed tests and carried regression targets cannot be dropped. A bounded repair handoff may use one meaningful linked child with declared Repair scope paths.',
+        commands: [buildCommand('Validate selected tests after fixing this task', command),
+            buildCommand('Materialize a declared task repair child', repairCommand)] };
 }
 
 export function shouldRunFullSuiteAfterCompileBeforeReviews(
@@ -232,12 +253,14 @@ function resolveAfterCompileBeforeReviewsRoute(
             reason:
                 `Full-suite validation is configured for placement '${options.placement}' and already failed for the current compiled scope. ` +
                 `Do not launch independent reviewers until the configured full-suite command passes; ` +
-                `fix the failures, rerun compile-gate if implementation changed, then execute the printed full-suite-validation command.`,
+                `fix the failures in the selected task tests, rerun compile-gate if implementation changed, then execute the printed full-suite-validation command. `
+                + 'A bounded repair handoff may use one meaningful linked child with declared Repair scope paths.',
             commands: [
                 buildCommand(
                     'Rerun full-suite validation after fixing implementation',
                     options.command
-                )
+                ),
+                ...(options.taskRepairCommand ? [buildCommand('Materialize a declared task repair child', options.taskRepairCommand)] : [])
             ]
         };
     }
@@ -313,12 +336,14 @@ function resolveBeforeTestReviewRoute(
             reason:
                 `Full-suite validation is enabled and already failed for the current compiled scope. ` +
                 `Do not launch the mandatory test reviewer until the configured full-suite command passes; ` +
-                `fix the failures, rerun compile-gate if implementation changed, then execute the printed full-suite-validation command.`,
+                `fix the failures in the selected task tests, rerun compile-gate if implementation changed, then execute the printed full-suite-validation command. `
+                + 'A bounded repair handoff may use one meaningful linked child with declared Repair scope paths.',
             commands: [
                 buildCommand(
                     'Rerun full-suite validation after fixing implementation',
                     options.command
-                )
+                ),
+                ...(options.taskRepairCommand ? [buildCommand('Materialize a declared task repair child', options.taskRepairCommand)] : [])
             ]
         };
     }

@@ -1,5 +1,6 @@
 import type { WalkEdit, WalkScenario } from './navigator-walk';
 import { TEST_SELECTION_WALK_SCENARIOS } from './walk-test-selection-scenarios';
+import { OPAQUE_RUNNER_WALK_SCENARIOS } from './walk-opaque-runner-scenarios';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { COVERAGE_WALK_SCENARIOS } from './walk-coverage-scenarios';
@@ -38,6 +39,7 @@ const FOUR_LANE_EDITS: WalkEdit[] = [
 // reviews the fix did not reach stay accepted, and documents never trigger a review.
 export const WALK_SCENARIOS: readonly WalkScenario[] = [
     ...TEST_SELECTION_WALK_SCENARIOS,
+    ...OPAQUE_RUNNER_WALK_SCENARIOS,
     ...OWNER_COVERAGE_WALK_SCENARIOS,
     ...PUBLICATION_COVERAGE_WALK_SCENARIOS,
     ...BOUNDARY_COVERAGE_WALK_SCENARIOS,

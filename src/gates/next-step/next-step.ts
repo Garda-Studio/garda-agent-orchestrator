@@ -1,8 +1,9 @@
-import { recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
+import { readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
+import { recordedOutOfScopeFollowUpViolations } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { getChangedTestPaths, getExcludedTestPaths, formatFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
 import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_SELECTION } from '../full-suite/task-full-suite-config';
 import { taskTestExecutionProofSatisfied } from '../full-suite/task-test-execution-proof';
-import { buildTaskTestSelectionCommand, resolveTestSelectionRoute, resolveOutOfScopeFullSuiteRoute } from './next-step-full-suite-routing';
+import { buildTaskTestSelectionCommand, resolveTestSelectionRoute, resolveOutOfScopeFullSuiteRoute, resolveTaskTestFailureRoute } from './next-step-full-suite-routing';
 import { withInvocationGitReadObservation } from '../../core/invocation-git-observation';
 import { withInvocationReadObservation } from '../../core/invocation-read-observation';
 import { countNextStepWork, countNextStepArrayCopy, measureNextStepPhase, withNextStepMeasurement } from '../../core/next-step-measurement';
@@ -4917,8 +4918,8 @@ export function resolveNextStepDecisionRoute(
             ? [STALE_TASK_TEST_SELECTION] : taskFullSuite.selection.status === 'missing'
                 ? [MISSING_TASK_TEST_SELECTION] : formatFullSuiteTestSelectionViolations(excludedTests),
         testSelectionCommand: buildTaskTestSelectionCommand(cliPrefix, taskId,
-            changedTests, requireSelectionConfirmation,
-            loadFullSuiteValidationConfig(repoRoot).command),
+            [...new Set([...changedTests, ...taskFullSuite.selection.targets])], requireSelectionConfirmation),
+        testSelectionReferenceCommand: loadFullSuiteValidationConfig(repoRoot).command,
         testSelectionRequiresConfirmation: requireSelectionConfirmation
     };
     const fullSuiteRepairTaskCommand =
@@ -4931,15 +4932,30 @@ export function resolveNextStepDecisionRoute(
                 && readFullSuiteRepairTaskMaterializationEvidence({ repoRoot, reviewsRoot, taskId,
                     fullSuiteArtifactPath: readinessArtifacts.paths.fullSuiteValidationPath, childTaskId: null }).materialized;
         })();
-    const outOfScopeFailure = failureArtifact && fullSuiteCurrentArtifactMatchesCycleAndConfig && isBlockingOutOfScopeFullSuiteFailure(failureArtifact)
+    const recordedFailures = fullSuiteSelectionRequired && taskFullSuite.selection.status === 'current'
+        ? readRecordedOutOfScopeFailures(repoRoot, taskId) : [];
+    const pendingFailureFollowUp = recordedFailures.length && !selectionRouteOptions.testSelectionViolations.length
+        && recordedOutOfScopeFollowUpViolations(repoRoot, taskId).length;
+    const followUpCommand = `${cliPrefix} gate materialize-review-follow-up-tasks --task-id "${taskId}" --review-type recorded-out-of-scope --repo-root "."`;
+    // A failed project command (including old evidence without attribution) can be replaced by
+    // a task selection. Once narrowed, a failure of the selected task tests needs normal repair.
+    const broadFailure = failureArtifact?.status === 'FAILED' && fullSuiteCurrentArtifactMatchesCycleAndConfig
+        && !fullSuiteTimeoutRepairTaskMaterialized
+        && (failureArtifact.command === selectionRouteOptions.testSelectionReferenceCommand
+            || (!recordedFailures.length && (isBlockingOutOfScopeFullSuiteFailure(failureArtifact)
+                || failureArtifact.out_of_scope_failure_detected === true)));
+    const outOfScopeFailure = pendingFailureFollowUp || broadFailure
         ? {
-            refs: Array.isArray(failureArtifact.out_of_scope_failure_refs)
+            refs: Array.isArray(failureArtifact?.out_of_scope_failure_refs)
                 ? failureArtifact.out_of_scope_failure_refs.map(String)
-                : Array.isArray(failureArtifact.failure_chunks) ? failureArtifact.failure_chunks.flat().map(String) : [],
+                : [],
             repairCommand: fullSuiteRepairTaskCommand,
-            narrowCommand: buildTaskTestSelectionCommand(cliPrefix, taskId,
+            ...(!pendingFailureFollowUp ? { narrowCommand: buildTaskTestSelectionCommand(cliPrefix, taskId,
                 [...new Set([...changedTests, ...taskFullSuite.selection.targets])],
-                requireSelectionConfirmation, fullSuiteConfig.command),
+                requireSelectionConfirmation) } : {}),
+            followUpCommand,
+            referenceCommand: selectionRouteOptions.testSelectionReferenceCommand,
+            failedCommand: typeof failureArtifact?.command === 'string' ? failureArtifact.command : undefined,
             ...(restoredOutOfScopeRepair ? { restoredRepairValidationCommand: fullSuiteCommand } : {}),
             widenScopeCommand: buildEnterTaskModeCommand(repoRoot, cliPrefix, taskId, taskEntry,
                 defaultExecutionProvider, taskMode, undefined, [...changedTestsScope, '<operator-approved repair source path>'])
@@ -4962,6 +4978,7 @@ export function resolveNextStepDecisionRoute(
                 ? fullSuiteRepairTaskCommand
                 : null,
             timeoutRepairTaskMaterialized: fullSuiteTimeoutRepairTaskMaterialized,
+            taskRepairCommand: fullSuiteRepairTaskCommand,
             timedOutRetryAvailable: fullSuiteTimedOutRetryAvailable,
             transientRetryEvidenceAvailable: fullSuiteManualRetryEvidence.available,
             transientRetryEvidenceReason: fullSuiteManualRetryEvidence.reason,
@@ -6201,7 +6218,8 @@ export function resolveNextStepDecisionRoute(
             fullSuitePlacement: fullSuiteConfig.placement,
             fullSuiteConfigPath: fullSuiteSummary.config_path,
             fullSuiteCommandText: fullSuiteConfig.command,
-            fullSuiteTestSelectionRoute: resolveTestSelectionRoute(selectionRouteOptions) ?? resolveOutOfScopeFullSuiteRoute(outOfScopeFailure),
+            fullSuiteTestSelectionRoute: resolveTestSelectionRoute(selectionRouteOptions) ?? resolveOutOfScopeFullSuiteRoute(outOfScopeFailure)
+                ?? (fullSuiteCurrentGateStatus === 'FAIL' ? resolveTaskTestFailureRoute(fullSuiteCommand, fullSuiteRepairTaskCommand) : null),
             fullSuiteTimeoutForecastLine,
             fullSuiteCommand,
             projectMemoryRequired: projectMemoryEvidence.required,

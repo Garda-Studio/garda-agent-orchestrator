@@ -87,7 +87,7 @@ describe('gates/full-suite-validation', () => {
             assert.deepEqual(outside.out_of_scope_failure_refs, [boundaryTest]);
             // The same failure inside the task scope is never attributed outside it.
             assert.equal(detectOutOfScopeFailures(output, [boundaryTest], repoRoot), false);
-            // An unresolvable failed class attributes nothing, so narrowing cannot drop an unidentified failure.
+            // An unresolvable class attributes nothing. Selection narrowing preserves the whole failure independently.
             const unknown = [...output, '[ERROR] com.onlinesample.missing.GoneTest.case -- Time elapsed: 0.1 s <<< ERROR!'];
             const unresolved = buildValidationResult(config, 1, false, unknown, null, [taskTest], undefined, repoRoot);
             assert.equal(unresolved.out_of_scope_failure_detected, false);

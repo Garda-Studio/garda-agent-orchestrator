@@ -104,12 +104,13 @@ function outOfScopeRepairScenario(): WalkScenario {
     };
 }
 
-function narrowingScenario(profile: 'balanced' | 'fast' | 'strict'): WalkScenario {
+function narrowingScenario(profile: 'balanced' | 'fast' | 'strict', unattributed = false): WalkScenario {
     let narrowAfterFailure = false;
     return {
-        id: 'coverage-full-suite-out-of-scope-narrow' + (profile === 'balanced' ? '' : '-' + profile),
+        id: 'coverage-full-suite-out-of-scope-narrow' + (profile === 'balanced' ? '' : '-' + profile) + (unattributed ? '-unattributed' : ''),
         profile,
-        expectedDoneGuidance: /Task completed with recorded out-of-scope failures: tests\/unrelated.test.cjs/u,
+        expectedDoneGuidance: unattributed ? /Task completed with recorded out-of-scope failures: not attributed/u
+            : /Task completed with recorded out-of-scope failures: tests\/unrelated.test.cjs/u,
         get testSelectionCommand() { return narrowAfterFailure ? 'node --test tests/app.test.ts' : undefined; },
         counterState: 'full-suite-out-of-scope-narrow',
         fullSuitePlacement: 'after_compile_before_reviews',
@@ -120,7 +121,9 @@ function narrowingScenario(profile: 'balanced' | 'fast' | 'strict'): WalkScenari
         expectedModes: profile === 'fast' ? ['code:FULL'] : ['test:FULL'],
         setup: root => {
             fs.writeFileSync(path.join(root, 'scripts/full-suite-check.cjs'),
-                'console.error("FAIL tests/unrelated.test.cjs:1 ModuleBoundaryTest: production module debt"); process.exitCode = 1;\n');
+                unattributed
+                    ? 'console.error("14:19:54.151 [main] WARN Consumer inbox processing failed\\norg.hibernate.tool.schema.spi.CommandAcceptanceException: Error executing DDL\\n[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.2:test"); process.exitCode = 1;\n'
+                    : 'console.error("FAIL tests/unrelated.test.cjs:1 ModuleBoundaryTest: production module debt"); process.exitCode = 1;\n');
             runGit(root, ['add', 'scripts/full-suite-check.cjs']);
             runGit(root, ['commit', '-qm', 'Seed unrelated failure in disposable fixture']);
         },
@@ -146,7 +149,12 @@ function narrowingScenario(profile: 'balanced' | 'fast' | 'strict'): WalkScenari
                 if (last?.gate === 'materialize-review-follow-up-tasks' && last.exitCode === 0) {
                     const queue = fs.readFileSync(path.join(root, 'TASK.md'), 'utf8');
                     assert.match(queue, /T-WALK-1.*Resolve recorded out-of-scope test failures/u);
-                    assert.deepEqual(readRecordedOutOfScopeFailures(root, 'T-WALK')[0].failing_tests, ['tests/unrelated.test.cjs']);
+                    const record = readRecordedOutOfScopeFailures(root, 'T-WALK')[0];
+                    assert.deepEqual(record.failing_tests, unattributed ? [] : ['tests/unrelated.test.cjs']);
+                    if (unattributed) {
+                        assert.equal(record.attribution, 'not attributed');
+                        assert.match(queue, /Tests: not attributed/u);
+                    }
                     assert.deepEqual(recordedOutOfScopeFollowUpViolations(root, 'T-WALK'), []);
                     const preflight = JSON.parse(fs.readFileSync(path.join(root,
                         'garda-agent-orchestrator/runtime/reviews/T-WALK-preflight.json'), 'utf8'));
@@ -229,5 +237,6 @@ export const TEST_SELECTION_WALK_SCENARIOS: readonly WalkScenario[] = [
     narrowingScenario('balanced'),
     narrowingScenario('fast'),
     narrowingScenario('strict'),
+    narrowingScenario('balanced', true),
     outOfScopeRepairScenario()
 ];

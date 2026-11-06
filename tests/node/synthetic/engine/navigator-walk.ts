@@ -813,11 +813,11 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
             if (result.next_gate === 'task-test-selection') {
                 command = command.replace('<task behavior and regression relationships>',
                     'the status renderer changes and task acceptance criteria');
-                if (context.scenario.testSelectionCommand) {
-                    const args = splitCommandLine(command);
-                    args[args.indexOf('--full-suite-command') + 1] = context.scenario.testSelectionCommand;
-                    command = args.map(arg => JSON.stringify(arg)).join(' ');
-                }
+                // The synthetic agent explicitly chooses its fixture command. Production guidance
+                // supplies a placeholder, so the project command is never silently preselected.
+                const args = splitCommandLine(command);
+                args[args.indexOf('--full-suite-command') + 1] = context.scenario.testSelectionCommand ?? FULL_SUITE_COMMAND;
+                command = args.map(arg => JSON.stringify(arg)).join(' ');
             }
             command = fillProviderValues(command, 'walk-' + (lane || 'task') + '-' + String(context.reviewsByLane[lane] ?? 0),
                 (context.scenario.fix ?? context.scenario.edits).map((edit) => edit.path));

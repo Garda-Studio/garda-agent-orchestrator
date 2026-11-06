@@ -76,7 +76,9 @@ export function materializeRecordedOutOfScopeFollowUps(repoRoot: string, taskId:
             // A normal task ID keeps this evidence separate from reviewer -F provenance.
             const child = allocateNextParentDerivedTaskId({ parentTaskId: taskId, kind: 'child', existingTaskIds: queue.rows.map(row => row.taskId) });
             const notes = `Child of \`${taskId}\`. ${GROUPED_TYPE}; `
-                + missing.map(record => `${marker(taskId, record)}; Failing tests: ${record.failing_tests.join(', ').replace(/[\r\n|]/gu, ' ')}`).join('; ');
+                + missing.map(record => `${marker(taskId, record)}; Failed command: ${record.command}; Artifact: ${record.artifact_path} (sha256 ${record.artifact_sha256}); `
+                    + (record.failing_tests.length ? `Failing tests: ${record.failing_tests.join(', ')}` : 'Tests: not attributed'))
+                    .join('; ').replace(/[\r\n|]/gu, ' ');
             const evidence = normalizePath(path.relative(repoRoot, joinOrchestratorPath(repoRoot, `runtime/task-events/${taskId}.jsonl`)));
             const row = `| ${child} | TODO | P1 | tests | Resolve recorded out-of-scope test failures | unassigned | ${new Date().toISOString().slice(0, 10)} | ${parent.profile} | ${notes}; Evidence: ${evidence} (authenticated selection records retain commands, failing tests and full-suite artifacts). |`;
             lines.splice(queue.rows.at(-1)!.lineIndex + 1, 0, row);
