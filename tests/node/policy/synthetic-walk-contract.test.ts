@@ -1,3 +1,5 @@
+// The route observer must instrument next-step before any scenario module imports it.
+import '../synthetic/engine/walk-route-observer';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as path from 'node:path';
@@ -21,7 +23,6 @@ import { quoteProviderForCommand, usesPowerShellEnvironmentSyntax } from '../../
 import { matchesDisturbanceSelection, SAMPLE_WALK_SCENARIOS, walkRunPlan } from '../synthetic/engine/walk-plan';
 import { WALK_SCENARIOS } from '../synthetic/engine/walk-scenarios';
 import { captureWalkOutput } from '../synthetic/engine/walk-output';
-// Loaded after navigator-walk: the guard imports next-step, which the route observer must instrument first.
 import { formatOutOfOrderRefusal } from '../../../src/cli/commands/gate-flows/support/out-of-order-gate-guard';
 
 test('non-Git refusal progress hashes source changes but not runtime bookkeeping', () => {
@@ -1039,7 +1040,8 @@ test('a run without walk variables walks only the sample; full and sweep need an
     assert.deepEqual(discovery.scenarioIds, [...SAMPLE_WALK_SCENARIOS]);
     assert.equal(discovery.runSweep, false);
     assert.ok(discovery.timeoutMs <= 1_800_000, 'A normal run must stay inside a shard budget');
-    assert.equal(walkRunPlan({ GARDA_SYNTHETIC_WALK_LEVEL: 'full' }, ids).scenarioIds.length, ids.length);
+    // Deep stack-review families rotate by seed and run only at the sweep level.
+    assert.deepEqual(walkRunPlan({ GARDA_SYNTHETIC_WALK_LEVEL: 'full' }, ids).scenarioIds, ids.filter(id => !id.startsWith('deep-stack-')));
     assert.equal(walkRunPlan({ GARDA_SYNTHETIC_WALK_LEVEL: 'sweep' }, ids).runSweep, true);
     assert.deepEqual(walkRunPlan({ GARDA_SYNTHETIC_WALK_ONLY: 'document-only' }, ids).scenarioIds, ['document-only']);
     assert.equal(walkRunPlan({ GARDA_SYNTHETIC_WALK_ONLY: 'sweep-clean-pass-s1-dabc-seed1' }, ids).runSweep, true);
