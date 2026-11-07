@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { observeStandOracle } from './stand-check-observation';
 import type { StandFinding } from '../../../../scripts/node-foundation/synthetic/model';
 import type { WalkResult } from './navigator-walk';
 
@@ -66,6 +67,7 @@ export class WalkRunStore {
 }
 
 export function assertWalkResumeIdentity(previous: unknown, current: unknown): void {
+    observeStandOracle('resume-identity');
     if (walkHash(previous) !== walkHash(current)) throw new Error('Synthetic walk resume refused: seed, level, provider, scenario manifest or run-inputs.json hash differs. Use identical stand and production inputs.');
 }
 

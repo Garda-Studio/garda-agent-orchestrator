@@ -15,7 +15,8 @@ import { isPathInsideRoot } from '../core/paths';
 import { getWorkflowConfigPath, isConfiguredCompileGateCommand } from '../core/workflow-config';
 import { getManagedGitignoreEntries } from '../materialization/common';
 import { validateSkillPacks, validateSkillsIndex } from '../runtime/skills';
-import { getRuleContractSnippetAlternatives, getTaskModeRuleSectionMigrations } from '../materialization/rule-contracts';
+import { getTaskModeRuleSectionMigrations } from '../materialization/rule-contracts';
+import { getRuleContractSnippetAlternatives } from '../materialization/rule-contract-snippets';
 import { getCompileCommands } from '../gates/compile/compile-gate';
 import {
     PROJECT_COMMAND_PLACEHOLDERS,

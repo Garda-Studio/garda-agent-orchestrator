@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { FIELD_CASE_IDS, FIELD_CASE_SCENARIOS, FIELD_LEGACY_GARDA_COMMIT } from './engine/walk-field-cases';
+import { walkRunPlan } from './engine/walk-plan';
+import { WALK_SCENARIOS } from './engine/walk-scenarios';
+import { parseCommandChain } from '../../../src/core/command-line';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { buildWindowsBatchCommandLine, spawnShellCommand } from '../../../src/core/subprocess';
+import { readValidationFile } from '../../../src/core/project-validation-identity';
+
+test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
+    assert.equal(FIELD_CASE_SCENARIOS.length, 4);
+    assert.match(FIELD_LEGACY_GARDA_COMMIT, /^[a-f0-9]{40}$/u);
+    assert.deepEqual(walkRunPlan({ GARDA_SYNTHETIC_WALK_ONLY: 'field-cases', GARDA_SYNTHETIC_WALK_LEVEL: 'full' },
+        WALK_SCENARIOS.map(item => item.id)).only, [...FIELD_CASE_IDS]);
+    for (const level of ['full', 'sweep']) {
+        const plan = walkRunPlan({ GARDA_SYNTHETIC_WALK_LEVEL: level }, WALK_SCENARIOS.map(item => item.id));
+        for (const id of FIELD_CASE_IDS) assert.ok(plan.scenarioIds.includes(id), id);
+    }
+    for (const scenario of FIELD_CASE_SCENARIOS) {
+        assert.ok(scenario.inspectResult); assert.equal(scenario.expectedBlockedGate, undefined);
+        assert.equal(scenario.selectionTargets?.length, 2);
+        assert.match(scenario.fixture!.files['pom.xml'], /<relativePath\/>/u);
+        assert.match(scenario.fixture!.files['pom.xml'], /jacoco-maven-plugin.*<excludes>/u);
+        assert.match(scenario.fixture!.files['pom.xml'], /<module>a<\/module><module>b<\/module>/u);
+        assert.match(scenario.fixture!.taskTestCommand, /-Dtest=A,B/u);
+        assert.deepEqual(scenario.expectedModes, ['code:FULL', 'test:FULL']);
+    }
+});
+
+test('field command argv keeps both module and test lists as exact tokens, including the Windows cmd entrypoint', () => {
+    const fixture = FIELD_CASE_SCENARIOS[0].fixture!;
+    const [argv] = parseCommandChain(fixture.taskTestCommand);
+    assert.ok(argv.includes('a,b')); assert.ok(argv.includes('-Dtest=A,B'));
+    assert.match(fixture.files['mvnw.cmd'], /%\*/u);
+    assert.equal(argv[0].endsWith('.cmd'), process.platform === 'win32');
+    const [caret] = parseCommandChain(FIELD_CASE_SCENARIOS.find(item => item.id === 'field-cmd-call-argv')!.fixture!.taskTestCommand);
+    assert.ok(caret.includes('-Dstand.literal=left^&right'));
+});
+
+test('field CALL negative control: quoted caret and ampersand reach the real Windows child unchanged', async () => {
+    assert.doesNotMatch(buildWindowsBatchCommandLine('C:\\fixture\\runner.cmd', ['left^&right']), /\bcall\b/iu);
+    // Other operating systems still check command construction; the report explicitly limits native OS claims.
+    if (process.platform !== 'win32') return;
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-field-argv-'));
+    try {
+        const executable = path.join(root, 'runner.cmd');
+        fs.writeFileSync(executable, '@echo off\r\n"' + process.execPath + '" "' + path.join(root, 'argv.cjs') + '" %*\r\n');
+        fs.writeFileSync(path.join(root, 'argv.cjs'), 'console.log(JSON.stringify(process.argv.slice(2)));\n');
+        const argv = ['a,b', '-Dtest=A,B', 'left^&right', 'two words'];
+        const result = await spawnShellCommand(executable, argv, { cwd: root, timeoutMs: 10000 });
+        assert.equal(result.exitCode, 0, result.stderr); assert.deepEqual(JSON.parse(result.stdout.trim()), argv);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('selection input contract rejects traversal and junction escape before reading target bytes', () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-stand-contained-'));
+    try {
+        const root = path.join(parent, 'repo'), outside = path.join(parent, 'outside');
+        fs.mkdirSync(root); fs.mkdirSync(outside); fs.writeFileSync(path.join(outside, 'target.case'), 'external assertion');
+        assert.throws(() => readValidationFile(root, '../outside/target.case'), /inside|relative|travers|contain/iu);
+        fs.symlinkSync(outside, path.join(root, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+        assert.throws(() => readValidationFile(root, 'linked/target.case'), /symlink|junction|inside|contain/iu);
+    } finally { fs.rmSync(parent, { recursive: true, force: true }); }
+});

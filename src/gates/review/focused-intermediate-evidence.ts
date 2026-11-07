@@ -5,7 +5,7 @@ import * as path from 'node:path';
 
 import { splitCommandLine } from '../../cli/gate-cli/gates-subprocess';
 import { isPlainRecord } from '../../core/records';
-import { declaredValidationCommandTargets, genericBoundCommandTargets } from '../../core/task-validation-plan';
+import { declaredValidationCommandTargets, genericBoundCommandTargets, type TaskValidationPlan } from '../../core/task-validation-plan';
 import { readValidationFile, validationDigest } from '../../core/project-validation-identity';
 import { MAX_RETAINED_VALIDATION_OUTPUT_BYTES, parseValidationReportEvidenceBinding, readRetainedValidationReports } from '../../core/validation-report-evidence';
 import type { ValidationReportEvidenceBinding } from '../../core/validation-report-contract';
@@ -262,6 +262,7 @@ export function readBoundIntermediateCommandEvidence(options: BoundIntermediateC
     let expectedScope = options.expectedScopeContentSha256;
     let selectionBinding: IntermediateSelectionBinding | undefined;
     const historicalProductionInputs = new Set<string>();
+    let historicalTestPaths: string[] | undefined;
     if (record.selected_case_binding !== undefined) {
         try {
             // Authenticate the envelope first; report-output exceptions are applied only after report validation.
@@ -285,6 +286,8 @@ export function readBoundIntermediateCommandEvidence(options: BoundIntermediateC
                     && Number(event.integrity?.task_sequence) < Number(start?.integrity?.task_sequence)).at(-1);
                 if (!native || starts.length !== 1 || Number(start.integrity?.task_sequence) >= eventTaskSequence
                     || start.details?.preflight_sha256 !== recordPreflightSha256
+                    || classified?.details?.output_sha256 !== recordPreflightSha256
+                    || path.resolve(options.repoRoot, String(classified.details.output_path ?? '')) !== path.resolve(options.repoRoot, recordPreflightPath)
                     || start.details?.command !== command || start.details?.artifact_path !== artifactPathText
                     || validationDigest(start.details?.selected_case_selection) !== validationDigest(selectionBinding.before)
                     || record.test_scope_sha256 !== details.test_scope_sha256
@@ -295,10 +298,38 @@ export function readBoundIntermediateCommandEvidence(options: BoundIntermediateC
                 const profile = isPlainRecord(originalProfile) ? originalProfile : {};
                 const policy = isPlainRecord(profile.review_trigger_policy) ? profile.review_trigger_policy : {};
                 const roles = normalizeFileRoleBindings(policy.file_roles);
+                // The native task selection distinguishes tests/support from other command inputs.
+                // Its original declaration remains authoritative for RED even after a new selection
+                // binds GREEN to the implementation bytes. No extension registration is needed.
+                const declared = cycle.filter(event => event.event_type === 'TASK_TEST_SELECTION_RECORDED'
+                    && Number(event.integrity?.task_sequence) < Number(start.integrity?.task_sequence)).at(-1);
+                const authority = declared?.details?.task_test_selection_authority;
+                let plan: TaskValidationPlan | undefined;
+                if ((declared as Record<string, unknown> | undefined)?.outcome === 'PASS'
+                    && (declared as Record<string, unknown>).actor === 'task-selection-command'
+                    && isPlainRecord(authority) && authority.origin === 'task_scoped_test_selection'
+                    && authority.task_id === options.taskId
+                    && path.resolve(String(authority.workspace_root)) === path.resolve(options.repoRoot)
+                    && isPlainRecord(authority.preflight_scope)
+                    && authority.preflight_scope.scope_content_sha256 === record.test_scope_sha256
+                    && isPlainRecord(authority.validation_plan)) {
+                    const retained = authority.validation_plan as unknown as TaskValidationPlan;
+                    const invocation = intermediateInvocationIdentity(command);
+                    if (retained.schema_version === 1 && Array.isArray(retained.targets) && Array.isArray(retained.support)
+                        && Array.isArray(retained.inputs) && retained.descriptor?.invocations.some(item => validationDigest([item]) === invocation))
+                        plan = retained;
+                }
+                const immutableInputs = new Set([...selectionBinding.before.cases.map(claim => claim.source),
+                    ...plan?.targets.map(target => target.path) ?? [], ...plan?.support.map(input => input.path) ?? []]
+                    .map(intermediateSourcePathKey));
+                const taskInputs = new Map(plan?.inputs.map(input => [intermediateSourcePathKey(input.path), input.sha256]));
+                if (plan) historicalTestPaths = genericBoundCommandTargets(command, selectionBinding, plan.targets.map(target => target.path));
                 for (const source of selectionBinding.before.sources) {
-                    if (declaredFileRole(source.path, roles) === 'source' && current.changed_files.includes(source.path)
-                        && !selectionBinding.before.cases.some(claim => intermediateSourcePathKey(claim.source) === intermediateSourcePathKey(source.path)))
-                        historicalProductionInputs.add(intermediateSourcePathKey(source.path));
+                    const key = intermediateSourcePathKey(source.path);
+                    if (current.changed_files.some(file => intermediateSourcePathKey(file) === key)
+                        && !immutableInputs.has(key) && declaredFileRole(source.path, roles) !== 'test'
+                        && (declaredFileRole(source.path, roles) === 'source' || taskInputs.get(key) === source.sha256))
+                        historicalProductionInputs.add(key);
                 }
             } else {
                 const carry = options.policyCarry;
@@ -418,7 +449,7 @@ export function readBoundIntermediateCommandEvidence(options: BoundIntermediateC
     if (!options.executionOnly && !selectionBinding && !isFocusedIntermediateCommand(commandSource, splitCommandLine(command))) {
         return { entry: null, violation: 'command is not an allowed focused test invocation' };
     }
-    const focusedTestPaths = options.executionOnly ? [] : selectionBinding
+    const focusedTestPaths = options.executionOnly ? historicalTestPaths ?? [] : selectionBinding
         ? [...new Set((selectionBinding.before.cases.length ? selectionBinding.before.cases.map(item => item.source)
             : selectionBinding.before.sources.map(item => item.path)).map(source => options.candidateTestPaths?.find(candidate =>
                 intermediateSourcePathKey(candidate) === intermediateSourcePathKey(source))

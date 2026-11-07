@@ -5,6 +5,29 @@ import { lstatFileIdentitySync } from '../../core/file-stat';
 import { countNextStepWork } from '../../core/next-step-measurement';
 import { getWindowsSystemDirectory } from '../../core/windows-native-environment';
 
+export const WINDOWS_ACL_OBSERVATION_BUDGET_MS = 30_000;
+export const WINDOWS_ACL_NATIVE_TIMEOUT_MS = 10_000;
+
+/** Acquisition failure is neither a negative authority verdict nor a changed ACL. */
+export class WindowsAclEvidenceUnavailableError extends Error {
+    readonly code = 'GARDA_WINDOWS_ACL_UNAVAILABLE';
+    constructor(filePath: string) {
+        const command = `& '${path.join(getWindowsSystemDirectory(), 'icacls.exe').replace(/'/gu, "''")}' '${filePath.replace(/'/gu, "''")}'`;
+        super(`Windows ACL evidence is unavailable: ${filePath}. Retry in PowerShell: ${command}; then rerun the original Garda command with the same arguments.`);
+        this.name = 'WindowsAclEvidenceUnavailableError';
+    }
+}
+
+export function isWindowsAclEvidenceUnavailable(error: unknown): error is WindowsAclEvidenceUnavailableError {
+    return error instanceof WindowsAclEvidenceUnavailableError;
+}
+
+export function windowsAclNativeTimeout(deadline: number, filePath: string): number {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new WindowsAclEvidenceUnavailableError(filePath);
+    return Math.min(WINDOWS_ACL_NATIVE_TIMEOUT_MS, remaining);
+}
+
 export interface WindowsAclObjectIdentity {
     readonly dev: bigint;
     readonly ino: bigint;
@@ -105,7 +128,9 @@ export function captureAclPairEvidence(parent: string, requestedFile: string): R
         const result = childProcess.spawnSync(path.join(getWindowsSystemDirectory(), 'icacls.exe'), [parent, '/T'],
             // Up to 129 native ACL records include path-width indentation on every ACE.
             // A 256 KiB truncation forced redundant individual probes on a second child.
-            { maxBuffer: 1024 * 1024, timeout: 1_000, windowsHide: true });
+            { maxBuffer: 1024 * 1024, timeout: WINDOWS_ACL_NATIVE_TIMEOUT_MS, windowsHide: true });
+        // Do not spend extra icacls processes falling back after a slow native read.
+        if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') throw new WindowsAclEvidenceUnavailableError(requestedFile);
         if (result.error || result.status !== 0 || !Buffer.isBuffer(result.stdout)) return declined();
         stage = 'output';
         const entries = parseAclEntries(result.stdout, files), afterFiles = siblings(parent);
@@ -119,5 +144,8 @@ export function captureAclPairEvidence(parent: string, requestedFile: string): R
             batch.set(file, { identity, bytes: entries.get(file)! });
         }
         return batch;
-    } catch { return declined(); } // Unsupported/partial acquisition retains the individual native reader.
+    } catch (error: unknown) {
+        if (isWindowsAclEvidenceUnavailable(error)) throw error;
+        return declined(); // Unsupported/partial acquisition retains the individual native reader.
+    }
 }

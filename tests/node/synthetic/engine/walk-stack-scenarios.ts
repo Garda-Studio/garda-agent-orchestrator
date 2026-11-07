@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { observeStandOracle } from './stand-check-observation';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { readRecordedOutOfScopeFailures } from '../../../../src/gates/full-suite/recorded-out-of-scope-failures';
@@ -68,9 +69,10 @@ export function applyStackEdits(root: string, edits: WalkEdit[]): void {
     }
 }
 
-export function stackScenario(manifest: StackManifest, archetype: number, mode: StackMode, gateTour = false): WalkScenario {
+export function stackScenario(manifest: StackManifest, archetype: number, mode: StackMode, gateTour = false,
+    selectedInvocations = stackInvocations(manifest, gateTour ? 8 : archetype)): WalkScenario {
     const task = STACK_ARCHETYPES.find(task => task.id === archetype)!;
-    const invocations = stackInvocations(manifest, gateTour ? 8 : archetype);
+    const invocations = selectedInvocations;
     const targets = invocations.flatMap(run => run.targets);
     const suites = manifest.suites.filter(suite => targets.includes(suite.target));
     const fixture = stackFixture(manifest, mode, invocations);
@@ -178,6 +180,7 @@ export const STACK_WALK_SCENARIOS: readonly WalkScenario[] = STACK_MANIFESTS.fla
 
 /** Adapter parity compares complete routes and semantic outcomes; absence of either result is incomplete coverage. */
 export function stackAdapterRegressions(results: readonly { scenarioId: string; outcome: string; reviews: Array<{ lane: string; mode: string }> }[]): string[] {
+    observeStandOracle('adapter-parity');
     return results.filter(result => /-auto(?:-|$)/u.test(result.scenarioId)).flatMap(adapter => {
         const generic = results.find(result => result.scenarioId === adapter.scenarioId.replace(/-auto(?=-|$)/u, '-generic'));
         if (!generic) return ['missing-generic-peer:' + adapter.scenarioId];

@@ -1,6 +1,7 @@
 import type { WalkResult, WalkStep } from './navigator-walk';
 import type { StandFinding } from '../../../../scripts/node-foundation/synthetic/model';
 import { splitCommandLine } from '../../../../src/core/command-line';
+import { observeStandOracle } from './stand-check-observation';
 
 export interface CounterBudget { expected: number; tolerance: number; constantWithEvents: boolean; growthTolerance?: number }
 export interface CounterBaseline {
@@ -148,6 +149,7 @@ function distribution(steps: readonly WalkStep[], value: (step: WalkStep) => num
         growthPer100Events: fittedGrowth(steps.map(step => ({ events: step.taskEvents, value: value(step) }))) };
 }
 export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: CounterBaseline, quiet: boolean): { routes: RouteMetrics[]; anomalies: WalkAnomaly[] } {
+    observeStandOracle('work-budgets');
     const grouped = new Map<string, Array<{ result: WalkResult; step: WalkStep }>>();
     for (const result of results) for (const step of result.steps) {
         if (step.reusedPrefix) continue;

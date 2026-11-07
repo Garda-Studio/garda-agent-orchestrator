@@ -419,7 +419,9 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // items that the sync backup replaces right afterwards (createRollbackSnapshot stays inside its generation journal).
 // 2026-11-06 read-reuse audit: review-artifacts.ts only shares already admitted bytes and their hash with other readers
 // of the same identity-checked file; no writer, journal owner or mutation edge changes.
-const BOUNDED_MUTATION_SURFACE_SHA256 = 'ec7daddd4fbb627064da7c3ede7c2fb1cf274fc3a61925545f984111574e7791';
+// 2026-11-07 CI audit since aa4243f5: the only bounded delta is migration snippet matching.
+// It reads current/legacy wording through a new uncached helper; all 28 writer edges and journals remain unchanged.
+const BOUNDED_MUTATION_SURFACE_SHA256 = '34cc8828dd60dcffb9d18791e1877c3005fd02cdcd3306e528974c2d75868f69';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',

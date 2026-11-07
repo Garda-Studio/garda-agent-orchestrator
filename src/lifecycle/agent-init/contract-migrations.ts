@@ -11,7 +11,8 @@ import {
     isConfiguredCompileGateCommand,
     readWorkflowConfigForMerge
 } from '../../core/workflow-config';
-import { getRuleContractSnippetAlternatives, getTaskModeRuleSectionMigrations, RuleContractSectionMigration } from '../../materialization/rule-contracts';
+import { getTaskModeRuleSectionMigrations, RuleContractSectionMigration } from '../../materialization/rule-contracts';
+import { getRuleContractSnippetAlternatives } from '../../materialization/rule-contract-snippets';
 import { validateCompileGateCommand } from '../../gates/compile/compile-gate';
 
 export interface ContractMigrationResult {

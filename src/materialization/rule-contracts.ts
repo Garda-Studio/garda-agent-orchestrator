@@ -1,4 +1,6 @@
 import { getBundleCliCommand, resolveBundleName } from '../core/constants';
+import { COMPILE_TEST_SEPARATION_RULE } from './rule-contract-snippets';
+export { COMPILE_TEST_SEPARATION_RULE, getRuleContractSnippetAlternatives } from './rule-contract-snippets';
 import {
     FRESH_MAIN_AGENT_START_BANNER_RULE,
     START_BANNER_EXEMPTION_RULE,
@@ -10,15 +12,6 @@ export interface RuleContractSectionMigration {
     templateRelativePath: string;
     heading: string;
     requiredSnippets: readonly string[];
-}
-
-export const COMPILE_TEST_SEPARATION_RULE = 'Do not use test commands here';
-
-/** Existing installed rules remain readable while templates use task test validation wording. */
-export function getRuleContractSnippetAlternatives(snippet: string): readonly string[] {
-    const legacy = 'Do not use full-suite test commands here';
-    return snippet === COMPILE_TEST_SEPARATION_RULE || snippet === legacy
-        ? [COMPILE_TEST_SEPARATION_RULE, legacy] : [snippet];
 }
 
 let _cachedMigrations: readonly RuleContractSectionMigration[] | null = null;

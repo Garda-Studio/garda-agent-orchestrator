@@ -42,7 +42,7 @@ function runInputs(): { manifest: unknown; files: string[] } {
     const git = (...args: string[]) => execFileSync('git', ['-c', 'safe.directory=' + path.resolve('.'), ...args],
         { encoding: 'utf8', windowsHide: true });
     const files = [...new Set(git('ls-files', '--cached', '--others', '--exclude-standard', '-z', '--',
-        'src', 'template', 'scripts', 'tests', 'bin', 'package.json', 'package-lock.json', 'tsconfig*.json', 'eslint*')
+        'src', 'template', 'scripts', 'tests', 'docs/stand', 'bin', 'package.json', 'package-lock.json', 'tsconfig*.json', 'eslint*')
         .split('\0').filter(Boolean))].sort();
     const digests = Object.fromEntries(files.map(file => [file, fs.existsSync(file)
         ? createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null]));
@@ -210,6 +210,7 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
     assert.ok(Number.isSafeInteger(seed) && seed >= 0 && seed <= 0xffffffff, 'Seed must be an unsigned 32-bit integer');
     const replay = process.env.GARDA_SYNTHETIC_WALK_REPLAY_MANIFEST;
     const identity = { version: 2, stackMatrix: stackMatrixIdentity(), seed, level: LEVEL, provider: WALK_PROVIDER, scenarioManifest: PLAN.scenarioIds,
+        reviewRotation: PLAN.reviewRotation,
         only: PLAN.only, disturbance: PLAN.disturbance, runSweep: PLAN.runSweep,
         quiet: process.env.GARDA_SYNTHETIC_WALK_QUIET === '1',
         diagnostics: !!process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS, cpu: process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS_CPU === '1',
@@ -229,6 +230,8 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
     store = new WalkRunStore(REPORT_ROOT, walkHash(identity));
     retainRunInputs(inputs);
     atomicWalkJson(path.join(REPORT_ROOT, 'run-manifest.json'), identity);
+    atomicWalkJson(path.join(REPORT_ROOT, 'review-rotation.json'), { ...PLAN.reviewRotation,
+        selected: PLAN.scenarioIds.filter(id => id.startsWith('deep-stack-')) });
     if (process.env.GARDA_SYNTHETIC_STEP_TIMING_CONFIG) {
         assert.equal(jobs, 1, 'Step timing requires JOBS=1');
         assert.equal(process.env.GARDA_NEXT_STEP_TIMING, undefined, 'Detailed timing wrappers must be disabled');
@@ -309,8 +312,8 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
     atomicWalkJson(path.join(REPORT_ROOT, 'results.json'), { results, findings: allFindings });
     atomicWalkJson(path.join(REPORT_ROOT, 'progress.json'), { ...walkProgress([...observed.values()], planned.size, performance.now() - sessionStarted, fresh), status: observed.size === planned.size ? 'complete' : 'incomplete', reused });
     console.log('Navigator walk report: ' + REPORT_ROOT);
-    const known = JSON.parse(fs.readFileSync(path.resolve('tests/node/synthetic/known-walk-findings.json'), 'utf8')) as Array<{ id: string }>;
-    const unexplained = allFindings.filter(entry => !known.some(item => item.id === entry.id));
+    // A known defect remains an acceptance failure. The catalogue is diagnostic history, never a waiver.
+    const unexplained = allFindings;
     assert.equal(unexplained.length, 0, unexplained.length + ' findings; full evidence: ' + REPORT_ROOT + '\n'
         + unexplained.slice(0, 20).map(entry => entry.id + ': ' + entry.summary).join('\n'));
 });

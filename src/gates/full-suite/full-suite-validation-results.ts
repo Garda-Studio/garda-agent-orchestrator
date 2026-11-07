@@ -503,6 +503,12 @@ function inspectFailureScope(outputLines: string[], taskChangedFiles: string[], 
     }
     result.unresolved = references.length > MAX_BOUNDARY_SOURCE_REFERENCES;
     for (const ref of references.slice(0, MAX_BOUNDARY_SOURCE_REFERENCES)) {
+        // A bare filename may identify a nested task test or several repository files.
+        // Without a path, only an exact task-file match is known; never infer an outside failure.
+        if (!ref.includes('/') && !changed.has(failurePathKey(ref))) {
+            result.unresolved = true;
+            continue;
+        }
         let source = ref;
         if (repoRoot) {
             source = normalizePath(path.relative(path.resolve(repoRoot), path.resolve(repoRoot, ref)));

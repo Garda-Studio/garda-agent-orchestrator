@@ -1,5 +1,5 @@
-import { admittedCounterState } from './engine/navigator-walk';
-import { counterBudgets, type CounterBaseline } from './engine/walk-metrics';
+import { admittedCounterState, type WalkResult } from './engine/navigator-walk';
+import { analyzeWalkMetrics, counterBudgets, type CounterBaseline } from './engine/walk-metrics';
 import './engine/walk-route-observer';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -75,6 +75,20 @@ test('short permits inconclusive timing while full and measured timing failures 
     }
 });
 test('counter failures and known review findings remain failures in the consolidated report', () => {
+    // Oracle inputs, not fabricated lifecycle evidence: removing budget enforcement must make this test red.
+    const fixture = (growing: boolean): WalkResult => ({ scenarioId: 'unit-budget-control', steps: [0, 100, 200].map((taskEvents, index) => ({
+        index, taskEvents, route: 'READY/unit', gate: 'unit', status: 'READY', command: 'node garda gate unit', navigatorMs: 1,
+        measurement: { work: { timeline_parse: growing ? index + 1 : 1 }, io: {}, phases_ms: {} }
+    })) } as unknown as WalkResult);
+    const baseline: CounterBaseline = { schema: 1, provenance: 'Independent unit negative controls', routes: { 'READY/unit': {
+        timeline_parse: { expected: 10, tolerance: 0, constantWithEvents: true, growthTolerance: 0 }
+    } } };
+    assert.deepEqual(analyzeWalkMetrics([fixture(false)], baseline, false).anomalies, []);
+    assert.ok(analyzeWalkMetrics([fixture(true)], baseline, false).anomalies.some(item => item.kind === 'counter-growth' && item.severity === 'failure'));
+    baseline.routes['READY/unit'].timeline_parse.expected = 1;
+    assert.ok(analyzeWalkMetrics([fixture(true)], baseline, false).anomalies.some(item => item.kind === 'counter-budget' && item.severity === 'failure'));
+    baseline.routes = {};
+    assert.ok(analyzeWalkMetrics([fixture(false)], baseline, false).anomalies.some(item => item.kind === 'missing-baseline'));
     const input = summaryInput();
     input.walk!.anomalies = [{ severity: 'failure', kind: 'counter-budget', route: 'READY/test', metric: 'timeline_parse', observed: 2, limit: 1 } as WalkReport['anomalies'][number]];
     input.walk!.findings = [{ id: 'walk:reviews:1->2:code:example', layer: 'walk', kind: 'economy', summary: 'extra review', detail: {} }];

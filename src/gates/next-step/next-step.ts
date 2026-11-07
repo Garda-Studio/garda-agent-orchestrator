@@ -324,6 +324,7 @@ import {
     timelineHasReviewReuseRecordedAfterCompile
 } from './next-step-review-evidence';
 import {
+    resolveDownstreamDependencyRebindDecisionRoute,
     resolvePostReviewLifecycleDecisionRouteFromState
 } from './next-step-post-review-routes';
 import {
@@ -5271,6 +5272,14 @@ export function resolveNextStepDecisionRoute(
     }
 
     if (reviewLaunchPlan.next_review_type) {
+        // Rebind preserved lanes before preparing another reviewer: a later rebind changes
+        // downstream inputs and would otherwise make that fresh review stale immediately.
+        const dependencyRebindRoute = resolveDownstreamDependencyRebindDecisionRoute({
+            repoRoot, eventsRoot, reviewsRoot, taskId, cliPrefix, preflight, preflightPath,
+            preflightCommandPath, preflightSha256, taskMode, taskModePath, reviewGateAlreadyPassed,
+            requiredReviewTypes, requiredReviews: summary.required_reviews, reviewPolicyMode: reviewPolicy.mode, reviewStates
+        });
+        if (dependencyRebindRoute) return buildDecisionRouteResult(dependencyRebindRoute);
         const reviewType = reviewLaunchPlan.next_review_type;
         const state = reviewStates.find((candidate) => candidate.reviewType === reviewType);
         const currentReviewReuseRecorded = state

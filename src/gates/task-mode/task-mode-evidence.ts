@@ -18,6 +18,7 @@ import {
     withTaskTimelineReadSnapshot
 } from '../../gate-runtime/task-events';
 import { withTaskTimelineFileReadSnapshot } from '../../gate-runtime/timeline/task-timeline-read-snapshot';
+import { isWindowsAclEvidenceUnavailable } from '../../gate-runtime/timeline/windows-acl-batch';
 import { fileSha256, joinOrchestratorPath, normalizePath } from '../shared/helpers';
 import { normalizeDirtyWorkspaceBaseline } from '../workspace/dirty-worktree-protection';
 import { normalizeWorkflowConfigFileHashes } from '../workflow-config/workflow-config-work';
@@ -40,7 +41,8 @@ function getTaskTimelinePath(repoRoot: string, taskId: string): string {
 function isTrustedTaskModeArtifact(filePath: string): boolean {
     try {
         return taskTimelineAwareFileExists(filePath);
-    } catch {
+    } catch (error: unknown) {
+        if (isWindowsAclEvidenceUnavailable(error)) throw error;
         return false;
     }
 }
@@ -301,7 +303,8 @@ function captureTaskModeEvidence(
     let artifactObject: Record<string, unknown>;
     try {
         artifactObject = JSON.parse(readTaskModeInvocationText(resolvedPath)) as Record<string, unknown>;
-    } catch {
+    } catch (error: unknown) {
+        if (isWindowsAclEvidenceUnavailable(error)) throw error;
         result.evidence_status = 'EVIDENCE_INVALID_JSON';
         return { evidence: result, resolvedTaskId: taskId, validate: false };
     }

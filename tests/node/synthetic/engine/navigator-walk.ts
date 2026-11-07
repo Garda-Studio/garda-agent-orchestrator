@@ -1,4 +1,5 @@
 import { isPlainRecord } from '../../../../src/core/records';
+import { observeStandOracle } from './stand-check-observation';
 import './walk-route-observer';
 import { NODE_WALK_FIXTURE, seedWalkFixture, COMPILE_FAILURE_FLAG, FULL_SUITE_FAILURE_FLAG, type WalkFixtureDescriptor } from './walk-fixture';
 import { STACK_COUNTER_STATE_IDS } from './walk-stack-fixtures';
@@ -71,6 +72,8 @@ export type WalkDisturbance =
     | { kind: 'after-done-edit'; edit: WalkEdit };
 
 export interface WalkScenario {
+    /** Observe the real navigator before the synthetic agent fills placeholders or chooses an action. */
+    inspectNavigation?: (result: ReturnType<typeof resolveNextStep>, steps: readonly WalkStep[]) => void;
     fixture?: WalkFixtureDescriptor;
     taskTitle?: string;
     taskNotes?: string;
@@ -106,6 +109,10 @@ export interface WalkScenario {
     expectedReviews: Record<string, number>;
     /** Launch order and mode derived from the review rule table. */
     expectedModes: string[];
+    /** Scripted stack faults also check exact rule-derived counts/modes after the general injection checks. */
+    enforceReviewExpectations?: boolean;
+    /** A finite scripted fault phase; only fixture injection changes it, never navigator timestamps or commands. */
+    progressBoundary?: () => string;
     expectedTaskReviews?: Record<string, string[]>;
     /** Routes the agent must actually visit while continuing to the declared terminal outcome. */
     expectedGates?: string[];
@@ -710,7 +717,7 @@ async function continueReviewer(context: WalkContext, command: string, lane: str
     if (!['live_reviewer_continuation', 'api_conversation_continuation'].includes(artifact.recovery.selected_transport)) return null;
     const launchCommand = context.reviewerLaunchCommands[lane];
     if (!launchCommand) throw new Error('Correction lost the original open reviewer.');
-    writeReviewerReport(context.repoRoot, launchCommand, lane, 'clean');
+    writeReviewerReport(context.repoRoot, launchCommand, lane, 'clean', context.scenario);
     const responseCommand = /First record the corrected response using: (.*?)\. If your reviewer cannot be reached/su.exec(reason)?.[1];
     if (!responseCommand) throw new Error('Navigator did not provide the correction response command.');
     if (responseCommand.includes('<paste exact delegated reviewer output here>')) throw new Error('Correction response command contains a placeholder.');
@@ -749,12 +756,14 @@ async function actWithoutGate(context: WalkContext, result: ReturnType<typeof re
         const fixture = context.scenario.fixture ?? NODE_WALK_FIXTURE;
         const runs = fixture.taskTestInvocations ?? [{ command: fixture.caseCommand, targets: fixture.cases.map(item => item.source) }];
         for (const invocation of runs) {
-            const executed = await runGate(['run-intermediate-command', '--task-id', taskId, '--command-source', 'targeted-test',
+            const argv = ['run-intermediate-command', '--task-id', taskId, '--command-source', 'targeted-test',
                 '--command', invocation.command,
                 ...fixture.cases.filter(item => invocation.targets.includes(item.source))
                     .flatMap(item => ['--selected-case', JSON.stringify(item)]),
-                '--preflight-path', DEFAULT_BUNDLE_NAME + '/runtime/reviews/' + taskId + '-preflight.json', '--repo-root', '.']);
-            if (executed.exitCode !== 0) return false;
+                '--preflight-path', DEFAULT_BUNDLE_NAME + '/runtime/reviews/' + taskId + '-preflight.json', '--repo-root', '.'];
+            const executed = await runGate(argv);
+            (context.steps.at(-1)!.preparation ??= []).push({ command: argv.map(arg => JSON.stringify(arg)).join(' '), output: executed.output });
+            if (executed.exitCode !== 0) { context.steps.at(-1)!.output = executed.output; return false; }
         }
         return true;
     }
@@ -848,6 +857,7 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
             }
         }
         const { result, ms, measurement, diagnostic } = navigation;
+        context.scenario.inspectNavigation?.(result, steps);
         const launchCommand = result.commands.find((entry) => entry.command.includes('launch_artifact_path'))?.command;
         let command = launchCommand ?? result.commands[0]?.command ?? null;
         if (context.scenario.unreachableReviewer && result.next_gate === 'record-review-result'
@@ -1030,7 +1040,13 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
         seen.add(stateKey);
         const argv = command ? splitCommandLine(command) : [];
         const action = command ? (argv[argv.indexOf('gate') + 1] ?? 'command') + ':' + argumentValue(command, '--stage') : 'instruction';
-        if (progress.observe(workspaceSha256, step.gate, lane, action, taskId)) {
+        const classification = taskEventRecords.filter(event => event.type === 'PREFLIGHT_CLASSIFIED').at(-1)?.details;
+        // Task-declared roles can refine code -> mixed without editing bytes. A stable semantic key permits that
+        // one refinement; changing timestamps/hashes or toggling back to an earlier classification keeps its count.
+        const classificationKey = JSON.stringify([context.applied, context.scenario.progressBoundary?.(), isPlainRecord(classification?.profile_guardrails)
+            ? classification.profile_guardrails.scope_category : null, classification?.code_changed,
+        isPlainRecord(classification?.required_reviews) ? Object.entries(classification.required_reviews).sort(([a], [b]) => a.localeCompare(b)) : []]);
+        if (progress.observe(workspaceSha256, step.gate, lane, action, taskId, classificationKey)) {
             return { outcome: 'loop', detail: 'Repeated ' + step.gate + ' without a workspace change across recovery cycles. ' + step.reason };
         }
         const lateEdit = takeDisturbance(context, 'late-edit', String(result.next_gate));
@@ -1083,7 +1099,7 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
             step.reads = action.reads;
             if (action.value) continue;
             if (injection && context.injected && result.status === 'BLOCKED' && hasHumanRecovery(result.reason)) return { outcome: 'blocked', detail: result.reason };
-            return { outcome: 'agent_stuck', detail: result.next_gate + ': ' + result.reason };
+            return { outcome: 'agent_stuck', detail: result.next_gate + ': ' + result.reason + (step.output ? '\n' + step.output : '') };
         }
         if (result.next_gate === 'next-step-effect') {
             const planSha256 = /--effect-plan-sha256\s+["']?([a-f0-9]{64})/u.exec(command)?.[1] || '';
@@ -1457,6 +1473,7 @@ async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenar
 
 /** What the walk did against what the scenario expects; every finding is a stable id. */
 export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFinding[] {
+    observeStandOracle('navigator-oracle');
     const findings: StandFinding[] = [];
     const add = (kind: StandFinding['kind'], id: string, summary: string, step = result.steps.at(-1), extra: Record<string, unknown> = {}) => findings.push({ layer: 'walk', kind, id, summary, detail: {
         route: step?.route ?? '(setup)', step: step?.index ?? -1,
@@ -1605,7 +1622,7 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
                 'DONE after wrong gate ' + wrong?.gate + ' without ' + missing.join(', ') + ' in the final cycle.', undefined,
                 { wrongGate: wrong, events: result.events.map(event => event.type) });
         }
-        return findings;
+        if (!scenario.enforceReviewExpectations) return findings;
     }
     for (const [taskId, expected] of Object.entries(scenario.expectedTaskReviews ?? {})) {
         const actual = result.reviews.filter(review => review.taskId === taskId).map(review => review.lane + ':' + review.mode);
@@ -1621,7 +1638,8 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
         }
     }
     const modes = result.reviews.map((review) => review.lane + ':' + review.mode).join(' ');
-    if (scenario.expectedModes.join(' ') !== modes) {
+    if (scenario.expectedModes.length !== result.reviews.length || scenario.expectedModes.some((expected, index) =>
+        !expected.split('|').includes(result.reviews[index]?.lane + ':' + result.reviews[index]?.mode))) {
         add('contract', 'walk:modes:' + scenario.id, 'Expected ' + scenario.expectedModes.join(' ') + ', observed ' + modes + '.');
     }
     for (const step of result.steps) {

@@ -1532,7 +1532,7 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
         assert.equal(secondBuild.reusedReviewEvidence, true, secondOutput);
         assert.ok(secondBuild.outputLines.includes('CurrentPassReviewEvidence: rejected'), secondOutput);
         assert.ok(
-            secondBuild.outputLines.some((line) => line.includes('review context full-suite validation binding is stale')),
+            secondBuild.outputLines.some((line) => line.includes('review context task test validation binding is stale')),
             secondOutput
         );
         assert.ok(secondBuild.outputLines.includes('ReviewReuseDecision: accepted'), secondOutput);

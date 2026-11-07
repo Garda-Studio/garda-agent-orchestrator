@@ -60,6 +60,9 @@ function projectExpectedRedExecutions(options: ExpectedRedEvidenceOptions, curre
         || event.event_type === 'INTERMEDIATE_COMMAND_STARTED'
             && (event.details?.expected_failure === true || redIds.has(event.details?.execution_id))));
     const relevantAttempts = currentOnly ? attempts : redAttempts;
+    const classification = resolveReviewReuseClassificationConfig(preflight, options.repoRoot);
+    const isTaskTest = createTaskTestScopeMatcher(classification.test_trigger_regexes, classification.file_roles,
+        Array.isArray(preflight.declared_test_paths) ? preflight.declared_test_paths.filter((file): file is string => typeof file === 'string') : []);
     const obligations = new Map<string, QualityValidationObligation>();
     for (const event of [...attempts].reverse()) {
         countNextStepWork('visit:expected_red_event');
@@ -96,7 +99,8 @@ function projectExpectedRedExecutions(options: ExpectedRedEvidenceOptions, curre
             ...(entry.report_evidence ? { report_evidence: entry.report_evidence } : {}) };
         let cases = selection.cases;
         if (!cases.length) {
-            const sources = getCurrentIntermediateTestTargets(options.repoRoot, entry.command, snapshot.changed_files, selection);
+            const sources = entry.focused_test_paths.length ? entry.focused_test_paths
+                : getCurrentIntermediateTestTargets(options.repoRoot, entry.command, snapshot.changed_files.filter(isTaskTest), selection);
             cases = sources.map(source => (countNextStepWork('visit:expected_red_case'),
                 ({ source, case_id: source, selector: source })));
         }
@@ -117,9 +121,6 @@ function projectExpectedRedExecutions(options: ExpectedRedEvidenceOptions, curre
                 result_status: 'UNRESOLVED', result_sha256: null, case_execution: execution });
         }
     }
-    const classification = resolveReviewReuseClassificationConfig(preflight, options.repoRoot);
-    const isTaskTest = createTaskTestScopeMatcher(classification.test_trigger_regexes, classification.file_roles,
-        Array.isArray(preflight.declared_test_paths) ? preflight.declared_test_paths.filter((file): file is string => typeof file === 'string') : []);
     const requiredSources = new Set(requiredExpectedRedFiles(preflight, options.repoRoot, classification).filter(file =>
         currentOnly || preflight.scope_category === 'test-only' || typeof file === 'string'
             && isTaskTest(file)));

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { aclObjectIdentity, sameAclObject, aclEvidenceBytes, captureAclPairEvidence, type WindowsAclBatchEntry, type WindowsAclObjectIdentity } from './windows-acl-batch';
+import { WINDOWS_ACL_OBSERVATION_BUDGET_MS, windowsAclNativeTimeout, WindowsAclEvidenceUnavailableError, isWindowsAclEvidenceUnavailable } from './windows-acl-batch';
 import { countNextStepWork } from '../../core/next-step-measurement';
 import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead, registerInvocationDependency } from '../../core/invocation-read-observation';
 import { observeDerivationInput, fingerprintObservationData, markDerivationNonCacheable } from '../../core/derivation-observation-recorder';
@@ -7,11 +8,7 @@ import * as childProcess from 'node:child_process';
 import * as path from 'node:path';
 import { getWindowsNativeEnvironment, getWindowsSystemDirectory, WINDOWS_NATIVE_POWERSHELL_BOOTSTRAP } from '../../core/windows-native-environment';
 
-const ACL_INSPECTION_TIMEOUT_MS = 1_000;
 const ACL_INSPECTION_MAX_ATTEMPTS = 2;
-// A cold Windows PowerShell start has been measured above 3.5s on hosted runners;
-// a too-short budget fails closed and rejects every trusted timeline append.
-const NATIVE_SID_LOOKUP_TIMEOUT_MS = 10_000;
 let trustedPrincipalNames: ReadonlySet<string> | null = null;
 
 const TRUSTED_PRINCIPALS_SCRIPT = WINDOWS_NATIVE_POWERSHELL_BOOTSTRAP + `
@@ -72,14 +69,14 @@ export function windowsAclOutputHasOnlyTrustedExplicitGrants(
     });
 }
 
-function inspectNativeSids(script: string, filePath?: string): string | null {
+function inspectNativeSids(script: string, filePath?: string, deadline = Date.now() + WINDOWS_ACL_OBSERVATION_BUDGET_MS): string | null {
     try {
         const environment = getWindowsNativeEnvironment();
         if (filePath) environment.GARDA_ACL_TARGET = filePath;
         const result = childProcess.spawnSync(
             path.join(getWindowsSystemDirectory(), 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
             ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
-            { env: environment, encoding: 'utf8', windowsHide: true, timeout: NATIVE_SID_LOOKUP_TIMEOUT_MS, maxBuffer: 256 * 1024 }
+            { env: environment, encoding: 'utf8', windowsHide: true, timeout: windowsAclNativeTimeout(deadline, filePath || process.cwd()), maxBuffer: 256 * 1024 }
         );
         return result.status === 0 && !result.error ? String(result.stdout || '').trim() : null;
     } catch {
@@ -87,9 +84,9 @@ function inspectNativeSids(script: string, filePath?: string): string | null {
     }
 }
 
-function resolveTrustedPrincipalNames(): ReadonlySet<string> | null {
+function resolveTrustedPrincipalNames(deadline: number): ReadonlySet<string> | null {
     if (trustedPrincipalNames) return trustedPrincipalNames;
-    const output = inspectNativeSids(TRUSTED_PRINCIPALS_SCRIPT);
+    const output = inspectNativeSids(TRUSTED_PRINCIPALS_SCRIPT, undefined, deadline);
     if (!output) return null;
     try {
         const names: unknown = JSON.parse(output);
@@ -132,6 +129,7 @@ const INVOCATION_ACL_OBSERVATIONS = createInvocationReadMemoKey<WindowsAclObserv
 const OBSERVED_ACL_PATHS = createInvocationReadMemoKey<Set<string>>('observed-windows-acl-paths');
 
 function inspectAclObservation(filePath: string, phase: 'initial' | 'final', grouped?: () => WindowsAclBatchEntry | undefined): WindowsAclObservation {
+    const deadline = Date.now() + WINDOWS_ACL_OBSERVATION_BUDGET_MS;
     const identity = aclObjectIdentity(filePath);
     for (let attempt = 0; attempt < ACL_INSPECTION_MAX_ATTEMPTS; attempt += 1) {
         countNextStepWork('acl_probe:' + phase + ':' + filePath);
@@ -140,7 +138,7 @@ function inspectAclObservation(filePath: string, phase: 'initial' | 'final', gro
         if (bytes) countNextStepWork('acl_batch_hit:initial');
         if (!bytes) {
             const result = childProcess.spawnSync(path.join(getWindowsSystemDirectory(), 'icacls.exe'), [filePath], {
-                maxBuffer: 256 * 1024, timeout: ACL_INSPECTION_TIMEOUT_MS, windowsHide: true
+                maxBuffer: 256 * 1024, timeout: windowsAclNativeTimeout(deadline, filePath), windowsHide: true
             });
             if (result.status !== 0 || result.error) continue;
             bytes = aclEvidenceBytes(filePath, Buffer.isBuffer(result.stdout) ? result.stdout : Buffer.from(String(result.stdout || '')));
@@ -151,12 +149,12 @@ function inspectAclObservation(filePath: string, phase: 'initial' | 'final', gro
         let fallbackDescriptor: string | null = null;
         let principalWitness: string | null = null;
         if (!trusted) {
-            const names = resolveTrustedPrincipalNames();
-            principalWitness = captureFreshPrincipalWitness(names, phase);
+            const names = resolveTrustedPrincipalNames(deadline);
+            principalWitness = captureFreshPrincipalWitness(names, phase, filePath, deadline);
             trusted = !!names && windowsAclOutputHasOnlyTrustedExplicitGrants(output, filePath, names);
             if (!trusted) {
                 countNextStepWork('acl_sid_probe:' + phase + ':' + filePath);
-                const evidence = inspectNativeSids(EXPLICIT_SIDS_EVIDENCE_SCRIPT, filePath);
+                const evidence = inspectNativeSids(EXPLICIT_SIDS_EVIDENCE_SCRIPT, filePath, deadline);
                 try {
                     const parsed: unknown = evidence ? JSON.parse(evidence) : null;
                     if (!parsed || typeof parsed !== 'object' || !('trusted' in parsed) || typeof parsed.trusted !== 'boolean'
@@ -166,7 +164,7 @@ function inspectAclObservation(filePath: string, phase: 'initial' | 'final', gro
                     trusted = parsed.trusted;
                     fallbackDescriptor = parsed.descriptor;
                 } catch {
-                    return Object.freeze({ filePath, identity, trusted: false, outputSha256: null, fallbackDescriptor: null, principalWitness: null });
+                    throw new WindowsAclEvidenceUnavailableError(filePath);
                 }
             }
         }
@@ -174,7 +172,7 @@ function inspectAclObservation(filePath: string, phase: 'initial' | 'final', gro
         return Object.freeze({ filePath, identity, trusted, fallbackDescriptor, principalWitness,
             outputSha256: createHash('sha256').update(bytes).digest('hex') });
     }
-    return Object.freeze({ filePath, identity, trusted: false, outputSha256: null, fallbackDescriptor: null, principalWitness: null });
+    throw new WindowsAclEvidenceUnavailableError(filePath);
 }
 
 function inspectInvocationWindowsWriteAuthority(filePath: string, grouped?: () => WindowsAclBatchEntry | undefined): boolean {
@@ -184,16 +182,27 @@ function inspectInvocationWindowsWriteAuthority(filePath: string, grouped?: () =
         let environmentSha256: string | null = null;
         try { environmentSha256 = fingerprintObservationData(process.env); }
         catch { markDerivationNonCacheable('opaque-acl-environment'); }
-        const original = observeDerivationInput('acl-verdict', 1, { path: absolute, platform: process.platform, environmentSha256 },
-            () => inspectAclObservation(absolute, 'initial', grouped), value => fingerprintObservationData({
+        let original: WindowsAclObservation;
+        try {
+            original = observeDerivationInput('acl-verdict', 1, { path: absolute, platform: process.platform, environmentSha256 },
+                () => inspectAclObservation(absolute, 'initial', grouped), value => fingerprintObservationData({
                 trusted: value.trusted, outputSha256: value.outputSha256, fallbackDescriptor: value.fallbackDescriptor, principalWitness: value.principalWitness,
                 identity: { dev: String(value.identity.dev), ino: String(value.identity.ino), mode: String(value.identity.mode),
                     birthtimeNs: String(value.identity.birthtimeNs), realPath: value.identity.realPath }
             }), () => inspectAclObservation(absolute, 'final'));
+        } catch (error: unknown) {
+            if (isWindowsAclEvidenceUnavailable(error)) {
+                markDerivationNonCacheable('windows-acl-evidence-unavailable');
+                // Compatibility readers may catch read errors. They must not publish a
+                // missing/legacy result after failing to acquire the authority evidence.
+                registerInvocationDependency(error, () => { throw error; });
+            }
+            throw error;
+        }
         registerInvocationDependency(original, () => {
             if (environmentSha256 !== null && fingerprintObservationData(process.env) !== environmentSha256) throw new Error('Invocation Windows ACL environment changed.');
             const current = inspectAclObservation(original.filePath, 'final');
-            // Unchanged indeterminate evidence retains the original fail-closed verdict.
+            // Only completed observations participate in an integrity comparison.
             if (original.outputSha256 !== current.outputSha256
                 || original.principalWitness !== current.principalWitness
                 || original.fallbackDescriptor !== current.fallbackDescriptor
@@ -229,25 +238,29 @@ export function inspectTrustedWindowsDirectoryFilePair(directory: string, filePa
 
 export function inspectTrustedWindowsWriteAuthority(filePath: string): boolean {
     if (isInvocationReadObservationActive()) return inspectInvocationWindowsWriteAuthority(filePath);
+    const deadline = Date.now() + WINDOWS_ACL_OBSERVATION_BUDGET_MS;
     for (let attempt = 0; attempt < ACL_INSPECTION_MAX_ATTEMPTS; attempt += 1) {
 
         const result = childProcess.spawnSync(path.join(getWindowsSystemDirectory(), 'icacls.exe'), [filePath], {
-            encoding: 'utf8', maxBuffer: 256 * 1024, timeout: ACL_INSPECTION_TIMEOUT_MS, windowsHide: true
+            encoding: 'utf8', maxBuffer: 256 * 1024, timeout: windowsAclNativeTimeout(deadline, filePath), windowsHide: true
         });
         const output = String(result.stdout || '');
         if (result.status !== 0 || result.error || !output.split(/\r?\n/u).some(line => line.lastIndexOf(':(') >= 0)) continue;
         if (!windowsAclOutputHasExplicitWriteGrant(output)) return true;
-        const names = resolveTrustedPrincipalNames();
+        const names = resolveTrustedPrincipalNames(deadline);
         if (names && windowsAclOutputHasOnlyTrustedExplicitGrants(output, filePath, names)) return true;
-        return inspectNativeSids(EXPLICIT_SIDS_SCRIPT, filePath) === 'trusted';
+        const verdict = inspectNativeSids(EXPLICIT_SIDS_SCRIPT, filePath, deadline);
+        if (verdict === 'trusted' || verdict === 'untrusted') return verdict === 'trusted';
+        throw new WindowsAclEvidenceUnavailableError(filePath);
     }
-    return false;
+    throw new WindowsAclEvidenceUnavailableError(filePath);
 }
 
 /** Preserve the native cached-name verdict while binding A1 to fresh SID evidence. */
-function captureFreshPrincipalWitness(cached: ReadonlySet<string> | null, phase: 'initial' | 'final'): string | null {
+function captureFreshPrincipalWitness(cached: ReadonlySet<string> | null, phase: 'initial' | 'final', filePath: string, deadline: number): string | null {
     countNextStepWork('acl_principal_probe:' + phase);
-    const output = inspectNativeSids(TRUSTED_PRINCIPALS_SCRIPT);
+    const output = inspectNativeSids(TRUSTED_PRINCIPALS_SCRIPT, undefined, deadline);
+    if (!output) throw new WindowsAclEvidenceUnavailableError(filePath);
     try {
         const names: unknown = output ? JSON.parse(output) : null;
         if (!Array.isArray(names) || names.length !== 6) throw new Error('Missing native principals.');
@@ -257,14 +270,16 @@ function captureFreshPrincipalWitness(cached: ReadonlySet<string> | null, phase:
             if (typeof name !== 'string') throw new Error('Invalid native principal.');
             if (/^[\x20-\x7e]+$/u.test(name)) fresh.add(name.toLowerCase());
         }
-        if (!cached || cached.size !== fresh.size) throw new Error('Cached principal binding differs.');
+        if (!cached) throw new WindowsAclEvidenceUnavailableError(filePath);
+        if (cached.size !== fresh.size) throw new Error('Invocation Windows ACL observation changed: principal binding differs.');
         for (const name of cached) {
             countNextStepWork('visit:acl_cached_principal');
-            if (!fresh.has(name)) throw new Error('Cached principal binding differs.');
+            if (!fresh.has(name)) throw new Error('Invocation Windows ACL observation changed: principal binding differs.');
         }
         return createHash('sha256').update(output!).digest('hex');
-    } catch {
-        markDerivationNonCacheable('acl-principal-fresh-witness-unavailable-or-different');
-        return null;
+    } catch (error: unknown) {
+        if (isWindowsAclEvidenceUnavailable(error)
+            || error instanceof Error && error.message.startsWith('Invocation Windows ACL observation changed:')) throw error;
+        throw new WindowsAclEvidenceUnavailableError(filePath);
     }
 }

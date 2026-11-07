@@ -39,7 +39,7 @@ export function parseStageIndexAuthority(output: string): Array<{ path: string; 
     const seen = new Set<string>();
     return output.slice(0, -1).split('\0').map(record => {
         const match = /^([0-7]{6}) ([a-f0-9]{40}|[a-f0-9]{64}) ([0-3])\t(.+)$/su.exec(record);
-        if (!match || !match[4] || match[4].startsWith('/') || match[4].includes('\\')
+        if (!match || !match[4] || match[4].startsWith('/') || (process.platform === 'win32' && match[4].includes('\\'))
             || match[4].split('/').some(part => !part || part === '.' || part === '..'))
             throw new Error('Staged index authority has a malformed record.');
         const [, mode, objectId, stage, file] = match;

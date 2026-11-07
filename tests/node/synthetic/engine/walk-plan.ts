@@ -1,3 +1,10 @@
+import { stackReviewRotation, type StackReviewRotation } from './walk-stack-review-scenarios';
+import { FIELD_CASE_IDS } from './walk-field-case-ids';
+
+export function expandWalkSelection(selection: string): string[] {
+    return [...new Set(selection.split(',').map(id => id.trim()).filter(Boolean).flatMap(id => id === 'field-cases' ? [...FIELD_CASE_IDS] : [id]))];
+}
+
 export type WalkLevel = 'sample' | 'full' | 'sweep';
 
 /** The scenarios a normal test run walks. Larger levels run only when GARDA_SYNTHETIC_WALK_LEVEL asks for them. */
@@ -11,6 +18,7 @@ export interface WalkPlan {
     disturbance: string | null;
     scenarioIds: string[];
     runSweep: boolean;
+    reviewRotation: StackReviewRotation;
     /** Node test timeout: a normal run must stay well inside a shard budget; explicit levels may take hours. */
     timeoutMs: number;
 }
@@ -30,15 +38,19 @@ export function walkRunPlan(env: NodeJS.ProcessEnv, scenarioIds: readonly string
     if (!['sample', 'full', 'sweep'].includes(level)) throw new Error('Invalid GARDA_SYNTHETIC_WALK_LEVEL: ' + level);
     const jobs = Number(env.GARDA_SYNTHETIC_WALK_JOBS || 1);
     if (!Number.isSafeInteger(jobs) || jobs < 1 || jobs > 24) throw new Error('GARDA_SYNTHETIC_WALK_JOBS must be 1..24');
-    const only = env.GARDA_SYNTHETIC_WALK_ONLY ? env.GARDA_SYNTHETIC_WALK_ONLY.split(',').map(id => id.trim()).filter(Boolean) : null;
+    const only = env.GARDA_SYNTHETIC_WALK_ONLY ? expandWalkSelection(env.GARDA_SYNTHETIC_WALK_ONLY) : null;
     const unknown = (only ?? []).filter(id => !id.startsWith('sweep-') && !scenarioIds.includes(id));
     if (unknown.length) throw new Error('Unknown scenario selection: ' + unknown.join(', '));
     const disturbance = env.GARDA_SYNTHETIC_WALK_DISTURBANCE?.trim() || null;
     if (disturbance && !/^[a-z][a-z-]*(?:,[a-z][a-z-]*)*$/u.test(disturbance)) throw new Error('Invalid GARDA_SYNTHETIC_WALK_DISTURBANCE: ' + disturbance);
     // A disturbance selection walks only the sweep baselines and its variants, not the scenario families.
+    const reviewRotation = stackReviewRotation(Number(env.GARDA_SYNTHETIC_SEED ?? 0x6a726461), Number(env.GARDA_SYNTHETIC_REVIEW_STACKS ?? 3));
+    const deepIds = reviewRotation.families.flatMap(family => family.scenarios);
     const selected = scenarioIds.filter(id => only ? only.includes(id)
-        : !disturbance && (level !== 'sample' || SAMPLE_WALK_SCENARIOS.includes(id)));
+        : !disturbance && (id.startsWith('deep-stack-') ? level === 'sweep' && deepIds.includes(id)
+            : level !== 'sample' || SAMPLE_WALK_SCENARIOS.includes(id)));
     return { level, jobs, only, disturbance, scenarioIds: selected,
-        runSweep: level === 'sweep' || !!disturbance || !!only?.some(id => id.startsWith('sweep-')),
+        reviewRotation,
+        runSweep: level === 'sweep' && !only || !!disturbance || !!only?.some(id => id.startsWith('sweep-')),
         timeoutMs: level === 'sample' && !only && !disturbance ? 1_800_000 : Infinity };
 }

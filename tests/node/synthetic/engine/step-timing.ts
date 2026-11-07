@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
+import { observeStandOracle } from './stand-check-observation';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -85,6 +86,7 @@ export function timingDistribution(values: readonly number[]): { median_ms: numb
         p95_ms: sorted[Math.ceil(sorted.length * .95) - 1] };
 }
 export function compareTiming(candidate: { median_ms: number; p95_ms: number }, baseline: typeof candidate, limits: TimingLimits) {
+    observeStandOracle('step-timing');
     const compare = (metric: 'median' | 'p95') => {
         const before = baseline[`${metric}_ms`], delta = candidate[`${metric}_ms`] - before;
         const allowed = Math.max(limits[`${metric}_absolute_ms`], limits[`${metric}_relative`] * before);

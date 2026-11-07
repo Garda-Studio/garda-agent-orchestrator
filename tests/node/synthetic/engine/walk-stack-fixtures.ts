@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
+import { observeStandOracle } from './stand-check-observation';
 import type { WalkFixtureDescriptor } from './walk-fixture';
 
 export type StackMode = 'generic' | 'auto';
@@ -84,6 +85,7 @@ export function stackSelectedCases(invocation: StackInvocation): Array<{ source:
 
 /** Independent source/output check; a zero exit or a familiar PASS string cannot establish assertions. */
 export function stackExecutionViolations(root: string, plan: StackTaskPlan, records = readStackExecutions(root)): string[] {
+    observeStandOracle('execution-oracle');
     const violations: string[] = [];
     for (const record of records.filter(record => record.purpose === 'own')) {
         const declared = plan.invocations.find(run => run.technology === record.technology);

@@ -10,7 +10,10 @@ import type { StandFinding } from '../../../../scripts/node-foundation/synthetic
 import type { WalkReport } from './walk-report';
 import { checkQuietMachine, timingEnvironment, TIMING_PROTOCOL, type QuietEvidence, type TimingManifest } from './step-timing';
 import type { TimingBaseline, TimingReport } from './step-timing-session';
-import { contractSelections } from './stand-contract';
+import { standCheckPlan } from './stand-check-plan';
+import { inspectStandProperties, propertyTrace, readStandProperties } from './stand-properties';
+import { WALK_SCENARIOS } from './walk-scenarios';
+import { expandWalkSelection } from './walk-plan';
 
 export interface ReferenceOptions {
     action: 'short' | 'sample' | 'full' | 'sweep' | 'timing' | 'baseline'; report?: string; resume?: string; jobs?: string; seed?: string; only?: string;
@@ -23,7 +26,7 @@ function readJson<T>(file: string): T | undefined { try { return JSON.parse(fs.r
 export function referenceSourceIdentity(root: string) {
     const git = (...args: string[]) => execFileSync('git', ['-c', 'safe.directory=' + root, ...args], { cwd: root, encoding: 'utf8', windowsHide: true });
     const files = [...new Set(git('ls-files', '--cached', '--others', '--exclude-standard', '-z', '--',
-        'src', 'template', 'scripts', 'tests', 'bin', 'package.json', 'package-lock.json', 'tsconfig*.json').split('\0').filter(Boolean))].sort();
+        'src', 'template', 'scripts', 'tests', 'docs/stand', 'bin', 'package.json', 'package-lock.json', 'tsconfig*.json').split('\0').filter(Boolean))].sort();
     const digests = Object.fromEntries(files.map(file => [file, fs.existsSync(path.join(root, file)) ? fileDigest(path.join(root, file)) : null]));
     return { sourceCommit: git('rev-parse', 'HEAD').trim(), files: digests, node: process.version, arch: process.arch, platform: process.platform,
         packageHash: walkHash(Object.fromEntries(Object.entries(digests).filter(([file]) => /^(?:src|template|bin)\//u.test(file) || file === 'package.json'))),
@@ -48,9 +51,13 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
     fs.mkdirSync(output, { recursive: true });
     console.log('Reference stand report: ' + output);
     const source = referenceSourceIdentity(root), baselineProblems = inspectBaselinePolicy(data);
+    const properties = readStandProperties(root);
+    const schedule = standCheckPlan(level, fs.readFileSync(path.join(root, 'tests/node/policy/stack-universal-gates-contract.test.ts'), 'utf8'));
+    const traceProblems = inspectStandProperties(properties, { root, level, seed, scenarioIds: WALK_SCENARIOS.map(item => item.id), schedule });
     const timingRequested = options['step-timing'] === true || options.action === 'timing';
     const identity = { schema_version: 1, source, level, only: options.only ?? null, seed, provider: process.env.GARDA_SYNTHETIC_WALK_PROVIDER || 'Codex',
         timingRequested, timingRoutes: options['timing-routes'] ?? null, action: options.action === 'sample' ? 'short' : options.action,
+        reviewStacks: process.env.GARDA_SYNTHETIC_REVIEW_STACKS ?? '3',
         protocol: TIMING_PROTOCOL, baselinePolicy: fileDigest(path.join(data, 'baseline-policy.json')) };
     const identityPath = path.join(output, 'reference-identity.json');
     if (options.resume) {
@@ -63,8 +70,11 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
     const policy = runStand({ mode: level === 'short' ? 'sample' : 'exhaustive', seed: Number(seed) });
     atomicWalkJson(path.join(output, 'policy.json'), policy);
     const refresh = () => {
+        const walk = readJson<WalkReport>(path.join(output, 'walk/navigator-walk.json'));
         const summary = buildStandSummary({ level, final, partial: !!options.only || options.action === 'timing', checks, baselineProblems,
-            walk: readJson<WalkReport>(path.join(output, 'walk/navigator-walk.json')),
+            walk, traceProblems, limits: properties.limits,
+            traceability: propertyTrace(properties, { level, final, partial: !!options.only || options.action === 'timing',
+                only: options.only ? expandWalkSelection(options.only) : undefined, checks, walk, timingRequested }),
             partialFindings: readJson<{ findings: StandFinding[] }>(path.join(output, 'walk/partial-findings.json'))?.findings,
             progress: readJson(path.join(output, 'walk/progress.json')), policyFindings: policy.findings,
             quiet, timing: readJson<TimingReport>(path.join(output, 'timing/step-timing.json')), timingRequested });
@@ -81,37 +91,44 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
     baseEnv.GARDA_SYNTHETIC_WALK_PROVIDER = process.env.GARDA_SYNTHETIC_WALK_PROVIDER || 'Codex';
     delete baseEnv.NODE_TEST_CONTEXT;
     const runCheck = async (id: string, testFile: string, extra: NodeJS.ProcessEnv = {}, reuse = true, testPattern?: string) => {
-        const log = id + '.log', marker = path.join(output, id + '.check.json');
-        const saved = readJson<{ identity: string; check: StandCheck; log_sha256: string; digest: string }>(marker);
+        const log = id + '.log', marker = path.join(output, id + '.check.json'), evidence = path.join(output, id + '.oracles.jsonl');
+        const saved = readJson<{ identity: string; check: StandCheck; log_sha256: string; oracle_sha256: string; digest: string }>(marker);
         const check: StandCheck = { id, status: 'running', log }; checks.push(check);
         if (options.resume && reuse && saved?.identity === walkHash(identity) && ['PASS', 'FAIL'].includes(saved.check.status)
-            && saved.digest === walkHash({ identity: saved.identity, check: saved.check, log_sha256: saved.log_sha256 })
+            && saved.digest === walkHash({ identity: saved.identity, check: saved.check, log_sha256: saved.log_sha256, oracle_sha256: saved.oracle_sha256 })
+            && fs.existsSync(evidence) && fileDigest(evidence) === saved.oracle_sha256
             && fs.existsSync(path.join(output, log)) && fileDigest(path.join(output, log)) === saved.log_sha256) {
             Object.assign(check, saved.check, { reused: true }); refresh(); return;
         }
         refresh();
         const fd = fs.openSync(path.join(output, log), 'w');
+        fs.writeFileSync(evidence, '');
         let code: number | null = null;
         try {
             code = await new Promise<number | null>((resolve, reject) => {
-                const child = spawn(process.execPath, ['--test', ...(testPattern ? ['--test-name-pattern', testPattern] : []), path.resolve(__dirname, '..', testFile)],
-                    { cwd: root, windowsHide: true, stdio: ['ignore', fd, fd], env: { ...baseEnv, ...extra } });
+                const child = spawn(process.execPath, ['--test', '--test-reporter=tap', ...(testPattern ? ['--test-name-pattern', testPattern] : []), path.resolve(__dirname, '..', testFile)],
+                    { cwd: root, windowsHide: true, stdio: ['ignore', fd, fd], env: { ...baseEnv, ...extra, GARDA_STAND_CHECK_EVIDENCE: evidence } });
                 child.once('error', reject); child.once('close', resolve);
             });
         } catch (error) { fs.writeSync(fd, String(error)); }
         finally { fs.closeSync(fd); }
         check.exit_code = code; check.status = code === 0 ? 'PASS' : 'FAIL';
-        const record = { identity: walkHash(identity), check, log_sha256: fileDigest(path.join(output, log)) };
+        check.executed_tests = [...fs.readFileSync(path.join(output, log), 'utf8').matchAll(/^ok \d+ - (.+)$/gmu)]
+            .map(match => match[1]).filter(name => !/ # (?:SKIP|TODO)\b/iu.test(name));
+        if (!check.executed_tests.length) check.status = 'FAIL';
+        check.oracles_executed = [...new Set(fs.readFileSync(evidence, 'utf8').split('\n').filter(Boolean)
+            .map(line => (JSON.parse(line) as { id: string }).id))];
+        const record = { identity: walkHash(identity), check, log_sha256: fileDigest(path.join(output, log)), oracle_sha256: fileDigest(evidence) };
         atomicWalkJson(marker, { ...record, digest: walkHash(record) }); refresh();
         console.log('Reference check ' + id + ' ' + check.status + ' (' + path.join(output, log) + ')');
     };
     const runContract = async () => {
         const aggregate: StandCheck = { id: 'contract', status: 'running', log: 'contract.json' }; checks.push(aggregate); refresh();
-        const parts = contractSelections(fs.readFileSync(path.join(root, 'tests/node/policy/stack-universal-gates-contract.test.ts'), 'utf8'));
+        const parts = schedule.filter(item => item.phase === 'contract');
         const pending = [...parts];
         await Promise.all(Array.from({ length: 2 }, async () => {
             for (let part = pending.shift(); part; part = pending.shift()) {
-                await runCheck(part.id, '../policy/stack-universal-gates-contract.test.js', {}, true, part.pattern);
+                await runCheck(part.id, part.file, {}, true, 'pattern' in part ? part.pattern : undefined);
             }
         }));
         aggregate.status = parts.every(part => checks.some(check => check.id === part.id && check.status === 'PASS')) ? 'PASS' : 'FAIL';
@@ -125,16 +142,14 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
             // Cheap units first in one job, then contract/reuse beside the walk workers. No CI or full test groups.
             await Promise.all([
                 (async () => {
-                    await runCheck('stand-unit', 'reference-stand-unit.test.js');
-                    await runCheck('fixture-contract', 'synthetic-stack-fixtures.test.js');
-                    await runCheck('economy', 'synthetic-walk-economy.test.js');
+                    for (const item of schedule.filter(item => item.phase === 'unit')) await runCheck(item.id, item.file);
                     await Promise.all([
                         runContract(),
-                        runCheck('policy-reuse', 'synthetic-policy-reuse.test.js', {}, true,
-                            level === 'short' ? '^a policy change finishes and reuses an already-started reviewer$' : undefined)
+                        ...schedule.filter(item => item.phase === 'parallel').map(item => runCheck(item.id, item.file, {}, true,
+                            'pattern' in item ? item.pattern : undefined))
                     ]);
                 })(),
-                runCheck('walk', 'synthetic-navigator-walk.test.js', { GARDA_SYNTHETIC_WALK_LEVEL: level,
+                runCheck('walk', schedule.find(item => item.id === 'walk')!.file, { GARDA_SYNTHETIC_WALK_LEVEL: level,
                     GARDA_SYNTHETIC_WALK_JOBS: String(jobs), GARDA_SYNTHETIC_SEED: seed,
                     GARDA_SYNTHETIC_WALK_ONLY: options.only, GARDA_SYNTHETIC_WALK_REPORT: path.join(output, 'walk'),
                     ...(options.resume && fs.existsSync(path.join(output, 'walk/run-manifest.json')) ? { GARDA_SYNTHETIC_WALK_RESUME: path.join(output, 'walk') } : {}) }, false)
@@ -161,7 +176,7 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
                 atomicWalkJson(configFile, { output: path.join(output, 'timing'), manifest, environment, quiet, source, selected,
                     baseline: readJson<TimingBaseline>(path.join(data, 'step-timing-baseline.json')), workReportPath: path.join(timingWalk, 'navigator-walk.json') });
                 const scenarios = [...new Set(manifest.checkpoints.filter(checkpoint => selected.includes(checkpoint.key)).map(checkpoint => checkpoint.scenario))];
-                await runCheck('timing', 'synthetic-navigator-walk.test.js', { GARDA_SYNTHETIC_STEP_TIMING: '1', GARDA_SYNTHETIC_STEP_TIMING_CONFIG: configFile,
+                await runCheck('timing', schedule.find(item => item.id === 'timing')!.file, { GARDA_SYNTHETIC_STEP_TIMING: '1', GARDA_SYNTHETIC_STEP_TIMING_CONFIG: configFile,
                     GARDA_SYNTHETIC_WALK_LEVEL: 'short', GARDA_SYNTHETIC_WALK_JOBS: '1', GARDA_SYNTHETIC_SEED: seed,
                     GARDA_SYNTHETIC_WALK_ONLY: scenarios.join(','), GARDA_SYNTHETIC_WALK_REPORT: timingWalk }, false);
             } else console.log('Step timing INCONCLUSIVE: ' + quiet.reasons.join('; '));

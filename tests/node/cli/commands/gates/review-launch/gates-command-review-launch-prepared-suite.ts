@@ -1210,7 +1210,7 @@ describe('cli/commands/gates review launch prepared metadata', () => {
 
         assert.notEqual(prepare.exitCode, 0);
         assert.ok(
-            prepare.errors.some((line) => line.includes('review context full-suite validation binding is missing')),
+            prepare.errors.some((line) => line.includes('review context task test validation binding is missing')),
             prepare.errors.join('\n')
         );
         const events = readTaskTimelineEvents(repoRoot, taskId);
@@ -1241,7 +1241,7 @@ describe('cli/commands/gates review launch prepared metadata', () => {
 
         assert.notEqual(routing.exitCode, 0);
         assert.ok(
-            routing.errors.some((line) => line.includes('review context full-suite validation binding is missing')),
+            routing.errors.some((line) => line.includes('review context task test validation binding is missing')),
             routing.errors.join('\n')
         );
         const events = readTaskTimelineEvents(repoRoot, taskId);

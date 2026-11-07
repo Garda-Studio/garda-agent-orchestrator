@@ -2,6 +2,7 @@ import { findLostReviewGateEvidence } from '../review/review-artifact-recovery';
 import { readInvocationVerifiedEventIndex, readTaskTimelineRouteQuery } from '../../gate-runtime/timeline/task-events-integrity';
 import { routePreparedAfter, routeLatestLane, routeLatestReuse, routeHasBoundedEvents, type TaskRouteQuery } from '../../gate-runtime/timeline/task-route-query';
 import { countNextStepWork } from '../../core/next-step-measurement';
+import type { CompiledReviewDependencyGraph } from '../../core/review-dependency-graph';
 import * as path from 'node:path';
 
 import {
@@ -628,6 +629,7 @@ export function findDownstreamReviewNeedingDependencyRebind(params: {
     requiredReviews: Record<string, boolean>;
     policyMode: EffectiveReviewExecutionPolicyMode;
     reviewStates: readonly ReviewArtifactState[];
+    dependencyGraph?: CompiledReviewDependencyGraph | null;
 }): { downstreamState: ReviewArtifactState; upstreamReviewType: string } | null {
     return withNextStepReviewEvidenceSnapshot(params.eventsRoot, params.taskId, () => {
     const timelineEvents = readTaskTimelineRouteQuery(path.join(params.eventsRoot, `${params.taskId}.jsonl`), params.taskId)
@@ -649,7 +651,8 @@ export function findDownstreamReviewNeedingDependencyRebind(params: {
         const upstreamReviewTypes = getReviewExecutionDependencies(
             reviewType,
             params.requiredReviews,
-            params.policyMode
+            params.policyMode,
+            params.dependencyGraph
         );
         for (const upstreamReviewType of upstreamReviewTypes) {
             countNextStepWork('visit:next-step-review-evidence:600');

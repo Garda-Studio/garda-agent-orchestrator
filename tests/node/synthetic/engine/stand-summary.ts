@@ -2,13 +2,15 @@ import type { StandFinding } from '../../../../scripts/node-foundation/synthetic
 import type { WalkReport } from './walk-report';
 import type { TimingReport } from './step-timing-session';
 import type { QuietEvidence } from './step-timing';
+import type { PropertyTrace, StandProperties } from './stand-properties';
 
-export interface StandCheck { id: string; status: 'running' | 'PASS' | 'FAIL'; log: string; exit_code?: number | null; reused?: boolean }
+export interface StandCheck { id: string; status: 'running' | 'PASS' | 'FAIL'; log: string; exit_code?: number | null; reused?: boolean; executed_tests?: string[]; oracles_executed?: string[] }
 export interface Pillar { verdict: 'PASS' | 'FAIL'; assessment: 'PASS' | 'FAIL' | 'INCOMPLETE' | 'INCONCLUSIVE' | 'UNBASELINED'; reasons: string[]; details: string[] }
 export interface SummaryInput {
     level: string; final: boolean; partial: boolean; checks: StandCheck[]; baselineProblems: string[];
     walk?: WalkReport; partialFindings?: StandFinding[]; progress?: unknown; policyFindings?: StandFinding[];
     quiet?: QuietEvidence; timing?: TimingReport; timingRequested: boolean;
+    traceability?: PropertyTrace[]; traceProblems?: string[]; limits?: StandProperties['limits'];
 }
 export function buildStandSummary(input: SummaryInput) {
     const findings = input.walk?.findings ?? input.partialFindings ?? [];
@@ -20,14 +22,20 @@ export function buildStandSummary(input: SummaryInput) {
     const navigatorFindings = findings.filter(finding => !/walk:(?:counter|time|missing-baseline)/u.test(finding.id) && !reviewFindings.includes(finding));
     const counters = input.walk?.anomalies.filter(anomaly => anomaly.severity === 'failure' && !anomaly.kind.startsWith('time-')) ?? [];
     const walkPending = !input.walk || incomplete(['walk']);
+    const missingStackReviews = !input.partial && ['full', 'sweep'].includes(input.level)
+        ? (input.walk?.stackReviewLogic ?? []).flatMap(stack => ['review-edit', 'lost-evidence', 'reset-and-wrong-gate']
+            .filter(family => !stack.cases.some(item => item.id === `stack-${stack.stack}-${family}`))
+            .map(family => 'Missing compact review case: stack-' + stack.stack + '-' + family)) : [];
     const pillars = {
         navigator_correctness: pillar([...(input.walk && findings.length ? [] : failedChecks(['walk'])), ...navigatorFindings.map(f => f.id)], walkPending,
             ['walk/navigator-walk.md', 'walk/partial-findings.json', 'walk/scenarios/']),
         stack_independence: pillar([...failedChecks(['contract', 'fixture-contract']),
             ...findings.filter(f => /stack-|adapter|gate-tour/u.test(f.id)).map(f => f.id)], walkPending || incomplete(['contract', 'fixture-contract']),
             ['contract.json', 'contract-selection.log', 'contract-tour.log', 'contract-rename.log', 'fixture-contract.log', 'walk/navigator-walk.json']),
-        review_logic: pillar([...failedChecks(['economy', 'policy-reuse']), ...reviewFindings.map(f => f.id), ...(input.policyFindings ?? []).map(f => f.id)],
-            walkPending || incomplete(['economy', 'policy-reuse']), ['economy.log', 'policy-reuse.log', 'policy.json', 'walk/navigator-walk.json']),
+        review_logic: { ...pillar([...failedChecks(['economy', 'policy-reuse']), ...reviewFindings.map(f => f.id), ...missingStackReviews, ...(input.policyFindings ?? []).map(f => f.id),
+            ...(input.walk?.stackReviewLogic ?? []).filter(stack => stack.verdict === 'FAIL').map(stack => 'Stack review logic failed: ' + stack.stack)],
+            walkPending || incomplete(['economy', 'policy-reuse']), ['economy.log', 'policy-reuse.log', 'policy.json', 'walk/navigator-walk.json', 'walk/review-rotation.json']),
+            stacks: input.walk?.stackReviewLogic ?? [] },
         speed: pillar([...input.baselineProblems, ...counters.map(a => a.route + ': ' + a.metric + '=' + a.observed + ' > ' + a.limit)], walkPending,
             ['walk/navigator-walk.json', 'timing/step-timing.json', 'timing/preflight.json'])
     };
@@ -38,7 +46,8 @@ export function buildStandSummary(input: SummaryInput) {
         pillars.speed.assessment = timing;
         pillars.speed.reasons.push(...(input.quiet?.reasons ?? []), ...(!input.timingRequested ? ['Step timing not requested; quiet-machine comparison remains required'] : []));
     }
-    const harnessProblems = [...input.baselineProblems, ...failedChecks(['stand-unit'])];
+    const harnessProblems = [...input.baselineProblems, ...failedChecks(['stand-unit', 'stand-meta', 'field-unit', 'stack-review-unit']),
+        ...(input.traceProblems ?? []), ...(input.traceability ?? []).filter(row => row.status === 'FAIL').map(row => 'Property failed: ' + row.id)];
     if (harnessProblems.length) for (const value of Object.values(pillars)) {
         value.verdict = 'FAIL'; value.assessment = 'FAIL'; value.reasons.push(...harnessProblems);
     }
@@ -51,7 +60,8 @@ export function buildStandSummary(input: SummaryInput) {
         checks: input.checks, progress: input.progress,
         totals: { findings: findings.length, coverage: input.walk?.coverage, economy: input.walk?.economy,
             counter_anomalies: counters.length, scenarios: input.walk?.scenarios.length, steps: input.walk?.executedSteps },
-        timing: input.timing, baseline_problems: input.baselineProblems };
+        timing: input.timing, baseline_problems: input.baselineProblems,
+        traceability: input.traceability ?? [], trace_problems: input.traceProblems ?? [], limits: input.limits ?? [] };
 }
 export function renderStandSummary(report: ReturnType<typeof buildStandSummary>): string {
     const rows = report.timing?.routes ?? [];
@@ -60,6 +70,16 @@ export function renderStandSummary(report: ReturnType<typeof buildStandSummary>)
         ...Object.entries(report.pillars).map(([key, value]) => `| ${key} | ${value.verdict} | ${value.assessment} | ${value.details.map(file => `[${file}](${file})`).join(', ')} |`), '',
         `Work budgets: ${report.speed.work_budgets}. Step timing: ${report.speed.step_timing}.`, '',
         ...Object.entries(report.pillars).flatMap(([key, value]) => value.reasons.map(reason => `- ${key}: ${reason.replace(/\n/gu, ' ')}`)), '',
+        '## What this run proves', '',
+        'PASS applies only to the level, scenarios, source identity and checks shown here. Known findings also fail acceptance. NOT_REQUESTED is not evidence.', '',
+        ...report.limits.map(limit => '- Does not prove ' + limit.unproved + '. External acceptance: ' + limit.external + '.'), '',
+        '## Property traceability', '',
+        '| Property | Concept / registry gate | Status | Checks actually requested |', '|---|---|---|---|',
+        ...report.traceability.map(row => `| ${row.id}: ${row.statement} | ${[...row.concept, ...row.gates].join(', ')} | ${row.status} | ${row.checks.map(check => `${check.id} → [${check.run}](${check.run}.log): ${check.status} (${check.detail})`).join('<br>')} |`), '',
+        ...report.trace_problems.map(problem => '- TRACEABILITY FAILURE: ' + problem), '',
+        '## Review logic by stack', '',
+        '| Stack | Verdict | Scenarios | Reviews (lane:mode) |', '|---|---|---|---|',
+        ...report.pillars.review_logic.stacks.map(stack => `| ${stack.stack} | ${stack.verdict} | ${stack.cases.length} | ${stack.cases.map(item => item.id + ': ' + item.modes.join(', ')).join('<br>')} |`), '',
         '## Step timing', '', 'resolver-warm only. Five warmups, 100 samples, nearest-rank p95. Inclusive diagnostics are separate.', '',
         '| Stack/scenario/route/history | N | Median baseline/candidate | Δms / Δ% | p95 baseline/candidate | Δms / Δ% | Limits | Verdict | Raw |',
         '|---|---:|---|---|---|---|---|---|---|',

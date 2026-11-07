@@ -332,19 +332,6 @@ export async function runCompileGateCommand(options: CompileGateCommandOptions):
                 resolvedTaskId
             );
         }
-        if (!exceptionMessage && compileDeclaration?.kind === 'not_applicable') {
-            // Producer-time inspection only: a new applicability declaration cannot erase
-            // an executed required compile failure, including across preflight refreshes.
-            const executedCompile = readValidationEventSnapshot(repoRoot, resolvedTaskId).events.slice().reverse().find(event =>
-                ['COMPILE_GATE_PASSED', 'COMPILE_GATE_FAILED'].includes(event.event_type)
-                && (event as Record<string, unknown>).actor === 'gate'
-                && Array.isArray(event.details?.invocation_executions) && event.details.invocation_executions.length > 0);
-            if (executedCompile?.event_type === 'COMPILE_GATE_FAILED') {
-                exitCode = EXIT_GATE_FAILURE;
-                exceptionMessage = 'Not-applicable cannot close a failed required compile. Fix and rerun the task compile command '
-                    + 'with --compile-command before recording a different applicability declaration.';
-            }
-        }
         if (!exceptionMessage) {
             const diagnosticsViolations = evaluateGateFlowStartupDiagnostics({
                 repoRoot,
@@ -370,6 +357,20 @@ export async function runCompileGateCommand(options: CompileGateCommandOptions):
             if (optionalSkillSelectionViolations.length > 0) {
                 exitCode = EXIT_GATE_FAILURE;
                 exceptionMessage = optionalSkillSelectionViolations.join(' ');
+            }
+        }
+
+        if (!exceptionMessage && compileDeclaration?.kind === 'not_applicable') {
+            // Producer-time inspection only: a new applicability declaration cannot erase
+            // an executed required compile failure, including across preflight refreshes.
+            const executedCompile = readValidationEventSnapshot(repoRoot, resolvedTaskId).events.slice().reverse().find(event =>
+                ['COMPILE_GATE_PASSED', 'COMPILE_GATE_FAILED'].includes(event.event_type)
+                && (event as Record<string, unknown>).actor === 'gate'
+                && Array.isArray(event.details?.invocation_executions) && event.details.invocation_executions.length > 0);
+            if (executedCompile?.event_type === 'COMPILE_GATE_FAILED') {
+                exitCode = EXIT_GATE_FAILURE;
+                exceptionMessage = 'Not-applicable cannot close a failed required compile. Fix and rerun the task compile command '
+                    + 'with --compile-command before recording a different applicability declaration.';
             }
         }
 

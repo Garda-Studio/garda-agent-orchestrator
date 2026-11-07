@@ -4,12 +4,17 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { atomicWalkJson, walkHash } from './walk-run-store';
 import { timingDistribution } from './step-timing';
+import { validatePermanentReviewCases } from './walk-stack-review-scenarios';
 
 export const BASELINE_FILES = {
-    counters: 'walk-counter-baseline.json', timing: 'step-timing-baseline.json', expectations: 'stand-expectations.json', 'timing-manifest': 'step-timing-manifest.json'
+    counters: 'walk-counter-baseline.json', timing: 'step-timing-baseline.json', expectations: 'stand-expectations.json', 'timing-manifest': 'step-timing-manifest.json',
+    'review-cases': 'stack-review-cases.json'
 } as const;
 export type BaselineKind = keyof typeof BASELINE_FILES;
 export const EXPECTATION_SOURCES = ['engine/walk-scenarios.ts', 'engine/walk-stack-scenarios.ts', 'engine/walk-stack-parent.ts', 'engine/walk-unknown-stack-contract.ts',
+    'engine/walk-field-cases.ts', 'engine/walk-field-case-ids.ts', 'engine/stand-check-plan.ts', 'engine/stand-check-observation.ts',
+    'engine/stand-properties.ts', 'stand-properties.json', '../../../docs/stand/concept-rules.md',
+    'engine/walk-plan.ts', 'engine/walk-progress.ts', '../../fixtures/stacks/review-rotation.json',
     'engine/walk-economy.ts', 'known-findings.json', 'known-walk-findings.json', 'known-uncovered-routes.json',
     '../../fixtures/stacks/tasks.json', '../../fixtures/stacks/catalog.json'];
 export function fileDigest(file: string): string { return createHash('sha256').update(fs.readFileSync(file)).digest('hex'); }
@@ -42,6 +47,7 @@ export function acceptStandBaseline(root: string, decision: BaselineDecision): s
     const bytes = decision.kind === 'expectations' && decision.candidate === 'current'
         ? Buffer.from(JSON.stringify({ schema_version: 1, sources: expectationManifest(root) })) : fs.readFileSync(path.resolve(decision.candidate));
     const candidate = JSON.parse(bytes.toString('utf8')) as Record<string, unknown>;
+    if (decision.kind === 'review-cases') validatePermanentReviewCases(candidate);
     if (decision.formatOnly && walkHash(candidate) !== walkHash(JSON.parse(previous.toString('utf8')))) {
         throw new Error('Format-only decision cannot change baseline values');
     }

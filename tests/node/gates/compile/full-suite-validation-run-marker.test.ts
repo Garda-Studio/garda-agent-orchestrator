@@ -382,13 +382,13 @@ describe('full-suite validation run marker', () => {
             const compactSummary = fullSuiteArtifact.compact_summary;
             assert.ok(Array.isArray(compactSummary));
             const compactSummaryText = compactSummary.join('\n');
-            assert.match(compactSummaryText, /no eligible recent matching full-suite duration history/u);
+            assert.match(compactSummaryText, /no eligible recent matching task test duration history/u);
             assert.match(compactSummaryText, /1 matching run\(s\) excluded from forecast \(timed_out=1\)/u);
             assert.match(compactSummaryText, new RegExp(`NextRecoveryCommand: .+next-step "${taskId}" --repo-root "\\."`, 'u'));
             assert.match(compactSummaryText, new RegExp(`CleanupCommand: .+gate full-suite-run-marker-recovery --task-id "${taskId}"`, 'u'));
             const outputLog = fs.readFileSync(path.join(reviewsRoot, `${taskId}-full-suite-output.log`), 'utf8');
             assert.match(outputLog, /FULL_SUITE_INTERRUPTED_TIMEOUT_RECOVERY/u);
-            assert.match(outputLog, /no eligible recent matching full-suite duration history/u);
+            assert.match(outputLog, /no eligible recent matching task test duration history/u);
             assert.match(outputLog, /1 matching run\(s\) excluded from forecast \(timed_out=1\)/u);
             assert.match(outputLog, new RegExp(`CleanupCommand: .+gate full-suite-run-marker-recovery --task-id "${taskId}"`, 'u'));
             const timeline = fs.readFileSync(path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'task-events', `${taskId}.jsonl`), 'utf8');

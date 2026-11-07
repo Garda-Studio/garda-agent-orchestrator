@@ -18,6 +18,8 @@ import { OWNER_COVERAGE_WALK_SCENARIOS } from './walk-owner-coverage-scenarios';
 import { PUBLICATION_COVERAGE_WALK_SCENARIOS } from './walk-publication-coverage-scenarios';
 import { ROUTE_CLOSURE_WALK_SCENARIOS } from './walk-route-closure-scenarios';
 import { narrowLegacyFailure } from './walk-legacy-task-contract';
+import { STACK_COMPACT_REVIEW_SCENARIOS, STACK_DEEP_REVIEW_SCENARIOS } from './walk-stack-review-scenarios';
+import { FIELD_CASE_SCENARIOS } from './walk-field-cases';
 
 const SOURCE_EDIT: WalkEdit = { path: 'src/app.ts', append: 'export const changed = true;\n' };
 const TEST_EDIT: WalkEdit = { path: 'tests/app.test.ts', append: '// covered\n' };
@@ -41,6 +43,9 @@ const FOUR_LANE_EDITS: WalkEdit[] = [
 // a small fix without a protected signal repeats in DELTA, a larger one restarts from the first review in FULL,
 // reviews the fix did not reach stay accepted, and documents never trigger a review.
 export const WALK_SCENARIOS: readonly WalkScenario[] = [
+    ...FIELD_CASE_SCENARIOS,
+    ...STACK_COMPACT_REVIEW_SCENARIOS,
+    ...STACK_DEEP_REVIEW_SCENARIOS,
     ...TEST_SELECTION_WALK_SCENARIOS,
     ...OPAQUE_RUNNER_WALK_SCENARIOS,
     ...OWNER_COVERAGE_WALK_SCENARIOS,

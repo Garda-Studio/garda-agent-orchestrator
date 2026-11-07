@@ -16,14 +16,52 @@ node tests/node/synthetic/stand.cjs sweep --jobs 6 --report "$env:TEMP\reference
 | Level | Use | Selection |
 |---|---|---|
 | `short` (`sample` alias) | Every fix; minutes on the reserved stand machine | Stand units, whole unknown-stack product contract (including rename and negative controls), fixture contract, walk-economy, one policy-reuse walk (`a policy change finishes and reuses an already-started reviewer`); four representative walks (clean, source fix, opaque RED/GREEN/finding tour, polyglot A3); sampled policy and corpus layers |
-| `full` | Every merge; coordinator owns the whole matrix | All walk scenarios, all 198 primary matrix walks, A8 variants and opaque tours; exhaustive policy/corpus layers and the same contract/economy checks |
-| `sweep` | Before release | Full plus the existing checkpoint disturbance families and their restored undisturbed controls |
+| `full` | Every merge; coordinator owns the whole matrix | Ordinary walk scenarios, all 198 primary matrix walks, 57 compact stack review/error cases, A8 variants and opaque tours; exhaustive policy/corpus layers and the same contract/economy checks |
+| `sweep` | Before release | Full plus checkpoint disturbances/controls and seeded deep review/error families on unknown and N other stacks |
 
 The entry is `stand.cjs`; the older individual test commands below remain useful for an exact failed check.
 The product contract is split into three exact name selections (ordinary cases, original full tour, renamed full tour),
 with at most two contract processes at once. All 13 cases remain required; `contract.json` aggregates their checksums/logs.
 `--only id1,id2` is an explicitly partial walk selection, never full-level acceptance. `--seed` defaults to `1785881697`.
 The worker count may change on resume. The full matrix and sweep must be reserved separately from other heavy work.
+
+### Review depth on every stack
+
+Every one of the 19 fixtures has three compact `full` scenarios (generic mode):
+
+- `stack-<fixture>-review-edit`: after all four reviews pass, edit existing production code by one line, then by 241 lines after the affected reviews pass again. Code/test repeat in DELTA, then FULL; security/refactor remain passed.
+- `stack-<fixture>-lost-evidence`: lose the security receipt and validation artifact after the reviews. Only security and its explicitly declared test dependent repeat, once. Every declared task test command rebuilds validation, including both technologies of polyglot fixtures.
+- `stack-<fixture>-reset-and-wrong-gate`: an operator-authorized native reset, one mistaken completion-gate at the checkpoint, native re-entry, a direct missing-selection assertion (T-457), fresh selection and FULL reviews. The wrong gate adds no review cycle.
+
+Counts and mode allowances come from `reviewEconomyBound`, independently of the product's classification. An ambiguous receipt-loss mode accepts the rule's FULL/DELTA alternatives; a code edit has an exact mode. The fixture execution oracle checks current source/target hashes and each declared command. Every compact case must reach DONE; a recovery handoff remains a failure.
+
+The loop guard distinguishes stable semantic classifications and finite scripted fault phases. A task's initial role declaration can refine `code` to `mixed` without changing source bytes; that permits the new checklist pass. Repeated metadata, timestamps and oscillation back to an old classification cannot reset the guard. A lost context requires FULL because it has no DELTA base.
+
+In `sweep`, 13 deep families cover policy adoption at four lifecycle positions, post-review small/large edits, lost/corrupt receipts, contexts and reports, four report-correction variants, all 35 wrong-gate/checkpoint combinations, repeated commands and stale locks at three checkpoints, and resets. They always run on `unknown-quartz`. Each family also runs on N known fixtures (`GARDA_SYNTHETIC_REVIEW_STACKS`, default 3, range 3..18), chosen deterministically from `GARDA_SYNTHETIC_SEED`. Each family's selection contains a multi-module project, a multi-technology project and an available adapter; adapter fixtures use auto mode in the deep families. Existing Node families and checkpoint sweeps remain intact.
+
+`review-rotation.json`, `run-manifest.json` and `navigator-walk.json` retain the seed, N, permanent cases and exact family/stack IDs. `review_logic.stacks` in the consolidated summary shows each stack's outcomes, lane counts and FULL/DELTA sequence; stacks absent from a partial run are INCOMPLETE. Cross-stack deep-family differences appear in `stackReviewDifferences`.
+
+Small replay (three compact cases at a time; no full matrix). Repeat for `unknown-quartz`, `spring-maven`, `polyglot-maven-ts` and `python`. On the shared Windows machine, splitting the 12 cases keeps each native run near the 15-minute budget:
+
+```powershell
+$stack = 'unknown-quartz'
+$env:GARDA_SYNTHETIC_WALK_ONLY = (@('review-edit','lost-evidence','reset-and-wrong-gate') | ForEach-Object { "stack-$stack-$_" }) -join ','
+$env:GARDA_SYNTHETIC_WALK_LEVEL = 'full'
+$env:GARDA_SYNTHETIC_SEED = '1785881697'
+$env:GARDA_SYNTHETIC_WALK_PROVIDER = 'Codex'
+$env:GARDA_SYNTHETIC_WALK_JOBS = '3'
+node scripts/node-foundation/build-scripts.cjs test.js tests/node/synthetic/synthetic-navigator-walk.test.ts
+```
+
+For one deep replay, set ONLY to `deep-stack-unknown-quartz-report-correction` (explicit selections work at `full` as well as `sweep`). It runs that complete family only, without unrelated sweep baselines.
+
+When a family differs between stacks, retain the affected stack/family pair in a candidate JSON `{"schema_version":1,"cases":[{"stack":"<fixture>","family":"<family>"}]}` and accept it explicitly:
+
+```powershell
+node tests/node/synthetic/stand.cjs baseline --kind review-cases --candidate "$env:TEMP\review-cases-candidate.json" --reason "Observed difference, scenario IDs and evidence path" --release 1.4.4 --source-commit (git rev-parse HEAD) --expected-sha256 (Get-FileHash tests/node/synthetic/stack-review-cases.json -Algorithm SHA256).Hash.ToLowerInvariant()
+```
+
+Permanent pairs run on every subsequent sweep in addition to the rotation. The command validates pairs and records previous bytes and a written reason. It never changes review expectations or accepts a defect as passing; normal runs never update this file.
 
 ```powershell
 node tests/node/synthetic/stand.cjs short --jobs 2 --resume "$env:TEMP\reference-short"
@@ -526,3 +564,13 @@ The later full ordinary run in `%TEMP%/garda-walk-report-mUWOyr` ran 132 cases /
 The focused replay in `%TEMP%/garda-finish-v11` subsequently passed at 20 jobs: 13 cases / 816 steps, zero findings. It includes native parent acceptance (102 steps), aggregate follow-up (145), restored full-suite WIP (120), two long remediation/counter regressions, and exact-guidance recovery/refusal cases. Its partial coverage is 33/69 gates and 35/148 BLOCKED points, with 21 concrete exemptions and no invalid exemption IDs. It does not certify complete coverage. The WIP state's independently retained 102 unchanged-input comparisons each append five events and show zero constant-work increases; its ordinary calibration uses 106 admitted steps across 42 routes.
 
 Coverage work also found an unresolved policy conflict in a temporary native declared-recipe probe: a docs-only task has no mandatory code/test lane, while an approved case-bearing recipe requires independent semantic review in such a lane. The final docs-only rules suppress those lanes, and the task loops at required-reviews-check. Its trace is `%TEMP%/garda-finish-edge-recipe/trace.json`; it has not been exempted or admitted as a passing scenario. An operator-only refusal versus another already-approved policy needs a decision before implementation. No final-source complete sweep has been run.
+
+## What a green stand guarantees
+
+A green result certifies the explicit properties in [stand-properties.json](stand-properties.json) for the recorded source identity, level and selected scenarios. The summary includes every property, its concept rule IDs or gate registry entries, the checks actually executed and their status. [Stable rule IDs](../../../docs/stand/concept-rules.md) cover concept sections 2–7. Missing mappings, removed/filtered/skipped checks, unregistered gates and uncovered rule IDs fail the stand. Known defects remain failures; the historical findings catalog is not an acceptance waiver.
+
+The checks cover executable recovery without dead ends/loops or unknown-stack refusals; additive adapters; FULL/DELTA, affected-lane repeats and passed-review reuse; RED before GREEN; separately executed multi-command tasks; fake/no-op/skipped/dropped-target controls; deterministic work budgets and the timing protocol. Full and sweep require the complete stack/task selection. A short or selected run certifies its narrower scope. NOT_REQUESTED is not evidence, and short permits INCONCLUSIVE step timing without claiming speed acceptance.
+
+The stand simulates toolchains and reviewer agents. It does not prove real Maven/Gradle/etc. behavior, other operating systems, or real agents' semantic judgment and clean contexts. External checks are manually authorized CI on three OS (Windows/Linux/macOS), T-406/T-408, and real-project acceptance. Quiet-machine median/p95 acceptance needs a separate measured run with the stored prior-release baseline. No synthetic result substitutes for those checks.
+
+Every externally found bug belongs to the permanent `field-cases` family. See [how to add a field case](../../../docs/stand/field-cases.md). Run its four initial IDs using WALK_ONLY, full, seed 1785881697, Codex and JOBS=3. OnlineSample T-006-6 uses a real archived older Garda to produce legacy selection/failure evidence; current native commands must preserve those bytes, narrow to both own tests and materialize the unattributed failure in the grouped follow-up before DONE.

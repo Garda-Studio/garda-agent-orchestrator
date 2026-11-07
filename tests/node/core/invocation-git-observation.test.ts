@@ -120,6 +120,9 @@ test('Q2 cached Git failures cannot be mutated through a previous consumer error
 
 test('Q2 production classification and workspace fingerprint reject an untracked path after their status read', t => {
     const root = fixture(t);
+    // Native HEAD authority is required before testing mutation of the observed status.
+    runGit(root, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+        'commit', '--allow-empty', '-qm', 'baseline']);
     const file = path.join(root, 'new.ts');
     for (const read of [
         () => collectGitChangeClassificationSnapshot(root),
