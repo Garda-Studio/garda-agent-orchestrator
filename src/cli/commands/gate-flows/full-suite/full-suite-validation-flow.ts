@@ -596,6 +596,7 @@ export async function runFullSuiteValidationCommand(
         result.warnings.push(...adapterFindings);
         if (executionPlan) result.warnings.push(...getFullSuiteTestSelectionViolations(repoRoot, config.command, changedFiles)
             .map(reason => `Selection adapter finding for independent review: ${reason}`));
+        if (executionPlan) result.task_test_validation_plan = executionPlan;
         if (executionPlan) result.task_test_process_evidence = { schema_version: 1,
             selection_sha256: validationDigest(executionPlan), invocations: processEvidence };
         if (taskProof.reports.length) result.task_test_execution_proof = taskProof.reports;

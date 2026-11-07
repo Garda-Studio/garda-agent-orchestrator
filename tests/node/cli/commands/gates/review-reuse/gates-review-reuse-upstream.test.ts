@@ -1,3 +1,4 @@
+import { recordFixtureFullSuiteArtifact } from '../../../../task-test-selection-fixtures';
 import { materializeReusedReviewEvidence } from '../../../../../../src/gates/review-reuse/review-reuse-materialization';
 import { normalizeReviewReceiptReviewerProvenance, type ReviewReceipt } from '../../../../../../src/gate-runtime/review-context';
 import { hasAuthenticatedIntermediateGroupedReceiptSource } from '../../../../../../src/gates/review/review-grouped-receipt-source';
@@ -430,12 +431,7 @@ function writeFullSuitePassEvidence(
         warnings: [],
         cycle_binding: cycleBinding
     }, null, 2)}\n`, 'utf8');
-    appendTaskEvent(getOrchestratorRoot(repoRoot), taskId, 'FULL_SUITE_VALIDATION_PASSED', 'PASS', 'Full suite validation passed.', {
-        command: 'npm test',
-        placement: 'after_compile_before_reviews',
-        cycle_binding: cycleBinding,
-        artifact_path: artifactPath.replace(/\\/g, '/')
-    });
+    recordFixtureFullSuiteArtifact(repoRoot, taskId);
     return artifactPath;
 }
 
@@ -1414,7 +1410,8 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
         // Even identical claimed facts are insufficient when the replacement bytes no longer match the event.
         const authenticated = fs.readFileSync(suitePath, 'utf8');
         fs.writeFileSync(suitePath, authenticated + ' ');
-        assert.match(getReviewContextFullSuiteValidationViolations(suiteOptions).join(' '), /sha256 does not match/u);
+        assert.match(getReviewContextFullSuiteValidationViolations(suiteOptions).join(' '),
+            /Task test artifact integrity: hash or authenticated execution binding is missing or differs/u);
         fs.writeFileSync(suitePath, authenticated);
         const build = await runBuildReviewContextCommand({ reviewType: 'code', depth: '2', preflightPath,
             outputPath: contextPath, repoRoot });

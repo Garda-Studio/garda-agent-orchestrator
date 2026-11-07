@@ -8,6 +8,8 @@ export interface WalkFixtureDescriptor {
     files: Record<string, string>;
     executableFiles?: string[];
     compileCommand: string;
+    /** Unknown-stack tours keep global compile unset and fill the task-local navigator placeholder. */
+    configuredCompileCommand?: string;
     projectTestCommand: string;
     taskTestCommand: string;
     /** Agent-owned declarations, separate from the broad project reference. */
@@ -40,7 +42,7 @@ export function seedWalkFixture(root: string, fixture: WalkFixtureDescriptor): v
 /** A gate-tour may share a project ID while changing installed commands or layout. */
 export function walkFixtureTemplateKey(fixture: WalkFixtureDescriptor): string {
     return createHash('sha256').update(JSON.stringify({ id: fixture.id, files: fixture.files,
-        executableFiles: fixture.executableFiles, compile: fixture.compileCommand, tests: fixture.projectTestCommand,
+        executableFiles: fixture.executableFiles, compile: fixture.compileCommand, configuredCompile: fixture.configuredCompileCommand, tests: fixture.projectTestCommand,
         taskTests: fixture.taskTestInvocations, taskTestCommand: fixture.taskTestCommand,
         title: fixture.taskTitle })).digest('hex');
 }

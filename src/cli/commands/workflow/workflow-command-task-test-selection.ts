@@ -16,6 +16,7 @@ import { readInvocationPathObservation } from '../../../core/invocation-file-obs
 import { computeSnapshotFingerprint, createWorkspaceSnapshotRequest, readHeadSha } from '../../../gates/workspace/workspace-snapshot-cache';
 import { findOtherActiveImplementationOwners, findUnapprovedActiveImplementationOwners } from '../../../gates/workspace/active-implementation-ownership';
 import { getClassificationConfig } from '../../../gates/preflight/classify-change-config';
+import { isClassifiedProductCodePath } from '../../../gates/preflight/classify-change-scope-category';
 import { isSafeOrdinaryDocumentationPath } from '../../../gates/preflight/classify-change-doc-safety';
 import { buildScopeContentFingerprint } from '../../../gates/compile/compile-gate';
 import { createTaskTestScopeMatcher } from '../../../core/file-role-bindings';
@@ -335,6 +336,10 @@ export function resolveTaskTestSelectionAuthority(
     for (const target of targets) readTarget(root, target);
     const preflight = readCurrentPreflight(roots, taskId, bound.entryHash);
     const classification = getClassificationConfig(root);
+    for (const target of targets) {
+        if (isClassifiedProductCodePath(target, classification))
+            fail(`product code '${target}' cannot be selected as a test target. Declare the real regression test with --focused-required-test-path <test-path> or --task-test-plan.`);
+    }
     const reason = options.taskTestSelectionReason.trim();
     validateRelevance(taskId, reason, targets, [...new Set([...bound.plannedFiles, ...preflight.changedFiles])], declaration);
     const supportPaths = (declaration.support ?? []).map(item => canonicalTarget(item.path));
@@ -537,7 +542,11 @@ function readAuthenticatedTaskTestSelection(roots: WorkflowCommandRoots, taskId:
 
 /** A task's role declaration survives coherent refreshes; execution authority does not. */
 export function readDeclaredTaskTestPaths(roots: WorkflowCommandRoots, taskId: string): string[] {
-    return captureTaskTestSelectionAuthority(roots, taskId, true).authority?.targets.map(target => target.path) ?? [];
+    return readDeclaredTaskTestSelection(roots, taskId)?.targets.map(target => target.path) ?? [];
+}
+
+export function readDeclaredTaskTestSelection(roots: WorkflowCommandRoots, taskId: string): TaskTestSelectionAuthority | undefined {
+    return captureTaskTestSelectionAuthority(roots, taskId, true).authority;
 }
 
 function captureTaskTestSelectionAuthority(roots: WorkflowCommandRoots, taskId: string, declarationOnly = false): AuthenticatedTaskTestSelection {

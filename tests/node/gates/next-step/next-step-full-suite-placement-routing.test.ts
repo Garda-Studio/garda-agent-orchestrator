@@ -1079,7 +1079,7 @@ describe('gates/next-step', () => {
         );
     });
 
-    it('accepts current warning-only full-suite timeout evidence and continues to reviewer launch', () => {
+    it('requires completed own-test execution even when a timeout policy permits warning-only continuation', () => {
 
         const repoRoot = makeTempRepo();
 
@@ -1164,11 +1164,12 @@ describe('gates/next-step', () => {
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
 
-        assert.notEqual(result.next_gate, 'full-suite-validation', result.reason);
+        assert.equal(result.next_gate, 'full-suite-validation', result.reason);
+        assert.match(result.reason, /Task test process integrity/u);
+        assert.ok(result.commands[0].command.includes('gate full-suite-validation'), result.reason);
+        assert.ok(result.commands.every(entry => !entry.command.includes('build-review-context')));
 
-        assert.ok(result.commands[0].command.includes('build-review-context'), result.reason);
-
-        assert.ok(result.commands[0].command.includes('--review-type "code"'), result.commands[0].command);
+        assert.equal(result.review.next_review_type, 'code');
 
     });
 

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTaskValidationPlan, declaredValidationCommandTargets, literalValidationValues, taskValidationProcessViolations,
-    taskValidationLiteralAssociation, type TaskValidationProcessEvidence } from '../../../src/core/task-validation-plan';
+    taskValidationLiteralAssociation, taskValidationRequiresSemanticReview, taskValidationSemanticReviewViolations,
+    reusableTaskValidationPlan, type TaskValidationProcessEvidence } from '../../../src/core/task-validation-plan';
 import { validationDigest } from '../../../src/core/project-validation-identity';
 
 const sources = ['a/checks/Boundary.java', 'b/checks/Purchase.case'].map(path => ({ path, sha256: 'a'.repeat(64) }));
@@ -41,6 +42,27 @@ test('symbolic entrypoint and helper bindings are explicit review claims', () =>
     assert.equal(plan.support.length, 1);
     assert.throws(() => buildTaskValidationPlan('other-check', inputs, {
         targets: sources.map(source => ({ path: source.path, entrypoint: 'project-check', reason: 'Runs behavior.' })) }), /exact argv association/u);
+});
+
+test('only symbolic mappings or changed test-like support add mandatory test review', () => {
+    const paths = ['tests/a.test.js', 'tests/b.test.js', 'qa/seed.blob'];
+    const inputs = paths.map(path => ({ path, sha256: 'a'.repeat(64) }));
+    const regexes = ['(^|/)tests/'];
+    for (const role of ['helper', 'fixture', 'runner', 'config'] as const) {
+        const plan = buildTaskValidationPlan('own-runner tests/a.test.js', inputs, { support: [
+            { path: paths[1], role, targets: [paths[0]] }, { path: paths[2], role, targets: [paths[0]] }] });
+        assert.equal(plan.requires_semantic_review, false);
+        assert.equal(taskValidationRequiresSemanticReview(plan, ['src/engine.js', paths[1]], regexes), true, role);
+        assert.equal(taskValidationRequiresSemanticReview(plan, [paths[2]], regexes), false, role);
+        assert.equal(taskValidationRequiresSemanticReview(plan, ['src/engine.js'], regexes), false, role);
+        assert.match(taskValidationSemanticReviewViolations(plan, [paths[1]], regexes, { code: true }).join(' '), /mandatory test review/u);
+        assert.deepEqual(taskValidationSemanticReviewViolations(plan, [paths[1]], regexes, { test: true }), []);
+        assert.equal(taskValidationSemanticReviewViolations(plan, [paths[1]], regexes, { test: true }, ['test']).length, 1);
+    }
+    const literal = buildTaskValidationPlan('own-runner tests/a.test.js', [inputs[0]]);
+    assert.equal(taskValidationRequiresSemanticReview(literal, ['src/engine.js'], regexes), false);
+    const symbolic = buildTaskValidationPlan('make check', [inputs[0]], { targets: [{ path: paths[0], entrypoint: 'check', reason: 'Runs task behavior.' }] });
+    assert.equal(taskValidationRequiresSemanticReview(symbolic, ['src/engine.js'], regexes), true);
 });
 
 test('a 5000-target plan replays captured declarations with zero filesystem or subprocess observations', t => {
@@ -91,5 +113,34 @@ test('process contract rejects partial execution, altered bindings, scope mutati
     ]) {
         const broken = structuredClone(evidence); mutate(broken);
         assert.match(taskValidationProcessViolations(plan, broken).join(' '), /process integrity/u);
+    }
+});
+
+test('equivalent reselection retains the original execution chronology but rejects changed inputs and scope', () => {
+    const retained = buildTaskValidationPlan('opaque-check Boundary', [sources[0]]);
+    retained.binding = { task_id: 'T-1', workspace_root: '/workspace', task_mode_entry_sha256: 'a'.repeat(64),
+        preflight_sha256: 'b'.repeat(64), scope_sha256: 'c'.repeat(64), scope_content_sha256: 'd'.repeat(64),
+        selected_at: '2026-11-06T10:00:00.000Z' };
+    const current = structuredClone(retained);
+    current.binding!.selected_at = '2026-11-06T11:00:00.000Z';
+    current.binding!.preflight_sha256 = 'e'.repeat(64);
+    assert.equal(reusableTaskValidationPlan(current, retained), retained);
+    const rebound = structuredClone(current);
+    rebound.binding!.task_mode_entry_sha256 = 'f'.repeat(64);
+    assert.equal(reusableTaskValidationPlan(rebound, retained), undefined);
+    assert.equal(reusableTaskValidationPlan(rebound, retained, true), retained);
+    rebound.binding!.scope_content_sha256 = 'f'.repeat(64);
+    assert.equal(reusableTaskValidationPlan(rebound, retained, true), undefined);
+
+    for (const mutate of [
+        (value: typeof current) => { value.binding!.scope_content_sha256 = 'f'.repeat(64); },
+        (value: typeof current) => { value.binding!.task_mode_entry_sha256 = 'f'.repeat(64); },
+        (value: typeof current) => { value.binding!.workspace_root = '/other'; },
+        (value: typeof current) => { value.targets[0].sha256 = 'f'.repeat(64); },
+        (value: typeof current) => { value.descriptor.invocations[0].argv.push('other'); },
+        (value: typeof current) => { value.inputs.push({ path: 'runner', sha256: 'f'.repeat(64) }); }
+    ]) {
+        const changed = structuredClone(current); mutate(changed);
+        assert.equal(reusableTaskValidationPlan(changed, retained), undefined);
     }
 });

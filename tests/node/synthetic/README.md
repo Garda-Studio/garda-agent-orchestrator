@@ -1,6 +1,117 @@
-# Synthetic review stand
+# Garda reference stand: four pillars
 
 The stand checks that Garda spends review work only where the review contract requires it, and never less. The path, policy and remediation layers run in-process without real agents or network. The navigator walk drives the real task and gate flows in disposable repositories with a synthetic agent.
+
+## One entry point
+
+Run from the repository root. This is local developer tooling; it never dispatches CI. The entry point clears inherited
+`GIT_CONFIG_*` and puts System32 first on Windows PATH. It uses the existing build lock and does not install dependencies.
+
+```powershell
+node tests/node/synthetic/stand.cjs short --jobs 2 --report "$env:TEMP\reference-short"
+node tests/node/synthetic/stand.cjs full --jobs 6 --report "$env:TEMP\reference-full"
+node tests/node/synthetic/stand.cjs sweep --jobs 6 --report "$env:TEMP\reference-sweep"
+```
+
+| Level | Use | Selection |
+|---|---|---|
+| `short` (`sample` alias) | Every fix; minutes on the reserved stand machine | Stand units, whole unknown-stack product contract (including rename and negative controls), fixture contract, walk-economy, one policy-reuse walk (`a policy change finishes and reuses an already-started reviewer`); four representative walks (clean, source fix, opaque RED/GREEN/finding tour, polyglot A3); sampled policy and corpus layers |
+| `full` | Every merge; coordinator owns the whole matrix | All walk scenarios, all 198 primary matrix walks, A8 variants and opaque tours; exhaustive policy/corpus layers and the same contract/economy checks |
+| `sweep` | Before release | Full plus the existing checkpoint disturbance families and their restored undisturbed controls |
+
+The entry is `stand.cjs`; the older individual test commands below remain useful for an exact failed check.
+The product contract is split into three exact name selections (ordinary cases, original full tour, renamed full tour),
+with at most two contract processes at once. All 13 cases remain required; `contract.json` aggregates their checksums/logs.
+`--only id1,id2` is an explicitly partial walk selection, never full-level acceptance. `--seed` defaults to `1785881697`.
+The worker count may change on resume. The full matrix and sweep must be reserved separately from other heavy work.
+
+```powershell
+node tests/node/synthetic/stand.cjs short --jobs 2 --resume "$env:TEMP\reference-short"
+```
+
+Resume requires identical source/dirty bytes, fixtures, expectations, baseline policy, seed, provider, level and selection.
+Finished test stages are retained with log checksums; walks use their checksummed scenario records. Finished failures are
+retained too. To verify a fix, start a fresh report on the fixed source; changing source never reuses old acceptance.
+Stop the entire previous process tree before resuming. Keep the report directory and its linked artifacts together.
+
+## Reading the single report
+
+Open **`summary.md`** or **`summary.json`** in the printed report directory. They are atomically replaced while stages and
+walks proceed, and marked `final` when the invocation ends. Each of the four pillars has binary `PASS`/`FAIL`, an
+assessment (`PASS`, `FAIL`, `INCOMPLETE`, `INCONCLUSIVE` or `UNBASELINED`), reasons and relative links to evidence.
+Known open findings remain red in this summary. A successful child test that permits an existing finding cannot erase it.
+Coverage, review counts/FULL/DELTA/economy, counter anomalies, outcome counts and ETA are aggregated there; full raw records
+remain in `walk/`, stage logs, `policy.json` and `timing/`. The parent refreshes during long scenarios and prints a
+30-second heartbeat. A worker crash, unfinished stage or absent detail report cannot become a pillar PASS.
+
+Speed has two independent assessments: deterministic **work budgets** and **step timing**. Speed PASS requires both,
+including complete checkpoint coverage. A normal short run leaves timing `INCONCLUSIVE` and Speed `FAIL`: it proves only
+the executed checks. Its exit status permits omitted/inconclusive timing; full/sweep exit successfully only with all four
+pillars PASS. Never present a partial selection, an unreserved-machine diagnostic or an empty baseline as acceptance.
+
+## Step timing on a reserved machine
+
+The machine is currently shared/busy. This diagnostic exercises the refusal mechanism without claiming performance:
+
+```powershell
+node tests/node/synthetic/stand.cjs timing --jobs 1 --machine-busy --timing-routes startup/history-short,selection/history-short --report "$env:TEMP\reference-timing-busy"
+```
+
+For actual measurement, first reserve an otherwise idle machine, stop other executors/builds/CI/indexing, then set
+`$env:GARDA_TIMING_MACHINE_RESERVED = '1'`. Use `short --jobs 1 --step-timing` to add timing after correctness checks, or
+`timing --jobs 1` for timing alone. The latter leaves the other pillars incomplete. `--timing-routes` selects checkpoint
+keys from `step-timing-manifest.json`; a subset never proves complete timing coverage.
+For full acceptance in one command use `full --jobs 6 --step-timing` (or `sweep`): correctness workers finish first,
+then the separate timing worker always uses `JOBS=1` after its quiet check. Only the correctness prefix uses `--jobs 6`.
+
+Preflight samples host CPU for 30 seconds (<10% average), inventories heavy processes and records machine/OS build,
+exact Node/arch, CPU/RAM/disk, power plan, Defender, coverage/cache mode and source/package/harness/checkpoint hashes.
+Unavailable monitoring, an absent operator reservation, busy CPU/processes or a changed power plan gives `INCONCLUSIVE`.
+The environment is monitored during each series too; invalid series retain their raw samples and are never retried until
+a convenient number appears. Compile cache and Defender are not disabled. `cli-cold` is not mixed into this series.
+
+The timing worker uses the actual compiled `resolveNextStep`, with a fresh native observation on every call. It disables
+source-route instrumentation and `GARDA_NEXT_STEP_TIMING`; counters are captured in a separate pass. Five warmups precede
+exactly 100 sequential calls. Only the call is between the two `process.hrtime.bigint()` reads, including native dependency
+validation and snapshot/barrier closure; fixture setup, hashing, comparison, output and writes stay outside. Returned
+gate/status/commands and semantic inputs must remain unchanged. Undeclared writes invalidate the series; the manifest
+currently allows no advisory writes. Raw and semantic manifests are retained; only explicitly listed runtime fields and
+fixture-root/native Git bindings are normalized. Target bytes, commands, roles, lanes, settings and history size remain
+significant. Conservative identity mismatches are reported, never silently normalized away.
+
+Short/long checkpoints share the same scope and commands; long adds 50 authenticated inert history events, outside the
+timer, then restores the checkpoint in place. Fixed work and subprocess ceilings cannot grow; per-event parsing/visits
+may grow linearly, at most once per added event. Canonical timeline-byte work is retained in raw counters. This is the
+operator's reasonable-growth rule, not a zero-history-growth requirement.
+
+Median averages the central pair; p95 is nearest-rank `ceil(.95*N)-1`. Both show baseline/candidate, Δms and Δ%; baseline
+zero gives null %. FAIL means growth exceeds `max(absolute, relative*baseline)`: initially median 10%/20ms, p95 15%/50ms,
+sealed before the candidate. Baseline machine/OS/Node/mode/protocol/checkpoint/semantic identities must match. New or missing
+checkpoints are unbaselined/incomplete. Raw accepted release inputs/samples stay embedded/linked in evidence. A paired
+previous-release control can be retained as a separate timing run; it is not fabricated by this harness.
+
+`timing/step-timing.json` is written after each checkpoint, including progress/ETA and counters. Resume runs a new idle
+check and rebuilds navigation prefixes; only completed, unchanged timing series survive, while interrupted series start
+from the beginning. Source/package/environment/checkpoint/protocol mismatches refuse resume. There is deliberately no
+accepted timing baseline in the initial stand: the busy machine cannot supply one.
+
+## Deliberate baseline decisions
+
+Normal runs never write budgets, timing baselines or expectations. `baseline-policy.json` seals their bytes; editing
+them (or the expectation source manifests) without a recorded decision makes the report red. Prepare and review the
+candidate first, then use the same entry point with a written reason and exact release/full source commit:
+
+```powershell
+node tests/node/synthetic/stand.cjs baseline --kind timing --candidate "$env:TEMP\quiet-release\timing\step-timing.json" --reason 'Accept independently measured release on reserved perf machine' --release 1.4.4 --source-commit <40-hex-sha> --expected-sha256 <current-baseline-sha256>
+```
+
+Kinds: `counters`, `timing`, `timing-manifest`, `expectations`. `--expected-sha256` prevents overwriting an intervening
+decision. `expectations --candidate current` seals the reviewed current review/scenario/oracle source hashes without
+changing expectations. Other candidates are JSON files. Timing requires complete quiet 100-sample records, and counter
+updates cannot raise/remove existing subprocess ceilings. A timing-manifest change (including normalization or limits)
+also needs its own reason. Evidence under `baseline-decisions/` retains the previous and accepted JSON, hashes, reason,
+release and commit; it is written before replacement. Review and commit that evidence with the proposed baseline.
+A red report never invokes this command, and raising a budget to hide a red result is not an acceptable decision.
 
 Code lives in `scripts/node-foundation/synthetic/`:
 

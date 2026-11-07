@@ -34,6 +34,25 @@ const BASE_OPTIONS = Object.freeze({
 });
 
 describe('next-step full-suite route helper', () => {
+    it('checks execution integrity only at the declared validation placement', () => {
+        for (const placement of ['before_test_review', 'before_completion'] as const)
+            assert.equal(resolveNextStepFullSuiteValidationRoute({ ...BASE_OPTIONS, placement,
+                nextReviewType: 'code', executionIntegrityViolations: ['damaged process binding'] }), null);
+        const required = resolveNextStepFullSuiteValidationRoute({ ...BASE_OPTIONS,
+            executionIntegrityViolations: ['damaged process binding'] });
+        assert.equal(required?.nextGate, 'full-suite-validation');
+        assert.equal(required?.commands[0].command, BASE_OPTIONS.command);
+        assert.match(required?.reason || '', /damaged process binding/u);
+    });
+    it('preserves exhausted timeout repair before requiring a fresh successful execution', () => {
+        const options = { ...BASE_OPTIONS, placement: 'after_compile_before_reviews' as const,
+            timeoutBlockerExhausted: true, timeoutRepairTaskProposal: 'T-123-F1',
+            executionIntegrityViolations: ['the timed-out command did not complete'] };
+        assert.equal(resolveNextStepFullSuiteValidationRoute(options)?.nextGate, 'full-suite-timeout-repair-task');
+        assert.equal(resolveNextStepFullSuiteValidationRoute({ ...options, timeoutRepairTaskMaterialized: true })?.nextGate,
+            'full-suite-validation');
+    });
+
     it('revalidates the original command after authenticated repair restore without rematerializing terminal children', () => {
         const failure = { refs: ['ModuleBoundaryTest'], repairCommand: BASE_OPTIONS.timeoutRepairTaskCommand,
             widenScopeCommand: 'garda gate enter-task-mode', restoredRepairValidationCommand: BASE_OPTIONS.command };

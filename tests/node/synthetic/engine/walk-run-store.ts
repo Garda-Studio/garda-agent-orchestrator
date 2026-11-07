@@ -10,10 +10,14 @@ export function walkHash(value: unknown): string {
 
 /** Readers see either the previous complete file or the new complete file, never a prefix. */
 export function atomicWalkJson(file: string, value: unknown): void {
+    atomicWalkText(file, JSON.stringify(value) + '\n');
+}
+
+export function atomicWalkText(file: string, value: string): void {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const temporary = file + '.' + process.pid + '.' + randomUUID() + '.tmp';
     try {
-        fs.writeFileSync(temporary, JSON.stringify(value) + '\n', { flag: 'wx' });
+        fs.writeFileSync(temporary, value, { flag: 'wx' });
         fs.renameSync(temporary, file);
     } finally { fs.rmSync(temporary, { force: true }); }
 }

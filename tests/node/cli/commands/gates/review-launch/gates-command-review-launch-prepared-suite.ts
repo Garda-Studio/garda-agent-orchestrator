@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { prepareFixtureTaskTestSelection } from '../../../../task-test-selection-fixtures';
+import { prepareFixtureTaskTestSelection, recordFixtureFullSuiteArtifact } from '../../../../task-test-selection-fixtures';
 import { buildDefaultWorkflowConfig } from '../../../../../../src/core/workflow-config';
 import {
     assert,
@@ -421,6 +421,7 @@ function enableAfterCompileFullSuiteEvidence(repoRoot: string, taskId: string, p
         cycle_binding: cycleBinding,
         output_artifact_path: path.join(reviewsRoot, `${taskId}-full-suite-output.log`).replace(/\\/g, '/')
     }, null, 2) + '\n', 'utf8');
+    recordFixtureFullSuiteArtifact(repoRoot, taskId);
 }
 
 describe('cli/commands/gates review launch prepared metadata', () => {

@@ -55,7 +55,7 @@ function fixture(options: { rename?: boolean; maven?: boolean; polyglot?: boolea
     process.env[UPDATE_CHECK_OPT_OUT_ENV] = '0';
     const bundle = path.join(root, 'garda-agent-orchestrator');
     const targets = options.maven ? ['backend/a/src/test/java/example/A.java', 'backend/b/src/test/java/example/B.java']
-        : options.polyglot ? ['backend/checks/Boundary.java', 'frontend/checks/Boundary.ts']
+        : options.polyglot ? ['backend/tests/Boundary.java', 'frontend/tests/Boundary.ts']
         : options.rename ? ['verification/one.assertion', 'verification/two.assertion'] : ['qa/one.zcheck', 'qa/two.zcheck'];
     const source = options.rename ? 'implementation/behavior.unknown' : 'product/behavior.zsrc';
     const runner = options.rename ? 'tools/renamed-runner.cjs' : 'tools/opaque-runner.cjs';

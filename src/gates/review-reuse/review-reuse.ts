@@ -9,6 +9,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { DOMAIN_SCOPE_NAMES } from '../../core/domain-scope-contracts';
 import { bindTaskTestFileRoles, declaredFileRole, isTestScopePath } from '../../core/file-role-bindings';
+import { isClassifiedProductCodePath } from '../preflight/classify-change-scope-category';
 
 import { matchAnyRegex } from '../../gate-runtime/text-utils';
 import {
@@ -94,7 +95,8 @@ export function resolveReviewReuseClassificationConfig(
     );
     const targets = Array.isArray(preflight.declared_test_paths)
         ? preflight.declared_test_paths.filter((file): file is string => typeof file === 'string') : [];
-    return targets.length ? { ...config, file_roles: bindTaskTestFileRoles(config.file_roles, targets) } : config;
+    const additiveTargets = targets.filter(file => !isClassifiedProductCodePath(file, config));
+    return additiveTargets.length ? { ...config, file_roles: bindTaskTestFileRoles(config.file_roles, additiveTargets) } : config;
 }
 
 function toStringList(value: unknown): string[] {

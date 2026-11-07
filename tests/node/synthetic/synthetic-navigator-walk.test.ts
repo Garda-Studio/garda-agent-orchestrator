@@ -18,6 +18,7 @@ import { buildSweepScenarios, replaySweepScenarios, sweepApplicability, type Swe
 import { WALK_SCENARIOS } from './engine/walk-scenarios';
 import { matchesDisturbanceSelection, walkRunPlan } from './engine/walk-plan';
 import { atomicWalkJson, assertWalkResumeIdentity, WalkRunStore, walkHash, walkProgress, type FinishedWalk } from './engine/walk-run-store';
+import { configureTimingSession, finishTimingSession } from './engine/step-timing-session';
 import { getProviderEntryById, getProviderEnvironmentDetectionMarkers, normalizeProviderId } from '../../../src/core/provider/provider-registry';
 
 // Walks name their provider explicitly. The operator's own agent shell (for example CLAUDECODE inside Claude Code)
@@ -228,6 +229,12 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
     store = new WalkRunStore(REPORT_ROOT, walkHash(identity));
     retainRunInputs(inputs);
     atomicWalkJson(path.join(REPORT_ROOT, 'run-manifest.json'), identity);
+    if (process.env.GARDA_SYNTHETIC_STEP_TIMING_CONFIG) {
+        assert.equal(jobs, 1, 'Step timing requires JOBS=1');
+        assert.equal(process.env.GARDA_NEXT_STEP_TIMING, undefined, 'Detailed timing wrappers must be disabled');
+        configureTimingSession(JSON.parse(fs.readFileSync(process.env.GARDA_SYNTHETIC_STEP_TIMING_CONFIG, 'utf8')) as Parameters<typeof configureTimingSession>[0]);
+        t.after(finishTimingSession);
+    }
     // A long parent/child walk may finish no scenario for several minutes. Keep the outer idle watchdog informed.
     const heartbeat = setInterval(() => {
         snapshot();

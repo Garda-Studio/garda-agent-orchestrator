@@ -1,7 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import assert from 'node:assert/strict';
-import { handleSet } from '../../../../src/cli/commands/workflow/workflow-command-set';
 import type { WalkScenario } from './navigator-walk';
 import { STACK_MANIFESTS, readStackExecutions, stackExecutionViolations, stackFixture, stackInvocations, type StackTaskPlan } from './walk-stack-fixtures';
 import { stackScenario } from './walk-stack-scenarios';
@@ -32,11 +31,10 @@ export function unknownStackGateTour(renamed = false): WalkScenario {
     const invocations = stackInvocations(manifest, 8);
     const fixture = stackFixture(manifest, 'generic', invocations);
     if (renamed) fixture.files = Object.fromEntries(Object.entries(fixture.files).map(([file, bytes]) => [rename(file), bytes]));
-    const compile = fixture.compileCommand;
     const broad = fixture.projectTestCommand;
-    fixture.compileCommand = '__COMPILE_GATE_COMMAND_UNCONFIGURED__';
+    fixture.configuredCompileCommand = '__COMPILE_GATE_COMMAND_UNCONFIGURED__';
     fixture.projectTestCommand = '__FULL_SUITE_COMMAND_UNCONFIGURED__';
-    let broadFailed = false, compileDeclared = false;
+    let broadFailed = false;
     return {
         ...base, fixture, id: 'stack-unknown-quartz-a7-generic-gate-tour' + (renamed ? '-renamed' : ''),
         failures: { test: 1 }, findingDescription: 'The two opaque targets need focused boundary coverage.',
@@ -46,15 +44,9 @@ export function unknownStackGateTour(renamed = false): WalkScenario {
         expectedGates: [...new Set(Object.values(UNKNOWN_GATE_OBLIGATIONS).flat())],
         get testSelectionCommand() { return broadFailed ? invocations.map(run => run.command).join(' && ') : broad; },
         expectedFailingGates: ['full-suite-validation', 'record-review-result'],
-        configure: root => { broadFailed = false; compileDeclared = false; base.configure?.(root); },
+        configure: root => { broadFailed = false; base.configure?.(root); },
         prepare: async (root, steps, run) => {
             await base.prepare?.(root, steps, run);
-            if (!compileDeclared && steps.at(-1)?.gate === 'load-rule-pack' && steps.at(-1)?.command?.includes('POST_PREFLIGHT')
-                && steps.some(step => step.gate === 'implementation')) {
-                // An unknown project declares compile task-locally, without approval of global workflow changes.
-                handleSet({ targetRoot: root, taskId: 'T-WALK', compileGateCommand: compile, json: true });
-                compileDeclared = true;
-            }
             if (steps.at(-1)?.gate === 'full-suite-validation' && steps.at(-1)?.exitCode) broadFailed = true;
         },
         inspectResult: (root, result) => {

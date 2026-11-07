@@ -1,9 +1,11 @@
 import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { inspectValidationCommand, literalValidationValues, type ValidationCommandDescriptor, type ValidationCommandPurpose } from './validation-command-contract';
 import { isIntermediateSelection, intermediateSourcePathKey } from './intermediate-selected-cases';
 import { validationRelativePath } from './validation-relative-path';
 import { validationDigest } from './project-validation-identity';
 import { isPlainRecord } from './records';
+import { matchAnyRegex } from '../gate-runtime/text-utils';
 export { literalValidationValues } from './validation-command-contract';
 
 /** Task-local declarations. A relation proves identity, never assertion semantics. */
@@ -54,6 +56,27 @@ export interface TaskValidationProcessEvidence {
     schema_version: 1;
     selection_sha256: string;
     invocations: TaskValidationProcess[];
+}
+
+/** Symbolic associations and changed test-like support need an independent test review. */
+export function taskValidationRequiresSemanticReview(plan: TaskValidationPlan | undefined,
+    changedFiles: readonly string[], testRegexes: readonly string[]): boolean {
+    if (!plan) return false;
+    if (plan.requires_semantic_review) return true;
+    const key = (file: string) => process.platform === 'win32' ? file.replace(/\\/gu, '/').toLowerCase() : file.replace(/\\/gu, '/');
+    const changed = new Set(changedFiles.map(key));
+    return plan.support.some(item => changed.has(key(item.path)) && matchAnyRegex(item.path, [...testRegexes], {
+        skipInvalidRegex: true, caseInsensitive: true
+    }));
+}
+
+/** Both review admission and completion enforce the same mandatory lane. */
+export function taskValidationSemanticReviewViolations(plan: TaskValidationPlan | undefined,
+    changedFiles: readonly string[], testRegexes: readonly string[], requiredReviews: Record<string, unknown>,
+    skippedReviews: readonly string[] = []): string[] {
+    return taskValidationRequiresSemanticReview(plan, changedFiles, testRegexes)
+        && (requiredReviews.test !== true || skippedReviews.includes('test'))
+        ? ['Task validation semantic mapping requires mandatory test review. Run garda gate restart-coherent-cycle, then complete the test review lane.'] : [];
 }
 
 const text = (value: unknown): value is string => typeof value === 'string' && !!value.trim()
@@ -240,4 +263,17 @@ export function taskValidationProcessViolations(plan: TaskValidationPlan, value:
     }
     if (expected === 'failure' && !failed) return refuse('expected RED requires a genuine nonzero selected process exit.');
     return [];
+}
+
+/** A new selection may reuse an authenticated execution only while every input and task scope is identical. */
+export function reusableTaskValidationPlan(current: TaskValidationPlan, retained: unknown,
+    authenticatedTaskCycleRebind = false): TaskValidationPlan | undefined {
+    if (!current.binding || !isPlainRecord(retained) || !isPlainRecord(retained.binding)
+        || !hash(retained.binding.preflight_sha256)) return undefined;
+    const identity = (plan: Record<string, unknown>, binding: Record<string, unknown>) => ({
+        ...plan, binding: { ...binding, selected_at: undefined, preflight_sha256: undefined,
+            ...(authenticatedTaskCycleRebind ? { task_mode_entry_sha256: undefined } : {}) }
+    });
+    return isDeepStrictEqual(identity(current as unknown as Record<string, unknown>, current.binding),
+        identity(retained, retained.binding)) ? retained as unknown as TaskValidationPlan : undefined;
 }

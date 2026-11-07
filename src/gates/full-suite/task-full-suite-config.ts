@@ -1,11 +1,15 @@
 import * as path from 'node:path';
 import { resolveWorkflowConfigPath } from '../../core/full-suite-validation-config';
 import { loadFullSuiteValidationConfig, type FullSuiteValidationConfig } from '../../core/full-suite-validation-config';
-import { readDeclaredTaskTestPaths, readReviewedTaskTestSelection, readTaskTestSelection, type CurrentTaskTestSelection } from '../../cli/commands/workflow/workflow-command-task-test-selection';
+import { readDeclaredTaskTestSelection, readReviewedTaskTestSelection, readTaskTestSelection, type CurrentTaskTestSelection } from '../../cli/commands/workflow/workflow-command-task-test-selection';
 
 export function loadDeclaredTaskTestPaths(repoRoot: string, taskId: string): string[] {
+    return loadDeclaredTaskTestSelection(repoRoot, taskId)?.targets.map(target => target.path) ?? [];
+}
+
+export function loadDeclaredTaskTestSelection(repoRoot: string, taskId: string) {
     const configPath = resolveWorkflowConfigPath(repoRoot);
-    return readDeclaredTaskTestPaths({ targetRoot: repoRoot, configPath,
+    return readDeclaredTaskTestSelection({ targetRoot: repoRoot, configPath,
         bundleRoot: path.dirname(path.dirname(path.dirname(configPath))),
         optionalSkillSelectionPolicyPath: path.join(path.dirname(configPath), 'optional-skill-selection-policy.json') }, taskId);
 }

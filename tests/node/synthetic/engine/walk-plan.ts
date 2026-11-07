@@ -25,7 +25,8 @@ export function matchesDisturbanceSelection(selection: string | null, kinds: rea
  * so it walks the sample only; `full` and `sweep` (or an explicit selection) need an explicit request.
  */
 export function walkRunPlan(env: NodeJS.ProcessEnv, scenarioIds: readonly string[]): WalkPlan {
-    const level = (env.GARDA_SYNTHETIC_WALK_LEVEL || 'sample') as WalkLevel;
+    const requested = env.GARDA_SYNTHETIC_WALK_LEVEL || 'sample';
+    const level = (requested === 'short' ? 'sample' : requested) as WalkLevel;
     if (!['sample', 'full', 'sweep'].includes(level)) throw new Error('Invalid GARDA_SYNTHETIC_WALK_LEVEL: ' + level);
     const jobs = Number(env.GARDA_SYNTHETIC_WALK_JOBS || 1);
     if (!Number.isSafeInteger(jobs) || jobs < 1 || jobs > 24) throw new Error('GARDA_SYNTHETIC_WALK_JOBS must be 1..24');

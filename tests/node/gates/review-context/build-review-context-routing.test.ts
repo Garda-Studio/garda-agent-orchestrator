@@ -1,4 +1,4 @@
-import { admitLegacyFullSuiteFixture, appendFixtureCompileEvent } from '../../task-test-selection-fixtures';
+import { admitLegacyFullSuiteFixture, appendFixtureCompileEvent, recordFixtureFullSuiteArtifact } from '../../task-test-selection-fixtures';
 import { describe, it } from 'node:test';
 import {
     assert,
@@ -231,6 +231,7 @@ import {
             }, null, 2), 'utf8');
 
             const outputPath = path.join(reviewsRoot, 'T-920-test-review-context.json');
+            recordFixtureFullSuiteArtifact(repoRoot, 'T-920');
             const result = buildReviewContext({
                 reviewType: 'test',
                 depth: 3,
@@ -999,6 +1000,7 @@ import {
             }, null, 2), 'utf8');
 
             const outputPath = path.join(reviewsRoot, 'T-927-code-review-context.json');
+            recordFixtureFullSuiteArtifact(repoRoot, 'T-927');
             const result = buildReviewContext({
                 reviewType: 'code',
                 depth: 3,
@@ -1094,6 +1096,7 @@ import {
             }, null, 2), 'utf8');
 
             const outputPath = path.join(reviewsRoot, 'T-928-code-review-context.json');
+            recordFixtureFullSuiteArtifact(repoRoot, 'T-928');
             const result = buildReviewContext({
                 reviewType: 'code',
                 depth: 3,
@@ -2247,6 +2250,7 @@ import {
             }, null, 2), 'utf8');
 
             const outputPath = path.join(reviewsRoot, 'T-922-test-review-context.json');
+            recordFixtureFullSuiteArtifact(repoRoot, 'T-922');
             const result = buildReviewContext({
                 reviewType: 'test',
                 depth: 3,

@@ -34,6 +34,9 @@ import { collectFullSuiteValidationEvidence } from '../../../../src/gates/comple
 import { collectOrderedTimelineEvents } from '../../../../src/gates/completion/completion-evidence';
 import { buildReportTaskDetail } from '../../../../src/reports/report-data/task-detail';
 import { parseCanonicalActiveTaskQueue, replaceTaskMdTableCell } from '../../../../src/core/task-md-table';
+import { isExpectedRedTestScope } from '../../../../src/gates/test-first/expected-red-scope';
+import { checkRequiredReviews, validatePreflightForReview } from '../../../../src/gates/required-reviews/required-reviews-check';
+import { runCompletionGate } from '../../../../src/gates/completion';
 
 const TASK_ID = 'T-TEST-SELECTION-1';
 const TARGET = 'tests/widget.test.js';
@@ -50,7 +53,7 @@ function capture<T>(run: () => T): T {
     try { return run(); } finally { console.log = log; }
 }
 
-function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolean; heldOwner?: boolean; noPlanned?: boolean; disableQuality?: boolean; unrelatedFailure?: boolean; afterCompile?: boolean; broadConfigured?: boolean } = {}) {
+function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolean; heldOwner?: boolean; noPlanned?: boolean; disableQuality?: boolean; unrelatedFailure?: boolean; afterCompile?: boolean; broadConfigured?: boolean; suppressTestReview?: boolean } = {}) {
     const root = createTempRepo();
     const bundle = path.join(root, 'garda-agent-orchestrator');
     const configPath = path.join(bundle, 'live/config/workflow-config.json');
@@ -72,6 +75,12 @@ function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolea
     fs.writeFileSync(path.join(root, 'AGENTS.md'), '# routed workflow fixture\n');
     seedInitAnswers(root);
     writeBalancedProfilesConfig(root);
+    if (options.suppressTestReview) {
+        const profilesPath = path.join(bundle, 'live/config/profiles.json');
+        const profiles = JSON.parse(fs.readFileSync(profilesPath, 'utf8'));
+        profiles.built_in_profiles.balanced.review_policy.test = false;
+        fs.writeFileSync(profilesPath, JSON.stringify(profiles));
+    }
     const config = buildDefaultWorkflowConfig();
     config.optional_quality_checks = normalizeOptionalQualityChecksConfig(config.optional_quality_checks);
     if (options.disableQuality) config.optional_quality_checks.enabled = false;
@@ -146,6 +155,87 @@ function selector(root: string, options: { command?: string; targets?: string[];
 function select(root: string, options?: Parameters<typeof selector>[1]) {
     return capture(() => handleWorkflow(selector(root, options), PACKAGE_JSON));
 }
+
+test('product targets are refused as tests while unknown-stack test targets remain selectable', () => {
+    const f = fixture();
+    try {
+        for (const product of [SOURCE, 'src/engine.qz']) {
+            fs.appendFileSync(path.join(f.root, product), '// changed product\n');
+            classifyCurrent(f);
+            assert.throws(() => select(f.root, { command: `quartz-run ${product} ${TARGET}`, targets: [product, TARGET],
+                reason: `${TASK_ID} verifies ${product} behavior` }), /product code.*test target.*focused-required-test-path/isu);
+        }
+        fs.mkdirSync(path.join(f.root, 'qa'), { recursive: true });
+        const target = 'qa/engine.qt';
+        fs.writeFileSync(path.join(f.root, target), 'assert engine behavior\n');
+        classifyCurrent(f);
+        const accepted = select(f.root, { command: `quartz-run ${target} ${TARGET}`, targets: [target, TARGET],
+            reason: `${TASK_ID} verifies ${SOURCE} behavior` });
+        assert.ok(accepted && accepted.action === 'set');
+    } finally { f.cleanup(); }
+});
+
+test('expected RED cannot hide a changed product file behind a target or fixture mapping', () => {
+    const f = fixture();
+    try {
+        fs.appendFileSync(path.join(f.root, SOURCE), '// product implementation changed\n');
+        const preflightPath = classifyCurrent(f);
+        const selection = select(f.root, { extra: ['--task-test-plan', JSON.stringify({
+            support: [{ path: SOURCE, role: 'fixture', targets: [TARGET] }] })] });
+        assert.ok(selection && selection.action === 'set');
+        const preflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8'));
+        assert.equal(isExpectedRedTestScope(preflight, f.root, TASK_ID, [SOURCE, TARGET]), false);
+        assert.equal(isExpectedRedTestScope({ ...preflight, scope_category: 'test-only', declared_test_paths: [SOURCE, TARGET] },
+            f.root, TASK_ID), false);
+    } finally { f.cleanup(); }
+});
+
+for (const mapping of ['symbolic', 'support'] as const) {
+    test(`${mapping} mapping requires test review at classification, review gate and completion`, () => {
+        const f = fixture({ noPlanned: true, suppressTestReview: true });
+        try {
+            fs.appendFileSync(path.join(f.root, SOURCE), '// changed product behavior\n');
+            if (mapping === 'support') fs.appendFileSync(path.join(f.root, SECOND_TARGET), '// changed runnable test claimed as fixture\n');
+            const preflightPath = classifyCurrent(f);
+            const plan = mapping === 'symbolic'
+                ? { targets: [{ path: TARGET, entrypoint: 'check', reason: 'Runs unchanged widget regression.' }] }
+                : { support: [{ path: SECOND_TARGET, role: 'fixture', targets: [TARGET] }] };
+            const selected = select(f.root, { command: mapping === 'symbolic' ? 'make check' : `node --test ${TARGET}`,
+                reason: `${TASK_ID} ${TARGET} verifies ${SOURCE} behavior`, extra: ['--task-test-plan', JSON.stringify(plan)] });
+            assert.ok(selected && selected.action === 'set');
+            if (mapping === 'support') assert.deepEqual(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.plan?.support.map(item => item.path), [SECOND_TARGET]);
+            // Old preflights (or policies suppressing the lane) cannot bypass either consumer.
+            const preflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8'));
+            assert.equal(preflight.required_reviews.test, false);
+            const validated = validatePreflightForReview(preflightPath, TASK_ID);
+            const review = checkRequiredReviews({ repoRoot: f.root, validatedPreflight: { ...validated,
+                required_reviews: { ...validated.required_reviews, test: false } }, preflightPayload: preflight });
+            assert.match(review.violations.join('\n'), /semantic.*test review.*restart-coherent-cycle/isu);
+            const completion = runCompletionGate({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
+            assert.match(completion.violations.join('\n'), /semantic.*test review.*restart-coherent-cycle/isu);
+            // A native refresh incorporates the requirement into the frozen review snapshot.
+            classifyCurrent(f);
+            const refreshed = JSON.parse(fs.readFileSync(preflightPath, 'utf8'));
+            assert.equal(refreshed.required_reviews.test, true);
+            assert.equal(refreshed.effective_review_snapshot.required_reviews.test, true);
+        } finally { f.cleanup(); }
+    });
+}
+
+test('native compile gate refuses a narrower task command than configured mandatory compilation', async () => {
+    const f = fixture({ noPlanned: true });
+    try {
+        const preflightPath = prepareChangedTestPreflight(f);
+        assert.equal(capture(() => loadPostPreflightRulePack(f.root, TASK_ID, preflightPath)).exitCode, 0);
+        const refused = await runCompileGateCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath,
+            compileCommand: `node --check ${SOURCE}`, emitMetrics: false });
+        assert.notEqual(refused.exitCode, 0);
+        assert.match(refused.outputLines.join('\n'), /configured mandatory compile command.*--compile-command/isu);
+        const accepted = await runCompileGateCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath,
+            compileCommand: f.config.compile_gate.command, emitMetrics: false });
+        assert.equal(accepted.exitCode, 0, accepted.outputLines.join('\n'));
+    } finally { f.cleanup(); }
+});
 
 test('without planned files a current changed test is selected and native validation proceeds', async () => {
     const f = fixture({ noPlanned: true });
@@ -1121,7 +1211,7 @@ test('selector rejects empty authority, unrelated and linked targets, no-op inte
         assert.throws(() => select(f.root, { reason: `${TASK_ID} verifies <task behavior and regression relationships>` }), /--reason/i);
         assert.throws(() => select(f.root, { command: `node --test ${SECOND_TARGET}`, targets: [SECOND_TARGET] }), /explicit relationship/i);
         assert.throws(() => select(f.root, { targets: [TARGET, TARGET] }), /duplicate/i);
-        assert.throws(() => select(f.root, { targets: [SOURCE], command: `node --test ${SOURCE}` }), /no exact argv association/i);
+        assert.throws(() => select(f.root, { targets: [SOURCE], command: `node --test ${SOURCE}` }), /product code.*test target/i);
         const link = path.join(f.root, 'tests/linked.test.js');
         fs.linkSync(path.join(f.root, TARGET), link);
         assert.throws(() => select(f.root), /without links/i);

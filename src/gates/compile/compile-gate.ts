@@ -125,13 +125,16 @@ export function taskCompileDeclaration(command: unknown, notApplicableReason: un
         return { kind: 'not_applicable', reason };
     }
     if (!declared) return null;
+    if (configuredCommand && configuredCommand !== UNCONFIGURED_COMPILE_GATE_COMMAND && declared !== configuredCommand)
+        throw new Error(`A configured mandatory compile command cannot be replaced by a task-local command. Run compile-gate with --compile-command ${JSON.stringify(configuredCommand)}, or omit --compile-command to use it.`);
     validateCompileGateCommand(declared, 'task-local compile declaration');
     return { kind: 'command', command: declared };
 }
 
 /** Reuse only the declaration from authenticated native history, then execute it again.
  * A coherent refresh keeps task intent; a reset/discard ends this authority. */
-export function retainedTaskCompileDeclaration(events: readonly Readonly<Record<string, unknown>>[]): TaskCompileDeclaration | null {
+export function retainedTaskCompileDeclaration(events: readonly Readonly<Record<string, unknown>>[],
+    configuredCommand: string | null = null): TaskCompileDeclaration | null {
     for (let index = events.length - 1; index >= 0; index--) {
         const event = events[index];
         if (event.actor !== 'gate') continue;
@@ -143,9 +146,9 @@ export function retainedTaskCompileDeclaration(events: readonly Readonly<Record<
         const declaration = isPlainRecord(details.compile_declaration) ? details.compile_declaration : {};
         if (details.compile_command_source !== 'task_local') return null;
         if (declaration.kind === 'command' && typeof declaration.command === 'string')
-            return taskCompileDeclaration(declaration.command, undefined, null);
+            return taskCompileDeclaration(declaration.command, undefined, configuredCommand);
         if (declaration.kind === 'not_applicable' && typeof declaration.reason === 'string')
-            return taskCompileDeclaration(undefined, declaration.reason, null);
+            return taskCompileDeclaration(undefined, declaration.reason, configuredCommand);
         return null;
     }
     return null;

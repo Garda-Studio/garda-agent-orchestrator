@@ -18,6 +18,7 @@ import { resolveValidationSemanticReviewLanes } from '../../policy/effective-rev
 import * as fs from 'node:fs';
 import { resolveReviewReuseClassificationConfig } from '../review-reuse/review-reuse';
 import { createTaskTestScopeMatcher, normalizeFileRoleBindings } from '../../core/file-role-bindings';
+import { taskValidationRequiresSemanticReview } from '../../core/task-validation-plan';
 import { hasReviewerOutputCopy } from '../review/review-output-copy';
 import { readCloseoutLinkageRecovery } from '../completion/completion-linkage-recovery';
 import { isValidatedCompletionFinalizationFailure } from '../completion/completion-finalization-retry';
@@ -3063,7 +3064,9 @@ export function resolveNextStepDecisionRoute(
         repoRoot
     );
     const fullSuiteProcessViolations = readinessArtifacts.fullSuiteValidation?.status === 'FAILED' ? []
-        : taskTestProcessEvidenceViolations(taskFullSuite.selection.plan, readinessArtifacts.fullSuiteValidation, taskFullSuite.selection.legacyPlan);
+        : taskTestProcessEvidenceViolations(taskFullSuite.selection.plan, readinessArtifacts.fullSuiteValidation, taskFullSuite.selection.legacyPlan,
+            semanticResumeReusable && semanticCycleResume.accepted_full_suite);
+    let fullSuiteExecutionArtifactAuthenticated = false;
     if (readinessArtifacts.fullSuiteValidation
         && ['PASSED', 'WARNED'].includes(String(readinessArtifacts.fullSuiteValidation.status))) {
         const events = readImmutableOrderedTaskEvents(path.join(eventsRoot, `${taskId}.jsonl`)).events;
@@ -3073,20 +3076,21 @@ export function resolveNextStepDecisionRoute(
             : [...events].reverse().find(event => event.event_type === type);
         const nativeDetails = isPlainRecord(native?.details) ? native.details : null;
         const artifactHash = summary.evidence.find(artifact => artifact.kind === 'full-suite-validation')?.sha256;
-        if (native?.actor !== 'gate' || nativeDetails?.artifact_sha256 !== artifactHash
-            || nativeDetails?.command !== readinessArtifacts.fullSuiteValidation.command)
+        fullSuiteExecutionArtifactAuthenticated = native?.actor === 'gate' && nativeDetails?.artifact_sha256 === artifactHash
+            && nativeDetails?.command === readinessArtifacts.fullSuiteValidation.command;
+        if (!fullSuiteExecutionArtifactAuthenticated)
             fullSuiteProcessViolations.push('Task test artifact integrity: authenticated hash or execution binding differs. Rerun full-suite-validation for the selected own tests.');
     }
-    const fullSuiteCurrentArtifactMatchesConfig = (taskFullSuite.selection.status === 'current' || fullSuiteNotRequiredForCurrentScope) && (!fullSuiteConfig.enabled
+    const fullSuiteCurrentArtifactMatchesConfigIdentity = (taskFullSuite.selection.status === 'current' || fullSuiteNotRequiredForCurrentScope) && (!fullSuiteConfig.enabled
         || (
             readinessArtifacts.fullSuiteValidation != null
             && readinessArtifacts.fullSuiteValidation.enabled === true
             && String(readinessArtifacts.fullSuiteValidation.command || '').trim() === fullSuiteConfig.command
             && String(readinessArtifacts.fullSuiteValidation.placement || '').trim() === fullSuiteConfig.placement
-            // Successful execution proof must never hide a failed run or its remediation route.
-            && (readinessArtifacts.fullSuiteValidation.status === 'FAILED'
-                || !fullSuiteProcessViolations.length)
         ));
+    // Execution success controls admission; command/cycle identity also preserves failure repair routes.
+    const fullSuiteCurrentArtifactMatchesConfig = fullSuiteCurrentArtifactMatchesConfigIdentity
+        && (!fullSuiteConfig.enabled || readinessArtifacts.fullSuiteValidation?.status === 'FAILED' || !fullSuiteProcessViolations.length);
     const fullSuiteCurrentArtifactMatchesCycleAndConfig = fullSuiteCurrentArtifactMatchesCycle
         && fullSuiteCurrentArtifactMatchesConfig;
     const semanticFullSuiteReusable = isFullSuiteSatisfiedBySemanticCycleResume({
@@ -3183,7 +3187,8 @@ export function resolveNextStepDecisionRoute(
     const fullSuiteTimeoutPolicy = getFullSuiteTimeoutPolicy(readinessArtifacts.fullSuiteValidation);
     const fullSuiteTimeoutBlockerExhausted = isFullSuiteTimeoutBlockerExhaustedArtifact(
         readinessArtifacts.fullSuiteValidation,
-        fullSuiteCurrentArtifactMatchesCycleAndConfig
+        fullSuiteCurrentArtifactMatchesCycle && fullSuiteCurrentArtifactMatchesConfigIdentity
+            && (readinessArtifacts.fullSuiteValidation?.status === 'FAILED' || fullSuiteExecutionArtifactAuthenticated)
     );
     const fullSuiteTimeoutRepairTaskProposal = getFullSuiteTimeoutRepairTaskProposal(fullSuiteTimeoutPolicy);
     const fullSuiteTimeoutRepairTaskMaterialized = isFullSuiteTimeoutRepairTaskMaterialized(
@@ -4264,11 +4269,16 @@ export function resolveNextStepDecisionRoute(
         const declared = Array.isArray(preflight.declared_test_paths) ? preflight.declared_test_paths.map(String) : [];
         const isClassifiedTest = createTaskTestScopeMatcher(patterns, normalizeFileRoleBindings(policy.file_roles), declared);
         const changed = new Set(Array.isArray(preflight.changed_files) ? preflight.changed_files.map(String) : []);
+        const missingSemanticReview = taskValidationRequiresSemanticReview(taskFullSuite.selection.plan, [...changed], patterns)
+            && !(isPlainRecord(preflight.required_reviews) && preflight.required_reviews.test === true);
         if (isPlainRecord(snapshot.review_trigger_policy)
-            && taskFullSuite.selection.plan.targets.some(target => changed.has(target.path) && !isClassifiedTest(target.path)))
+            && (missingSemanticReview
+                || taskFullSuite.selection.plan.targets.some(target => changed.has(target.path) && !isClassifiedTest(target.path))))
             return buildDecisionRouteResult({ status: 'BLOCKED', nextGate: 'restart-coherent-cycle',
                 title: 'Bind declared task test roles to the preflight.',
-                reason: 'The task declares test sources that the current preflight has not classified as tests. Refresh classification so review lanes and source domains use these task-local roles.',
+                reason: missingSemanticReview
+                    ? 'The task validation mapping requires mandatory test review. Refresh classification to include the test lane.'
+                    : 'The task declares test sources that the current preflight has not classified as tests. Refresh classification so review lanes and source domains use these task-local roles.',
                 commands: [buildCommand('Refresh the declared task test roles coherently', startupEvidenceRestartCommand())] });
     }
     const mandatoryOptionalSkillRemediation = getMandatoryOptionalSkillRemediationCommand(

@@ -15,6 +15,7 @@ import { walkWorkspaceFingerprint, walkNonGitWorkspaceFingerprint, WalkProgressG
 import { artifactLane, economyExcessByLane, economyRecoveryStep, judgeReviewEconomy, ECONOMY_RULES, SWEEP_EDITS, type EconomyFacts } from './walk-economy';
 import { captureWalkOutput as hideConsole } from './walk-output';
 import { walkFixtureByteNormalizer } from './walk-byte-normalization';
+import { sampleTimingCheckpoint } from './step-timing-session';
 
 import { DEFAULT_BUNDLE_NAME } from '../../../../src/core/constants';
 import { PROJECT_MEMORY_REQUIRED_FILE_NAMES } from '../../../../src/core/project-memory';
@@ -263,7 +264,7 @@ function configureBundle(bundleRoot: string, sourceRoot: string, fixture: WalkFi
     const configPath = path.join(bundleRoot, 'live', 'config', 'workflow-config.json');
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, Record<string, unknown>>;
     Object.assign(config.full_suite_validation, { enabled: true, command: fixture.projectTestCommand, timeout_ms: 120_000 });
-    config.compile_gate.command = fixture.compileCommand;
+    config.compile_gate.command = fixture.configuredCompileCommand ?? fixture.compileCommand;
     fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
     writeTextFile(path.join(bundleRoot, 'live', 'config', 'review-capabilities.json'), `${JSON.stringify({
         code: true, db: true, security: true, refactor: true, api: true, test: true, performance: true, infra: true, dependency: true
@@ -391,7 +392,7 @@ async function runGate(gateArgv: string[]): Promise<{ exitCode: number; output: 
     }
 }
 
-function navigate(repoRoot: string, scenarioId: string, taskId = WALK_TASK_ID): { result: ReturnType<typeof resolveNextStep>; ms: number; measurement: NextStepMeasurement | null; diagnostic?: DiagnosticRecord } {
+function navigate(repoRoot: string, scenarioId: string, taskId = WALK_TASK_ID, prior: WalkStep[] = []): { result: ReturnType<typeof resolveNextStep>; ms: number; measurement: NextStepMeasurement | null; diagnostic?: DiagnosticRecord } {
     const outputDir = process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS;
     if (outputDir) {
         const run = runDiagnostics({ repoRoot, taskId, outputDir, label: scenarioId,
@@ -407,7 +408,16 @@ function navigate(repoRoot: string, scenarioId: string, taskId = WALK_TASK_ID): 
     const started = performance.now();
     const result = withNextStepMeasurement(() => resolveNextStep({ taskId, repoRoot }), (value) => { measurement = value; },
         { normalizeTimelineBytes: walkFixtureByteNormalizer(repoRoot) });
-    return { result, ms: performance.now() - started, measurement };
+    const elapsed = performance.now() - started;
+    // Counters above are a separate pass. Each direct call below creates its own native read observation.
+    if (process.env.GARDA_SYNTHETIC_STEP_TIMING === '1') sampleTimingCheckpoint(repoRoot, scenarioId, result,
+        () => resolveNextStep({ taskId, repoRoot }), measurement, taskId, () => {
+            let measured: NextStepMeasurement | null = null;
+            const observed = withNextStepMeasurement(() => resolveNextStep({ taskId, repoRoot }), value => { measured = value; },
+                { normalizeTimelineBytes: walkFixtureByteNormalizer(repoRoot) });
+            return { result: observed, measurement: measured };
+        }, prior);
+    return { result, ms: elapsed, measurement };
 }
 
 function fillQualityAnswers(answersPath: string, changedFiles: readonly string[], fixture = NODE_WALK_FIXTURE): void {
@@ -750,7 +760,7 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
         let failedNavigation: WalkStep | undefined;
         const navigationStarted = performance.now();
         const taskId = context.scenario.inspectTask?.(steps) ?? WALK_TASK_ID;
-        try { navigation = navigate(repoRoot, context.scenario.id, taskId); }
+        try { navigation = navigate(repoRoot, context.scenario.id, taskId, steps); }
         catch (error) {
             failedNavigation = { index, gate: null, status: 'EXCEPTION', route: 'EXCEPTION/navigator', command: null,
                 navigatorMs: performance.now() - navigationStarted, commandMs: 0, exitCode: null, output: '',

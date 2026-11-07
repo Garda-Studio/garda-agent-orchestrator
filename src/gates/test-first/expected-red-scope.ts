@@ -3,11 +3,13 @@ import { isSafeOrdinaryDocumentationPath } from '../preflight/classify-change-do
 import type { ResolvedClassificationConfig } from '../preflight/classify-change-config';
 import { createTaskTestScopeMatcher } from '../../core/file-role-bindings';
 import { loadTaskFullSuiteConfig } from '../full-suite/task-full-suite-config';
+import { isClassifiedProductCodePath } from '../preflight/classify-change-scope-category';
 
-/** A language guess cannot turn declared tests into implementation changes. */
+/** Test declarations never excuse changes the classifier recognizes as product code. */
 export function isExpectedRedTestScope(preflight: Record<string, unknown>, repoRoot: string, taskId: string,
     capturedTargets: readonly string[] = []): boolean {
-    if (preflight.scope_category === 'test-only') return true;
+    if (preflight.scope_category === 'test-only' && !capturedTargets.length
+        && !(Array.isArray(preflight.declared_test_paths) && preflight.declared_test_paths.length)) return true;
     const config = resolveReviewReuseClassificationConfig(preflight, repoRoot);
     const selection = loadTaskFullSuiteConfig(repoRoot, taskId).selection;
     const plan = selection.status === 'current' ? selection.plan : undefined;
@@ -18,7 +20,8 @@ export function isExpectedRedTestScope(preflight: Record<string, unknown>, repoR
         [...declared, ...capturedTargets, ...plan?.targets.map(item => item.path) ?? []], support);
     const inputs = new Set(support);
     const required = requiredExpectedRedFiles(preflight, repoRoot, config);
-    return required.length > 0 && required.every(file => typeof file === 'string' && (isTest(file) || inputs.has(file)));
+    return required.length > 0 && required.every(file => typeof file === 'string'
+        && !isClassifiedProductCodePath(file, config) && (isTest(file) || inputs.has(file)));
 }
 
 /** Only classifier-ordinary documentation is exempt from changed-source RED coverage. */

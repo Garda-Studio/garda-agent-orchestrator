@@ -6,16 +6,18 @@ import { prepareValidationReportCapture, completeValidationReportCapture } from 
 import type { ValidationReportCapture, ValidationReportCaptureStart } from '../../core/validation-report-contract';
 import { joinOrchestratorPath, normalizePath } from '../../core/orchestrator-paths';
 import { assertFreshValidationReport } from '../../core/validation-report-capture';
-import { taskValidationProcessViolations, type TaskValidationPlan } from '../../core/task-validation-plan';
+import { taskValidationProcessViolations, reusableTaskValidationPlan, type TaskValidationPlan } from '../../core/task-validation-plan';
 import { isPlainRecord } from '../../core/records';
 import { validationDigest } from '../../core/project-validation-identity';
 
 /** Compatibility reader: old records are projected, never rewritten into new executions. */
-export function taskTestProcessEvidenceViolations(plan: TaskValidationPlan | undefined, artifact: unknown, legacyPlan?: TaskValidationPlan): string[] {
+export function taskTestProcessEvidenceViolations(plan: TaskValidationPlan | undefined, artifact: unknown, legacyPlan?: TaskValidationPlan,
+    authenticatedTaskCycleRebind = false): string[] {
     if (!isPlainRecord(artifact)) return ['Task test process integrity: invalid execution artifact. Rerun selected own tests.'];
     if (!plan && artifact.task_test_process_evidence !== undefined) plan = legacyPlan;
     if (!plan) return artifact.task_test_process_evidence === undefined && artifact.exit_code === 0 && artifact.timed_out === false ? []
         : ['Task test process identity is insufficient for reuse in this scope. Select current own tests and rerun full-suite-validation; retain the old result unchanged.'];
+    plan = reusableTaskValidationPlan(plan, artifact.task_test_validation_plan, authenticatedTaskCycleRebind) ?? plan;
     const violations = taskValidationProcessViolations(plan, artifact.task_test_process_evidence);
     const expectedScope = validationDigest([isPlainRecord(artifact.cycle_binding) ? artifact.cycle_binding.scope_binding : undefined, plan]);
     if (isPlainRecord(artifact.task_test_process_evidence) && Array.isArray(artifact.task_test_process_evidence.invocations)

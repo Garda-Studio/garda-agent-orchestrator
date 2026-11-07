@@ -91,8 +91,16 @@ export const TASK_TEST_SELECTION_GUIDANCE =
 export function resolveNextStepFullSuiteValidationRoute(
     options: NextStepFullSuiteValidationRoutingOptions
 ): NextStepFullSuiteValidationRoute | null {
-    if (options.enabled && !options.notRequiredForCurrentScope && options.executionIntegrityViolations?.length)
-        return { status: 'BLOCKED', nextGate: 'full-suite-validation', title: 'Record current task execution evidence.',
+    const requiresEvidenceNow = shouldRunFullSuiteAfterCompileBeforeReviews(options.enabled, options.placement,
+        options.notRequiredForCurrentScope) || shouldRunFullSuiteBeforeTestReview(options.enabled, options.placement,
+        options.notRequiredForCurrentScope) && options.nextReviewType === 'test';
+    // An unsatisfied test run cannot preempt an independent lane or hide its own repair handoff.
+    const pendingTimeoutRepair = options.timeoutBlockerExhausted && !isTimeoutBlockerResolvedByRepairTask(options);
+    if (requiresEvidenceNow && options.executionIntegrityViolations?.length && !pendingTimeoutRepair)
+        return { status: 'BLOCKED', nextGate: 'full-suite-validation',
+            title: options.placement === 'after_compile_before_reviews'
+                ? 'Run full-suite validation after compile before reviews with current task execution evidence.'
+                : 'Run full-suite validation before test review with current task execution evidence.',
             reason: options.executionIntegrityViolations.join(' '),
             commands: [buildCommand('Run selected own task tests with fresh process evidence', options.command)] };
     if (shouldRunFullSuiteAfterCompileBeforeReviews(

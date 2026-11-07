@@ -210,7 +210,7 @@ export async function runCompileGateCommand(options: CompileGateCommandOptions):
             const integrity = inspectTaskEventFile(path.join(orchestratorRoot, 'runtime/task-events', `${resolvedTaskId}.jsonl`),
                 resolvedTaskId, { onIntegrityEvent: event => { history.push(event); } });
             if (integrity.status === 'PASS' || integrity.status === 'PASS_WITH_LEGACY_PREFIX')
-                compileDeclaration = retainedTaskCompileDeclaration(history);
+                compileDeclaration = retainedTaskCompileDeclaration(history, configuredCompileGateCommand.command);
         }
         const command = compileDeclaration?.kind === 'command' ? compileDeclaration.command : configuredCompileGateCommand.command;
         if (compileDeclaration?.kind === 'not_applicable') {
