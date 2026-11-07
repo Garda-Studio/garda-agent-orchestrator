@@ -1,3 +1,4 @@
+import { captureWorkspacePlannedFiles, assertWorkspacePlannedFilesCurrent } from '../../core/workspace-planned-files';
 import { filterBuildOutputScopePaths } from '../../core/build-output-paths';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -618,6 +619,7 @@ export function buildScopeContentFingerprint(
 
 export interface WorkspaceSnapshotGitGeneration {
     readonly repo_root: string;
+    readPlannedScope(): void;
     readClassification(explicitUntrackedPaths: readonly string[]): GitChangeClassificationResult;
     readNumstat(useStaged: boolean): readonly GitNumstatEntry[];
     readStagedBlobFingerprints(relativePaths: readonly string[]): StagedBlobFingerprints;
@@ -638,7 +640,7 @@ function runWorkspaceSnapshotGitNumstat(repoRoot: string, args: string[], failMs
     if (result.error) {
         throw new Error(`${failMsg} ${result.error.message || result.error}`);
     }
-    if (result.status !== 0) {
+    if (result.status !== 0 || result.signal || typeof result.stdout !== 'string') {
         const errText = String(result.stderr || '').trim();
         throw new Error(`${failMsg} git exited with code ${result.status}. ${errText}`);
     }
@@ -655,20 +657,25 @@ function normalizeGenerationPaths(relativePaths: readonly string[]): string[] {
 
 export function createWorkspaceSnapshotGitGeneration(repoRoot: string): WorkspaceSnapshotGitGeneration {
     const resolvedRepoRoot = path.resolve(repoRoot);
+    const plannedFiles = captureWorkspacePlannedFiles(resolvedRepoRoot);
+    const assertCurrent = () => assertWorkspacePlannedFilesCurrent(resolvedRepoRoot, plannedFiles);
     let classificationSnapshot: GitChangeClassificationSnapshot | null = null;
     const classifications = new Map<string, GitChangeClassificationResult>();
     const numstatByTarget = new Map<boolean, readonly GitNumstatEntry[]>();
 
     function readClassificationSnapshot(): GitChangeClassificationSnapshot {
+        assertCurrent();
         classificationSnapshot ??= collectGitChangeClassificationSnapshot(resolvedRepoRoot, {
-            timeoutMs: DEFAULT_GIT_TIMEOUT_MS
+            plannedFiles, timeoutMs: DEFAULT_GIT_TIMEOUT_MS
         });
         return classificationSnapshot;
     }
 
     const generation = Object.freeze({
         repo_root: normalizePath(resolvedRepoRoot),
+        readPlannedScope: assertCurrent,
         readClassification(explicitUntrackedPaths: readonly string[]): GitChangeClassificationResult {
+            assertCurrent();
             const normalizedPaths = normalizeGenerationPaths(explicitUntrackedPaths);
             const key = normalizedPaths.join('\0');
             const cached = classifications.get(key);
@@ -676,12 +683,13 @@ export function createWorkspaceSnapshotGitGeneration(repoRoot: string): Workspac
             const classification = deriveGitChangeClassification(
                 resolvedRepoRoot,
                 readClassificationSnapshot(),
-                normalizedPaths
+                normalizedPaths, plannedFiles
             );
             classifications.set(key, classification);
             return classification;
         },
         readNumstat(useStaged: boolean): readonly GitNumstatEntry[] {
+            assertCurrent();
             const cached = numstatByTarget.get(useStaged);
             if (cached) return cached;
             if (readClassificationSnapshot().classification.changes.length === 0) {
@@ -723,6 +731,7 @@ function authenticateWorkspaceSnapshotGitGeneration(
     ) {
         throw new Error('Workspace Git generation is not factory-authenticated for the requested repository root.');
     }
+    generation.readPlannedScope();
     return generation;
 }
 

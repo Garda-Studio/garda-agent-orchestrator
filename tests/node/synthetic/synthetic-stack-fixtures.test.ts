@@ -55,7 +55,12 @@ test('stack calibration preserves every legacy budget and needs native task admi
     const evidence = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-calibration-evidence.json', 'utf8')) as {
         universalMergeStackCalibration: { oldRoutesAndStatesSha256: string }
     };
-    const oldStates = Object.fromEntries(Object.entries(baseline.states ?? {}).filter(([state]) => !STACK_COUNTER_STATE_IDS.has(state)));
+    const additionalProfiles = new Set(['stack-decomposition-planning', 'stack-four-lane-native-child-tree',
+        'stack-five-lane-native-child-tree', 'leaf-test-review-reuse', 'task-test-failure-repair', 'retained-task-test-failure',
+        'stack-retained-broad-failure', 'stack-four-lane-task', 'task-local-full-suite-child-tree', 'task-local-expected-red',
+        'declared-recipe-task-local-reviewed', 'declared-recipe-task-local-docs-only', 'matrix-test-review-reuse']);
+    const oldStates = Object.fromEntries(Object.entries(baseline.states ?? {}).filter(([state]) =>
+        !STACK_COUNTER_STATE_IDS.has(state) && !additionalProfiles.has(state)));
     assert.equal(createHash('sha256').update(JSON.stringify({ routes: baseline.routes, states: oldStates })).digest('hex'),
         evidence.universalMergeStackCalibration.oldRoutesAndStatesSha256);
     for (const state of STACK_COUNTER_STATE_IDS) {
@@ -66,6 +71,14 @@ test('stack calibration preserves every legacy budget and needs native task admi
         for (const counters of Object.values(routes)) for (const [metric, budget] of Object.entries(counters)) {
             assert.ok(!metric.startsWith('subprocess:'), 'New input shapes retain existing Git/ACL limits');
             assert.equal(budget.growthTolerance ?? 0, 0);
+        }
+    }
+    for (const state of additionalProfiles) {
+        const routes = baseline.states?.[state]?.routes;
+        assert.ok(routes, state);
+        for (const counters of Object.values(routes)) for (const [metric, budget] of Object.entries(counters)) {
+            assert.ok(!metric.startsWith('subprocess:'), state + ': subprocess ceilings must be inherited unchanged');
+            assert.ok('reason' in budget && typeof budget.reason === 'string' && budget.reason.trim(), state + ': explain each required input');
         }
     }
     assert.equal(admittedCounterState('stack-fixture-unmeasured-a1-a6', [{ type: 'TASK_MODE_ENTERED', details: {} }]), undefined);
@@ -213,6 +226,10 @@ test('legacy descriptor retains exact Node files and opaque gate-tour declares e
     assert.equal(NODE_WALK_FIXTURE.files['src/app.ts'], 'export function renderStatus() {\n    return "ready";\n}\n');
     assert.equal(NODE_WALK_FIXTURE.projectTestCommand, 'node scripts/full-suite-check.cjs');
     for (const scenario of UNKNOWN_STACK_CONTRACT_SCENARIOS) {
+        assert.ok(scenario.fixture!.taskTestSupport?.some(input => input.role === 'fixture' && input.targets.length === 2));
+        assert.ok(scenario.fixture!.taskTestInvocations?.every(run => !run.command.includes('--implementation')));
+        assert.deepEqual(scenario.expectedReviews, { code: 2, security: 1, refactor: 1, test: 1 });
+        assert.ok(scenario.fix?.every(edit => !scenario.selectionTargets?.includes(edit.path)), 'The finding fix preserves TDD test bytes');
         assert.equal(scenario.expectedBlockedGate, undefined);
         for (const gate of Object.values(UNKNOWN_GATE_OBLIGATIONS).flat()) assert.ok(scenario.expectedGates?.includes(gate));
         assert.equal('package.json' in scenario.fixture!.files, false);

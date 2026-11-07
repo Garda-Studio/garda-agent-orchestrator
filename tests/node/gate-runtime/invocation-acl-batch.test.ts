@@ -64,6 +64,30 @@ test('owned bounded tail reader preserves authenticated content with one paired 
     assert.equal(measurement!.work['subprocess.spawnSync.icacls.exe'], 3);
 });
 
+test('owned initial pair supports bounded nested evidence without retaining sibling authority', windowsOnly, t => {
+    const files = fixture(t), parent = path.dirname(files[0]), child = path.join(parent, 'evidence');
+    fs.mkdirSync(child);
+    const nested = path.join(child, 'receipt.json'); fs.writeFileSync(nested, '{}');
+    let measurement: NextStepMeasurement | undefined;
+    withNextStepMeasurement(() => withInvocationReadObservation(() => {
+        assert.equal(taskTimelineAwareFileExists(files[0]), true);
+    }), value => { measurement = value; });
+    assert.equal(measurement!.work['subprocess.spawnSync.icacls.exe'], 3);
+    for (const phase of ['initial', 'final']) {
+        assert.equal(measurement!.work[`acl_probe:${phase}:${parent}`], 1);
+        assert.equal(measurement!.work[`acl_probe:${phase}:${files[0]}`], 1);
+        assert.equal(measurement!.work[`acl_probe:${phase}:${nested}`] || 0, 0);
+    }
+    try {
+        assert.throws(() => withInvocationReadObservation(() => {
+            assert.equal(taskTimelineAwareFileExists(files[0]), true);
+            icacls([nested, '/grant', '*S-1-1-0:(R)']);
+            assertTrusted([nested]);
+            icacls([nested, '/remove:g', '*S-1-1-0']);
+        }), /Invocation Windows ACL observation changed/);
+    } finally { icacls([nested, '/remove:g', '*S-1-1-0']); }
+});
+
 test('first sibling ACL read observes a change even if that change is restored before final validation', windowsOnly, t => {
     const files = fixture(t), target = files[1];
     try {
@@ -163,9 +187,8 @@ test('a paired observation remains recorded and replay rejects either changed AC
 });
 
 test('unsupported directories and missing paths retain original read behavior', windowsOnly, t => {
-    for (const scenario of ['many', 'directory', 'unicode', 'junction', 'missing-file', 'missing-root']) {
-        const files = fixture(t, scenario === 'many' ? 40 : 3), parent = path.dirname(files[0]);
-        if (scenario === 'directory') fs.mkdirSync(path.join(parent, 'child'));
+    for (const scenario of ['many', 'unicode', 'junction', 'missing-file', 'missing-root']) {
+        const files = fixture(t, scenario === 'many' ? 129 : 3), parent = path.dirname(files[0]);
         if (scenario === 'unicode') fs.writeFileSync(path.join(parent, 'имя.txt'), 'content');
         if (scenario === 'junction') fs.symlinkSync(parent, path.join(parent, 'link'), 'junction');
         const target = scenario === 'missing-file' ? path.join(parent, 'missing.txt')
@@ -182,8 +205,9 @@ test('unsupported directories and missing paths retain original read behavior', 
 test('partial, failed, changed-membership and replaced-object group acquisitions fall back', windowsOnly, t => {
     const native = require('node:child_process') as typeof childProcess, original = native.spawnSync;
     try {
-        for (const scenario of ['truncated', 'failure', 'membership', 'replacement']) {
+        for (const scenario of ['truncated', 'failure', 'membership', 'nested-membership', 'replacement']) {
             const files = fixture(t), parent = path.dirname(files[0]);
+            if (scenario === 'nested-membership') fs.mkdirSync(path.join(parent, 'child'));
             let grouped = 0, individual = 0;
             native.spawnSync = ((command: string, args: string[], options: childProcess.SpawnSyncOptions) => {
                 const result = original(command, args, options);
@@ -193,6 +217,7 @@ test('partial, failed, changed-membership and replaced-object group acquisitions
                 if (scenario === 'truncated') return { ...result, stdout: Buffer.from('partial') };
                 if (scenario === 'failure') return { ...result, status: 1 };
                 if (scenario === 'membership') fs.writeFileSync(path.join(parent, 'added.txt'), 'new');
+                if (scenario === 'nested-membership') fs.writeFileSync(path.join(parent, 'child/added.txt'), 'new');
                 if (scenario === 'replacement') {
                     fs.renameSync(files[0], files[0] + '.old');
                     fs.writeFileSync(files[0], 'unchanged');
@@ -207,7 +232,7 @@ test('partial, failed, changed-membership and replaced-object group acquisitions
 });
 
 test('large leaf directories retain individual ACL reads including native retries', windowsOnly, t => {
-    const files = fixture(t, 40);
+    const files = fixture(t, 129);
     let measurement: NextStepMeasurement | undefined;
     withNextStepMeasurement(() => withInvocationReadObservation(() => assert.equal(taskTimelineAwareFileExists(files[0]), true)), value => { measurement = value; });
     const work = measurement!.work;
@@ -309,4 +334,22 @@ test('grouped evidence retains SID fallback and exact descriptor comparison', wi
         assert.equal(grouped, 1);
         assert.equal(descriptors, 2);
     } finally { native.spawnSync = original; }
+});
+
+
+test('bounded wide ACL records do not repeat individual acquisition after native buffer overflow', windowsOnly, t => {
+    const files = fixture(t, 120);
+    for (let index = 0; index < files.length; index++) {
+        const named = path.join(path.dirname(files[index]), ('T-WALK-2-code-review-context-' + index).repeat(3) + '.json');
+        fs.renameSync(files[index], named); files[index] = named;
+    }
+    const native = childProcess.spawnSync(path.join(getWindowsSystemDirectory(), 'icacls.exe'), [path.dirname(files[0]), '/T'],
+        { maxBuffer: 1024 * 1024, timeout: 5000, windowsHide: true });
+    assert.equal(native.status, 0, String(native.error));
+    assert.ok(native.stdout.length > 256 * 1024, 'The fixture must reproduce the old ENOBUFS boundary.');
+    let measurement: NextStepMeasurement | undefined;
+    withNextStepMeasurement(() => withInvocationReadObservation(() => {
+        assert.equal(taskTimelineAwareFileExists(files[0]), true);
+    }), value => { measurement = value; });
+    assert.equal(measurement!.work['subprocess.spawnSync.icacls.exe'], 3);
 });

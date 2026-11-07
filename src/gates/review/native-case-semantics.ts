@@ -14,6 +14,15 @@ import { iterateRemediationOriginCandidates } from '../review-remediation/review
 import { collectRemediationLaneHistory } from '../review-remediation/review-remediation-scope-review-types';
 import { validateReviewRemediationBaselineArtifact } from '../review-remediation/review-remediation-baseline';
 import { resolveFailedReviewTaskCriteriaChange } from '../review-remediation/review-remediation-task-criteria';
+import { readInvocationVerifiedEventIndex } from '../../gate-runtime/timeline/task-events-integrity';
+import { readTaskTimelineValidationJsonLinesCompatible } from '../../gate-runtime/timeline/task-events-helpers';
+import { selectVerifiedEvents } from '../../gate-runtime/timeline/task-verified-event-index';
+
+interface NativeCaseTimelineEvent extends Record<string, unknown> {
+    event_type: string; task_id: string;
+    details: Record<string, unknown>;
+    integrity: { task_sequence: number };
+}
 
 const MAX_CONTROL_BYTES = 8 * 1024 * 1024;
 const MAX_QUOTE_CHARS = 4096;
@@ -92,7 +101,15 @@ export function readNativeCaseObligations(options: {
         expectedScopeContentSha256: options.scopeContentSha256, maxTimelineBytes: MAX_CONTROL_BYTES,
         maxTimelineEvents: 10_000, maxEntries: MAX_BOUNDARY_SOURCE_REFERENCES,
         maxIntermediateCandidatesScanned: 1024 });
-    const events = timeline.bytes.toString('utf8').split(/\r?\n/u).filter(Boolean).map(line => JSON.parse(line)).reverse();
+    const absoluteTimelinePath = path.resolve(options.repoRoot, timelinePath);
+    const captured = readInvocationVerifiedEventIndex(absoluteTimelinePath, options.taskId);
+    // Preserve validation's whitespace-row rejection on the native fallback. Successful captures
+    // share the original verified records, selecting only the evidence this reader actually uses.
+    const indexed = captured && readTaskTimelineValidationJsonLinesCompatible(absoluteTimelinePath) ? captured : null;
+    const events: NativeCaseTimelineEvent[] = indexed
+        ? selectVerifiedEvents(indexed, ['INTERMEDIATE_COMMAND_RUN', 'INTERMEDIATE_COMMAND_STARTED',
+            'TEST_FIRST_EXPECTED_FAILURE_RECORDED', 'REVIEW_RECORDED']).slice().reverse() as unknown as NativeCaseTimelineEvent[]
+        : timeline.bytes.toString('utf8').split(/\r?\n/u).filter(Boolean).map(line => JSON.parse(line) as NativeCaseTimelineEvent).reverse();
     if (!proof.entries.length) {
         const boundary = proof.carried_task_mode_sequence ?? proof.latest_task_mode_sequence;
         const hasCurrentAttempt = boundary != null && events.some(event =>

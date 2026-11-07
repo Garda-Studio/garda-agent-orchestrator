@@ -389,7 +389,7 @@ export function getReviewContextFullSuiteValidationViolations(options: {
     }
     if (currentEvidenceFailures.length > 0) {
         return [
-            'review context full-suite validation binding cannot be trusted because current full-suite evidence is not a valid pre-review PASS/WARNED binding ' +
+            'review context task test validation binding cannot be trusted because current full-suite evidence is not a valid pre-review PASS/WARNED binding ' +
             `(${currentEvidenceFailures.join('; ')}; ${
                 currentEvidence
                     ? formatFullSuiteEvidenceReference('current', currentEvidence)
@@ -401,7 +401,7 @@ export function getReviewContextFullSuiteValidationViolations(options: {
     if (!rawContextEvidence) {
         if (currentRequiresPreReviewBinding) {
             return [
-                'review context full-suite validation binding is missing even though full-suite validation is required before this review ' +
+                'review context task test validation binding is missing even though task test validation is required before this review ' +
                 `(${formatFullSuiteEvidenceReference('current', currentEvidence)}).`
             ];
         }
@@ -483,7 +483,7 @@ export function getReviewContextFullSuiteValidationViolations(options: {
             `context full-suite enabled flag '${contextEvidence.enabled == null ? 'missing' : String(contextEvidence.enabled)}' does not match workflow-config enabled flag '${String(currentConfig.enabled)}'`
         );
     }
-    if (contextEvidence.command !== currentConfig.command) {
+    if (currentRequiresPreReviewBinding && contextEvidence.command !== currentConfig.command) {
         staleReasons.push(
             `context full-suite command '${contextEvidence.command || 'missing'}' does not match effective task command '${currentConfig.command || 'missing'}'`
         );
@@ -498,10 +498,10 @@ export function getReviewContextFullSuiteValidationViolations(options: {
     }
 
     return [
-        'review context full-suite validation binding is stale ' +
+        'review context task test validation binding is stale ' +
         `(${staleReasons.join('; ')}; ${formatFullSuiteEvidenceReference('context', contextEvidence)}; ` +
         `${currentEvidence ? formatFullSuiteEvidenceReference('current', currentEvidence) : `current workflow-config enabled=${String(currentConfig.enabled)}, placement='${currentConfig.placement}', command='${currentConfig.command || 'missing'}'`}). ` +
-        'Rebuild the review context after the latest full-suite validation evidence before launching the reviewer.'
+        'Rebuild the review context after the latest task test validation evidence before launching the reviewer.'
     ];
 }
 
@@ -558,7 +558,7 @@ export function buildFullSuiteValidationEvidence(options: FullSuiteValidationEvi
             matches_current_compile_gate: null,
             cycle_binding_valid: null,
             mismatch_reason: requiredForReview
-                ? 'Task id is unavailable, so full-suite validation evidence cannot be resolved.'
+                ? 'Task id is unavailable, so task test validation evidence cannot be resolved.'
                 : null
         };
     }
@@ -593,7 +593,7 @@ export function buildFullSuiteValidationEvidence(options: FullSuiteValidationEvi
             matches_current_compile_gate: null,
             cycle_binding_valid: null,
             mismatch_reason: requiredForReview
-                ? 'Full-suite validation evidence artifact is missing.'
+                ? 'Task test validation evidence artifact is missing.'
                 : null
         };
     }
@@ -642,13 +642,13 @@ export function buildFullSuiteValidationEvidence(options: FullSuiteValidationEvi
                 mismatchReasons.push('compile gate cycle');
             }
             if (mismatchReasons.length > 0) {
-                mismatchReason = `Full-suite validation cycle binding does not match the current ${mismatchReasons.join(', ')}.`;
+                mismatchReason = `Task test validation cycle binding does not match the current ${mismatchReasons.join(', ')}.`;
             }
         } else {
             matchesCurrentPreflight = false;
             matchesCurrentCompileGate = false;
             cycleBindingValid = false;
-            mismatchReason = 'Full-suite validation artifact is missing cycle_binding.';
+            mismatchReason = 'Task test validation artifact is missing cycle_binding.';
         }
 
         if (cycleBindingValid && !docsOnlyExemption) {
@@ -747,7 +747,7 @@ export function buildFullSuiteValidationEvidence(options: FullSuiteValidationEvi
             matches_current_compile_gate: null,
             cycle_binding_valid: null,
             mismatch_reason: requiredForReview
-                ? 'Full-suite validation evidence artifact could not be parsed.'
+                ? 'Task test validation evidence artifact could not be parsed.'
                 : null,
             parse_error: error instanceof Error ? error.message : String(error)
         };
@@ -839,7 +839,7 @@ export function buildFullSuiteValidationEvidenceMarkdown(evidence: ReviewContext
     ) {
         lines.push(
             '- Reviewer note: before_completion placement does not require pre-review full-suite evidence; do not demand or run a suite rerun ' +
-            `for this review because completion still enforces full-suite validation later. ${REVIEWER_FOCUSED_VALIDATION_REMINDER}`
+            `for this review because completion still enforces task test validation later. ${REVIEWER_FOCUSED_VALIDATION_REMINDER}`
         );
     }
     if (evidence.mismatch_reason) {

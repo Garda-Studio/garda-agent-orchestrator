@@ -8,12 +8,22 @@ export interface CounterBaseline {
     provenance: string;
     routes: Record<string, Record<string, CounterBudget>>;
     /** Independently measured fixture states; only named route/counter overrides apply. */
-    states?: Record<string, { provenance: string; routes: Record<string, Record<string, CounterBudget>> }>;
+    states?: Record<string, { provenance: string; inherits?: string; routes: Record<string, Record<string, CounterBudget>> }>;
 }
 
 export function counterBudgets(baseline: CounterBaseline, route: string, state?: string): Record<string, CounterBudget> | undefined {
-    const ordinary = baseline.routes[route], measuredState = state ? baseline.states?.[state]?.routes[route] : undefined;
-    return ordinary || measuredState ? { ...ordinary, ...measuredState } : undefined;
+    const layers = [], seen = new Set<string>();
+    for (let id = state; id; id = baseline.states?.[id]?.inherits) {
+        if (seen.has(id)) throw new Error('Counter state inheritance cycle: ' + id);
+        seen.add(id);
+        const layer = baseline.states?.[id];
+        if (!layer) {
+            if (id === state) break; // An unmeasured family still reports missing ordinary routes.
+            throw new Error('Unknown counter parent: ' + id);
+        }
+        if (layer.routes[route]) layers.unshift(layer.routes[route]);
+    }
+    return baseline.routes[route] || layers.length ? Object.assign({}, baseline.routes[route], ...layers) : undefined;
 }
 export interface Distribution { median: number; p95: number; max: number; growthPer100Events: number }
 export interface RouteMetrics {

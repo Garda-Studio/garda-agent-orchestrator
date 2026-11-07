@@ -12,6 +12,15 @@ export interface RuleContractSectionMigration {
     requiredSnippets: readonly string[];
 }
 
+export const COMPILE_TEST_SEPARATION_RULE = 'Do not use test commands here';
+
+/** Existing installed rules remain readable while templates use task test validation wording. */
+export function getRuleContractSnippetAlternatives(snippet: string): readonly string[] {
+    const legacy = 'Do not use full-suite test commands here';
+    return snippet === COMPILE_TEST_SEPARATION_RULE || snippet === legacy
+        ? [COMPILE_TEST_SEPARATION_RULE, legacy] : [snippet];
+}
+
 let _cachedMigrations: readonly RuleContractSectionMigration[] | null = null;
 
 export function getTaskModeRuleSectionMigrations(): readonly RuleContractSectionMigration[] {
@@ -36,7 +45,7 @@ export function getTaskModeRuleSectionMigrations(): readonly RuleContractSection
         requiredSnippets: Object.freeze([
             '### Compile Gate (Mandatory)',
             'must be a compile/build/type-check command',
-            'Do not use full-suite test commands here',
+            COMPILE_TEST_SEPARATION_RULE,
             `${getBundleCliCommand(bn)} gate compile-gate`
         ])
     }),

@@ -130,7 +130,7 @@ export function buildTestFirstExpectedFailureRoute(
             title: 'A runnable changed test is required for expected-red evidence.',
             reason:
                 `TASK.md declares ${TEST_FIRST_EXPECTED_RED_MARKER}, but the current test-only preflight has no concrete changed source. `
-                + 'Materialize and classify the intended test; compile and full-suite remain fail-closed.',
+                + 'Materialize and classify the intended test; compile and task test remain fail-closed.',
             commands: [buildCommand('Classify the materialized task tests', `${options.cliPrefix} gate classify-change`
                 + ` --task-id ${quoteCommandValue(options.taskId)} --changed-files "<task-test-source>" --repo-root "."`)]
         };

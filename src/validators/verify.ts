@@ -15,7 +15,7 @@ import { isPathInsideRoot } from '../core/paths';
 import { getWorkflowConfigPath, isConfiguredCompileGateCommand } from '../core/workflow-config';
 import { getManagedGitignoreEntries } from '../materialization/common';
 import { validateSkillPacks, validateSkillsIndex } from '../runtime/skills';
-import { getTaskModeRuleSectionMigrations } from '../materialization/rule-contracts';
+import { getRuleContractSnippetAlternatives, getTaskModeRuleSectionMigrations } from '../materialization/rule-contracts';
 import { getCompileCommands } from '../gates/compile/compile-gate';
 import {
     PROJECT_COMMAND_PLACEHOLDERS,
@@ -369,6 +369,8 @@ export function detectTaskModeRuleContractViolations(targetRoot: string): string
 
 function getCommandSnippetAlternatives(snippet: string): string[] {
     const normalizedSnippet = String(snippet || '');
+    const wordingAlternatives = getRuleContractSnippetAlternatives(normalizedSnippet);
+    if (wordingAlternatives.length > 1) return [...wordingAlternatives];
     const effectiveBundlePath = getBundleCliCommand();
     if (!normalizedSnippet.includes(effectiveBundlePath)) {
         const legacyBundlePath = getLegacyBundleCliCommand();

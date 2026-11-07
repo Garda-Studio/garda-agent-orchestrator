@@ -417,7 +417,8 @@ function categorizeFile(options: {
     if (SOURCE_FILE_PATTERN.test(options.filePath) || PRODUCTION_PATH_PATTERN.test(options.filePath)) {
         return { category: 'production', reason: 'path is production runtime source' };
     }
-    return { category: 'ambiguous', reason: 'path does not match a frozen remediation delta class' };
+    // Match preflight's generic code fallback: an unfamiliar extension alone cannot force every lane FULL.
+    return { category: 'production', reason: 'reviewable task source uses the generic production fallback' };
 }
 
 function namesTestCode(filePath: string): boolean {

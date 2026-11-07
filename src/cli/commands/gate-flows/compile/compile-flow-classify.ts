@@ -458,6 +458,9 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
         : explicitChangedFilesProvided
         ? 'explicit_changed_files'
         : (options.useStaged ? (includeUntracked ? 'git_staged_plus_untracked' : 'git_staged_only') : 'git_auto');
+    const taskModeEvidenceForClassification = resolvedTaskId
+        ? getTaskModeEvidence(repoRoot, resolvedTaskId, resolvedTaskModePath)
+        : null;
     const ordinaryWorkspaceSnapshot = requestedSplitCheckpointRange
         ? null
         : getWorkspaceSnapshotCached(
@@ -507,9 +510,6 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
         workspaceSnapshot.detection_source,
         workspaceSnapshot.changed_files
     );
-    const taskModeEvidenceForClassification = resolvedTaskId
-        ? getTaskModeEvidence(repoRoot, resolvedTaskId, resolvedTaskModePath)
-        : null;
     const snapshotReviewTriggerPolicy = taskModeEvidenceForClassification?.evidence_status === 'PASS'
         && taskModeEvidenceForClassification.profile_policy_snapshot_status === 'PASS'
         && taskModeEvidenceForClassification.profile_policy_snapshot

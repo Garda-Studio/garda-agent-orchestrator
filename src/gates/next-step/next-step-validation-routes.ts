@@ -119,7 +119,7 @@ export function resolveScopeBudgetGuardDecisionRoute(options: {
                     `${guardReason}. The split-required latch artifact was materialized at ${formatNextStepInlineValue(options.formatArtifactPath(latchResult.artifact_path))}, ` +
                     `but TASK.md status sync failed with outcome ${formatNextStepInlineValue(latchResult.status_sync.outcome)}. ` +
                     `${latchResult.status_sync.error_message ? `${latchResult.status_sync.error_message} ` : ''}` +
-                    'Do not continue parent compile, review, full-suite, completion, or final closeout gates until the latch is repaired.',
+                    'Do not continue parent compile, review, task test validation, completion, or final closeout gates until the latch is repaired.',
                 commands: [],
                 finalReport: null
             }
@@ -136,7 +136,7 @@ export function resolveScopeBudgetGuardDecisionRoute(options: {
                 `${guardReason}. The gate moved this parent task to SPLIT_REQUIRED and materialized latch evidence at ` +
                 `${formatNextStepInlineValue(options.formatArtifactPath(latchResult.artifact_path))}. ` +
                 'Create and link child tasks before continuing; do not shrink or reshape the diff merely to bypass the guard. ' +
-                'Ordinary classify, compile, review, full-suite, completion, and final closeout gates are suppressed for the parent while the latch is active.',
+                'Ordinary classify, compile, review, task test validation, completion, and final closeout gates are suppressed for the parent while the latch is active.',
             commands: [],
             missingArtifacts: [],
             presentArtifacts: options.presentArtifacts,
@@ -241,7 +241,7 @@ export function resolveReviewCycleGuardDecisionRoute(options: {
     const autoSplitEnabled = reviewCycleBlock.auto_split_enabled;
     const continuationDecisionGuidance = continuationAlreadyRecorded
         ? 'A one-shot continuation was already recorded for this task attempt; do not offer or accept another one. Continue by splitting/decomposing the task or choosing an explicit terminal/operator decision.'
-        : 'The configured workflow guard blocks additional compile, review, or full-suite continuation until operator decision. allow_one_more_cycle records task-scoped one-shot runtime evidence only; raise_limits is a permanent repo-local workflow-config change through workflow set.';
+        : 'The configured workflow guard blocks additional compile, review, or task test continuation until operator decision. allow_one_more_cycle records task-scoped one-shot runtime evidence only; raise_limits is a permanent repo-local workflow-config change through workflow set.';
     let splitRequiredLatch: SplitRequiredLatchResult | null = null;
     if (autoSplitEnabled) {
         splitRequiredLatch = options.materializeLatch();
@@ -263,7 +263,7 @@ export function resolveReviewCycleGuardDecisionRoute(options: {
                         `${formatNextStepInlineValue(options.formatArtifactPath(splitRequiredLatch.artifact_path))}, ` +
                         `but TASK.md status sync failed with outcome ${formatNextStepInlineValue(splitRequiredLatch.status_sync.outcome)}. ` +
                         `${splitRequiredLatch.status_sync.error_message ? `${splitRequiredLatch.status_sync.error_message} ` : ''}` +
-                        'Do not continue parent compile, review, full-suite, completion, or final closeout gates until the latch is repaired.',
+                        'Do not continue parent compile, review, task test validation, completion, or final closeout gates until the latch is repaired.',
                     commands: [],
                     reviewCycleBlock,
                     finalReport: null

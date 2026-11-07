@@ -475,18 +475,18 @@ function resolveCompletedFullSuiteRepairWipRestoreRoute(options: {
     return {
             status: 'BLOCKED',
             nextGate: 'restore-full-suite-repair-wip',
-            title: 'Restore suspended full-suite repair WIP before resuming parent.',
+            title: 'Restore suspended task test repair WIP before resuming parent.',
             reason:
-                `All linked full-suite repair children are DONE (${childTaskIds.join(', ')}) and materialized repair evidence is current. ` +
-                'Restore the suspended parent WIP before running parent classify, compile, review, full-suite, completion, or final closeout gates. ' +
+                `All linked task test repair children are DONE (${childTaskIds.join(', ')}) and materialized repair evidence is current. ` +
+                'Restore the suspended parent WIP before running parent classify, compile, review, task test validation, completion, or final closeout gates. ' +
                 'The restore gate validates manifest paths, artifact hashes, stale base, tracked workspace cleanliness, and untracked target conflicts before applying the parent WIP.',
             commands: [
                 buildCommand(
-                    'Dry-run full-suite repair WIP restore',
+                    'Dry-run task test repair WIP restore',
                     `${options.cliPrefix} gate restore-full-suite-repair-wip ${restoreBindingFlags} --manifest-path "${evidence.wip_manifest_path}" --dry-run --repo-root "."`
                 ),
                 buildCommand(
-                    'Restore full-suite repair WIP and resume parent',
+                    'Restore task test repair WIP and resume parent',
                     `${options.cliPrefix} gate restore-full-suite-repair-wip ${restoreBindingFlags} --manifest-path "${evidence.wip_manifest_path}" --repo-root "."`
                 )
             ],
@@ -693,8 +693,8 @@ export function resolveTaskQueueTerminalDecisionRoute(options: {
                 if (latchEvidence.valid && evidence.materialized) {
                     return {
                         status: 'BLOCKED', nextGate: 'child-task',
-                        title: 'Continue the linked full-suite repair task.',
-                        reason: `The authenticated full-suite repair handoff contains one independent child (${repairChildTaskId}). `
+                        title: 'Continue the linked task test repair task.',
+                        reason: `The authenticated task test repair handoff contains one independent child (${repairChildTaskId}). `
                             + 'Parent WIP remains suspended and the repair latch remains active until the child is DONE and parent WIP is restored. '
                             + 'Continue the child, then return to the parent navigator; passing validation is still required before DONE.',
                         commands: [buildContinueChildCommand(options.cliPrefix, { taskId: repairChildTaskId })!],

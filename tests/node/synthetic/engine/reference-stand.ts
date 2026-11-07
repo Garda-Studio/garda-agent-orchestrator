@@ -16,6 +16,7 @@ export interface ReferenceOptions {
     action: 'short' | 'sample' | 'full' | 'sweep' | 'timing' | 'baseline'; report?: string; resume?: string; jobs?: string; seed?: string; only?: string;
     'step-timing'?: boolean; 'machine-busy'?: boolean; 'timing-routes'?: string;
     kind?: string; candidate?: string; reason?: string; release?: string; 'source-commit'?: string; 'expected-sha256'?: string;
+    'format-only'?: boolean;
 }
 function readJson<T>(file: string): T | undefined { try { return JSON.parse(fs.readFileSync(file, 'utf8')) as T; } catch { return undefined; } }
 /** The same source identity is used before work and on resume; dirty source and fixture bytes are included. */
@@ -33,7 +34,8 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
     const root = path.resolve('.'), data = path.join(root, 'tests/node/synthetic');
     if (options.action === 'baseline') {
         const evidence = acceptStandBaseline(data, { kind: options.kind as BaselineKind, candidate: options.candidate || '', reason: options.reason || '',
-            release: options.release || '', sourceCommit: options['source-commit'] || '', expectedSha256: options['expected-sha256'] || '' });
+            release: options.release || '', sourceCommit: options['source-commit'] || '', expectedSha256: options['expected-sha256'] || '',
+            formatOnly: options['format-only'] });
         console.log('Baseline decision: ' + evidence); return true;
     }
     const level = options.action === 'sample' || options.action === 'timing' ? 'short' : options.action;
@@ -172,10 +174,9 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
     }
     const summary = refresh();
     console.log('Reference summary: ' + path.join(output, 'summary.md') + ' ' + summary.verdict);
-    // Short checks are useful on a shared machine, while the report keeps the unproved speed assessment red.
-    // Full/sweep acceptance requires all four pillars. Timing-only is a diagnostic unless a quiet baseline comparison passes.
+    // Short permits inconclusive timing; measured regressions still fail. Timing-only remains a diagnostic.
     const correctnessPassed = options.action === 'timing' || [summary.pillars.navigator_correctness, summary.pillars.stack_independence,
         summary.pillars.review_logic].every(pillar => pillar.verdict === 'PASS') && summary.speed.work_budgets === 'PASS';
     return baselineProblems.length === 0 && checks.every(check => check.status === 'PASS') && !policy.new_findings.length && !policy.stale_known.length
-        && correctnessPassed && (level === 'short' || summary.verdict === 'PASS');
+        && correctnessPassed && (options.action === 'timing' || summary.verdict === 'PASS');
 }

@@ -5,7 +5,7 @@ const path = require('node:path');
 const args = process.argv.slice(2);
 const action = args.shift() || 'short';
 const values = {};
-const flags = new Set(['step-timing', 'machine-busy']);
+const flags = new Set(['step-timing', 'machine-busy', 'format-only']);
 const options = new Set(['report', 'resume', 'jobs', 'seed', 'only', 'timing-routes', 'kind', 'candidate', 'reason', 'release', 'source-commit', 'expected-sha256']);
 try {
     if (!['short', 'sample', 'full', 'sweep', 'timing', 'baseline'].includes(action)) throw new Error('Expected short (sample), full, sweep, timing or baseline');

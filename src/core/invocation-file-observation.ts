@@ -187,6 +187,7 @@ function captureContent(observation: InvocationPathObservation): InvocationFileC
             const digest = createHash('sha256'), buffer = Buffer.allocUnsafe(FILE_HASH_BUFFER_BYTES);
             let total = 0n;
             while (true) {
+                countNextStepWork('visit:invocation_file_read_chunk:' + filePath);
                 const count = fs.readSync(descriptor, buffer, 0, buffer.length, null);
                 if (count === 0) break;
                 if (retained) {

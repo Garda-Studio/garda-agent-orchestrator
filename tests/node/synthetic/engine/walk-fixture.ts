@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
+import type { TaskValidationDeclaration } from '../../../../src/core/task-validation-plan';
 
 /** Project facts belong to the fixture, never to the native navigator or gate implementations. */
 export interface WalkFixtureDescriptor {
@@ -14,6 +15,7 @@ export interface WalkFixtureDescriptor {
     taskTestCommand: string;
     /** Agent-owned declarations, separate from the broad project reference. */
     taskTestInvocations?: Array<{ command: string; targets: string[] }>;
+    taskTestSupport?: TaskValidationDeclaration['support'];
     primarySource: string;
     primaryTest: string;
     taskTitle: string;
@@ -43,7 +45,7 @@ export function seedWalkFixture(root: string, fixture: WalkFixtureDescriptor): v
 export function walkFixtureTemplateKey(fixture: WalkFixtureDescriptor): string {
     return createHash('sha256').update(JSON.stringify({ id: fixture.id, files: fixture.files,
         executableFiles: fixture.executableFiles, compile: fixture.compileCommand, configuredCompile: fixture.configuredCompileCommand, tests: fixture.projectTestCommand,
-        taskTests: fixture.taskTestInvocations, taskTestCommand: fixture.taskTestCommand,
+        taskTests: fixture.taskTestInvocations, taskTestCommand: fixture.taskTestCommand, taskTestSupport: fixture.taskTestSupport,
         title: fixture.taskTitle })).digest('hex');
 }
 

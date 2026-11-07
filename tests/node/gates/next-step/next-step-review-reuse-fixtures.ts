@@ -1336,11 +1336,12 @@ export function seedFullSuiteValidation(
         ? workflowConfig.full_suite_validation as Record<string, unknown>
         : {};
     const placement = String(fullSuiteConfig.placement || 'before_test_review');
+    const command = String(fullSuiteConfig.command || 'npm test');
     writeJson(path.join(reviewsRoot(repoRoot), `${taskId}-full-suite-validation.json`), {
         task_id: taskId,
         status,
         enabled: true,
-        command: 'npm test',
+        command,
         placement,
         required: status === 'SKIPPED' ? false : undefined,
         skip_reason: status === 'SKIPPED' ? 'DOCS_ONLY_SCOPE_NOT_REQUIRED' : undefined,
@@ -1359,7 +1360,7 @@ export function seedFullSuiteValidation(
                 ? 'FULL_SUITE_VALIDATION_SKIPPED'
                 : 'FULL_SUITE_VALIDATION_FAILED',
         status === 'FAILED' ? 'FAIL' : 'PASS',
-        { cycle_binding: cycleBinding, command: 'npm test', placement },
+        { cycle_binding: cycleBinding, command, placement },
         timestampUtc
     );
 }

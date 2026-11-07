@@ -121,6 +121,7 @@ import {
 import { runRecoveryFlowPreflightPipeline } from './recovery-flow-preflight-pipeline';
 import { NativeCaseExecutionUnavailableError } from '../../../../gates/review/native-case-semantics';
 import { ExpectedRedEvidenceError } from '../../../../gates/test-first/expected-red-evidence';
+import { resolveAuthoritativeReviewValidationObligations } from '../../../../gates/review-context/review-context-coverage';
 function isCaseExecutionPrerequisite(error: unknown): boolean {
     return error instanceof NativeCaseExecutionUnavailableError || error instanceof ExpectedRedEvidenceError && error.needsGreen;
 }
@@ -1294,6 +1295,19 @@ export async function runRestartReviewCycleCommand(
                     const laneDecision = preliminaryLaneDecisionByType.get(reviewType);
                     if (!laneDecision) {
                         throw new Error(`Authoritative remediation decision is missing required lane '${reviewType}'.`);
+                    }
+                    // Fresh contexts would immediately become stale when the pending
+                    // selected-case execution changes. Preserve reuse probes, but defer
+                    // new preparation until the shared semantic owner has current GREEN.
+                    if (!laneDecision.reuse_eligible) {
+                        for (const semanticLane of requiredReviewTypes) {
+                            resolveAuthoritativeReviewValidationObligations({
+                                repoRoot, reviewType: semanticLane,
+                                preflight: refreshedPreflight.preflight,
+                                preflightPath: refreshedPreflightPath,
+                                taskModePath: String(previousTaskMode.evidence_path || '').trim() || undefined
+                            });
+                        }
                     }
                     const scopedDiffExpected = buildReviewContextPreflightDiffExpectations(
                         refreshedPreflight.preflight,

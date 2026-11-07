@@ -1,3 +1,5 @@
+import { clearWorkspacePlannedFiles } from '../../core/workspace-planned-files';
+import { getTaskModeEvidence } from '../task-mode/task-mode-evidence';
 import { readInvocationTextFile } from '../../core/invocation-file-observation';
 import { readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
 import { recordedOutOfScopeFollowUpViolations } from '../full-suite/recorded-out-of-scope-follow-ups';
@@ -5,6 +7,8 @@ import { getChangedTestPaths, getExcludedTestPaths, formatFullSuiteTestSelection
 import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_SELECTION } from '../full-suite/task-full-suite-config';
 import { taskTestProcessEvidenceViolations } from '../full-suite/task-test-execution-proof';
 import { navigationQueryForEvents, navigationLatestEvent } from '../../gate-runtime/timeline/task-navigation-query';
+import { readInvocationVerifiedEventIndex } from '../../gate-runtime/timeline/task-events-integrity';
+import { selectVerifiedEvents, verifiedEventPosition } from '../../gate-runtime/timeline/task-verified-event-index';
 import { buildTaskTestSelectionCommand, resolveTestSelectionRoute, resolveOutOfScopeFullSuiteRoute, resolveTaskTestFailureRoute } from './next-step-full-suite-routing';
 import { withInvocationGitReadObservation } from '../../core/invocation-git-observation';
 import { withInvocationReadObservation } from '../../core/invocation-read-observation';
@@ -139,7 +143,8 @@ import {
 } from '../shared/generated-runtime-artifacts';
 import {
     resolveBundleRootForTarget,
-    resolveBundleNameForTarget
+    resolveBundleNameForTarget,
+    UNCONFIGURED_COMPILE_GATE_COMMAND
 } from '../../core/constants';
 import {
     buildDefaultWorkflowConfig,
@@ -456,7 +461,8 @@ import {
     readCurrentGitWorkspaceSnapshot
 } from '../scope/docs-only-delta-readiness';
 import {
-    createWorkspaceSnapshotRequest,
+    createDeferredWorkspaceSnapshotRequest,
+    resolveWorkspaceSnapshotRequest,
     type WorkspaceSnapshotRequest
 } from '../workspace/workspace-snapshot-cache';
 import {
@@ -721,7 +727,10 @@ function addNormalizedReviewTypes(target: Set<string>, value: unknown): void {
 }
 
 function readLatestReviewGateOverrideSkippedReviewTypes(eventsRoot: string, taskId: string): Set<string> {
-    const orderedEvents = readImmutableOrderedTaskEvents(path.join(eventsRoot, `${taskId}.jsonl`)).events;
+    const timelinePath = path.join(eventsRoot, `${taskId}.jsonl`);
+    const indexed = readInvocationVerifiedEventIndex(timelinePath, taskId);
+    const orderedEvents = indexed ? selectVerifiedEvents(indexed, ['REVIEW_GATE_PASSED', 'REVIEW_GATE_PASSED_WITH_OVERRIDE'], { trimmed: true, ordered: true })
+        : readImmutableOrderedTaskEvents(timelinePath).events;
     for (let index = orderedEvents.length - 1; index >= 0; index -= 1) {
         countNextStepWork('visit:next-step:event:674');
         const event = orderedEvents[index];
@@ -832,7 +841,10 @@ function readLatestTaskEventSequence(
     ignoreEvent?: (event: Readonly<Record<string, unknown>>) => boolean
 ): number | null {
     const expectedTypes = new Set(eventTypes.map((eventType) => String(eventType || '').trim().toUpperCase()));
-    const orderedEvents = readImmutableOrderedTaskEvents(path.join(eventsRoot, `${taskId}.jsonl`)).events;
+    const timelinePath = path.join(eventsRoot, `${taskId}.jsonl`);
+    const indexed = readInvocationVerifiedEventIndex(timelinePath, taskId);
+    const orderedEvents = indexed ? selectVerifiedEvents(indexed, [...expectedTypes], { normalized: true, ordered: true })
+        : readImmutableOrderedTaskEvents(timelinePath).events;
     for (let index = orderedEvents.length - 1; index >= 0; index -= 1) {
         countNextStepWork('visit:next-step:event:784');
         const event = orderedEvents[index];
@@ -840,7 +852,9 @@ function readLatestTaskEventSequence(
         if (!expectedTypes.has(eventType)) continue;
         if (ignoreEvent?.(event)) return null;
         const sequence = Number(event.sequence);
-        return Number.isInteger(sequence) ? sequence : index;
+        return Number.isInteger(sequence) ? sequence : indexed
+            ? indexed.ordered === indexed.events ? verifiedEventPosition(event)! : indexed.ordered.indexOf(event)
+            : index;
     }
     return null;
 }
@@ -1373,7 +1387,10 @@ function resolveTimelineBoundReviewDependencyGraph(
     if (!preflight?.effective_review_snapshot) {
         return undefined;
     }
-    const timeline = readImmutableOrderedTaskEvents(path.join(eventsRoot, `${taskId}.jsonl`)).events;
+    const timelinePath = path.join(eventsRoot, `${taskId}.jsonl`);
+    const indexed = readInvocationVerifiedEventIndex(timelinePath, taskId);
+    const timeline = indexed ? selectVerifiedEvents(indexed, ['PREFLIGHT_CLASSIFIED'], { normalized: true, ordered: true })
+        : readImmutableOrderedTaskEvents(timelinePath).events;
     let latestPreflightEvent: (typeof timeline)[number] | undefined;
     for (let index = timeline.length - 1; index >= 0; index -= 1) {
         countNextStepWork('visit:next-step:event:1286');
@@ -2266,7 +2283,7 @@ function getStaleArtifactClasses(text: string, nextGate: string): string[] {
     if (/\bpreflight\b|\bscope drift\b|\bchanged fingerprints?\b/iu.test(text) || nextGate === 'classify-change') add('preflight/scope');
     if (/\brule[- ]?pack\b|\bPOST_PREFLIGHT\b/iu.test(text) || nextGate === 'bind-rule-pack-to-preflight') add('rule-pack binding');
     if (/\bcompile\b/iu.test(text) || nextGate === 'compile-gate') add('compile evidence');
-    if (/\bfull-suite\b/iu.test(text) || nextGate === 'full-suite-validation') add('full-suite evidence');
+    if (/\b(?:full-suite|task test(?: validation)?)\b/iu.test(text) || nextGate === 'full-suite-validation') add('task test evidence');
     if (/\bscoped diff\b/iu.test(text) || nextGate === 'build-scoped-diff') add('scoped diff metadata');
     if (/\breview[- ]?context\b/iu.test(text) || nextGate === 'build-review-context') add('review context');
     if (/\brouting\b|\bREVIEWER_DELEGATION_ROUTED\b/iu.test(text) || nextGate === 'record-review-routing') add('reviewer routing');
@@ -2850,7 +2867,8 @@ function buildPendingNextStepEffectRoute(options: {
 export function resolveNextStepDecisionRoute(
     context: NextStepResolutionContext,
     effects: NextStepEffectController = createNextStepEffectPlanner(),
-    onCloseoutCandidate?: () => void
+    onCloseoutCandidate?: () => void,
+    workspaceRequest?: WorkspaceSnapshotRequest
 ): NextStepResult {
     return measureNextStepPhase('decision', () => {
     const {
@@ -2954,7 +2972,7 @@ export function resolveNextStepDecisionRoute(
                 placement: null,
                 config_path: null,
                 config_source: 'unavailable_workflow_config',
-                note: 'Full-suite validation is unavailable until workflow config validation passes.'
+                note: 'Task test validation is unavailable until workflow config validation passes.'
             },
             review: {
                 required_reviews: [],
@@ -2977,7 +2995,7 @@ export function resolveNextStepDecisionRoute(
             sourceRuntimeStaleness: detectSourceCheckoutRuntimeStaleness(repoRoot)
         });
     }
-    const workspaceSnapshotRequest = createWorkspaceSnapshotRequest(repoRoot);
+    const workspaceSnapshotRequest = resolveWorkspaceSnapshotRequest(repoRoot, workspaceRequest);
     const summary = buildNavigationTaskAuditSummary({
         taskId,
         repoRoot,
@@ -3013,24 +3031,22 @@ export function resolveNextStepDecisionRoute(
     const validationInspection = isTaskQueueDoneStatus(taskEntry?.status || null) ? 'retained_completed' : 'active';
     const parentExecutionSuspended = isTaskQueueSplitRequiredStatus(taskEntry?.status || null)
         || isDecomposedParentTask(taskEntry);
-    const qualityChecklistReadiness = preflight && !parentExecutionSuspended
+    const inspectQualityChecklist = () => preflight && !parentExecutionSuspended
         ? readQualityChecklistReadiness({
-            repoRoot,
-            reviewsRoot,
-            taskId,
-            preflight,
-            preflightPath,
-            preflightSha256,
-            workflowConfig: workflowConfigRecord,
-            inspection: validationInspection,
-            effects
-        })
-        : null;
+            repoRoot, reviewsRoot, taskId, preflight, preflightPath, preflightSha256,
+            workflowConfig: workflowConfigRecord, inspection: validationInspection, effects
+        }) : null;
+    const startupDiagnostic = preflight && taskMode && resolveRulePackStage(rulePack) === 'TASK_ENTRY'
+        && isTaskQueueActiveStatus(taskEntry?.status ?? null) && !isGatePassed(summary, 'review-phase')
+        ? readStartupCycleReadiness(repoRoot, eventsRoot, taskId, taskModePath) : null;
+    const pendingStartupDiagnostic = startupDiagnostic && !startupDiagnostic.ready
+        && (startupDiagnostic.nextGate === 'handshake-diagnostics' || startupDiagnostic.nextGate === 'shell-smoke-preflight');
+    const qualityChecklistReadiness = pendingStartupDiagnostic ? null : inspectQualityChecklist();
     // A pending effect is an unconditional read barrier below. Selection freshness cannot
     // affect that plan; inspect it on the following invocation after the effect has run.
-    const taskFullSuite = effects.pendingPlan()
+    const taskFullSuite = effects.pendingPlan() || pendingStartupDiagnostic
         ? { config: loadFullSuiteValidationConfig(repoRoot), selection: { status: 'missing' as const, command: null, targets: [] } }
-        : loadTaskFullSuiteConfig(repoRoot, taskId);
+        : loadTaskFullSuiteConfig(repoRoot, taskId, null, workspaceSnapshotRequest);
     const fullSuiteConfig = bindFullSuiteValidationBarrier(
         taskFullSuite.config,
         reviewDependencyGraph
@@ -3079,7 +3095,7 @@ export function resolveNextStepDecisionRoute(
         fullSuiteExecutionArtifactAuthenticated = native?.actor === 'gate' && nativeDetails?.artifact_sha256 === artifactHash
             && nativeDetails?.command === readinessArtifacts.fullSuiteValidation.command;
         if (!fullSuiteExecutionArtifactAuthenticated)
-            fullSuiteProcessViolations.push('Task test artifact integrity: authenticated hash or execution binding differs. Rerun full-suite-validation for the selected own tests.');
+            fullSuiteProcessViolations.push('Task test artifact integrity: authenticated hash or execution binding differs. Rerun task-test-validation for the selected own tests.');
     }
     const fullSuiteCurrentArtifactMatchesConfigIdentity = (taskFullSuite.selection.status === 'current' || fullSuiteNotRequiredForCurrentScope) && (!fullSuiteConfig.enabled
         || (
@@ -3146,12 +3162,12 @@ export function resolveNextStepDecisionRoute(
         note: (taskFullSuite.selection.status !== 'current'
             ? 'Project command reference only; this is not the agent\'s task test selection. ' : '')
             + (fullSuiteConfig.enabled && fullSuiteNotRequiredForDocsOnly
-            ? 'Full-suite validation is enabled, but this docs-only scope only requires a NOT_REQUIRED artifact.'
+            ? 'Task test validation is enabled, but this docs-only scope only requires a NOT_REQUIRED artifact.'
             : fullSuiteConfig.enabled && fullSuiteNotRequiredForZeroDiffNoReviewableScope
-            ? 'Full-suite validation is enabled, but this BASELINE_ONLY pre-implementation scope has no reviewable diff and requires audited no-op evidence instead.'
+            ? 'Task test validation is enabled, but this BASELINE_ONLY pre-implementation scope has no reviewable diff and requires audited no-op evidence instead.'
             : fullSuiteConfig.enabled
-            ? 'Full-suite validation is mandatory because the effective workflow config enables it.'
-            : 'Full-suite validation is disabled in the effective workflow config.')
+            ? 'Task test validation is mandatory because the effective workflow config enables it.'
+            : 'Task test validation is disabled in the effective workflow config.')
     };
     const projectMemoryEvidence = getProjectMemoryImpactLifecycleEvidence({
         repoRoot,
@@ -3384,8 +3400,7 @@ export function resolveNextStepDecisionRoute(
             preflight
         }),
         qualityChecklist: qualityChecklistReadiness
-            ? buildNextStepQualityChecklistSummary(qualityChecklistReadiness)
-            : null,
+            ? buildNextStepQualityChecklistSummary(qualityChecklistReadiness) : null,
         auditStatus: summary.status,
         warnings: [] as string[],
         sourceRuntimeStaleness
@@ -3682,11 +3697,11 @@ export function resolveNextStepDecisionRoute(
         if (!repairChildHandoff.decomposition.ready || !repairEvidence?.materialized) {
             const reason = !repairChildHandoff.decomposition.ready
                 ? repairChildHandoff.decomposition.violations.join(' ')
-                : repairEvidence?.reason || 'full-suite repair materialization evidence is missing';
+                : repairEvidence?.reason || 'task test repair materialization evidence is missing';
             return {
                 status: 'BLOCKED',
                 nextGate: 'full-suite-repair-child-handoff',
-                title: 'Complete the linked full-suite repair handoff before executing this child.',
+                title: 'Complete the linked task test repair handoff before executing this child.',
                 reason:
                     `Repair child ${taskId} is linked from parent ${repairChildHandoff.parent_task_id}, but its authenticated ` +
                     `one-or-more-child repair handoff is not current. ${reason} ` +
@@ -3890,6 +3905,17 @@ export function resolveNextStepDecisionRoute(
         return buildDecisionRouteResult(completedCloseoutDecision);
     }
 
+    // Startup diagnostics cannot use workspace facts. Resolve their authenticated prerequisite before Git scope reads.
+    if (pendingStartupDiagnostic && startupDiagnostic) {
+        const startup = startupDiagnostic;
+        if (!startup.ready && (startup.nextGate === 'handshake-diagnostics' || startup.nextGate === 'shell-smoke-preflight')
+            && !readAttachedTaskPlanIntegrityFailure(repoRoot, taskId, taskMode)
+            && !findUnapprovedActiveImplementationOwners(repoRoot, taskId, taskEntries).length) {
+            return buildDecisionRouteResult({ status: 'BLOCKED', nextGate: startup.nextGate,
+                title: startup.title, reason: startup.reason, commands: [buildCommand('Run required startup diagnostic',
+                    startup.nextGate === 'handshake-diagnostics' ? handshakeDiagnosticsCommand : shellSmokePreflightCommand)] });
+        }
+    }
     const docImpactPath = readinessArtifacts.paths.docImpactPath;
     const closeoutTimelineSnapshot = readNextStepCloseoutTimelineSnapshot(eventsRoot, taskId);
     const preflightWorkspaceReadiness = preflight
@@ -3987,7 +4013,26 @@ export function resolveNextStepDecisionRoute(
         })
         : strictPreGuardWorkspaceReadiness;
 
-    const pendingPreflightRefresh = (reviewGateAlreadyPassed
+    // Declared roles refresh the diagnostic prefix too, even when workspace bytes have not changed.
+    const declaredTestRoleRefreshReason = (() => {
+        if (!preflight || (readinessArtifacts.fullSuiteValidation && fullSuiteProcessViolations.length)
+            || taskFullSuite.selection.status !== 'current' || !taskFullSuite.selection.plan) return null;
+        const preflightSnapshot = isPlainRecord(preflight.profile_policy_snapshot) ? preflight.profile_policy_snapshot : {};
+        const snapshot = isPlainRecord(preflightSnapshot.review_trigger_policy) ? preflightSnapshot
+            : isPlainRecord(taskMode?.profile_policy_snapshot) ? taskMode.profile_policy_snapshot : {};
+        if (!isPlainRecord(snapshot.review_trigger_policy)) return null;
+        const policy = snapshot.review_trigger_policy;
+        const patterns = Array.isArray(policy.test_path_regexes) ? policy.test_path_regexes.map(String) : [];
+        const declared = Array.isArray(preflight.declared_test_paths) ? preflight.declared_test_paths.map(String) : [];
+        const isClassifiedTest = createTaskTestScopeMatcher(patterns, normalizeFileRoleBindings(policy.file_roles), declared);
+        const changed = new Set(Array.isArray(preflight.changed_files) ? preflight.changed_files.map(String) : []);
+        if (taskValidationRequiresSemanticReview(taskFullSuite.selection.plan, [...changed], patterns)
+            && !(isPlainRecord(preflight.required_reviews) && preflight.required_reviews.test === true))
+            return 'The task validation mapping requires mandatory test review. Refresh classification to include the test lane.';
+        return taskFullSuite.selection.plan.targets.some(target => changed.has(target.path) && !isClassifiedTest(target.path))
+            ? 'The task declares test sources that the current preflight has not classified as tests. Refresh classification so review lanes and source domains use these task-local roles.' : null;
+    })();
+    const pendingPreflightRefresh = !declaredTestRoleRefreshReason && (reviewGateAlreadyPassed
         ? effectivePreflightWorkspaceReadiness
         : effectiveStrictPreGuardWorkspaceReadiness).ready ? null : readPendingPreflightRefresh(eventsRoot, taskId);
     // A parseable preflight can still have been replaced, even if its scope fields remain current.
@@ -4257,29 +4302,15 @@ export function resolveNextStepDecisionRoute(
             workspaceSnapshotRequest
         })
     });
-    // Bind declared roles before the first run; missing execution is a prerequisite,
-    // while a retained artifact's integrity refusal must keep its specific route.
-    if (preflight && (!readinessArtifacts.fullSuiteValidation || !fullSuiteProcessViolations.length)
-        && taskFullSuite.selection.status === 'current' && taskFullSuite.selection.plan) {
-        const preflightSnapshot = isPlainRecord(preflight.profile_policy_snapshot) ? preflight.profile_policy_snapshot : {};
-        const snapshot = isPlainRecord(preflightSnapshot.review_trigger_policy) ? preflightSnapshot
-            : isPlainRecord(taskMode?.profile_policy_snapshot) ? taskMode.profile_policy_snapshot : {};
-        const policy = isPlainRecord(snapshot.review_trigger_policy) ? snapshot.review_trigger_policy : {};
-        const patterns = Array.isArray(policy.test_path_regexes) ? policy.test_path_regexes.map(String) : [];
-        const declared = Array.isArray(preflight.declared_test_paths) ? preflight.declared_test_paths.map(String) : [];
-        const isClassifiedTest = createTaskTestScopeMatcher(patterns, normalizeFileRoleBindings(policy.file_roles), declared);
-        const changed = new Set(Array.isArray(preflight.changed_files) ? preflight.changed_files.map(String) : []);
-        const missingSemanticReview = taskValidationRequiresSemanticReview(taskFullSuite.selection.plan, [...changed], patterns)
-            && !(isPlainRecord(preflight.required_reviews) && preflight.required_reviews.test === true);
-        if (isPlainRecord(snapshot.review_trigger_policy)
-            && (missingSemanticReview
-                || taskFullSuite.selection.plan.targets.some(target => changed.has(target.path) && !isClassifiedTest(target.path))))
-            return buildDecisionRouteResult({ status: 'BLOCKED', nextGate: 'restart-coherent-cycle',
-                title: 'Bind declared task test roles to the preflight.',
-                reason: missingSemanticReview
-                    ? 'The task validation mapping requires mandatory test review. Refresh classification to include the test lane.'
-                    : 'The task declares test sources that the current preflight has not classified as tests. Refresh classification so review lanes and source domains use these task-local roles.',
-                commands: [buildCommand('Refresh the declared task test roles coherently', startupEvidenceRestartCommand())] });
+    if (declaredTestRoleRefreshReason) {
+        const gate = pendingPreflightRefresh?.nextGate ?? 'classify-change';
+        const command = gate === 'restart-coherent-cycle' ? startupEvidenceRestartCommand()
+            : gate === 'load-rule-pack' ? taskEntryRulePackCommand
+            : gate === 'handshake-diagnostics' ? handshakeDiagnosticsCommand
+            : gate === 'shell-smoke-preflight' ? shellSmokePreflightCommand : optionalSkillRefreshCommand;
+        return buildDecisionRouteResult({ status: 'BLOCKED', nextGate: gate,
+            title: 'Bind declared task test roles to the preflight.', reason: declaredTestRoleRefreshReason,
+            commands: [buildCommand('Refresh the declared task test roles with the ordered diagnostic prefix', command)] });
     }
     const mandatoryOptionalSkillRemediation = getMandatoryOptionalSkillRemediationCommand(
         optionalSkillSelectionSummary,
@@ -4610,8 +4641,7 @@ export function resolveNextStepDecisionRoute(
         const qualityChecklist = preGuardDecision.nextGate === 'classify-change' && qualityChecklistReadiness
             ? buildNextStepQualityChecklistSummary(
                 markQualityChecklistReadinessStaleForWorkspace(qualityChecklistReadiness, preGuardDecision.reason)
-            )
-            : resultBase.qualityChecklist;
+            ) : resultBase.qualityChecklist;
         return buildDecisionRouteResult(preGuardDecision, { qualityChecklist });
     }
 
@@ -4926,7 +4956,7 @@ export function resolveNextStepDecisionRoute(
         return buildDecisionRouteResult(pendingOptionalSkillDecision);
     }
 
-    const fullSuiteCommand = `${cliPrefix} gate full-suite-validation --task-id "${taskId}" --preflight-path "${preflightCommandPath}" --repo-root "."`;
+    const fullSuiteCommand = `${cliPrefix} gate task-test-validation --task-id "${taskId}" --preflight-path "${preflightCommandPath}" --repo-root "."`;
     let auditedNoOpState: {
         required: boolean;
         passed: boolean;
@@ -5048,7 +5078,8 @@ export function resolveNextStepDecisionRoute(
             configPath: fullSuiteSummary.config_path,
             commandText: fullSuiteConfig.command,
             ...selectionRouteOptions,
-            ...(selectedProjectCommand ? { testSelectionReselectCommand: selectionRouteOptions.testSelectionCommand } : {}),
+            ...(selectedProjectCommand || fullSuiteCurrentGateStatus === 'FAIL'
+                ? { testSelectionReselectCommand: selectionRouteOptions.testSelectionCommand } : {}),
             outOfScopeFailure,
             timeoutForecastLine: fullSuiteTimeoutForecastLine,
             command: fullSuiteCommand,
@@ -5143,6 +5174,8 @@ export function resolveNextStepDecisionRoute(
                 }
                 : currentCompileReadiness;
             return resolveNextStepCompileGateRoute({
+                compileCommandUnconfigured: isPlainRecord(workflowConfigRecord?.compile_gate)
+                    && workflowConfigRecord.compile_gate.command === UNCONFIGURED_COMPILE_GATE_COMMAND,
                 planDriftExtraFiles: readLastCompilePlanDriftExtraFiles({
                     repoRoot, reviewsRoot, eventsRoot, taskId, preflight, preflightPath, preflightSha256, taskMode, taskModePath
                 }),
@@ -5225,10 +5258,13 @@ export function resolveNextStepDecisionRoute(
             }
         } catch (error) {
             if (error instanceof ExpectedRedEvidenceError) return buildDecisionRouteResult({
-                status: 'BLOCKED', nextGate: error.needsGreen ? 'test-first-current-green' : 'test-first-expected-red-stale',
+                status: 'BLOCKED', nextGate: error.needsGreen ? 'run-intermediate-command' : 'test-first-expected-red-stale',
                 title: error.needsGreen ? 'Record current GREEN before reviewing the retained RED.'
                     : 'Retained expected-RED cannot support review; choose how to continue.',
-                reason: error.message, commands: []
+                reason: error.message, commands: error.needsGreen ? [buildCommand('Record current task GREEN',
+                    `${cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(taskId)}`
+                    + ' --command-source targeted-test --command "<task-test-command>"'
+                    + ` --preflight-path ${quoteCommandValue(preflightCommandPath)} --repo-root "."`)] : []
             });
             // Non-RED validation errors retain their existing gate recovery routes.
         }
@@ -6281,7 +6317,8 @@ export function resolveNextStepDecisionRoute(
             fullSuiteConfigPath: fullSuiteSummary.config_path,
             fullSuiteCommandText: fullSuiteConfig.command,
             fullSuiteTestSelectionRoute: resolveTestSelectionRoute(selectionRouteOptions) ?? resolveOutOfScopeFullSuiteRoute(outOfScopeFailure)
-                ?? (fullSuiteCurrentGateStatus === 'FAIL' ? resolveTaskTestFailureRoute(fullSuiteCommand, fullSuiteRepairTaskCommand) : null),
+                ?? (fullSuiteCurrentGateStatus === 'FAIL' ? resolveTaskTestFailureRoute(fullSuiteCommand, fullSuiteRepairTaskCommand,
+                    selectionRouteOptions.testSelectionCommand) : null),
             fullSuiteTimeoutForecastLine,
             fullSuiteCommand,
             projectMemoryRequired: projectMemoryEvidence.required,
@@ -6344,7 +6381,7 @@ function resolveNextStepWithEffectController(
     if (!reviewsRoot) {
         throw new Error('ReviewsRoot must resolve inside repo root without symlink or junction escape.');
     }
-    return withNextStepCommandWorkspaceReadSnapshot(() => withTaskTimelineReadSnapshot(eventsRoot, taskId, () => (
+    return withTaskTimelineReadSnapshot(eventsRoot, taskId, () => (
         withReviewArtifactReadBarrier(reviewsRoot, () => (
             withTaskIndexReadSnapshot(reviewsRoot, taskId, () => {
                 const context = createNextStepResolutionContext({
@@ -6354,10 +6391,17 @@ function resolveNextStepWithEffectController(
                     eventsRoot,
                     reviewsRoot
                 });
-                return resolveNextStepDecisionRoute(context, effects, options.onCloseoutCandidate);
+                // A cold CLI must restore the authenticated planned-source view before
+                // binding its workspace generation. Later consumers reuse this native read.
+                const workspaceSnapshotRequest = createDeferredWorkspaceSnapshotRequest(repoRoot, () => {
+                    if (context.taskMode) getTaskModeEvidence(repoRoot, taskId, context.taskModePath);
+                    else clearWorkspacePlannedFiles(repoRoot, taskId);
+                });
+                return withNextStepCommandWorkspaceReadSnapshot(() => resolveNextStepDecisionRoute(
+                    context, effects, options.onCloseoutCandidate, workspaceSnapshotRequest), workspaceSnapshotRequest);
             })
         ))
-    )));
+    ));
 }
 
 function inspectNextStepEffects(options: NextStepPresentationOptions): {

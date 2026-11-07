@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import type { WorkspaceSnapshotRequest } from '../workspace/workspace-snapshot-cache';
 import { resolveWorkflowConfigPath } from '../../core/full-suite-validation-config';
 import { loadFullSuiteValidationConfig, type FullSuiteValidationConfig } from '../../core/full-suite-validation-config';
 import { readDeclaredTaskTestSelection, readReviewedTaskTestSelection, readTaskTestSelection, type CurrentTaskTestSelection } from '../../cli/commands/workflow/workflow-command-task-test-selection';
@@ -15,7 +16,7 @@ export function loadDeclaredTaskTestSelection(repoRoot: string, taskId: string) 
 }
 
 export function loadTaskFullSuiteConfig(repoRoot: string, taskId: string | null | undefined,
-    reviewedPreflightSha256?: string | null): {
+    reviewedPreflightSha256?: string | null, workspaceSnapshotRequest?: WorkspaceSnapshotRequest): {
     config: FullSuiteValidationConfig; selection: CurrentTaskTestSelection;
 } {
     const config = loadFullSuiteValidationConfig(repoRoot);
@@ -27,7 +28,7 @@ export function loadTaskFullSuiteConfig(repoRoot: string, taskId: string | null 
     // Existing review contexts already name their authenticated preflight. Their retained selection
     // needs its task/HEAD/hash binding, not another current-worktree scope calculation.
     const selection = (reviewedPreflightSha256 ? readReviewedTaskTestSelection(roots, taskId || '', reviewedPreflightSha256) : null)
-        ?? readTaskTestSelection(roots, taskId || '');
+        ?? readTaskTestSelection(roots, taskId || '', workspaceSnapshotRequest);
     const reviewed = selection.reviewedPreflight;
     if (selection.status === 'stale' && reviewedPreflightSha256 && reviewed?.sha256 === reviewedPreflightSha256) {
         return { config: { ...config, command: reviewed.command },
@@ -39,4 +40,4 @@ export function loadTaskFullSuiteConfig(repoRoot: string, taskId: string | null 
 }
 
 export const STALE_TASK_TEST_SELECTION = 'The task-scoped test selection is no longer current. Select the current task tests again through the audited workflow test-selection route.';
-export const MISSING_TASK_TEST_SELECTION = 'Select tests for this task before full-suite validation through the audited workflow test-selection route.';
+export const MISSING_TASK_TEST_SELECTION = 'Select tests for this task before task test validation through the audited workflow test-selection route.';

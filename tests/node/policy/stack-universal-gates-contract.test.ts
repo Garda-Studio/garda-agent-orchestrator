@@ -195,8 +195,8 @@ for (const rename of [false, true]) test(`unknown stack literal selection, nativ
         assert.ok(route.commands.some(command => command.command.includes('<command')));
         await f.select(`${f.testCommandPrefix} ${f.targets.join(' ')}`);
         const declaredRoute = quiet(() => resolveNextStep({ repoRoot: f.root, taskId: TASK }));
-        assert.equal(declaredRoute.next_gate, 'restart-coherent-cycle', JSON.stringify(declaredRoute));
-        assert.match(declaredRoute.reason, /declares test sources/u);
+        assert.equal(declaredRoute.next_gate, 'load-rule-pack', JSON.stringify(declaredRoute));
+        assert.match(declaredRoute.commands[0].command, /--stage "TASK_ENTRY"/u);
         assert.equal(fs.existsSync(path.join(f.bundle, `runtime/reviews/${TASK}-full-suite-validation.json`)), false,
             'Role classification must precede the first execution, including a possible failed broad run.');
         await f.run(); assertConsumers(f);

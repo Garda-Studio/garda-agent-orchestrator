@@ -239,6 +239,15 @@ test('a failed required task compile has an executable rerun rather than an N/A 
     assert.doesNotMatch(route.commands[0].command, /--compile-not-applicable/u);
 });
 
+test('an unset project compile offers the declaration before any failed artifact exists', () => {
+    const route = resolveNextStepCompileGateRoute({ compileGatePassed: false, ready: false,
+        compileCommandUnconfigured: true, reason: 'Compile gate evidence missing: T-1-compile-gate.json.',
+        restartTaskModeCommand: 'restart', refreshPreflightCommand: 'refresh', compileCommand: 'garda gate compile-gate' });
+    assert.ok(route);
+    assert.match(route.commands[0].command, /--compile-command "<task-compile-command>"/u);
+    assert.match(route.commands[1].command, /--compile-not-applicable-reason/u);
+});
+
 test('resolveNextStepCompileGateRoute offers the plan-drift override after a plan drift failure', () => {
     const options = {
         compileGatePassed: false,

@@ -33,8 +33,9 @@ export function buildStandSummary(input: SummaryInput) {
     };
     const work = pillars.speed.assessment;
     const timing = input.timing?.verdict ?? (input.quiet && !input.quiet.quiet ? 'INCONCLUSIVE' : input.timingRequested ? 'INCOMPLETE' : 'INCONCLUSIVE');
-    if (pillars.speed.assessment !== 'FAIL' && timing !== 'PASS') {
-        pillars.speed.verdict = 'FAIL'; pillars.speed.assessment = timing;
+    if (pillars.speed.assessment === 'PASS' && timing !== 'PASS') {
+        pillars.speed.verdict = input.level === 'short' && timing === 'INCONCLUSIVE' ? 'PASS' : 'FAIL';
+        pillars.speed.assessment = timing;
         pillars.speed.reasons.push(...(input.quiet?.reasons ?? []), ...(!input.timingRequested ? ['Step timing not requested; quiet-machine comparison remains required'] : []));
     }
     const harnessProblems = [...input.baselineProblems, ...failedChecks(['stand-unit'])];
@@ -65,6 +66,6 @@ export function renderStandSummary(report: ReturnType<typeof buildStandSummary>)
         ...rows.map(row => `| ${row.key} (${row.history}) | ${row.samples_ms.length} | ${row.comparison?.median.baseline_ms ?? 'missing'} / ${row.median_ms ?? 'missing'} | ${row.comparison?.median.delta_ms ?? '—'} / ${row.comparison?.median.delta_percent ?? '—'} | ${row.comparison?.p95.baseline_ms ?? 'missing'} / ${row.p95_ms ?? 'missing'} | ${row.comparison?.p95.delta_ms ?? '—'} / ${row.comparison?.p95.delta_percent ?? '—'} | ${JSON.stringify(row.limits)} | ${row.verdict} | [samples and inputs](timing/${row.raw_manifest}) |`), '',
         ...report.speed.missing_routes.map(key => '- Missing checkpoint: ' + key), '',
         'Raw counters, canonical-byte work, route coverage, review counts/modes and replay commands: [navigator report](walk/navigator-walk.json).', '',
-        'FAIL/INCOMPLETE and FAIL/INCONCLUSIVE do not certify acceptance. A short run covers its documented selection; full and sweep retain their coverage obligations.', ''
+        'Short permits INCONCLUSIVE step timing when work budgets pass; it makes no timing acceptance claim. Full and sweep require complete timing and retain their coverage obligations.', ''
     ].join('\n');
 }

@@ -25,7 +25,7 @@ export function sameAclObject(left: WindowsAclObjectIdentity, right: WindowsAclO
 }
 
 export type WindowsAclBatchEntry = { identity: WindowsAclObjectIdentity; bytes: Buffer };
-const MAX_SIBLINGS = 32;
+const MAX_SIBLINGS = 128;
 
 /** Recognize only complete native records. Keep original ACE bytes, including codepage bytes. */
 export function parseAclEntries(bytes: Buffer, files: readonly string[]): Map<string, Buffer> | null {
@@ -68,15 +68,21 @@ export function aclEvidenceBytes(filePath: string, bytes: Buffer): Buffer {
 function siblings(parent: string): string[] | null {
     // ASCII paths avoid interpreting lossy native-codepage output as a different pathname.
     if (!/^[\x20-\x7e]+$/u.test(parent) || parent === path.parse(parent).root) return null;
-    const directory = fs.opendirSync(parent);
     const result: string[] = [];
-    try {
-        for (let entry = directory.readSync(); entry; entry = directory.readSync()) {
-            if (result.length === MAX_SIBLINGS || !/^[\x20-\x7e]+$/u.test(entry.name)
-                || !entry.isFile() || entry.isSymbolicLink()) return null;
-            result.push(path.join(parent, entry.name));
-        }
-    } finally { directory.closeSync(); }
+    const pending = [parent];
+    while (pending.length) {
+        const current = pending.pop()!;
+        const directory = fs.opendirSync(current);
+        try {
+            for (let entry = directory.readSync(); entry; entry = directory.readSync()) {
+                if (result.length === MAX_SIBLINGS || !/^[\x20-\x7e]+$/u.test(entry.name)
+                    || (!entry.isFile() && !entry.isDirectory()) || entry.isSymbolicLink()) return null;
+                const file = path.join(current, entry.name);
+                result.push(file);
+                if (entry.isDirectory()) pending.push(file);
+            }
+        } finally { directory.closeSync(); }
+    }
     return result.length >= 1 ? result.sort() : null;
 }
 
@@ -89,14 +95,17 @@ export function captureAclPairEvidence(parent: string, requestedFile: string): R
         if (!children || !children.includes(requestedFile)) return declined();
         const files = [parent, ...children];
         stage = 'identity';
-        const identities = new Map(files.map(file => [file, aclObjectIdentity(file)]));
-        // Directory enumeration and object inspection must agree about links and special files.
+        // Only the requested pair can become authority. Sibling names/types frame native
+        // output; their object identities and ACL verdicts are never retained or reused.
+        const identities = new Map([parent, requestedFile].map(file => [file, aclObjectIdentity(file)]));
         if ((identities.get(parent)!.mode & 0o170000n) !== 0o040000n
-            || children.some(file => (identities.get(file)!.mode & 0o170000n) !== 0o100000n)) return declined();
+            || (identities.get(requestedFile)!.mode & 0o170000n) !== 0o100000n) return declined();
         stage = 'native-read';
         countNextStepWork('acl_batch_probe:initial:' + parent);
         const result = childProcess.spawnSync(path.join(getWindowsSystemDirectory(), 'icacls.exe'), [parent, '/T'],
-            { maxBuffer: 256 * 1024, timeout: 1_000, windowsHide: true });
+            // Up to 129 native ACL records include path-width indentation on every ACE.
+            // A 256 KiB truncation forced redundant individual probes on a second child.
+            { maxBuffer: 1024 * 1024, timeout: 1_000, windowsHide: true });
         if (result.error || result.status !== 0 || !Buffer.isBuffer(result.stdout)) return declined();
         stage = 'output';
         const entries = parseAclEntries(result.stdout, files), afterFiles = siblings(parent);
@@ -105,10 +114,9 @@ export function captureAclPairEvidence(parent: string, requestedFile: string): R
         if (!afterFiles || children.length !== afterFiles.length || children.some((file, index) => file !== afterFiles[index])) return declined();
         stage = 'current-identity';
         const batch = new Map<string, WindowsAclBatchEntry>();
-        for (const file of files) {
-            const identity = identities.get(file)!;
+        for (const [file, identity] of identities) {
             if (!sameAclObject(identity, aclObjectIdentity(file))) return declined();
-            if (file === parent || file === requestedFile) batch.set(file, { identity, bytes: entries.get(file)! });
+            batch.set(file, { identity, bytes: entries.get(file)! });
         }
         return batch;
     } catch { return declined(); } // Unsupported/partial acquisition retains the individual native reader.

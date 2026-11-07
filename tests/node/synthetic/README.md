@@ -44,10 +44,10 @@ Coverage, review counts/FULL/DELTA/economy, counter anomalies, outcome counts an
 remain in `walk/`, stage logs, `policy.json` and `timing/`. The parent refreshes during long scenarios and prints a
 30-second heartbeat. A worker crash, unfinished stage or absent detail report cannot become a pillar PASS.
 
-Speed has two independent assessments: deterministic **work budgets** and **step timing**. Speed PASS requires both,
-including complete checkpoint coverage. A normal short run leaves timing `INCONCLUSIVE` and Speed `FAIL`: it proves only
-the executed checks. Its exit status permits omitted/inconclusive timing; full/sweep exit successfully only with all four
-pillars PASS. Never present a partial selection, an unreserved-machine diagnostic or an empty baseline as acceptance.
+Speed has two independent assessments: deterministic **work budgets** and **step timing**. Short permits timing
+`INCONCLUSIVE` (omitted or busy-machine measurement) when work budgets pass; its Speed verdict and exit status agree.
+This makes no timing acceptance claim. Measured timing failures still fail short. Full/sweep require both assessments
+to pass, including complete checkpoint coverage. A partial selection or an empty baseline never proves timing acceptance.
 
 ## Step timing on a reserved machine
 
@@ -112,6 +112,10 @@ updates cannot raise/remove existing subprocess ceilings. A timing-manifest chan
 also needs its own reason. Evidence under `baseline-decisions/` retains the previous and accepted JSON, hashes, reason,
 release and commit; it is written before replacement. Review and commit that evidence with the proposed baseline.
 A red report never invokes this command, and raising a budget to hide a red result is not an acceptable decision.
+
+`--format-only` records serialization repairs through the same baseline command and durable receipt. The candidate
+must retain every existing JSON value; it cannot introduce timing samples, change limits or accept a measurement.
+This also keeps an unmeasured timing placeholder sealed across a CRLF-to-LF checkout.
 
 Code lives in `scripts/node-foundation/synthetic/`:
 
@@ -225,6 +229,13 @@ rename control. Compile and test commands start unconfigured; the agent attempts
 `UNKNOWN_GATE_OBLIGATIONS` requires actual native routes, including RED, two targets, checklist, focused
 validation, reviews, follow-up and completion. Unknown-stack refusal is never a declared successful handoff.
 The product contract and source-derived route inventory remain separate acceptance checks.
+
+The short opaque tour preserves its original TDD test bytes through the finding fix, like the independent product
+contract: code FULL then code DELTA, followed by security/refactor/test FULL once each (five launches total).
+The runner obtains implementation files from its manifest; unused `--implementation` operands are omitted, while
+the task plan declares the data-to-target mapping. Native RED/GREEN use identical explicit case IDs; the runner's
+receipt and execution oracle retain pre/post implementation hashes. Initial test-role refresh uses the existing
+ordered diagnostic prefix without task re-entry, and missing current GREEN has an executable navigator route.
 
 The small runner contract suite is `synthetic-stack-fixtures.test.ts`. Negative controls include no-op,
 ignored selectors, wrong module/filter, stale XML, exit zero with zero cases, skipped cases, dropped second

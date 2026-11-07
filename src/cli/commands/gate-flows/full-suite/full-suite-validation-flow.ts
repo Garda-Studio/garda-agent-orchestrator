@@ -163,7 +163,15 @@ export async function runFullSuiteValidationCommand(
     const eventsRoot = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events'));
     fs.mkdirSync(reviewsRoot, { recursive: true });
     const artifactPath = path.join(reviewsRoot, `${taskId}-full-suite-validation.json`);
-    const outputArtifactPath = path.join(reviewsRoot, `${taskId}-full-suite-output.log`);
+    const timelineEntries = readTaskTimelineJsonlEntries(path.join(eventsRoot, `${taskId}.jsonl`));
+    const defaultOutputPath = path.join(reviewsRoot, `${taskId}-full-suite-output.log`);
+    const retainedFailureOutput = timelineEntries.some(entry => entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED'
+        && entry.record.outcome === 'FAIL' && entry.record.actor === 'gate' && isPlainRecord(entry.record.details)
+        && typeof entry.record.details.output_artifact_path === 'string'
+        && path.resolve(repoRoot, entry.record.details.output_artifact_path) === defaultOutputPath);
+    // A retained failure still owns its raw bytes. Neither execution nor PASS cleanup may overwrite them.
+    const outputArtifactPath = retainedFailureOutput
+        ? path.join(reviewsRoot, `${taskId}-full-suite-output-${randomUUID()}.log`) : defaultOutputPath;
     const changedFiles = Array.isArray(preflight.changed_files)
         ? preflight.changed_files.map((entry) => String(entry || '').trim()).filter(Boolean)
         : [];
@@ -292,7 +300,7 @@ export async function runFullSuiteValidationCommand(
         })
         : null;
     // A mutable old artifact cannot promote itself into new authenticated execution authority.
-    const retainedNative = reboundResult ? [...readTaskTimelineJsonlEntries(path.join(eventsRoot, `${taskId}.jsonl`))].reverse()
+    const retainedNative = reboundResult ? [...timelineEntries].reverse()
         .find(entry => /^FULL_SUITE_VALIDATION_(?:PASSED|WARNED|FAILED|SKIPPED)$/u.test(String(entry.record?.event_type)))?.record : null;
     const retainedDetails = isPlainRecord(retainedNative?.details) ? retainedNative.details : null;
     if (reboundResult && commandContract && retainedNative?.actor === 'gate'

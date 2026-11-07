@@ -106,6 +106,7 @@ import {
     readCurrentTaskSummary
 } from './compile-flow-shared-evidence';
 import { loadTaskFullSuiteConfig } from '../../../../gates/full-suite/task-full-suite-config';
+import { taskCompileApplicability } from '../../../../gates/compile/task-compile-applicability';
 import { readValidationEventSnapshot } from '../../../../gates/project-validation/attempt-evidence';
 import {
     evaluateGateFlowOptionalSkillSelection,
@@ -165,8 +166,9 @@ export async function runCompileGateCommand(options: CompileGateCommandOptions):
 
     let resolvedCommandsPath: string | null = null;
     let compileCommands: string[] = [];
-    let compileCommandSource: 'workflow_config' | 'unconfigured' | 'task_local' = 'unconfigured';
+    let compileCommandSource: 'workflow_config' | 'unconfigured' | 'task_local' | 'docs_only' = 'unconfigured';
     let compileDeclaration: ReturnType<typeof taskCompileDeclaration> = null;
+    let compileApplicability: ReturnType<typeof taskCompileApplicability> | null = null;
     let compileWorkflowConfigPath: string | null = null;
     let resolvedPreflightPath: string | null = null;
     let preflightHash: string | null = null;
@@ -200,47 +202,6 @@ export async function runCompileGateCommand(options: CompileGateCommandOptions):
     let workflowConfigBaselineForCompile: Record<string, string | null> | null = null;
 
     try {
-        const fullSuiteCommand = readConfiguredFullSuiteCommandForCompileGate(repoRoot);
-        const configuredCompileGateCommand = readConfiguredCompileGateCommandForCompileGate(repoRoot);
-        compileWorkflowConfigPath = configuredCompileGateCommand.configPath;
-        compileDeclaration = taskCompileDeclaration(options.compileCommand, options.compileNotApplicableReason,
-            configuredCompileGateCommand.command);
-        if (!compileDeclaration && !configuredCompileGateCommand.command) {
-            const history: Readonly<Record<string, unknown>>[] = [];
-            const integrity = inspectTaskEventFile(path.join(orchestratorRoot, 'runtime/task-events', `${resolvedTaskId}.jsonl`),
-                resolvedTaskId, { onIntegrityEvent: event => { history.push(event); } });
-            if (integrity.status === 'PASS' || integrity.status === 'PASS_WITH_LEGACY_PREFIX')
-                compileDeclaration = retainedTaskCompileDeclaration(history, configuredCompileGateCommand.command);
-        }
-        const command = compileDeclaration?.kind === 'command' ? compileDeclaration.command : configuredCompileGateCommand.command;
-        if (compileDeclaration?.kind === 'not_applicable') {
-            compileCommandSource = 'task_local';
-        } else if (command) {
-            compileCommandSource = compileDeclaration ? 'task_local' : 'workflow_config';
-            validateCompileGateCommand(command, compileDeclaration ? 'task-local declaration' : configuredCompileGateCommand.configPath, {
-                fullSuiteCommand,
-                allowFullTestCompileCommand,
-                allowFullTestCompileCommandReason
-            });
-            const taskFullSuite = loadTaskFullSuiteConfig(repoRoot, resolvedTaskId);
-            if (taskFullSuite.selection.status === 'current' && taskFullSuite.config.command !== fullSuiteCommand) {
-                validateCompileGateCommand(command, configuredCompileGateCommand.configPath, {
-                    fullSuiteCommand: taskFullSuite.config.command,
-                    allowFullTestCompileCommand,
-                    allowFullTestCompileCommandReason
-                });
-            }
-            compileCommands = [command];
-        } else {
-            compileCommands = [];
-            compileCommandSource = 'unconfigured';
-            exitCode = EXIT_GATE_FAILURE;
-            exceptionMessage = buildUnconfiguredCompileGateCommandMessage(
-                repoRoot,
-                configuredCompileGateCommand.configPath,
-                resolvedTaskId
-            );
-        }
         const sharedPreflight = await runCompileFlowPreflightPipeline({
             repoRoot,
             orchestratorRoot,
@@ -322,6 +283,54 @@ export async function runCompileGateCommand(options: CompileGateCommandOptions):
         if (!exceptionMessage && timelineReadiness.violations.length > 0) {
             exitCode = EXIT_GATE_FAILURE;
             exceptionMessage = timelineReadiness.violations.join(' ');
+        }
+        const fullSuiteCommand = readConfiguredFullSuiteCommandForCompileGate(repoRoot);
+        const configuredCompileGateCommand = readConfiguredCompileGateCommandForCompileGate(repoRoot);
+        compileWorkflowConfigPath = configuredCompileGateCommand.configPath;
+        compileApplicability = taskCompileApplicability({ repoRoot, preflight: preflightContext.preflight,
+            changedFiles: workspaceSnapshot.changed_files, gitChangeClassification: workspaceSnapshot.git_change_classification });
+        compileDeclaration = taskCompileDeclaration(options.compileCommand, options.compileNotApplicableReason,
+            configuredCompileGateCommand.command);
+        if (!compileDeclaration && compileApplicability.kind === 'not_applicable') {
+            compileDeclaration = { kind: 'not_applicable', reason: compileApplicability.reason };
+        }
+        if (!compileDeclaration && !configuredCompileGateCommand.command) {
+            const history: Readonly<Record<string, unknown>>[] = [];
+            const integrity = inspectTaskEventFile(path.join(orchestratorRoot, 'runtime/task-events', `${resolvedTaskId}.jsonl`),
+                resolvedTaskId, { onIntegrityEvent: event => { history.push(event); } });
+            if (integrity.status === 'PASS' || integrity.status === 'PASS_WITH_LEGACY_PREFIX')
+                compileDeclaration = retainedTaskCompileDeclaration(history, configuredCompileGateCommand.command);
+        }
+        const command = compileDeclaration?.kind === 'command' ? compileDeclaration.command : configuredCompileGateCommand.command;
+        if (compileDeclaration?.kind === 'not_applicable') {
+            compileCommandSource = compileApplicability.kind === 'not_applicable' ? 'docs_only' : 'task_local';
+            compileApplicability = { kind: 'not_applicable', reason: compileDeclaration.reason };
+        } else if (command) {
+            compileCommandSource = compileDeclaration ? 'task_local' : 'workflow_config';
+            if (compileDeclaration) compileApplicability = { kind: 'applicable', reason: 'A task-local compile command was explicitly declared.' };
+            validateCompileGateCommand(command, compileDeclaration ? 'task-local declaration' : configuredCompileGateCommand.configPath, {
+                fullSuiteCommand,
+                allowFullTestCompileCommand,
+                allowFullTestCompileCommandReason
+            });
+            const taskFullSuite = loadTaskFullSuiteConfig(repoRoot, resolvedTaskId);
+            if (taskFullSuite.selection.status === 'current' && taskFullSuite.config.command !== fullSuiteCommand) {
+                validateCompileGateCommand(command, configuredCompileGateCommand.configPath, {
+                    fullSuiteCommand: taskFullSuite.config.command,
+                    allowFullTestCompileCommand,
+                    allowFullTestCompileCommandReason
+                });
+            }
+            compileCommands = [command];
+        } else {
+            compileCommands = [];
+            compileCommandSource = 'unconfigured';
+            exitCode = EXIT_GATE_FAILURE;
+            exceptionMessage = buildUnconfiguredCompileGateCommandMessage(
+                repoRoot,
+                configuredCompileGateCommand.configPath,
+                resolvedTaskId
+            );
         }
         if (!exceptionMessage && compileDeclaration?.kind === 'not_applicable') {
             // Producer-time inspection only: a new applicability declaration cannot erase
@@ -453,25 +462,27 @@ export async function runCompileGateCommand(options: CompileGateCommandOptions):
                 changed_files_count: preflightContext.changed_files.length,
                 changed_lines_total: preflightContext.changed_lines_total
             });
-            compileOutputInitialized = true;
+            if (compileCommands.length > 0) {
+                compileOutputInitialized = true;
 
-            const compileExecution = await executeCompileCommands({
-                commands: compileCommands,
-                repoRoot
-            });
-            compileOutputLines.push(...compileExecution.outputLines);
-            compileOutputChunks.push(...compileExecution.outputChunks);
-            compileCommandAudits.push(...compileExecution.commandAudits);
-            warningCount = compileExecution.warningCount;
-            errorCount = compileExecution.errorCount;
-            selectedCommandProfile = compileExecution.selectedCommandProfile;
-            selectedCommandIndex = compileExecution.selectedCommandIndex;
-            selectedInvocationIndex = compileExecution.selectedInvocationIndex;
-            selectedInvocationExecutable = compileExecution.selectedInvocationExecutable;
-            invocationExecutions = compileExecution.invocationExecutions;
-            if (compileExecution.exceptionMessage) {
-                exitCode = compileExecution.exitCode;
-                exceptionMessage = compileExecution.exceptionMessage;
+                const compileExecution = await executeCompileCommands({
+                    commands: compileCommands,
+                    repoRoot
+                });
+                compileOutputLines.push(...compileExecution.outputLines);
+                compileOutputChunks.push(...compileExecution.outputChunks);
+                compileCommandAudits.push(...compileExecution.commandAudits);
+                warningCount = compileExecution.warningCount;
+                errorCount = compileExecution.errorCount;
+                selectedCommandProfile = compileExecution.selectedCommandProfile;
+                selectedCommandIndex = compileExecution.selectedCommandIndex;
+                selectedInvocationIndex = compileExecution.selectedInvocationIndex;
+                selectedInvocationExecutable = compileExecution.selectedInvocationExecutable;
+                invocationExecutions = compileExecution.invocationExecutions;
+                if (compileExecution.exceptionMessage) {
+                    exitCode = compileExecution.exitCode;
+                    exceptionMessage = compileExecution.exceptionMessage;
+                }
             }
         }
         if (!exceptionMessage) {
@@ -565,6 +576,7 @@ export async function runCompileGateCommand(options: CompileGateCommandOptions):
         workflow_config_path: normalizeOptionalPath(compileWorkflowConfigPath),
         compile_command_source: compileCommandSource,
         ...(compileDeclaration ? { compile_declaration: compileDeclaration } : {}),
+        compile_applicability: compileApplicability,
         compile_commands: compileCommands,
         compile_command: compileCommands.length > 0 ? compileCommands[0] : null,
         preflight_path: normalizeOptionalPath(resolvedPreflightPath),

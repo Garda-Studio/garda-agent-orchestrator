@@ -17,6 +17,7 @@ import { BOUNDARY_COVERAGE_WALK_SCENARIOS } from './walk-boundary-coverage-scena
 import { OWNER_COVERAGE_WALK_SCENARIOS } from './walk-owner-coverage-scenarios';
 import { PUBLICATION_COVERAGE_WALK_SCENARIOS } from './walk-publication-coverage-scenarios';
 import { ROUTE_CLOSURE_WALK_SCENARIOS } from './walk-route-closure-scenarios';
+import { narrowLegacyFailure } from './walk-legacy-task-contract';
 
 const SOURCE_EDIT: WalkEdit = { path: 'src/app.ts', append: 'export const changed = true;\n' };
 const TEST_EDIT: WalkEdit = { path: 'tests/app.test.ts', append: '// covered\n' };
@@ -210,6 +211,14 @@ export const WALK_SCENARIOS: readonly WalkScenario[] = [
         expectedReviews: { code: 1, security: 1, refactor: 1, test: 1 }
     },
     {
+        // This edited leaf is outside NODE_WALK_FIXTURE's auth-case matrix evidence.
+        // Keep already-passed security/refactor lanes while the failed test reviews its delta.
+        id: 'leaf-test-fix-keeps-security-refactor', counterState: 'leaf-test-review-reuse', edits: BASE_EDITS, requiredLanes: ['security', 'refactor'],
+        failures: { test: 1 }, fix: [TEST_FIX],
+        expectedModes: ['code:FULL', 'security:FULL', 'refactor:FULL', 'test:FULL', 'test:DELTA'],
+        expectedReviews: { code: 1, security: 1, refactor: 1, test: 2 }
+    },
+    {
         id: 'test-failed-fixed-in-test', edits: BASE_EDITS, failures: { test: 1 }, fix: [TEST_FIX],
         expectedModes: ['code:FULL', 'test:FULL', 'test:DELTA'], expectedReviews: { code: 1, test: 2 }
     },
@@ -293,10 +302,10 @@ export const WALK_SCENARIOS: readonly WalkScenario[] = [
         id: 'compile-fails-once', edits: BASE_EDITS, disturbances: [{ kind: 'fail-compile' }],
         expectedModes: ['code:FULL', 'test:FULL'], expectedReviews: { code: 1, test: 1 }, expectedFailingGates: ['compile-gate']
     },
-    {
+    narrowLegacyFailure({
         id: 'full-suite-fails-once', edits: BASE_EDITS, disturbances: [{ kind: 'fail-full-suite' }],
         expectedModes: ['code:FULL', 'test:FULL'], expectedReviews: { code: 1, test: 1 }, expectedFailingGates: ['full-suite-validation']
-    },
+    }),
     {
         id: 'finished-commands-repeat', edits: BASE_EDITS,
         disturbances: [{ kind: 'repeat-command', gate: 'compile-gate' }, { kind: 'repeat-command', gate: 'record-review-result' }],

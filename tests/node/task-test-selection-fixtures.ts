@@ -19,6 +19,8 @@ import { fileSha256 } from '../../src/gate-runtime/hash';
 import { runEnterTaskMode, seedInitAnswers, seedTaskQueue, writeBalancedProfilesConfig } from './cli/commands/gate-test-seed-helpers';
 import { parseCanonicalActiveTaskQueue, replaceTaskMdTableCell } from '../../src/core/task-md-table';
 
+export const FIXTURE_TASK_TEST_COMMAND = 'node --test tests/fixture-task-validation.test.cjs';
+
 /** A started-task fixture represents an active queue row, as native task entry would publish it. */
 export function activateStartedFixtureTask(repoRoot: string, taskId: string): void {
     const queuePath = path.join(repoRoot, 'TASK.md');
@@ -94,11 +96,13 @@ export function selectConfiguredTaskTests(repoRoot: string, taskId: string, pref
     // Routing/receipt fixtures use stub project commands. Declare their concrete regression
     // input and symbolic entrypoint just as an agent must under the generic contract.
     if (!targets.length) {
-        // Prefer the real test/script input already used by this fixture's command.
+        // A command entrypoint is not itself a regression test. Only choose test
+        // sources here; wrappers need a separate target and explicit mapping.
         for (const token of parseCommandChain(config.command).flat().slice(1)) {
             const candidate = path.relative(repoRoot, path.resolve(repoRoot, token)).replace(/\\/gu, '/');
             if (!candidate.startsWith('../') && !path.isAbsolute(candidate)
-                && fs.existsSync(path.join(repoRoot, candidate)) && fs.statSync(path.join(repoRoot, candidate)).isFile())
+                && fs.existsSync(path.join(repoRoot, candidate)) && fs.statSync(path.join(repoRoot, candidate)).isFile()
+                && getChangedTestPaths(repoRoot, [candidate]).includes(candidate))
                 targets.push(candidate);
         }
     }

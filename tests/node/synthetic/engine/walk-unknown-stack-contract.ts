@@ -27,26 +27,36 @@ export function unknownStackGateTour(renamed = false): WalkScenario {
         for (const key of ['firstArgv', 'secondArgv', 'allArgv'] as const)
             manifest.technologies[0][key] = manifest.technologies[0][key].map(rename);
     }
+    // The runner resolves implementation through its manifest, not these unused argv annotations.
+    // Keep runnable inputs (tests/data/runner) current across RED/GREEN; the execution oracle binds source hashes.
+    for (const key of ['firstArgv', 'secondArgv', 'allArgv'] as const) {
+        const argv = manifest.technologies[0][key];
+        manifest.technologies[0][key] = argv.filter((arg, index) => arg !== '--implementation' && argv[index - 1] !== '--implementation');
+    }
     const base = stackScenario(manifest, 7, 'generic', true);
     const invocations = stackInvocations(manifest, 8);
     const fixture = stackFixture(manifest, 'generic', invocations);
+    fixture.taskTestSupport = manifest.helpers.map(file => ({ path: file, role: 'fixture', targets: invocations.flatMap(run => run.targets) }));
     if (renamed) fixture.files = Object.fromEntries(Object.entries(fixture.files).map(([file, bytes]) => [rename(file), bytes]));
     const broad = fixture.projectTestCommand;
     fixture.configuredCompileCommand = '__COMPILE_GATE_COMMAND_UNCONFIGURED__';
     fixture.projectTestCommand = '__FULL_SUITE_COMMAND_UNCONFIGURED__';
-    let broadFailed = false;
+    let broadFailed = false, implemented = false;
     return {
         ...base, fixture, id: 'stack-unknown-quartz-a7-generic-gate-tour' + (renamed ? '-renamed' : ''),
-        failures: { test: 1 }, findingDescription: 'The two opaque targets need focused boundary coverage.',
-        fix: manifest.suites.map(suite => ({ path: suite.target, append: '# focused foreign-partner assertion\n' })),
-        expectedReviews: { code: 1, security: 1, refactor: 1, test: 2 },
-        expectedModes: ['code:FULL', 'security:FULL', 'refactor:FULL', 'test:FULL', 'test:DELTA'],
+        counterState: 'stack-fixture-unknown-quartz-gate-tour', reselectAfterFailure: true,
+        failures: { code: 1 }, findingDescription: 'The opaque implementation needs a focused foreign-partner guard.',
+        // Keep the TDD tests intact, as in the independent contract tour; the small code fix needs code DELTA.
+        fix: [{ path: manifest.suites[0].source, append: '# focused foreign-partner guard\nreject partner-key replacement before exposing totals\n' }],
+        expectedReviews: { code: 2, security: 1, refactor: 1, test: 1 },
+        expectedModes: ['code:FULL', 'code:DELTA', 'security:FULL', 'refactor:FULL', 'test:FULL'],
         expectedGates: [...new Set(Object.values(UNKNOWN_GATE_OBLIGATIONS).flat())],
-        get testSelectionCommand() { return broadFailed ? invocations.map(run => run.command).join(' && ') : broad; },
+        get testSelectionCommand() { return !implemented || broadFailed ? invocations.map(run => run.command).join(' && ') : broad; },
         expectedFailingGates: ['full-suite-validation', 'record-review-result'],
-        configure: root => { broadFailed = false; base.configure?.(root); },
+        configure: root => { broadFailed = false; implemented = false; base.configure?.(root); },
         prepare: async (root, steps, run) => {
             await base.prepare?.(root, steps, run);
+            if (steps.at(-1)?.gate === 'implementation' && steps.some(step => step.gate === 'test-first-expected-failure')) implemented = true;
             if (steps.at(-1)?.gate === 'full-suite-validation' && steps.at(-1)?.exitCode) broadFailed = true;
         },
         inspectResult: (root, result) => {
@@ -65,7 +75,14 @@ export function unknownStackGateTour(renamed = false): WalkScenario {
                 assert.equal(check.testSha256, passed.testSha256, 'RED/GREEN use identical test bytes');
                 assert.notEqual(check.sourceSha256, passed.sourceSha256, 'RED precedes implementation');
             }
-            const finding = result.steps.find(step => step.gate === 'record-review-result' && /--review-type\s+"test"/u.test(step.command ?? ''));
+            const finding = result.steps.find(step => step.gate === 'record-review-result' && /--review-type\s+"code"/u.test(step.command ?? ''));
+            const restart = result.events.findIndex(event => event.type === 'REVIEW_CYCLE_RESTARTED');
+            const failedCode = result.events.findIndex(event => event.type === 'REVIEW_RECORDED'
+                && event.details.review_type === 'code');
+            assert.ok(restart > failedCode && failedCode >= 0);
+            assert.equal(result.events.slice(failedCode + 1, restart).filter(event =>
+                event.type === 'REVIEW_PHASE_STARTED').length, 0,
+            'Restart defers fresh contexts until selected-case GREEN; it must not prepare stale contexts twice');
             assert.ok(finding && result.steps.some(step => step.index > finding.index && (step.gate === 'run-intermediate-command'
                 || step.preparation?.some(action => action.command.startsWith('run-intermediate-command ')))), 'Focused validation after the finding');
             assert.match(fs.readFileSync(path.join(root, 'TASK.md'), 'utf8'), /Resolve recorded out-of-scope test failures/u);

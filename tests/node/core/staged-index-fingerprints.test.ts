@@ -46,13 +46,11 @@ describe('core/staged-index-fingerprints', () => {
         }
     });
 
-    it('returns no staged fingerprints outside a Git worktree', () => {
+    it('rejects nonempty staged authority outside a Git worktree', () => {
         const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-staged-index-no-repo-'));
         try {
-            assert.deepEqual(
-                [...readStagedBlobFingerprints(repoRoot, ['src/missing.ts'])],
-                []
-            );
+            assert.throws(() => readStagedBlobFingerprints(repoRoot, ['src/missing.ts']), /git .*ls-files.*failed/u);
+            assert.deepEqual([...readStagedBlobFingerprints(repoRoot, [])], []);
         } finally {
             fs.rmSync(repoRoot, { recursive: true, force: true });
         }

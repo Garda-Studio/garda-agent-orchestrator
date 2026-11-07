@@ -1986,14 +1986,6 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
             assert.ok(validation.every(entry => entry.validation_binding?.snapshot_sha256 === currentPreflightSha256));
         };
         for (const [reviewType] of reviewTypes) {
-            if (reviewType === 'test') {
-                await assert.rejects(() => runBuildReviewContextCommand({ repoRoot, reviewType, depth: 2, preflightPath,
-                    outputPath: path.join(reviewsRoot, `${taskId}-${reviewType}-review-context.json`) }),
-                /ReviewType 'test' is blocked until upstream reviews pass for the current cycle: code/u);
-                const { contract } = buildDeclaredReviewCoverageContract({ reviewType, repoRoot, preflight, preflightPath });
-                assertCurrentSemanticCoverage(reviewType, contract);
-                continue;
-            }
             const build = await runBuildReviewContextCommand({
                 repoRoot,
                 reviewType,
@@ -2004,11 +1996,15 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
             const context = JSON.parse(fs.readFileSync(path.join(reviewsRoot, `${taskId}-${reviewType}-review-context.json`), 'utf8')) as {
                 coverage_contract: ReviewCoverageContract;
             };
-            const semantic = reviewType === 'code';
+            const semantic = reviewType === 'test';
             assert.equal(build.reusedReviewEvidence, !semantic, `${reviewType}: ${build.outputLines.join('\n')}`);
             assert.ok(build.outputLines.includes(`ReviewReuseDecision: ${semantic ? 'rejected' : 'accepted'}`));
             if (semantic) {
                 assertCurrentSemanticCoverage(reviewType, context.coverage_contract);
+                const { contract } = buildDeclaredReviewCoverageContract({ reviewType, repoRoot, preflight, preflightPath });
+                assertCurrentSemanticCoverage(reviewType, contract);
+            } else {
+                assert.equal(context.coverage_contract.contract_sha256, priorCoverage.get(reviewType));
             }
         }
 

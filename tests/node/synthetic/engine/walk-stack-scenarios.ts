@@ -84,6 +84,13 @@ export function stackScenario(manifest: StackManifest, archetype: number, mode: 
         id: `stack-${manifest.id}-a${archetype}-${mode}`, fixture, taskTitle: task.criteria,
         ...([1, 6].includes(archetype) && STACK_COUNTER_STATE_IDS.has('stack-fixture-' + manifest.id + '-a1-a6')
             ? { counterState: 'stack-fixture-' + manifest.id + '-a1-a6' } : {}),
+        ...(archetype === 3 && ['polyglot-maven-ts', 'cmake'].includes(manifest.id)
+            ? { counterState: manifest.id === 'cmake' ? 'stack-fixture-cmake-planning' : 'stack-fixture-polyglot-maven-ts-a3' } : {}),
+        ...(archetype === 5 ? { counterState: 'task-test-failure-repair' } : {}),
+        ...(archetype === 6 && ['go', 'cmake', 'polyglot-python-go'].includes(manifest.id)
+            ? { counterState: 'stack-retained-broad-failure' } : {}),
+        ...(archetype === 8
+            ? { counterState: manifest.id === 'cmake' ? 'stack-four-lane-cmake-task' : 'stack-four-lane-task' } : {}),
         taskNotes: `Acceptance: ${task.criteria}${archetype === 7 ? ' Test-first: expected-red.' : ''}`,
         edits: archetype === 4 ? [{ path: 'docs/guide.md', append: 'Partner identity is checked before order totals are exposed.\n' }]
             : archetype === 2 || archetype === 7 ? testEdits : [...sourceEdits, ...testEdits],
@@ -144,10 +151,13 @@ export function stackScenario(manifest: StackManifest, archetype: number, mode: 
                 assert.equal(executions.filter(record => record.purpose === 'broad').length, archetype === 6 ? 1 : 0, 'Only A6 has one deliberate broad attempt');
             }
             if (archetype === 5 || archetype === 7) {
+                assert.ok(executions.some(record => record.purpose === 'own' && record.exitCode !== 0));
                 for (const invocation of invocations) {
                     const own = executions.filter(record => record.purpose === 'own' && record.technology === invocation.technology);
-                    assert.ok(own.findIndex(record => record.exitCode !== 0) >= 0);
-                    assert.ok(own.findIndex(record => record.exitCode === 0) > own.findIndex(record => record.exitCode !== 0), 'FAILED/RED precedes GREEN');
+                    const failedAt = own.findIndex(record => record.exitCode !== 0);
+                    // A5 short-circuits after the first failed invocation; A7 explicitly runs RED for each.
+                    if (archetype === 7) assert.ok(failedAt >= 0);
+                    assert.ok(own.findIndex(record => record.exitCode === 0) > failedAt, 'FAILED/RED precedes GREEN');
                     if (archetype === 7) assert.notEqual(own[0].checks[0].sourceSha256, own.at(-1)!.checks[0].sourceSha256, 'RED is bound to pre-implementation source');
                 }
             }
@@ -189,8 +199,9 @@ export const STACK_REVIEW_VARIANTS: readonly WalkScenario[] = STACK_MANIFESTS.fi
         const suite = manifest.suites[0];
         return [
             { ...base, id: base.id + '-test-fix', failures: { test: 1 },
+                ...(manifest.id !== 'unknown-quartz' ? { counterState: 'matrix-test-review-reuse' } : {}),
                 fix: [stackTestEdit(suite, 8, ' focused foreign-partner case')],
-                expectedReviews: { code: 1, security: 1, refactor: 1, test: 2 }, expectedModes: [...initial, 'test:DELTA'] },
+                expectedReviews: { code: 1, security: 2, refactor: 1, test: 2 }, expectedModes: [...initial, 'security:DELTA', 'test:DELTA'] },
             { ...base, id: base.id + '-protected-fix', failures: { test: 1 },
                 edits: [...base.edits, { path: 'security/partner-guard' + path.extname(suite.source), append: suite.comment + ' Partner authorization boundary\n' }],
                 fix: [{ path: 'security/partner-guard' + path.extname(suite.source), append: suite.comment + ' Reject replaced partner authority\n' }],

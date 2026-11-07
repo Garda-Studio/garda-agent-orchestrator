@@ -65,15 +65,7 @@ export function readCompleteReviewTimelineEvidence(eventsRoot: string, taskId: s
     const file = path.join(eventsRoot, `${taskId}.jsonl`);
     const indexed = readInvocationVerifiedEventIndex(file, taskId);
     if (indexed) {
-        let latestCompileSequence: number | null = null;
-        for (const event of indexed.byType.COMPILE_GATE_PASSED ?? []) {
-            countNextStepWork('visit:review_evidence_compile_candidate');
-            // The index coerces legacy event types; the original boundary requires a string.
-            if (event.event_type !== 'COMPILE_GATE_PASSED') continue;
-            const sequence = getTimelineEventTaskSequence(event);
-            if (sequence != null) latestCompileSequence = Math.max(latestCompileSequence ?? 0, sequence);
-        }
-        return { events: indexed.events, latestCompileSequence };
+        return { events: indexed.events, latestCompileSequence: indexed.latestCompileSequence };
     }
     const events: ReviewReuseTelemetryEventLike[] = [];
     let latestCompileSequence: number | null = null;

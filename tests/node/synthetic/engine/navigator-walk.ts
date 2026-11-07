@@ -1,3 +1,4 @@
+import { isPlainRecord } from '../../../../src/core/records';
 import './walk-route-observer';
 import { NODE_WALK_FIXTURE, seedWalkFixture, COMPILE_FAILURE_FLAG, FULL_SUITE_FAILURE_FLAG, type WalkFixtureDescriptor } from './walk-fixture';
 import { STACK_COUNTER_STATE_IDS } from './walk-stack-fixtures';
@@ -77,6 +78,8 @@ export interface WalkScenario {
     /** Extra independent oracle, evaluated before the disposable repository is removed. */
     inspectResult?: (repoRoot: string, result: WalkResult) => void;
     preferredOutOfScopeRepair?: boolean;
+    /** The agent knows its failed opaque command was broad and chooses the offered reselection. */
+    reselectAfterFailure?: boolean;
     id: string;
     testSelectionCommand?: string;
     /** Named fixture state with separately measured budgets; never an exemption from growth checks. */
@@ -560,14 +563,76 @@ export function isWalkEffectReinspection(error: unknown): boolean {
 /** A fixture's calibration applies only after native admission, never from its scenario label alone. */
 export function admittedCounterState(state: string | undefined, events: WalkResult['events'], taskId = WALK_TASK_ID,
     parentEvents: WalkResult['events'] = [], declaredRecipeAdmitted = false): string | undefined {
+    if (state === 'stack-decomposition-planning') return taskId === WALK_TASK_ID && events.some(event =>
+        event.type === 'TASK_MODE_ENTERED' && event.details.task_profile === 'strict'
+        && typeof event.details.planned_source_visibility_sha256 === 'string'
+        && /^[a-f0-9]{64}$/u.test(event.details.planned_source_visibility_sha256)) ? state : undefined;
+    if (state === 'matrix-test-review-reuse' && !events.some(event =>
+        event.type === 'PREFLIGHT_CLASSIFIED' && event.details.changed_files_count !== 0))
+        return events.some(event => event.type === 'TASK_MODE_ENTERED' && event.details.task_profile === 'balanced'
+            && event.details.profile_policy_snapshot_required === true
+            && typeof event.details.profile_policy_snapshot_hash === 'string'
+            && /^[a-f0-9]{64}$/u.test(event.details.profile_policy_snapshot_hash)
+            && typeof event.details.planned_source_visibility_sha256 === 'string'
+            && /^[a-f0-9]{64}$/u.test(event.details.planned_source_visibility_sha256)) ? state : undefined;
+    if (state === 'leaf-test-review-reuse' || state === 'matrix-test-review-reuse'
+        || state === 'stack-four-lane-task' || state === 'stack-four-lane-cmake-task') {
+        const admitted = events.some(event => {
+        const required = event.details.required_reviews;
+        return event.type === 'PREFLIGHT_CLASSIFIED' && isPlainRecord(required)
+            && ['code', 'security', 'refactor', 'test'].every(lane => required[lane] === true);
+        });
+        return admitted ? state === 'stack-four-lane-cmake-task' ? 'stack-four-lane-task' : state
+            : state === 'stack-four-lane-cmake-task' && events.some(event => event.type === 'TASK_MODE_ENTERED')
+                ? 'stack-fixture-cmake-planning' : undefined;
+    }
+    if (state === 'task-test-failure-repair') {
+        const failure = events.findIndex(event => event.type === 'FULL_SUITE_VALIDATION_FAILED'
+            && event.details.status === 'FAILED' && typeof event.details.exit_code === 'number'
+            && event.details.exit_code !== 0);
+        return failure >= 0 && events.slice(0, failure).some(event => event.type === 'COMPILE_GATE_PASSED')
+            ? state : undefined;
+    }
+    if (state === 'stack-retained-broad-failure' || state === 'full-suite-out-of-scope-narrow') {
+        const failure = events.findIndex(event => event.type === 'FULL_SUITE_VALIDATION_FAILED'
+            && event.details.status === 'FAILED' && typeof event.details.output_artifact_path === 'string');
+        return failure >= 0 && events.slice(failure + 1).some(event => event.type === 'TASK_TEST_SELECTION_RECORDED')
+            ? 'stack-retained-broad-failure' : undefined;
+    }
+    if (state === 'stack-fixture-unknown-quartz-gate-tour'
+        && events.some(event => event.type === 'FULL_SUITE_VALIDATION_FAILED'
+            && event.details.status === 'FAILED' && typeof event.details.output_artifact_path === 'string')
+        && events.some(event => event.type === 'OUT_OF_SCOPE_FOLLOW_UP_MATERIALIZED'
+            && Array.isArray(event.details.bindings) && event.details.bindings.length > 0)) {
+        return 'retained-task-test-failure';
+    }
+    if (state === 'task-local-expected-red') return events.some(event =>
+        event.type === 'TEST_FIRST_EXPECTED_FAILURE_RECORDED'
+        || event.type === 'PREFLIGHT_CLASSIFIED' && Number(event.details.changed_files_count) > 0
+            && isPlainRecord(event.details.required_reviews) && event.details.required_reviews.test === true
+            && event.details.required_reviews.code === false
+            && typeof event.details.scope_sha256 === 'string' && /^[a-f0-9]{64}$/u.test(event.details.scope_sha256))
+        ? state : undefined;
+    const stackChild = state === 'stack-four-lane-native-child-tree' || state === 'stack-five-lane-native-child-tree';
+    const taskRepairChild = state === 'task-local-full-suite-child-tree';
+    if (taskRepairChild && taskId === WALK_TASK_ID
+        && events.some(event => event.type === 'FULL_SUITE_VALIDATION_FAILED' && event.details.status === 'FAILED')
+        && events.some(event => event.type === 'TASK_TEST_SELECTION_RECORDED'
+            && isPlainRecord(event.details.task_test_selection_authority)
+            && isPlainRecord(event.details.task_test_selection_authority.validation_plan))) return state;
+    const authorityState = stackChild ? 'native-child-tree' : taskRepairChild ? 'full-suite-child-tree'
+        : state === 'task-local-expected-red' ? 'test-first-recorded-red' : state;
     if (state && STACK_COUNTER_STATE_IDS.has(state)) return events.some(event => event.type === 'TASK_MODE_ENTERED') ? state : undefined;
     // A recipe is admitted by workflow set before task entry, rather than by a task timeline event.
-    if (state === 'declared-recipe-reviewed' || state === 'declared-recipe-docs-only') return declaredRecipeAdmitted ? state : undefined;
+    if (state === 'declared-recipe-reviewed' || state === 'declared-recipe-docs-only'
+        || state === 'declared-recipe-task-local-reviewed' || state === 'declared-recipe-task-local-docs-only')
+        return declaredRecipeAdmitted ? state : undefined;
     // Inspecting a not-yet-entered child already authenticates its admitted parent's evidence.
     // Its own TASK_MODE_ENTERED is later; it is not the boundary that introduces these inputs.
-    const parentAdmission = state === 'native-child-tree' ? 'STRICT_DECOMPOSITION_DECISION_RECORDED'
-        : state === 'full-suite-child-tree' ? 'FULL_SUITE_REPAIR_TASK_MATERIALIZED' : undefined;
+    const parentAdmission = authorityState === 'native-child-tree' ? 'STRICT_DECOMPOSITION_DECISION_RECORDED'
+        : authorityState === 'full-suite-child-tree' ? 'FULL_SUITE_REPAIR_TASK_MATERIALIZED' : undefined;
     if (taskId !== WALK_TASK_ID && parentAdmission && parentEvents.some(event => event.type === parentAdmission)) return state;
+    if ((stackChild || taskRepairChild) && taskId !== WALK_TASK_ID) return undefined; // A real parent handoff is mandatory.
     const admission: Record<string, string> = {
         'test-selection-module': 'TASK_MODE_ENTERED',
         'test-first-recorded-red': 'TEST_FIRST_EXPECTED_FAILURE_RECORDED',
@@ -577,7 +642,7 @@ export function admittedCounterState(state: string | undefined, events: WalkResu
         'native-child-tree': taskId === WALK_TASK_ID ? 'STRICT_DECOMPOSITION_DECISION_RECORDED' : 'TASK_MODE_ENTERED',
         'full-suite-child-tree': taskId === WALK_TASK_ID ? 'FULL_SUITE_REPAIR_TASK_MATERIALIZED' : 'TASK_MODE_ENTERED'
     };
-    return state && admission[state] && events.some(event => event.type === admission[state]) ? state : undefined;
+    return state && authorityState && admission[authorityState] && events.some(event => event.type === admission[authorityState]) ? state : undefined;
 }
 
 function takeDisturbance<K extends WalkDisturbance['kind']>(
@@ -794,6 +859,11 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
             command = result.commands.find(entry => entry.command.includes('materialize-full-suite-repair-task'))?.command ?? command;
             result.next_gate = 'materialize-full-suite-repair-task';
         }
+        if (context.scenario.reselectAfterFailure && result.next_gate === 'implementation'
+            && context.steps.some(step => step.gate === 'full-suite-validation' && step.exitCode)) {
+            const selection = result.commands.find(entry => entry.command.includes('workflow set') && (entry.command.includes('--task-test-command') || entry.command.includes('--full-suite-command')));
+            if (selection) { command = selection.command; result.next_gate = 'task-test-selection'; }
+        }
         const lane = command ? argumentValue(command, '--review-type') : '';
         if (command) {
             const fixture = context.scenario.fixture ?? NODE_WALK_FIXTURE;
@@ -804,6 +874,11 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
             const filled = splitCommandLine(command);
             if (filled.some(arg => Object.hasOwn(substitutions, arg)))
                 command = filled.map(arg => JSON.stringify(substitutions[arg] ?? arg)).join(' ');
+            const execution = splitCommandLine(command);
+            if (execution.includes('run-intermediate-command') && execution.includes('--command') && !execution.includes('--selected-case')) {
+                execution.push(...fixture.cases.flatMap(claim => ['--selected-case', JSON.stringify(claim)]));
+                command = execution.map(arg => JSON.stringify(arg)).join(' ');
+            }
             if (result.next_gate === 'task-test-selection') {
                 command = command.replace('<task behavior and regression relationships>',
                     context.scenario.taskTitle ?? (context.scenario.fixture ?? NODE_WALK_FIXTURE).selectionReason
@@ -814,7 +889,7 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
                 const fixture = context.scenario.fixture ?? NODE_WALK_FIXTURE;
                 const selected = context.scenario.testSelectionCommand
                     ?? fixture.taskTestCommand;
-                args[args.indexOf('--full-suite-command') + 1] = selected;
+                args[args.findIndex(arg => arg === '--task-test-command' || arg === '--full-suite-command') + 1] = selected;
                 if (context.scenario.selectionTargets) {
                     for (let i = args.length - 2; i >= 0; i--) if (args[i] === '--focused-required-test-path') args.splice(i, 2);
                     args.push(...context.scenario.selectionTargets.flatMap(target => ['--focused-required-test-path', target]));
@@ -827,7 +902,7 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
                     const invocation = own >= 0 && own < descriptor.invocations.length ? own : 0;
                     return { path: target, invocation, entrypoint: descriptor.invocations[invocation].executable,
                         reason: `${taskId}: this entrypoint verifies the declared task behavior for ${target}.` };
-                }) };
+                }), ...(fixture.taskTestSupport ? { support: fixture.taskTestSupport } : {}) };
                 args.push('--task-test-plan', JSON.stringify(declaration));
                 command = args.map(arg => JSON.stringify(arg)).join(' ');
             }

@@ -577,7 +577,7 @@ function collectFailureFileRefs(outputLines: string[]): string[] {
             continue;
         }
         const fileRefMatch = line.match(/\b(?:at|in|file)\s+(.+?):\d+(?::\d+)?(?:\s|$)/u)
-            ?? line.match(/(?:at\s+|in\s+|file\s+)?([^\s:()[\]]+\.[^\s:()[\]]+)[\s:(\]]/u);
+            ?? line.match(/(?:at\s+|in\s+|file\s+)?([^\s:()[\]"'{},]+\.[^\s:()[\]"'{},]+)[\s:(\]]/u);
         // A log timestamp, version or dotted identifier is no file: require a path separator or a source extension.
         if (fileRefMatch && isPathLikeFailureRef(fileRefMatch[1])) {
             failureFileRefs.push(normalizePath(fileRefMatch[1]));

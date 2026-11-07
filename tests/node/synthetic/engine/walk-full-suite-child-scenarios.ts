@@ -6,6 +6,8 @@ import { runHumanCommitCommand } from '../../../../src/cli/commands/gates';
 import { runGit } from '../../cli/commands/gate-test-helpers';
 import { COVERAGE_WALK_SCENARIOS } from './walk-coverage-scenarios';
 import type { WalkScenario } from './navigator-walk';
+import { legacyRepairFixture } from './walk-legacy-task-contract';
+import { NODE_WALK_FIXTURE } from './walk-fixture';
 
 const TASK = 'T-WALK', BUNDLE = 'garda-agent-orchestrator';
 const LANES = ['code', 'security', 'performance', 'test'];
@@ -16,10 +18,11 @@ function repairScenario(escapeChildScope = false, failParentValidation = false):
     // A timeout repair needs one linked child; fault variants retain two independent scopes.
     const childFiles = CHILD_FILES.slice(0, escapeChildScope || failParentValidation ? 2 : 1);
     const timeout = COVERAGE_WALK_SCENARIOS.find(scenario => scenario.id === 'coverage-full-suite-timeout')!;
+    const childFixture = legacyRepairFixture(CHILD_FILES[0], CHILD_FILES[1], 'timeout repair terminates');
     let currentTask = TASK, materialized = false, restored = false;
     const implemented = new Set<string>(), committed = new Set<string>();
     return {
-        ...timeout, id: 'coverage-full-suite-' + (escapeChildScope ? 'child-scope-escape' : 'wip-restoration'), counterState: 'full-suite-child-tree',
+        ...timeout, id: 'coverage-full-suite-' + (escapeChildScope ? 'child-scope-escape' : 'wip-restoration'), counterState: 'task-local-full-suite-child-tree',
         expectedBlockedGate: undefined, expectedGuidance: undefined,
         expectedGates: ['restore-full-suite-repair-wip', 'parent-audit'],
         expectedReviews: { code: childFiles.length + 1, security: childFiles.length, performance: childFiles.length, test: childFiles.length + 1 },
@@ -36,6 +39,17 @@ function repairScenario(escapeChildScope = false, failParentValidation = false):
             expectedFailingGates: ['full-suite-validation', 'parent-audit']
         } : {}),
         inspectTask: () => currentTask,
+        get fixture() { return currentTask === TASK ? NODE_WALK_FIXTURE : childFixture; },
+        get taskTitle() { return currentTask === TASK ? 'Change the status renderer' : 'tests/timeout-repair.test.cjs verifies the terminating command in scripts/full-suite-check.cjs'; },
+        get selectionTargets() { return currentTask === TASK ? ['tests/app.test.ts'] : ['tests/timeout-repair.test.cjs']; },
+        get testSelectionCommand() { return currentTask === TASK ? 'node scripts/full-suite-check.cjs' : childFixture.taskTestCommand; },
+        setup: root => {
+            fs.writeFileSync(path.join(root, 'tests/timeout-repair.test.cjs'),
+                'const test = require("node:test"), assert = require("node:assert/strict"), fs = require("node:fs");\n'
+                + 'test("timeout repair terminates", () => assert.doesNotMatch(fs.readFileSync("scripts/full-suite-check.cjs", "utf8"), /setTimeout/));\n');
+            runGit(root, ['add', 'tests/timeout-repair.test.cjs']);
+            runGit(root, ['commit', '-qm', 'Seed the repair child regression target']);
+        },
         prepare: async (root, steps, run) => {
             if (!steps.length) {
                 currentTask = TASK; materialized = false; restored = false; implemented.clear(); committed.clear();
@@ -105,7 +119,7 @@ function repairScenario(escapeChildScope = false, failParentValidation = false):
                 ? (failParentValidation ? 'if (require("node:fs").existsSync(".git/walk-fail-parent-validation")) process.exit(1);\n' : '')
                     + 'console.log("Full suite timeout repaired.");\n'
                 : 'const test = require("node:test"), assert = require("node:assert/strict"), fs = require("node:fs");\n'
-                    + 'test("timeout repair terminates", () => assert.doesNotMatch(fs.readFileSync("scripts/full-suite-check.cjs", "utf8"), /setTimeout/));\n');
+                    + 'test("timeout repair terminates", () => { const source = fs.readFileSync("scripts/full-suite-check.cjs", "utf8"); assert.doesNotMatch(source, /setTimeout/); assert.match(source, /Full suite timeout repaired/); });\n');
             implemented.add(currentTask); return true;
         }
     };

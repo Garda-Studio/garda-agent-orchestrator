@@ -46,7 +46,7 @@ import {
 } from '../../core/review-execution-policy';
 import { resolveCompiledReviewDependencyGraphFromPreflight } from '../../core/review-dependency-graph';
 import { normalizeReviewCycleGuardConfig } from '../../core/review-cycle-guard';
-import { getTaskCycleStatusSnapshot, type TaskCycleStatusSnapshot } from '../../validators';
+import { getTaskCycleStatusSnapshot, readTaskCommitGuard, type TaskCycleStatusSnapshot } from '../../validators';
 import {
     buildUnavailableRequiredReviewTrustSummary,
     type EvidenceArtifact,
@@ -917,7 +917,7 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
     }
 
     const getCommitPresentation = reportValue('commit-presentation', () => {
-    const commitGuardEnabled = getWorkspaceStatusSnapshot().enforceNoAutoCommit === true;
+    const commitGuardEnabled = (lazyReports ? readTaskCommitGuard(repoRoot) : getWorkspaceStatusSnapshot().enforceNoAutoCommit) === true;
     const committableChangedFiles = resolveCommittableChangedFiles(repoRoot, workspaceSnapshotRequest);
     const rawCommitCandidateChangedFiles = committableChangedFiles == null
         ? changedFiles.filter((changedFile) => (countNextStepWork('visit:task-audit-summary:864'), !isLocalControlPlaneCommitPath(changedFile)))

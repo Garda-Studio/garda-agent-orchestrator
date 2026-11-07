@@ -1,3 +1,4 @@
+import type { EffectiveReviewSnapshot } from '../policy/effective-review-snapshot';
 import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { inspectValidationCommand, literalValidationValues, type ValidationCommandDescriptor, type ValidationCommandPurpose } from './validation-command-contract';
@@ -233,7 +234,7 @@ export function buildTaskValidationPlan(command: string, sources: readonly { pat
 
 /** Pure projection of authenticated retained facts; consumers never rediscover the stack. */
 export function taskValidationProcessViolations(plan: TaskValidationPlan, value: unknown, expected: 'pass' | 'failure' = 'pass'): string[] {
-    const refuse = (reason: string) => [`Task test process integrity: ${reason} Select current own tests and rerun full-suite-validation.`];
+    const refuse = (reason: string) => [`Task test process integrity: ${reason} Select current own tests and rerun task-test-validation.`];
     if (plan.binding && (!text(plan.binding.workspace_root) || !Number.isFinite(Date.parse(plan.binding.selected_at))))
         return refuse('invalid selected worktree or selection chronology.');
     if (!isPlainRecord(value) || value.schema_version !== 1 || value.selection_sha256 !== validationDigest(plan)
@@ -276,4 +277,29 @@ export function reusableTaskValidationPlan(current: TaskValidationPlan, retained
     });
     return isDeepStrictEqual(identity(current as unknown as Record<string, unknown>, current.binding),
         identity(retained, retained.binding)) ? retained as unknown as TaskValidationPlan : undefined;
+}
+
+/** Shared ownership of case meaning: mandatory test, otherwise capable code. */
+export function taskValidationSemanticReviewLanes(snapshotLanes: EffectiveReviewSnapshot['lanes']): Array<'code' | 'test'> {
+    const required = snapshotLanes.filter(lane => lane.definition.built_in
+        && (lane.id === 'code' || lane.id === 'test') && lane.selection === 'required');
+    // Case meaning belongs to test review. Code is the fallback for frozen policies
+    // without mandatory test review; binding both repeats code after test-only validation.
+    const testLane = required.find(lane => lane.id === 'test');
+    const lanes = testLane ? [testLane] : required;
+    const incapable = lanes.filter(lane => !lane.profile.capability_enabled).map(lane => lane.id);
+    if (lanes.length === 0 || incapable.length > 0) {
+        // Name the exact lanes and remedy; otherwise next-step can only repeat the failing command.
+        throw new Error('Declared validation requires capable mandatory code or test review lanes'
+            + (incapable.length > 0
+                ? `; capability disabled: ${incapable.join(', ')}. Install a matching review skill `
+                    + '(the baseline `test-review` skill covers test; `garda init` restores it if missing), then run '
+                    + `\`garda review-capabilities enable ${incapable.join(' ')}\`; the task's frozen review policy only `
+                    + 'includes the lane after task mode is entered again.'
+                : '. Task/validation contract conflict: the frozen task policy selects no mandatory code/test lane '
+                    + '(docs-only rules suppress both), but case-bearing validation requires independent semantic review. '
+                    + 'Ask the operator to resolve the task scope or validation contract, then reset the task and enter it again. '
+                    + 'Changing the profile alone cannot override docs-only scope rules.'));
+    }
+    return lanes.map(lane => lane.id as 'code' | 'test').sort();
 }

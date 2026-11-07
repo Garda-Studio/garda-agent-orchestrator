@@ -1,3 +1,5 @@
+import { admittedCounterState } from './engine/navigator-walk';
+import { counterBudgets, type CounterBaseline } from './engine/walk-metrics';
 import './engine/walk-route-observer';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -49,7 +51,7 @@ test('every timing checkpoint names an executable scenario and every required fa
         assert.ok(manifest.checkpoints.some(checkpoint => checkpoint.key.startsWith(family + '/')), family);
     }
 });
-test('four pillars remain red while incomplete; omitted/busy timing cannot become a Speed PASS', () => {
+test('short permits inconclusive timing while full and measured timing failures stay red', () => {
     const running = buildStandSummary({ ...summaryInput(), final: false, walk: undefined });
     assert.equal(running.state, 'running');
     assert.ok(Object.values(running.pillars).every(pillar => pillar.verdict === 'FAIL'));
@@ -57,11 +59,20 @@ test('four pillars remain red while incomplete; omitted/busy timing cannot becom
     assert.equal(report.pillars.navigator_correctness.verdict, 'PASS');
     assert.equal(report.pillars.stack_independence.verdict, 'PASS');
     assert.equal(report.pillars.review_logic.verdict, 'PASS');
-    assert.equal(report.pillars.speed.verdict, 'FAIL');
+    assert.equal(report.pillars.speed.verdict, 'PASS');
+    assert.equal(report.verdict, 'PASS');
     assert.equal(report.speed.step_timing, 'INCONCLUSIVE');
     const busy = buildStandSummary({ ...summaryInput(), timingRequested: true,
         quiet: { quiet: false, duration_ms: 30000, host_cpu_percent: 40, heavy_processes: ['node'], reasons: ['machine busy'] } });
     assert.match(renderStandSummary(busy), /machine busy/u);
+    assert.equal(busy.verdict, 'PASS');
+    assert.equal(busy.pillars.speed.assessment, 'INCONCLUSIVE');
+    for (const level of ['full', 'sweep']) {
+        assert.equal(buildStandSummary({ ...summaryInput(), level }).pillars.speed.verdict, 'FAIL');
+    }
+    for (const verdict of ['FAIL', 'UNBASELINED', 'INCOMPLETE'] as const) {
+        assert.equal(buildStandSummary({ ...summaryInput(), timing: { verdict } as TimingReport }).verdict, 'FAIL');
+    }
 });
 test('counter failures and known review findings remain failures in the consolidated report', () => {
     const input = summaryInput();
@@ -160,6 +171,22 @@ test('resume identity refuses changed protocol, source, fixture or environment',
         assert.throws(() => assertWalkResumeIdentity(original, replacement), /refused/u);
     }
 });
+
+test('format-only baseline decisions preserve every value and cannot accept timing measurements', () => temporary(root => {
+    fs.copyFileSync(path.join(data, 'step-timing-baseline.json'), path.join(root, 'step-timing-baseline.json'));
+    fs.copyFileSync(path.join(data, 'baseline-policy.json'), path.join(root, 'baseline-policy.json'));
+    const target = path.join(root, 'step-timing-baseline.json'), candidate = path.join(root, 'candidate.json');
+    const previous = JSON.parse(fs.readFileSync(target, 'utf8')) as Record<string, unknown>;
+    const decision = { kind: 'timing' as const, candidate, reason: 'Normalize CRLF placeholder to canonical JSON; no timing measurement accepted.',
+        release: '1.4.4', sourceCommit: 'a'.repeat(40), expectedSha256: fileDigest(target), formatOnly: true };
+    fs.writeFileSync(candidate, JSON.stringify({ ...previous, acceptable_for_baseline: true }));
+    assert.throws(() => acceptStandBaseline(root, decision), /cannot change baseline values/u);
+    assert.equal(fileDigest(target), decision.expectedSha256);
+    fs.writeFileSync(candidate, JSON.stringify(previous));
+    const receipt = JSON.parse(fs.readFileSync(acceptStandBaseline(root, decision), 'utf8')) as { accepted: unknown; formatOnly: boolean };
+    assert.deepEqual(receipt.accepted, previous);
+    assert.equal(receipt.formatOnly, true);
+}));
 test('timing resume preserves completed failures and invalid attempts instead of retrying until green', () => temporary(root => {
     const work = path.join(root, 'work.json'); atomicWalkJson(work, { anomalies: [] });
     const config = { output: root, manifest, environment: { power_plan: 'protocol-unit' } as TimingEnvironment,
@@ -193,3 +220,99 @@ test('timing resume preserves completed failures and invalid attempts instead of
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, baselineIdentity.artifact), 'utf8')), config.baseline);
     assert.ok(!('routes' in baselineIdentity), 'Progress polling must not repeatedly parse all accepted raw release inputs');
 }));
+
+
+test('measured child input shapes inherit accepted ceilings without changing the parent', () => temporary(root => {
+    for (const file of ['baseline-policy.json', 'walk-counter-baseline.json']) fs.copyFileSync(path.join(data, file), path.join(root, file));
+    const target = path.join(root, 'walk-counter-baseline.json'), candidate = path.join(root, 'candidate.json');
+    const before = JSON.parse(fs.readFileSync(target, 'utf8')) as CounterBaseline;
+    const inherited = counterBudgets(before, 'BLOCKED/compile-gate', 'native-child-tree')!;
+    const next = structuredClone(before);
+    next.states!['unit-child-shape'] = { inherits: 'native-child-tree', provenance: 'Four child review lanes add bound receipts.',
+        routes: { 'BLOCKED/compile-gate': { payload_reads: { expected: 1000, tolerance: 0, constantWithEvents: true } } } };
+    assert.deepEqual(counterBudgets(next, 'BLOCKED/compile-gate', 'unit-child-shape')!['subprocess:icacls.exe'], inherited['subprocess:icacls.exe']);
+    assert.deepEqual(before.states!['native-child-tree'], next.states!['native-child-tree']);
+    const decision = { kind: 'counters' as const, candidate, reason: 'Measure new child inputs, retaining native child subprocess ceilings.',
+        release: '1.4.4', sourceCommit: 'a'.repeat(40), expectedSha256: fileDigest(target) };
+    const raised = structuredClone(next);
+    const ceiling = inherited['subprocess:icacls.exe'];
+    raised.states!['unit-child-shape'].routes['BLOCKED/compile-gate']['subprocess:icacls.exe'] = {
+        ...ceiling, expected: ceiling.expected + ceiling.tolerance + 1, tolerance: 0 };
+    fs.writeFileSync(candidate, JSON.stringify(raised));
+    assert.throws(() => acceptStandBaseline(root, decision), /Subprocess ceilings/u);
+    fs.writeFileSync(candidate, JSON.stringify(next));
+    assert.ok(acceptStandBaseline(root, decision));
+}));
+
+test('counter input-shape inheritance rejects cycles and unknown parents', () => {
+    const baseline: CounterBaseline = { schema: 1, provenance: 'unit', routes: {}, states: {
+        child: { provenance: 'unit', inherits: 'missing', routes: {} } } };
+    assert.throws(() => counterBudgets(baseline, 'route', 'child'), /Unknown counter parent/u);
+    baseline.states!.child.inherits = 'child';
+    assert.throws(() => counterBudgets(baseline, 'route', 'child'), /inheritance cycle/u);
+});
+
+
+test('new measured input profiles require native planning, four-lane preflight or parent split facts', () => {
+    const entry = [{ type: 'TASK_MODE_ENTERED', details: { task_profile: 'strict', planned_source_visibility_sha256: 'a'.repeat(64) } }];
+    assert.equal(admittedCounterState('stack-decomposition-planning', []), undefined);
+    assert.equal(admittedCounterState('stack-decomposition-planning', entry), 'stack-decomposition-planning');
+    for (const state of ['stack-four-lane-native-child-tree', 'stack-five-lane-native-child-tree']) {
+        assert.equal(admittedCounterState(state, entry, 'T-WALK-1'), undefined);
+        assert.equal(admittedCounterState(state, [], 'T-WALK-1', [{ type: 'STRICT_DECOMPOSITION_DECISION_RECORDED', details: {} }]), state);
+        assert.equal(admittedCounterState(state, entry), undefined);
+    }
+    assert.equal(admittedCounterState('leaf-test-review-reuse', entry), undefined);
+    assert.equal(admittedCounterState('leaf-test-review-reuse', [{ type: 'PREFLIGHT_CLASSIFIED', details: {
+        required_reviews: { code: true, security: true, refactor: true, test: true } } }]), 'leaf-test-review-reuse');
+    assert.equal(admittedCounterState('matrix-test-review-reuse', entry), undefined);
+    assert.equal(admittedCounterState('matrix-test-review-reuse', [{ type: 'TASK_MODE_ENTERED', details: {
+        task_profile: 'balanced', planned_source_visibility_sha256: 'a'.repeat(64) } }]), undefined);
+    assert.equal(admittedCounterState('matrix-test-review-reuse', [{ type: 'TASK_MODE_ENTERED', details: {
+        task_profile: 'balanced', planned_source_visibility_sha256: 'a'.repeat(64),
+        profile_policy_snapshot_required: true, profile_policy_snapshot_hash: 'b'.repeat(64) } }]), 'matrix-test-review-reuse');
+    assert.equal(admittedCounterState('matrix-test-review-reuse', [{ type: 'TASK_MODE_ENTERED', details: {
+        task_profile: 'balanced', planned_source_visibility_sha256: 'a'.repeat(64),
+        profile_policy_snapshot_required: true, profile_policy_snapshot_hash: 'b'.repeat(64) } },
+    { type: 'PREFLIGHT_CLASSIFIED', details: { changed_files_count: 0 } }]), 'matrix-test-review-reuse');
+    assert.equal(admittedCounterState('matrix-test-review-reuse', [{ type: 'PREFLIGHT_CLASSIFIED', details: {
+        required_reviews: { code: true, security: true, refactor: false, test: true } } }]), undefined);
+    assert.equal(admittedCounterState('matrix-test-review-reuse', [{ type: 'PREFLIGHT_CLASSIFIED', details: {
+        required_reviews: { code: true, security: true, refactor: true, test: true } } }]), 'matrix-test-review-reuse');
+    for (const state of ['declared-recipe-task-local-reviewed', 'declared-recipe-task-local-docs-only']) {
+        assert.equal(admittedCounterState(state, entry, 'T-WALK', [], false), undefined);
+        assert.equal(admittedCounterState(state, [], 'T-WALK', [], true), state);
+    }
+    const failure = { type: 'FULL_SUITE_VALIDATION_FAILED', details: { status: 'FAILED', exit_code: 1 } };
+    const compile = { type: 'COMPILE_GATE_PASSED', details: {} };
+    assert.equal(admittedCounterState('task-test-failure-repair', []), undefined);
+    assert.equal(admittedCounterState('task-test-failure-repair', [failure]), undefined);
+    assert.equal(admittedCounterState('task-test-failure-repair', [failure, compile]), undefined);
+    assert.equal(admittedCounterState('task-test-failure-repair', [compile, failure]), 'task-test-failure-repair');
+    assert.equal(admittedCounterState('task-test-failure-repair', [
+        compile, { ...failure, details: { status: 'PASSED', exit_code: 0 } }]), undefined);
+    const followUp = { type: 'OUT_OF_SCOPE_FOLLOW_UP_MATERIALIZED', details: { bindings: [{}] } };
+    const retained = { ...failure, details: { ...failure.details, output_artifact_path: 'runtime/failure.log' } };
+    assert.notEqual(admittedCounterState('stack-fixture-unknown-quartz-gate-tour', [followUp]), 'retained-task-test-failure');
+    assert.notEqual(admittedCounterState('stack-fixture-unknown-quartz-gate-tour', [retained]), 'retained-task-test-failure');
+    assert.equal(admittedCounterState('stack-fixture-unknown-quartz-gate-tour', [retained, followUp]), 'retained-task-test-failure');
+    const selection = { type: 'TASK_TEST_SELECTION_RECORDED', details: {} };
+    assert.equal(admittedCounterState('stack-retained-broad-failure', [selection, retained]), undefined);
+    assert.equal(admittedCounterState('stack-retained-broad-failure', [retained, selection]), 'stack-retained-broad-failure');
+    assert.equal(admittedCounterState('full-suite-out-of-scope-narrow', [retained, selection]), 'stack-retained-broad-failure');
+    assert.equal(admittedCounterState('stack-four-lane-task', []), undefined);
+    assert.equal(admittedCounterState('stack-four-lane-cmake-task', [{ type: 'TASK_MODE_ENTERED', details: {} }]), 'stack-fixture-cmake-planning');
+    assert.equal(admittedCounterState('stack-four-lane-task', [{ type: 'PREFLIGHT_CLASSIFIED', details: {
+        required_reviews: { code: true, security: true, refactor: true, test: true } } }]), 'stack-four-lane-task');
+    assert.equal(admittedCounterState('task-local-full-suite-child-tree', [], 'T-WALK-F1'), undefined);
+    assert.equal(admittedCounterState('task-local-full-suite-child-tree', [failure]), undefined);
+    assert.equal(admittedCounterState('task-local-full-suite-child-tree', [failure,
+        { type: 'TASK_TEST_SELECTION_RECORDED', details: { task_test_selection_authority: { validation_plan: {} } } }]), 'task-local-full-suite-child-tree');
+    assert.equal(admittedCounterState('task-local-full-suite-child-tree', [], 'T-WALK-F1',
+        [{ type: 'FULL_SUITE_REPAIR_TASK_MATERIALIZED', details: {} }]), 'task-local-full-suite-child-tree');
+    assert.equal(admittedCounterState('task-local-expected-red', []), undefined);
+    assert.equal(admittedCounterState('task-local-expected-red', [{ type: 'PREFLIGHT_CLASSIFIED', details: {
+        code_changed: true, changed_files_count: 1, required_reviews: { code: false, test: true }, scope_sha256: 'b'.repeat(64) } }]), 'task-local-expected-red');
+    assert.equal(admittedCounterState('task-local-expected-red',
+        [{ type: 'TEST_FIRST_EXPECTED_FAILURE_RECORDED', details: {} }]), 'task-local-expected-red');
+});

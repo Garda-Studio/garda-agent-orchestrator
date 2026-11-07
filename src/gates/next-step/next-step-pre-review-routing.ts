@@ -40,6 +40,7 @@ export interface NextStepPostPreflightRulePackRoutingOptions extends NextStepRea
 
 export interface NextStepCompileGateRoutingOptions extends NextStepReadinessState {
     compileGatePassed: boolean;
+    compileCommandUnconfigured?: boolean;
     recoveryGate?: 'classify-change' | 'enter-task-mode';
     restartTaskModeCommand: string;
     refreshPreflightCommand: string;
@@ -352,7 +353,7 @@ export function resolveNextStepQualityChecklistRoute(
             title: 'Resolve quality checklist action items.',
             reason:
                 `${options.reason}${actionSummary} Address the required quality checklist follow-up in implementation, ` +
-                'then refresh preflight if the workspace changed before rerunning compile, review, full-suite, or completion gates.',
+                'then refresh preflight if the workspace changed before rerunning compile, review, task test validation, or completion gates.',
             commands: []
         };
     }
@@ -434,7 +435,7 @@ export function resolveNextStepCompileGateRoute(
         };
     }
 
-    if (/Compile gate command is unconfigured/u.test(options.reason)) {
+    if (options.compileCommandUnconfigured || /Compile gate command is unconfigured/u.test(options.reason)) {
         return {
             status: 'BLOCKED', nextGate: 'compile-gate', title: 'Declare task-local compile applicability.',
             reason: options.reason,

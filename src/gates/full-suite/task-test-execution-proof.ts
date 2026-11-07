@@ -15,15 +15,25 @@ export function taskTestProcessEvidenceViolations(plan: TaskValidationPlan | und
     authenticatedTaskCycleRebind = false): string[] {
     if (!isPlainRecord(artifact)) return ['Task test process integrity: invalid execution artifact. Rerun selected own tests.'];
     if (!plan && artifact.task_test_process_evidence !== undefined) plan = legacyPlan;
-    if (!plan) return artifact.task_test_process_evidence === undefined && artifact.exit_code === 0 && artifact.timed_out === false ? []
-        : ['Task test process identity is insufficient for reuse in this scope. Select current own tests and rerun full-suite-validation; retain the old result unchanged.'];
+    if (!plan) return legacyPlan?.binding && artifact.task_test_process_evidence === undefined
+        && artifact.exit_code === 0 && artifact.timed_out === false
+        && isPlainRecord(artifact.command_provenance) && isPlainRecord(artifact.command_provenance.command_descriptor)
+        && validationDigest(artifact.command_provenance.command_descriptor) === validationDigest(legacyPlan.descriptor)
+        && isPlainRecord(artifact.cycle_binding) && artifact.cycle_binding.task_id === legacyPlan.binding.task_id
+        && artifact.cycle_binding.preflight_sha256 === legacyPlan.binding.preflight_sha256
+        && isPlainRecord(artifact.cycle_binding.scope_binding)
+        && artifact.cycle_binding.scope_binding.scope_sha256 === legacyPlan.binding.scope_sha256
+        && artifact.cycle_binding.scope_binding.scope_content_sha256 === legacyPlan.binding.scope_content_sha256
+        && typeof artifact.cycle_binding.compile_gate_timestamp === 'string'
+        && Date.parse(artifact.cycle_binding.compile_gate_timestamp) >= Date.parse(legacyPlan.binding.selected_at) ? []
+        : ['Task test process identity is insufficient for reuse in this scope. Select current own tests and rerun task-test-validation; retain the old result unchanged.'];
     plan = reusableTaskValidationPlan(plan, artifact.task_test_validation_plan, authenticatedTaskCycleRebind) ?? plan;
     const violations = taskValidationProcessViolations(plan, artifact.task_test_process_evidence);
     const expectedScope = validationDigest([isPlainRecord(artifact.cycle_binding) ? artifact.cycle_binding.scope_binding : undefined, plan]);
     if (isPlainRecord(artifact.task_test_process_evidence) && Array.isArray(artifact.task_test_process_evidence.invocations)
         && artifact.task_test_process_evidence.invocations.some(invocation => !isPlainRecord(invocation)
             || invocation.scope_before !== expectedScope))
-        violations.push('Task test process integrity: execution scope differs from its selected cycle. Select current own tests and rerun full-suite-validation.');
+        violations.push('Task test process integrity: execution scope differs from its selected cycle. Select current own tests and rerun task-test-validation.');
     return violations;
 }
 

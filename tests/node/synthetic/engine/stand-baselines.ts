@@ -1,3 +1,4 @@
+import { counterBudgets, type CounterBaseline } from './walk-metrics';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -8,7 +9,7 @@ export const BASELINE_FILES = {
     counters: 'walk-counter-baseline.json', timing: 'step-timing-baseline.json', expectations: 'stand-expectations.json', 'timing-manifest': 'step-timing-manifest.json'
 } as const;
 export type BaselineKind = keyof typeof BASELINE_FILES;
-export const EXPECTATION_SOURCES = ['engine/walk-scenarios.ts', 'engine/walk-stack-scenarios.ts', 'engine/walk-unknown-stack-contract.ts',
+export const EXPECTATION_SOURCES = ['engine/walk-scenarios.ts', 'engine/walk-stack-scenarios.ts', 'engine/walk-stack-parent.ts', 'engine/walk-unknown-stack-contract.ts',
     'engine/walk-economy.ts', 'known-findings.json', 'known-walk-findings.json', 'known-uncovered-routes.json',
     '../../fixtures/stacks/tasks.json', '../../fixtures/stacks/catalog.json'];
 export function fileDigest(file: string): string { return createHash('sha256').update(fs.readFileSync(file)).digest('hex'); }
@@ -30,6 +31,7 @@ export function inspectBaselinePolicy(root: string): string[] {
 }
 export interface BaselineDecision {
     kind: BaselineKind; candidate: string; reason: string; release: string; sourceCommit: string; expectedSha256: string;
+    formatOnly?: boolean;
 }
 /** Deliberate replacement only. Neither runner nor a red report calls this. */
 export function acceptStandBaseline(root: string, decision: BaselineDecision): string {
@@ -40,7 +42,10 @@ export function acceptStandBaseline(root: string, decision: BaselineDecision): s
     const bytes = decision.kind === 'expectations' && decision.candidate === 'current'
         ? Buffer.from(JSON.stringify({ schema_version: 1, sources: expectationManifest(root) })) : fs.readFileSync(path.resolve(decision.candidate));
     const candidate = JSON.parse(bytes.toString('utf8')) as Record<string, unknown>;
-    if (decision.kind === 'timing') {
+    if (decision.formatOnly && walkHash(candidate) !== walkHash(JSON.parse(previous.toString('utf8')))) {
+        throw new Error('Format-only decision cannot change baseline values');
+    }
+    if (decision.kind === 'timing' && !decision.formatOnly) {
         const routes = candidate.routes as Array<{ key: string; samples_ms: number[]; verdict: string; issues: string[];
             median_ms: number; p95_ms: number; raw_manifest: string; raw_inputs_manifest_sha256: string }>;
         const quiet = candidate.quiet as { quiet?: boolean; duration_ms?: number; host_cpu_percent?: number } | undefined;
@@ -96,12 +101,17 @@ export function acceptStandBaseline(root: string, decision: BaselineDecision): s
         }
         };
         ceilings(old.routes, next.routes);
-        const previousStates = (old as typeof old & { states?: Record<string, { routes: typeof old.routes }> }).states ?? {};
-        const nextStates = (next as typeof next & { states?: Record<string, { routes: typeof next.routes }> }).states ?? {};
+        const previousStates = (old as CounterBaseline).states ?? {};
+        const nextStates = (next as CounterBaseline).states ?? {};
         for (const state of new Set([...Object.keys(previousStates), ...Object.keys(nextStates)])) {
-            const routeIds = new Set([...Object.keys(old.routes), ...Object.keys(previousStates[state]?.routes ?? {}), ...Object.keys(nextStates[state]?.routes ?? {})]);
-            for (const route of routeIds) ceilings({ [route]: { ...old.routes[route], ...previousStates[state]?.routes[route] } },
-                { [route]: { ...next.routes[route], ...nextStates[state]?.routes[route] } });
+            // A new measured input shape may inherit an existing native route family.
+            // Its Git/ACL ceilings remain those already accepted for that family.
+            const beforeState = previousStates[state] ? state : nextStates[state]?.inherits;
+            if (beforeState && !previousStates[beforeState]) throw new Error('Counter parent must be previously accepted: ' + beforeState);
+            const routeIds = new Set([...Object.keys(old.routes), ...Object.values(previousStates).flatMap(value => Object.keys(value.routes)),
+                ...Object.values(nextStates).flatMap(value => Object.keys(value.routes))]);
+            for (const route of routeIds) ceilings({ [route]: counterBudgets(old as CounterBaseline, route, beforeState) ?? {} },
+                { [route]: counterBudgets(next as CounterBaseline, route, state) ?? {} });
         }
     }
     const record = { schema_version: 1, ...decision, candidate: path.resolve(decision.candidate), at: new Date().toISOString(),
