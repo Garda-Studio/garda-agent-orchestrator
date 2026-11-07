@@ -1,9 +1,25 @@
-import type { TaskModeArtifact } from '../gates/task-mode/task-mode-contracts';
+// Structural view of the task-mode artifact fields this module reads; core must not import gate contracts.
+interface NativeStagedTrustWitness {
+    schema_version: number; status: string; mode: string;
+    object_id_sha256: string | null; content_sha256: string | null; line_fingerprint_sha256: string | null;
+}
+interface NativeStagedTrust { schema_version: number; salt: string; files: Record<string, NativeStagedTrustWitness> }
+interface NativeTaskEntryBaseline {
+    changed_files: string[];
+    file_hashes: Record<string, string | null>;
+    staged_files?: string[] | null;
+    staged_trust?: NativeStagedTrust | null;
+}
+interface NativeTaskEntryArtifact {
+    event_source: unknown; status: unknown; outcome: unknown;
+    dirty_workspace_baseline: NativeTaskEntryBaseline | null;
+    workflow_config_file_hashes: Record<string, string | null> | null;
+}
 import { validationRelativePath } from './validation-relative-path';
 
 interface NativeIdentityMaps {
     fileHashes: Record<string, string | null> | null;
-    stagedTrust: NonNullable<TaskModeArtifact['dirty_workspace_baseline']>['staged_trust'];
+    stagedTrust: NativeStagedTrust | null | undefined;
     configHashes: Record<string, string | null> | null;
 }
 
@@ -15,7 +31,7 @@ const exactPath = (value: string) => {
     if (validationRelativePath(value) !== value) throw new Error('Native task-entry identity map requires exact contained paths.');
 };
 
-export function prepareNativeTaskEntryJson(artifact: TaskModeArtifact): TaskModeArtifact {
+export function prepareNativeTaskEntryJson<T extends NativeTaskEntryArtifact>(artifact: T): T {
     const payload = structuredClone(artifact);
     if (payload.event_source !== 'enter-task-mode' || payload.status !== 'PASSED' || payload.outcome !== 'PASS')
         throw new Error('Native task-entry identity maps require a successful entry.');
@@ -65,7 +81,7 @@ export function prepareNativeTaskEntryJson(artifact: TaskModeArtifact): TaskMode
 export function restoreNativeTaskEntryIdentityMaps(original: unknown, redacted: unknown): unknown {
     const maps = original && typeof original === 'object' ? nativeEntries.get(original) : undefined;
     if (!maps || !redacted || typeof redacted !== 'object') return redacted;
-    const result = redacted as TaskModeArtifact;
+    const result = redacted as NativeTaskEntryArtifact;
     if (result.dirty_workspace_baseline && maps.fileHashes) {
         result.dirty_workspace_baseline.file_hashes = structuredClone(maps.fileHashes);
         result.dirty_workspace_baseline.staged_trust = structuredClone(maps.stagedTrust);
