@@ -24,6 +24,7 @@ export interface TimingReport {
     quiet: QuietEvidence;
     unmapped_source_routes: string[];
     work_budgets: 'PASS' | 'FAIL' | 'INCOMPLETE';
+    ci?: boolean;
 }
 let config: SessionConfig | undefined;
 let report: TimingReport | undefined;
@@ -40,7 +41,7 @@ export function configureTimingSession(value: SessionConfig): void {
     report = { schema_version: 1, release: source.release, source_commit: source.sourceCommit, package_sha256: source.packageHash,
         harness_sha256: source.harnessHash, checkpoint_manifest_sha256: walkHash(value.manifest), environment: value.environment,
         protocol: TIMING_PROTOCOL, baseline_identity: baselineIdentity, source: value.source, routes: [], missing_routes: value.selected,
-        complete: false, verdict: 'INCONCLUSIVE', acceptable_for_baseline: false, quiet: value.quiet, work_budgets: 'INCOMPLETE',
+        complete: false, verdict: 'INCONCLUSIVE', acceptable_for_baseline: false, quiet: value.quiet, work_budgets: 'INCOMPLETE', ci: process.env.GITHUB_ACTIONS === 'true',
         unmapped_source_routes: readRouteInventory(path.resolve('.')).points.map(point => point.id).filter(id => !value.manifest.source_routes.includes(id)),
         progress: { done: 0, total: value.selected.length, eta_ms: null } };
     const identity = { source: value.source, environment: value.environment, manifest: value.manifest, protocol: TIMING_PROTOCOL, selected: value.selected,
@@ -83,6 +84,7 @@ function persist(final: boolean): void {
         : report.routes.some(row => row.verdict === 'UNBASELINED') ? 'UNBASELINED' : 'PASS';
     report.acceptable_for_baseline = report.complete && report.work_budgets === 'PASS' && report.routes.length > 0 && report.routes.every(row => row.samples_ms.length === 100
         && !row.issues.length && row.verdict !== 'FAIL');
+    if (report.ci) { report.verdict = 'INCONCLUSIVE'; report.acceptable_for_baseline = false; }
     report.progress = { done: report.routes.length, total: config.selected.length,
         eta_ms: report.routes.length ? (performance.now() - started) / report.routes.length * report.missing_routes.length : null };
     atomicWalkJson(path.join(config.output, 'step-timing.json'), report);

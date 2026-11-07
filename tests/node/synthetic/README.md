@@ -25,6 +25,59 @@ with at most two contract processes at once. All 13 cases remain required; `cont
 `--only id1,id2` is an explicitly partial walk selection, never full-level acceptance. `--seed` defaults to `1785881697`.
 The worker count may change on resume. The full matrix and sweep must be reserved separately from other heavy work.
 
+### Shards and the CI verdict
+
+`--shard i/n` uses 1-based indices. Stable navigator-step estimates feed longest-first packing with lexical scenario-ID
+tie breaks, independently of discovery order. Parent/aggregate cases estimate 160 steps, tours/edits/resets 120,
+deep/compact review cases 90, documentation 12 and other walks 60. A checkpoint family includes its restored control
+and all variants and stays on one shard. Sweep shards first replay the six native planning baselines to derive the same
+checkpoint manifest; these planning copies do not duplicate records in the merged union.
+
+```powershell
+node tests/node/synthetic/stand.cjs full --shard 1/2 --review-stacks all --jobs 2 --report "$env:TEMP\stand-parts\one"
+node tests/node/synthetic/stand.cjs full --shard 2/2 --review-stacks all --jobs 2 --report "$env:TEMP\stand-parts\two"
+node tests/node/synthetic/stand.cjs merge --inputs "$env:TEMP\stand-parts" --report "$env:TEMP\stand-merged"
+```
+
+Each shard writes `shard-result.json`, `summary.json` and `summary.md` marked **partial / PARTIAL**, with source,
+level, seed, provider, scenario-set hash, shard index and total. A completed shard exits **2**, never 0; it is never a
+verdict. Only shard 1 runs shared contracts/units/policy-reuse; merge requires their evidence along with every walk.
+Keep every report intact, including logs, checksummed scenario records and family completion markers. Resume uses
+the same `--shard`, level, review selection, seed, provider and source bytes; worker count may change.
+
+Merge requires each index exactly once, matching identities and an exact disjoint union of the independently
+reconstructed plan. It refuses omitted, duplicated, altered and mixed inputs. It recomputes route coverage, budgets,
+adapter parity, review economy, field cases, property trace and all four pillars from raw records, using the same
+reducer as a single run. Coverage obligations run once on the union. The output directory must be new and outside
+the inputs. `--only` (or `GARDA_SYNTHETIC_WALK_ONLY`) remains a selected-scenario diagnostic after merging.
+
+`.github/workflows/reference-stand.yml` is **workflow_dispatch only**. After separately authorizing the project run
+and checking shared hosted-minute allowance, dispatch on the exact prepared ref:
+
+```bash
+gh workflow run reference-stand.yml --repo OWNER/TEST_REPO --ref PREPARED_REF \
+  -f level=full -f shards=16 -f seed=1785881697 -f os=both -f review_stacks=all -f provider=Codex
+```
+
+Each OS has one job per shard (`fail-fast: false`, two workers, 330-minute limit) and one 45-minute merge job.
+Windows uses Git Bash with native System32/`icacls`, just like local execution. Partial artifacts upload even after
+failure. Only **Verdict / linux** and **Verdict / windows** are acceptance results; their artifacts contain both
+summary formats, raw union and linked shard evidence. Missing or crashed shards fail merge. The job summary displays
+`summary.md`. Read failed logs before retrying; `only_shard=<index>` with `os=linux|windows` can diagnose the exact failed
+shard on a new fixed ref. That filtered run cannot certify the complete stand and its merge reports missing shards.
+
+`--review-stacks all` runs all 13 deep families (including their variants) on all 19 stacks at **full** and **sweep**.
+`--review-stacks rotation` preserves the default local behavior (full has compact cases; sweep has the seeded rotation).
+`--provider Codex|Claude` selects the synthetic provider identity, not a live agent.
+
+Windows budgets remain byte-for-byte in `walk-counter-baseline.json`. Other platforms must have explicit measured
+entries in `walk-counter-platforms.json`; none inherit Windows budgets. Linux could not be measured locally, so its
+entries are unset and the first CI run must show **NEEDS_CALIBRATION**, not green. Retain raw route/state/counter evidence
+for independent calibration, especially POSIX permission probes versus Windows ACL subprocesses. Record calibration
+through `baseline --kind counter-platforms` with the existing reason/release/commit/hash protocol. Do not raise Windows
+limits. On CI, step timing is always **INCONCLUSIVE**, never a failure and never eligible as a baseline source. Correctness,
+coverage and deterministic budgets still decide acceptance. Local full/sweep timing requirements remain unchanged.
+
 ### Review depth on every stack
 
 Every one of the 19 fixtures has three compact `full` scenarios (generic mode):

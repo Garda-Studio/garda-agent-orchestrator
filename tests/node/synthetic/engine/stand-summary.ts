@@ -5,12 +5,14 @@ import type { QuietEvidence } from './step-timing';
 import type { PropertyTrace, StandProperties } from './stand-properties';
 
 export interface StandCheck { id: string; status: 'running' | 'PASS' | 'FAIL'; log: string; exit_code?: number | null; reused?: boolean; executed_tests?: string[]; oracles_executed?: string[] }
-export interface Pillar { verdict: 'PASS' | 'FAIL'; assessment: 'PASS' | 'FAIL' | 'INCOMPLETE' | 'INCONCLUSIVE' | 'UNBASELINED'; reasons: string[]; details: string[] }
+export interface Pillar { verdict: 'PASS' | 'FAIL'; assessment: 'PASS' | 'FAIL' | 'INCOMPLETE' | 'INCONCLUSIVE' | 'UNBASELINED' | 'NEEDS_CALIBRATION'; reasons: string[]; details: string[] }
 export interface SummaryInput {
     level: string; final: boolean; partial: boolean; checks: StandCheck[]; baselineProblems: string[];
     walk?: WalkReport; partialFindings?: StandFinding[]; progress?: unknown; policyFindings?: StandFinding[];
     quiet?: QuietEvidence; timing?: TimingReport; timingRequested: boolean;
     traceability?: PropertyTrace[]; traceProblems?: string[]; limits?: StandProperties['limits'];
+    shard?: { index: number; total: number }; ci?: boolean;
+    policyProblems?: string[];
 }
 export function buildStandSummary(input: SummaryInput) {
     const findings = input.walk?.findings ?? input.partialFindings ?? [];
@@ -39,33 +41,41 @@ export function buildStandSummary(input: SummaryInput) {
         speed: pillar([...input.baselineProblems, ...counters.map(a => a.route + ': ' + a.metric + '=' + a.observed + ' > ' + a.limit)], walkPending,
             ['walk/navigator-walk.json', 'timing/step-timing.json', 'timing/preflight.json'])
     };
-    const work = pillars.speed.assessment;
-    const timing = input.timing?.verdict ?? (input.quiet && !input.quiet.quiet ? 'INCONCLUSIVE' : input.timingRequested ? 'INCOMPLETE' : 'INCONCLUSIVE');
-    if (pillars.speed.assessment === 'PASS' && timing !== 'PASS') {
-        pillars.speed.verdict = input.level === 'short' && timing === 'INCONCLUSIVE' ? 'PASS' : 'FAIL';
-        pillars.speed.assessment = timing;
-        pillars.speed.reasons.push(...(input.quiet?.reasons ?? []), ...(!input.timingRequested ? ['Step timing not requested; quiet-machine comparison remains required'] : []));
+    if (counters.some(anomaly => anomaly.kind === 'missing-baseline') && !input.baselineProblems.length) {
+        pillars.speed.assessment = 'NEEDS_CALIBRATION';
+        pillars.speed.reasons.push('NEEDS_CALIBRATION: explicit platform route/state/counter budgets are missing; inspect raw walk evidence');
     }
-    const harnessProblems = [...input.baselineProblems, ...failedChecks(['stand-unit', 'stand-meta', 'field-unit', 'stack-review-unit']),
+    const work = pillars.speed.assessment;
+    const timing = input.ci ? 'INCONCLUSIVE' : input.timing?.verdict ?? (input.quiet && !input.quiet.quiet ? 'INCONCLUSIVE' : input.timingRequested ? 'INCOMPLETE' : 'INCONCLUSIVE');
+    if (pillars.speed.assessment === 'PASS' && timing !== 'PASS') {
+        pillars.speed.verdict = (input.level === 'short' || input.ci) && timing === 'INCONCLUSIVE' ? 'PASS' : 'FAIL';
+        pillars.speed.assessment = timing;
+        pillars.speed.reasons.push(...(input.quiet?.reasons ?? []), ...(input.ci ? ['CI runner step timing is always INCONCLUSIVE and cannot supply a baseline']
+            : !input.timingRequested ? ['Step timing not requested; quiet-machine comparison remains required'] : []));
+    }
+    const harnessProblems = [...input.baselineProblems, ...(input.policyProblems ?? []), ...failedChecks(input.checks.filter(check => !['walk', 'timing', 'contract',
+        'fixture-contract', 'economy', 'policy-reuse'].includes(check.id)).map(check => check.id)),
         ...(input.traceProblems ?? []), ...(input.traceability ?? []).filter(row => row.status === 'FAIL').map(row => 'Property failed: ' + row.id)];
     if (harnessProblems.length) for (const value of Object.values(pillars)) {
         value.verdict = 'FAIL'; value.assessment = 'FAIL'; value.reasons.push(...harnessProblems);
     }
-    return { schema_version: 1, updated_at: new Date().toISOString(), state: input.final ? 'final' : 'running', level: input.level,
+    return { schema_version: 1, updated_at: new Date().toISOString(), state: input.shard ? 'partial' : input.final ? 'final' : 'running', level: input.level,
+        shard: input.shard,
         scope: input.partial ? 'selected scenarios only' : input.level === 'short' ? 'representative short selection' : 'complete level',
-        verdict: Object.values(pillars).every(value => value.verdict === 'PASS') ? 'PASS' : 'FAIL', pillars,
+        verdict: input.shard ? 'PARTIAL' : Object.values(pillars).every(value => value.verdict === 'PASS') ? 'PASS' : 'FAIL', pillars,
         speed: { work_budgets: work, step_timing: timing, timing_requested: input.timingRequested,
             missing_routes: input.timing?.missing_routes ?? [], quiet: input.quiet,
             history_rule: 'Linear event work is allowed; each event read/verified once per call. Repeated clones/parsing and subprocess growth fail the deterministic budgets.' },
         checks: input.checks, progress: input.progress,
         totals: { findings: findings.length, coverage: input.walk?.coverage, economy: input.walk?.economy,
             counter_anomalies: counters.length, scenarios: input.walk?.scenarios.length, steps: input.walk?.executedSteps },
-        timing: input.timing, baseline_problems: input.baselineProblems,
+        timing: input.timing, baseline_problems: input.baselineProblems, policy_problems: input.policyProblems ?? [],
         traceability: input.traceability ?? [], trace_problems: input.traceProblems ?? [], limits: input.limits ?? [] };
 }
 export function renderStandSummary(report: ReturnType<typeof buildStandSummary>): string {
     const rows = report.timing?.routes ?? [];
     return ['# Garda reference stand', '', `${report.verdict}; ${report.state}; level ${report.level}; ${report.scope}.`, '',
+        ...(report.shard ? [`Shard ${report.shard.index}/${report.shard.total}: partial evidence, never a verdict.`, ''] : []),
         '| Pillar | PASS/FAIL | Assessment | Details |', '|---|---|---|---|',
         ...Object.entries(report.pillars).map(([key, value]) => `| ${key} | ${value.verdict} | ${value.assessment} | ${value.details.map(file => `[${file}](${file})`).join(', ')} |`), '',
         `Work budgets: ${report.speed.work_budgets}. Step timing: ${report.speed.step_timing}.`, '',
@@ -86,6 +96,6 @@ export function renderStandSummary(report: ReturnType<typeof buildStandSummary>)
         ...rows.map(row => `| ${row.key} (${row.history}) | ${row.samples_ms.length} | ${row.comparison?.median.baseline_ms ?? 'missing'} / ${row.median_ms ?? 'missing'} | ${row.comparison?.median.delta_ms ?? '—'} / ${row.comparison?.median.delta_percent ?? '—'} | ${row.comparison?.p95.baseline_ms ?? 'missing'} / ${row.p95_ms ?? 'missing'} | ${row.comparison?.p95.delta_ms ?? '—'} / ${row.comparison?.p95.delta_percent ?? '—'} | ${JSON.stringify(row.limits)} | ${row.verdict} | [samples and inputs](timing/${row.raw_manifest}) |`), '',
         ...report.speed.missing_routes.map(key => '- Missing checkpoint: ' + key), '',
         'Raw counters, canonical-byte work, route coverage, review counts/modes and replay commands: [navigator report](walk/navigator-walk.json).', '',
-        'Short permits INCONCLUSIVE step timing when work budgets pass; it makes no timing acceptance claim. Full and sweep require complete timing and retain their coverage obligations.', ''
+        'Short and CI permit INCONCLUSIVE step timing when work budgets pass; neither makes a timing acceptance claim. Local full/sweep require complete timing. Coverage obligations remain unchanged.', ''
     ].join('\n');
 }

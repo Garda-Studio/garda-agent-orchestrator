@@ -44,10 +44,11 @@ export function walkRunPlan(env: NodeJS.ProcessEnv, scenarioIds: readonly string
     const disturbance = env.GARDA_SYNTHETIC_WALK_DISTURBANCE?.trim() || null;
     if (disturbance && !/^[a-z][a-z-]*(?:,[a-z][a-z-]*)*$/u.test(disturbance)) throw new Error('Invalid GARDA_SYNTHETIC_WALK_DISTURBANCE: ' + disturbance);
     // A disturbance selection walks only the sweep baselines and its variants, not the scenario families.
-    const reviewRotation = stackReviewRotation(Number(env.GARDA_SYNTHETIC_SEED ?? 0x6a726461), Number(env.GARDA_SYNTHETIC_REVIEW_STACKS ?? 3));
+    const reviewStacks = env.GARDA_SYNTHETIC_REVIEW_STACKS ?? '3';
+    const reviewRotation = stackReviewRotation(Number(env.GARDA_SYNTHETIC_SEED ?? 0x6a726461), reviewStacks === 'all' ? 18 : Number(reviewStacks));
     const deepIds = reviewRotation.families.flatMap(family => family.scenarios);
     const selected = scenarioIds.filter(id => only ? only.includes(id)
-        : !disturbance && (id.startsWith('deep-stack-') ? level === 'sweep' && deepIds.includes(id)
+        : !disturbance && (id.startsWith('deep-stack-') ? (level === 'sweep' || reviewStacks === 'all' && level === 'full') && deepIds.includes(id)
             : level !== 'sample' || SAMPLE_WALK_SCENARIOS.includes(id)));
     return { level, jobs, only, disturbance, scenarioIds: selected,
         reviewRotation,

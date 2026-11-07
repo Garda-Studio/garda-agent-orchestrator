@@ -5,6 +5,7 @@ export interface ScheduledStandCheck { id: string; file: string; phase: 'unit' |
 export function standCheckPlan(level: string, contractSource: string): ScheduledStandCheck[] {
     return [
         { id: 'stand-unit', file: 'reference-stand-unit.test.js', phase: 'unit' },
+        { id: 'shard-unit', file: 'reference-stand-shards.test.js', phase: 'unit' },
         { id: 'stand-meta', file: 'synthetic-stand-properties.test.js', phase: 'unit' },
         { id: 'field-unit', file: 'synthetic-field-cases.test.js', phase: 'unit' },
         { id: 'validation-plan-unit', file: '../core/task-validation-plan.test.js', phase: 'unit' },

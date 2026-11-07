@@ -413,7 +413,7 @@
       ],
       "file": "tests/node/synthetic/engine/walk-stack-scenarios.ts",
       "symbol": "stackAdapterRegressions",
-      "caller": "tests/node/synthetic/synthetic-navigator-walk.test.ts"
+      "caller": "tests/node/synthetic/engine/walk-verdict.ts"
     },
     {
       "id": "work-budgets",

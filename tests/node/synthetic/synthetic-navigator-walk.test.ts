@@ -9,17 +9,17 @@ import * as path from 'node:path';
 
 import { stackMatrixIdentity } from './engine/walk-stack-fixtures';
 import { walkFixtureTemplateKey } from './engine/walk-fixture';
-import { stackAdapterRegressions } from './engine/walk-stack-scenarios';
 import type { StandFinding } from '../../../scripts/node-foundation/synthetic/model';
 import { compareWalk, createWalkTemplate, walkTaskFamily, WALK_PROVIDER, type WalkResult, type WalkScenario } from './engine/navigator-walk';
 import { buildWalkReport, renderWalkReport } from './engine/walk-report';
-import { anomalyFindings } from './engine/walk-metrics';
 import { buildSweepScenarios, replaySweepScenarios, sweepApplicability, type SweepInjection } from './engine/walk-sweep';
 import { WALK_SCENARIOS } from './engine/walk-scenarios';
 import { matchesDisturbanceSelection, walkRunPlan } from './engine/walk-plan';
 import { atomicWalkJson, assertWalkResumeIdentity, WalkRunStore, walkHash, walkProgress, type FinishedWalk } from './engine/walk-run-store';
 import { configureTimingSession, finishTimingSession } from './engine/step-timing-session';
 import { getProviderEntryById, getProviderEnvironmentDetectionMarkers, normalizeProviderId } from '../../../src/core/provider/provider-registry';
+import { parseStandShard, partitionWalkWork, shardPlan, SWEEP_BASELINES, workIds, type WalkWork } from './engine/walk-sharding';
+import { judgeWalk } from './engine/walk-verdict';
 
 // Walks name their provider explicitly. The operator's own agent shell (for example CLAUDECODE inside Claude Code)
 // must not change runtime identity resolution, or the verdict would depend on where the stand was started.
@@ -34,7 +34,10 @@ const REPORT_ROOT = path.resolve(process.env.GARDA_SYNTHETIC_WALK_REPORT || proc
 // A discovery run sets none of the walk variables and therefore walks the sample only.
 const PLAN = walkRunPlan(process.env, WALK_SCENARIOS.map(entry => entry.id));
 const LEVEL = PLAN.level;
-interface WorkItem { baseline: string; variants?: Array<{ id: string; injection: SweepInjection }> }
+type WorkItem = WalkWork;
+const SHARD = parseStandShard(process.env.GARDA_SYNTHETIC_WALK_SHARD);
+if (SHARD && (PLAN.disturbance || process.env.GARDA_SYNTHETIC_WALK_REPLAY_MANIFEST))
+    throw new Error('Sharding requires an ordinary level/selection, without disturbance filtering or a replay manifest');
 
 function runInputs(): { manifest: unknown; files: string[] } {
     // Hash all tracked inputs (including fixtures/templates) and untracked source inputs. Deleted files
@@ -88,8 +91,7 @@ function observe(value: FinishedWalk, reuse = false): void {
 }
 
 function itemIds(item: WorkItem): string[] {
-    return item.variants ? ['checkpoint-control-' + item.baseline + '-s' + item.variants[0].injection.step,
-        ...item.variants.map(value => value.id)] : [item.baseline];
+    return workIds(item);
 }
 
 function writeReport(results: readonly WalkResult[], findings: StandFinding[]): ReturnType<typeof buildWalkReport> {
@@ -211,7 +213,7 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
     const replay = process.env.GARDA_SYNTHETIC_WALK_REPLAY_MANIFEST;
     const identity = { version: 2, stackMatrix: stackMatrixIdentity(), seed, level: LEVEL, provider: WALK_PROVIDER, scenarioManifest: PLAN.scenarioIds,
         reviewRotation: PLAN.reviewRotation,
-        only: PLAN.only, disturbance: PLAN.disturbance, runSweep: PLAN.runSweep,
+        only: PLAN.only, disturbance: PLAN.disturbance, runSweep: PLAN.runSweep, shard: SHARD ?? null,
         quiet: process.env.GARDA_SYNTHETIC_WALK_QUIET === '1',
         diagnostics: !!process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS, cpu: process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS_CPU === '1',
         replay: replay ? walkHash(JSON.parse(fs.readFileSync(replay, 'utf8'))) : null, runInputsHash: walkHash(inputs.manifest) };
@@ -250,10 +252,18 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
     let sweepPlanned = 0, sweepCompleted = 0;
     const only = PLAN.only ?? undefined;
     const scenarios = WALK_SCENARIOS.filter(entry => PLAN.scenarioIds.includes(entry.id));
-    const initial = await execute(scenarios.map(entry => ({ baseline: entry.id })), jobs, 'full');
+    const ordinary: WorkItem[] = scenarios.map(entry => ({ baseline: entry.id }));
+    let assigned: Set<string> | undefined;
+    if (SHARD && !PLAN.runSweep) {
+        const plan = shardPlan(ordinary, SHARD); assigned = new Set(plan.assigned);
+        atomicWalkJson(path.join(REPORT_ROOT, 'shard-plan.json'), plan);
+    }
+    // Sweep IDs are source-derived from native baseline checkpoints. Each shard builds the same six planning
+    // prefixes, then owns disjoint records. Planning copies are excluded from the merged scenario union.
+    const initialItems = SHARD ? PLAN.runSweep ? SWEEP_BASELINES.map(baseline => ({ baseline }))
+        : ordinary.filter(item => assigned!.has(item.baseline)) : ordinary;
+    const initial = await execute(initialItems, jobs, 'full');
     const results = initial.results, findings = initial.findings;
-    for (const id of stackAdapterRegressions(results)) findings.push({ layer: 'walk', kind: 'contract', id: 'walk:' + id,
-        summary: 'Adapter parity is incomplete or weaker than the generic peer.', detail: { replay: 'GARDA_SYNTHETIC_WALK_ONLY=' + id.split(':').at(-1) } });
     writeReport(results, findings);
     if (PLAN.runSweep) {
         const stackSweep = LEVEL === 'sweep' && !only || only?.some(id => id.startsWith('sweep-stack-'));
@@ -291,25 +301,37 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
             const item = families.get(key) ?? { baseline: injection.baseline, variants: [] };
             item.variants!.push({ id: entry.id, injection }); families.set(key, item);
         }
-        const disturbed = await execute([...families.values()], jobs, 'sweep');
+        let work = [...families.values()];
+        if (SHARD) {
+            const allItems = [...ordinary, ...baselineIds.filter(id => !PLAN.scenarioIds.includes(id)).map(baseline => ({ baseline })), ...work];
+            const plan = shardPlan(allItems, SHARD); assigned = new Set(plan.assigned);
+            atomicWalkJson(path.join(REPORT_ROOT, 'shard-plan.json'), plan);
+            const remaining = await execute(ordinary.filter(item => assigned!.has(item.baseline)
+                && !results.some(result => result.scenarioId === item.baseline)), jobs, 'ordinary');
+            results.push(...remaining.results); findings.push(...remaining.findings);
+            work = partitionWalkWork(allItems, SHARD.total)[SHARD.index - 1].filter(item => item.variants);
+            sweepPlanned = work.reduce((sum, item) => sum + item.variants!.length, 0);
+        }
+        const disturbed = await execute(work, jobs, 'sweep');
         results.push(...disturbed.results); findings.push(...disturbed.findings);
         sweepCompleted = disturbed.results.filter(result => !result.checkpointControl).length;
-        assert.equal(sweepCompleted, selected.length, 'Every sweep variant must report its outcome');
+        assert.equal(sweepCompleted, sweepPlanned, 'Every sweep variant must report its outcome');
     }
-    const report = writeReport(results, findings);
-    const allFindings = [...findings, ...anomalyFindings(report.anomalies)];
-    if (LEVEL !== 'sample' && !only && !PLAN.disturbance) {
-        allFindings.push(...report.coverage.unaccounted.map(id => ({ layer: 'walk' as const, kind: 'contract' as const,
-            id: 'walk:uncovered:' + id, summary: 'Source route neither reached nor explained: ' + id,
-            detail: { route: id, step: null, replay: 'GARDA_SYNTHETIC_WALK_LEVEL=' + LEVEL } })));
-        assert.deepEqual(report.coverage.invalidExemptions, [], 'Invalid coverage exemptions');
+    if (assigned) {
+        results.splice(0, results.length, ...results.filter(result => assigned.has(result.scenarioId)));
+        const workerFindings = findings.filter(finding => finding.id.startsWith('walk:worker:'));
+        findings.splice(0, findings.length, ...results.flatMap(result => store.read(result.scenarioId)!.findings), ...workerFindings);
+        assert.deepEqual(results.map(result => result.scenarioId).sort(), [...assigned].sort(), 'Every assigned scenario must finish');
     }
-    writeReport(results, allFindings);
+    const report = SHARD ? buildWalkReport(results, findings) : judgeWalk(results, findings, LEVEL, !!only || !!PLAN.disturbance);
+    const allFindings = report.findings;
+    atomicWalkJson(path.join(REPORT_ROOT, 'navigator-walk.json'), report);
+    fs.writeFileSync(path.join(REPORT_ROOT, 'navigator-walk.md'), renderWalkReport(report));
     fs.writeFileSync(path.join(REPORT_ROOT, 'run.json'), JSON.stringify({ level: LEVEL, jobs, elapsedMs: performance.now() - started,
         quiet: process.env.GARDA_SYNTHETIC_WALK_QUIET === '1',
         scenarios: results.length, steps: report.executedSteps, findings: allFindings.length, warnings: report.anomalies.filter(entry => entry.severity === 'warning').length,
         partialSelection: !!only || !!PLAN.disturbance, disturbance: PLAN.disturbance, sweepPlanned, sweepCompleted }, null, 2));
-    atomicWalkJson(path.join(REPORT_ROOT, 'results.json'), { results, findings: allFindings });
+    atomicWalkJson(path.join(REPORT_ROOT, 'results.json'), { results, findings: allFindings, executionFindings: findings });
     atomicWalkJson(path.join(REPORT_ROOT, 'progress.json'), { ...walkProgress([...observed.values()], planned.size, performance.now() - sessionStarted, fresh), status: observed.size === planned.size ? 'complete' : 'incomplete', reused });
     console.log('Navigator walk report: ' + REPORT_ROOT);
     // A known defect remains an acceptance failure. The catalogue is diagnostic history, never a waiver.

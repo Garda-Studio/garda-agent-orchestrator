@@ -5,10 +5,11 @@ import { createHash } from 'node:crypto';
 import { atomicWalkJson, walkHash } from './walk-run-store';
 import { timingDistribution } from './step-timing';
 import { validatePermanentReviewCases } from './walk-stack-review-scenarios';
+import type { PlatformBaselines } from './walk-platform-baselines';
 
 export const BASELINE_FILES = {
     counters: 'walk-counter-baseline.json', timing: 'step-timing-baseline.json', expectations: 'stand-expectations.json', 'timing-manifest': 'step-timing-manifest.json',
-    'review-cases': 'stack-review-cases.json'
+    'review-cases': 'stack-review-cases.json', 'counter-platforms': 'walk-counter-platforms.json'
 } as const;
 export type BaselineKind = keyof typeof BASELINE_FILES;
 export const EXPECTATION_SOURCES = ['engine/walk-scenarios.ts', 'engine/walk-stack-scenarios.ts', 'engine/walk-stack-parent.ts', 'engine/walk-unknown-stack-contract.ts',
@@ -47,11 +48,36 @@ export function acceptStandBaseline(root: string, decision: BaselineDecision): s
     const bytes = decision.kind === 'expectations' && decision.candidate === 'current'
         ? Buffer.from(JSON.stringify({ schema_version: 1, sources: expectationManifest(root) })) : fs.readFileSync(path.resolve(decision.candidate));
     const candidate = JSON.parse(bytes.toString('utf8')) as Record<string, unknown>;
+    if (decision.kind === 'counter-platforms') {
+        const platforms = (candidate as unknown as PlatformBaselines).platforms;
+        if (candidate.schema !== 1 || !platforms || Object.hasOwn(platforms, 'win32')) throw new Error('Windows budgets stay in the original counter baseline');
+        const previousPlatforms = (JSON.parse(previous.toString('utf8')) as PlatformBaselines).platforms;
+        for (const [platform, entry] of Object.entries(platforms)) {
+            if (!entry.evidence?.trim() || !['MEASURED', 'NEEDS_CALIBRATION'].includes(entry.status)
+                || entry.status === 'MEASURED' && !Object.keys(entry.baseline?.routes ?? {}).length
+                || entry.status === 'NEEDS_CALIBRATION' && entry.baseline !== null) throw new Error('Platform budgets require explicit measurement evidence or null NEEDS_CALIBRATION');
+            for (const routes of [entry.baseline?.routes ?? {}, ...Object.values(entry.baseline?.states ?? {}).map(state => state.routes)])
+                for (const budgets of Object.values(routes)) for (const budget of Object.values(budgets))
+                    if (![budget.expected, budget.tolerance, budget.growthTolerance ?? 0].every(value => Number.isFinite(value) && value >= 0)
+                        || typeof budget.constantWithEvents !== 'boolean') throw new Error('Platform counter budgets require finite nonnegative limits and a history rule');
+            const before = previousPlatforms[platform]?.baseline;
+            if (before) for (const state of [undefined, ...Object.keys(before.states ?? {})]) {
+                const routes = new Set([...Object.keys(before.routes), ...Object.values(before.states ?? {}).flatMap(value => Object.keys(value.routes))]);
+                for (const route of routes) for (const [counter, budget] of Object.entries(counterBudgets(before, route, state) ?? {})) {
+                    const next = entry.baseline && counterBudgets(entry.baseline, route, state)?.[counter];
+                    if (counter.startsWith('subprocess:') && (!next || next.expected + next.tolerance > budget.expected + budget.tolerance))
+                        throw new Error('Platform subprocess ceilings cannot be raised or removed');
+                }
+            }
+        }
+        for (const platform of Object.keys(previousPlatforms)) if (!platforms[platform]) throw new Error('Cannot remove a platform baseline');
+    }
     if (decision.kind === 'review-cases') validatePermanentReviewCases(candidate);
     if (decision.formatOnly && walkHash(candidate) !== walkHash(JSON.parse(previous.toString('utf8')))) {
         throw new Error('Format-only decision cannot change baseline values');
     }
     if (decision.kind === 'timing' && !decision.formatOnly) {
+        if (process.env.GITHUB_ACTIONS === 'true' || candidate.ci === true) throw new Error('CI timing cannot supply a baseline');
         const routes = candidate.routes as Array<{ key: string; samples_ms: number[]; verdict: string; issues: string[];
             median_ms: number; p95_ms: number; raw_manifest: string; raw_inputs_manifest_sha256: string }>;
         const quiet = candidate.quiet as { quiet?: boolean; duration_ms?: number; host_cpu_percent?: number } | undefined;

@@ -3,9 +3,10 @@ import type { WalkResult, WalkStep } from './navigator-walk';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { readRouteInventory, routeCoverage, type RouteCoverage, type UncoveredRoute } from './walk-routes';
-import { analyzeWalkMetrics, type CounterBaseline, type RouteMetrics, type WalkAnomaly } from './walk-metrics';
+import { analyzeWalkMetrics, type RouteMetrics, type WalkAnomaly } from './walk-metrics';
 import { renderReviewEconomy, summarizeReviewEconomy, type EconomySummary } from './walk-economy';
 import { stackReviewDifferences, stackReviewResults, stackReviewRotation } from './walk-stack-review-scenarios';
+import { platformCounterBaseline } from './walk-platform-baselines';
 
 const EVENT_BUCKET_SIZE = 50;
 
@@ -97,8 +98,8 @@ export function summarizeDisturbedAnomalies(anomalies: readonly WalkAnomaly[]): 
 
 export function buildWalkReport(results: readonly WalkResult[], findings: StandFinding[]): WalkReport {
     const root = path.resolve('.');
-    const baseline = JSON.parse(fs.readFileSync(path.join(root, 'tests/node/synthetic/walk-counter-baseline.json'), 'utf8')) as CounterBaseline;
-    const quiet = process.env.GARDA_SYNTHETIC_WALK_QUIET === '1';
+    const baseline = platformCounterBaseline(root);
+    const quiet = process.env.GITHUB_ACTIONS !== 'true' && process.env.GARDA_SYNTHETIC_WALK_QUIET === '1';
     const disturbedResults = results.filter(result => result.sweep || result.disturbances?.length);
     const metrics = analyzeWalkMetrics(results.filter(result => !result.sweep && !result.disturbances?.length), baseline, quiet);
     const disturbedMetrics = analyzeWalkMetrics(disturbedResults, baseline, quiet);
@@ -134,7 +135,8 @@ export function buildWalkReport(results: readonly WalkResult[], findings: StandF
             overBudget: summarizeDisturbedAnomalies(disturbedMetrics.anomalies.map(entry => ({ ...entry, severity: 'report' as const }))) },
         economy: summarizeReviewEconomy(results),
         stackReviewLogic: stackReviewResults(results, findings),
-        reviewRotation: stackReviewRotation(Number(process.env.GARDA_SYNTHETIC_SEED ?? 0x6a726461), Number(process.env.GARDA_SYNTHETIC_REVIEW_STACKS ?? 3)),
+        reviewRotation: stackReviewRotation(Number(process.env.GARDA_SYNTHETIC_SEED ?? 0x6a726461),
+            process.env.GARDA_SYNTHETIC_REVIEW_STACKS === 'all' ? 18 : Number(process.env.GARDA_SYNTHETIC_REVIEW_STACKS ?? 3)),
         stackReviewDifferences: stackReviewDifferences(results),
         executedSteps: actualSteps.length,
         projectSize: results.flatMap(result => result.trackedFiles === undefined ? [] : [{ scenario: result.scenarioId,

@@ -14,12 +14,16 @@ import { standCheckPlan } from './stand-check-plan';
 import { inspectStandProperties, propertyTrace, readStandProperties } from './stand-properties';
 import { WALK_SCENARIOS } from './walk-scenarios';
 import { expandWalkSelection } from './walk-plan';
+import { parseStandShard } from './walk-sharding';
+import { mergeReferenceShards, sealReferenceShard } from './reference-shards';
+import type { SummaryInput } from './stand-summary';
 
 export interface ReferenceOptions {
-    action: 'short' | 'sample' | 'full' | 'sweep' | 'timing' | 'baseline'; report?: string; resume?: string; jobs?: string; seed?: string; only?: string;
+    action: 'short' | 'sample' | 'full' | 'sweep' | 'timing' | 'baseline' | 'merge'; report?: string; resume?: string; jobs?: string; seed?: string; only?: string;
     'step-timing'?: boolean; 'machine-busy'?: boolean; 'timing-routes'?: string;
     kind?: string; candidate?: string; reason?: string; release?: string; 'source-commit'?: string; 'expected-sha256'?: string;
     'format-only'?: boolean;
+    shard?: string; inputs?: string; 'review-stacks'?: string; provider?: string;
 }
 function readJson<T>(file: string): T | undefined { try { return JSON.parse(fs.readFileSync(file, 'utf8')) as T; } catch { return undefined; } }
 /** The same source identity is used before work and on resume; dirty source and fixture bytes are included. */
@@ -35,6 +39,24 @@ export function referenceSourceIdentity(root: string) {
 }
 export async function runReferenceStand(options: ReferenceOptions): Promise<boolean> {
     const root = path.resolve('.'), data = path.join(root, 'tests/node/synthetic');
+    if (options.action === 'merge') {
+        if (!options.inputs || !options.report || options.shard || options.resume) throw new Error('merge requires --inputs and a fresh --report');
+        const output = path.resolve(options.report), inputs = path.resolve(options.inputs);
+        if (fs.existsSync(output) || output === inputs || output.startsWith(inputs + path.sep)) throw new Error('Merge report must be a new directory outside inputs');
+        try {
+            const source = referenceSourceIdentity(root);
+            const summary = mergeReferenceShards(inputs, output, source);
+            assertWalkResumeIdentity(source, referenceSourceIdentity(root));
+            console.log('Merged reference summary: ' + path.join(output, 'summary.md') + ' ' + summary.verdict);
+            return summary.verdict === 'PASS';
+        } catch (error) {
+            const summary = buildStandSummary({ level: 'merge', final: true, partial: false, checks: [], timingRequested: false,
+                baselineProblems: ['Merge refused: ' + String(error)] });
+            atomicWalkJson(path.join(output, 'summary.json'), summary);
+            atomicWalkText(path.join(output, 'summary.md'), renderStandSummary(summary));
+            console.error('Merge refused: ' + String(error)); return false;
+        }
+    }
     if (options.action === 'baseline') {
         const evidence = acceptStandBaseline(data, { kind: options.kind as BaselineKind, candidate: options.candidate || '', reason: options.reason || '',
             release: options.release || '', sourceCommit: options['source-commit'] || '', expectedSha256: options['expected-sha256'] || '',
@@ -42,6 +64,13 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
         console.log('Baseline decision: ' + evidence); return true;
     }
     const level = options.action === 'sample' || options.action === 'timing' ? 'short' : options.action;
+    const shard = parseStandShard(options.shard), ci = process.env.GITHUB_ACTIONS === 'true';
+    if (shard && (options.action === 'timing' || options['step-timing'])) throw new Error('Shards cannot measure step timing');
+    if (options['review-stacks'] && !['rotation', 'all'].includes(options['review-stacks'])) throw new Error('review-stacks must be rotation or all');
+    if (options['review-stacks']) process.env.GARDA_SYNTHETIC_REVIEW_STACKS = options['review-stacks'] === 'all' ? 'all' : '3';
+    if (options.provider && !['Codex', 'Claude'].includes(options.provider)) throw new Error('provider must be Codex or Claude');
+    if (options.provider) process.env.GARDA_SYNTHETIC_WALK_PROVIDER = options.provider;
+    options.only ??= process.env.GARDA_SYNTHETIC_WALK_ONLY;
     const jobs = Number(options.jobs || 2), seed = options.seed || '1785881697';
     if (!Number.isSafeInteger(jobs) || jobs < 1 || jobs > 24) throw new Error('jobs must be 1..24');
     if (!Number.isSafeInteger(Number(seed)) || Number(seed) < 0 || Number(seed) > 0xffffffff) throw new Error('seed must be an unsigned 32-bit integer');
@@ -54,10 +83,11 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
     const properties = readStandProperties(root);
     const schedule = standCheckPlan(level, fs.readFileSync(path.join(root, 'tests/node/policy/stack-universal-gates-contract.test.ts'), 'utf8'));
     const traceProblems = inspectStandProperties(properties, { root, level, seed, scenarioIds: WALK_SCENARIOS.map(item => item.id), schedule });
-    const timingRequested = options['step-timing'] === true || options.action === 'timing';
+    const timingRequested = !ci && (options['step-timing'] === true || options.action === 'timing');
     const identity = { schema_version: 1, source, level, only: options.only ?? null, seed, provider: process.env.GARDA_SYNTHETIC_WALK_PROVIDER || 'Codex',
         timingRequested, timingRoutes: options['timing-routes'] ?? null, action: options.action === 'sample' ? 'short' : options.action,
         reviewStacks: process.env.GARDA_SYNTHETIC_REVIEW_STACKS ?? '3',
+        shard: shard ?? null, ci, quiet: !ci && process.env.GARDA_SYNTHETIC_WALK_QUIET === '1',
         protocol: TIMING_PROTOCOL, baselinePolicy: fileDigest(path.join(data, 'baseline-policy.json')) };
     const identityPath = path.join(output, 'reference-identity.json');
     if (options.resume) {
@@ -69,15 +99,18 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
     let quiet: QuietEvidence | undefined, final = false;
     const policy = runStand({ mode: level === 'short' ? 'sample' : 'exhaustive', seed: Number(seed) });
     atomicWalkJson(path.join(output, 'policy.json'), policy);
+    let summaryInput: SummaryInput;
     const refresh = () => {
         const walk = readJson<WalkReport>(path.join(output, 'walk/navigator-walk.json'));
-        const summary = buildStandSummary({ level, final, partial: !!options.only || options.action === 'timing', checks, baselineProblems,
+        summaryInput = { level, final, partial: !!shard || !!options.only || options.action === 'timing', checks, baselineProblems, shard, ci,
+            policyProblems: policy.stale_known.map(id => 'Stale known policy finding: ' + id),
             walk, traceProblems, limits: properties.limits,
             traceability: propertyTrace(properties, { level, final, partial: !!options.only || options.action === 'timing',
                 only: options.only ? expandWalkSelection(options.only) : undefined, checks, walk, timingRequested }),
             partialFindings: readJson<{ findings: StandFinding[] }>(path.join(output, 'walk/partial-findings.json'))?.findings,
             progress: readJson(path.join(output, 'walk/progress.json')), policyFindings: policy.findings,
-            quiet, timing: readJson<TimingReport>(path.join(output, 'timing/step-timing.json')), timingRequested });
+            quiet, timing: readJson<TimingReport>(path.join(output, 'timing/step-timing.json')), timingRequested };
+        const summary = buildStandSummary(summaryInput);
         atomicWalkJson(path.join(output, 'summary.json'), summary);
         atomicWalkText(path.join(output, 'summary.md'), renderStandSummary(summary));
         return summary;
@@ -89,6 +122,7 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
     const baseEnv = { ...process.env };
     for (const key of Object.keys(baseEnv)) if (/^(?:GIT_CONFIG(?:_|$)|GARDA_SYNTHETIC_WALK_|GARDA_REFERENCE_STAND$|GARDA_SYNTHETIC_STEP_TIMING|GARDA_NEXT_STEP_TIMING$)/iu.test(key)) delete baseEnv[key];
     baseEnv.GARDA_SYNTHETIC_WALK_PROVIDER = process.env.GARDA_SYNTHETIC_WALK_PROVIDER || 'Codex';
+    if (ci) baseEnv.GARDA_SYNTHETIC_WALK_QUIET = '0';
     delete baseEnv.NODE_TEST_CONTEXT;
     const runCheck = async (id: string, testFile: string, extra: NodeJS.ProcessEnv = {}, reuse = true, testPattern?: string) => {
         const log = id + '.log', marker = path.join(output, id + '.check.json'), evidence = path.join(output, id + '.oracles.jsonl');
@@ -142,6 +176,7 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
             // Cheap units first in one job, then contract/reuse beside the walk workers. No CI or full test groups.
             await Promise.all([
                 (async () => {
+                    if (shard && shard.index !== 1) return;
                     for (const item of schedule.filter(item => item.phase === 'unit')) await runCheck(item.id, item.file);
                     await Promise.all([
                         runContract(),
@@ -151,6 +186,7 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
                 })(),
                 runCheck('walk', schedule.find(item => item.id === 'walk')!.file, { GARDA_SYNTHETIC_WALK_LEVEL: level,
                     GARDA_SYNTHETIC_WALK_JOBS: String(jobs), GARDA_SYNTHETIC_SEED: seed,
+                    GARDA_SYNTHETIC_WALK_SHARD: options.shard,
                     GARDA_SYNTHETIC_WALK_ONLY: options.only, GARDA_SYNTHETIC_WALK_REPORT: path.join(output, 'walk'),
                     ...(options.resume && fs.existsSync(path.join(output, 'walk/run-manifest.json')) ? { GARDA_SYNTHETIC_WALK_RESUME: path.join(output, 'walk') } : {}) }, false)
             ]);
@@ -188,6 +224,11 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
         final = true; refresh();
     }
     const summary = refresh();
+    if (shard) {
+        sealReferenceShard(output, identity, shard, summaryInput!);
+        console.log('Reference partial shard ' + shard.index + '/' + shard.total + '; never a verdict');
+        return true;
+    }
     console.log('Reference summary: ' + path.join(output, 'summary.md') + ' ' + summary.verdict);
     // Short permits inconclusive timing; measured regressions still fail. Timing-only remains a diagnostic.
     const correctnessPassed = options.action === 'timing' || [summary.pillars.navigator_correctness, summary.pillars.stack_independence,

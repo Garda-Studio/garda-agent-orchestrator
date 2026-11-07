@@ -6,9 +6,9 @@ const args = process.argv.slice(2);
 const action = args.shift() || 'short';
 const values = {};
 const flags = new Set(['step-timing', 'machine-busy', 'format-only']);
-const options = new Set(['report', 'resume', 'jobs', 'seed', 'only', 'timing-routes', 'kind', 'candidate', 'reason', 'release', 'source-commit', 'expected-sha256']);
+const options = new Set(['report', 'resume', 'jobs', 'seed', 'only', 'timing-routes', 'kind', 'candidate', 'reason', 'release', 'source-commit', 'expected-sha256', 'shard', 'inputs', 'review-stacks', 'provider']);
 try {
-    if (!['short', 'sample', 'full', 'sweep', 'timing', 'baseline'].includes(action)) throw new Error('Expected short (sample), full, sweep, timing or baseline');
+    if (!['short', 'sample', 'full', 'sweep', 'timing', 'baseline', 'merge'].includes(action)) throw new Error('Expected short (sample), full, sweep, timing, baseline or merge');
     while (args.length) {
         const key = args.shift().replace(/^--/u, '');
         if (flags.has(key)) values[key] = true;
@@ -22,5 +22,6 @@ try {
     const result = spawnSync(process.execPath, ['scripts/node-foundation/build-scripts.cjs', 'test.js',
         '--garda-shard-timeout-ms', '86400000', 'tests/node/synthetic/reference-stand-run.test.ts'], { cwd: root, env, stdio: 'inherit', windowsHide: true });
     if (result.error) throw result.error;
-    process.exitCode = result.status ?? 1;
+    // A completed shard is transport evidence, never acceptance. Merge alone returns the verdict.
+    process.exitCode = values.shard && result.status === 0 ? 2 : result.status ?? 1;
 } catch (error) { console.error(String(error)); process.exitCode = 1; }
