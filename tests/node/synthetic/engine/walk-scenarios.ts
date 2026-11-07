@@ -1,3 +1,5 @@
+import { UNKNOWN_STACK_CONTRACT_SCENARIOS } from './walk-unknown-stack-contract';
+import { STACK_WALK_SCENARIOS, STACK_REVIEW_VARIANTS } from './walk-stack-scenarios';
 import type { WalkEdit, WalkScenario } from './navigator-walk';
 import { TEST_SELECTION_WALK_SCENARIOS } from './walk-test-selection-scenarios';
 import { OPAQUE_RUNNER_WALK_SCENARIOS } from './walk-opaque-runner-scenarios';
@@ -331,5 +333,8 @@ export const WALK_SCENARIOS: readonly WalkScenario[] = [
     {
         id: 'reviewer-too-fast', edits: BASE_EDITS, disturbances: [{ kind: 'fast-reviewer', lane: 'test' }],
         expectedModes: ['code:FULL', 'test:FULL', 'test:FULL'], expectedReviews: { code: 1, test: 2 }, expectedFailingGates: ['record-review-result', 'complete-reviewer-launch']
-    }
+    },
+    ...UNKNOWN_STACK_CONTRACT_SCENARIOS,
+    ...STACK_WALK_SCENARIOS,
+    ...STACK_REVIEW_VARIANTS
 ];

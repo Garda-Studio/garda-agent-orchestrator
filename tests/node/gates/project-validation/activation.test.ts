@@ -2,7 +2,6 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { EXIT_GATE_FAILURE } from '../../../../src/cli/exit-codes';
 import { readValidationReviewObligations } from '../../../../src/gates/review/validation-obligations';
 import { getValidationTerminalViolations } from '../../../../src/gates/review/validation-terminal';
 import { activationFixture } from './fixtures/activation-fixture';
@@ -47,7 +46,7 @@ it('keeps an actual opaque successful process unresolved at the terminal boundar
     const f = activationFixture({ prefix: '', packageCwd: false }, 'opaque');
     try {
         const { response, attempt, result } = await f.execute();
-        assert.equal(attempt.exit_code, 0); assert.equal(response.exitCode, EXIT_GATE_FAILURE);
+        assert.equal(attempt.exit_code, 0); assert.equal(response.exitCode, 0);
         assert.equal(result.status, 'UNRESOLVED');
         f.publishQuality();
         const projected = readValidationReviewObligations(f);

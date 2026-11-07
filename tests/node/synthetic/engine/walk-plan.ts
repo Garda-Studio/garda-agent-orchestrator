@@ -1,7 +1,7 @@
 export type WalkLevel = 'sample' | 'full' | 'sweep';
 
 /** The scenarios a normal test run walks. Larger levels run only when GARDA_SYNTHETIC_WALK_LEVEL asks for them. */
-export const SAMPLE_WALK_SCENARIOS: readonly string[] = Object.freeze(['clean-pass', 'test-failed-fixed-in-source']);
+export const SAMPLE_WALK_SCENARIOS: readonly string[] = Object.freeze(['clean-pass', 'test-failed-fixed-in-source', 'stack-unknown-quartz-a7-generic-gate-tour', 'stack-polyglot-maven-ts-a3-generic']);
 
 export interface WalkPlan {
     level: WalkLevel;

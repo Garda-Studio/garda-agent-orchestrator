@@ -324,6 +324,8 @@ function buildPreflightGateHelpEntries(
         'compile-gate': {
             ...createGateHelpEntry('Run the mandatory compile/build/type-check commands selected by the guarded compile flow; full test suites belong to full-suite-validation.', [
                 `${cliPrefix} gate compile-gate --task-id "${TASK_ID_PLACEHOLDER}" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --repo-root "."`,
+                `${cliPrefix} gate compile-gate --task-id "${TASK_ID_PLACEHOLDER}" --compile-command "<task-compile-command>" --repo-root "."`,
+                `${cliPrefix} gate compile-gate --task-id "${TASK_ID_PLACEHOLDER}" --compile-not-applicable-reason "<why this stack has no separate compile phase>" --repo-root "."`,
                 `${cliPrefix} gate compile-gate --task-id "${TASK_ID_PLACEHOLDER}" --allow-full-test-compile-command --allow-full-test-compile-command-reason "<operator-approved reason>" --repo-root "."`
             ], true)
         },

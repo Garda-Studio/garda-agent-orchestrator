@@ -30,6 +30,13 @@ export function resolveDeclaredValidationDecisionRoute(options: {
     readiness: NextStepQualityChecklistReadiness | null; cliPrefix: string; taskId: string;
 }): ValidationRoute | null {
     const readiness = options.readiness;
+    const nativeCommand = `${options.cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(options.taskId)}`
+        + ' --command-source targeted-test --command "<task-test-command>"'
+        + ` --preflight-path ${quoteCommandValue(`garda-agent-orchestrator/runtime/reviews/${options.taskId}-preflight.json`)} --repo-root "."`;
+    if (readiness?.validationRejection && /(?:Current selected case execution|Native case execution)/u.test(readiness.validationRejection))
+        return { status: 'BLOCKED', nextGate: 'run-intermediate-command', title: 'Record current execution for the selected cases.',
+            reason: `${readiness.validationRejection} Declare the actual command and record it using: ${nativeCommand}`,
+            commands: [] };
     if (readiness?.validationRejection) return { status: 'BLOCKED', nextGate: 'project-validation-evidence',
         title: 'Resolve rejected declared validation evidence.', reason: readiness.validationRejection, commands: [] };
     const phases = readiness?.ready && readiness.evidenceStatus === 'current' ? readiness.validationPhases : null;
@@ -42,7 +49,10 @@ export function resolveDeclaredValidationDecisionRoute(options: {
         status: 'BLOCKED', nextGate: 'run-intermediate-command', title: 'Execute the current project check.',
         reason: 'Structural source/case references are bound. Run the explicit project check through gate run-intermediate-command '
             + 'with --command-source targeted-test and the actual focused --command; retain its current output. '
-            + 'No runner or command is inferred from the source language. Independent per-case resolution remains required.',
+            + 'No runner or command is inferred from the source language. Independent per-case resolution remains required. '
+            + `Declare the actual command and record it using: ${nativeCommand}`,
+        // This is the initial agent declaration step. A template containing an unresolved
+        // project command is guidance, never a command queued for automatic execution.
         commands: []
     };
     if (pending.attempt_id) return { status: 'BLOCKED', nextGate: 'await-project-validation',

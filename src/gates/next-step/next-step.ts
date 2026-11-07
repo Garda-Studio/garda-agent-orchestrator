@@ -3,7 +3,8 @@ import { readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../ful
 import { recordedOutOfScopeFollowUpViolations } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { getChangedTestPaths, getExcludedTestPaths, formatFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
 import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_SELECTION } from '../full-suite/task-full-suite-config';
-import { taskTestExecutionProofSatisfied } from '../full-suite/task-test-execution-proof';
+import { taskTestProcessEvidenceViolations } from '../full-suite/task-test-execution-proof';
+import { navigationQueryForEvents, navigationLatestEvent } from '../../gate-runtime/timeline/task-navigation-query';
 import { buildTaskTestSelectionCommand, resolveTestSelectionRoute, resolveOutOfScopeFullSuiteRoute, resolveTaskTestFailureRoute } from './next-step-full-suite-routing';
 import { withInvocationGitReadObservation } from '../../core/invocation-git-observation';
 import { withInvocationReadObservation } from '../../core/invocation-read-observation';
@@ -16,6 +17,7 @@ import { resolveAuthoritativeReviewValidationObligations } from '../review-conte
 import { resolveValidationSemanticReviewLanes } from '../../policy/effective-review-snapshot';
 import * as fs from 'node:fs';
 import { resolveReviewReuseClassificationConfig } from '../review-reuse/review-reuse';
+import { createTaskTestScopeMatcher, normalizeFileRoleBindings } from '../../core/file-role-bindings';
 import { hasReviewerOutputCopy } from '../review/review-output-copy';
 import { readCloseoutLinkageRecovery } from '../completion/completion-linkage-recovery';
 import { isValidatedCompletionFinalizationFailure } from '../completion/completion-finalization-retry';
@@ -3060,6 +3062,21 @@ export function resolveNextStepDecisionRoute(
         summary,
         repoRoot
     );
+    const fullSuiteProcessViolations = readinessArtifacts.fullSuiteValidation?.status === 'FAILED' ? []
+        : taskTestProcessEvidenceViolations(taskFullSuite.selection.plan, readinessArtifacts.fullSuiteValidation, taskFullSuite.selection.legacyPlan);
+    if (readinessArtifacts.fullSuiteValidation
+        && ['PASSED', 'WARNED'].includes(String(readinessArtifacts.fullSuiteValidation.status))) {
+        const events = readImmutableOrderedTaskEvents(path.join(eventsRoot, `${taskId}.jsonl`)).events;
+        const query = navigationQueryForEvents(events);
+        const type = summary.gates.find(gate => gate.gate === 'full-suite-validation')?.event_type ?? '';
+        const native = query ? navigationLatestEvent(query, type)
+            : [...events].reverse().find(event => event.event_type === type);
+        const nativeDetails = isPlainRecord(native?.details) ? native.details : null;
+        const artifactHash = summary.evidence.find(artifact => artifact.kind === 'full-suite-validation')?.sha256;
+        if (native?.actor !== 'gate' || nativeDetails?.artifact_sha256 !== artifactHash
+            || nativeDetails?.command !== readinessArtifacts.fullSuiteValidation.command)
+            fullSuiteProcessViolations.push('Task test artifact integrity: authenticated hash or execution binding differs. Rerun full-suite-validation for the selected own tests.');
+    }
     const fullSuiteCurrentArtifactMatchesConfig = (taskFullSuite.selection.status === 'current' || fullSuiteNotRequiredForCurrentScope) && (!fullSuiteConfig.enabled
         || (
             readinessArtifacts.fullSuiteValidation != null
@@ -3068,8 +3085,7 @@ export function resolveNextStepDecisionRoute(
             && String(readinessArtifacts.fullSuiteValidation.placement || '').trim() === fullSuiteConfig.placement
             // Successful execution proof must never hide a failed run or its remediation route.
             && (readinessArtifacts.fullSuiteValidation.status === 'FAILED'
-                || taskTestExecutionProofSatisfied(fullSuiteConfig.command, taskFullSuite.selection.targets,
-                    readinessArtifacts.fullSuiteValidation.task_test_execution_proof))
+                || !fullSuiteProcessViolations.length)
         ));
     const fullSuiteCurrentArtifactMatchesCycleAndConfig = fullSuiteCurrentArtifactMatchesCycle
         && fullSuiteCurrentArtifactMatchesConfig;
@@ -4236,6 +4252,25 @@ export function resolveNextStepDecisionRoute(
             workspaceSnapshotRequest
         })
     });
+    // Bind declared roles before the first run; missing execution is a prerequisite,
+    // while a retained artifact's integrity refusal must keep its specific route.
+    if (preflight && (!readinessArtifacts.fullSuiteValidation || !fullSuiteProcessViolations.length)
+        && taskFullSuite.selection.status === 'current' && taskFullSuite.selection.plan) {
+        const preflightSnapshot = isPlainRecord(preflight.profile_policy_snapshot) ? preflight.profile_policy_snapshot : {};
+        const snapshot = isPlainRecord(preflightSnapshot.review_trigger_policy) ? preflightSnapshot
+            : isPlainRecord(taskMode?.profile_policy_snapshot) ? taskMode.profile_policy_snapshot : {};
+        const policy = isPlainRecord(snapshot.review_trigger_policy) ? snapshot.review_trigger_policy : {};
+        const patterns = Array.isArray(policy.test_path_regexes) ? policy.test_path_regexes.map(String) : [];
+        const declared = Array.isArray(preflight.declared_test_paths) ? preflight.declared_test_paths.map(String) : [];
+        const isClassifiedTest = createTaskTestScopeMatcher(patterns, normalizeFileRoleBindings(policy.file_roles), declared);
+        const changed = new Set(Array.isArray(preflight.changed_files) ? preflight.changed_files.map(String) : []);
+        if (isPlainRecord(snapshot.review_trigger_policy)
+            && taskFullSuite.selection.plan.targets.some(target => changed.has(target.path) && !isClassifiedTest(target.path)))
+            return buildDecisionRouteResult({ status: 'BLOCKED', nextGate: 'restart-coherent-cycle',
+                title: 'Bind declared task test roles to the preflight.',
+                reason: 'The task declares test sources that the current preflight has not classified as tests. Refresh classification so review lanes and source domains use these task-local roles.',
+                commands: [buildCommand('Refresh the declared task test roles coherently', startupEvidenceRestartCommand())] });
+    }
     const mandatoryOptionalSkillRemediation = getMandatoryOptionalSkillRemediationCommand(
         optionalSkillSelectionSummary,
         cliPrefix,
@@ -4918,15 +4953,16 @@ export function resolveNextStepDecisionRoute(
     }
     const changedTestsScope = Array.isArray(preflight?.changed_files) ? preflight.changed_files.map(String) : [];
     const fullSuiteSelectionRequired = fullSuiteConfig.enabled && !fullSuiteNotRequiredForCurrentScope;
-    const changedTests = fullSuiteSelectionRequired ? getChangedTestPaths(repoRoot, changedTestsScope) : [];
-    const excludedTests = fullSuiteSelectionRequired
+    const changedTests = fullSuiteSelectionRequired ? getChangedTestPaths(repoRoot, changedTestsScope,
+        taskFullSuite.selection.plan?.targets.map(target => target.path)) : [];
+    const excludedTests = fullSuiteSelectionRequired && !taskFullSuite.selection.plan && !taskFullSuite.selection.legacyPlan
         ? getExcludedTestPaths(repoRoot, fullSuiteConfig.command, changedTests) : [];
     const selectionPolicy = isPlainRecord(workflowConfigRecord?.task_test_selection)
         ? workflowConfigRecord.task_test_selection : null;
     const requireSelectionConfirmation = selectionPolicy?.require_operator_confirmation === true;
     const selectionRouteOptions = {
         testSelectionViolations: taskFullSuite.selection.status === 'stale'
-            ? [STALE_TASK_TEST_SELECTION] : taskFullSuite.selection.status === 'missing'
+            ? [taskFullSuite.selection.reason || STALE_TASK_TEST_SELECTION] : taskFullSuite.selection.status === 'missing'
                 ? [MISSING_TASK_TEST_SELECTION] : formatFullSuiteTestSelectionViolations(excludedTests),
         testSelectionCommand: buildTaskTestSelectionCommand(cliPrefix, taskId,
             [...new Set([...changedTests, ...taskFullSuite.selection.targets])], requireSelectionConfirmation),
@@ -4984,6 +5020,8 @@ export function resolveNextStepDecisionRoute(
             notRequiredForCurrentScope: fullSuiteNotRequiredForCurrentScope,
             gateStatus: fullSuiteCurrentGateStatus,
             gatePassed: fullSuiteGatePassed,
+            executionIntegrityViolations: taskFullSuite.selection.status === 'current' && readinessArtifacts.fullSuiteValidation
+                ? fullSuiteProcessViolations : [],
             timeoutBlockerExhausted: fullSuiteTimeoutBlockerExhausted,
             timeoutRepairTaskProposal: fullSuiteTimeoutRepairTaskProposal.summary,
             repeatedTimeoutBlockerAnalysis: fullSuiteTimeoutRepairTaskProposal.repeatedBlockerAnalysis,

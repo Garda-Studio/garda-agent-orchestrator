@@ -62,13 +62,94 @@ Set `GARDA_SYNTHETIC_WALK_LEVEL` to:
 
 | Level | Work | What it proves |
 |---|---|---|
-| `sample` (default) | Clean pass and a production fix following a failed review | Representative task liveness and review modes, measured work budgets and timing flags. It reports coverage gaps without requiring complete coverage. A discovery run of the whole repository sets no walk variable and therefore walks only this level, with a 30-minute test timeout (`engine/walk-plan.ts`). |
-| `full` | Every declared scenario, including profiles, declared graphs, full-suite placements and project sizes | Scenario expectations, counters, timing and source-derived route accounting. Every unexplained gate or BLOCKED route point fails. |
-| `sweep` | Full plus applicable disturbances on clean-production, document-only and `security`/`refactor` baselines, wrong gates at fixed checkpoints, and seeded combinations | Recovery, explicit refusals, uncaught exceptions and loops under the enumerated mutations. This is exhaustive over the emitted manifest, not over every possible project or corruption. |
+| `sample` (default) | Existing clean pass and failed-review source fix, opaque gate tour, Maven/TypeScript A3 | Representative liveness, review economy, opaque case evidence and multiple commands. It reports incomplete coverage. The default timeout remains 30 minutes. |
+| `full` | All old scenarios, all 198 primary matrix walks, 15 A8 review variants and two opaque tours | Exact outcomes/review modes, counters and source-derived route accounting. Every unexplained gate or BLOCKED route point fails. |
+| `sweep` | Full plus existing disturbances and bounded unknown/Maven/polyglot recovery families | The three additional A1 baselines receive observed artifact loss/corruption/staleness, repeated/wrong commands, criteria/policy changes, resets and seeded combinations. Node-specific source edits and failure flags are excluded from these extra families. The emitted manifest defines coverage. |
 
 `GARDA_SYNTHETIC_WALK_JOBS=1..24` controls processes for all levels and sweep families. Use 20 on the 24-core stand machine. A process runs one scenario at a time because cwd, the shifted clock and the observer are process scoped. The parent merges worker results and enforces coverage only after aggregation; an absent or crashed worker is a finding. A checkpoint family executes its prefix once, requires an undisturbed restored control to reach DONE, then restores the same fixture path and native identities for each variant. Unchanged evidence timestamps are preserved. Shared prefix traces are marked and excluded from duplicate measurement/coverage counts. Build entrypoints still use the existing single-build lock.
 
 The existing normal-suite sample remains `tests/node/cli/commands/gates/review-cycle/gates-review-cycle-synthetic-walk.test.ts`. The short stand-contract tests are `tests/node/policy/synthetic-walk-contract.test.ts`. Neither normal test path dispatches a full or sweep run. Output capture belongs to the gate's asynchronous context and forwards Node's test protocol; a sentinel regression checks that an earlier failed test remains visible and its child process exits nonzero.
+
+### Project descriptors and stack matrix (1.4.4)
+
+`engine/walk-fixture.ts` owns project files, compile/project-reference commands, native case claims,
+trust-boundary evidence and the reviewer output contract. Its default Node descriptor preserves the old
+fixture bytes and commands. A fixture does not need `package.json`, `src/app.ts`, `tests/app.test.ts` or TAP.
+Garda's own package/runtime inputs are still required to install the real native gates in a disposable project.
+
+`tests/fixtures/stacks/catalog.json` lists 19 projects. Each `fixture.json` names its sources, test groups,
+technology-specific argv, helper/data inputs and optional adapter identity; `project/` contains its manifests
+and source tree. `tasks.json` specifies nine distinct tasks. The shared `runner.cjs` is copied into each project,
+behind executable-name-preserving `.cmd` and POSIX wrappers. It checks exact cwd/argv/module/filter/targets,
+reads the actual test and production patches, and emits realistic output plus optional XML/TRX. Its log is
+only an independent harness oracle in `.git/stand-invocations.jsonl`; it never creates Garda artifacts.
+The modeled reviewer reads current source hashes and the retained native output before resolving a case.
+
+| Projects | Shape |
+|---|---|
+| `spring-maven`, `java-gradle`, `kotlin-gradle` | External Spring Boot parent, three-module reactor, unrelated JaCoCo excludes, `-pl` lists and `-Dtest`; Java/Kotlin multi-project Gradle |
+| `dotnet`, `go`, `rust`, `python`, `node` | Solution/two test projects with same-named classes; Go packages; Cargo workspace; pytest packages/helpers/data; Node modules/TAP |
+| `php-phpunit`, `php-laravel` | Composer/PHPUnit and Laravel feature/unit tests |
+| `vite-playwright`, `pnpm-nx` | Vitest and browser invocations; pnpm/Nx projects with Jest targets |
+| `ruby`, `elixir`, `swift`, `cmake` | RSpec, ExUnit umbrella, XCTest targets, separate CMake build and CTest filtering |
+| `unknown-quartz` | Invented `.qz` production, `.case` tests, opaque output, helper/data operands, no known manifest |
+| `polyglot-maven-ts`, `polyglot-python-go` | A single task owns targets in two technologies and needs both invocations |
+
+Every project has A1 production/regression, A2 test-only boundary, A3 two components, A4 docs-only,
+A5 own failure/fix, A6 retained broad failure/narrowing/follow-up, A7 RED before implementation/GREEN,
+A8 security/refactor lanes and A9 native parent/two children/aggregate audit. A9 checks review modes
+per child task ID and accepts native SOURCE only in the disposable Git repository. A4 requires zero
+reviewer launches and no compile/test subprocess. Ordinary agents choose only their task's targets,
+one invocation per technology; A6 is an explicit mistaken or inherited broad attempt, performed once.
+
+IDs are `stack-<fixture>-a<N>-generic` and `stack-<fixture>-a<N>-auto`. There are **171 generic + 27 auto =
+198 primary walks**: Node, Maven and Maven/TypeScript have adapter peers. Auto supplies additional reports;
+generic omits them. Both use identical native gate handlers. An admitted generic result must retain its
+outcome, reviews and modes in auto. A partial adapter-only selection reports its missing generic peer.
+Representative opaque/Maven/polyglot A8 variants append `-test-fix`, `-protected-fix` or `-scope-expansion`;
+their independent oracle requires test DELTA, protected security FULL, or expanded-scope FULL respectively.
+
+`engine/walk-unknown-stack-contract.ts` declares the long opaque gate tour and its executable/extension/layout
+rename control. Compile and test commands start unconfigured; the agent attempts task-local compile declaration.
+`UNKNOWN_GATE_OBLIGATIONS` requires actual native routes, including RED, two targets, checklist, focused
+validation, reviews, follow-up and completion. Unknown-stack refusal is never a declared successful handoff.
+The product contract and source-derived route inventory remain separate acceptance checks.
+
+The small runner contract suite is `synthetic-stack-fixtures.test.ts`. Negative controls include no-op,
+ignored selectors, wrong module/filter, stale XML, exit zero with zero cases, skipped cases, dropped second
+module and stdout/report disagreement. Partial polyglot GREEN and source changes after execution fail the oracle.
+These controls test the simulator/reviewer contract; they are not native toolchain acceptance or a substitute
+for the product's authenticated-evidence integrity controls.
+
+The run manifest seals fixture manifests, every project/runner byte, task specifications, adapter identity/mode
+and oracle version in addition to the existing source-input identity. Changing any refuses resume. Completed
+PASS and FAIL records retain the same atomic/checksum semantics; changing worker count remains allowed.
+Old review expectations and counter budgets are unchanged. New route/state calibration stays pending until
+an undisturbed native route is reached and independently measured; an early blocked walk is not calibration.
+
+Small local smoke selection (PowerShell, after putting System32 first and removing `GIT_CONFIG_*`):
+
+```powershell
+$env:GARDA_SYNTHETIC_WALK_LEVEL = 'full'
+$env:GARDA_SYNTHETIC_SEED = '1785881697'
+$env:GARDA_SYNTHETIC_WALK_PROVIDER = 'Codex'
+$env:GARDA_SYNTHETIC_WALK_JOBS = '4'
+$env:GARDA_SYNTHETIC_WALK_ONLY = 'stack-unknown-quartz-a1-generic,stack-unknown-quartz-a6-generic,stack-spring-maven-a1-generic,stack-spring-maven-a6-generic,stack-polyglot-maven-ts-a1-generic,stack-polyglot-maven-ts-a6-generic'
+node scripts/node-foundation/build-scripts.cjs test.js tests/node/synthetic/synthetic-navigator-walk.test.ts
+```
+
+For adapter smoke, append the four corresponding `-auto` IDs for Maven and Maven/TypeScript to this selection;
+keep their generic peers in the same report so parity can be assessed. This is ten walks, not the full matrix.
+
+Do not run the whole matrix as an ordinary local check. Current product failures stay red and are reported by
+their native gate; neither a fixture-specific handoff nor a wider counter budget hides them.
+
+Planning estimates, not new benchmark claims: sample at two workers 5–20 minutes; the 198-walk matrix at
+20 workers about 1–3 hours, with old scenarios and extra controls added separately. At four workers allow
+roughly 3–6 hours for the matrix, especially A9. Full costs matrix + old scenarios + controls. Sweep needs
+its emitted manifest and observed checkpoint durations before an ETA is meaningful; it must not be estimated
+by multiplying every old disturbance by every stack. These Windows simulator measurements do not certify
+real Maven/Gradle/browser toolchains or native Linux/macOS behavior.
 
 ### Durable progress and resume
 
@@ -77,7 +158,8 @@ Each finished scenario, including each restored sweep control and variant, is im
 result and its per-scenario findings, a run identity and a checksum. Temporary, corrupt or mismatched
 records are unfinished. The parent prints one `Walk finished/total id outcome elapsed=... counts ETA=...`
 line per completion (parallel workers are polled every 250 ms). `progress.json` and
-`partial-findings.json` are replaced atomically after every observed completion. Partial findings judge
+`partial-findings.json` are replaced atomically after every observed completion. A parent heartbeat refreshes
+them and prints progress every 30 seconds, including while a long A9 has not completed a scenario. Partial findings judge
 outcomes, handoff/guidance, review counts/modes, expected gates/source routes, loops and review economy;
 coverage and cross-scenario counter budgets are explicitly incomplete until final aggregation.
 During sweep planning the total grows to include generated variants and controls. ETA uses this
@@ -253,6 +335,29 @@ The 37 metadata/hash entries above the `9cc56c65` reference retain their histori
 Original native traces and their original numeric findings are preserved; a JSON-only calibration reassessment uses the same report builder and records hashes of its inputs. The requested 16-scenario selection runs at level `full`, seed `1785881697`, provider `Codex`, with four workers. This selected Windows run is not a complete scenario-inventory or cross-platform acceptance claim.
 
 ### Current limits
+
+The universal merge calibrates only A1/A6 on `unknown-quartz`, `spring-maven` and
+`polyglot-maven-ts`, including their available auto peers. Ten ordinary smoke walks
+and twelve legacy representatives were run at `full`, seed `1785881697`, provider
+`Codex`, `JOBS=6`. All reached DONE with the expected review counts and modes. The
+legacy runs retain the same eight pre-existing findings and all old budget entries.
+Three new, natively admitted fixture states override only exceeded measured fields;
+Git/ACL limits and growth tolerances are unchanged. Other matrix shapes remain
+uncalibrated and the full 198-case matrix has not been run.
+
+`universalMergeStackCalibration` in `walk-counter-calibration-evidence.json` retains
+29 independent five-event comparisons from six generic walks. After one native
+publisher warmup, every comparison keeps its route and adds zero non-history work.
+The task JSONL is parsed and verified once per call, with no cloned events. Raw
+input identities are retained; only ephemeral transaction lease IDs are normalized
+for comparison. Ordinary bounds come from a separate run without the probe hook.
+
+To reproduce only that experiment, set `GARDA_STACK_CALIBRATION_ROOT` to this
+worktree, `GARDA_STACK_CALIBRATION_OUTPUT` to a fresh temporary folder and
+`NODE_OPTIONS` to `--require="<worktree-with-forward-slashes>/tests/node/synthetic/engine/walk-stack-counter-calibration.cjs"`.
+Run the six generic A1/A6 smoke IDs above with the same level, seed, provider and
+jobs. Unset all three variables before ordinary acceptance. The hook adds native
+INFO events only inside the disposable repositories and preserves gate decisions.
 
 Only the source inventory and emitted sweep manifest define the coverage claim. Follow the report's unexplained route list; this expansion is not a claim that every gate or BLOCKED branch has been reached. Real provider tool behavior, model quality, network transports, native Linux/macOS paths and concurrent reviewer scheduling remain outside this synthetic agent. Parallel policy/graph scenarios exercise launch eligibility and dependency order while the synthetic reviewer finishes one launch at a time. Full-suite failure injection uses real fixture commands for compile/full-suite only; other gates get the observed artifact rejection mutations, and the applicability report explicitly names the missing generic failure injection. Strict decomposition now includes native two-child execution, SOURCE acceptance and an aggregate follow-up. Full-suite repair includes two isolated repair children and WIP restoration; its final acceptance and calibration must be checked in the latest report. Manual-validation attachment recovery and reset/re-entry paths beyond the sweep's confirmed one-action reset still need dedicated scenario coverage. These omissions must not be described as green acceptance.
 

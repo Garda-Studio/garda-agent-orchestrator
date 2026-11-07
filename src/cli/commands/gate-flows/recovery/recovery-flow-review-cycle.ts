@@ -119,6 +119,11 @@ import {
     resolveRecoveryPreflightPath
 } from './recovery-flow-restart-evidence';
 import { runRecoveryFlowPreflightPipeline } from './recovery-flow-preflight-pipeline';
+import { NativeCaseExecutionUnavailableError } from '../../../../gates/review/native-case-semantics';
+import { ExpectedRedEvidenceError } from '../../../../gates/test-first/expected-red-evidence';
+function isCaseExecutionPrerequisite(error: unknown): boolean {
+    return error instanceof NativeCaseExecutionUnavailableError || error instanceof ExpectedRedEvidenceError && error.needsGreen;
+}
 function getDependencyBlockReason(error: unknown, reviewType: string): string | null {
     const message = error instanceof Error ? error.message : String(error);
     const isUpstreamReviewBlock = message.includes(
@@ -127,7 +132,7 @@ function getDependencyBlockReason(error: unknown, reviewType: string): string | 
     const isTrustBoundaryPrerequisiteBlock = message.includes(
         'Review context cannot be built because required trust-boundary analysis is'
     );
-    if (!isUpstreamReviewBlock && !isTrustBoundaryPrerequisiteBlock) {
+    if (!isUpstreamReviewBlock && !isTrustBoundaryPrerequisiteBlock && !isCaseExecutionPrerequisite(error)) {
         return null;
     }
     return message.trim();
@@ -1277,6 +1282,7 @@ export async function runRestartReviewCycleCommand(
         const launchRequiredReviewTypes: string[] = [];
         let pendingReviewTypes: string[] = [];
         let pendingReason: string | null = null;
+        let pendingCaseExecution = false;
 
         for (let batchIndex = 0; batchIndex < requiredReviewBatches.length; batchIndex += 1) {
             const reviewBatch = requiredReviewBatches[batchIndex];
@@ -1386,6 +1392,7 @@ export async function runRestartReviewCycleCommand(
             if (dependencyBlockedResult) {
                 pendingReviewTypes = requiredReviewTypes.slice(requiredReviewTypes.indexOf(dependencyBlockedResult.reviewType));
                 pendingReason = dependencyBlockedResult.dependencyBlockReason;
+                pendingCaseExecution = isCaseExecutionPrerequisite(dependencyBlockedResult.error);
                 break;
             }
         }
@@ -1471,12 +1478,14 @@ export async function runRestartReviewCycleCommand(
             'Review context cannot be built because required trust-boundary analysis is'
         ) === true;
         const reviewContextsRefreshStatus = pendingReviewTypes.length > 0
-            ? pendingOnTrustBoundaryPrerequisite
+            ? pendingOnTrustBoundaryPrerequisite || pendingCaseExecution
                 ? 'partially_prepared_prerequisite_blocked'
                 : 'partially_prepared_dependency_blocked'
             : 'prepared_or_reused';
         const nextStep = pendingReviewTypes.length > 0
-            ? pendingOnTrustBoundaryPrerequisite
+            ? pendingCaseExecution
+                ? 'Rerun next-step to record current selected-case execution before building review contexts; all pending reviews remain required.'
+                : pendingOnTrustBoundaryPrerequisite
                 ? 'Rerun next-step to refresh the mandatory trust-boundary checklist before building review contexts.'
                 : 'Launch and record the prepared upstream reviews first, then rerun restart-review-cycle to materialize the remaining downstream review contexts.'
             : launchRequiredReviewTypes.length > 0

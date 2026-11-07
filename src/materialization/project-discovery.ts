@@ -850,7 +850,7 @@ export function buildProjectDiscoveryLines(discovery: ProjectDiscovery, timestam
 
     lines.push('', '## Suggested Compile Gate Commands (Heuristic)');
     if (!Array.isArray(discovery.suggestedCompileGateCommands) || discovery.suggestedCompileGateCommands.length === 0) {
-        lines.push(`- No compile-gate candidate detected. The agent must determine and configure the project-specific compile/build/type-check command; keep \`${UNCONFIGURED_COMPILE_GATE_COMMAND}\` until that step is complete.`);
+        lines.push(`- No compile-gate candidate detected; keep \`${UNCONFIGURED_COMPILE_GATE_COMMAND}\` in shared configuration. Declare the task command with \`gate compile-gate --compile-command "<task-compile-command>"\`, or explain the absence of a separate compile phase with \`--compile-not-applicable-reason "<reason>"\`.`);
     } else {
         lines.push('- Use these only for `workflow-config.compile_gate.command`; `40-commands.md` is human guidance. If the first command composes multiple build surfaces with `&&`, keep the whole command together. Full test suites belong in full-suite validation.');
         for (const cmd of discovery.suggestedCompileGateCommands) {
@@ -903,7 +903,7 @@ export function buildDiscoveryOverlaySection(discovery: ProjectDiscovery): strin
     const compileGateCommandText = Array.isArray(discovery.suggestedCompileGateCommands)
         && discovery.suggestedCompileGateCommands.length > 0
         ? `\`${discovery.suggestedCompileGateCommands[0]}\``
-        : 'none detected; the agent must inspect and configure a project-specific compile/build/type-check command';
+        : 'none detected; use a task-local compile command or a justified compile-not-applicable-reason';
 
     return [
         '## Project Discovery Snapshot',

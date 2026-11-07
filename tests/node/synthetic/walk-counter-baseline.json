@@ -20095,6 +20095,209 @@
           }
         }
       }
+    },
+    "stack-fixture-spring-maven-a1-a6": {
+      "provenance": "Independent Windows Node 24.22.1 A1/A6 input shape; ordinary-22, full/1785881697/Codex/JOBS=6, without probe hook. The task authenticates application/src/main/java/example/OrderService.java and application/src/test/java/example/OrderServiceTest.java through the nested Maven tree, mvnw.cmd and pom.xml. Only measured exceeded fields override ordinary budgets; Git/ACL and every old entry are unchanged. Same-input five-event controls: universalMergeStackCalibration in walk-counter-calibration-evidence.json.",
+      "routes": {
+        "BLOCKED/classify-change": {
+          "file_probes:realpathSync": {
+            "expected": 66,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/load-rule-pack": {
+          "file_probes:realpathSync": {
+            "expected": 68,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/compile-gate": {
+          "file_probes:realpathSync": {
+            "expected": 68,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/materialize-review-follow-up-tasks/recorded-out-of-scope": {
+          "file_hash:file": {
+            "expected": 57,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 838,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 871,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 121,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        }
+      }
+    },
+    "stack-fixture-unknown-quartz-a1-a6": {
+      "provenance": "Independent Windows Node 24.22.1 A1/A6 input shape; ordinary-22, full/1785881697/Codex/JOBS=6, without probe hook. The task declares .case tests in checks/ and opaque source roles. The native coherent restart captures those task roles, then the A6 broad-failure/narrowing flow retains its additional signed history. Only measured exceeded fields override ordinary budgets; Git/ACL and every old entry are unchanged. Same-input five-event controls: universalMergeStackCalibration in walk-counter-calibration-evidence.json.",
+      "routes": {
+        "BLOCKED/restart-coherent-cycle": {
+          "file_hash:file": {
+            "expected": 52,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 770,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync": {
+            "expected": 68,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 711,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/materialize-review-follow-up-tasks/recorded-out-of-scope": {
+          "timeline_bytes": {
+            "expected": 225065,
+            "tolerance": 4096,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_hash:file": {
+            "expected": 58,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "timeline_events": {
+            "expected": 32,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "json_parse_verified_timeline_event": {
+            "expected": 32,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "visit:verified_timeline_index_event": {
+            "expected": 32,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 844,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 871,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 123,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        }
+      }
+    },
+    "stack-fixture-polyglot-maven-ts-a1-a6": {
+      "provenance": "Independent Windows Node 24.22.1 A1/A6 input shape; ordinary-22, full/1785881697/Codex/JOBS=6, without probe hook. The task authenticates separate Maven and TypeScript invocations: application/src/{main,test}/java/example/OrderService{,Test}.java, src/components/Order{,.test}.tsx, mvnw.cmd, pom.xml and tools/pnpm.cmd. Only measured exceeded fields override ordinary budgets; Git/ACL and every old entry are unchanged. Same-input five-event controls: universalMergeStackCalibration in walk-counter-calibration-evidence.json.",
+      "routes": {
+        "BLOCKED/classify-change": {
+          "file_probes:lstatSync": {
+            "expected": 711,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:realpathSync": {
+            "expected": 70,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 787,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/load-rule-pack": {
+          "file_probes:realpathSync": {
+            "expected": 72,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/compile-gate": {
+          "file_probes:realpathSync": {
+            "expected": 72,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        },
+        "BLOCKED/materialize-review-follow-up-tasks/recorded-out-of-scope": {
+          "file_hash:file": {
+            "expected": 61,
+            "tolerance": 0,
+            "constantWithEvents": true,
+            "growthTolerance": 0
+          },
+          "file_probes:lstatSync": {
+            "expected": 895,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:statSync": {
+            "expected": 942,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          },
+          "file_probes:fstatSync": {
+            "expected": 129,
+            "tolerance": 0,
+            "constantWithEvents": false,
+            "growthTolerance": 0
+          }
+        }
+      }
     }
   }
 }

@@ -4,6 +4,8 @@ import { splitGeneratedRuntimeControlPlaneArtifacts } from '../../../../gates/sh
 import { assertNoInstalledBundleScope } from '../../../../gates/protected-control-plane/installed-bundle-guard';
 import * as fs from 'node:fs';
 import { freezeProjectValidationAdmission } from '../../../../gates/project-validation/authority';
+import { loadDeclaredTaskTestPaths } from '../../../../gates/full-suite/task-full-suite-config';
+import { isTestScopePath } from '../../../../core/file-role-bindings';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isPlainRecord } from '../../../../core/records';
@@ -519,8 +521,11 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
     const reviewExecutionPolicy = loadReviewExecutionPolicyConfig(repoRoot);
     const isSourceCheckout = gateHelpers.isOrchestratorSourceCheckout(repoRoot);
     const projectValidationAdmission = freezeProjectValidationAdmission(repoRoot);
+    const taskTestPaths = (resolvedTaskId ? loadDeclaredTaskTestPaths(repoRoot, resolvedTaskId) : [])
+        .filter(file => !isTestScopePath(file, classificationConfig.test_trigger_regexes, classificationConfig.file_roles));
+    const declaredTestPaths = [...new Set([...projectValidationAdmission.declared_test_paths, ...taskTestPaths])];
     const result: ClassifyChangeResult = classifyChange({
-        declaredTestPaths: projectValidationAdmission.declared_test_paths,
+        declaredTestPaths,
         normalizedFiles: workspaceSnapshot.changed_files,
         repoRoot,
         isSourceCheckout,

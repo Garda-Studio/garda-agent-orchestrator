@@ -24,6 +24,7 @@ import { runCompileGateCommand, runFullSuiteValidationCommand } from '../../../.
 import { getFullSuiteTestSelectionViolations } from '../../../../src/gates/full-suite/full-suite-test-selection';
 import { buildTaskTestSelectionCommand } from '../../../../src/gates/next-step/next-step-full-suite-routing';
 import { parseCommandChain } from '../../../../src/core/command-line';
+import { validationDigest } from '../../../../src/core/project-validation-identity';
 import { loadTaskFullSuiteConfig } from '../../../../src/gates/full-suite/task-full-suite-config';
 import { taskTestExecutionProofSatisfied } from '../../../../src/gates/full-suite/task-test-execution-proof';
 import { resolveNextStep } from '../../../../src/gates/next-step/next-step';
@@ -199,13 +200,12 @@ test('a module command is task-scoped, runs in the gate, and expires when change
             assert.ok(!selectionRoute.commands[0].command.includes(f.config.full_suite_validation.command));
             assert.ok(selectionRoute.reason.includes(f.config.full_suite_validation.command));
             assert.ok(selectionRoute.commands[0].command.includes(target));
-            const command = 'backend/mvnw.cmd -f backend/pom.xml -pl application -am verify';
+            const command = 'backend/mvnw.cmd -f backend/pom.xml -pl application -am -Dtest=PartnerIsolationPostgresIntegrationTest verify';
             const reason = `${TASK_ID} verifies partner isolation behavior`;
             for (const invalid of [
                 'backend/mvnw.cmd -f backend/pom.xml -pl other -am verify',
-                `${command} -DskipTests`, `${command} -Dmaven.test.skip=true`,
-                `${command} -Dsurefire.skip=true`, `${command} -Dfailsafe.skip=true`,
-                `${command} -Dtest=OtherTest`, 'backend/mvnw.cmd -f backend/pom.xml -pl application -am package'
+                command.replace('PartnerIsolationPostgresIntegrationTest', 'OtherTest'),
+                'backend/mvnw.cmd -f backend/pom.xml -pl application -am package'
             ]) assert.throws(() => select(f.root, { command: invalid, targets: [target], reason }), /rejected/i, invalid);
             const selection = select(f.root, { command, targets: [target], reason });
             assert.ok(selection && selection.action === 'set');
@@ -216,12 +216,12 @@ test('a module command is task-scoped, runs in the gate, and expires when change
             const compile = await runCompileGateCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath, emitMetrics: false });
             assert.equal(compile.exitCode, 0, compile.outputLines.join('\n'));
             const missingProof = await runFullSuiteValidationCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
-            assert.notEqual(missingProof.exitCode, 0, 'A green Maven exit without target execution must fail');
-            assert.match(missingProof.outputText, /No fresh Surefire\/Failsafe execution report/u);
+            assert.equal(missingProof.exitCode, 0, 'Generic process PASS does not require an adapter report');
+            assert.match(missingProof.outputText, /Maven adapter finding/u);
             fs.writeFileSync(path.join(f.bundle, 'runtime/maven-proof-enabled'), 'enabled');
             const suite = await runFullSuiteValidationCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
             assert.equal(suite.exitCode, 0, suite.outputText);
-            assert.match(fs.readFileSync(path.join(f.bundle, 'runtime/maven-invocation.txt'), 'utf8'), /-pl application -am verify/u);
+            assert.match(fs.readFileSync(path.join(f.bundle, 'runtime/maven-invocation.txt'), 'utf8'), /-pl application -am -Dtest=PartnerIsolationPostgresIntegrationTest verify/u);
             const artifact = JSON.parse(fs.readFileSync(path.join(f.bundle, 'runtime/reviews', `${TASK_ID}-full-suite-validation.json`), 'utf8'));
             assert.equal(artifact.command, command);
             assert.equal(artifact.command_provenance.source, 'task_scoped_test_selection');
@@ -276,15 +276,17 @@ test('explicitly keeping the configured command needs one selection and survives
         fs.appendFileSync(path.join(f.root, SOURCE), '// Task source-only change.\n');
         classifyCurrent(f);
         const before = fs.readFileSync(f.configPath);
-        const result = select(f.root, { command: f.config.full_suite_validation.command, targets: [],
-            reason: `${TASK_ID} verifies the widget behavior against the configured regression suite` });
+        assert.throws(() => select(f.root, { command: f.config.full_suite_validation.command, targets: [],
+            reason: `${TASK_ID} verifies the widget behavior against the configured regression suite` }), /at least one/u);
+        const result = select(f.root, { command: f.config.full_suite_validation.command, targets: [SECOND_TARGET],
+            reason: `${TASK_ID} ${SECOND_TARGET} verifies ${SOURCE} against the configured regression suite` });
         assert.ok(result && result.action === 'set');
         assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current');
         classifyCurrent(f);
         assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current');
         assert.deepEqual(fs.readFileSync(f.configPath), before);
         assert.throws(() => select(f.root, { command: 'node --test --test-skip-pattern=widget tests/another.test.js',
-            targets: [], reason: `${TASK_ID} verifies widget regressions` }), /skip/i);
+            targets: [], reason: `${TASK_ID} verifies widget regressions` }), /at least one/i);
         const preflightPath = path.join(f.bundle, 'runtime/reviews', `${TASK_ID}-preflight.json`);
         assert.equal(capture(() => loadPostPreflightRulePack(f.root, TASK_ID, preflightPath)).exitCode, 0);
         const compile = await runCompileGateCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath, emitMetrics: false });
@@ -309,6 +311,36 @@ async function nativeSuite(input: Parameters<typeof runFullSuiteValidationComman
     try { return await runFullSuiteValidationCommand(input); }
     finally { if (context !== undefined) process.env.NODE_TEST_CONTEXT = context; }
 }
+
+test('authenticated legacy selection projects facts and fresh execution records the common process contract without rewriting history', async () => {
+    const f = fixture({ disableQuality: true, noPlanned: true, afterCompile: true });
+    try {
+        prepareChangedTestPreflight(f);
+        select(f.root);
+        const event = readTaskTimelineJsonlEntries(f.timeline).filter(entry => entry.record?.event_type === 'TASK_TEST_SELECTION_RECORDED').at(-1)!;
+        const authority = structuredClone((event.record!.details as Record<string, unknown>).task_test_selection_authority) as Record<string, unknown>;
+        delete authority.validation_plan;
+        appendMandatoryTaskEvent(f.bundle, TASK_ID, 'TASK_TEST_SELECTION_RECORDED', 'PASS', 'Historical selection fixture.',
+            { task_test_selection_authority: authority }, { actor: 'task-selection-command' });
+        const oldBytes = fs.readFileSync(f.timeline, 'utf8');
+        const selected = loadTaskFullSuiteConfig(f.root, TASK_ID).selection;
+        assert.equal(selected.status, 'current'); assert.equal(selected.plan, undefined); assert.ok(selected.legacyPlan);
+        const preflightPath = path.join(f.bundle, 'runtime/reviews', `${TASK_ID}-preflight.json`);
+        assert.equal(capture(() => loadPostPreflightRulePack(f.root, TASK_ID, preflightPath)).exitCode, 0);
+        const compile = await runCompileGateCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath, emitMetrics: false });
+        assert.equal(compile.exitCode, 0, compile.outputLines.join('\n'));
+        const run = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
+        assert.equal(run.exitCode, 0, run.outputText);
+        const artifact = JSON.parse(fs.readFileSync(path.join(f.bundle, `runtime/reviews/${TASK_ID}-full-suite-validation.json`), 'utf8'));
+        assert.equal(artifact.task_test_process_evidence.selection_sha256, validationDigest(selected.legacyPlan));
+        assert.equal(artifact.task_test_process_evidence.invocations.length, 1);
+        assert.ok(fs.readFileSync(f.timeline, 'utf8').startsWith(oldBytes));
+        const review = buildFullSuiteValidationEvidence({ repoRoot: f.root, taskId: TASK_ID, reviewType: 'test', preflightPath,
+            preflightSha256: fileSha256(preflightPath) });
+        assert.equal(review?.cycle_binding_valid, true, JSON.stringify(review));
+        assert.equal(review?.validation_plan_origin, 'authenticated_legacy_projection');
+    } finally { f.cleanup(); }
+});
 
 for (const failure of ['selected method', 'earlier reactor module'] as const) {
     test(`Maven ${failure} failure retains remediation without successful proof, then accepts the fixed rerun`,
@@ -340,7 +372,7 @@ if (!fixed && ${failure === 'earlier reactor module'}) {
                 assert.equal(runGit(f.root, ['commit', '-qm', 'Seed disposable Maven reactor']).status, 0);
                 fs.writeFileSync(path.join(f.root, target), 'package example; class StatusTest {} // failing status\n');
                 let preflightPath = classifyCurrent(f);
-                const command = 'backend/mvnw.cmd -f backend/pom.xml -pl application -am verify';
+                const command = 'backend/mvnw.cmd -f backend/pom.xml -pl application -am -Dtest=StatusTest verify';
                 const choose = () => select(f.root, { command, targets: [target], reason: `${TASK_ID} verifies the changed StatusTest behavior` });
                 choose();
                 const compile = async () => {
@@ -375,7 +407,7 @@ if (!fixed && ${failure === 'earlier reactor module'}) {
                 assert.notEqual(next.next_gate, 'full-suite-validation', next.reason);
                 assert.notEqual(next.next_gate, 'implementation', next.reason);
                 assert.notEqual(next.next_gate, 'task-test-selection', next.reason);
-                delete accepted.task_test_execution_proof;
+                delete accepted.task_test_process_evidence;
                 fs.writeFileSync(suitePath, JSON.stringify(accepted));
                 const withoutProof = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
                 assert.equal(withoutProof.next_gate, 'full-suite-validation', withoutProof.reason);
@@ -566,7 +598,7 @@ test('a narrowed failing run belongs to the task and cannot drop its required ta
         const route = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
         assert.equal(route.next_gate, 'implementation', route.reason);
         assert.throws(() => select(f.root, { command: `node --test ${HELD_TARGET}`, targets: [HELD_TARGET],
-            reason: `${TASK_ID} ${HELD_TARGET} guards ${TARGET}` }), /in-scope failing test cannot be dropped/u);
+            reason: `${TASK_ID} ${HELD_TARGET} guards ${TARGET}` }), /earlier failed selection.*no exact argv association/u);
         assert.equal(readRecordedOutOfScopeFailures(f.root, TASK_ID).length, 1);
     } finally { f.cleanup(); }
 });
@@ -647,7 +679,7 @@ test('a selected regression failure is in task scope and cannot be dropped by na
         assert.deepEqual(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.targets, [TARGET, SECOND_TARGET]);
         const repeat = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
         assert.notEqual(repeat.exitCode, 0, repeat.outputText);
-        assert.throws(() => select(f.root), /every test target of the earlier failed selection must still run under the new command.*could not be shown to run.*command must execute the declared test target/su);
+        assert.throws(() => select(f.root), /every test target of the earlier failed selection must still run under the new command.*could not be shown to run.*no exact argv association/su);
         assert.deepEqual(readRecordedOutOfScopeFailures(f.root, TASK_ID), []);
     } finally { f.cleanup(); }
 });
@@ -675,7 +707,7 @@ test('a production scope or content change re-asks selection; an equivalent pref
 });
 
 for (const mutation of ['pom', 'duplicate-source', 'compiled-class'] as const) {
-    test(`focused Maven selection revalidates ${mutation} outside git_staged_only scope`, () => {
+    test(`generic Maven selection binds declared inputs without scanning ${mutation} outside git_staged_only scope`, () => {
         const f = fixture({ noPlanned: true });
         try {
             const target = 'src/test/java/example/StatusTest.java';
@@ -692,7 +724,8 @@ for (const mutation of ['pom', 'duplicate-source', 'compiled-class'] as const) {
                 includeUntracked: false, taskIntent: 'Update Status test behavior.', outputPath: preflightPath, emitMetrics: false }));
             assert.equal(JSON.parse(fs.readFileSync(preflightPath, 'utf8')).detection_source, 'git_staged_only');
             select(f.root, { command: 'mvn -o -Dtest=StatusTest test', targets: [target],
-                reason: `${TASK_ID} verifies current changed Status test behavior` });
+                reason: `${TASK_ID} verifies current changed Status test behavior`,
+                extra: ['--task-test-plan', JSON.stringify({ support: [{ path: 'pom.xml', role: 'config', targets: [target] }] })] });
             assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current');
             if (mutation === 'pom') {
                 fs.writeFileSync(path.join(f.root, 'pom.xml'), '<project><build><testSourceDirectory>other-tests</testSourceDirectory></build></project>');
@@ -701,12 +734,12 @@ for (const mutation of ['pom', 'duplicate-source', 'compiled-class'] as const) {
                 fs.mkdirSync(path.dirname(path.join(f.root, extra)), { recursive: true });
                 fs.writeFileSync(path.join(f.root, extra), mutation === 'duplicate-source' ? 'package other; class StatusTest {}' : 'class bytes');
             }
-            assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'stale');
+            assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, mutation === 'pom' ? 'stale' : 'current');
         } finally { f.cleanup(); }
     });
 }
 
-test('selection binds each Maven POM once and rejects changes without rerunning command admission', () => {
+test('selection binds each declared config once and rejects changes without rerunning command admission', () => {
     const measurements: number[] = [];
     for (const count of [1, 100]) {
         const f = fixture({ noPlanned: true });
@@ -721,8 +754,10 @@ test('selection binds each Maven POM once and rejects changes without rerunning 
             assert.equal(runGit(f.root, ['commit', '-qm', 'Seed disposable Maven configuration']).status, 0);
             for (const target of targets) fs.writeFileSync(path.join(f.root, target), `package example; class ${path.basename(target, '.java')} {}`);
             classifyCurrent(f);
-            const command = 'mvn -f backend/pom.xml -pl application verify';
-            select(f.root, { command, targets, reason: `${TASK_ID} verifies current changed Status test behavior` });
+            const command = 'mvn -f backend/pom.xml -pl application -Dtest=' + targets.map(target => path.basename(target, '.java')).join(',') + ' verify';
+            select(f.root, { command, targets, reason: `${TASK_ID} verifies current changed Status test behavior`,
+                extra: ['--task-test-plan', JSON.stringify({ support: ['backend/pom.xml', module + '/pom.xml']
+                    .map(path => ({ path, role: 'config', targets })) })] });
             withNextStepMeasurement(() => withInvocationReadObservation(() => {
                 const selection = loadTaskFullSuiteConfig(f.root, TASK_ID).selection;
                 assert.equal(selection.status, 'current');
@@ -1077,16 +1112,16 @@ test('selector rejects empty authority, unrelated and linked targets, no-op inte
     const f = fixture();
     try {
         const before = fs.readFileSync(f.configPath);
-        for (const command of ['true', `echo ${TARGET}`, `node -e "console.log('${TARGET}')"`,
+        for (const command of ['true', `node -e "console.log('${TARGET}')"`,
             `node --test ${TARGET} && true`, `bash -c "node --test ${TARGET}"`,
-            `node --test /tmp/${TARGET}`, `node --test ../${TARGET}`, `node --test ${TARGET} --help`]) {
+            `node --test /tmp/${TARGET}`, `node --test ../${TARGET}`]) {
             assert.throws(() => select(f.root, { command }), /rejected/i, command);
         }
         assert.throws(() => select(f.root, { reason: 'because it is available' }), /--reason/i);
         assert.throws(() => select(f.root, { reason: `${TASK_ID} verifies <task behavior and regression relationships>` }), /--reason/i);
         assert.throws(() => select(f.root, { command: `node --test ${SECOND_TARGET}`, targets: [SECOND_TARGET] }), /explicit relationship/i);
         assert.throws(() => select(f.root, { targets: [TARGET, TARGET] }), /duplicate/i);
-        assert.throws(() => select(f.root, { targets: [SOURCE], command: `node --test ${SOURCE}` }), /classified as a repository test/i);
+        assert.throws(() => select(f.root, { targets: [SOURCE], command: `node --test ${SOURCE}` }), /no exact argv association/i);
         const link = path.join(f.root, 'tests/linked.test.js');
         fs.linkSync(path.join(f.root, TARGET), link);
         assert.throws(() => select(f.root), /without links/i);

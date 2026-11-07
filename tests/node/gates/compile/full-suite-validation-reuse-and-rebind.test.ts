@@ -153,9 +153,25 @@ function writeFullSuiteTaskModeBaseline(repoRoot: string, taskId: string): void 
     );
 }
 
+/** Construct the authenticated historical fixture before exercising the compatibility reader. */
+function bindRetainedLegacyPass(repoRoot: string, taskId: string): void {
+    const reviews = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews');
+    const artifactPath = path.join(reviews, `${taskId}-full-suite-validation.json`);
+    const bytes = fs.readFileSync(artifactPath), artifact = JSON.parse(bytes.toString('utf8'));
+    const timeline = path.join(repoRoot, `garda-agent-orchestrator/runtime/task-events/${taskId}.jsonl`);
+    const events = fs.readFileSync(timeline, 'utf8').trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>);
+    for (const event of events) if (event.event_type === 'FULL_SUITE_VALIDATION_PASSED') {
+        event.actor = 'gate';
+        event.details = { ...(event.details as Record<string, unknown>), command: artifact.command,
+            artifact_path: artifactPath.replace(/\\/gu, '/'), artifact_sha256: createHash('sha256').update(bytes).digest('hex'),
+            exit_code: artifact.exit_code, timed_out: artifact.timed_out };
+    }
+    writeAuthenticatedTimeline(repoRoot, taskId, events);
+}
+
 describe('gates/full-suite-validation', () => {
     describe('CLI integration reuse and rebind', () => {
-        it('rebinds same-scope passed evidence to the current compile cycle without rerunning the command', async () => {
+        it('reexecutes own tests when a legacy PASS lacks native command and artifact identity', async () => {
             const repoRoot = path.resolve(process.cwd());
             const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-fsv-cli-rebind-current-'));
             const configDir = path.join(tempDir, 'garda-agent-orchestrator', 'live', 'config');
@@ -270,8 +286,8 @@ describe('gates/full-suite-validation', () => {
             ], { cwd: repoRoot });
 
             assert.equal(result.exitCode, 0, `stdout=${result.logs.join('\n')}\nstderr=${result.errors.join('\n')}`);
-            assert.equal(fs.existsSync(executedMarker), false);
-            assert.ok(result.logs.some((line) => line.includes('Rebound existing full-suite evidence')));
+            assert.equal(fs.existsSync(executedMarker), true);
+            assert.ok(!result.logs.some((line) => line.includes('Rebound existing full-suite evidence')));
             const artifact = JSON.parse(fs.readFileSync(path.join(reviewsDir, `${taskId}-full-suite-validation.json`), 'utf8'));
             assert.equal(artifact.cycle_binding.preflight_sha256, preflightSha256);
             assert.equal(artifact.cycle_binding.compile_gate_timestamp, currentCompileTimestamp);
@@ -281,7 +297,7 @@ describe('gates/full-suite-validation', () => {
                 .map((line) => JSON.parse(line) as Record<string, unknown>);
             const latestEvent = timelineLines[timelineLines.length - 1];
             assert.equal(latestEvent.event_type, 'FULL_SUITE_VALIDATION_PASSED');
-            assert.equal(((latestEvent.details as Record<string, unknown>).reused_existing_evidence), true);
+            assert.notEqual(((latestEvent.details as Record<string, unknown>).reused_existing_evidence), true);
             assert.equal((((latestEvent.details as Record<string, unknown>).cycle_binding as Record<string, unknown>).compile_gate_timestamp), currentCompileTimestamp);
             fs.rmSync(tempDir, { recursive: true, force: true });
         });
@@ -392,6 +408,7 @@ describe('gates/full-suite-validation', () => {
                     }
                 }
             }, null, 2), 'utf8');
+            bindRetainedLegacyPass(tempDir, taskId);
 
             const result = await runCliWithCapturedOutput([
                 'gate', 'full-suite-validation',

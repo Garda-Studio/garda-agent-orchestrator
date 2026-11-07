@@ -157,6 +157,7 @@ export const WORKFLOW_SET_DEFINITIONS = {
     '--task-id': { key: 'taskId', type: 'string' },
     '--reason': { key: 'taskTestSelectionReason', type: 'string' },
     '--focused-required-test-path': { key: 'focusedRequiredTestPath', type: 'string[]' },
+    '--task-test-plan': { key: 'taskTestPlan', type: 'string' },
     '--full-suite-timeout-ms': { key: 'fullSuiteTimeoutMs', type: 'string' },
     '--full-suite-timeout-blocker': { key: 'fullSuiteTimeoutBlocker', type: 'string' },
     '--full-suite-timeout-retry-count': { key: 'fullSuiteTimeoutRetryCount', type: 'string' },

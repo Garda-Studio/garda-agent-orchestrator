@@ -425,6 +425,26 @@ export function resolveNextStepCompileGateRoute(
         };
     }
 
+    if (/Not-applicable cannot close a failed required compile/u.test(options.reason)) {
+        return {
+            status: 'BLOCKED', nextGate: 'compile-gate', title: 'Fix and rerun the required task compile.',
+            reason: options.reason,
+            commands: [buildCommand('Rerun the required task compile',
+                `${options.compileCommand} --compile-command "<task-compile-command>"`)]
+        };
+    }
+
+    if (/Compile gate command is unconfigured/u.test(options.reason)) {
+        return {
+            status: 'BLOCKED', nextGate: 'compile-gate', title: 'Declare task-local compile applicability.',
+            reason: options.reason,
+            commands: [
+                buildCommand('Run this task compile command', `${options.compileCommand} --compile-command "<task-compile-command>"`),
+                buildCommand('Record no separate compile phase', `${options.compileCommand} --compile-not-applicable-reason "<why this stack has no separate compile phase>"`)
+            ]
+        };
+    }
+
     return {
         status: 'BLOCKED',
         nextGate: 'compile-gate',

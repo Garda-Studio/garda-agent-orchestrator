@@ -674,6 +674,8 @@ Notes:
 - The current surface manages repo-local `compile_gate`, `full_suite_validation`, `review_execution_policy`, `scope_budget_guard`, `review_cycle_guard`, `task_reset`, and `auto_backup` settings in `live/config/workflow-config.json`.
 - `full_suite_validation.command` uses one direct argv command and validates its argument syntax with the same parser as the executor before the gate starts a child. Its contract rejects unquoted shell control operators and environment-assignment prefixes, direct shell interpreters, shell interpreters delegated through recognized transparent process hosts, direct executable paths with known shell-script extensions, and WSL commands without an explicit `-e` / `--exec` boundary. Dollar signs, parentheses and backticks in ordinary arguments stay literal, without shell expansion. Quote control operators when they are argument data; use `env NAME=value <program>` for environment delegation. It does not infer the behavior of arbitrary executables or reinterpret their data arguments, and it does not inspect executable contents, symlink targets, or `PATH` identity. Put compound commands in a trusted wrapper such as an npm script and configure `npm run <wrapper-script>`.
 - `compile_gate.command` is the executable compile-gate source. Missing values or `__COMPILE_GATE_COMMAND_UNCONFIGURED__` fail closed instead of falling back to `40-commands.md`.
+- A task may declare its compile command with `garda gate compile-gate --task-id "T-001" --compile-command "<task-compile-command>" --repo-root "."`. For stacks without a separate compile phase, use `--compile-not-applicable-reason "<why no separate compile phase applies>"`. The ordinary task, preflight, scope and integrity guards still apply; the declaration is retained in compile evidence and does not edit shared workflow configuration. Not-applicable cannot replace a configured mandatory build.
+- When the project compile command is unconfigured, a later compile or coherent restart may retain the latest authenticated native task declaration. The command executes again against the current scope; no earlier PASS is reused. Task reset/discard ends this declaration, and an explicit new declaration takes precedence.
 - Compile commands accept direct executable arguments and sequential unquoted `&&` chains. Each segment runs only after its predecessor succeeds; the first failure stops the chain and preserves its exit code. The timeout covers the entire chain. Async cancellation stops the active child and prevents later segments; the sync executor observes an already-aborted signal before each segment.
 - Aggregate output payload is bounded to 40 MiB for the complete chain, plus a bounded truncation marker. Overflow preserves the beginning and latest tail; the returned result is redacted, including failure and interruption diagnostics.
 - Single and double quotes preserve arguments, paths with spaces, empty direct-executable arguments, and literal `"&&"`. Executable names remain literal, including quoted whitespace; `"npm "` does not resolve to `"npm"`. Outside quotes backslashes are literal; inside double quotes they escape a double quote or backslash. Quotes may be concatenated with ordinary argument text. Ordinary unquoted `$NAME`, `folder(name)`, backticks and `$(value)` remain argument data. There is no variable, command or glob expansion.
@@ -688,7 +690,7 @@ Notes:
 - `--compile-gate-command` must stay a compile/build/type-check command and must not match the configured full-suite validation command.
 - Scheduled auto-backups are disabled by default and run only through the existing daily maintenance trigger when enabled; configure them with `--auto-backup-enabled`, `--auto-backup-interval-days`, and `--auto-backup-keep-latest`.
 - Ordinary `workflow set` changes require explicit operator approval with `--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"`. A standalone `--garda-self-guard on` change is permitted without confirmation because it tightens protection. A true no-op needs no approval; requesting a task-reset audit repair still requires fresh confirmation. Agents must not approve ordinary workflow-config mutations for themselves.
-- Every task subject to the full-suite gate must explicitly select tests after compile, before its first suite run at the configured placement. Choose a command that runs only this task's tests and relevant regressions. The selector prefills changed tests and carried regression targets, with a clear command placeholder; the configured project command is only a reference to narrow from. Every changed test and every target carried from failed selections must run. A failed broad command may be narrowed in the same task cycle without per-test attribution, including old events without refs or verdict. Garda retains the entire failure with its command, authenticated artifact and failure event hash in a distinct grouped child follow-up; unattributed failures are marked explicitly. Failure of the selected task tests requires repair and cannot discard required targets. Unchanged workspace scope and content retain the selection across equivalent preflight refreshes. Audited task-scoped test selection uses the current task's `next-step` command with `--task-id`, `--reason`, the selected `--full-suite-command` and repeated `--focused-required-test-path` flags. A current authenticated preflight matching the worktree is required, including when no files were planned. For an unchanged regression target, the reason must relate it to a declared task file or current changed file. A supported focused runner or a provably containing module or directory must include the current changed tests. The command and its preflight, cycle, worktree and target bindings are recorded in the task timeline; shared workflow configuration is unchanged. Production or test changes, changed targets, or a new task cycle require a fresh decision. `task_test_selection.require_operator_confirmation` defaults to `false`, including legacy configurations; when enabled, obtain real operator confirmation and pass `--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp of approval>"`. Changing this policy itself still requires approval. Selection does not authorize other settings, and old validation receipts must not be rewritten.
+- Every task subject to the full-suite gate must explicitly select tests after compile, before its first suite run at the configured placement. Choose a command that runs only this task's tests and relevant regressions. The selector prefills changed tests and carried regression targets, with a clear command placeholder; the configured project command is only a reference to narrow from. Every changed test and every target carried from failed selections must run. A failed broad command may be narrowed in the same task cycle without per-test attribution, including old events without refs or verdict. Garda retains the entire failure with its command, authenticated artifact and failure event hash in a distinct grouped child follow-up; unattributed failures are marked explicitly. Failure of the selected task tests requires repair and cannot discard required targets. Unchanged workspace scope and content retain the selection across equivalent preflight refreshes. Audited task-scoped test selection uses the current task's `next-step` command with `--task-id`, `--reason`, the selected `--full-suite-command` and repeated `--focused-required-test-path` flags. A current authenticated preflight matching the worktree is required, including when no files were planned. For an unchanged regression target, the reason must relate it to a declared task file or current changed file. Each declared command binds its own targets through exact argv identity or an explicit entrypoint and reason in --task-test-plan. The command and its preflight, cycle, worktree and target bindings are recorded in the task timeline; shared workflow configuration is unchanged. Production or test changes, changed targets, or a new task cycle require a fresh decision. `task_test_selection.require_operator_confirmation` defaults to `false`, including legacy configurations; when enabled, obtain real operator confirmation and pass `--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp of approval>"`. Changing this policy itself still requires approval. Selection does not authorize other settings, and old validation receipts must not be rewritten.
 - Maven target selection refuses skipped or ambiguous module/parent POM test configuration. A green exit requires fresh Surefire/Failsafe XML for each selected class with an executed, unskipped testcase. Missing or stale reports require fixing the runner/configuration and rerunning validation.
 - After a failed broad command, `next-step` first offers a command placeholder with changed tests and carried regression targets prefilled, then the grouped follow-up materialization. The configured project command is shown only as a reference. Narrow to the task's own tests and relevant regressions; no changed test or carried target can be dropped. Garda records the entire failed command, full-suite artifact/hash, failure event hash and task/cycle binding, with attributed tests when available or an explicit not-attributed marker. No refs, audit verdict, log parsing or rerun for attribution is required; older failure evidence is accepted under the same bindings. The `materialize-review-follow-up-tasks --review-type recorded-out-of-scope` route creates a separate grouped parent-derived follow-up and verifies its row before completion, regardless of review lanes and ordinary review follow-up policy. Create Garda-instructed follow-ups without operator confirmation. Completion and final closeout explicitly mention the recorded failures. Alternatives remain one linked repair child (more for independent repairs), or the printed operator-approved scope-upgrade command. Narrow validation must pass before DONE.
 - `--garda-self-guard on` maps to `orchestrator_work_policy.mode=deny_agent_entry`; `off` maps to `require_operator_confirmation` and requires explicit operator approval.
@@ -1095,3 +1097,57 @@ disable any integrity checks or authorize reuse of stale evidence.
 |---|---|
 | Public CLI and gate commands | Node.js 24 LTS primary; Node.js 22.13+ compatibility |
 | Task orchestration workspace | Local Git repository with the `git` CLI available; GitHub, GitLab, or other remotes are optional |
+
+## Task-local test plans
+
+`workflow set --task-id T-123 --full-suite-command "runner checks/order.case" --focused-required-test-path checks/order.case --reason "T-123 verifies order rejection" --target-root .`
+records a task selection, without changing the project command. Test sources may have any extension. Every changed
+test and every target retained from an unresolved failed selection remains required. The configured command has
+the same admission rules as any other command; it is only a reference for narrowing.
+
+An exact source path, filename, stem/class or explicit selector must occur as a whole argument or a whole comma-list
+item. A partial substring does not establish an association. For an opaque script or symbolic suite, add
+`--task-test-plan` with this JSON (shell quoting depends on the caller):
+
+```json
+{
+  "targets": [{"path":"checks/order.case","entrypoint":"runner","reason":"The local order suite runs this assertion."}],
+  "support": [{"path":"fixtures/order.data","role":"fixture","targets":["checks/order.case"]}]
+}
+```
+
+Support roles are `helper`, `fixture`, `runner` and `config`. Support sources are content-bound and map to runnable
+targets. They need not be runnable themselves. Declare configuration inputs that are implicit in the runner.
+Literal command-file operands and wrapper scripts are captured automatically at selection time.
+
+For large selections, pass `--task-test-plan @qa/current-plan.json`. The contained JSON file uses the same format;
+its `targets` also declare test paths, so repeated path flags are unnecessary. The file is hash-bound at selection,
+and later readers compare that stored binding without reparsing a manifest or walking directories. Keep each
+declaration within 1 MiB; symbolic entrypoints avoid expanding thousands of target paths into process argv.
+
+For a task with several technologies, join its commands with literal `&&` in `--full-suite-command`, for example
+`jvm-check -Dtest=OrderTest && web-check checks/order.case`. Garda parses and executes each invocation directly,
+records its argv, timing, exit/timeout/cancellation, output digest and selection/scope bindings separately, and
+requires every invocation to pass. A mapping can select a command with a zero-based `invocation` index and name an
+exact `selector` instead of an `entrypoint`. This syntax does not invoke a shell.
+
+A process PASS proves that the declared commands completed on their bound inputs. The existing independent
+review lane checks relevance, runner behavior and assertions. Maven/JUnit report observations, including missing,
+skipped or contradictory cases, are findings for that review. A missing or unsupported adapter cannot revoke a
+generic process PASS. Damaged core hashes, bindings and chronology remain integrity refusals.
+
+After a failed broad run, select the task's tests with the same route and materialize the printed grouped follow-up.
+The complete failed run stays FAILED and is retained with its authenticated artifact, including when attribution
+is unknown. No broad rerun is required to narrow.
+
+### Evidence compatibility
+
+Historical events and artifacts are not rewritten. Authenticated old selections/results may be reused within their
+original bound scope. Missing selection/execution identity asks for a fresh selection and an own-test run. A new
+selection references the previous selection and retains unresolved failures. Selection changes affect dependent
+validation/review evidence; unrelated passed review lanes retain the existing FULL/DELTA reuse rules. Closed tasks
+are not reopened by this migration.
+
+Report generic contract acceptance, optional adapter observations and real toolchain acceptance separately. A fake
+runner can verify selection, execution bindings and gate routing; it does not certify Maven/JDK or another native
+toolchain. Navigation reuses captured scope/input facts and does not discover a stack, walk manifests or probe tools.

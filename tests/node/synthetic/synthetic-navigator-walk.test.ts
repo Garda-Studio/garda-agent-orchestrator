@@ -1,3 +1,4 @@
+import './engine/walk-route-observer';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -6,6 +7,9 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { stackMatrixIdentity } from './engine/walk-stack-fixtures';
+import { walkFixtureTemplateKey } from './engine/walk-fixture';
+import { stackAdapterRegressions } from './engine/walk-stack-scenarios';
 import type { StandFinding } from '../../../scripts/node-foundation/synthetic/model';
 import { compareWalk, createWalkTemplate, walkTaskFamily, WALK_PROVIDER, type WalkResult, type WalkScenario } from './engine/navigator-walk';
 import { buildWalkReport, renderWalkReport } from './engine/walk-report';
@@ -160,10 +164,13 @@ async function execute(items: WorkItem[], jobs: number, stage: string): Promise<
 }
 
 async function executeWorker(items: WorkItem[]): Promise<void> {
-    const template = await createWalkTemplate(path.resolve('.'));
+    const templates = new Map<string, string>();
     try {
         for (const item of items) {
             const scenario = scenarioFor(item);
+            const key = scenario.fixture ? walkFixtureTemplateKey(scenario.fixture) : 'legacy-node';
+            let template = templates.get(key);
+            if (!template) { template = await createWalkTemplate(path.resolve('.'), scenario.fixture); templates.set(key, template); }
             const variants = item.variants?.map(value => ({ ...scenario, id: value.id, injection: value.injection, expectedReviews: {}, expectedModes: [] }));
             const accepted = new Set<string>();
             const accept = (result: WalkResult) => {
@@ -183,10 +190,10 @@ async function executeWorker(items: WorkItem[]): Promise<void> {
                     steps: [], reviewsByLane: {}, reviews: [], events: [] });
             }
         }
-    } finally { fs.rmSync(template, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+    } finally { for (const template of templates.values()) fs.rmSync(template, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 }
 
-test('synthetic navigator coverage, disturbance and measurement stand', { timeout: PLAN.timeoutMs, concurrency: false }, async () => {
+test('synthetic navigator coverage, disturbance and measurement stand', { timeout: PLAN.timeoutMs, concurrency: false }, async t => {
     const jobs = PLAN.jobs;
     fs.mkdirSync(REPORT_ROOT, { recursive: true });
     if (process.env.GARDA_SYNTHETIC_WALK_WORK) {
@@ -201,7 +208,7 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
     const seed = Number(process.env.GARDA_SYNTHETIC_SEED ?? 0x6a726461);
     assert.ok(Number.isSafeInteger(seed) && seed >= 0 && seed <= 0xffffffff, 'Seed must be an unsigned 32-bit integer');
     const replay = process.env.GARDA_SYNTHETIC_WALK_REPLAY_MANIFEST;
-    const identity = { version: 1, seed, level: LEVEL, provider: WALK_PROVIDER, scenarioManifest: PLAN.scenarioIds,
+    const identity = { version: 2, stackMatrix: stackMatrixIdentity(), seed, level: LEVEL, provider: WALK_PROVIDER, scenarioManifest: PLAN.scenarioIds,
         only: PLAN.only, disturbance: PLAN.disturbance, runSweep: PLAN.runSweep,
         quiet: process.env.GARDA_SYNTHETIC_WALK_QUIET === '1',
         diagnostics: !!process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS, cpu: process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS_CPU === '1',
@@ -221,14 +228,27 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
     store = new WalkRunStore(REPORT_ROOT, walkHash(identity));
     retainRunInputs(inputs);
     atomicWalkJson(path.join(REPORT_ROOT, 'run-manifest.json'), identity);
+    // A long parent/child walk may finish no scenario for several minutes. Keep the outer idle watchdog informed.
+    const heartbeat = setInterval(() => {
+        snapshot();
+        const progress = walkProgress([...observed.values()], planned.size, performance.now() - started, fresh);
+        console.log('Walk heartbeat ' + progress.finished + '/' + progress.total + ' ' + JSON.stringify(progress.counts)
+            + ' elapsed=' + Math.round(progress.elapsedMs / 1000) + 's');
+    }, 30_000);
+    heartbeat.unref();
+    t.after(() => clearInterval(heartbeat));
     let sweepPlanned = 0, sweepCompleted = 0;
     const only = PLAN.only ?? undefined;
     const scenarios = WALK_SCENARIOS.filter(entry => PLAN.scenarioIds.includes(entry.id));
     const initial = await execute(scenarios.map(entry => ({ baseline: entry.id })), jobs, 'full');
     const results = initial.results, findings = initial.findings;
+    for (const id of stackAdapterRegressions(results)) findings.push({ layer: 'walk', kind: 'contract', id: 'walk:' + id,
+        summary: 'Adapter parity is incomplete or weaker than the generic peer.', detail: { replay: 'GARDA_SYNTHETIC_WALK_ONLY=' + id.split(':').at(-1) } });
     writeReport(results, findings);
     if (PLAN.runSweep) {
-        const baselineIds = ['clean-pass', 'document-only', 'security-refactor-pass'];
+        const stackSweep = LEVEL === 'sweep' && !only || only?.some(id => id.startsWith('sweep-stack-'));
+        const baselineIds = ['clean-pass', 'document-only', 'security-refactor-pass', ...(stackSweep
+            ? ['stack-unknown-quartz-a1-generic', 'stack-spring-maven-a1-generic', 'stack-polyglot-maven-ts-a1-generic'] : [])];
         const missing = baselineIds.filter(id => !results.some(result => result.scenarioId === id));
         const extra = await execute(missing.map(baseline => ({ baseline })), jobs, 'baselines');
         results.push(...extra.results); findings.push(...extra.findings);
@@ -239,7 +259,9 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
             'A retained manifest requires an explicit selection of sweep IDs');
         const sweep = retained ? replaySweepScenarios(baselines,
             JSON.parse(fs.readFileSync(path.resolve(retained), 'utf8')) as Array<SweepInjection & { id: string }>, only!, seed)
-            : buildSweepScenarios(baselines, seed);
+            : buildSweepScenarios(baselines, seed).filter(scenario => !scenario.injection!.baseline.startsWith('stack-')
+                || scenario.injection!.disturbances.every(disturbance => ['delete-artifact', 'corrupt-artifact', 'stale-artifact',
+                    'repeat-last', 'wrong-gate', 'change-criteria', 'change-policy', 'reset-task'].includes(disturbance.kind)));
         fs.writeFileSync(path.join(REPORT_ROOT, 'sweep-applicability.json'), JSON.stringify(baselines.map(entry => ({ baseline: entry.scenario.id, steps: sweepApplicability(entry.result) })), null, 2));
         const sweepManifest = sweep.map(entry => ({ id: entry.id, ...entry.injection }));
         if (resume && fs.existsSync(path.join(resume, 'sweep-manifest.json'))) {

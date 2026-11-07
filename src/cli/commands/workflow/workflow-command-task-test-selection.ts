@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parseCommandChain } from '../../../core/command-line';
+import { buildTaskValidationPlan, parseTaskValidationDeclaration, type TaskValidationPlan, type TaskValidationDeclaration } from '../../../core/task-validation-plan';
+import { validationDigest } from '../../../core/project-validation-identity';
 import { joinOrchestratorPath, normalizePath } from '../../../core/orchestrator-paths';
 import { parseCanonicalActiveTaskQueue } from '../../../core/task-md-table';
 import { isTaskQueueActiveStatus, resolveActiveTaskIds } from '../../../core/task-queue/active-task-state';
@@ -13,18 +15,15 @@ import { createInvocationReadMemoKey, memoizeInvocationRead, isInvocationReadObs
 import { readInvocationPathObservation } from '../../../core/invocation-file-observation';
 import { computeSnapshotFingerprint, createWorkspaceSnapshotRequest, readHeadSha } from '../../../gates/workspace/workspace-snapshot-cache';
 import { findOtherActiveImplementationOwners, findUnapprovedActiveImplementationOwners } from '../../../gates/workspace/active-implementation-ownership';
-import { inspectReviewerFocusedValidationCommand } from '../../../gates/review/review-findings-schema';
 import { getClassificationConfig } from '../../../gates/preflight/classify-change-config';
 import { isSafeOrdinaryDocumentationPath } from '../../../gates/preflight/classify-change-doc-safety';
 import { buildScopeContentFingerprint } from '../../../gates/compile/compile-gate';
-import { isTestScopePath } from '../../../core/file-role-bindings';
+import { createTaskTestScopeMatcher } from '../../../core/file-role-bindings';
 import { validateFullSuiteCommandContract } from '../gate-flows/full-suite/full-suite-command-contract';
 import { readValidationFile } from '../../../core/project-validation-identity';
 import { isPlainRecord } from '../../../core/records';
 import { pathListSha256 } from '../../../gates/shared/canonical-path-list';
 import { parseSplitCheckpointDetectionSource, resolveAuthenticatedSplitCheckpointPreflightScope } from '../../../gates/split-required/split-checkpoint-scope';
-import { createTaskTestCommandContainerChecker } from '../../../gates/full-suite/task-test-command-inclusion';
-import { getFullSuiteTestSelectionViolations } from '../../../gates/full-suite/full-suite-test-selection';
 import type { ParsedOptionsRecord, WorkflowCommandRoots, WorkflowFileConfigData } from './workflow-command-types';
 
 export interface TaskTestSelectionAuthority {
@@ -47,6 +46,8 @@ export interface TaskTestSelectionAuthority {
     targets: Array<{ path: string; sha256: string }>;
     /** Files inspected to admit the command; older decisions retain the native validation path. */
     command_inputs?: Array<{ path: string; sha256: string }>;
+    validation_plan?: TaskValidationPlan;
+    previous_selection_sha256?: string;
     recorded_out_of_scope_failures?: RecordedOutOfScopeFailure[];
 }
 
@@ -236,30 +237,10 @@ function readCurrentPreflight(roots: WorkflowCommandRoots, taskId: string, entry
     });
 }
 
-function validateTargets(command: string, targets: string[], root: string, inspectConfiguration = true,
-    captureInput?: (relative: string, sha256: string) => void): boolean {
-    const direct = validateFullSuiteCommandContract(command);
-    if (!direct.supported) fail(direct.violation || 'unsupported direct argv command.');
-    const tokens = parseCommandChain(command)[0];
-    const containerIncludes = createTaskTestCommandContainerChecker(command, root, inspectConfiguration, captureInput);
-    let inputsCaptured = true;
-    for (const target of targets) {
-        // The existing focused validator admits exactly one target. Validate each
-        // member against the same argv, removing only the other declared targets.
-        const singleTargetCommand = tokens.filter(token => {
-            const normalized = normalizePath(token);
-            return normalized === target || !targets.includes(normalized);
-        }).map(token => JSON.stringify(token)).join(' ');
-        const inspected = inspectReviewerFocusedValidationCommand(singleTargetCommand, root);
-        if (inspected.syntax_supported && inspected.target === target) {
-            // Focused admission also inspects directory membership and compiled Maven classes.
-            // File hashes from the container checker cannot replace those live checks.
-            inputsCaptured = false;
-        } else if (!containerIncludes(target)) {
-            fail(`command must execute the declared test target '${target}' through a supported native validation runner. ${inspected.violations.join(' ')}`);
-        }
-    }
-    return inputsCaptured;
+function validateTargets(command: string, targets: string[], root: string,
+    declaration: TaskValidationDeclaration = {}): TaskValidationPlan {
+    try { return buildTaskValidationPlan(command, targets.map(target => readTarget(root, target)), declaration); }
+    catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
 }
 
 /** Name the real reason a narrowed command was refused instead of a generic "in-scope failure". */
@@ -268,18 +249,18 @@ function failCarriedTargets(error: unknown): never {
         .replace(/^Task-scoped test selection rejected: /u, '');
     fail('every test target of the earlier failed selection must still run under the new command, and this command '
         + 'could not be shown to run one of them: ' + reason
-        + ' Change the command so it runs each target (for Maven: the module that contains it via -pl, and the class '
-        + 'in -Dtest, or -Dit.test for failsafe integration tests), then select again.');
+        + ' Include each required target or declare its entrypoint mapping with --task-test-plan, then select again.');
 }
 
-function validateRelevance(taskId: string, reason: string, targets: string[], taskFiles: string[]): void {
+function validateRelevance(taskId: string, reason: string, targets: string[], taskFiles: string[], declaration: TaskValidationDeclaration = {}): void {
     if (reason.length < 20 || !reason.includes(taskId) || /<[^>]+>/u.test(reason)
         || !/\b(?:asserts|covers|exercises|guards|validates|verifies)\b/iu.test(reason)) {
         fail('--reason must explain which current task behavior the selected tests cover.');
     }
     for (const target of targets) {
         if (taskFiles.includes(target)) continue;
-        const justified = reason.split(/[;\n]/u).some(clause => clause.includes(target)
+        const explanations = [reason, ...(declaration.targets ?? []).filter(claim => claim.path === target).map(claim => claim.reason ?? '')];
+        const justified = explanations.flatMap(explanation => explanation.split(/[;\n]/u)).some(clause => clause.includes(target)
             && taskFiles.some(file => clause.includes(file))
             && /\b(?:asserts|covers|exercises|guards|validates|verifies)\b/iu.test(clause));
         if (!justified) fail(`unchanged regression target '${target}' needs an explicit relationship to a declared or current changed task file in --reason.`);
@@ -293,7 +274,7 @@ function unresolvedOutOfScopeCommand(roots: WorkflowCommandRoots, taskId: string
     let blockedEvent = '';
     for (const entry of readTaskTimelineJsonlEntries(timeline)) {
         const details = entry.record?.details;
-        if (!isPlainRecord(details) || typeof details.command !== 'string') continue;
+        if (entry.record?.actor !== 'gate' || !isPlainRecord(details) || typeof details.command !== 'string') continue;
         if (entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED') {
             blocked = details.command;
             blockedEvent = stringSha256(entry.rawLine.trim()) || '';
@@ -308,12 +289,12 @@ export function resolveTaskTestSelectionAuthority(
     options: ParsedOptionsRecord, roots: WorkflowCommandRoots,
     current: WorkflowFileConfigData, next: WorkflowFileConfigData, requestedFields: readonly string[]
 ): TaskTestSelectionAuthority | null {
-    const selectionRequested = ['taskId', 'taskTestSelectionReason', 'focusedRequiredTestPath']
+    const selectionRequested = ['taskId', 'taskTestSelectionReason', 'focusedRequiredTestPath', 'taskTestPlan']
         .some(key => options[key] !== undefined);
     if (!selectionRequested) return null;
     if (typeof options.taskId !== 'string' || typeof options.taskTestSelectionReason !== 'string'
         || (options.focusedRequiredTestPath !== undefined && !Array.isArray(options.focusedRequiredTestPath))) {
-        fail('--task-id and --reason are required; a task-scoped override also requires --focused-required-test-path.');
+        fail('--task-id and --reason are required; declare task targets with --focused-required-test-path or --task-test-plan.');
     }
     if (requestedFields.length !== 1 || requestedFields[0] !== 'full_suite_validation.command'
         || options.mutationSource && options.mutationSource !== 'cli') {
@@ -328,19 +309,38 @@ export function resolveTaskTestSelectionAuthority(
         fail('the enabled test gate must be preserved.');
     }
     const taskId = assertValidTaskId(options.taskId);
-    const targets = (options.focusedRequiredTestPath ?? []).map(canonicalTarget);
-    if (new Set(targets).size !== targets.length) fail('duplicate test targets are not allowed.');
+    let declaration: TaskValidationDeclaration = {};
+    let declarationInput: { path: string; sha256: string } | undefined;
+    if (options.taskTestPlan !== undefined) {
+        if (typeof options.taskTestPlan !== 'string' || Buffer.byteLength(options.taskTestPlan) > 1024 * 1024)
+            fail('--task-test-plan requires a bounded JSON declaration.');
+        try {
+            let text = options.taskTestPlan;
+            if (text.startsWith('@')) {
+                const relative = canonicalTarget(text.slice(1));
+                const file = readValidationFile(root, relative, 1024 * 1024);
+                declarationInput = { path: relative, sha256: file.identity.sha256 };
+                text = file.bytes.toString('utf8');
+            }
+            declaration = parseTaskValidationDeclaration(JSON.parse(text));
+            declaration = { ...(declaration.targets ? { targets: declaration.targets.map(target => ({ ...target, path: canonicalTarget(target.path) })) } : {}),
+                ...(declaration.support ? { support: declaration.support.map(support => ({ ...support, path: canonicalTarget(support.path), targets: support.targets.map(canonicalTarget) })) } : {}) };
+        }
+        catch (error) { fail(`--task-test-plan: ${error instanceof Error ? error.message : String(error)}`); }
+    }
+    const explicitTargets = (options.focusedRequiredTestPath ?? []).map(canonicalTarget);
+    if (new Set(explicitTargets).size !== explicitTargets.length) fail('duplicate test targets are not allowed.');
+    const targets = [...new Set([...explicitTargets, ...(declaration.targets ?? []).map(target => canonicalTarget(target.path))])];
     const bound = readCurrentTask(roots, taskId);
     for (const target of targets) readTarget(root, target);
     const preflight = readCurrentPreflight(roots, taskId, bound.entryHash);
     const classification = getClassificationConfig(root);
-    if (targets.some(target => !isTestScopePath(target, classification.test_trigger_regexes, classification.file_roles))) {
-        fail('every selected target must be classified as a repository test.');
-    }
     const reason = options.taskTestSelectionReason.trim();
-    validateRelevance(taskId, reason, targets, [...new Set([...bound.plannedFiles, ...preflight.changedFiles])]);
+    validateRelevance(taskId, reason, targets, [...new Set([...bound.plannedFiles, ...preflight.changedFiles])], declaration);
+    const supportPaths = (declaration.support ?? []).map(item => canonicalTarget(item.path));
+    const isTaskTest = createTaskTestScopeMatcher(classification.test_trigger_regexes, classification.file_roles, targets, supportPaths);
     const changedTests = preflight.changedFiles.map(canonicalTarget)
-        .filter(target => isTestScopePath(target, classification.test_trigger_regexes, classification.file_roles)
+        .filter(target => isTaskTest(target)
             && fs.existsSync(path.join(root, target))).sort();
     // A repeated selection cannot erase regression coverage while a run is failing.
     // Carry every target from failed selections until that command actually passes.
@@ -350,21 +350,23 @@ export function resolveTaskTestSelectionAuthority(
     for (const entry of entries) {
         const details = entry.record?.details;
         if (!isPlainRecord(details)) continue;
-        if (entry.record?.event_type === 'TASK_TEST_SELECTION_RECORDED' && isPlainRecord(details.task_test_selection_authority)) {
+        if (entry.record?.event_type === 'TASK_TEST_SELECTION_RECORDED' && entry.record.actor === 'task-selection-command'
+            && entry.record.outcome === 'PASS' && isPlainRecord(details.task_test_selection_authority)) {
             selected = details.task_test_selection_authority as unknown as TaskTestSelectionAuthority;
-        } else if (entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED' && typeof details.command === 'string') {
+        } else if (entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED' && entry.record.actor === 'gate'
+            && entry.record.outcome === 'FAIL' && typeof details.command === 'string') {
             requiredByCommand.set(details.command, [...new Set([...(requiredByCommand.get(details.command) ?? []),
                 ...(selected?.targets?.map(target => target.path) ?? [])])]);
         } else if (['FULL_SUITE_VALIDATION_PASSED', 'FULL_SUITE_VALIDATION_WARNED'].includes(String(entry.record?.event_type))
-            && typeof details.command === 'string') requiredByCommand.delete(details.command);
+            && entry.record?.actor === 'gate' && typeof details.command === 'string') requiredByCommand.delete(details.command);
     }
     const requiredTargets = [...new Set([...requiredByCommand.values()].flat())];
     const allTargets = [...new Set([...targets, ...changedTests, ...requiredTargets])];
-    for (const target of allTargets) readTarget(root, target);
+    for (const target of [...allTargets, ...supportPaths]) readTarget(root, target);
     const command = next.full_suite_validation.command;
     const retargetedRequirements = [...new Set([...requiredByCommand]
         .filter(([failedCommand]) => failedCommand !== command).flatMap(([, required]) => required))];
-    try { validateTargets(command, retargetedRequirements, root); }
+    try { if (retargetedRequirements.length) validateTargets(command, [...new Set([...allTargets, ...supportPaths])], root, declaration); }
     catch (error) { failCarriedTargets(error); }
     const blockedCommand = unresolvedOutOfScopeCommand(roots, taskId);
     let recordedFailures = readRecordedOutOfScopeFailures(root, taskId);
@@ -381,13 +383,13 @@ export function resolveTaskTestSelectionAuthority(
         const cycle = [...entries.slice(0, failureIndex)].reverse().find(entry => entry.record?.event_type === 'TASK_MODE_ENTERED');
         if (!cycle || stringSha256(cycle.rawLine.trim()) !== bound.entryHash) fail('the unresolved failure belongs to another task cycle.');
         const previous = [...entries.slice(entries.indexOf(cycle) + 1, failureIndex)].reverse()
-            .find(entry => entry.record?.event_type === 'TASK_TEST_SELECTION_RECORDED');
+            .find(entry => entry.record?.event_type === 'TASK_TEST_SELECTION_RECORDED' && entry.record.actor === 'task-selection-command');
         const previousDetails = previous?.record?.details;
         const previousAuthority = isPlainRecord(previousDetails) ? previousDetails.task_test_selection_authority : null;
         const previousTargets = isPlainRecord(previousAuthority) && Array.isArray(previousAuthority.targets)
             ? previousAuthority.targets.flatMap(target => isPlainRecord(target) && typeof target.path === 'string' ? [target.path] : []) : [];
         // Explicit regression relationships survive narrowing as well as current changed tests.
-        validateTargets(command, [...new Set([...allTargets, ...previousTargets])], root);
+        validateTargets(command, [...new Set([...allTargets, ...previousTargets, ...supportPaths])], root, declaration);
         const artifactFile = readValidationFile(root, normalizePath(path.relative(root, details.artifact_path)), 8 * 1024 * 1024);
         if (artifactFile.identity.sha256 !== details.artifact_sha256) fail('the failed full-suite artifact differs from its authenticated event.');
         const artifact: unknown = JSON.parse(artifactFile.bytes.toString('utf8'));
@@ -404,39 +406,52 @@ export function resolveTaskTestSelectionAuthority(
     }
     if (!blockedCommand) {
         const entries = readTaskTimelineJsonlEntries(path.join(roots.bundleRoot, 'runtime/task-events', `${taskId}.jsonl`));
-        const latest = [...entries].reverse().find(entry => ['FULL_SUITE_VALIDATION_FAILED', 'FULL_SUITE_VALIDATION_PASSED',
-            'FULL_SUITE_VALIDATION_WARNED'].includes(String(entry.record?.event_type)));
+        const latest = [...entries].reverse().find(entry => entry.record?.actor === 'gate' && ['FULL_SUITE_VALIDATION_FAILED', 'FULL_SUITE_VALIDATION_PASSED',
+            'FULL_SUITE_VALIDATION_WARNED'].includes(String(entry.record.event_type)));
         if (latest?.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED') {
             const previous = [...entries.slice(0, entries.indexOf(latest))].reverse()
-                .find(entry => entry.record?.event_type === 'TASK_TEST_SELECTION_RECORDED');
+                .find(entry => entry.record?.event_type === 'TASK_TEST_SELECTION_RECORDED' && entry.record.actor === 'task-selection-command');
             const previousDetails = previous?.record?.details;
             const previousAuthority = isPlainRecord(previousDetails) ? previousDetails.task_test_selection_authority : null;
             if (isPlainRecord(previousAuthority) && previousAuthority.command !== command && Array.isArray(previousAuthority.targets)) {
                 const protectedTargets = previousAuthority.targets.flatMap(target => isPlainRecord(target) && typeof target.path === 'string' ? [target.path] : []);
-                try { validateTargets(command, protectedTargets, root); }
+                try { validateTargets(command, [...new Set([...allTargets, ...protectedTargets, ...supportPaths])], root, declaration); }
                 catch (error) { failCarriedTargets(error); }
             }
         }
     }
     const direct = validateFullSuiteCommandContract(command);
     if (!direct.supported) fail(direct.violation || 'unsupported direct argv command.');
-    const violations = getFullSuiteTestSelectionViolations(root, command, preflight.changedFiles);
-    if (violations.length) fail(violations.join(' '));
     const commandInputs = new Map<string, string>();
-    let inputsCaptured = false;
-    if (command !== current.full_suite_validation.command) {
-        if (!targets.length) fail('a task-scoped override requires at least one --focused-required-test-path.');
-        inputsCaptured = validateTargets(command, allTargets, root, true, (relative, sha256) => commandInputs.set(relative, sha256));
+    if (declarationInput) commandInputs.set(declarationInput.path, declarationInput.sha256);
+    if (!allTargets.length) fail('declare at least one --focused-required-test-path or a target in --task-test-plan for this task.');
+    const validationPlan = validateTargets(command, [...new Set([...allTargets, ...supportPaths])], root, declaration);
+    // Capture command files once, including opaque wrappers and configuration operands.
+    // Re-reading a stored selection compares these bytes and never walks a manifest.
+    for (const token of parseCommandChain(command).flat()) {
+        for (const operand of [token, ...(token.includes('=') ? [token.slice(token.indexOf('=') + 1)] : [])]) {
+            if (!operand || operand.startsWith('-')) continue;
+            try {
+                const input = readTarget(root, canonicalTarget(operand.replace(/^\.\//u, '')));
+                commandInputs.set(input.path, input.sha256);
+            } catch { /* Literal non-file selectors are not input paths. */ }
+        }
     }
+    for (const support of validationPlan.support) commandInputs.set(support.path, support.sha256);
+    validationPlan.inputs = [...commandInputs].map(([path, sha256]) => ({ path, sha256 }));
     const workspace = computeSnapshotFingerprint(root, 'explicit_changed_files', true, allTargets);
     if (!workspace.headSha) fail('a real Git worktree is required.');
-    return { schema_version: 1, origin: 'task_scoped_test_selection', decision_utc: new Date().toISOString(),
+    const decisionUtc = new Date().toISOString();
+    validationPlan.binding = { task_id: taskId, workspace_root: root, task_mode_entry_sha256: bound.entryHash,
+        preflight_sha256: preflight.hash, ...preflight.scope, selected_at: decisionUtc };
+    return { schema_version: 1, origin: 'task_scoped_test_selection', decision_utc: decisionUtc,
         task_id: taskId, workspace_root: root, workspace_fingerprint: workspace.fingerprint, head_sha: workspace.headSha,
         task_mode_entry_sha256: bound.entryHash, task_mode_artifact_sha256: bound.artifactHash,
         preflight_sha256: preflight.hash, preflight_scope: preflight.scope, changed_tests: changedTests, command,
         require_operator_confirmation: current.task_test_selection?.require_operator_confirmation === true,
-        reason, targets: allTargets.map(target => readTarget(root, target)),
-        ...(inputsCaptured && commandInputs.size > 0
+        reason, targets: allTargets.map(target => readTarget(root, target)), validation_plan: validationPlan,
+        ...(selected ? { previous_selection_sha256: validationDigest(selected) } : {}),
+        ...(commandInputs.size > 0
             ? { command_inputs: [...commandInputs].map(([path, sha256]) => ({ path, sha256 })) } : {}),
         ...(recordedFailures.length ? { recorded_out_of_scope_failures: recordedFailures } : {}) };
 }
@@ -467,8 +482,24 @@ export interface CurrentTaskTestSelection {
     status: 'missing' | 'current' | 'stale';
     command: string | null;
     targets: string[];
+    plan?: TaskValidationPlan;
+    /** Pure projection of authenticated old declaration facts, never a claimed new execution. */
+    legacyPlan?: TaskValidationPlan;
+    reason?: string;
     /** Authenticated decision for recording an already-finished review of this exact preflight. */
-    reviewedPreflight?: { sha256: string; command: string; targets: string[] };
+    reviewedPreflight?: { sha256: string; command: string; targets: string[]; plan?: TaskValidationPlan; legacyPlan?: TaskValidationPlan };
+}
+
+function projectLegacyPlan(authority: TaskTestSelectionAuthority): TaskValidationPlan {
+    if (!Number.isFinite(Date.parse(authority.decision_utc))
+        || !/^[a-f0-9]{64}$/u.test(authority.preflight_scope?.scope_sha256)
+        || !/^[a-f0-9]{64}$/u.test(authority.preflight_scope?.scope_content_sha256))
+        throw new Error('Legacy selection lacks authenticated time/scope identity. Select current own tests and rerun full-suite-validation.');
+    const plan = buildTaskValidationPlan(authority.command, authority.targets, {}, authority.command_inputs ?? []);
+    plan.binding = { task_id: authority.task_id, workspace_root: authority.workspace_root,
+        task_mode_entry_sha256: authority.task_mode_entry_sha256, preflight_sha256: authority.preflight_sha256,
+        ...authority.preflight_scope, selected_at: authority.decision_utc };
+    return plan;
 }
 
 const TASK_TEST_SELECTION_READ = createInvocationReadMemoKey<CurrentTaskTestSelection>('task-test-selection');
@@ -495,7 +526,8 @@ export function readTaskTestSelection(roots: WorkflowCommandRoots, taskId: strin
 export function readReviewedTaskTestSelection(roots: WorkflowCommandRoots, taskId: string, preflightSha256: string): CurrentTaskTestSelection | null {
     const reviewed = readAuthenticatedTaskTestSelection(roots, taskId).selection.reviewedPreflight;
     return reviewed?.sha256 === preflightSha256
-        ? { status: 'current', command: reviewed.command, targets: [...reviewed.targets] } : null;
+        ? { status: 'current', command: reviewed.command, targets: [...reviewed.targets], ...(reviewed.plan ? { plan: reviewed.plan } : {}),
+            ...(reviewed.legacyPlan ? { legacyPlan: reviewed.legacyPlan } : {}) } : null;
 }
 
 function readAuthenticatedTaskTestSelection(roots: WorkflowCommandRoots, taskId: string): AuthenticatedTaskTestSelection {
@@ -503,7 +535,12 @@ function readAuthenticatedTaskTestSelection(roots: WorkflowCommandRoots, taskId:
         () => captureTaskTestSelectionAuthority(roots, taskId)).value;
 }
 
-function captureTaskTestSelectionAuthority(roots: WorkflowCommandRoots, taskId: string): AuthenticatedTaskTestSelection {
+/** A task's role declaration survives coherent refreshes; execution authority does not. */
+export function readDeclaredTaskTestPaths(roots: WorkflowCommandRoots, taskId: string): string[] {
+    return captureTaskTestSelectionAuthority(roots, taskId, true).authority?.targets.map(target => target.path) ?? [];
+}
+
+function captureTaskTestSelectionAuthority(roots: WorkflowCommandRoots, taskId: string, declarationOnly = false): AuthenticatedTaskTestSelection {
     const missing: CurrentTaskTestSelection = { status: 'missing', command: null, targets: [] };
     let staleTargets: string[] = [];
     if (!taskId) return { selection: missing };
@@ -533,6 +570,12 @@ function captureTaskTestSelectionAuthority(roots: WorkflowCommandRoots, taskId: 
             staleTargets = stale.targets;
             if (authority.workspace_root !== fs.realpathSync.native(roots.targetRoot)
                 || (authority.require_operator_confirmation === true && !authority.operator_confirmed_at_utc)) return { selection: stale };
+            if (declarationOnly) {
+                // A coherent refresh changes execution identity, not the task's declared file roles.
+                // Explicit reset/discard ends the declaration; no execution evidence is projected here.
+                const reset = latestEntry(entries, item => ['TASK_RESET', 'TASK_DISCARDED'].includes(String(item.record?.event_type)));
+                return reset && entries.indexOf(reset) > entries.indexOf(entry) ? { selection: missing } : { selection: stale, authority };
+            }
             // Admission already validated task-mode semantics. Bind its exact authenticated bytes
             // through the invocation's contained-file observation instead of opening another ACL snapshot.
             const modeEntry = latestEntry(entries, item => item.record?.event_type === 'TASK_MODE_ENTERED');
@@ -544,10 +587,12 @@ function captureTaskTestSelectionAuthority(roots: WorkflowCommandRoots, taskId: 
                 || readHeadSha(roots.targetRoot) !== authority.head_sha) return { selection: stale };
             // A later edit expires execution authority, but does not erase the decision on the tree a
             // completed reviewer saw. Keep its signed preflight pin without additional filesystem reads.
-            stale.reviewedPreflight = { sha256: authority.preflight_sha256, command: authority.command, targets: [...stale.targets] };
+            stale.reviewedPreflight = { sha256: authority.preflight_sha256, command: authority.command, targets: [...stale.targets],
+                ...(authority.validation_plan ? { plan: authority.validation_plan } : { legacyPlan: projectLegacyPlan(authority) }) };
             return { selection: stale, authority };
         });
-    } catch { return { selection: { status: 'stale', command: null, targets: staleTargets } }; }
+    } catch (error) { return { selection: { status: 'stale', command: null, targets: staleTargets,
+        reason: error instanceof Error ? error.message : String(error) } }; }
 }
 
 function readTaskTestSelectionUncached(roots: WorkflowCommandRoots, taskId: string): CurrentTaskTestSelection {
@@ -561,13 +606,17 @@ function readTaskTestSelectionUncached(roots: WorkflowCommandRoots, taskId: stri
             stale = captured.selection;
             const authority = captured.authority;
             if (!authority) return stale;
-            if (!isDeepStrictEqual(authority.targets.map(target => readTarget(roots.targetRoot, target.path)), authority.targets)) return stale;
+            const targetMismatch = authority.targets.find(target => readTarget(roots.targetRoot, target.path).sha256 !== target.sha256);
+            if (targetMismatch) return { ...stale, reason: `Selected target '${targetMismatch.path}' changed after selection. Refresh preflight and select current own tests again.` };
             const preflight = readCurrentPreflight(roots, taskId, authority.task_mode_entry_sha256, true, authority);
             if (preflight.hash !== authority.preflight_sha256
-                && !isDeepStrictEqual(preflight.scope, authority.preflight_scope)) return stale;
+                && !isDeepStrictEqual(preflight.scope, authority.preflight_scope)) return { ...stale, reason: 'The selected preflight scope binding is stale. Refresh preflight and select current own tests again.' };
             const classification = preflight.classification ?? getClassificationConfig(roots.targetRoot);
+            const boundTargets = new Set(authority.targets.map(item => item.path));
+            const isTaskTest = createTaskTestScopeMatcher(classification.test_trigger_regexes, classification.file_roles,
+                [...boundTargets], authority.validation_plan?.support.map(item => item.path));
             const changedTests = preflight.changedFiles.map(canonicalTarget)
-                .filter(target => isTestScopePath(target, classification.test_trigger_regexes, classification.file_roles)
+                .filter(target => isTaskTest(target)
                     && (() => {
                         const absolute = path.join(roots.targetRoot, target);
                         const observed = readInvocationPathObservation(absolute);
@@ -575,21 +624,31 @@ function readTaskTestSelectionUncached(roots: WorkflowCommandRoots, taskId: stri
                     })()).sort();
             // HEAD, target content and current native preflight scope were checked above. A second
             // explicit-path workspace fingerprint only re-probes those same inputs.
-            if (!isDeepStrictEqual(changedTests, authority.changed_tests)) return stale;
-            const config = JSON.parse(readValidationFile(roots.targetRoot,
-                normalizePath(path.relative(roots.targetRoot, roots.configPath))).bytes.toString('utf8')) as WorkflowFileConfigData;
+            if (!isDeepStrictEqual(changedTests, authority.changed_tests)) return { ...stale, reason: 'Changed test obligations differ from the selection. Select every current changed test and carried regression target again.' };
+            if (changedTests.some(target => !boundTargets.has(target))) return { ...stale,
+                reason: 'A changed test is absent from the authenticated target bindings. Select current own tests again.' };
             const blockedCommand = unresolvedOutOfScopeCommand(roots, taskId);
             if (blockedCommand && authority.command !== blockedCommand) return stale;
-            if (getFullSuiteTestSelectionViolations(roots.targetRoot, authority.command, preflight.changedFiles).length) return stale;
             if (authority.command_inputs !== undefined && !Array.isArray(authority.command_inputs)) return stale;
             if (authority.command_inputs?.length) {
                 if (!Array.isArray(authority.command_inputs) || !authority.command_inputs.every(input => isPlainRecord(input)
                     && typeof input.path === 'string' && typeof input.sha256 === 'string' && /^[a-f0-9]{64}$/u.test(input.sha256))
-                    || !isDeepStrictEqual(authority.command_inputs.map(input => readTarget(roots.targetRoot, input.path)), authority.command_inputs)) return stale;
-            } else if (authority.command !== config.full_suite_validation.command) {
-                validateTargets(authority.command, [...new Set([...stale.targets, ...changedTests])], roots.targetRoot, false);
+                    || !isDeepStrictEqual(authority.command_inputs.map(input => readTarget(roots.targetRoot, input.path)), authority.command_inputs)) return { ...stale, reason: 'A selected runner/config/support input binding changed. Refresh preflight and select current own tests again.' };
             }
-            return { status: 'current', command: authority.command, targets: stale.targets };
+            if (authority.validation_plan) {
+                const stored = authority.validation_plan;
+                const rebuilt = buildTaskValidationPlan(authority.command, [...authority.targets,
+                    ...(stored.support ?? []).map(item => ({ path: item.path, sha256: item.sha256 }))], {
+                    targets: stored.targets.map(target => ({ path: target.path, invocation: target.invocation,
+                        ...(target.association === 'symbolic' ? { entrypoint: target.selector, reason: target.reason } : { selector: target.selector, ...(target.reason ? { reason: target.reason } : {}) }) })),
+                    support: stored.support.map(({ path, role, targets }) => ({ path, role, targets })) }, authority.command_inputs ?? []);
+                if (stored.binding) rebuilt.binding = { task_id: authority.task_id, workspace_root: authority.workspace_root,
+                    task_mode_entry_sha256: authority.task_mode_entry_sha256, preflight_sha256: authority.preflight_sha256,
+                    ...authority.preflight_scope, selected_at: authority.decision_utc };
+                if (validationDigest(stored) !== validationDigest(rebuilt)) return { ...stale, reason: 'Stored task validation plan binding is invalid; select current own tests again.' };
+            }
+            return { status: 'current', command: authority.command, targets: stale.targets,
+                ...(authority.validation_plan ? { plan: authority.validation_plan } : { legacyPlan: stale.reviewedPreflight?.legacyPlan ?? projectLegacyPlan(authority) }) };
         });
-    } catch { return stale; }
+    } catch (error) { return { ...stale, reason: error instanceof Error ? error.message : String(error) }; }
 }

@@ -1,4 +1,6 @@
 import './walk-route-observer';
+import { NODE_WALK_FIXTURE, seedWalkFixture, COMPILE_FAILURE_FLAG, FULL_SUITE_FAILURE_FLAG, type WalkFixtureDescriptor } from './walk-fixture';
+import { STACK_COUNTER_STATE_IDS } from './walk-stack-fixtures';
 import { NextStepEffectPlanStaleError } from '../../../../src/gates/next-step/next-step-effects';
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -20,6 +22,7 @@ import { handleSetup } from '../../../../src/cli/commands/setup';
 import { handleGate } from '../../../../src/cli/commands/gate-command';
 import { handleWorkflow } from '../../../../src/cli/commands/workflow-command';
 import { splitCommandLine } from '../../../../src/core/command-line';
+import { inspectValidationCommand } from '../../../../src/core/validation-command-contract';
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import { executeNextStepEffects, resolveNextStep } from '../../../../src/gates/next-step';
 import { buildNextStepInstruction } from '../../../../src/gates/next-step/next-step-command-formatters';
@@ -44,16 +47,13 @@ export const WALK_TASK_ID = 'T-WALK';
 const MAX_WALK_STEPS = 800;
 const MAX_SAME_COMMAND = 3;
 const REVIEWER_WORK_MS = 11_000;
-const COMPILE_COMMAND = 'node scripts/build-check.cjs';
-const FULL_SUITE_COMMAND = 'node scripts/full-suite-check.cjs';
 const WALK_PACKAGE_JSON = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
-const COMPILE_FAILURE_FLAG = '.git/walk-fail-compile';
-const FULL_SUITE_FAILURE_FLAG = '.git/walk-fail-full-suite';
 const REVIEW_SKILLS = ['testing-strategy', 'performance-review', 'api-contract-review', 'architecture-review', 'refactor-playbook'];
 
 export interface WalkEdit {
     path: string;
     append: string;
+    replace?: { before: string; after: string };
 }
 
 /** What goes wrong during a walk; each one happens once. */
@@ -69,6 +69,12 @@ export type WalkDisturbance =
     | { kind: 'after-done-edit'; edit: WalkEdit };
 
 export interface WalkScenario {
+    fixture?: WalkFixtureDescriptor;
+    taskTitle?: string;
+    taskNotes?: string;
+    selectionTargets?: string[];
+    /** Extra independent oracle, evaluated before the disposable repository is removed. */
+    inspectResult?: (repoRoot: string, result: WalkResult) => void;
     preferredOutOfScopeRepair?: boolean;
     id: string;
     testSelectionCommand?: string;
@@ -96,6 +102,7 @@ export interface WalkScenario {
     expectedReviews: Record<string, number>;
     /** Launch order and mode derived from the review rule table. */
     expectedModes: string[];
+    expectedTaskReviews?: Record<string, string[]>;
     /** Routes the agent must actually visit while continuing to the declared terminal outcome. */
     expectedGates?: string[];
     /** Selected source points, including transient decisions between real native publications. */
@@ -179,6 +186,7 @@ export interface WalkStep {
 export type WalkOutcome = 'done' | 'blocked' | 'dead_end' | 'loop' | 'step_limit' | 'agent_stuck' | 'exception';
 
 export interface WalkReview {
+    taskId?: string;
     lane: string;
     mode: string;
     /** Step that launched the reviewer. A launch at or after the injection step ran after the disturbance. */
@@ -251,62 +259,11 @@ function withShiftedClock<T>(action: () => Promise<T>): Promise<T> {
     });
 }
 
-// The flag lives in .git, so failing a command changes nothing the task diff can see.
-function failingOnceScript(flag: string, label: string): string {
-    return [
-        'const fs = require("node:fs");',
-        'if (fs.existsSync("' + flag + '")) {',
-        '    fs.rmSync("' + flag + '");',
-        '    console.error("' + label + ' failed");',
-        '    process.exit(1);',
-        '}',
-        'console.log("' + label + ' ok");',
-        ''
-    ].join('\n');
-}
-
-// Security changes must name a test of a trust boundary; the quality checklist and the reviewers bind to it.
-const TRUST_BOUNDARY_SCENARIO = 'rejects replaced session evidence';
-const TRUST_BOUNDARY_TEST_FILE = 'tests/auth.test.cjs';
-const TRUST_BOUNDARY_MATRIX = [{
-    boundary_id: 'TB-WALK-001',
-    boundary: 'Synthetic session token to the status renderer',
-    authority_source: 'The session file in the task diff',
-    mutable_inputs: ['session token'],
-    integrity_evidence: ['session sha256'],
-    canonical_reconstruction: 'Rebuild the session from the current source file.',
-    toctou_replay: 'Reject a stale or replaced session.',
-    negative_paths: [{
-        kind: 'replaced',
-        scenario: TRUST_BOUNDARY_SCENARIO,
-        expected_behavior: 'Reject the replaced session.',
-        evidence_files: [TRUST_BOUNDARY_TEST_FILE + '#' + TRUST_BOUNDARY_SCENARIO]
-    }]
-}];
-
-function seedProject(workspaceRoot: string): void {
-    writeTextFile(path.join(workspaceRoot, TRUST_BOUNDARY_TEST_FILE), [
-        'const assert = require("node:assert/strict");',
-        'const test = require("node:test");',
-        '',
-        'test("' + TRUST_BOUNDARY_SCENARIO + '", () => {',
-        '    assert.equal(true, true);',
-        '});',
-        ''
-    ].join('\n'));
-    writeTextFile(path.join(workspaceRoot, 'package.json'), `${JSON.stringify({ name: 'walk-fixture', private: true }, null, 2)}\n`);
-    writeTextFile(path.join(workspaceRoot, 'docs', 'guide.md'), '# Guide\n');
-    writeTextFile(path.join(workspaceRoot, 'src', 'app.ts'), 'export function renderStatus() {\n    return "ready";\n}\n');
-    writeTextFile(path.join(workspaceRoot, 'tests', 'app.test.ts'), 'import test from "node:test";\n\ntest("status", () => undefined);\n');
-    writeTextFile(path.join(workspaceRoot, 'scripts', 'build-check.cjs'), failingOnceScript(COMPILE_FAILURE_FLAG, 'build'));
-    writeTextFile(path.join(workspaceRoot, 'scripts', 'full-suite-check.cjs'), failingOnceScript(FULL_SUITE_FAILURE_FLAG, 'full suite'));
-}
-
-function configureBundle(bundleRoot: string, sourceRoot: string): void {
+function configureBundle(bundleRoot: string, sourceRoot: string, fixture: WalkFixtureDescriptor): void {
     const configPath = path.join(bundleRoot, 'live', 'config', 'workflow-config.json');
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, Record<string, unknown>>;
-    Object.assign(config.full_suite_validation, { enabled: true, command: FULL_SUITE_COMMAND, timeout_ms: 120_000 });
-    config.compile_gate.command = COMPILE_COMMAND;
+    Object.assign(config.full_suite_validation, { enabled: true, command: fixture.projectTestCommand, timeout_ms: 120_000 });
+    config.compile_gate.command = fixture.compileCommand;
     fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
     writeTextFile(path.join(bundleRoot, 'live', 'config', 'review-capabilities.json'), `${JSON.stringify({
         code: true, db: true, security: true, refactor: true, api: true, test: true, performance: true, infra: true, dependency: true
@@ -324,14 +281,14 @@ function configureBundle(bundleRoot: string, sourceRoot: string): void {
     profiles.built_in_profiles.balanced.task_decomposition = { enabled: false };
     fs.writeFileSync(profilesPath, `${JSON.stringify(profiles, null, 2)}\n`, 'utf8');
     const commandsPath = path.join(bundleRoot, 'live', 'docs', 'agent-rules', '40-commands.md');
-    fs.writeFileSync(commandsPath, fs.readFileSync(commandsPath, 'utf8').replace(/<[a-z][a-z -]* command>/gu, COMPILE_COMMAND), 'utf8');
+    fs.writeFileSync(commandsPath, fs.readFileSync(commandsPath, 'utf8').replace(/<[a-z][a-z -]* command>/gu, fixture.compileCommand), 'utf8');
     for (const fileName of PROJECT_MEMORY_REQUIRED_FILE_NAMES) {
         writeTextFile(path.join(bundleRoot, 'live', 'docs', 'project-memory', fileName),
             `# ${fileName}\n\nSynthetic walk fixture memory for ${fileName}.\n`);
     }
 }
 
-export async function createWalkTemplate(sourceRoot: string): Promise<string> {
+export async function createWalkTemplate(sourceRoot: string, fixture = NODE_WALK_FIXTURE): Promise<string> {
     const packageJson = JSON.parse(fs.readFileSync(path.join(sourceRoot, 'package.json'), 'utf8')) as { name: string; version: string };
     const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-walk-template-'));
     const bundleRoot = path.join(workspaceRoot, DEFAULT_BUNDLE_NAME);
@@ -341,11 +298,12 @@ export async function createWalkTemplate(sourceRoot: string): Promise<string> {
         ClaudeOrchestratorFullAccess: 'false', TokenEconomyEnabled: 'true', ProviderMinimalism: 'false',
         CollectedVia: 'CLI_NONINTERACTIVE', ActiveAgentFiles: 'AGENTS.md'
     }, null, 2)}\n`);
+    if (fixture.id !== NODE_WALK_FIXTURE.id) seedWalkFixture(workspaceRoot, fixture);
     await hideConsole([], () => handleSetup(
         ['--target-root', workspaceRoot, '--no-prompt', '--skip-verify', '--skip-manifest-validation', '--source-of-truth', 'Codex'],
         packageJson, sourceRoot));
-    seedProject(workspaceRoot);
-    configureBundle(bundleRoot, sourceRoot);
+    if (fixture.id === NODE_WALK_FIXTURE.id) seedWalkFixture(workspaceRoot, fixture);
+    configureBundle(bundleRoot, sourceRoot, fixture);
     runAgentInit({
         targetRoot: workspaceRoot, activeAgentFiles: 'AGENTS.md', projectRulesUpdated: 'yes', skillsPrompted: 'yes',
         ordinaryDocPaths: 'CHANGELOG.md', verifyRunner: () => ({ passed: true }), manifestRunner: () => ({ passed: true })
@@ -353,7 +311,7 @@ export async function createWalkTemplate(sourceRoot: string): Promise<string> {
     fs.writeFileSync(path.join(workspaceRoot, 'TASK.md'), [
         '| ID | Status | Priority | Area | Title | Owner | Updated | Profile | Notes |',
         '|---|---|---|---|---|---|---|---|---|',
-        `| ${WALK_TASK_ID} | 🟦 TODO | P1 | testing/synthetic-walk | Change the status renderer | fixture | 2026-10-30 | balanced | Synthetic navigator walk. |`,
+        `| ${WALK_TASK_ID} | 🟦 TODO | P1 | testing/synthetic-walk | ${fixture.taskTitle} | fixture | 2026-10-30 | balanced | Synthetic navigator walk. |`,
         ''
     ].join('\n'), 'utf8');
     initializeGitRepo(workspaceRoot);
@@ -387,6 +345,11 @@ function applyEdits(repoRoot: string, edits: readonly WalkEdit[]): void {
     for (const edit of edits) {
         const filePath = path.join(repoRoot, edit.path);
         fs.mkdirSync(path.dirname(filePath), { recursive: true });
+        if (edit.replace) {
+            const content = fs.readFileSync(filePath, 'utf8');
+            if (!content.includes(edit.replace.before)) throw new Error('Missing task edit input: ' + edit.path);
+            fs.writeFileSync(filePath, content.replace(edit.replace.before, edit.replace.after), 'utf8');
+        }
         fs.appendFileSync(filePath, edit.append, 'utf8');
     }
 }
@@ -447,7 +410,7 @@ function navigate(repoRoot: string, scenarioId: string, taskId = WALK_TASK_ID): 
     return { result, ms: performance.now() - started, measurement };
 }
 
-function fillQualityAnswers(answersPath: string, changedFiles: readonly string[]): void {
+function fillQualityAnswers(answersPath: string, changedFiles: readonly string[], fixture = NODE_WALK_FIXTURE): void {
     const template = JSON.parse(fs.readFileSync(answersPath, 'utf8')) as { answers: Array<Record<string, unknown>> };
     template.answers = template.answers.map((answer) => ({
         ...answer,
@@ -456,7 +419,7 @@ function fillQualityAnswers(answersPath: string, changedFiles: readonly string[]
         evidence_files: [...changedFiles],
         actions_taken: [],
         actions_required: [],
-        ...(answer.rule_id === TRUST_BOUNDARY_ANALYSIS_RULE_ID ? { trust_boundary_matrix: TRUST_BOUNDARY_MATRIX } : {})
+        ...(answer.rule_id === TRUST_BOUNDARY_ANALYSIS_RULE_ID ? { trust_boundary_matrix: fixture.trustBoundaryMatrix } : {})
     }));
     fs.writeFileSync(answersPath, `${JSON.stringify(template, null, 2)}\n`, 'utf8');
 }
@@ -503,7 +466,7 @@ function citeEvidenceDomain(report: Record<string, unknown>, contextPath: string
 }
 
 /** A reviewer confirms the focused test run itself: the ledger entry cites the test and quotes its output. */
-function resolveValidationCases(repoRoot: string, report: Record<string, unknown>, contextPath: string): void {
+function resolveValidationCases(repoRoot: string, report: Record<string, unknown>, contextPath: string, fixture: WalkFixtureDescriptor): void {
     const ledger = report.coverage_ledger as { entries: Array<{ obligation_id: string; evidence: Array<{ location: string }>; case_resolution?: unknown }> };
     const context = JSON.parse(fs.readFileSync(contextPath, 'utf8')) as { coverage_contract: ReviewCoverageContract };
     for (const obligation of context.coverage_contract.obligations) {
@@ -514,14 +477,15 @@ function resolveValidationCases(repoRoot: string, report: Record<string, unknown
         // Native task commands retain UTF-8; recipes retain authenticated base64 stream envelopes.
         // Both must quote their actual selected case, never infer PASS from process exit alone.
         const output = retainedNativeCaseOutput(repoRoot, execution).text;
-        const quote = output.split(/\r?\n/u).find(line => line.includes(binding.selector)
-            && /^(?:ok \d+ -|✔)/u.test(line.trim()));
-        if (!quote) throw new Error('No retained passed-case quotation for ' + binding.selector);
+        const quote = (execution.expected_failure ? fixture.failedCaseQuote : fixture.passedCaseQuote)?.(
+            repoRoot, binding.source_identity.path, binding.selector, output);
+        if (!quote) throw new Error('No retained assertion quotation for ' + binding.selector);
         const entry = ledger.entries.find(item => item.obligation_id === obligation.id);
         if (!entry) throw new Error('Modeled reviewer omitted ' + obligation.id);
         entry.case_resolution = { binding_sha256: validationDigest(binding), execution_sha256: execution.record_sha256,
-            output_sha256: execution.output_sha256, outcome: 'PASSED', evidence_quote: quote,
-            reasoning: 'The actual retained Node test output marks this selected temporary case as passed.' };
+            output_sha256: execution.output_sha256,
+            ...(execution.expected_failure ? { outcome: 'FAILED', failure_kind: 'ASSERTION' } : { outcome: 'PASSED' }), evidence_quote: quote,
+            reasoning: fixture.caseReasoning ?? 'The fixture source and retained execution establish the selected case result: ' + fixture.id + '.' };
         entry.evidence[0].location = binding.source_identity.path + ':1';
     }
 }
@@ -531,8 +495,10 @@ function writeReviewerReport(repoRoot: string, command: string, lane: string, co
     const launch = JSON.parse(fs.readFileSync(launchPath, 'utf8')) as { review_output_path?: string };
     const taskId = argumentValue(command, '--task-id') || WALK_TASK_ID;
     const contextPath = reviewContextPath(repoRoot, lane, taskId);
+    const fixtureObservations = scenario?.fixture?.inspectReviewEvidence?.(repoRoot, taskId, lane) ?? [];
     const build = content === 'failed' ? buildFailedJsonReviewReport : buildNoFindingsJsonReviewReport;
     const report = build(contextPath, taskId, lane);
+    if (fixtureObservations.length) (report.validation_notes as Array<{ note: string }>)[0].note += ' ' + fixtureObservations.join('; ');
     if (content === 'failed') {
         const findings = report.findings as { high: Array<Record<string, unknown>>; low: Array<Record<string, unknown>> };
         if (scenario?.findingDescription) {
@@ -544,7 +510,7 @@ function writeReviewerReport(repoRoot: string, command: string, lane: string, co
         if (scenario?.findingSeverity === 'low') { findings.low = findings.high; findings.high = []; }
     }
     citeEvidenceDomain(report, contextPath);
-    resolveValidationCases(repoRoot, report, contextPath);
+    resolveValidationCases(repoRoot, report, contextPath, scenario?.fixture ?? NODE_WALK_FIXTURE);
     const outputPath = path.resolve(repoRoot, String(launch.review_output_path || ''));
     // Preserve the context's file obligations, including document targets in a mixed review domain.
     writeTextFile(outputPath, content === 'broken' ? 'not a review report\n' : JSON.stringify(report, null, 2) + '\n');
@@ -584,6 +550,7 @@ export function isWalkEffectReinspection(error: unknown): boolean {
 /** A fixture's calibration applies only after native admission, never from its scenario label alone. */
 export function admittedCounterState(state: string | undefined, events: WalkResult['events'], taskId = WALK_TASK_ID,
     parentEvents: WalkResult['events'] = [], declaredRecipeAdmitted = false): string | undefined {
+    if (state && STACK_COUNTER_STATE_IDS.has(state)) return events.some(event => event.type === 'TASK_MODE_ENTERED') ? state : undefined;
     // A recipe is admitted by workflow set before task entry, rather than by a task timeline event.
     if (state === 'declared-recipe-reviewed' || state === 'declared-recipe-docs-only') return declaredRecipeAdmitted ? state : undefined;
     // Inspecting a not-yet-entered child already authenticates its admitted parent's evidence.
@@ -626,7 +593,9 @@ export function observeReviewerLaunch(repoRoot: string, taskId: string, lane: st
 function beginReviewer(context: WalkContext, command: string, lane: string, step: number): void {
     const taskId = argumentValue(command, '--task-id') || WALK_TASK_ID;
     context.reviewsByLane[lane] = (context.reviewsByLane[lane] ?? 0) + 1;
-    context.reviews.push(observeReviewerLaunch(context.repoRoot, taskId, lane, step));
+    const review = observeReviewerLaunch(context.repoRoot, taskId, lane, step);
+    if (context.scenario.expectedTaskReviews) review.taskId = taskId;
+    context.reviews.push(review);
 }
 
 function completeReviewer(context: WalkContext, command: string, lane: string): void {
@@ -694,22 +663,29 @@ async function actWithoutGate(context: WalkContext, result: ReturnType<typeof re
         context.fixPending = false;
         if (context.scenario.qualityRework && context.qualityReworkApplied) {
             const answers = path.join(context.repoRoot, DEFAULT_BUNDLE_NAME, 'runtime/tmp', taskId + '-quality-checklist-answers.json');
-            fillQualityAnswers(answers, context.scenario.edits.map(edit => edit.path));
+            fillQualityAnswers(answers, context.scenario.edits.map(edit => edit.path), context.scenario.fixture);
             const template = JSON.parse(fs.readFileSync(answers, 'utf8')) as { answers: Array<Record<string, unknown>> };
-            template.answers[0].actions_taken = ['Documented the focused status change in src/app.ts.'];
+            template.answers[0].actions_taken = ['Documented the focused status change in ' + (context.scenario.fixture ?? NODE_WALK_FIXTURE).primarySource + '.'];
             fs.writeFileSync(answers, JSON.stringify(template, null, 2) + '\n');
         }
         return true;
     }
     if (result.next_gate === 'run-intermediate-command' || result.next_gate === 'project-validation-evidence') {
-        return (await runGate(['run-intermediate-command', '--task-id', taskId, '--command-source', 'targeted-test',
-            '--command', 'node --test --test-name-pattern="' + TRUST_BOUNDARY_SCENARIO + '" ' + TRUST_BOUNDARY_TEST_FILE,
-            '--selected-case', JSON.stringify({ source: TRUST_BOUNDARY_TEST_FILE, case_id: TRUST_BOUNDARY_SCENARIO, selector: TRUST_BOUNDARY_SCENARIO }),
-            '--preflight-path', DEFAULT_BUNDLE_NAME + '/runtime/reviews/' + taskId + '-preflight.json', '--repo-root', '.'])).exitCode === 0;
+        const fixture = context.scenario.fixture ?? NODE_WALK_FIXTURE;
+        const runs = fixture.taskTestInvocations ?? [{ command: fixture.caseCommand, targets: fixture.cases.map(item => item.source) }];
+        for (const invocation of runs) {
+            const executed = await runGate(['run-intermediate-command', '--task-id', taskId, '--command-source', 'targeted-test',
+                '--command', invocation.command,
+                ...fixture.cases.filter(item => invocation.targets.includes(item.source))
+                    .flatMap(item => ['--selected-case', JSON.stringify(item)]),
+                '--preflight-path', DEFAULT_BUNDLE_NAME + '/runtime/reviews/' + taskId + '-preflight.json', '--repo-root', '.']);
+            if (executed.exitCode !== 0) return false;
+        }
+        return true;
     }
     const answersPath = result.quality_checklist?.answers_template_path;
     if (result.next_gate === 'quality-checklist' && answersPath) {
-        fillQualityAnswers(path.resolve(context.repoRoot, answersPath), context.scenario.edits.map((edit) => edit.path));
+        fillQualityAnswers(path.resolve(context.repoRoot, answersPath), context.scenario.edits.map((edit) => edit.path), context.scenario.fixture);
         if (context.scenario.qualityRework && !context.qualityReworkApplied) {
             const file = path.resolve(context.repoRoot, answersPath);
             const template = JSON.parse(fs.readFileSync(file, 'utf8')) as { answers: Array<Record<string, unknown>> };
@@ -810,13 +786,39 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
         }
         const lane = command ? argumentValue(command, '--review-type') : '';
         if (command) {
+            const fixture = context.scenario.fixture ?? NODE_WALK_FIXTURE;
+            const taskCommand = fixture.taskTestInvocations?.map(run => run.command).join(' && ') ?? fixture.caseCommand;
+            const substitutions: Record<string, string> = {
+                '<task-compile-command>': fixture.compileCommand, '<task-test-command>': taskCommand
+            };
+            const filled = splitCommandLine(command);
+            if (filled.some(arg => Object.hasOwn(substitutions, arg)))
+                command = filled.map(arg => JSON.stringify(substitutions[arg] ?? arg)).join(' ');
             if (result.next_gate === 'task-test-selection') {
                 command = command.replace('<task behavior and regression relationships>',
-                    'the status renderer changes and task acceptance criteria');
+                    context.scenario.taskTitle ?? (context.scenario.fixture ?? NODE_WALK_FIXTURE).selectionReason
+                    ?? (context.scenario.fixture ?? NODE_WALK_FIXTURE).taskTitle);
                 // The synthetic agent explicitly chooses its fixture command. Production guidance
                 // supplies a placeholder, so the project command is never silently preselected.
                 const args = splitCommandLine(command);
-                args[args.indexOf('--full-suite-command') + 1] = context.scenario.testSelectionCommand ?? FULL_SUITE_COMMAND;
+                const fixture = context.scenario.fixture ?? NODE_WALK_FIXTURE;
+                const selected = context.scenario.testSelectionCommand
+                    ?? fixture.taskTestCommand;
+                args[args.indexOf('--full-suite-command') + 1] = selected;
+                if (context.scenario.selectionTargets) {
+                    for (let i = args.length - 2; i >= 0; i--) if (args[i] === '--focused-required-test-path') args.splice(i, 2);
+                    args.push(...context.scenario.selectionTargets.flatMap(target => ['--focused-required-test-path', target]));
+                }
+                const targets = args.flatMap((arg, index) => arg === '--focused-required-test-path' ? [args[index + 1]] : []);
+                const descriptor = inspectValidationCommand(selected, 'test', { allowConjunction: true }).descriptor;
+                if (!descriptor) throw new Error('Agent selected an invalid task command: ' + selected);
+                const declaration = { targets: targets.map(target => {
+                    const own = fixture.taskTestInvocations?.findIndex(run => run.targets.includes(target)) ?? 0;
+                    const invocation = own >= 0 && own < descriptor.invocations.length ? own : 0;
+                    return { path: target, invocation, entrypoint: descriptor.invocations[invocation].executable,
+                        reason: `${taskId}: this entrypoint verifies the declared task behavior for ${target}.` };
+                }) };
+                args.push('--task-test-plan', JSON.stringify(declaration));
                 command = args.map(arg => JSON.stringify(arg)).join(' ');
             }
             command = fillProviderValues(command, 'walk-' + (lane || 'task') + '-' + String(context.reviewsByLane[lane] ?? 0),
@@ -886,7 +888,7 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
                     // then goes back to following next-step. Its refusal is not this step's outcome.
                     const argv = wrongGateArgv(disturbance.gate, { taskId,
                         preflightPath: DEFAULT_BUNDLE_NAME + '/runtime/reviews/' + taskId + '-preflight.json',
-                        taskIntent: 'Change the status renderer',
+                        taskIntent: context.scenario.taskTitle ?? (context.scenario.fixture ?? NODE_WALK_FIXTURE).taskTitle,
                         changedFiles: [...context.scenario.edits, ...context.scenario.fix ?? []].map(edit => edit.path) });
                     const wrongStarted = performance.now();
                     const wrong = await runGate(argv);
@@ -1212,7 +1214,7 @@ async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenar
         }) + '\n');
         const pathsConfigPath = path.join(repoRoot, DEFAULT_BUNDLE_NAME, 'live/config/paths.json');
         const pathsConfig = JSON.parse(fs.readFileSync(pathsConfigPath, 'utf8')) as { triggers: Record<string, string[]> };
-        pathsConfig.triggers['custom-quality'] = ['^src/app[.]ts$'];
+        pathsConfig.triggers['custom-quality'] = ['^' + (scenario.fixture ?? NODE_WALK_FIXTURE).primarySource.replaceAll('.', '[.]') + '$'];
         writeTextFile(pathsConfigPath, JSON.stringify(pathsConfig) + '\n');
         const capabilitiesPath = path.join(repoRoot, DEFAULT_BUNDLE_NAME, 'live/config/review-capabilities.json');
         const capabilities = JSON.parse(fs.readFileSync(capabilitiesPath, 'utf8'));
@@ -1250,13 +1252,19 @@ async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenar
         writeTextFile(queuePath, fs.readFileSync(queuePath, 'utf8').replace('| balanced |', '| ' + scenario.profile + ' |'));
     }
     if (scenario.trackedFiles !== undefined) {
-        const scaffold = runGit(repoRoot, ['ls-files']).stdout.trim().split(/\r?\n/u).filter(file => !['src/app.ts', 'tests/app.test.ts'].includes(file));
+        const scaffold = runGit(repoRoot, ['ls-files']).stdout.trim().split(/\r?\n/u).filter(file => ![(scenario.fixture ?? NODE_WALK_FIXTURE).primarySource, (scenario.fixture ?? NODE_WALK_FIXTURE).primaryTest].includes(file));
         fs.appendFileSync(path.join(repoRoot, '.git/info/exclude'), '\n' + scaffold.map(file => '/' + file).join('\n') + '\n');
         runGit(repoRoot, ['rm', '--cached', '--', ...scaffold]);
         for (let index = 2; index < scenario.trackedFiles; index++) writeTextFile(path.join(repoRoot, 'size-fixture', String(index) + '.ts'), 'export {};\n');
         if (scenario.trackedFiles > 2) runGit(repoRoot, ['add', 'size-fixture']);
         runGit(repoRoot, ['commit', '-qm', 'Seed project size fixture']);
         if (runGit(repoRoot, ['ls-files']).stdout.trim().split(/\r?\n/u).length !== scenario.trackedFiles) throw new Error('Project-size fixture tracked-file count is wrong');
+    }
+    if (scenario.taskTitle || scenario.taskNotes) {
+        const file = path.join(repoRoot, 'TASK.md');
+        writeTextFile(file, fs.readFileSync(file, 'utf8')
+            .replace((scenario.fixture ?? NODE_WALK_FIXTURE).taskTitle, scenario.taskTitle ?? (scenario.fixture ?? NODE_WALK_FIXTURE).taskTitle)
+            .replace('Synthetic navigator walk.', scenario.taskNotes ?? 'Synthetic navigator walk.'));
     }
     scenario.configure?.(repoRoot);
     if (scenario.configure || scenario.mode || scenario.requiredLanes || scenario.reviewOrder || scenario.dependencyGraph || scenario.fullSuitePlacement || scenario.profile) {
@@ -1304,6 +1312,8 @@ async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenar
             };
             if (!variants.length) {
                 const result = await finish(context);
+                try { scenario.inspectResult?.(repoRoot, result); }
+                catch (error) { result.outcome = 'exception'; result.detail = 'Fixture oracle: ' + String(error); }
                 onResult?.(result);
                 return [result];
             }
@@ -1511,6 +1521,11 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
                 { wrongGate: wrong, events: result.events.map(event => event.type) });
         }
         return findings;
+    }
+    for (const [taskId, expected] of Object.entries(scenario.expectedTaskReviews ?? {})) {
+        const actual = result.reviews.filter(review => review.taskId === taskId).map(review => review.lane + ':' + review.mode);
+        if (actual.join(' ') !== expected.join(' ')) add('contract', 'walk:task-review-modes:' + scenario.id + ':' + taskId,
+            'Expected ' + taskId + ': ' + expected.join(' ') + ', observed ' + actual.join(' ') + '.');
     }
     for (const lane of new Set([...Object.keys(scenario.expectedReviews), ...Object.keys(result.reviewsByLane)])) {
         const expected = scenario.expectedReviews[lane] ?? 0;

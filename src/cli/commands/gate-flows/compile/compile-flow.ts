@@ -10,7 +10,8 @@ import {
 } from '../../../../gate-runtime/lifecycle-events';
 import {
     appendMandatoryTaskEventAsync,
-    assertValidTaskId
+    assertValidTaskId,
+    inspectTaskEventFile
 } from '../../../../gate-runtime/task-events';
 import type { CommandCompactnessAudit } from '../../../../gates/task-events-summary/task-events-summary';
 import {
@@ -18,6 +19,8 @@ import {
     getCompileCommandContractHints,
     getPreflightContext,
     getWorkspaceSnapshot,
+    taskCompileDeclaration,
+    retainedTaskCompileDeclaration,
     validateCompileGateCommand
 } from '../../../../gates/compile/compile-gate';
 import {
@@ -103,6 +106,7 @@ import {
     readCurrentTaskSummary
 } from './compile-flow-shared-evidence';
 import { loadTaskFullSuiteConfig } from '../../../../gates/full-suite/task-full-suite-config';
+import { readValidationEventSnapshot } from '../../../../gates/project-validation/attempt-evidence';
 import {
     evaluateGateFlowOptionalSkillSelection,
     evaluateGateFlowStartupDiagnostics
@@ -134,6 +138,8 @@ export interface CompileGateCommandOptions {
     allowPlanDriftReason?: string;
     allowFullTestCompileCommand?: unknown;
     allowFullTestCompileCommandReason?: string;
+    compileCommand?: string;
+    compileNotApplicableReason?: string;
 }
 
 export async function runCompileGateCommand(options: CompileGateCommandOptions): Promise<{ outputLines: string[]; exitCode: number }> {
@@ -159,7 +165,8 @@ export async function runCompileGateCommand(options: CompileGateCommandOptions):
 
     let resolvedCommandsPath: string | null = null;
     let compileCommands: string[] = [];
-    let compileCommandSource: 'workflow_config' | 'unconfigured' = 'unconfigured';
+    let compileCommandSource: 'workflow_config' | 'unconfigured' | 'task_local' = 'unconfigured';
+    let compileDeclaration: ReturnType<typeof taskCompileDeclaration> = null;
     let compileWorkflowConfigPath: string | null = null;
     let resolvedPreflightPath: string | null = null;
     let preflightHash: string | null = null;
@@ -196,29 +203,42 @@ export async function runCompileGateCommand(options: CompileGateCommandOptions):
         const fullSuiteCommand = readConfiguredFullSuiteCommandForCompileGate(repoRoot);
         const configuredCompileGateCommand = readConfiguredCompileGateCommandForCompileGate(repoRoot);
         compileWorkflowConfigPath = configuredCompileGateCommand.configPath;
-        if (configuredCompileGateCommand.command) {
-            compileCommandSource = 'workflow_config';
-            validateCompileGateCommand(configuredCompileGateCommand.command, configuredCompileGateCommand.configPath, {
+        compileDeclaration = taskCompileDeclaration(options.compileCommand, options.compileNotApplicableReason,
+            configuredCompileGateCommand.command);
+        if (!compileDeclaration && !configuredCompileGateCommand.command) {
+            const history: Readonly<Record<string, unknown>>[] = [];
+            const integrity = inspectTaskEventFile(path.join(orchestratorRoot, 'runtime/task-events', `${resolvedTaskId}.jsonl`),
+                resolvedTaskId, { onIntegrityEvent: event => { history.push(event); } });
+            if (integrity.status === 'PASS' || integrity.status === 'PASS_WITH_LEGACY_PREFIX')
+                compileDeclaration = retainedTaskCompileDeclaration(history);
+        }
+        const command = compileDeclaration?.kind === 'command' ? compileDeclaration.command : configuredCompileGateCommand.command;
+        if (compileDeclaration?.kind === 'not_applicable') {
+            compileCommandSource = 'task_local';
+        } else if (command) {
+            compileCommandSource = compileDeclaration ? 'task_local' : 'workflow_config';
+            validateCompileGateCommand(command, compileDeclaration ? 'task-local declaration' : configuredCompileGateCommand.configPath, {
                 fullSuiteCommand,
                 allowFullTestCompileCommand,
                 allowFullTestCompileCommandReason
             });
             const taskFullSuite = loadTaskFullSuiteConfig(repoRoot, resolvedTaskId);
             if (taskFullSuite.selection.status === 'current' && taskFullSuite.config.command !== fullSuiteCommand) {
-                validateCompileGateCommand(configuredCompileGateCommand.command, configuredCompileGateCommand.configPath, {
+                validateCompileGateCommand(command, configuredCompileGateCommand.configPath, {
                     fullSuiteCommand: taskFullSuite.config.command,
                     allowFullTestCompileCommand,
                     allowFullTestCompileCommandReason
                 });
             }
-            compileCommands = [configuredCompileGateCommand.command];
+            compileCommands = [command];
         } else {
             compileCommands = [];
             compileCommandSource = 'unconfigured';
             exitCode = EXIT_GATE_FAILURE;
             exceptionMessage = buildUnconfiguredCompileGateCommandMessage(
                 repoRoot,
-                configuredCompileGateCommand.configPath
+                configuredCompileGateCommand.configPath,
+                resolvedTaskId
             );
         }
         const sharedPreflight = await runCompileFlowPreflightPipeline({
@@ -302,6 +322,19 @@ export async function runCompileGateCommand(options: CompileGateCommandOptions):
         if (!exceptionMessage && timelineReadiness.violations.length > 0) {
             exitCode = EXIT_GATE_FAILURE;
             exceptionMessage = timelineReadiness.violations.join(' ');
+        }
+        if (!exceptionMessage && compileDeclaration?.kind === 'not_applicable') {
+            // Producer-time inspection only: a new applicability declaration cannot erase
+            // an executed required compile failure, including across preflight refreshes.
+            const executedCompile = readValidationEventSnapshot(repoRoot, resolvedTaskId).events.slice().reverse().find(event =>
+                ['COMPILE_GATE_PASSED', 'COMPILE_GATE_FAILED'].includes(event.event_type)
+                && (event as Record<string, unknown>).actor === 'gate'
+                && Array.isArray(event.details?.invocation_executions) && event.details.invocation_executions.length > 0);
+            if (executedCompile?.event_type === 'COMPILE_GATE_FAILED') {
+                exitCode = EXIT_GATE_FAILURE;
+                exceptionMessage = 'Not-applicable cannot close a failed required compile. Fix and rerun the task compile command '
+                    + 'with --compile-command before recording a different applicability declaration.';
+            }
         }
         if (!exceptionMessage) {
             const diagnosticsViolations = evaluateGateFlowStartupDiagnostics({
@@ -531,6 +564,7 @@ export async function runCompileGateCommand(options: CompileGateCommandOptions):
         commands_path: normalizeOptionalPath(resolvedCommandsPath),
         workflow_config_path: normalizeOptionalPath(compileWorkflowConfigPath),
         compile_command_source: compileCommandSource,
+        ...(compileDeclaration ? { compile_declaration: compileDeclaration } : {}),
         compile_commands: compileCommands,
         compile_command: compileCommands.length > 0 ? compileCommands[0] : null,
         preflight_path: normalizeOptionalPath(resolvedPreflightPath),

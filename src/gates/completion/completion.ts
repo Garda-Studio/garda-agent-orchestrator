@@ -639,7 +639,7 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
         errors
     });
     if (fullSuiteValidationRequired && taskFullSuite.selection.status !== 'current') {
-        const violation = taskFullSuite.selection.status === 'stale' ? STALE_TASK_TEST_SELECTION : MISSING_TASK_TEST_SELECTION;
+        const violation = taskFullSuite.selection.status === 'stale' ? taskFullSuite.selection.reason || STALE_TASK_TEST_SELECTION : MISSING_TASK_TEST_SELECTION;
         errors.push(violation);
         fullSuiteValidationEvidence.violations.push(violation);
     }

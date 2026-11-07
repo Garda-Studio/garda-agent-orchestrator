@@ -65,6 +65,7 @@ export interface NextStepFullSuiteValidationRoutingOptions {
     configPath: string;
     commandText: string;
     testSelectionViolations?: readonly string[];
+    executionIntegrityViolations?: readonly string[];
     testSelectionCommand: string;
     testSelectionRequiresConfirmation: boolean;
     testSelectionReferenceCommand?: string;
@@ -84,11 +85,16 @@ export interface NextStepFullSuiteValidationRoutingOptions {
 export const TASK_TEST_SELECTION_GUIDANCE =
     'Choose the tests that verify this task\'s changes and acceptance criteria; the selection applies to this task only. '
     + 'Supply a command that runs only this task\'s tests and relevant regressions. Every changed test and every target carried from a failed selection must run. '
+    + 'For opaque entrypoints declare target and helper/data mappings with --task-test-plan (JSON or @file). Several literal commands may be joined by &&; each needs bound targets. '
     + 'Use the configured project command only as a reference to narrow from. ';
 
 export function resolveNextStepFullSuiteValidationRoute(
     options: NextStepFullSuiteValidationRoutingOptions
 ): NextStepFullSuiteValidationRoute | null {
+    if (options.enabled && !options.notRequiredForCurrentScope && options.executionIntegrityViolations?.length)
+        return { status: 'BLOCKED', nextGate: 'full-suite-validation', title: 'Record current task execution evidence.',
+            reason: options.executionIntegrityViolations.join(' '),
+            commands: [buildCommand('Run selected own task tests with fresh process evidence', options.command)] };
     if (shouldRunFullSuiteAfterCompileBeforeReviews(
         options.enabled,
         options.placement,

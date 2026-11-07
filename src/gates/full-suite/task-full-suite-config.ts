@@ -1,7 +1,14 @@
 import * as path from 'node:path';
 import { resolveWorkflowConfigPath } from '../../core/full-suite-validation-config';
 import { loadFullSuiteValidationConfig, type FullSuiteValidationConfig } from '../../core/full-suite-validation-config';
-import { readReviewedTaskTestSelection, readTaskTestSelection, type CurrentTaskTestSelection } from '../../cli/commands/workflow/workflow-command-task-test-selection';
+import { readDeclaredTaskTestPaths, readReviewedTaskTestSelection, readTaskTestSelection, type CurrentTaskTestSelection } from '../../cli/commands/workflow/workflow-command-task-test-selection';
+
+export function loadDeclaredTaskTestPaths(repoRoot: string, taskId: string): string[] {
+    const configPath = resolveWorkflowConfigPath(repoRoot);
+    return readDeclaredTaskTestPaths({ targetRoot: repoRoot, configPath,
+        bundleRoot: path.dirname(path.dirname(path.dirname(configPath))),
+        optionalSkillSelectionPolicyPath: path.join(path.dirname(configPath), 'optional-skill-selection-policy.json') }, taskId);
+}
 
 export function loadTaskFullSuiteConfig(repoRoot: string, taskId: string | null | undefined,
     reviewedPreflightSha256?: string | null): {
@@ -20,7 +27,8 @@ export function loadTaskFullSuiteConfig(repoRoot: string, taskId: string | null 
     const reviewed = selection.reviewedPreflight;
     if (selection.status === 'stale' && reviewedPreflightSha256 && reviewed?.sha256 === reviewedPreflightSha256) {
         return { config: { ...config, command: reviewed.command },
-            selection: { status: 'current', command: reviewed.command, targets: [...reviewed.targets] } };
+            selection: { status: 'current', command: reviewed.command, targets: [...reviewed.targets], ...(reviewed.plan ? { plan: reviewed.plan } : {}),
+                ...(reviewed.legacyPlan ? { legacyPlan: reviewed.legacyPlan } : {}) } };
     }
     return { config: selection.status === 'current' && selection.command
         ? { ...config, command: selection.command } : config, selection };
