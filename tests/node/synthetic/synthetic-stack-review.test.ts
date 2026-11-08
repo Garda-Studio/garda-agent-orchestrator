@@ -122,6 +122,33 @@ test('deep wrong gates cover every legacy gate/checkpoint; policy changes cover 
     }
 });
 
+test('deep policy changes accept only the frozen-policy refusal answered by the approved adoption, and keep review counts', () => {
+    const policy = STACK_DEEP_REVIEW_SCENARIOS.filter(scenario => /^deep-stack-[a-z0-9-]+-policy-change-/u.test(scenario.id));
+    assert.equal(policy.length, STACK_MANIFESTS.length * 4);
+    assert.ok(policy.every(scenario => scenario.enforceReviewExpectations && scenario.expectedRoutes?.length === 1));
+    const scenario = policy.find(item => item.id === 'deep-stack-unknown-quartz-policy-change-record-code')!;
+    const reviews = scenario.expectedModes.map(mode => { const [lane, value] = mode.split(':'); return { lane, mode: value.split('|')[0] }; });
+    const step = (index: number, gate: string, exitCode: number, command: string, output = '') => ({ index, gate, status: 'BLOCKED', command,
+        exitCode, output, navigatorMs: 1, commandMs: 0, reason: '', taskEvents: index, workspaceSha256: '', measurement: null,
+        routes: index === 1 ? [scenario.expectedRoutes![0]] : [] }) as WalkResult['steps'][number];
+    const refusal = step(0, 'load-rule-pack', 3, 'node garda gate load-rule-pack --stage "POST_PREFLIGHT"',
+        'RULE_PACK_LOAD_FAILED\nStage: POST_PREFLIGHT\nViolations:\n- Task profile policy inputs changed after preflight (review lane policy).');
+    const adoption = step(1, 'enter-task-mode', 0, 'node garda gate enter-task-mode --task-id "T-WALK" --adopt-changed-review-policy "' + 'a'.repeat(64) + '" --x');
+    const result = (steps: WalkResult['steps']): WalkResult => ({ scenarioId: scenario.id, outcome: 'done', detail: '', steps, events: [],
+        reviewsByLane: scenario.expectedReviews, reviews,
+        sweep: { seed: 0, baseline: 'oracle', step: 0, disturbances: ['change-policy'], applied: ['change-policy'] } });
+    const failed = (steps: WalkResult['steps']) => compareWalk(scenario, result(steps)).filter(finding => /^walk:(?:gate-failed|missing-source-route|reviews|modes):/u.test(finding.id)).map(finding => finding.id);
+    assert.deepEqual(failed([refusal, adoption]), []);
+    // Unanswered, answered by a failed adoption, or a different load-rule-pack failure: still a safety finding.
+    assert.ok(failed([refusal, { ...adoption, command: 'node garda gate enter-task-mode --task-id "T-WALK" --x' }]).includes('walk:gate-failed:load-rule-pack:' + scenario.id));
+    assert.ok(failed([refusal, { ...adoption, exitCode: 1 }]).includes('walk:gate-failed:load-rule-pack:' + scenario.id));
+    assert.ok(failed([{ ...refusal, output: 'RULE_PACK_LOAD_FAILED\n- Loaded rule file is missing.' }, adoption]).includes('walk:gate-failed:load-rule-pack:' + scenario.id));
+    // Passed reviews are kept: a repeated code review is still an economy finding, and the adoption route is required.
+    assert.ok(failed([refusal, adoption]).length === 0 && compareWalk(scenario, { ...result([refusal, adoption]),
+        reviewsByLane: { ...scenario.expectedReviews, code: 2 } }).some(finding => finding.id.startsWith('walk:reviews:1->2:code:')));
+    assert.ok(failed([refusal, { ...adoption, routes: [] }]).some(id => id.startsWith('walk:missing-source-route:')));
+});
+
 test('stack pillar exposes per-stack counts and modes and cannot hide a product failure', () => {
     const result: WalkResult = { scenarioId: 'stack-unknown-quartz-review-edit', outcome: 'done', detail: '', steps: [], events: [],
         reviewsByLane: { code: 3, test: 3 }, reviews: [{ lane: 'code', mode: 'DELTA' }] };

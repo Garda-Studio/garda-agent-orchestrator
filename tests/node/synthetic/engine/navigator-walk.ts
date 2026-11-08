@@ -1194,6 +1194,17 @@ export function isReviewPolicyRefusal(injection: SweepInjection, step: WalkStep)
         && !!step.exitCode && /Task profile policy inputs changed after preflight/u.test(step.output);
 }
 
+/**
+ * The documented route of an approved review-policy change: the policy frozen at task entry refuses the change (C6.1.1),
+ * and the operator-approved adoption re-enters task mode, keeping passed reviews (C6.2.4). Only that refusal, answered by
+ * a successful adoption as the next executed command, belongs to the route; any other failure stays a finding.
+ */
+export function isAdoptedReviewPolicyRefusal(injection: SweepInjection | undefined, steps: readonly WalkStep[], step: WalkStep): boolean {
+    if (!injection || !isReviewPolicyRefusal(injection, step)) return false;
+    const next = steps.find(candidate => candidate.index > step.index && candidate.command);
+    return next?.gate === 'enter-task-mode' && next.exitCode === 0 && /\s--adopt-changed-review-policy\s/u.test(next.command ?? '');
+}
+
 const OPERATOR_CONFIRMATION_TIME_PLACEHOLDER = '<ISO-8601 timestamp>';
 
 /**
@@ -1662,7 +1673,8 @@ export function compareWalk(scenario: WalkScenario, result: WalkResult): StandFi
         add('contract', 'walk:modes:' + scenario.id, 'Expected ' + scenario.expectedModes.join(' ') + ', observed ' + modes + '.');
     }
     for (const step of result.steps) {
-        if (step.exitCode && !step.effectReinspection && !(scenario.expectedFailingGates ?? []).includes(String(step.gate))) {
+        if (step.exitCode && !step.effectReinspection && !(scenario.expectedFailingGates ?? []).includes(String(step.gate))
+            && !isAdoptedReviewPolicyRefusal(scenario.injection, result.steps, step)) {
             add('safety', 'walk:gate-failed:' + step.gate + ':' + scenario.id, step.output.slice(0, 400), step);
         }
     }

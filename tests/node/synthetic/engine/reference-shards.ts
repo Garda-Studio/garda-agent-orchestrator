@@ -3,7 +3,8 @@ import * as path from 'node:path';
 import type { StandFinding } from '../../../../scripts/node-foundation/synthetic/model';
 import { fileDigest } from './stand-baselines';
 import { buildStandSummary, renderStandSummary, type SummaryInput } from './stand-summary';
-import { atomicWalkJson, atomicWalkText, assertWalkResumeIdentity, walkHash, WalkRunStore } from './walk-run-store';
+import { atomicWalkJson, atomicWalkText, assertWalkResumeIdentity, readWalkResultIndex, walkHash, walkResultIndex, WalkRunStore } from './walk-run-store';
+import { verdictResult } from './walk-metrics';
 import { shardPlan, sweepWork, SWEEP_BASELINES, workIds, type StandShard, type WalkWork } from './walk-sharding';
 import { walkRunPlan } from './walk-plan';
 import { WALK_SCENARIOS } from './walk-scenarios';
@@ -96,12 +97,15 @@ export function mergeReferenceShards(inputs: string, output: string, source: unk
         assertWalkResumeIdentity(manifest.shard, artifact.shard);
         if (walkHash(read(path.join(root, 'walk/run-inputs.json'))) !== manifest.runInputsHash) throw new Error('Tampered walk inputs');
         const store = new WalkRunStore(path.join(root, 'walk'), walkHash(manifest));
-        const raw = read<{ results: WalkResult[]; executionFindings: StandFinding[] }>(path.join(root, 'walk/results.json'));
-        assertWalkResumeIdentity(raw.results.map(item => item.scenarioId).sort(), artifact.assigned);
-        for (const result of raw.results) {
-            const saved = store.read(result.scenarioId);
-            if (!saved || walkHash(saved.result) !== walkHash(result) || records.has(result.scenarioId)) throw new Error('Duplicated or tampered scenario: ' + result.scenarioId);
-            records.set(result.scenarioId, result); findings.push(...saved.findings);
+        // The index names each record and its content digest; the record itself is read, checksummed and reduced to
+        // what the verdict reads one at a time, so no shard or union is ever one JSON text.
+        const raw = readWalkResultIndex(path.join(root, 'walk/results.json'));
+        if (!raw.executionFindings) throw new Error('Shard result index lacks execution findings');
+        assertWalkResumeIdentity(raw.records.map(item => item.id).sort(), artifact.assigned);
+        for (const entry of raw.records) {
+            const sealed = store.readSealed(entry.id);
+            if (!sealed || sealed.digest !== entry.digest || records.has(entry.id)) throw new Error('Duplicated or tampered scenario: ' + entry.id);
+            records.set(entry.id, verdictResult(sealed.record.result)); findings.push(...sealed.record.findings);
         }
         findings.push(...raw.executionFindings.filter(finding => finding.id.startsWith('walk:worker:')));
         for (const problem of artifact.summaryInput.baselineProblems) baselineProblems.add(problem);
@@ -163,7 +167,6 @@ export function mergeReferenceShards(inputs: string, output: string, source: unk
     fs.mkdirSync(path.join(output, 'walk'), { recursive: true });
     atomicWalkJson(path.join(output, 'walk/navigator-walk.json'), walk);
     atomicWalkText(path.join(output, 'walk/navigator-walk.md'), renderWalkReport(walk));
-    atomicWalkJson(path.join(output, 'walk/results.json'), { results: [...records.values()], findings: walk.findings });
     atomicWalkJson(path.join(output, 'reference-identity.json'), { ...identity, scenarioSetHash: first.scenarioSetHash, total });
     const mergedStore = new WalkRunStore(path.join(output, 'walk'), walkHash({ identity, scenarioSetHash: first.scenarioSetHash, total }));
     for (const artifactFile of files) {
@@ -171,6 +174,7 @@ export function mergeReferenceShards(inputs: string, output: string, source: unk
         for (const id of read<ShardArtifact>(artifactFile).assigned) mergedStore.save(store.read(id)!);
     }
     for (const item of allItems.filter(item => item.variants)) mergedStore.finishFamily(workIds(item));
+    atomicWalkJson(path.join(output, 'walk/results.json'), walkResultIndex(mergedStore, [...records.keys()], walk.findings));
     // Preserve relative links to the shared check evidence and all immutable raw shard records.
     for (let index = 0; index < artifacts.length; index++) {
         const root = path.dirname(files[index]), artifact = artifacts[index];

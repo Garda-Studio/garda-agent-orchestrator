@@ -7,6 +7,7 @@ import { reviewEconomyBound, SWEEP_EDITS, type EconomyFacts } from './walk-econo
 import type { WalkResult, WalkScenario, WalkStep } from './navigator-walk';
 import { STACK_FIXTURE_ROOT, STACK_MANIFESTS, readStackExecutions, type StackManifest } from './walk-stack-fixtures';
 import { applyStackEdits, stackScenario } from './walk-stack-scenarios';
+import { legacySourceRoute } from './walk-legacy-task-contract';
 import { mutateSweepFile, WRONG_GATES, WRONG_GATE_CHECKPOINTS, type ArtifactKind, type SweepDisturbance } from './walk-sweep';
 
 const BUNDLE = 'garda-agent-orchestrator';
@@ -222,7 +223,10 @@ export function stackDeepReviewScenario(manifest: StackManifest, family: StackRe
     };
 }
 
-export const STACK_DEEP_REVIEW_SCENARIOS = STACK_MANIFESTS.flatMap(manifest =>
+const POLICY_ADOPTION_ROUTE = legacySourceRoute('src/gates/next-step/next-step-startup-routing.ts',
+    'Ask the operator to approve the changed review policy, or revert it.');
+
+export const STACK_DEEP_REVIEW_SCENARIOS =STACK_MANIFESTS.flatMap(manifest =>
     STACK_REVIEW_FAMILIES.flatMap(family => {
         const base = stackDeepReviewScenario(manifest, family);
         return deepCaseSuffixes(family).map(suffix => {
@@ -236,6 +240,10 @@ export const STACK_DEEP_REVIEW_SCENARIOS = STACK_MANIFESTS.flatMap(manifest =>
                 scenario.injection.gate = suffix === '-prepare-code' ? 'prepare-reviewer-launch' : suffix === '-complete-code'
                     ? 'complete-reviewer-launch' : suffix === '-record-code' ? 'record-review-result' : 'required-reviews-check';
                 scenario.injection.checkpoint = suffix === '-passed-reviews' ? {} : { lane: 'code' };
+                // The frozen policy refuses the change at POST_PREFLIGHT (C6.1.1); the modeled user approves adoption,
+                // which keeps every passed review (C6.2.4), so the base review counts and modes stay the expectation.
+                // compareWalk accepts only that refusal answered by the adoption; this route must also be reached.
+                scenario.expectedRoutes = [...scenario.expectedRoutes ?? [], POLICY_ADOPTION_ROUTE];
             } else if (scenario.injection && (family === 'repeated-command' || family === 'stale-lock')) {
                 scenario.injection.gate = suffix === '-before-compile' ? 'compile-gate' : suffix === '-before-reviews'
                     ? 'build-review-context' : 'required-reviews-check';

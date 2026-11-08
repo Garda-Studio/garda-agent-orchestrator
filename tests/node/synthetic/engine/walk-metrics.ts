@@ -66,6 +66,33 @@ function decision(step: WalkStep): { sourceRoutes: string[]; action: string } {
     decisions.set(step, value); return value;
 }
 
+/**
+ * A counter suffixed with an absolute input path, a Windows drive or a POSIX root, counts one file of that kind. The
+ * aggregate is platform independent. Without the POSIX form every Linux fixture root became its own counter, so route
+ * counter sets and the per-scenario growth rows grew with the number of scenarios. The exact input remains in
+ * counterIdentities and in the raw measurement.
+ */
+export function fileCounterKey(key: string): string {
+    return key.replace(/:(?:[A-Z]:|\/).*$/u, ':file');
+}
+
+/**
+ * Raw work keys a verdict can read: everything workCounters aggregates, subprocess timeouts, root-chain labels, and
+ * every key whose counterIdentities aggregate can share a name with a workCounters counter (and therefore a budget).
+ * Other raw keys (product visit/derivation/realpath counters) are diagnostics that no reducer consults.
+ */
+const VERDICT_WORK_KEY = /^(?:process:|payload_read|file_hash:|file_probes|subprocess|root_chain_|timeline_|json_parse_verified_timeline_event|visit:verified_timeline_|visit:timeline_cloned_event)/u;
+export function isVerdictWorkKey(key: string): boolean { return VERDICT_WORK_KEY.test(key); }
+
+/**
+ * The same result with each measurement reduced to the work keys a verdict reads. The stored record keeps the complete
+ * raw measurement; this copy only bounds what a merge holds in memory for the union of all shards.
+ */
+export function verdictResult(result: WalkResult): WalkResult {
+    return { ...result, steps: result.steps.map(step => !step.measurement?.work ? step : { ...step, measurement: { ...step.measurement,
+        work: Object.fromEntries(Object.entries(step.measurement.work).filter(([key]) => isVerdictWorkKey(key))) } }) };
+}
+
 /** No absolute temp paths or command digests in aggregate keys. Raw measurements remain in traces. */
 export function workCounters(step: WalkStep): Record<string, number> {
     const measurement = step.measurement;
@@ -85,7 +112,7 @@ export function workCounters(step: WalkStep): Record<string, number> {
             add('payload_reads', count);
         } else if (key.startsWith('file_hash:')) add('file_hash:file', count);
         else if (/^(?:timeline_|json_parse_verified_timeline_event$|visit:verified_timeline_(?:index|selected)_event$|visit:timeline_cloned_event$)/u.test(key)) {
-            add(key.replace(/:[A-Z]:.*$/u, ':file'), count);
+            add(fileCounterKey(key), count);
         }
     }
     // Ancestor walks above the disposable root are stated at the reference chain depth, so budgets compare the
@@ -125,7 +152,7 @@ export function counterIdentities(step: WalkStep): Record<string, Record<string,
     const result: Record<string, Record<string, number>> = {};
     for (const [key, count] of Object.entries(measurement.work)) {
         const aggregate = key.startsWith('process:') ? 'subprocess:' + key.split(':')[2] : key.startsWith('payload_read:') ? 'payload_reads'
-            : key.startsWith('file_hash:') ? 'file_hash:file' : key.replace(/:[A-Z]:.*$/u, ':file');
+            : key.startsWith('file_hash:') ? 'file_hash:file' : fileCounterKey(key);
         // These native scalar counters count a set of timelines, not a single file. Parent acceptance
         // authenticates each child's timeline too. Retain the whole measured input set as one identity;
         // do not invent a per-file attribution of the scalar total. A repeat over that same set still

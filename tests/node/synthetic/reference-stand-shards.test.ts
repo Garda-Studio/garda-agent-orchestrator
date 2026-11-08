@@ -3,10 +3,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
+import { constants as bufferConstants } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { mergeReferenceShards, sealReferenceShard, type ShardIdentity } from './engine/reference-shards';
 import { parseStandShard, partitionWalkWork, shardPlan, sweepWork, workCost, workIds } from './engine/walk-sharding';
-import { walkHash, atomicWalkJson, WalkRunStore } from './engine/walk-run-store';
+import { walkHash, atomicWalkJson, readWalkResultIndex, walkResultIndex, WalkRunStore } from './engine/walk-run-store';
 import { judgeWalk } from './engine/walk-verdict';
 import { platformCounterBaseline } from './engine/walk-platform-baselines';
 import { buildStandSummary, type SummaryInput } from './engine/stand-summary';
@@ -17,6 +19,7 @@ import { walkRunPlan } from './engine/walk-plan';
 import { WALK_SCENARIOS } from './engine/walk-scenarios';
 import { configureTimingSession, finishTimingSession, type TimingReport } from './engine/step-timing-session';
 
+const MAX_STRING_LENGTH = bufferConstants.MAX_STRING_LENGTH;
 const ids = ['clean-pass', 'document-only', 'security-refactor-pass'];
 const source = { unit: 'immutable-source', platform: process.platform };
 const identity: ShardIdentity = { source, seed: '1785881697', level: 'full', provider: 'Codex', reviewStacks: '3', only: ids.join(','), ci: true };
@@ -38,19 +41,19 @@ function result(id: string, gate: string): WalkResult {
 }
 const results = ids.map((id, index) => result(id, ['compile-gate', 'completion-gate', 'required-reviews-check'][index]));
 const finding: StandFinding = { layer: 'walk', kind: 'contract', id: 'walk:reviews:clean-pass:unit-witness', summary: 'Known finding stays red', detail: {} };
-function fixture(root: string, findings: StandFinding[] = []) {
+function fixture(root: string, findings: StandFinding[] = [], records: WalkResult[] = results) {
     for (let index = 1; index <= 2; index++) {
         const directory = path.join(root, 'inputs', 'shard-' + index), shard = { index, total: 2 };
         const plan = shardPlan(ids.map(baseline => ({ baseline })), shard);
-        const selected = results.filter(item => plan.assigned.includes(item.scenarioId));
+        const selected = records.filter(item => plan.assigned.includes(item.scenarioId));
         const inputs = { source }, manifest = { shard, runInputsHash: walkHash(inputs) };
         const store = new WalkRunStore(path.join(directory, 'walk'), walkHash(manifest));
         for (const item of selected) store.save({ result: item, findings: item.scenarioId === ids[0] ? findings : [] });
         atomicWalkJson(path.join(directory, 'walk/run-manifest.json'), manifest);
         atomicWalkJson(path.join(directory, 'walk/run-inputs.json'), inputs);
         atomicWalkJson(path.join(directory, 'walk/shard-plan.json'), plan);
-        atomicWalkJson(path.join(directory, 'walk/results.json'), { results: selected,
-            executionFindings: selected.some(item => item.scenarioId === ids[0]) ? findings : [] });
+        atomicWalkJson(path.join(directory, 'walk/results.json'), walkResultIndex(store, selected.map(item => item.scenarioId), [],
+            selected.some(item => item.scenarioId === ids[0]) ? findings : []));
         const shardChecks = (index === 1 ? checks : checks.filter(check => check.id === 'walk')).map(check => check.id === 'walk'
             ? { ...check, oracles_executed: check.oracles_executed?.filter(id => id !== 'adapter-parity') } : check);
         sealReferenceShard(directory, identity, shard, { ...input, checks: shardChecks });
@@ -104,6 +107,52 @@ for (const findings of [[], [finding]]) test('single and merged verdicts, findin
     assert.equal(buildStandSummary({ ...input, shard: { index: 1, total: 2 } }).verdict, 'PARTIAL');
     assert.equal(buildStandSummary({ ...input, shard: { index: 1, total: 2 } }).state, 'partial');
 }));
+test('a result set beyond the single-string limit is written, indexed, verified and merged record by record', () => temporary(root => {
+    // Each record fits in one string; the set does not. JSON escapes a control character in six characters, so one shared
+    // 31M-character string serializes to about 186M characters per record while the set stays small in memory.
+    const noise = '\u0001'.repeat(31_000_000);
+    const large = results.map(item => ({ ...item, steps: item.steps.map(step => ({ ...step, output: noise, measurement: { phases_ms: {}, work: {
+        'payload_read:/tmp/garda-walk-unit/TASK.md': 1, 'visit:derivation_descriptor_value': 9 } } })) }));
+    const parts = large.map(item => JSON.stringify(item));
+    assert.ok(parts.every(part => part.length < MAX_STRING_LENGTH));
+    assert.ok(parts.reduce((sum, part) => sum + part.length, 0) + parts.length + 1 > MAX_STRING_LENGTH, 'The old results.json text cannot exist');
+    // Streaming serialization is byte-identical to JSON.stringify, for the hash and for the file.
+    const expected = (suffix: string) => {
+        const hash = createHash('sha256');
+        parts.forEach((part, index) => hash.update((index ? ',' : '[') + part));
+        return hash.update(']' + suffix).digest('hex');
+    };
+    assert.equal(walkHash(large), expected(''));
+    const file = path.join(root, 'large.json');
+    atomicWalkJson(file, large);
+    const written = createHash('sha256'), descriptor = fs.openSync(file, 'r'), buffer = Buffer.alloc(1 << 24);
+    try { for (let count; (count = fs.readSync(descriptor, buffer, 0, buffer.length, null)) > 0;) written.update(buffer.subarray(0, count)); }
+    finally { fs.closeSync(descriptor); }
+    assert.equal(written.digest('hex'), expected('\n'));
+    fs.rmSync(file);
+    parts.length = 0;
+    fixture(root, [], large);
+    const shardIndexes = [1, 2].map(index => readWalkResultIndex(path.join(root, 'inputs', 'shard-' + index, 'walk/results.json')));
+    // The shard index is a few hundred bytes; the records it names are the only copy of the results.
+    for (const index of [1, 2]) assert.ok(fs.statSync(path.join(root, 'inputs', 'shard-' + index, 'walk/results.json')).size < 4096);
+    const summary = mergeReferenceShards(path.join(root, 'inputs'), path.join(root, 'merged'), source);
+    assert.equal(summary.totals.scenarios, ids.length);
+    const merged = readWalkResultIndex(path.join(root, 'merged/walk/results.json'));
+    assert.deepEqual(merged.records.map(entry => entry.id).sort(), [...ids].sort());
+    assert.deepEqual(Object.fromEntries(merged.records.map(entry => [entry.id, entry.digest])),
+        Object.fromEntries(shardIndexes.flatMap(index => index.records).map(entry => [entry.id, entry.digest])));
+    const report = JSON.parse(fs.readFileSync(path.join(root, 'merged/walk/navigator-walk.json'), 'utf8')) as ReturnType<typeof judgeWalk>;
+    const single = judgeWalk(large, [], 'full', true);
+    assert.deepEqual(report.metrics, single.metrics);
+    assert.deepEqual(report.findings, JSON.parse(JSON.stringify(single.findings)));
+    // A record altered after sealing is still refused, even when the envelope is resealed around it.
+    const directory = path.join(root, 'inputs/shard-1/walk/scenarios'), victim = path.join(directory, fs.readdirSync(directory)[0]);
+    const record = JSON.parse(fs.readFileSync(victim, 'utf8')) as { result: WalkResult };
+    record.result.steps[0].output = noise.slice(1);
+    atomicWalkJson(victim, record);
+    sealReferenceShard(path.join(root, 'inputs/shard-1'), identity, { index: 1, total: 2 }, { ...input, checks });
+    assert.throws(() => mergeReferenceShards(path.join(root, 'inputs'), path.join(root, 'tampered'), source), /tampered scenario/u);
+}));
 test('sweep merge independently reconstructs variants and requires the family completion checksum', () => temporary(root => {
     const baselines = results.map(item => ({ result: item, scenario: WALK_SCENARIOS.find(scenario => scenario.id === item.scenarioId)! }));
     const family = sweepWork(baselines, Number(identity.seed))[0];
@@ -122,7 +171,7 @@ test('sweep merge independently reconstructs variants and requires the family co
         atomicWalkJson(path.join(directory, 'walk/run-manifest.json'), manifest);
         atomicWalkJson(path.join(directory, 'walk/run-inputs.json'), inputs);
         atomicWalkJson(path.join(directory, 'walk/shard-plan.json'), plan);
-        atomicWalkJson(path.join(directory, 'walk/results.json'), { results: selected, executionFindings: [] });
+        atomicWalkJson(path.join(directory, 'walk/results.json'), walkResultIndex(store, selected.map(item => item.scenarioId), [], []));
         sealReferenceShard(directory, common, shard, { ...input, checks: index === 1 ? checks : checks.filter(check => check.id === 'walk') });
     }
     const summary = mergeReferenceShards(path.join(root, 'inputs'), path.join(root, 'merged'), source);

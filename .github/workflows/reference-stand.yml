@@ -158,6 +158,10 @@ jobs:
           path: ${{ runner.temp }}/reference-inputs
       - name: Merge complete evidence and return verdict
         if: ${{ !cancelled() }}
+        env:
+          # The verdict reducer holds every shard's records at once, about 0.3 GB of heap per full shard after the
+          # verdict projection; the default V8 limit (2-4 GB by runner memory) is too small for ten or more shards.
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           mkdir -p "$RUNNER_TEMP/reference-inputs"
           node tests/node/synthetic/stand.cjs merge --inputs "$RUNNER_TEMP/reference-inputs" --report "$RUNNER_TEMP/reference-merged"

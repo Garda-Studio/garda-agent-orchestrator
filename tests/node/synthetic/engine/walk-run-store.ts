@@ -5,13 +5,79 @@ import { observeStandOracle } from './stand-check-observation';
 import type { StandFinding } from '../../../../scripts/node-foundation/synthetic/model';
 import type { WalkResult } from './navigator-walk';
 
-export function walkHash(value: unknown): string {
-    return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const JSON_CHUNK = 1 << 20;
+
+function jsonValue(key: string, value: unknown): unknown {
+    return value !== null && typeof value === 'object' && typeof (value as { toJSON?: unknown }).toJSON === 'function'
+        ? (value as { toJSON(key: string): unknown }).toJSON(key) : value;
 }
 
-/** Readers see either the previous complete file or the new complete file, never a prefix. */
+/** Native serialization of a subtree, or RangeError's signal that it does not fit in one string. */
+function streamJsonValue(value: unknown, emit: (text: string) => void): boolean {
+    try {
+        const text = JSON.stringify(value);
+        if (text === undefined) return false;
+        emit(text); return true;
+    } catch (error) {
+        if (!(error instanceof RangeError) || value === null || typeof value !== 'object') throw error;
+    }
+    if (Array.isArray(value)) {
+        emit('[');
+        for (let index = 0; index < value.length; index++) {
+            if (index) emit(',');
+            if (!streamJsonValue(jsonValue(String(index), value[index]), emit)) emit('null');
+        }
+        emit(']'); return true;
+    }
+    emit('{');
+    let first = true;
+    for (const key of Object.keys(value)) {
+        const item = jsonValue(key, (value as Record<string, unknown>)[key]);
+        if (item === undefined || typeof item === 'function' || typeof item === 'symbol') continue;
+        emit((first ? '' : ',') + JSON.stringify(key) + ':');
+        first = false;
+        streamJsonValue(item, emit);
+    }
+    emit('}'); return true;
+}
+
+/**
+ * Emits exactly the bytes of JSON.stringify(value) in pieces. Subtrees that fit are serialized natively; a container
+ * whose text exceeds the engine's string limit is written member by member. Pieces end on token boundaries, so no
+ * surrogate pair is split between two UTF-8 encodings.
+ */
+export function streamWalkJson(value: unknown, sink: (chunk: string) => void): void {
+    let buffer = '';
+    const emit = (text: string) => {
+        if (buffer.length + text.length <= JSON_CHUNK) { buffer += text; return; }
+        if (buffer) sink(buffer);
+        buffer = '';
+        if (text.length > JSON_CHUNK) sink(text); else buffer = text;
+    };
+    if (!streamJsonValue(jsonValue('', value), emit)) throw new Error('Value has no JSON representation');
+    if (buffer) sink(buffer);
+}
+
+/** sha256 of JSON.stringify(value), without requiring that text to fit in one string. */
+export function walkHash(value: unknown): string {
+    const hash = createHash('sha256');
+    streamWalkJson(value, chunk => hash.update(chunk, 'utf8'));
+    return hash.digest('hex');
+}
+
+/** Readers see either the previous complete file or the new complete file, never a prefix. Bytes equal JSON.stringify. */
 export function atomicWalkJson(file: string, value: unknown): void {
-    atomicWalkText(file, JSON.stringify(value) + '\n');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const temporary = file + '.' + process.pid + '.' + randomUUID() + '.tmp';
+    try {
+        const descriptor = fs.openSync(temporary, 'wx');
+        try {
+            const write = (chunk: string) => { const bytes = Buffer.from(chunk, 'utf8'); for (let offset = 0; offset < bytes.length;)
+                offset += fs.writeSync(descriptor, bytes, offset, bytes.length - offset); };
+            streamWalkJson(value, write); write('\n');
+        } finally { fs.closeSync(descriptor); }
+        fs.renameSync(temporary, file);
+    } finally { fs.rmSync(temporary, { force: true }); }
 }
 
 export function atomicWalkText(file: string, value: string): void {
@@ -35,6 +101,10 @@ export class WalkRunStore {
             ...value, digest: walkHash(value) });
     }
     read(id: string): FinishedWalk | undefined {
+        return this.readSealed(id)?.record;
+    }
+    /** The verified record and its content digest (independent of the run hash, so it survives a merge). */
+    readSealed(id: string): { record: FinishedWalk; digest: string } | undefined {
         try {
             const value = JSON.parse(fs.readFileSync(this.file(id), 'utf8')) as RecordFile;
             const result = value.result;
@@ -43,7 +113,7 @@ export class WalkRunStore {
                 || typeof result.detail !== 'string' || !Array.isArray(result.steps) || !Array.isArray(result.events)
                 || !Array.isArray(result.reviews) || !result.reviewsByLane || !Array.isArray(value.findings)
                 || value.digest !== walkHash({ result, findings: value.findings })) return undefined;
-            return { result, findings: value.findings };
+            return { record: { result, findings: value.findings }, digest: value.digest };
         } catch { return undefined; }
     }
     private familyFile(ids: string[]): string { return path.join(this.root, 'families', walkHash(ids) + '.json'); }
@@ -64,6 +134,28 @@ export class WalkRunStore {
         fs.rmSync(this.familyFile(ids), { force: true });
         for (const id of ids) fs.rmSync(this.file(id), { force: true });
     }
+}
+
+/**
+ * `results.json`: the ordered record identities and content digests, never a second copy of the records. Scenario
+ * records already sit beside it in `scenarios/` with their own checksums; one copy of every result in a single JSON
+ * text exceeds the engine's string limit on a full shard.
+ */
+export interface WalkResultIndex { schema: 2; records: Array<{ id: string; digest: string }>; findings: StandFinding[]; executionFindings?: StandFinding[] }
+export function walkResultIndex(store: WalkRunStore, ids: readonly string[], findings: StandFinding[], executionFindings?: StandFinding[]): WalkResultIndex {
+    const records = ids.map(id => {
+        const sealed = store.readSealed(id);
+        if (!sealed) throw new Error('Walk result has no verified scenario record: ' + id);
+        return { id, digest: sealed.digest };
+    });
+    return { schema: 2, records, findings, ...executionFindings ? { executionFindings } : {} };
+}
+export function readWalkResultIndex(file: string): WalkResultIndex {
+    const value = JSON.parse(fs.readFileSync(file, 'utf8')) as WalkResultIndex;
+    if (value?.schema !== 2 || !Array.isArray(value.records) || !Array.isArray(value.findings)
+        || value.records.some(entry => typeof entry?.id !== 'string' || !/^[0-9a-f]{64}$/u.test(entry.digest ?? ''))
+        || value.executionFindings !== undefined && !Array.isArray(value.executionFindings)) throw new Error('Unsupported or malformed walk result index: ' + file);
+    return value;
 }
 
 export function assertWalkResumeIdentity(previous: unknown, current: unknown): void {

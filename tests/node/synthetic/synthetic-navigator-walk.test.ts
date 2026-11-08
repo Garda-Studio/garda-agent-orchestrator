@@ -15,7 +15,7 @@ import { buildWalkReport, renderWalkReport } from './engine/walk-report';
 import { buildSweepScenarios, replaySweepScenarios, sweepApplicability, type SweepInjection } from './engine/walk-sweep';
 import { WALK_SCENARIOS } from './engine/walk-scenarios';
 import { matchesDisturbanceSelection, walkRunPlan } from './engine/walk-plan';
-import { atomicWalkJson, assertWalkResumeIdentity, WalkRunStore, walkHash, walkProgress, type FinishedWalk } from './engine/walk-run-store';
+import { atomicWalkJson, atomicWalkText, assertWalkResumeIdentity, walkResultIndex, WalkRunStore, walkHash, walkProgress, type FinishedWalk } from './engine/walk-run-store';
 import { configureTimingSession, finishTimingSession } from './engine/step-timing-session';
 import { getProviderEntryById, getProviderEnvironmentDetectionMarkers, normalizeProviderId } from '../../../src/core/provider/provider-registry';
 import { parseStandShard, partitionWalkWork, shardPlan, SWEEP_BASELINES, workIds, type WalkWork } from './engine/walk-sharding';
@@ -97,8 +97,8 @@ function itemIds(item: WorkItem): string[] {
 function writeReport(results: readonly WalkResult[], findings: StandFinding[]): ReturnType<typeof buildWalkReport> {
     const report = buildWalkReport(results, findings);
     fs.mkdirSync(REPORT_ROOT, { recursive: true });
-    fs.writeFileSync(path.join(REPORT_ROOT, 'navigator-walk.json'), JSON.stringify(report, null, 2) + '\n');
-    fs.writeFileSync(path.join(REPORT_ROOT, 'navigator-walk.md'), renderWalkReport(report));
+    atomicWalkJson(path.join(REPORT_ROOT, 'navigator-walk.json'), report);
+    atomicWalkText(path.join(REPORT_ROOT, 'navigator-walk.md'), renderWalkReport(report));
     return report;
 }
 
@@ -331,7 +331,8 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
         quiet: process.env.GARDA_SYNTHETIC_WALK_QUIET === '1',
         scenarios: results.length, steps: report.executedSteps, findings: allFindings.length, warnings: report.anomalies.filter(entry => entry.severity === 'warning').length,
         partialSelection: !!only || !!PLAN.disturbance, disturbance: PLAN.disturbance, sweepPlanned, sweepCompleted }, null, 2));
-    atomicWalkJson(path.join(REPORT_ROOT, 'results.json'), { results, findings: allFindings, executionFindings: findings });
+    // Records stay in scenarios/; results.json indexes their digests instead of repeating every result in one text.
+    atomicWalkJson(path.join(REPORT_ROOT, 'results.json'), walkResultIndex(store, results.map(result => result.scenarioId), allFindings, findings));
     atomicWalkJson(path.join(REPORT_ROOT, 'progress.json'), { ...walkProgress([...observed.values()], planned.size, performance.now() - sessionStarted, fresh), status: observed.size === planned.size ? 'complete' : 'incomplete', reused });
     console.log('Navigator walk report: ' + REPORT_ROOT);
     // A known defect remains an acceptance failure. The catalogue is diagnostic history, never a waiver.
