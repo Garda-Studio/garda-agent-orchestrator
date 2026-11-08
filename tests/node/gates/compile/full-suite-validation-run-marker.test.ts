@@ -31,6 +31,7 @@ import {
     runFullSuiteRunMarkerRecoveryCommand
 } from '../../../../src/cli/commands/gate-flows/full-suite/full-suite-run-marker-recovery';
 import { fileSha256, normalizePath } from '../../../../src/gates/shared/helpers';
+import { DEFAULT_FULL_SUITE_VALIDATION_CONFIG } from '../../../../src/core/full-suite-validation-config';
 import { resolveFullSuiteDurationHistoryPath } from '../../../../src/gates/full-suite/full-suite-validation';
 
 function writeCurrentMarker(options: {
@@ -354,6 +355,7 @@ describe('full-suite validation run marker', () => {
             const fullSuiteArtifactPath = path.join(reviewsRoot, `${taskId}-full-suite-validation.json`);
             const fullSuiteArtifact = JSON.parse(fs.readFileSync(fullSuiteArtifactPath, 'utf8')) as Record<string, unknown>;
             assert.equal(fullSuiteArtifact.status, 'FAILED');
+            assert.equal(fullSuiteArtifact.placement, DEFAULT_FULL_SUITE_VALIDATION_CONFIG.placement);
             assert.equal(fullSuiteArtifact.timed_out, true);
             const timeoutPolicy = fullSuiteArtifact.timeout_policy as Record<string, unknown>;
             assert.equal(timeoutPolicy.timeout_blocker, true);

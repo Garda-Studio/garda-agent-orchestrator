@@ -10,6 +10,7 @@ import { navigationQueryForEvents, navigationLatestEvent } from '../../gate-runt
 import { readInvocationVerifiedEventIndex } from '../../gate-runtime/timeline/task-events-integrity';
 import { selectVerifiedEvents, verifiedEventPosition } from '../../gate-runtime/timeline/task-verified-event-index';
 import { buildTaskTestSelectionCommand, resolveTestSelectionRoute, resolveOutOfScopeFullSuiteRoute, resolveTaskTestFailureRoute } from './next-step-full-suite-routing';
+import { GitCommandError } from '../../core/git-helpers';
 import { InvocationGitObservationError, withInvocationGitReadObservation } from '../../core/invocation-git-observation';
 import { withInvocationReadObservation } from '../../core/invocation-read-observation';
 import { countNextStepWork, countNextStepArrayCopy, measureNextStepPhase, withNextStepMeasurement } from '../../core/next-step-measurement';
@@ -6458,18 +6459,21 @@ function inspectNextStepEffects(options: NextStepPresentationOptions): {
         return { result, plan: effects.pendingPlan(), refused: false };
     } catch (error: unknown) {
         let cause: unknown = error;
+        let commandFailure: GitCommandError | null = null;
         for (let depth = 0; depth < 8 && cause && typeof cause === 'object' && !types.isProxy(cause); depth++) {
             if (cause instanceof InvocationGitObservationError) {
                 return { result: buildGitObservationRefusal(options, cause), plan: null, refused: true };
             }
+            if (cause instanceof GitCommandError) commandFailure ??= cause;
             const descriptor = Object.getOwnPropertyDescriptor(cause, 'cause');
             cause = descriptor && 'value' in descriptor ? descriptor.value : null;
         }
+        if (commandFailure) return { result: buildGitObservationRefusal(options, commandFailure), plan: null, refused: true };
         throw error;
     }
 }
 
-function buildGitObservationRefusal(options: NextStepPresentationOptions, error: InvocationGitObservationError): NextStepResult {
+function buildGitObservationRefusal(options: NextStepPresentationOptions, error: Error): NextStepResult {
     const repoRoot = path.resolve(options.repoRoot || '.');
     const taskId = assertValidTaskId(options.taskId);
     const display = (value: string): string => value.replace(/\\/gu, '/');
