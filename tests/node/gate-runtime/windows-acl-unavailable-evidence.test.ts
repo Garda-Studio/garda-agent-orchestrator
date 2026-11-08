@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import * as childProcess from 'node:child_process';
 import { withInvocationReadObservation } from '../../../src/core/invocation-read-observation';
 import { inspectTrustedWindowsWriteAuthority } from '../../../src/gate-runtime/timeline/windows-acl-authority';
-import { WindowsAclEvidenceUnavailableError } from '../../../src/gate-runtime/timeline/windows-acl-batch';
+import { WINDOWS_ACL_NATIVE_TIMEOUT_MS, WindowsAclEvidenceUnavailableError } from '../../../src/gate-runtime/timeline/windows-acl-batch';
 import { captureTaskTimelineAppendAuthority, readTaskTimelineTextFile, taskTimelineAwareFileExists } from '../../../src/gate-runtime/timeline/task-timeline-read-snapshot';
 
 const windowsOnly = { skip: process.platform !== 'win32' };
@@ -41,7 +41,7 @@ test('a transient individual timeout retries without rebaselining or adding atte
         native.spawnSync = ((command: string, args: string[], options: childProcess.SpawnSyncOptions) => {
             if (path.basename(command).toLowerCase() === 'icacls.exe') {
                 calls++;
-                assert.ok(Number(options.timeout) > 0 && Number(options.timeout) <= 2_500);
+                assert.ok(Number(options.timeout) > 0 && Number(options.timeout) <= WINDOWS_ACL_NATIVE_TIMEOUT_MS);
                 if (calls === 1) return timeout();
             }
             return original(command, args, options);
@@ -77,7 +77,7 @@ test('a timed-out pair does not spawn individual fallbacks or manufacture a miss
     try {
         native.spawnSync = ((command: string, args: string[], options: childProcess.SpawnSyncOptions) => {
             if (path.basename(command).toLowerCase() === 'icacls.exe') {
-                assert.ok(Number(options.timeout) > 0 && Number(options.timeout) <= 2_500);
+                assert.ok(Number(options.timeout) > 0 && Number(options.timeout) <= WINDOWS_ACL_NATIVE_TIMEOUT_MS);
                 calls++;
                 return timeout();
             }

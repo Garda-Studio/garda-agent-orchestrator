@@ -5,9 +5,11 @@ import { lstatFileIdentitySync } from '../../core/file-stat';
 import { countNextStepWork } from '../../core/next-step-measurement';
 import { getWindowsSystemDirectory } from '../../core/windows-native-environment';
 
-export const WINDOWS_ACL_OBSERVATION_BUDGET_MS = 7_000;
-export const WINDOWS_ACL_NATIVE_TIMEOUT_MS = 2_500;
-export const WINDOWS_ACL_SID_TIMEOUT_MS = 4_000;
+// Bounds sized for slow CI runners (cold PowerShell start, busy disks): one hung tool costs at most one attempt,
+// and the whole observation stays bounded; exhausting it reports unavailable evidence, never a change.
+export const WINDOWS_ACL_OBSERVATION_BUDGET_MS = 20_000;
+export const WINDOWS_ACL_NATIVE_TIMEOUT_MS = 5_000;
+export const WINDOWS_ACL_SID_TIMEOUT_MS = 10_000;
 
 /** Acquisition failure is neither a negative authority verdict nor a changed ACL. */
 export class WindowsAclEvidenceUnavailableError extends Error {

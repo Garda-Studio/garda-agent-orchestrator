@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { inspectTrustedWindowsWriteAuthority, windowsAclOutputHasOnlyTrustedExplicitGrants } from '../../../src/gate-runtime/timeline/windows-acl-authority';
-import { WindowsAclEvidenceUnavailableError } from '../../../src/gate-runtime/timeline/windows-acl-batch';
+import { WINDOWS_ACL_NATIVE_TIMEOUT_MS, WINDOWS_ACL_OBSERVATION_BUDGET_MS, WindowsAclEvidenceUnavailableError } from '../../../src/gate-runtime/timeline/windows-acl-batch';
 import { observeIdentityAcquisitions } from './helpers/identity-acquisition-probe';
 
 import {
@@ -1136,7 +1136,7 @@ test('Windows ACL inspection retries a transient timeout without caching an inde
             options?: childProcess.SpawnSyncOptions
         ) => {
             assert.equal(command, path.join(fs.realpathSync.native('\\\\?\\GLOBALROOT\\SystemRoot'), 'System32', 'icacls.exe'));
-            assert.ok(Number(options?.timeout) > 0 && Number(options?.timeout) <= 2_500);
+            assert.ok(Number(options?.timeout) > 0 && Number(options?.timeout) <= WINDOWS_ACL_NATIVE_TIMEOUT_MS);
             const targetPath = path.resolve(String(args[0] || ''));
             const attempt = (attempts.get(targetPath) || 0) + 1;
             attempts.set(targetPath, attempt);
@@ -1190,7 +1190,7 @@ test('Windows ACL inspection does not cache unavailable evidence', {
             options?: childProcess.SpawnSyncOptions
         ) => {
             assert.equal(command, path.join(fs.realpathSync.native('\\\\?\\GLOBALROOT\\SystemRoot'), 'System32', 'icacls.exe'));
-            assert.ok(Number(options?.timeout) > 0 && Number(options?.timeout) <= 2_500);
+            assert.ok(Number(options?.timeout) > 0 && Number(options?.timeout) <= WINDOWS_ACL_NATIVE_TIMEOUT_MS);
             const target = path.resolve(String(args[0]));
             attempts.set(target, (attempts.get(target) || 0) + 1);
             if (unavailable) return {
@@ -1257,7 +1257,7 @@ test('Windows ACL inspection shares a bounded deadline across retries', {
     skip: process.platform !== 'win32' ? 'Windows ACL metadata is unavailable on this platform.' : false
 }, () => {
     const originalSpawnSync = mutableChildProcess.spawnSync, originalNow = Date.now;
-    let now = 100_000, calls = 0, elapsed = 6_500;
+    let now = 100_000, calls = 0, elapsed = WINDOWS_ACL_OBSERVATION_BUDGET_MS - 500;
     const timeouts: number[] = [];
     try {
         Date.now = () => now;
@@ -1274,19 +1274,19 @@ test('Windows ACL inspection shares a bounded deadline across retries', {
             return { pid: 0, status: 0, signal: null, stdout, stderr: '', output: [null, stdout, ''] };
         }) as typeof childProcess.spawnSync;
         assert.equal(inspectTrustedWindowsWriteAuthority('deadline-test'), true);
-        assert.deepEqual(timeouts, [2_500, 500]);
+        assert.deepEqual(timeouts, [WINDOWS_ACL_NATIVE_TIMEOUT_MS, 500]);
 
         calls = 0;
         timeouts.length = 0;
-        elapsed = 7_000;
+        elapsed = WINDOWS_ACL_OBSERVATION_BUDGET_MS;
         assert.throws(() => inspectTrustedWindowsWriteAuthority('deadline-test'), WindowsAclEvidenceUnavailableError);
-        assert.deepEqual(timeouts, [2_500]);
+        assert.deepEqual(timeouts, [WINDOWS_ACL_NATIVE_TIMEOUT_MS]);
 
         timeouts.length = 0;
         mutableChildProcess.spawnSync = ((command: string, args: string[], options: childProcess.SpawnSyncOptions) => {
             timeouts.push(Number(options.timeout));
             if (path.basename(command).toLowerCase() === 'icacls.exe') {
-                now += 6_500;
+                now += WINDOWS_ACL_OBSERVATION_BUDGET_MS - 500;
                 const stdout = `${args[0]} UNKNOWN_ACCOUNT:(W)\r\n`;
                 return { pid: 0, status: 0, signal: null, stdout, stderr: '', output: [null, stdout, ''] };
             }
@@ -1296,7 +1296,7 @@ test('Windows ACL inspection shares a bounded deadline across retries', {
                 error: Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }) };
         }) as typeof childProcess.spawnSync;
         assert.throws(() => inspectTrustedWindowsWriteAuthority('deadline-test'), WindowsAclEvidenceUnavailableError);
-        assert.deepEqual(timeouts, [2_500, 500]);
+        assert.deepEqual(timeouts, [WINDOWS_ACL_NATIVE_TIMEOUT_MS, 500]);
     } finally {
         Date.now = originalNow;
         mutableChildProcess.spawnSync = originalSpawnSync;
