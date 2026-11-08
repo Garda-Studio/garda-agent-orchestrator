@@ -2,6 +2,7 @@ import type { WalkResult, WalkStep } from './navigator-walk';
 import type { StandFinding } from '../../../../scripts/node-foundation/synthetic/model';
 import { splitCommandLine } from '../../../../src/core/command-line';
 import { observeStandOracle } from './stand-check-observation';
+import { rootChainProbes, type RootChainProbe } from './walk-root-chain';
 
 export interface CounterBudget { expected: number; tolerance: number; constantWithEvents: boolean; growthTolerance?: number }
 export interface CounterBaseline {
@@ -48,6 +49,8 @@ export interface WalkAnomaly {
     severity: 'warning' | 'failure' | 'report'; route: string; scenario: string; step: number;
     metric: string; observed: number; limit: number; replay: string; cpuProfile?: string;
     sourceRoutes?: string[]; action?: string;
+    /** File-probe budgets: the measured root chain behind `observed` (raw = observed + adjustment). */
+    rootChain?: RootChainProbe;
 }
 export const TIME_POLICY = Object.freeze({ medianMultiple: 8, minimumSpikeMs: 250, growthMsPer100Events: 500 });
 const counterSnapshots = new WeakMap<object, Record<string, number>>();
@@ -85,8 +88,12 @@ export function workCounters(step: WalkStep): Record<string, number> {
             add(key.replace(/:[A-Z]:.*$/u, ':file'), count);
         }
     }
+    // Ancestor walks above the disposable root are stated at the reference chain depth, so budgets compare the
+    // navigator's work wherever TMP points. Partial chain probes and every other probe count unchanged.
+    const chain = rootChainProbes(measurement.work, measurement.io);
+    if (chain.problem) add('root_chain_unverified', 1);
     for (const [key, value] of Object.entries(measurement.io ?? {})) {
-        if (/stat|exists|realpath|readlink|readdir/iu.test(key)) add('file_probes:' + key, value.count);
+        if (/stat|exists|realpath|readlink|readdir/iu.test(key)) add('file_probes:' + key, value.count - (chain.probes[key]?.adjustment ?? 0));
     }
     // A subprocess stopped by its own timeout is load, not work: the caller's bounded retry runs the same
     // command again. It is reported as a timing observation (subprocessTimeouts), never dropped.
@@ -257,7 +264,12 @@ export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: Cou
             for (const [key, value] of Object.entries(workCounters(entry.step))) {
                 const budget = budgets[key];
                 if (!budget) add(entry, 'missing-baseline', key, value, 0);
-                else if (value > budget.expected + budget.tolerance) add(entry, 'counter-budget', key, value, budget.expected + budget.tolerance);
+                else if (value > budget.expected + budget.tolerance) {
+                    add(entry, 'counter-budget', key, value, budget.expected + budget.tolerance);
+                    const chain = key.startsWith('file_probes:') && entry.step.measurement
+                        ? rootChainProbes(entry.step.measurement.work, entry.step.measurement.io).probes[key.slice('file_probes:'.length)] : undefined;
+                    if (chain) anomalies[anomalies.length - 1].rootChain = chain;
+                }
             }
         }
     }

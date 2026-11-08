@@ -523,6 +523,22 @@ Growth with event history means the same inputs cost more as history grows. Coun
 
 Every in-process navigation call uses `withNextStepMeasurement`. Reports retain subprocess counts by program, file probes, hashes, payload reads, timeline events/bytes and inclusive phase timings. Paths and command digests are normalized out of aggregate counter keys; raw measurements remain in traces. `walk-counter-baseline.json` holds explicit per-route counter expectations, tolerances and declarations of which counters must stay constant with event history. The runner never rewrites that file. Missing routes/counters, counters above their budgets, and positive fitted growth above the declared tolerance for a constant counter fail. An initial baseline needs a measured, reviewed calibration; do not populate it from disturbed results merely to turn a run green.
 
+File-probe budgets are independent of where TMP points. The product authenticates every ancestor of each invocation
+input, at initial capture and again at each dependency validation: per directory above the disposable root, one
+navigation call costs `1 + V` JS `realpathSync` and `2 × (1 + V)` `lstatSync` calls, where `V` is its
+`invocation.dependency_validation` count. That cost is real work, but its size follows the TMP depth. `engine/walk-root-chain.ts`
+installs a thin probe label beneath the product's measurement wrappers. It labels each probe of the temp directory or one
+of its lexical/canonical ancestors as `root_chain_probe:<api>:<level>/<directories>` in the call's measurement. A
+complete walk is the minimum count over all chain directories. The budgeted counter is `raw − walks × (directories − 7)`.
+Seven directories is the reference chain of the 1.4.4 counter calibrations (`C:/Users/<user>/AppData/Local/Temp/garda-run-<package>`).
+The budgets and recorded baseline values stay unchanged. A probe of only some chain directories is ordinary work, as is
+every probe outside the chain, so an extra probe at the same depth still fails. Doubled ancestor work doubles the
+walks and adds a full reference walk. Labels that exceed the measured probe count, or chains of different sizes in one call,
+add the unbaselined counter `root_chain_unverified` instead of normalizing. A failing file-probe anomaly retains `rootChain`
+(`directories`, `walks`, `probes`, `adjustment`; raw = observed + adjustment). Child-process diagnostics
+(`GARDA_SYNTHETIC_WALK_DIAGNOSTICS`) and step-timing walks carry no labels and stay raw. Changing the reference
+restates every file-probe budget and needs a counter baseline decision.
+
 The snapshot reader also captures the task-mode JSON as well as task timelines. Its raw `timeline_bytes` counter retains every byte from both; for the stand budget, `timeline_bytes_normalized` replaces only occurrences of the disposable fixture root, including JSON-escaped paths, with a fixed root matching the length and separator shape of the original Windows calibration. Other content and extra reads still count. A normalization error is a finding and falls back to the raw count. Native child-process diagnostics do not install the stand projection, so their byte budget observations remain raw and can depend on the fixture location. Task-mode artifacts retain the complete redacted policy snapshot in compact JSON, reducing actual payload reads without removing policy data.
 
 The 1.4.4 round's `run-intermediate-command` expectation is recalibrated from 84,711 to 90,135 bytes for the corrected test-layout policy snapshots and authenticated preflight hashes. The retained preflight snapshot adds two identity and two native-realpath probes to the Windows ACL batch, whose before-and-after checks cover every sibling. The two observed routes' probe expectations increase by two for each counter. `walk-counter-calibration-evidence.json` records the file-level byte comparison, per-commit attribution and repeated snapshot-present/absent probe. The existing 4,096-byte numeric envelope, all other route budgets and all tolerance and growth rules remain unchanged.

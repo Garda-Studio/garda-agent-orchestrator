@@ -1,6 +1,10 @@
 import { admittedCounterState, type WalkResult } from './engine/navigator-walk';
-import { analyzeWalkMetrics, counterBudgets, type CounterBaseline } from './engine/walk-metrics';
+import { analyzeWalkMetrics, counterBudgets, workCounters, type CounterBaseline } from './engine/walk-metrics';
 import './engine/walk-route-observer';
+import { installRootChainProbes, REFERENCE_ROOT_CHAIN_DIRECTORIES, rootChainProbes } from './engine/walk-root-chain';
+import { withNextStepMeasurement, type NextStepMeasurement } from '../../../src/core/next-step-measurement';
+import { withInvocationReadObservation } from '../../../src/core/invocation-read-observation';
+import { readInvocationFileContent } from '../../../src/core/invocation-file-observation';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -330,3 +334,96 @@ test('new measured input profiles require native planning, four-lane preflight o
     assert.equal(admittedCounterState('task-local-expected-red',
         [{ type: 'TEST_FIRST_EXPECTED_FAILURE_RECORDED', details: {} }]), 'task-local-expected-red');
 });
+
+// Root-chain normalization. Oracle: one authenticated ancestor capture plus its exit validation probes each directory
+// above the disposable root with 4 lstat and 2 realpath calls (invocation-file-observation.ts capturePath).
+function chainStep(directories: number, options: { walks?: number; lstat?: number; partial?: number } = {}): WalkResult {
+    const walks = options.walks ?? 1, work: Record<string, number> = {};
+    for (let level = 0; level < directories; level++) {
+        work['root_chain_probe:lstatSync:' + level + '/' + directories] = 4 * walks + (level === 0 ? options.partial ?? 0 : 0);
+        work['root_chain_probe:realpathSync:' + level + '/' + directories] = 2 * walks;
+    }
+    const io = { lstatSync: { count: (options.lstat ?? 100) + 4 * walks * directories + (options.partial ?? 0) },
+        realpathSync: { count: 10 + 2 * walks * directories } };
+    return { scenarioId: 'unit-root-chain', steps: [{ index: 0, taskEvents: 1, route: 'READY/unit', gate: 'unit', status: 'READY',
+        command: 'node garda gate unit', navigatorMs: 1, measurement: { work, io, phases_ms: {} } }] } as unknown as WalkResult;
+}
+const chainBaseline: CounterBaseline = { schema: 1, provenance: 'Independent root-chain negative controls', routes: { 'READY/unit': {
+    'file_probes:lstatSync': { expected: 100 + 4 * REFERENCE_ROOT_CHAIN_DIRECTORIES, tolerance: 0, constantWithEvents: true },
+    'file_probes:realpathSync': { expected: 10 + 2 * REFERENCE_ROOT_CHAIN_DIRECTORIES, tolerance: 0, constantWithEvents: true } } } };
+const chainFailures = (result: WalkResult) => analyzeWalkMetrics([result], chainBaseline, false).anomalies
+    .filter(item => item.severity === 'failure').map(item => item.kind + ':' + item.metric + '=' + item.observed);
+
+test('file-probe budgets compare the same navigator work equally at any root depth', () => {
+    for (const directories of [2, REFERENCE_ROOT_CHAIN_DIRECTORIES, REFERENCE_ROOT_CHAIN_DIRECTORIES + 1, 12]) {
+        assert.deepEqual(chainFailures(chainStep(directories)), [], 'chain of ' + directories);
+        assert.deepEqual(workCounters(chainStep(directories).steps[0]), workCounters(chainStep(REFERENCE_ROOT_CHAIN_DIRECTORIES).steps[0]));
+    }
+    // Without the stand's labels nothing is normalized: the deeper root's raw probes fail as before.
+    const unlabeled = chainStep(REFERENCE_ROOT_CHAIN_DIRECTORIES + 1);
+    unlabeled.steps[0].measurement!.work = {};
+    assert.deepEqual(chainFailures(unlabeled), ['counter-budget:file_probes:lstatSync=132', 'counter-budget:file_probes:realpathSync=26']);
+});
+
+test('an extra probe at the same root depth still fails its budget', () => {
+    for (const directories of [REFERENCE_ROOT_CHAIN_DIRECTORIES, REFERENCE_ROOT_CHAIN_DIRECTORIES + 1, 3]) {
+        assert.deepEqual(chainFailures(chainStep(directories, { lstat: 101 })), ['counter-budget:file_probes:lstatSync=129'], 'outside the chain');
+        // One more probe of a single chain directory is not an ancestor walk; it stays ordinary work.
+        const partial = chainStep(directories, { partial: 1 });
+        assert.deepEqual(chainFailures(partial), ['counter-budget:file_probes:lstatSync=129'], 'on the chain');
+        const raw = 101 + 4 * directories;
+        assert.deepEqual(analyzeWalkMetrics([partial], chainBaseline, false).anomalies[0].rootChain,
+            { directories, walks: 4, probes: raw - 100, adjustment: 4 * (directories - REFERENCE_ROOT_CHAIN_DIRECTORIES) });
+    }
+});
+
+test('doubled ancestor work still fails at every root depth', () => {
+    for (const directories of [2, REFERENCE_ROOT_CHAIN_DIRECTORIES, REFERENCE_ROOT_CHAIN_DIRECTORIES + 1]) {
+        assert.deepEqual(chainFailures(chainStep(directories, { walks: 2 })), ['counter-budget:file_probes:lstatSync=156',
+            'counter-budget:file_probes:realpathSync=38'], 'chain of ' + directories);
+    }
+});
+
+test('untrustworthy root-chain labels fail instead of normalizing', () => {
+    const inflated = chainStep(REFERENCE_ROOT_CHAIN_DIRECTORIES + 1);
+    inflated.steps[0].measurement!.io!.realpathSync.count = 3; // Fewer probes measured than labeled.
+    assert.ok(chainFailures(inflated).includes('missing-baseline:root_chain_unverified=1'));
+    const mixed = chainStep(REFERENCE_ROOT_CHAIN_DIRECTORIES);
+    mixed.steps[0].measurement!.work['root_chain_probe:lstatSync:0/9'] = 1;
+    assert.ok(chainFailures(mixed).includes('missing-baseline:root_chain_unverified=1'));
+});
+
+test('the product ancestor walk is labeled and normalized identically under two temp depths', () => temporary(root => {
+    installRootChainProbes();
+    const saved = { TMP: process.env.TMP, TEMP: process.env.TEMP, TMPDIR: process.env.TMPDIR };
+    const measure = (temp: string, scopes: number) => {
+        Object.assign(process.env, { TMP: temp, TEMP: temp, TMPDIR: temp });
+        assert.equal(path.resolve(os.tmpdir()), path.resolve(temp));
+        const input = path.join(temp, 'garda-walk-unit', 'input.txt');
+        fs.mkdirSync(path.dirname(input), { recursive: true }); fs.writeFileSync(input, 'unit');
+        let measurement: NextStepMeasurement | undefined;
+        withNextStepMeasurement(() => {
+            for (let scope = 0; scope < scopes; scope++) withInvocationReadObservation(() => readInvocationFileContent(input));
+        }, value => { measurement = value; });
+        const step = { measurement } as unknown as WalkResult['steps'][number];
+        return { counters: workCounters(step), chain: rootChainProbes(measurement!.work, measurement!.io), raw: measurement!.io! };
+    };
+    try {
+        const shallow = measure(path.join(root, 'a'), 1), deep = measure(path.join(root, 'a', 'b', 'c'), 1);
+        assert.equal(deep.chain.probes.lstatSync.directories, shallow.chain.probes.lstatSync.directories + 2);
+        // The real per-directory cost: initial capture plus exit validation.
+        for (const run of [shallow, deep]) {
+            assert.equal(run.chain.problem, undefined);
+            assert.equal(run.chain.probes.lstatSync.walks, 4); assert.equal(run.chain.probes.realpathSync.walks, 2);
+        }
+        assert.equal(deep.raw.lstatSync.count - shallow.raw.lstatSync.count, 8);
+        assert.equal(deep.raw.realpathSync.count - shallow.raw.realpathSync.count, 4);
+        for (const probe of ['file_probes:lstatSync', 'file_probes:realpathSync']) assert.equal(deep.counters[probe], shallow.counters[probe], probe);
+        // Two invocation scopes authenticate the chain twice: the normalized count grows by a full reference walk.
+        const doubled = measure(path.join(root, 'a', 'b', 'c'), 2);
+        assert.equal(doubled.chain.probes.lstatSync.walks, 8);
+        assert.ok(doubled.counters['file_probes:lstatSync'] >= deep.counters['file_probes:lstatSync'] + 4 * REFERENCE_ROOT_CHAIN_DIRECTORIES);
+    } finally {
+        for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+}));
