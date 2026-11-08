@@ -62,7 +62,9 @@ export function sourceRoot(): string {
 /** Export, never switch a checkout. Build the real version's publish runtime with existing dependencies. */
 export function buildRuntime(parent: string, ref: string, candidate = false): Runtime {
     const source = sourceRoot();
-    const commitResult = command('git', ['rev-parse', `${ref}^{commit}`], source);
+    // A ref names a commit; a bare tree is accepted so CI can receive one historical version without its history.
+    let commitResult = command('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], source);
+    if (commitResult.code !== 0) commitResult = command('git', ['rev-parse', '--verify', `${ref}^{tree}`], source);
     succeeds(commitResult);
     const commit = commitResult.output.trim();
     const root = path.join(parent, candidate ? 'candidate' : `old-${commit.slice(0, 8)}`);

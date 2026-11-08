@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FIELD_CASE_IDS, FIELD_CASE_SCENARIOS, FIELD_LEGACY_GARDA_COMMIT } from './engine/walk-field-cases';
+import { FIELD_CASE_IDS, FIELD_CASE_SCENARIOS, FIELD_LEGACY_GARDA_COMMIT, FIELD_LEGACY_GARDA_TREE } from './engine/walk-field-cases';
 import { walkRunPlan } from './engine/walk-plan';
 import { WALK_SCENARIOS } from './engine/walk-scenarios';
 import { parseCommandChain } from '../../../src/core/command-line';
@@ -13,6 +13,7 @@ import { readValidationFile } from '../../../src/core/project-validation-identit
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
     assert.equal(FIELD_CASE_SCENARIOS.length, 4);
     assert.match(FIELD_LEGACY_GARDA_COMMIT, /^[a-f0-9]{40}$/u);
+    assert.match(FIELD_LEGACY_GARDA_TREE, /^[a-f0-9]{40}$/u);
     assert.deepEqual(walkRunPlan({ GARDA_SYNTHETIC_WALK_ONLY: 'field-cases', GARDA_SYNTHETIC_WALK_LEVEL: 'full' },
         WALK_SCENARIOS.map(item => item.id)).only, [...FIELD_CASE_IDS]);
     for (const level of ['full', 'sweep']) {

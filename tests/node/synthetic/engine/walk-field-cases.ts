@@ -15,6 +15,8 @@ export { FIELD_CASE_IDS } from './walk-field-case-ids';
 
 /** Pin the producer bytes too: moving a tag must not change a resumed scenario. */
 export const FIELD_LEGACY_GARDA_COMMIT = '2f58d7a01cebcdf9e5d203bc2956756a0b87a6e9';
+/** Tree of FIELD_LEGACY_GARDA_COMMIT: CI receives only this tree, never the history. */
+export const FIELD_LEGACY_GARDA_TREE = '3e2453f21c84541be9f6f546423cfbdd98720cbb';
 
 /** The fixture is a Spring reactor with an external parent and unrelated JaCoCo excludes. */
 export function fieldSpringScenario(id: string): WalkScenario {
@@ -69,7 +71,7 @@ function fieldCase(id: typeof FIELD_CASE_IDS[number]): WalkScenario {
             if (id !== 'field-onlinesample-t006-6' || step.gate !== 'task-test-selection' || legacyFailed) return false;
             if (!old) {
                 oldRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-field-old-'));
-                old = buildRuntime(oldRoot, FIELD_LEGACY_GARDA_COMMIT);
+                old = buildRuntime(oldRoot, FIELD_LEGACY_GARDA_TREE);
             }
             const selectedArgv = ['workflow', 'set', '--task-id', 'T-WALK', '--full-suite-command', base.fixture!.projectTestCommand,
                     ...base.selectionTargets!.flatMap(target => ['--focused-required-test-path', target]),
