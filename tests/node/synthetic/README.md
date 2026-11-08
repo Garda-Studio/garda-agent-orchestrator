@@ -534,7 +534,12 @@ Seven directories is the reference chain of the 1.4.4 counter calibrations (`C:/
 The budgets and recorded baseline values stay unchanged. A probe of only some chain directories is ordinary work, as is
 every probe outside the chain, so an extra probe at the same depth still fails. Doubled ancestor work doubles the
 walks and adds a full reference walk. Labels that exceed the measured probe count, or chains of different sizes in one call,
-add the unbaselined counter `root_chain_unverified` instead of normalizing. A failing file-probe anomaly retains `rootChain`
+add the unbaselined counter `root_chain_unverified` instead of normalizing. The product memoizes path observations by
+exact spelling, so a non-canonical TMP (drive-letter or name case, 8.3 short names, a symlinked alias) makes it authenticate
+both the lexical and the canonical ancestor chain of every input, inside the fixture too. Each walk process therefore sets
+TMP/TEMP/TMPDIR to the native real path of its temp directory before any fixture exists: the same location, one spelling.
+Separators and a trailing separator already resolve to it. Work still measured under a non-canonical spelling also adds
+`root_chain_unverified`. A failing file-probe anomaly retains `rootChain`
 (`directories`, `walks`, `probes`, `adjustment`; raw = observed + adjustment). Child-process diagnostics
 (`GARDA_SYNTHETIC_WALK_DIAGNOSTICS`) and step-timing walks carry no labels and stay raw. Changing the reference
 restates every file-probe budget and needs a counter baseline decision.

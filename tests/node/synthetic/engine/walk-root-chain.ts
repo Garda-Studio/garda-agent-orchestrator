@@ -16,10 +16,12 @@ import { countNextStepWork } from '../../../../src/core/next-step-measurement';
  */
 export const REFERENCE_ROOT_CHAIN_DIRECTORIES = 7;
 const PROBE_PREFIX = 'root_chain_probe:';
+const NONCANONICAL_KEY = 'root_chain_noncanonical';
 /** Path probes counted by the product's file_probes io measurement, plus fd identity reads of a chain directory. */
 const PATH_PROBES = ['lstatSync', 'statSync', 'existsSync', 'readdirSync', 'readlinkSync', 'realpathSync'] as const;
 
-export interface RootChain { temp: string; directories: string[]; levels: Map<string, number> }
+/** `canonical`: the temp spelling is its own native real path, so the product's per-spelling memo walks it once. */
+export interface RootChain { temp: string; canonical: boolean; directories: string[]; levels: Map<string, number> }
 export interface RootChainProbe {
     /** Directories in the measured chain. */
     directories: number;
@@ -49,8 +51,28 @@ export function rootChain(temp: string = os.tmpdir()): RootChain {
         }
     };
     add(temp);
-    try { add(nativeRealpath(temp)); } catch { /* A missing temp directory has no canonical spelling to add. */ }
-    return { temp: path.resolve(temp), directories, levels };
+    let canonical = false;
+    try {
+        const real = nativeRealpath(temp);
+        canonical = real === path.resolve(temp);
+        add(real);
+    } catch { /* A missing temp directory has no canonical spelling to add. */ }
+    return { temp: path.resolve(temp), canonical, directories, levels };
+}
+
+/**
+ * The product memoizes path observations by exact spelling. Under a non-canonical temp spelling (drive-letter or name
+ * case, 8.3 short names, a symlinked alias) it authenticates both the lexical and the canonical ancestor chain of every
+ * input, inside the fixture as well as above it. That doubling is caused by how TMP is spelled, not by the navigator.
+ * The stand therefore runs every walk under the native real path of its temp directory: same location, one spelling.
+ * Separator style and trailing separators already resolve to the same spelling. Returns the canonical temp directory.
+ */
+export function canonicalizeTempRoot(): string {
+    const temp = os.tmpdir();
+    let canonical: string;
+    try { canonical = nativeRealpath(temp); } catch { return temp; }
+    if (canonical !== temp) for (const name of ['TMPDIR', 'TMP', 'TEMP']) process.env[name] = canonical;
+    return os.tmpdir();
 }
 
 let cached: RootChain | undefined;
@@ -71,7 +93,10 @@ function chainLevel(target: unknown): number | undefined {
     return currentChain().levels.get(comparable(path.resolve(text)));
 }
 function record(probe: string, level: number): void {
-    countNextStepWork(PROBE_PREFIX + probe + ':' + level + '/' + currentChain().directories.length);
+    const chain = currentChain();
+    // Spelling-dependent work cannot be normalized by depth; the metrics refuse it instead of comparing it.
+    if (!chain.canonical) countNextStepWork(NONCANONICAL_KEY);
+    countNextStepWork(PROBE_PREFIX + probe + ':' + level + '/' + chain.directories.length);
 }
 
 let installed = false;
@@ -121,6 +146,7 @@ export function installRootChainProbes(): void {
  */
 export function rootChainProbes(work: Readonly<Record<string, number>>, io: Readonly<Record<string, { count: number }>> = {},
     reference = REFERENCE_ROOT_CHAIN_DIRECTORIES): { probes: Record<string, RootChainProbe>; problem?: string } {
+    if (work[NONCANONICAL_KEY]) return { probes: {}, problem: 'Walk root measured under a non-canonical temp spelling' };
     const levels = new Map<string, Map<number, number>>(), sizes = new Set<number>();
     for (const [key, count] of Object.entries(work)) {
         if (!key.startsWith(PROBE_PREFIX)) continue;

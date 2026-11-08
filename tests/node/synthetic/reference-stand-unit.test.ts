@@ -1,7 +1,8 @@
 import { admittedCounterState, type WalkResult } from './engine/navigator-walk';
 import { analyzeWalkMetrics, counterBudgets, workCounters, type CounterBaseline } from './engine/walk-metrics';
 import './engine/walk-route-observer';
-import { installRootChainProbes, REFERENCE_ROOT_CHAIN_DIRECTORIES, rootChainProbes } from './engine/walk-root-chain';
+import { canonicalizeTempRoot, installRootChainProbes, REFERENCE_ROOT_CHAIN_DIRECTORIES, rootChainProbes } from './engine/walk-root-chain';
+import { spawnSync } from 'node:child_process';
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../src/core/next-step-measurement';
 import { withInvocationReadObservation } from '../../../src/core/invocation-read-observation';
 import { readInvocationFileContent } from '../../../src/core/invocation-file-observation';
@@ -393,37 +394,94 @@ test('untrustworthy root-chain labels fail instead of normalizing', () => {
     assert.ok(chainFailures(mixed).includes('missing-baseline:root_chain_unverified=1'));
 });
 
-test('the product ancestor walk is labeled and normalized identically under two temp depths', () => temporary(root => {
-    installRootChainProbes();
+/** Real product reads under one TMP spelling, prepared the way the stand prepares every walk process. */
+function measureProductWalk(spelling: string, options: { scopes?: number; canonicalize?: boolean } = {}) {
+    Object.assign(process.env, { TMP: spelling, TEMP: spelling, TMPDIR: spelling });
+    const temp = options.canonicalize === false ? os.tmpdir() : canonicalizeTempRoot();
+    const input = path.join(temp, 'garda-walk-unit', 'input.txt');
+    fs.mkdirSync(path.dirname(input), { recursive: true }); fs.writeFileSync(input, 'unit');
+    let measurement: NextStepMeasurement | undefined;
+    withNextStepMeasurement(() => {
+        for (let scope = 0; scope < (options.scopes ?? 1); scope++) withInvocationReadObservation(() => readInvocationFileContent(input));
+    }, value => { measurement = value; });
+    const step = { measurement } as unknown as WalkResult['steps'][number];
+    return { temp, counters: workCounters(step), chain: rootChainProbes(measurement!.work, measurement!.io), raw: measurement!.io! };
+}
+function withTempEnvironment(run: (root: string) => void) {
     const saved = { TMP: process.env.TMP, TEMP: process.env.TEMP, TMPDIR: process.env.TMPDIR };
-    const measure = (temp: string, scopes: number) => {
-        Object.assign(process.env, { TMP: temp, TEMP: temp, TMPDIR: temp });
-        assert.equal(path.resolve(os.tmpdir()), path.resolve(temp));
-        const input = path.join(temp, 'garda-walk-unit', 'input.txt');
-        fs.mkdirSync(path.dirname(input), { recursive: true }); fs.writeFileSync(input, 'unit');
-        let measurement: NextStepMeasurement | undefined;
-        withNextStepMeasurement(() => {
-            for (let scope = 0; scope < scopes; scope++) withInvocationReadObservation(() => readInvocationFileContent(input));
-        }, value => { measurement = value; });
-        const step = { measurement } as unknown as WalkResult['steps'][number];
-        return { counters: workCounters(step), chain: rootChainProbes(measurement!.work, measurement!.io), raw: measurement!.io! };
-    };
-    try {
-        const shallow = measure(path.join(root, 'a'), 1), deep = measure(path.join(root, 'a', 'b', 'c'), 1);
-        assert.equal(deep.chain.probes.lstatSync.directories, shallow.chain.probes.lstatSync.directories + 2);
-        // The real per-directory cost: initial capture plus exit validation.
-        for (const run of [shallow, deep]) {
-            assert.equal(run.chain.problem, undefined);
-            assert.equal(run.chain.probes.lstatSync.walks, 4); assert.equal(run.chain.probes.realpathSync.walks, 2);
-        }
-        assert.equal(deep.raw.lstatSync.count - shallow.raw.lstatSync.count, 8);
-        assert.equal(deep.raw.realpathSync.count - shallow.raw.realpathSync.count, 4);
-        for (const probe of ['file_probes:lstatSync', 'file_probes:realpathSync']) assert.equal(deep.counters[probe], shallow.counters[probe], probe);
-        // Two invocation scopes authenticate the chain twice: the normalized count grows by a full reference walk.
-        const doubled = measure(path.join(root, 'a', 'b', 'c'), 2);
-        assert.equal(doubled.chain.probes.lstatSync.walks, 8);
-        assert.ok(doubled.counters['file_probes:lstatSync'] >= deep.counters['file_probes:lstatSync'] + 4 * REFERENCE_ROOT_CHAIN_DIRECTORIES);
-    } finally {
+    installRootChainProbes();
+    try { temporary(root => run(fs.realpathSync.native(root))); } finally {
         for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
+}
+/** Other spellings of one existing directory: separators, trailing separator, drive/name case, 8.3, symlinked alias. */
+function spellingsOf(directory: string): string[] {
+    const spellings = [directory, directory + path.sep];
+    if (process.platform === 'win32') {
+        const forward = directory.split(path.sep).join('/');
+        spellings.push(forward, forward + '/', directory[0].toLowerCase() + directory.slice(1),
+            directory.toLowerCase(), directory.toUpperCase());
+        try {
+            const short = String(spawnSync('cmd.exe', ['/d', '/c', 'for %I in ("' + directory + '") do @echo %~sI'],
+                { encoding: 'utf8', windowsVerbatimArguments: true, windowsHide: true }).stdout ?? '').trim();
+            if (short && short !== directory && fs.existsSync(short)) spellings.push(short);
+        } catch { /* 8.3 names can be disabled per volume; the other spellings still apply. */ }
+    } else {
+        const alias = directory + '-alias';
+        fs.symlinkSync(directory, alias, 'dir');
+        spellings.push(directory.replace(/\/([^/]+)$/u, '/./$1'), directory.replace(/^\//u, '//'), alias);
+    }
+    return spellings;
+}
+
+test('the product ancestor walk is labeled and normalized identically under two temp depths', () => withTempEnvironment(root => {
+    const shallow = measureProductWalk(path.join(root, 'a')), deep = measureProductWalk(path.join(root, 'a', 'b', 'c'));
+    assert.equal(deep.chain.probes.lstatSync.directories, shallow.chain.probes.lstatSync.directories + 2);
+    // The real per-directory cost: initial capture plus exit validation.
+    for (const run of [shallow, deep]) {
+        assert.equal(run.chain.problem, undefined);
+        assert.equal(run.chain.probes.lstatSync.walks, 4); assert.equal(run.chain.probes.realpathSync.walks, 2);
+    }
+    assert.equal(deep.raw.lstatSync.count - shallow.raw.lstatSync.count, 8);
+    assert.equal(deep.raw.realpathSync.count - shallow.raw.realpathSync.count, 4);
+    for (const probe of ['file_probes:lstatSync', 'file_probes:realpathSync']) assert.equal(deep.counters[probe], shallow.counters[probe], probe);
+    // Two invocation scopes authenticate the chain twice: the normalized count grows by a full reference walk.
+    const doubled = measureProductWalk(path.join(root, 'a', 'b', 'c'), { scopes: 2 });
+    assert.equal(doubled.chain.probes.lstatSync.walks, 8);
+    assert.ok(doubled.counters['file_probes:lstatSync'] >= deep.counters['file_probes:lstatSync'] + 4 * REFERENCE_ROOT_CHAIN_DIRECTORIES);
+}));
+
+test('every spelling of one temp root measures identical raw and normalized probes', () => withTempEnvironment(root => {
+    const directory = path.join(root, 'a', 'b');
+    fs.mkdirSync(directory, { recursive: true });
+    const spellings = spellingsOf(directory);
+    assert.ok(spellings.length >= (process.platform === 'win32' ? 7 : 5));
+    const reference = measureProductWalk(directory);
+    assert.equal(reference.chain.problem, undefined);
+    for (const spelling of spellings) {
+        const run = measureProductWalk(spelling);
+        assert.equal(run.temp, directory, spelling);
+        assert.equal(run.chain.problem, undefined, spelling);
+        assert.deepEqual(run.chain.probes, reference.chain.probes, spelling);
+        assert.deepEqual(run.counters, reference.counters, spelling);
+        for (const probe of ['lstatSync', 'realpathSync']) assert.equal(run.raw[probe].count, reference.raw[probe].count, spelling + ' ' + probe);
+    }
+    // Both slash spellings of the deeper root give one comparison too.
+    const deep = path.join(directory, 'c');
+    fs.mkdirSync(deep);
+    const back = measureProductWalk(deep), forward = measureProductWalk(deep.split(path.sep).join('/'));
+    assert.deepEqual(forward.counters, back.counters);
+    for (const probe of ['file_probes:lstatSync', 'file_probes:realpathSync']) assert.equal(back.counters[probe], reference.counters[probe], probe);
+}));
+
+test('work measured under a non-canonical temp spelling is refused, not normalized', () => withTempEnvironment(root => {
+    const directory = path.join(root, 'a');
+    fs.mkdirSync(directory);
+    let alias = directory[0].toLowerCase() + directory.slice(1);
+    if (process.platform !== 'win32') { alias = directory + '-alias'; fs.symlinkSync(directory, alias, 'dir'); }
+    const raw = measureProductWalk(alias, { canonicalize: false });
+    // The product authenticates the lexical and the canonical chain: spelling-dependent work.
+    assert.ok(raw.raw.lstatSync.count > measureProductWalk(directory).raw.lstatSync.count);
+    assert.match(raw.chain.problem ?? '', /non-canonical/u);
+    assert.equal(raw.counters.root_chain_unverified, 1);
 }));
