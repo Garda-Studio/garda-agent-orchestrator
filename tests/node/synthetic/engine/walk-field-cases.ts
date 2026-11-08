@@ -13,13 +13,15 @@ import { atomicWalkJson } from './walk-run-store';
 import { FIELD_CASE_IDS } from './walk-field-case-ids';
 export { FIELD_CASE_IDS } from './walk-field-case-ids';
 
-/** Pin the producer bytes too: moving a tag must not change a resumed scenario. */
-export const FIELD_LEGACY_GARDA_COMMIT = '2f58d7a01cebcdf9e5d203bc2956756a0b87a6e9';
+/** Pin the producer before the Maven attribution fix; never forge legacy references. */
+export const FIELD_LEGACY_GARDA_COMMIT = '73f6144e81054a8555805b239c67162a127f3325';
 /** Tree of FIELD_LEGACY_GARDA_COMMIT: CI receives only this tree, never the history. */
-export const FIELD_LEGACY_GARDA_TREE = '3e2453f21c84541be9f6f546423cfbdd98720cbb';
+export const FIELD_LEGACY_GARDA_TREE = '5d1872af9373497c2b9b69c646f82109daaa4dac';
+
+export const FIELD_TWO_MODULE_COUNTER_STATE = 'stack-fixture-spring-maven-two-modules';
 
 /** The fixture is a Spring reactor with an external parent and unrelated JaCoCo excludes. */
-export function fieldSpringScenario(id: string): WalkScenario {
+export function fieldSpringScenario(id: string, modules: 1 | 2 = 2): WalkScenario {
     const manifest = structuredClone(STACK_MANIFESTS.find(item => item.id === 'spring-maven')!);
     const rename = (text: string) => text.replaceAll('application', 'a').replaceAll('partners-module', 'b')
         .replaceAll('OrderServiceTest', 'A').replaceAll('PartnerServiceTest', 'B');
@@ -27,23 +29,35 @@ export function fieldSpringScenario(id: string): WalkScenario {
     for (const technology of manifest.technologies) for (const key of ['compileArgv', 'firstArgv', 'allArgv', 'secondArgv', 'broadArgv'] as const)
         technology[key] = technology[key].map(rename);
     if (id === 'field-cmd-call-argv') manifest.technologies[0].allArgv.splice(-1, 0, '-Dstand.literal=left^&right');
-    const base = stackScenario(manifest, 6, 'generic', false, stackInvocations(manifest, 3));
+    const base = stackScenario(manifest, 6, 'generic', false, stackInvocations(manifest, modules === 1 ? 6 : 3));
     base.id = id;
     base.fixture!.files = Object.fromEntries(Object.entries(base.fixture!.files).map(([file, bytes]) => [rename(file), rename(bytes)]));
-    // A6 always selects both own tests, even though this is one technology.
+    // Registered field cases select both tests; the one-module form is the independent calibration control.
+    if (modules === 2) base.counterState = FIELD_TWO_MODULE_COUNTER_STATE;
     base.reselectAfterFailure = true;
     return base;
 }
 
-function fieldCase(id: typeof FIELD_CASE_IDS[number]): WalkScenario {
-    const base = fieldSpringScenario(id);
+export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2): WalkScenario {
+    const base = fieldSpringScenario(id, modules);
+    const legacyProducer = id === 'field-onlinesample-t006-6' || id === 'field-onlinesample-op035-follow-up-attribution';
+    if (id === 'field-onlinesample-op035-follow-up-attribution') {
+        // OP-035: old native Maven parsing authenticates exception/time tokens as refs.
+        // Fake only the toolchain output, before its own output digest is recorded.
+        const runner = base.fixture!.files['.stand/runner.cjs'];
+        const broad = "else if (broad) output = 'worker 7f3a: repository audit\\n3 checks broke in an unrelated resource boundary';";
+        assert.ok(runner.includes(broad), 'Pinned broad-output fixture changed');
+        base.fixture!.files['.stand/runner.cjs'] = runner.replace(broad,
+            "else if (broad) output = '14:19:54.151 [main] WARN java.lang.RuntimeException: unrelated failure\\n"
+            + "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.2:test';");
+    }
     let old: Runtime | undefined, oldRoot: string | undefined, legacySelected = false, legacyFailed = false, checkedRefusal = false, offered = false;
     let retained: Buffer | undefined;
     const timeline = (root: string) => path.join(root, 'garda-agent-orchestrator/runtime/task-events/T-WALK.jsonl');
     return { ...base,
         // Spreading a scenario must preserve its stateful broad -> own selection getter.
         get testSelectionCommand() {
-            return id === 'field-onlinesample-t006-6' && legacyFailed ? base.fixture!.taskTestCommand : base.testSelectionCommand;
+            return legacyProducer && legacyFailed ? base.fixture!.taskTestCommand : base.testSelectionCommand;
         },
         inspectNavigation: (result, steps) => {
             if (id !== 'field-project-command-reselection' || result.next_gate !== 'full-suite-validation'
@@ -68,7 +82,7 @@ function fieldCase(id: typeof FIELD_CASE_IDS[number]): WalkScenario {
                 assert.match(refused, /b\/src\/test\/java\/example\/B\.java|exact argv association|explicit mapping/iu, output.join('\n'));
                 assert.doesNotMatch(refused, /unresolved in-scope failing test cannot be dropped/iu);
             }
-            if (id !== 'field-onlinesample-t006-6' || step.gate !== 'task-test-selection' || legacyFailed) return false;
+            if (!legacyProducer || step.gate !== 'task-test-selection' || legacyFailed) return false;
             if (!old) {
                 oldRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-field-old-'));
                 old = buildRuntime(oldRoot, FIELD_LEGACY_GARDA_TREE);
@@ -93,7 +107,7 @@ function fieldCase(id: typeof FIELD_CASE_IDS[number]): WalkScenario {
             retained = fs.readFileSync(timeline(root)); legacyFailed = true;
             const output = process.env.GARDA_SYNTHETIC_WALK_REPORT;
             if (output) {
-                const directory = path.join(output, 'field-legacy-evidence');
+                const directory = path.join(output, 'field-legacy-evidence', id);
                 fs.mkdirSync(directory, { recursive: true });
                 fs.writeFileSync(path.join(directory, 'before-update.jsonl'), retained);
                 fs.cpSync(path.join(root, 'garda-agent-orchestrator/runtime/reviews'), path.join(directory, 'reviews'), { recursive: true });
@@ -105,14 +119,23 @@ function fieldCase(id: typeof FIELD_CASE_IDS[number]): WalkScenario {
         inspectResult: (root, result) => {
             base.inspectResult?.(root, result);
             if (result.outcome !== 'done') return;
-            if (id === 'field-onlinesample-t006-6') {
+            if (legacyProducer) {
                 assert.ok(legacySelected && legacyFailed && retained);
                 assert.ok(fs.readFileSync(timeline(root)).subarray(0, retained.length).equals(retained), 'Old events stay byte-identical');
             }
             if (id === 'field-project-command-reselection') assert.ok(offered);
             if (id === 'field-misleading-in-scope-refusal') assert.ok(checkedRefusal);
             const failures = readRecordedOutOfScopeFailures(root, 'T-WALK');
-            assert.equal(failures.length, 1); assert.equal(failures[0].attribution, 'not attributed');
+            assert.equal(failures.length, 1);
+            if (id === 'field-onlinesample-op035-follow-up-attribution') {
+                assert.equal(failures[0].attribution, 'attributed', 'Retain the raw historical attribution unchanged');
+                assert.ok(failures[0].failing_tests.some(ref => /RuntimeException|14[.:]|maven\.plugins/u.test(ref)),
+                    'The actual old producer must reproduce the noisy reference list');
+                const task = fs.readFileSync(path.join(root, 'TASK.md'), 'utf8');
+                const child = task.split(/\r?\n/u).find(line => line.includes('out_of_scope_follow_up=grouped'))!;
+                assert.ok(child); assert.match(child, /Tests: not attributed/u);
+                assert.doesNotMatch(child, /Failing tests:|RuntimeException|14:19|org\.apache\.maven\.plugins/u);
+            } else assert.equal(failures[0].attribution, 'not attributed');
             const own = readStackExecutions(root).filter(item => item.purpose === 'own');
             assert.ok(own.length); assert.ok(own.every(item => item.argv.includes('a,b') && item.argv.includes('-Dtest=A,B')),
                 'CALL/.cmd and native execution must preserve comma-list argv exactly');
@@ -124,4 +147,4 @@ function fieldCase(id: typeof FIELD_CASE_IDS[number]): WalkScenario {
     };
 }
 
-export const FIELD_CASE_SCENARIOS: readonly WalkScenario[] = FIELD_CASE_IDS.map(fieldCase);
+export const FIELD_CASE_SCENARIOS: readonly WalkScenario[] = FIELD_CASE_IDS.map(id => fieldCase(id));

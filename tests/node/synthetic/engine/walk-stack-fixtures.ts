@@ -24,7 +24,7 @@ export const STACK_FIXTURE_ROOT = path.resolve('tests/fixtures/stacks');
 export const STACK_ORACLE_VERSION = 'stack-oracle-1';
 /** Only these reached input shapes have independent A1/A6 calibration; other matrix states stay visible. */
 export const STACK_COUNTER_STATE_IDS = new Set(['unknown-quartz', 'spring-maven', 'polyglot-maven-ts']
-    .map(id => 'stack-fixture-' + id + '-a1-a6').concat(['stack-fixture-polyglot-maven-ts-a3', 'stack-fixture-unknown-quartz-gate-tour', 'stack-fixture-cmake-planning']));
+    .map(id => 'stack-fixture-' + id + '-a1-a6').concat(['stack-fixture-polyglot-maven-ts-a3', 'stack-fixture-unknown-quartz-gate-tour', 'stack-fixture-cmake-planning', 'stack-fixture-spring-maven-two-modules']));
 const sha = (bytes: string) => createHash('sha256').update(bytes).digest('hex');
 
 function filesBelow(root: string): Record<string, string> {

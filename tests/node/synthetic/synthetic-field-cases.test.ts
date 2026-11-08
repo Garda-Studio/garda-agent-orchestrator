@@ -1,6 +1,7 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { FIELD_CASE_IDS, FIELD_CASE_SCENARIOS, FIELD_LEGACY_GARDA_COMMIT, FIELD_LEGACY_GARDA_TREE } from './engine/walk-field-cases';
+import { FIELD_CASE_IDS, FIELD_CASE_SCENARIOS, FIELD_LEGACY_GARDA_COMMIT, FIELD_LEGACY_GARDA_TREE, FIELD_TWO_MODULE_COUNTER_STATE, fieldSpringScenario } from './engine/walk-field-cases';
 import { walkRunPlan } from './engine/walk-plan';
 import { WALK_SCENARIOS } from './engine/walk-scenarios';
 import { parseCommandChain } from '../../../src/core/command-line';
@@ -11,7 +12,7 @@ import { buildWindowsBatchCommandLine, spawnShellCommand } from '../../../src/co
 import { readValidationFile } from '../../../src/core/project-validation-identity';
 
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
-    assert.equal(FIELD_CASE_SCENARIOS.length, 4);
+    assert.equal(FIELD_CASE_SCENARIOS.length, 5);
     assert.match(FIELD_LEGACY_GARDA_COMMIT, /^[a-f0-9]{40}$/u);
     assert.match(FIELD_LEGACY_GARDA_TREE, /^[a-f0-9]{40}$/u);
     assert.deepEqual(walkRunPlan({ GARDA_SYNTHETIC_WALK_ONLY: 'field-cases', GARDA_SYNTHETIC_WALK_LEVEL: 'full' },
@@ -21,6 +22,7 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
         for (const id of FIELD_CASE_IDS) assert.ok(plan.scenarioIds.includes(id), id);
     }
     for (const scenario of FIELD_CASE_SCENARIOS) {
+        assert.equal(scenario.counterState, FIELD_TWO_MODULE_COUNTER_STATE);
         assert.ok(scenario.inspectResult); assert.equal(scenario.expectedBlockedGate, undefined);
         assert.equal(scenario.selectionTargets?.length, 2);
         assert.match(scenario.fixture!.files['pom.xml'], /<relativePath\/>/u);
@@ -65,4 +67,27 @@ test('selection input contract rejects traversal and junction escape before read
         fs.symlinkSync(outside, path.join(root, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
         assert.throws(() => readValidationFile(root, 'linked/target.case'), /symlink|junction|inside|contain/iu);
     } finally { fs.rmSync(parent, { recursive: true, force: true }); }
+});
+
+test('two-module field calibration preserves every old profile and keeps work constant with five extra events', () => {
+    const baseline = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-baseline.json', 'utf8'));
+    const evidence = JSON.parse(fs.readFileSync('tests/node/synthetic/field-spring-two-module-calibration.json', 'utf8'));
+    const oldStates = Object.fromEntries(Object.entries(baseline.states).filter(([id]) => id !== FIELD_TWO_MODULE_COUNTER_STATE));
+    assert.equal(createHash('sha256').update(JSON.stringify({ routes: baseline.routes, states: oldStates })).digest('hex'), evidence.old_profiles_sha256);
+    assert.equal(baseline.states[FIELD_TWO_MODULE_COUNTER_STATE].inherits, evidence.parent_state);
+    assert.deepEqual(evidence.controls.map((control: { modules: number; changed_files: string[] }) => [control.modules, control.changed_files.length]), [[1, 2], [2, 4]]);
+    const metrics = ['file_hash:file', 'file_probes:realpathSync', 'file_probes:fstatSync', 'file_probes:lstatSync'];
+    for (const control of evidence.controls) {
+        assert.equal(control.history_control.events_added, 5);
+        for (const key of metrics) assert.equal(control.history_control.after[key], control.history_control.before[key]);
+    }
+    assert.equal(evidence.controls[1].history_control.before['file_hash:file'] - evidence.controls[0].history_control.before['file_hash:file'], 2);
+    assert.equal(fieldSpringScenario('single-module-control', 1).selectionTargets!.length, 1);
+    for (const counters of Object.values(baseline.states[FIELD_TWO_MODULE_COUNTER_STATE].routes) as Array<Record<string, { tolerance: number; growthTolerance: number }>>) {
+        for (const [key, budget] of Object.entries(counters)) {
+            assert.ok(!key.startsWith('subprocess:'));
+            assert.equal(budget.tolerance, 0);
+            assert.equal(budget.growthTolerance, 0);
+        }
+    }
 });

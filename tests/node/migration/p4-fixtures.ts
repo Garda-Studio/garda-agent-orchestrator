@@ -22,10 +22,15 @@ export interface Project {
     transcript: Array<{ argv: string[] } & CommandResult>;
 }
 
-export function environment(): NodeJS.ProcessEnv {
-    const env: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: '1', GARDA_UPDATE_CHECK: '0' };
+export function environment(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { ...base, NO_COLOR: '1', GARDA_UPDATE_CHECK: '0' };
     for (const name of Object.keys(env)) if (/^(?:GIT_CONFIG_|NODE_TEST_)/iu.test(name)) delete env[name];
-    env.PATH = [process.platform === 'win32' ? 'C:\\Windows\\System32' : '', env.PATH].filter(Boolean).join(path.delimiter);
+    // A spread environment is case-sensitive even on Windows. Keeping Path and
+    // adding PATH loses Git when Node deduplicates the two names for spawn.
+    const pathKey = Object.hasOwn(env, 'PATH') ? 'PATH' : Object.keys(env).find(key => key.toUpperCase() === 'PATH');
+    const inheritedPath = pathKey ? env[pathKey] : undefined;
+    for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
+    env.PATH = [process.platform === 'win32' ? 'C:\\Windows\\System32' : '', inheritedPath].filter(Boolean).join(path.delimiter);
     return env;
 }
 

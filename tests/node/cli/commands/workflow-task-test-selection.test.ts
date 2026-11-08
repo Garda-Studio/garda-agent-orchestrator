@@ -649,7 +649,46 @@ for (const format of ['old-format', 'old event with artifact refs', 'Maven noise
             assert.equal(followUp.taskId, TASK_ID + '-1');
             assert.ok(followUp.notes.includes(`Failed command: ${command}`));
             assert.ok(followUp.notes.includes(`Artifact: ${record.artifact_path}`));
-            if (!attributed) assert.match(followUp.notes, /Tests: not attributed/u);
+            if (!attributed || format === 'legacy noisy refs') assert.match(followUp.notes, /Tests: not attributed/u);
+            if (format === 'legacy noisy refs') {
+                assert.doesNotMatch(followUp.notes, /Failing tests:|14:19:54|java\.lang\.RuntimeException|org\.apache\.maven\.plugins/u);
+                const taskPath = path.join(f.root, 'TASK.md');
+                const generated = fs.readFileSync(taskPath, 'utf8');
+                const display = 'Tests: not attributed; Original diagnostic references are retained in the authenticated failure artifact';
+                const legacyField = 'Failing tests: ' + record.failing_tests.join(', ');
+                assert.ok(generated.includes(display));
+                const legacyTask = generated.replace(display, legacyField).replace('authenticated selection records retain commands, failing tests and full-suite artifacts).',
+                    'authenticated selection records retain commands, failing tests and full-suite artifacts). Operator note: preserve café — 123.').replace(/\n/gu, '\r\n')
+                    + '\n<!-- OP-035: preserve mixed line endings -->\n';
+                fs.writeFileSync(taskPath, legacyTask);
+                const retainedRecord = JSON.stringify(record);
+                const retainedFailureEvent = readTaskTimelineJsonlEntries(f.timeline).find(entry => entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED')!.rawLine;
+                assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 0);
+                assert.equal(fs.readFileSync(taskPath, 'utf8'), legacyTask.replace(legacyField, display));
+                const repaired = parseCanonicalActiveTaskQueue(fs.readFileSync(taskPath, 'utf8')).rows;
+                const same = repaired.find(row => row.taskId === followUp.taskId)!;
+                assert.equal(repaired.filter(row => row.notes.includes('out_of_scope_follow_up=grouped')).length, 1);
+                assert.equal(same.status, followUp.status);
+                assert.equal(same.title, followUp.title);
+                assert.match(same.notes, /Tests: not attributed/u);
+                assert.match(same.notes, /Operator note: preserve café — 123\./u);
+                const repairedBytes = fs.readFileSync(taskPath);
+                assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 0);
+                assert.deepEqual(fs.readFileSync(taskPath), repairedBytes);
+                // A user-edited legacy segment is left byte-identical with a warning.
+                const edited = repairedBytes.toString('utf8').replace(display,
+                    legacyField + '; operator qualification: investigate first');
+                fs.writeFileSync(taskPath, edited);
+                const conservative = materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID);
+                assert.equal(conservative.exitCode, 0);
+                assert.match(conservative.outputLines.join('\n'), /WARNING:.*kept unchanged/u);
+                assert.equal(fs.readFileSync(taskPath, 'utf8'), edited);
+                fs.writeFileSync(taskPath, repairedBytes);
+                assert.doesNotMatch(same.notes, /Failing tests:|14:19:54|java\.lang\.RuntimeException/u);
+                assert.equal(JSON.stringify(readRecordedOutOfScopeFailures(f.root, TASK_ID)[0]), retainedRecord);
+                assert.ok(readTaskTimelineJsonlEntries(f.timeline).some(entry => entry.rawLine === retainedFailureEvent));
+                assert.doesNotMatch(recordedOutOfScopeNotice(f.root, TASK_ID), /14:19:54|java\.lang\.RuntimeException/u);
+            }
             const narrowRoute = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
             assert.equal(narrowRoute.next_gate, 'full-suite-validation', narrowRoute.reason);
             const run = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
