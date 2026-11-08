@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { inspectFullSuiteReports, type FullSuiteReportAttempt } from '../full-suite/full-suite-report-evidence';
 import { readBoundedTaskPlanFile } from '../../core/task-plan-read';
 import { type FullSuiteValidationPlacement } from '../../core/workflow-config';
+import { loadFullSuiteValidationConfig } from '../../core/full-suite-validation-config';
 import { isFullSuiteNotRequiredForDocsOnlyScope } from '../full-suite/full-suite-validation-results';
 import { collectOrderedTimelineEvents, type TimelineEventEntry } from '../completion/completion-evidence';
 import { inspectTaskEventFile } from '../../gate-runtime/task-events';
@@ -353,7 +354,8 @@ export function getReviewContextFullSuiteValidationViolations(options: {
         preflightSha256: options.preflightSha256,
         reviewedPreflightSha256
     });
-    const currentConfig = loadTaskFullSuiteConfig(options.repoRoot, options.taskId, reviewedPreflightSha256).config;
+    const currentTaskFullSuite = loadTaskFullSuiteConfig(options.repoRoot, options.taskId, reviewedPreflightSha256);
+    const currentConfig = currentTaskFullSuite.config;
     const currentRequiresPreReviewBinding = currentEvidence?.required_for_review === true;
     if (!currentEvidence && !rawContextEvidence) {
         return [];
@@ -483,7 +485,8 @@ export function getReviewContextFullSuiteValidationViolations(options: {
             `context full-suite enabled flag '${contextEvidence.enabled == null ? 'missing' : String(contextEvidence.enabled)}' does not match workflow-config enabled flag '${String(currentConfig.enabled)}'`
         );
     }
-    if (currentRequiresPreReviewBinding && contextEvidence.command !== currentConfig.command) {
+    if (contextEvidence.command !== currentConfig.command && (currentRequiresPreReviewBinding
+        || !isAuthenticatedNonGatingTaskTestCommand(options.repoRoot, contextEvidence.command, currentTaskFullSuite.selection))) {
         staleReasons.push(
             `context full-suite command '${contextEvidence.command || 'missing'}' does not match effective task command '${currentConfig.command || 'missing'}'`
         );
@@ -503,6 +506,17 @@ export function getReviewContextFullSuiteValidationViolations(options: {
         `${currentEvidence ? formatFullSuiteEvidenceReference('current', currentEvidence) : `current workflow-config enabled=${String(currentConfig.enabled)}, placement='${currentConfig.placement}', command='${currentConfig.command || 'missing'}'`}). ` +
         'Rebuild the review context after the latest task test validation evidence before launching the reviewer.'
     ];
+}
+
+/**
+ * A lane that does not wait for task tests may keep a context built before the task narrowed its
+ * selection. Its command still stays bound: only the configured workflow command or the latest
+ * authenticated task selection is accepted, never an arbitrary context value.
+ */
+function isAuthenticatedNonGatingTaskTestCommand(repoRoot: string, command: string | null,
+    selection: ReturnType<typeof loadTaskFullSuiteConfig>['selection']): boolean {
+    if (command !== null && command === selection.reviewedPreflight?.command) return true;
+    return command === loadFullSuiteValidationConfig(repoRoot).command;
 }
 
 export function buildFullSuiteValidationEvidence(options: FullSuiteValidationEvidenceOptions): ReviewContextFullSuiteValidationEvidence | null {

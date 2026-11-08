@@ -29,7 +29,8 @@ for (const layout of [{ name: 'root files without a conventional project manifes
             assert.deepEqual(JSON.parse(fs.readFileSync(f.configPath, 'utf8')), beforeConfig);
             f.publishQuality();
             const projected = readValidationReviewObligations(f);
-            assert.deepEqual(projected.semantic_review_lanes, ['code', 'test']);
+            // Case meaning belongs to the mandatory test lane; code is only the fallback without one.
+            assert.deepEqual(projected.semantic_review_lanes, ['test']);
             assert.equal(projected.obligations.length, 1);
             assert.equal(projected.obligations[0].source_identity.path, f.target);
             assert.equal(projected.obligations[0].execution, 'OBSERVED');

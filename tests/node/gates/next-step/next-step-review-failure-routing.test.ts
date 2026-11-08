@@ -3474,9 +3474,9 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.equal(result.next_gate, 'compile-gate');
         assert.equal(result.review.next_review_type, 'code');
         assert.match(result.title, /Refresh validation evidence for 'code' review/);
-        assert.match(result.reason, /stale compile\/full-suite validation evidence/);
+        assert.match(result.reason, /stale compile\/task test validation evidence/);
         assert.match(result.reason, /do not make fake implementation changes/);
-        assert.match(result.reason, /configured full-suite validation/);
+        assert.match(result.reason, /configured task test validation/);
         assert.equal(result.commands[0].label, 'Run compile gate to refresh validation evidence');
         assert.ok(result.commands[0].command.includes('gate compile-gate'));
         assert.ok(!result.commands[0].command.includes('record-review-result'));
@@ -3534,7 +3534,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.equal(result.status, 'BLOCKED');
         assert.equal(result.next_gate, 'compile-gate');
         assert.equal(result.review.next_review_type, 'code');
-        assert.match(result.reason, /stale compile\/full-suite validation evidence/);
+        assert.match(result.reason, /stale compile\/task test validation evidence/);
         assert.ok(result.commands[0].command.includes('gate compile-gate'));
         assert.ok(!result.commands[0].command.includes('record-review-result'));
     });

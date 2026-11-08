@@ -142,6 +142,19 @@ function resolveRoute(fixture: Fixture) {
     });
 }
 
+/** Case validation binds the test lane; code is only the fallback without mandatory test review. */
+function semanticValidationLane(fixture: Fixture): string {
+    const preflight = JSON.parse(fs.readFileSync(fixture.preflightPath, 'utf8')) as Record<string, unknown>;
+    return resolveValidationSemanticReviewLanes(preflight.effective_review_snapshot as EffectiveReviewSnapshot)[0];
+}
+
+/** The validation obligations the semantic lane's review context must project for the current preflight. */
+function semanticValidationObligations(fixture: Fixture) {
+    const preflight = JSON.parse(fs.readFileSync(fixture.preflightPath, 'utf8')) as Record<string, unknown>;
+    return resolveAuthoritativeReviewValidationObligations({ ...fixture, preflight,
+        reviewType: semanticValidationLane(fixture) });
+}
+
 function buildRecipeFixture(mode = 'failed', testPath = 'specifications/case', options: {
     withRecipe?: boolean; fixtureReadiness?: boolean; nestedReport?: boolean;
     opaqueAssertion?: boolean; symbolic?: boolean; reviewSuite?: boolean; productionReadiness?: boolean; opaqueRecipe?: boolean;
@@ -357,7 +370,9 @@ describe('next-step test-first expected-red routing', () => {
         assert.match(blocked.reason, /with operator approval remove/u);
         assert.ok(!blocked.commands.some(command => command.command.includes('task-reset')));
         const review = () => runBuildReviewContextCommand({ ...fixture, reviewType: 'code', depth: 2 });
-        await assert.rejects(review, error => {
+        // Case validation, including retained RED, binds only the semantic validation lane; its review
+        // context projects these obligations after the strict upstream code lane.
+        assert.throws(() => semanticValidationObligations(fixture), error => {
             assert.ok(String(error).includes(testPath), String(error));
             assert.match(String(error), /fresh RED for the current test bytes/u);
             assert.match(String(error), /with operator approval remove/u);
@@ -428,7 +443,8 @@ describe('next-step test-first expected-red routing', () => {
         assertRecovery(blocked.reason);
         assert.ok(!blocked.commands.some(command => command.command.includes('task-reset')));
         const review = () => runBuildReviewContextCommand({ ...fixture, reviewType: 'code', depth: 2 });
-        await assert.rejects(review, error => { assertRecovery(String(error)); return true; });
+        // Case validation, including retained recipe RED, binds only the semantic validation lane.
+        assert.throws(() => semanticValidationObligations(fixture), error => { assertRecovery(String(error)); return true; });
         const entriesBefore = readTaskTimelineEvents(fixture.repoRoot, TASK_ID)
             .filter(event => event.event_type === 'TASK_MODE_ENTERED').length;
         const taskPath = path.join(fixture.repoRoot, 'TASK.md');
@@ -629,7 +645,7 @@ describe('next-step test-first expected-red routing', () => {
             .map(answer => ({ ...answer, status: 'PASS', answer: 'Checked actual recipe execution order and current source/output identities.' }));
         const quality = runQualityChecklistCommand({ ...fixture, taskId: TASK_ID, answersJson: JSON.stringify(answers), emitMetrics: false });
         assert.equal(quality.exitCode, 0, quality.outputLines.join('\n'));
-        const obligations = () => resolveAuthoritativeReviewValidationObligations({ ...fixture, reviewType: 'code' });
+        const obligations = () => resolveAuthoritativeReviewValidationObligations({ ...fixture, reviewType: semanticValidationLane(fixture) });
         if (cancelled) assert.throws(obligations, /RED|nonzero|cancelled|execution/i);
         else assert.equal(obligations()?.find(item => item.case_execution?.expected_failure)?.attempt_id, newer.attempt_id);
     });
@@ -653,7 +669,7 @@ describe('next-step test-first expected-red routing', () => {
             .map(answer => ({ ...answer, status: 'PASS', answer: 'Checked the actual isolated recipe execution and retained source/output identities.' }));
         const quality = runQualityChecklistCommand({ ...fixture, taskId: TASK_ID, answersJson: JSON.stringify(answers), emitMetrics: false });
         assert.equal(quality.exitCode, 0, quality.outputLines.join('\n'));
-        const paired = resolveAuthoritativeReviewValidationObligations({ ...fixture, reviewType: 'code' });
+        const paired = resolveAuthoritativeReviewValidationObligations({ ...fixture, reviewType: semanticValidationLane(fixture) });
         assert.equal(paired?.length, 2);
         assert.equal(paired!.filter(item => item.case_execution?.expected_failure).length, 1);
         assert.equal(paired!.filter(item => !item.case_execution?.expected_failure).length, 1);
