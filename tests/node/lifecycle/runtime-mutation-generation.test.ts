@@ -421,7 +421,11 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // of the same identity-checked file; no writer, journal owner or mutation edge changes.
 // 2026-11-07 CI audit since aa4243f5: the only bounded delta is migration snippet matching.
 // It reads current/legacy wording through a new uncached helper; all 28 writer edges and journals remain unchanged.
-const BOUNDED_MUTATION_SURFACE_SHA256 = '34cc8828dd60dcffb9d18791e1877c3005fd02cdcd3306e528974c2d75868f69';
+// 2026-11-08 audit since 63f6b36f: 118 bounded files / 28 edges; only review-artifacts.ts changed. Read scopes in one
+// invocation share one captured review generation and defer its final check to invocation exit. The write guard now
+// checks that generation and any active barrier against a live realpath of the reviews directory. No writer, journal
+// owner or mutation edge changes.
+const BOUNDED_MUTATION_SURFACE_SHA256 = 'bca6273b5ffd9e056bf7d620476818f86a5fbc67bf9202352c1db2998eaeaa5b';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',
