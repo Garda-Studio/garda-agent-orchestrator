@@ -5,8 +5,9 @@ import { lstatFileIdentitySync } from '../../core/file-stat';
 import { countNextStepWork } from '../../core/next-step-measurement';
 import { getWindowsSystemDirectory } from '../../core/windows-native-environment';
 
-export const WINDOWS_ACL_OBSERVATION_BUDGET_MS = 30_000;
-export const WINDOWS_ACL_NATIVE_TIMEOUT_MS = 10_000;
+export const WINDOWS_ACL_OBSERVATION_BUDGET_MS = 7_000;
+export const WINDOWS_ACL_NATIVE_TIMEOUT_MS = 2_500;
+export const WINDOWS_ACL_SID_TIMEOUT_MS = 4_000;
 
 /** Acquisition failure is neither a negative authority verdict nor a changed ACL. */
 export class WindowsAclEvidenceUnavailableError extends Error {
@@ -22,10 +23,10 @@ export function isWindowsAclEvidenceUnavailable(error: unknown): error is Window
     return error instanceof WindowsAclEvidenceUnavailableError;
 }
 
-export function windowsAclNativeTimeout(deadline: number, filePath: string): number {
+export function windowsAclNativeTimeout(deadline: number, filePath: string, limit = WINDOWS_ACL_NATIVE_TIMEOUT_MS): number {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new WindowsAclEvidenceUnavailableError(filePath);
-    return Math.min(WINDOWS_ACL_NATIVE_TIMEOUT_MS, remaining);
+    return Math.min(limit, remaining);
 }
 
 export interface WindowsAclObjectIdentity {
@@ -110,7 +111,7 @@ function siblings(parent: string): string[] | null {
 }
 
 /** One synchronous acquisition for an explicitly requested directory/file pair. Never retain siblings. */
-export function captureAclPairEvidence(parent: string, requestedFile: string): ReadonlyMap<string, WindowsAclBatchEntry> | null {
+export function captureAclPairEvidence(parent: string, requestedFile: string, deadline: number): ReadonlyMap<string, WindowsAclBatchEntry> | null {
     let stage = 'enumeration';
     const declined = () => { countNextStepWork('acl_batch_fallback:' + stage); return null; };
     try {
@@ -128,7 +129,7 @@ export function captureAclPairEvidence(parent: string, requestedFile: string): R
         const result = childProcess.spawnSync(path.join(getWindowsSystemDirectory(), 'icacls.exe'), [parent, '/T'],
             // Up to 129 native ACL records include path-width indentation on every ACE.
             // A 256 KiB truncation forced redundant individual probes on a second child.
-            { maxBuffer: 1024 * 1024, timeout: WINDOWS_ACL_NATIVE_TIMEOUT_MS, windowsHide: true });
+            { maxBuffer: 1024 * 1024, timeout: windowsAclNativeTimeout(deadline, requestedFile), windowsHide: true });
         // Do not spend extra icacls processes falling back after a slow native read.
         if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') throw new WindowsAclEvidenceUnavailableError(requestedFile);
         if (result.error || result.status !== 0 || !Buffer.isBuffer(result.stdout)) return declined();

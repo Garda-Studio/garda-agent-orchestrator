@@ -41,7 +41,7 @@ test('a transient individual timeout retries without rebaselining or adding atte
         native.spawnSync = ((command: string, args: string[], options: childProcess.SpawnSyncOptions) => {
             if (path.basename(command).toLowerCase() === 'icacls.exe') {
                 calls++;
-                assert.ok(Number(options.timeout) > 1_000 && Number(options.timeout) <= 10_000);
+                assert.ok(Number(options.timeout) > 0 && Number(options.timeout) <= 2_500);
                 if (calls === 1) return timeout();
             }
             return original(command, args, options);
@@ -76,7 +76,11 @@ test('a timed-out pair does not spawn individual fallbacks or manufacture a miss
     let calls = 0;
     try {
         native.spawnSync = ((command: string, args: string[], options: childProcess.SpawnSyncOptions) => {
-            if (path.basename(command).toLowerCase() === 'icacls.exe') { calls++; return timeout(); }
+            if (path.basename(command).toLowerCase() === 'icacls.exe') {
+                assert.ok(Number(options.timeout) > 0 && Number(options.timeout) <= 2_500);
+                calls++;
+                return timeout();
+            }
             return original(command, args, options);
         }) as typeof native.spawnSync;
         assert.throws(() => withInvocationReadObservation(() => taskTimelineAwareFileExists(file)), unavailable);

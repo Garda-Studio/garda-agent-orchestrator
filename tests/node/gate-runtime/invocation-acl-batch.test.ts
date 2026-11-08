@@ -337,19 +337,63 @@ test('grouped evidence retains SID fallback and exact descriptor comparison', wi
 });
 
 
-test('bounded wide ACL records do not repeat individual acquisition after native buffer overflow', windowsOnly, t => {
-    const files = fixture(t, 120);
-    for (let index = 0; index < files.length; index++) {
-        const named = path.join(path.dirname(files[index]), ('T-WALK-2-code-review-context-' + index).repeat(3) + '.json');
-        fs.renameSync(files[index], named); files[index] = named;
+function wideAclFixture(t: TestContext, aceCount: number): string[] {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'garda-acl-wide-')));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const principals = [
+        'S-1-1-0', 'S-1-2-0', 'S-1-2-1',
+        ...[1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20].map(id => `S-1-5-${id}`),
+        ...[10, 14, 21].map(id => `S-1-5-64-${id}`), 'S-1-5-80-0', 'S-1-5-113', 'S-1-5-114',
+        'S-1-15-2-1', 'S-1-15-2-2', ...[1, 2, 3, 4, 5, 6].map(id => `S-1-18-${id}`),
+        ...[544, 545, 546, 558, 559, 562, 568, 573, 578, 580, 581].map(id => `S-1-5-32-${id}`)
+    ];
+    let granted = 0;
+    for (const sid of principals) {
+        const result = childProcess.spawnSync(path.join(getWindowsSystemDirectory(), 'icacls.exe'),
+            [root, '/grant', `*${sid}:(OI)(CI)(R)`], { encoding: 'utf8', timeout: 5000, windowsHide: true });
+        if (result.status === 1332) continue; // Some well-known accounts are absent on a particular host.
+        assert.equal(result.status, 0, String(result.error || result.stderr));
+        if (++granted === aceCount) break;
     }
-    const native = childProcess.spawnSync(path.join(getWindowsSystemDirectory(), 'icacls.exe'), [path.dirname(files[0]), '/T'],
-        { maxBuffer: 1024 * 1024, timeout: 5000, windowsHide: true });
+    assert.ok(granted > 0, 'The fixture must have inheritable ACL entries.');
+    const nameLength = 252 - root.length - 1;
+    assert.ok(nameLength >= 32, 'The fixture must leave room for wide native paths.');
+    return Array.from({ length: 120 }, (_, index) => {
+        const prefix = `T-WIDE-${String(index).padStart(3, '0')}-`;
+        const file = path.join(root, prefix + 'x'.repeat(nameLength - prefix.length - 5) + '.json');
+        fs.writeFileSync(file, 'unchanged');
+        return file;
+    });
+}
+
+function assertNativeOverflow(parent: string, boundary: number): number {
+    const native = childProcess.spawnSync(path.join(getWindowsSystemDirectory(), 'icacls.exe'), [parent, '/T'],
+        { maxBuffer: 4 * 1024 * 1024, timeout: 5000, windowsHide: true });
     assert.equal(native.status, 0, String(native.error));
-    assert.ok(native.stdout.length > 256 * 1024, 'The fixture must reproduce the old ENOBUFS boundary.');
+    assert.ok(native.stdout.length > boundary, `The fixture must exceed ${boundary} bytes of native ACL output.`);
+    const overflow = childProcess.spawnSync(path.join(getWindowsSystemDirectory(), 'icacls.exe'), [parent, '/T'],
+        { maxBuffer: boundary, timeout: 5000, windowsHide: true });
+    assert.equal((overflow.error as NodeJS.ErrnoException | undefined)?.code, 'ENOBUFS');
+    return native.stdout.length;
+}
+
+test('bounded wide ACL records do not repeat individual acquisition after the old native buffer overflow', windowsOnly, t => {
+    const files = wideAclFixture(t, 14), parent = path.dirname(files[0]);
+    assert.ok(assertNativeOverflow(parent, 256 * 1024) < 1024 * 1024);
     let measurement: NextStepMeasurement | undefined;
     withNextStepMeasurement(() => withInvocationReadObservation(() => {
         assert.equal(taskTimelineAwareFileExists(files[0]), true);
     }), value => { measurement = value; });
     assert.equal(measurement!.work['subprocess.spawnSync.icacls.exe'], 3);
+});
+
+test('current native batch overflow falls back to individual ACL checks', windowsOnly, t => {
+    const files = wideAclFixture(t, 46), parent = path.dirname(files[0]);
+    assertNativeOverflow(parent, 1024 * 1024);
+    let measurement: NextStepMeasurement | undefined;
+    withNextStepMeasurement(() => withInvocationReadObservation(() => {
+        assert.equal(taskTimelineAwareFileExists(files[0]), true);
+    }), value => { measurement = value; });
+    assert.equal(measurement!.work['acl_batch_fallback:native-read'], 1);
+    assert.equal(measurement!.work['subprocess.spawnSync.icacls.exe'], 5);
 });
