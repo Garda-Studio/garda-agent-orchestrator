@@ -84,17 +84,24 @@ function inspectNativeSids(script: string, filePath?: string, deadline = Date.no
     }
 }
 
-function resolveTrustedPrincipalNames(deadline: number): ReadonlySet<string> | null {
-    if (trustedPrincipalNames) return trustedPrincipalNames;
+interface TrustedPrincipalResolution {
+    readonly names: ReadonlySet<string> | null;
+    /** Available only for this call's newly acquired native identity, never from the module cache. */
+    readonly freshNativeOutput: string | null;
+}
+
+function resolveTrustedPrincipalNames(deadline: number): TrustedPrincipalResolution {
+    if (trustedPrincipalNames) return { names: trustedPrincipalNames, freshNativeOutput: null };
     const output = inspectNativeSids(TRUSTED_PRINCIPALS_SCRIPT, undefined, deadline);
-    if (!output) return null;
+    if (!output) return { names: null, freshNativeOutput: null };
     try {
         const names: unknown = JSON.parse(output);
-        if (!Array.isArray(names) || names.length !== 6 || names.some(name => typeof name !== 'string')) return null;
+        if (!Array.isArray(names) || names.length !== 6 || names.some(name => typeof name !== 'string'))
+            return { names: null, freshNativeOutput: null };
         trustedPrincipalNames = new Set(names.filter(name => /^[\x20-\x7e]+$/u.test(name)).map(name => name.toLowerCase()));
-        return trustedPrincipalNames;
+        return { names: trustedPrincipalNames, freshNativeOutput: output };
     } catch {
-        return null;
+        return { names: null, freshNativeOutput: null };
     }
 }
 
@@ -149,8 +156,10 @@ function inspectAclObservation(filePath: string, phase: 'initial' | 'final', gro
         let fallbackDescriptor: string | null = null;
         let principalWitness: string | null = null;
         if (!trusted) {
-            const names = resolveTrustedPrincipalNames(deadline);
-            principalWitness = captureFreshPrincipalWitness(names, phase, filePath, deadline);
+            const resolution = resolveTrustedPrincipalNames(deadline);
+            const names = resolution.names;
+            principalWitness = captureFreshPrincipalWitness(names, phase, filePath, deadline,
+                phase === 'initial' ? resolution.freshNativeOutput : null);
             trusted = !!names && windowsAclOutputHasOnlyTrustedExplicitGrants(output, filePath, names);
             if (!trusted) {
                 countNextStepWork('acl_sid_probe:' + phase + ':' + filePath);
@@ -247,7 +256,7 @@ export function inspectTrustedWindowsWriteAuthority(filePath: string): boolean {
         const output = String(result.stdout || '');
         if (result.status !== 0 || result.error || !output.split(/\r?\n/u).some(line => line.lastIndexOf(':(') >= 0)) continue;
         if (!windowsAclOutputHasExplicitWriteGrant(output)) return true;
-        const names = resolveTrustedPrincipalNames(deadline);
+        const { names } = resolveTrustedPrincipalNames(deadline);
         if (names && windowsAclOutputHasOnlyTrustedExplicitGrants(output, filePath, names)) return true;
         const verdict = inspectNativeSids(EXPLICIT_SIDS_SCRIPT, filePath, deadline);
         if (verdict === 'trusted' || verdict === 'untrusted') return verdict === 'trusted';
@@ -257,9 +266,13 @@ export function inspectTrustedWindowsWriteAuthority(filePath: string): boolean {
 }
 
 /** Preserve the native cached-name verdict while binding A1 to fresh SID evidence. */
-function captureFreshPrincipalWitness(cached: ReadonlySet<string> | null, phase: 'initial' | 'final', filePath: string, deadline: number): string | null {
+function captureFreshPrincipalWitness(cached: ReadonlySet<string> | null, phase: 'initial' | 'final', filePath: string,
+    deadline: number, freshNativeOutput: string | null = null): string | null {
     countNextStepWork('acl_principal_probe:' + phase);
-    const output = inspectNativeSids(TRUSTED_PRINCIPALS_SCRIPT, undefined, deadline);
+    // A cold lookup just acquired this exact witness with no owner work in between. Warm reads,
+    // other paths and every final/repeated validation still acquire their own native identity.
+    const output = freshNativeOutput ?? inspectNativeSids(TRUSTED_PRINCIPALS_SCRIPT, undefined, deadline);
+    if (freshNativeOutput !== null) countNextStepWork('acl_principal_cold_lookup_reused:' + phase);
     if (!output) throw new WindowsAclEvidenceUnavailableError(filePath);
     try {
         const names: unknown = output ? JSON.parse(output) : null;
