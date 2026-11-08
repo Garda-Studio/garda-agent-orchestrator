@@ -1,5 +1,7 @@
 # Garda reference stand: four pillars
 
+Document map and the continuous testing cycle: [docs/stand](../../../docs/stand/README.md).
+
 The stand checks that Garda spends review work only where the review contract requires it, and never less. The path, policy and remediation layers run in-process without real agents or network. The navigator walk drives the real task and gate flows in disposable repositories with a synthetic agent.
 
 ## One entry point
