@@ -42,7 +42,8 @@ function handoff(id: string, gate: string | null, guidance: RegExp, options: Par
         expectedBlockedGate: gate, expectedGuidance: guidance, ...options };
 }
 
-function configureSuiteTimeout(root: string): void {
+/** The configured broad command really times out: the repair families need an actual timed-out task test run. */
+export function configureSuiteTimeout(root: string): void {
     const file = path.join(root, BUNDLE, 'live/config/workflow-config.json');
     const config = JSON.parse(fs.readFileSync(file, 'utf8'));
     Object.assign(config.full_suite_validation, { timeout_ms: 1000, timeout_retry_count: 0 });

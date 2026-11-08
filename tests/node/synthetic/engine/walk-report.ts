@@ -7,6 +7,7 @@ import { analyzeWalkMetrics, type RouteMetrics, type WalkAnomaly } from './walk-
 import { renderReviewEconomy, summarizeReviewEconomy, type EconomySummary } from './walk-economy';
 import { stackReviewDifferences, stackReviewResults, stackReviewRotation } from './walk-stack-review-scenarios';
 import { platformCounterBaseline } from './walk-platform-baselines';
+import { reviewStackCount } from './walk-plan';
 
 const EVENT_BUCKET_SIZE = 50;
 
@@ -136,7 +137,7 @@ export function buildWalkReport(results: readonly WalkResult[], findings: StandF
         economy: summarizeReviewEconomy(results),
         stackReviewLogic: stackReviewResults(results, findings),
         reviewRotation: stackReviewRotation(Number(process.env.GARDA_SYNTHETIC_SEED ?? 0x6a726461),
-            process.env.GARDA_SYNTHETIC_REVIEW_STACKS === 'all' ? 18 : Number(process.env.GARDA_SYNTHETIC_REVIEW_STACKS ?? 3)),
+            reviewStackCount(process.env.GARDA_SYNTHETIC_REVIEW_STACKS)),
         stackReviewDifferences: stackReviewDifferences(results),
         executedSteps: actualSteps.length,
         projectSize: results.flatMap(result => result.trackedFiles === undefined ? [] : [{ scenario: result.scenarioId,

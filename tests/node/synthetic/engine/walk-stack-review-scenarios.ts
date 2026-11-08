@@ -18,12 +18,18 @@ export const STACK_REVIEW_FAMILIES = ['policy-change', 'review-edit', 'lost-rece
     'wrong-gate', 'repeated-command', 'stale-lock', 'reset'] as const;
 export type StackReviewFamily = typeof STACK_REVIEW_FAMILIES[number];
 
-/** Canonical change roles feed the existing independent rule oracle, never the product's observed policy. */
-export function stackReviewExpectation(kinds: readonly string[], dependencies: EconomyFacts['dependencies'] = {}, lanes: readonly string[] = LANES) {
+/**
+ * Canonical change roles feed the existing independent rule oracle, never the product's observed policy.
+ * `repeats: 'allowed'` expects every repeat the bound permits; `'required'` expects only the repeats a rule requires,
+ * so a lane whose rule permits but does not require a repeat (a derived lane file) keeps its passed review.
+ */
+export function stackReviewExpectation(kinds: readonly string[], dependencies: EconomyFacts['dependencies'] = {}, lanes: readonly string[] = LANES,
+    repeats: 'allowed' | 'required' = 'allowed') {
     const facts: EconomyFacts = { scope: [SWEEP_EDITS['edit-production'].path], dependencies,
         reviews: lanes.map(lane => ({ lane, mode: 'FULL', launched: 0, completed: 1, recorded: 2 })) };
     const bounds = reviewEconomyBound(3, kinds, facts);
-    const repeat = bounds.filter(bound => bound.repeats).map(bound => bound.modes.map(mode => bound.lane + ':' + mode).join('|'));
+    const repeat = bounds.filter(bound => repeats === 'required' ? bound.required : bound.repeats)
+        .map(bound => bound.modes.map(mode => bound.lane + ':' + mode).join('|'));
     return { bounds, modes: [...lanes.map(lane => lane + ':FULL'), ...repeat] };
 }
 
@@ -199,9 +205,13 @@ export function stackDeepReviewScenario(manifest: StackManifest, family: StackRe
     const artifactFamily = /^(?:lost|corrupt)-/u.test(family);
     const disturbance: SweepDisturbance = artifactFamily ? { kind: family.startsWith('lost-') ? 'delete-artifact' : 'corrupt-artifact',
         artifact: { path: targetPath, kind: artifactKind as ArtifactKind } } : fault;
-    const expected = stackReviewExpectation(artifactFamily ? ['delete-artifact:' + REVIEWS + 'T-WALK-test-receipt.json'] : [], {},
-        base.expectedModes.map(mode => mode.split(':')[0]));
-    // Lost context has no DELTA base (§6.2); receipt/report loss retains the shared oracle's mode alternatives.
+    // The bound is computed for the artifact this family actually deletes or corrupts after the test review was recorded.
+    // Lost or corrupt recorded evidence (receipt, report) requires the test lane once (C6.2.3). A review context is a
+    // derived lane file: the rules permit a repeat but require none, so its passed review is kept while the restored
+    // context binds the same reviewed inputs (C6.2.1; README "Review economy of disturbed variants").
+    const expected = stackReviewExpectation(artifactFamily ? [disturbance.kind + ':' + targetPath] : [], {},
+        base.expectedModes.map(mode => mode.split(':')[0]), 'required');
+    // A repeated review after a lost context has no DELTA base (§6.2); receipt/report loss retains the oracle's alternatives.
     if (artifactFamily && artifactKind === 'context') expected.modes = expected.modes.map(mode => mode.includes('|') ? 'test:FULL' : mode);
     let fired = false;
     return { ...base, id: `deep-stack-${manifest.id}-${family}`, ...expectations(expected.modes),

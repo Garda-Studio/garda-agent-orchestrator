@@ -59,9 +59,14 @@ and checking shared hosted-minute allowance, dispatch on the exact prepared ref:
 
 ```bash
 gh workflow run reference-stand.yml --repo OWNER/TEST_REPO --ref PREPARED_REF \
-  -f level=full -f shards=16 -f seed=1785881697 -f os=both -f review_stacks=all -f provider=Codex
+  -f level=full -f linux_shards=10 -f windows_shards=16 -f seed=1785881697 -f os=both \
+  -f linux_review_stacks=all -f windows_review_stacks=seeded -f provider=Codex
 ```
 
+Each OS has its own shard count and deep review selection (defaults above). Review logic is OS independent, so Linux
+runs every deep family on every stack, while Windows, about four times slower on ACL subprocesses and process start-up,
+runs the complete full level with the seeded deep rotation (about 44% of the `all` navigator steps on seed `1785881697`)
+on more shards. ACL, path and process handling are exercised by every Windows scenario. Each OS merges its own verdict.
 Each OS has one job per shard (`fail-fast: false`, two workers, 330-minute limit) and one 45-minute merge job.
 Windows uses Git Bash with native System32/`icacls`, just like local execution. Partial artifacts upload even after
 failure. Only **Verdict / linux** and **Verdict / windows** are acceptance results; their artifacts contain both
@@ -70,7 +75,9 @@ summary formats, raw union and linked shard evidence. Missing or crashed shards 
 shard on a new fixed ref. That filtered run cannot certify the complete stand and its merge reports missing shards.
 
 `--review-stacks all` runs all 13 deep families (including their variants) on all 19 stacks at **full** and **sweep**.
-`--review-stacks rotation` preserves the default local behavior (full has compact cases; sweep has the seeded rotation).
+`--review-stacks seeded` runs the default seeded rotation (unknown-quartz, three seeded known stacks and permanent pairs)
+at **full** as well as **sweep**. `--review-stacks rotation` preserves the default local behavior (full has compact
+cases; sweep has the seeded rotation).
 `--provider Codex|Claude` selects the synthetic provider identity, not a live agent.
 
 Windows budgets remain byte-for-byte in `walk-counter-baseline.json`. Other platforms must have explicit measured

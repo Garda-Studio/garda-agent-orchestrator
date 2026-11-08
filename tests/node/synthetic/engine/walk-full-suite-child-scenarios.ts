@@ -4,7 +4,7 @@ import { splitCommandLine } from '../../../../src/core/command-line';
 import { handleSet } from '../../../../src/cli/commands/workflow/workflow-command-set';
 import { runHumanCommitCommand } from '../../../../src/cli/commands/gates';
 import { runGit } from '../../cli/commands/gate-test-helpers';
-import { COVERAGE_WALK_SCENARIOS } from './walk-coverage-scenarios';
+import { COVERAGE_WALK_SCENARIOS, configureSuiteTimeout } from './walk-coverage-scenarios';
 import type { WalkScenario } from './navigator-walk';
 import { legacyRepairFixture } from './walk-legacy-task-contract';
 import { NODE_WALK_FIXTURE } from './walk-fixture';
@@ -38,6 +38,9 @@ function repairScenario(escapeChildScope = false, failParentValidation = false):
             expectedBlockedGate: null, expectedGuidance: /failed original validations require a correction before completion/u,
             expectedFailingGates: ['full-suite-validation', 'parent-audit']
         } : {}),
+        // The parent selects the seeded broad command, which must actually time out. The timeout family's own configure
+        // only lowers the limit for its own blocking test; inheriting it here left a passing command and no repair tree.
+        configure: configureSuiteTimeout,
         inspectTask: () => currentTask,
         get fixture() { return currentTask === TASK ? NODE_WALK_FIXTURE : childFixture; },
         get taskTitle() { return currentTask === TASK ? 'Change the status renderer' : 'tests/timeout-repair.test.cjs verifies the terminating command in scripts/full-suite-check.cjs'; },

@@ -85,6 +85,14 @@ test('all review stacks enables every deep scenario on full and sweep while rota
         assert.ok(plan.reviewRotation.families.every(family => family.stacks.length === 19));
     }
     assert.equal(walkRunPlan({ GARDA_SYNTHETIC_WALK_LEVEL: 'full' }, allIds).scenarioIds.filter(id => id.startsWith('deep-stack-')).length, 0);
+    // seeded: the default seeded rotation (unknown-quartz, three known stacks and permanent pairs) also runs at full,
+    // exactly as sweep selects it; every other full scenario is unchanged.
+    const seeded = walkRunPlan({ GARDA_SYNTHETIC_WALK_LEVEL: 'full', GARDA_SYNTHETIC_REVIEW_STACKS: 'seeded' }, allIds);
+    const sweepDeep = walkRunPlan({ GARDA_SYNTHETIC_WALK_LEVEL: 'sweep' }, allIds).scenarioIds.filter(id => id.startsWith('deep-stack-'));
+    assert.deepEqual(seeded.scenarioIds.filter(id => id.startsWith('deep-stack-')), sweepDeep);
+    assert.ok(seeded.reviewRotation.families.every(family => family.stacks.includes('unknown-quartz') && family.stacks.length >= 4));
+    assert.deepEqual(seeded.scenarioIds.filter(id => !id.startsWith('deep-stack-')),
+        walkRunPlan({ GARDA_SYNTHETIC_WALK_LEVEL: 'full' }, allIds).scenarioIds);
     assert.ok(walkRunPlan({ GARDA_SYNTHETIC_WALK_LEVEL: 'sweep' }, allIds).scenarioIds.filter(id => id.startsWith('deep-stack-')).length < deep.length);
 });
 for (const findings of [[], [finding]]) test('single and merged verdicts, findings, coverage, counters, economy and property trace (findings=' + findings.length + ')', () => temporary(root => {

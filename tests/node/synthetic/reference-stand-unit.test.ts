@@ -179,7 +179,19 @@ test('baseline edits require an explicit written decision and retain previous ev
 test('an empty/unquiet timing candidate cannot be accepted; existing source expectations are sealed', () => temporary(root => {
     fs.copyFileSync(path.join(data, 'step-timing-baseline.json'), path.join(root, 'step-timing-baseline.json'));
     const target = path.join(root, 'step-timing-baseline.json');
-    assert.throws(() => acceptStandBaseline(root, { kind: 'timing', candidate: target, reason: 'attempt', release: '1.4.4', sourceCommit: 'a'.repeat(40), expectedSha256: fileDigest(target) }), /complete quiet/u);
+    const attempt = () => acceptStandBaseline(root, { kind: 'timing', candidate: target, reason: 'attempt', release: '1.4.4', sourceCommit: 'a'.repeat(40), expectedSha256: fileDigest(target) });
+    // Both refusals are asserted independently of where this suite runs: GitHub Actions exports GITHUB_ACTIONS=true,
+    // and the CI refusal precedes the quiet-measurement refusal.
+    const ci = process.env.GITHUB_ACTIONS;
+    try {
+        delete process.env.GITHUB_ACTIONS;
+        assert.throws(attempt, /complete quiet/u);
+        process.env.GITHUB_ACTIONS = 'true';
+        assert.throws(attempt, /CI timing cannot supply a baseline/u);
+    } finally {
+        if (ci === undefined) delete process.env.GITHUB_ACTIONS; else process.env.GITHUB_ACTIONS = ci;
+    }
+    assert.equal(fileDigest(target), fileDigest(path.join(data, 'step-timing-baseline.json')), 'A refused timing candidate leaves the baseline unchanged');
     assert.deepEqual(inspectBaselinePolicy(data), []);
     assert.ok(Object.keys(expectationManifest(data)).length > 20);
 }));

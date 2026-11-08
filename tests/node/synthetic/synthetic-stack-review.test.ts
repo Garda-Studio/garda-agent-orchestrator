@@ -5,6 +5,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { STACK_MANIFESTS } from './engine/walk-stack-fixtures';
+import { stackScenario } from './engine/walk-stack-scenarios';
 import { STACK_COMPACT_REVIEW_SCENARIOS, STACK_DEEP_REVIEW_SCENARIOS, STACK_REVIEW_FAMILIES,
     stackReviewDifferences, stackReviewExpectation, stackReviewResults, stackReviewRotation } from './engine/walk-stack-review-scenarios';
 import { walkRunPlan } from './engine/walk-plan';
@@ -72,8 +73,21 @@ test('review expectations use shared rule bounds: small DELTA, large FULL, unaff
     const lost = stackReviewExpectation(['delete-artifact:garda-agent-orchestrator/runtime/reviews/T-WALK-security-receipt.json'], { test: ['security'] });
     assert.deepEqual(lost.bounds.filter(bound => bound.repeats).map(bound => bound.lane), ['security', 'test']);
     assert.deepEqual(stackReviewExpectation(['reset-task']).modes.slice(4), ['code:FULL', 'security:FULL', 'refactor:FULL', 'test:FULL']);
-    assert.equal(STACK_DEEP_REVIEW_SCENARIOS.find(scenario => scenario.id === 'deep-stack-unknown-quartz-lost-context')!.expectedModes.at(-1), 'test:FULL');
-    assert.match(STACK_DEEP_REVIEW_SCENARIOS.find(scenario => scenario.id === 'deep-stack-unknown-quartz-lost-receipt')!.expectedModes.at(-1)!, /DELTA/u);
+    // A recorded review's lost context is a derived lane file: a repeat is permitted (FULL only) but never required.
+    const context = stackReviewExpectation(['delete-artifact:garda-agent-orchestrator/runtime/reviews/T-WALK-test-review-context.json'], {}, undefined, 'required');
+    assert.deepEqual(context.modes, ['code:FULL', 'security:FULL', 'refactor:FULL', 'test:FULL']);
+    assert.deepEqual(context.bounds.filter(bound => bound.repeats).map(bound => [bound.lane, bound.required, bound.modes.join('|')]), [['test', 0, 'FULL|DELTA']]);
+    const deep = (id: string) => STACK_DEEP_REVIEW_SCENARIOS.find(scenario => scenario.id === 'deep-stack-unknown-quartz-' + id)!;
+    const quartz = stackScenario(STACK_MANIFESTS.find(manifest => manifest.id === 'unknown-quartz')!, 8, 'generic');
+    for (const family of ['lost-context', 'corrupt-context']) {
+        assert.deepEqual(deep(family).expectedModes, quartz.expectedModes, family);
+        assert.equal(deep(family).expectedReviews.test, 1, family);
+    }
+    // Lost or corrupt recorded evidence (receipt, report) still requires exactly one test repeat, in either mode.
+    for (const family of ['lost-receipt', 'corrupt-receipt', 'lost-report', 'corrupt-report']) {
+        assert.equal(deep(family).expectedReviews.test, 2, family);
+        assert.match(deep(family).expectedModes.at(-1)!, /^test:FULL\|test:DELTA$/u, family);
+    }
 });
 
 test('Rust compact reviews retain API and add performance only for the large edit', () => {

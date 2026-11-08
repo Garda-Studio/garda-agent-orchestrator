@@ -23,6 +23,18 @@ export interface WalkPlan {
     timeoutMs: number;
 }
 
+/**
+ * GARDA_SYNTHETIC_REVIEW_STACKS: `all` (every known stack), `seeded` (the default seeded rotation of three known stacks,
+ * plus unknown-quartz and permanent pairs, also at full), or a number N (3..18; deep families at sweep only).
+ */
+export function reviewStackCount(value: string | undefined): number {
+    return value === 'all' ? 18 : value === 'seeded' || value === undefined ? 3 : Number(value);
+}
+/** Deep review families run at full only on explicit request; sweep always runs its rotation. */
+export function deepReviewFamiliesAtFull(value: string | undefined): boolean {
+    return value === 'all' || value === 'seeded';
+}
+
 /** One selection can share checkpoint controls across several whole disturbance kinds. */
 export function matchesDisturbanceSelection(selection: string | null, kinds: readonly string[]): boolean {
     return !selection || kinds.some(kind => selection.split(',').includes(kind));
@@ -45,10 +57,10 @@ export function walkRunPlan(env: NodeJS.ProcessEnv, scenarioIds: readonly string
     if (disturbance && !/^[a-z][a-z-]*(?:,[a-z][a-z-]*)*$/u.test(disturbance)) throw new Error('Invalid GARDA_SYNTHETIC_WALK_DISTURBANCE: ' + disturbance);
     // A disturbance selection walks only the sweep baselines and its variants, not the scenario families.
     const reviewStacks = env.GARDA_SYNTHETIC_REVIEW_STACKS ?? '3';
-    const reviewRotation = stackReviewRotation(Number(env.GARDA_SYNTHETIC_SEED ?? 0x6a726461), reviewStacks === 'all' ? 18 : Number(reviewStacks));
+    const reviewRotation = stackReviewRotation(Number(env.GARDA_SYNTHETIC_SEED ?? 0x6a726461), reviewStackCount(reviewStacks));
     const deepIds = reviewRotation.families.flatMap(family => family.scenarios);
     const selected = scenarioIds.filter(id => only ? only.includes(id)
-        : !disturbance && (id.startsWith('deep-stack-') ? (level === 'sweep' || reviewStacks === 'all' && level === 'full') && deepIds.includes(id)
+        : !disturbance && (id.startsWith('deep-stack-') ? (level === 'sweep' || deepReviewFamiliesAtFull(reviewStacks) && level === 'full') && deepIds.includes(id)
             : level !== 'sample' || SAMPLE_WALK_SCENARIOS.includes(id)));
     return { level, jobs, only, disturbance, scenarioIds: selected,
         reviewRotation,

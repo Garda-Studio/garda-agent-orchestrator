@@ -66,8 +66,10 @@ export async function runReferenceStand(options: ReferenceOptions): Promise<bool
     const level = options.action === 'sample' || options.action === 'timing' ? 'short' : options.action;
     const shard = parseStandShard(options.shard), ci = process.env.GITHUB_ACTIONS === 'true';
     if (shard && (options.action === 'timing' || options['step-timing'])) throw new Error('Shards cannot measure step timing');
-    if (options['review-stacks'] && !['rotation', 'all'].includes(options['review-stacks'])) throw new Error('review-stacks must be rotation or all');
-    if (options['review-stacks']) process.env.GARDA_SYNTHETIC_REVIEW_STACKS = options['review-stacks'] === 'all' ? 'all' : '3';
+    // rotation: local default (full has compact cases, sweep the seeded rotation); seeded: the seeded rotation also at full;
+    // all: every deep family on every stack at full and sweep.
+    if (options['review-stacks'] && !['rotation', 'seeded', 'all'].includes(options['review-stacks'])) throw new Error('review-stacks must be rotation, seeded or all');
+    if (options['review-stacks']) process.env.GARDA_SYNTHETIC_REVIEW_STACKS = options['review-stacks'] === 'rotation' ? '3' : options['review-stacks'];
     if (options.provider && !['Codex', 'Claude'].includes(options.provider)) throw new Error('provider must be Codex or Claude');
     if (options.provider) process.env.GARDA_SYNTHETIC_WALK_PROVIDER = options.provider;
     options.only ??= process.env.GARDA_SYNTHETIC_WALK_ONLY;

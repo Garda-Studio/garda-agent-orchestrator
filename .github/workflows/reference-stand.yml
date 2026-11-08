@@ -9,8 +9,13 @@ on:
         options: [full, sweep]
         default: full
         required: true
-      shards:
-        description: Shards per OS (1..128)
+      linux_shards:
+        description: Linux shards (1..128)
+        type: number
+        default: 10
+        required: true
+      windows_shards:
+        description: Windows shards (1..128); Windows is about four times slower
         type: number
         default: 16
         required: true
@@ -25,11 +30,17 @@ on:
         options: [linux, windows, both]
         default: both
         required: true
-      review_stacks:
-        description: Deep stack review selection
+      linux_review_stacks:
+        description: Linux deep stack review selection
         type: choice
-        options: [rotation, all]
+        options: [rotation, seeded, all]
         default: all
+        required: true
+      windows_review_stacks:
+        description: Windows deep stack review selection (seeded = deep families on unknown-quartz plus three seeded stacks)
+        type: choice
+        options: [rotation, seeded, all]
+        default: seeded
         required: true
       provider:
         description: Synthetic provider identity
@@ -55,10 +66,12 @@ defaults:
 
 env:
   STAND_LEVEL: ${{ inputs.level }}
-  STAND_SHARDS: ${{ inputs.shards }}
+  STAND_LINUX_SHARDS: ${{ inputs.linux_shards }}
+  STAND_WINDOWS_SHARDS: ${{ inputs.windows_shards }}
   STAND_SEED: ${{ inputs.seed }}
   STAND_OS: ${{ inputs.os }}
-  STAND_REVIEW_STACKS: ${{ inputs.review_stacks }}
+  STAND_LINUX_REVIEW_STACKS: ${{ inputs.linux_review_stacks }}
+  STAND_WINDOWS_REVIEW_STACKS: ${{ inputs.windows_review_stacks }}
   STAND_PROVIDER: ${{ inputs.provider }}
   STAND_ONLY_SHARD: ${{ inputs.only_shard }}
 
@@ -116,6 +129,8 @@ jobs:
         continue-on-error: true
         env:
           STAND_SHARD: ${{ matrix.shard }}/${{ matrix.total }}
+          # Per OS: review logic is OS independent; the Windows default keeps the full level with the seeded deep rotation.
+          STAND_REVIEW_STACKS: ${{ matrix.review_stacks }}
         run: |
           node tests/node/synthetic/stand.cjs "$STAND_LEVEL" --shard "$STAND_SHARD" --jobs 2 \
             --seed "$STAND_SEED" --review-stacks "$STAND_REVIEW_STACKS" --provider "$STAND_PROVIDER" \
