@@ -56,6 +56,20 @@ export type {
 } from './project-memory-impact-types';
 export { routeProjectMemoryImpact } from './project-memory-impact-routing';
 
+/**
+ * Resolves whether lifecycle impact evidence is required and where it lives from workflow config only.
+ * Matches `required` and `artifact_path` of getProjectMemoryImpactLifecycleEvidence without reading memory documents.
+ */
+export function resolveProjectMemoryImpactArtifactRequirement(input: {
+    repoRoot: string;
+    taskId: string;
+    preflightPath?: string | null;
+}): { required: boolean; artifact_path: string; update_artifact_path: string } {
+    const runtime = resolveProjectMemoryRuntime(input.repoRoot, input.taskId, input);
+    return { required: runtime.required, artifact_path: normalizePath(runtime.artifactPath),
+        update_artifact_path: normalizePath(runtime.updateArtifactPath) };
+}
+
 export function getProjectMemoryImpactLifecycleEvidence(input: {
     repoRoot: string;
     taskId: string;

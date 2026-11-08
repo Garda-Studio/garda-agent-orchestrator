@@ -156,7 +156,9 @@ import {
     isOrchestratorSourceCheckout
 } from '../protected-control-plane/protected-control-plane';
 import {
-    getProjectMemoryImpactLifecycleEvidence
+    getProjectMemoryImpactLifecycleEvidence,
+    resolveProjectMemoryImpactArtifactRequirement,
+    type ProjectMemoryImpactLifecycleEvidence
 } from '../project-memory-impact/project-memory-impact';
 import { getCurrentNoOpEventSha256, getNoOpEvidence } from '../task-mode/no-op';
 import {
@@ -448,6 +450,13 @@ const CLOSED_CYCLE_REVIEW_PHASE_GATES: ReadonlySet<string> = new Set([
 ]);
 /** Gates that verify the startup evidence files (handshake and shell smoke) before they act. */
 const STARTUP_EVIDENCE_VERIFYING_GATES: ReadonlySet<string> = new Set(['classify-change', 'compile-gate', 'completion-gate']);
+/**
+ * Early refusals that hand the agent away from this task's lifecycle. Like the pre-config workflow-config refusal,
+ * they carry no project-memory summary. The audit still validates existing impact evidence.
+ */
+const PROJECT_MEMORY_SUMMARY_FREE_GATES: ReadonlySet<string> = new Set([
+    'task-id-casing', 'workflow-config-validation', 'split-required-latch', 'child-task'
+]);
 export type { NextStepQualityChecklistSummary } from './next-step-quality-checklist-readiness';
 import {
     buildDocImpactCommandPlan,
@@ -3171,15 +3180,34 @@ export function resolveNextStepDecisionRoute(
             ? 'Task test validation is mandatory because the effective workflow config enables it.'
             : 'Task test validation is disabled in the effective workflow config.')
     };
-    const projectMemoryEvidence = getProjectMemoryImpactLifecycleEvidence({
+    // Assessing project memory reads every live and template memory document. Only routes that report the summary
+    // (or route closeout on the evidence) build it, once per invocation and inside the same read observation.
+    const projectMemoryImpactArtifact = resolveProjectMemoryImpactArtifactRequirement({
         repoRoot,
         taskId,
         preflightPath
     });
-    const projectMemorySummary = buildProjectMemoryNextStepSummary(repoRoot, projectMemoryEvidence, {
-        taskId,
-        preflightPath
-    });
+    let projectMemoryEvidence: ProjectMemoryImpactLifecycleEvidence | undefined;
+    const readProjectMemoryEvidence = (): ProjectMemoryImpactLifecycleEvidence => {
+        if (!projectMemoryEvidence) {
+            projectMemoryEvidence = getProjectMemoryImpactLifecycleEvidence({
+                repoRoot,
+                taskId,
+                preflightPath
+            });
+        }
+        return projectMemoryEvidence;
+    };
+    let projectMemorySummary: NextStepProjectMemorySummary | undefined;
+    const readProjectMemorySummary = (): NextStepProjectMemorySummary => {
+        if (!projectMemorySummary) {
+            projectMemorySummary = buildProjectMemoryNextStepSummary(repoRoot, readProjectMemoryEvidence(), {
+                taskId,
+                preflightPath
+            });
+        }
+        return projectMemorySummary;
+    };
     const taskQueueFollowUpFingerprintIndex = buildTaskQueueFollowUpFingerprintIndex(taskEntries, taskId);
     const reviewStates = requiredReviewTypes.map((reviewType) => (
         readReviewArtifactState(
@@ -3344,7 +3372,7 @@ export function resolveNextStepDecisionRoute(
         repoRoot,
         buildNextStepCoreArtifactSpecs(
             readinessArtifacts,
-            projectMemoryEvidence.required ? projectMemoryEvidence.artifact_path : null
+            projectMemoryImpactArtifact.required ? projectMemoryImpactArtifact.artifact_path : null
         )
     );
     const filteredMissingArtifacts = filterNotRequiredCoreMissingArtifacts(coreArtifacts.missing, {
@@ -3392,7 +3420,6 @@ export function resolveNextStepDecisionRoute(
         missingArtifacts: filteredMissingArtifacts,
         presentArtifacts: coreArtifacts.present,
         fullSuite: fullSuiteSummary,
-        projectMemory: projectMemorySummary,
         review: reviewSummary,
         profile: profileSummary,
         markdownWorkingPlan,
@@ -3407,11 +3434,16 @@ export function resolveNextStepDecisionRoute(
         warnings: [] as string[],
         sourceRuntimeStaleness
     };
+    const buildRouteResult = (params: Omit<Parameters<typeof buildResult>[0], 'projectMemory'>): NextStepResult => buildResult({
+        ...params,
+        projectMemory: params.nextGate !== null && PROJECT_MEMORY_SUMMARY_FREE_GATES.has(params.nextGate)
+            ? null : readProjectMemorySummary()
+    });
     // No gate can append to a timeline that fails integrity, so every later route (effects included) would repeat.
     const timelineIntegrityRoute = summary.integrity_status === 'FAILED'
         ? readTaskTimelineIntegrityRoute(taskEventsPath, taskId, cliPrefix) : null;
     if (timelineIntegrityRoute) {
-        return buildResult({ ...resultBase, ...timelineIntegrityRoute });
+        return buildRouteResult({ ...resultBase, ...timelineIntegrityRoute });
     }
     const initialEffectRoute = buildPendingNextStepEffectRoute({
         effects,
@@ -3422,7 +3454,7 @@ export function resolveNextStepDecisionRoute(
         cliPrefix
     });
     if (initialEffectRoute) {
-        return buildResult({
+        return buildRouteResult({
             ...resultBase,
             status: initialEffectRoute.status,
             nextGate: initialEffectRoute.nextGate,
@@ -3432,7 +3464,7 @@ export function resolveNextStepDecisionRoute(
         });
     }
     if (contextRecoveryScheduled) {
-        return buildResult({ ...resultBase, status: 'BLOCKED', nextGate: 'next-step',
+        return buildRouteResult({ ...resultBase, status: 'BLOCKED', nextGate: 'next-step',
             title: 'Recheck the restored review context.', reason: 'The guarded recovery is ready to publish.',
             commands: [buildCommand('Rerun next-step', navigatorCommand)] });
     }
@@ -3524,7 +3556,7 @@ export function resolveNextStepDecisionRoute(
         overrides: { qualityChecklist?: NextStepQualityChecklistSummary | null } = {}
     ): NextStepResult => {
         const route = lostStartupEvidenceRoute(closedReviewCycleRoute(candidate));
-        return buildResult({
+        return buildRouteResult({
         ...resultBase,
         status: route.status,
         nextGate: route.nextGate,
@@ -6294,6 +6326,7 @@ export function resolveNextStepDecisionRoute(
         repoRoot,
         effectivePreflightWorkspaceReadiness.acceptedDocsOnlyDeltaFiles || []
     );
+    const closeoutProjectMemoryEvidence = readProjectMemoryEvidence();
     const postReviewLifecycleDecisionRoute = resolvePostReviewLifecycleDecisionRouteFromState({
         repoRoot,
         eventsRoot,
@@ -6331,19 +6364,19 @@ export function resolveNextStepDecisionRoute(
                     selectionRouteOptions.testSelectionCommand) : null),
             fullSuiteTimeoutForecastLine,
             fullSuiteCommand,
-            projectMemoryRequired: projectMemoryEvidence.required,
+            projectMemoryRequired: closeoutProjectMemoryEvidence.required,
             projectMemoryEvidenceCurrent: isProjectMemoryEvidenceCurrentForCloseout({
                 eventsRoot,
                 taskId,
                 docImpactPath,
-                evidenceCurrent: projectMemoryEvidence.evidence_status === 'CURRENT',
+                evidenceCurrent: closeoutProjectMemoryEvidence.evidence_status === 'CURRENT',
                 fullSuiteValidationEnabled: fullSuiteConfig.enabled,
                 timelineSnapshot: closeoutTimelineSnapshot
             }),
-            projectMemoryVisibleSummaryLine: projectMemoryEvidence.visible_summary_line,
-            projectMemoryAffectedMemoryFiles: projectMemoryEvidence.affected_memory_files,
-            projectMemoryViolations: projectMemoryEvidence.violations,
-            projectMemoryCommand: buildProjectMemoryImpactCommand(cliPrefix, taskId, preflightCommandPath, projectMemorySummary),
+            projectMemoryVisibleSummaryLine: closeoutProjectMemoryEvidence.visible_summary_line,
+            projectMemoryAffectedMemoryFiles: closeoutProjectMemoryEvidence.affected_memory_files,
+            projectMemoryViolations: closeoutProjectMemoryEvidence.violations,
+            projectMemoryCommand: buildProjectMemoryImpactCommand(cliPrefix, taskId, preflightCommandPath, readProjectMemorySummary()),
             completionGatePassed: isGatePassed(summary, 'completion-gate'),
             completionCommand: buildCompletionGateCommand(repoRoot, cliPrefix, taskId, preflightCommandPath, taskModePath)
         }
@@ -6357,7 +6390,7 @@ export function resolveNextStepDecisionRoute(
         throw new Error('Post-review lifecycle decision route is required.');
     }
     const postReviewDecision = lostStartupEvidenceRoute(selectedPostReviewDecision);
-    return buildResult({
+    return buildRouteResult({
         ...resultBase,
         status: postReviewDecision.status,
         nextGate: postReviewDecision.nextGate,
