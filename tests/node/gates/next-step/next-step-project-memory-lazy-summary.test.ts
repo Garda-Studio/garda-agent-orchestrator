@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import { PROJECT_MEMORY_REQUIRED_FILE_NAMES } from '../../../../src/core/project-memory';
-import { getProjectMemoryImpactLifecycleEvidence, resolveProjectMemoryImpactArtifactRequirement } from '../../../../src/gates/project-memory-impact/project-memory-impact';
+import { createProjectMemoryImpactLifecycleReader, getProjectMemoryImpactLifecycleEvidence, resolveProjectMemoryImpactArtifactRequirement } from '../../../../src/gates/project-memory-impact/project-memory-impact';
 import { buildProjectMemoryNextStepSummary } from '../../../../src/gates/next-step/next-step-doc-closeout-readiness';
 import {
     ALL_REVIEW_FLAGS,
@@ -280,4 +280,15 @@ describe('navigation audit project-memory evidence acquisition', () => {
             fs.writeFileSync(artifact, '{}');
         }), /Invocation file observation changed|Invocation .*changed/u);
     });
+});
+
+it('a lazy lifecycle reader rejects workflow changes before its invocation returns', () => {
+    const repoRoot = makeTempRepo();
+    writeWorkflowConfig(repoRoot, false);
+    assert.throws(() => withInvocationReadObservation(() => {
+        const reader = createProjectMemoryImpactLifecycleReader({ repoRoot, taskId: TASK_ID });
+        assert.equal(reader.required, false);
+        writeWorkflowConfig(repoRoot, true);
+        reader.read();
+    }), /Invocation file observation changed/u);
 });

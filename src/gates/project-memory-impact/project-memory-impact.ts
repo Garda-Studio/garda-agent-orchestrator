@@ -22,7 +22,8 @@ import {
 } from './project-memory-impact-routing';
 import {
     normalizeMaintenanceMode,
-    resolveProjectMemoryRuntime
+    resolveProjectMemoryRuntime,
+    type ProjectMemoryImpactRuntime
 } from './project-memory-impact-runtime';
 import {
     buildUpdateEvidence,
@@ -70,15 +71,32 @@ export function resolveProjectMemoryImpactArtifactRequirement(input: {
         update_artifact_path: normalizePath(runtime.updateArtifactPath) };
 }
 
-export function getProjectMemoryImpactLifecycleEvidence(input: {
+type ProjectMemoryLifecycleInput = {
     repoRoot: string;
     taskId: string;
     preflightPath?: string | null;
     changedFiles?: string[];
     artifactPath?: string | null;
     updateArtifactPath?: string | null;
-}): ProjectMemoryImpactLifecycleEvidence {
+};
+
+/** A task audit resolves config once, then assesses evidence only if its route needs it. */
+export function createProjectMemoryImpactLifecycleReader(input: ProjectMemoryLifecycleInput): {
+    required: boolean; artifact_path: string; update_artifact_path: string;
+    read: () => ProjectMemoryImpactLifecycleEvidence;
+} {
     const runtime = resolveProjectMemoryRuntime(input.repoRoot, input.taskId, input);
+    return { required: runtime.required, artifact_path: normalizePath(runtime.artifactPath),
+        update_artifact_path: normalizePath(runtime.updateArtifactPath),
+        read: () => readProjectMemoryImpactLifecycleEvidence(input, runtime) };
+}
+
+export function getProjectMemoryImpactLifecycleEvidence(input: ProjectMemoryLifecycleInput): ProjectMemoryImpactLifecycleEvidence {
+    return readProjectMemoryImpactLifecycleEvidence(input, resolveProjectMemoryRuntime(input.repoRoot, input.taskId, input));
+}
+
+function readProjectMemoryImpactLifecycleEvidence(input: ProjectMemoryLifecycleInput,
+    runtime: ProjectMemoryImpactRuntime): ProjectMemoryImpactLifecycleEvidence {
     if (!runtime.required) {
         const status = runtime.mode === 'off' ? 'OFF' : null;
         return {

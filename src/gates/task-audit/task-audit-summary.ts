@@ -38,8 +38,7 @@ import {
 } from '../full-suite/full-suite-validation';
 import {
     PROJECT_MEMORY_IMPACT_ASSESSED_EVENT,
-    getProjectMemoryImpactLifecycleEvidence,
-    resolveProjectMemoryImpactArtifactRequirement
+    createProjectMemoryImpactLifecycleReader
 } from '../project-memory-impact';
 import {
     loadReviewExecutionPolicyConfig,
@@ -516,12 +515,10 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
     const fullSuiteValidationRequiredForLifecycle = fullSuiteValidationEnabled
         && !isFullSuiteNotRequiredForZeroDiffNoReviewableScope(preflightForLifecycle || {});
     const compileGateRequiredForLifecycle = !auditedNoOpLifecycle;
-    const projectMemoryImpactArtifact = resolveProjectMemoryImpactArtifactRequirement({
+    const projectMemoryImpactArtifact = createProjectMemoryImpactLifecycleReader({
         repoRoot, taskId: safeTaskId, preflightPath: path.join(reviewsRoot, `${safeTaskId}-preflight.json`)
     });
-    const readProjectMemoryImpactEvidence = reportValue('project-memory-impact', () => getProjectMemoryImpactLifecycleEvidence({
-        repoRoot, taskId: safeTaskId, preflightPath: path.join(reviewsRoot, `${safeTaskId}-preflight.json`)
-    }));
+    const readProjectMemoryImpactEvidence = reportValue('project-memory-impact', projectMemoryImpactArtifact.read);
     const hasCurrentProjectMemoryImpactEvent = hasCurrentCycleProjectMemoryImpactEvent(lifecycleEvents, currentCycle, repoRoot);
     const lifecycleQuery = navigationQueryForEvents(lifecycleEvents);
     const hasCompletionPassEvent = lifecycleQuery?.ordered
