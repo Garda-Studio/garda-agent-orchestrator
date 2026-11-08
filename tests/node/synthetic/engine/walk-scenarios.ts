@@ -1,3 +1,4 @@
+import { NATIVE_RECOVERY_WALK_SCENARIOS } from './walk-native-recovery-scenarios';
 import { UNKNOWN_STACK_CONTRACT_SCENARIOS } from './walk-unknown-stack-contract';
 import { STACK_WALK_SCENARIOS, STACK_REVIEW_VARIANTS } from './walk-stack-scenarios';
 import type { WalkEdit, WalkScenario } from './navigator-walk';
@@ -60,6 +61,7 @@ export const WALK_SCENARIOS: readonly WalkScenario[] = [
     ...EVIDENCE_EDGE_WALK_SCENARIOS,
     ...REUSE_COVERAGE_WALK_SCENARIOS,
     ...ROUTE_CLOSURE_WALK_SCENARIOS,
+    ...NATIVE_RECOVERY_WALK_SCENARIOS,
     // These are invalid operator inputs, not fabricated gate-owned lifecycle evidence. The routing
     // contract requires an exact repair handoff before any lifecycle command may execute.
     ...[
@@ -142,6 +144,14 @@ export const WALK_SCENARIOS: readonly WalkScenario[] = [
     },
     ...['db', 'security', 'refactor', 'api', 'performance', 'infra', 'dependency'].map((lane): WalkScenario => ({
         id: lane + '-failed-small-production-fix', edits: BASE_EDITS, requiredLanes: [lane],
+        // API was absent from the later task-selection calibration. Keep the original route budgets;
+        // name these two independently measured fixture input states instead of widening every task.
+        get counterState() {
+            if (lane !== 'api') return undefined;
+            const source = path.join(process.cwd(), SOURCE_FIX.path);
+            return fs.existsSync(source) && fs.readFileSync(source, 'utf8').includes(SOURCE_FIX.append!)
+                ? 'native-api-selected-remediation' : 'native-api-selected-initial';
+        },
         failures: { [lane]: 1 }, fix: [SOURCE_FIX],
         expectedReviews: { code: 2, [lane]: 2, test: 1 },
         expectedModes: ['code:FULL', lane + ':FULL', 'code:DELTA', lane + ':DELTA', 'test:FULL']

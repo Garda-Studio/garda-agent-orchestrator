@@ -24,7 +24,7 @@ function repairScenario(escapeChildScope = false, failParentValidation = false):
     return {
         ...timeout, id: 'coverage-full-suite-' + (escapeChildScope ? 'child-scope-escape' : 'wip-restoration'), counterState: 'task-local-full-suite-child-tree',
         expectedBlockedGate: undefined, expectedGuidance: undefined,
-        expectedGates: ['restore-full-suite-repair-wip', 'parent-audit'],
+        expectedGates: ['child-task', 'restore-full-suite-repair-wip', 'parent-audit'],
         expectedReviews: { code: childFiles.length + 1, security: childFiles.length, performance: childFiles.length, test: childFiles.length + 1 },
         expectedModes: [...childFiles.flatMap(() => LANES.map(lane => lane + ':FULL')), 'code:FULL', 'test:FULL'],
         ...(escapeChildScope ? {
@@ -42,6 +42,7 @@ function repairScenario(escapeChildScope = false, failParentValidation = false):
         // only lowers the limit for its own blocking test; inheriting it here left a passing command and no repair tree.
         configure: configureSuiteTimeout,
         inspectTask: () => currentTask,
+
         get fixture() { return currentTask === TASK ? NODE_WALK_FIXTURE : childFixture; },
         get taskTitle() { return currentTask === TASK ? 'Change the status renderer' : 'tests/timeout-repair.test.cjs verifies the terminating command in scripts/full-suite-check.cjs'; },
         get selectionTargets() { return currentTask === TASK ? ['tests/app.test.ts'] : ['tests/timeout-repair.test.cjs']; },
@@ -85,7 +86,7 @@ function repairScenario(escapeChildScope = false, failParentValidation = false):
                     if (fs.readFileSync(path.join(root, 'src/app.ts'), 'utf8').includes('// coverage family')) {
                         throw new Error('Native timeout materialization did not suspend parent WIP.');
                     }
-                    materialized = true; currentTask = TASK + '-F1';
+                    materialized = true; // Observe the native parent handoff before following the child.
                 } else if (!restored && last?.gate === 'restore-full-suite-repair-wip' && last.exitCode === 0) {
                     const args = splitCommandLine(last.command!).filter(arg => arg !== '--dry-run');
                     await run(args.slice(args.indexOf('gate') + 1));
@@ -116,6 +117,10 @@ function repairScenario(escapeChildScope = false, failParentValidation = false):
             }
         },
         act: async (root, gate) => {
+            if (gate === 'child-task' && currentTask === TASK && materialized && !restored) {
+                currentTask = TASK + '-F1';
+                return true;
+            }
             if (gate !== 'implementation' || currentTask === TASK || implemented.has(currentTask)) return false;
             const childIndex = currentTask.endsWith('F1') ? 0 : 1;
             fs.writeFileSync(path.join(root, CHILD_FILES[childIndex]), childIndex === 0

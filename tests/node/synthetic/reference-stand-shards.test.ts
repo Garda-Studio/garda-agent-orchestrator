@@ -223,10 +223,18 @@ test('merge refuses missing, duplicate, mixed identity, omitted planned scenario
         assert.ok(!fs.existsSync(path.join(root, 'merged/summary.json')));
     });
 });
-test('Linux never inherits Windows budgets; CI timing cannot fail or pass timing acceptance', () => {
-    const root = path.resolve('.'), linux = platformCounterBaseline(root, 'linux');
-    assert.deepEqual(linux.routes, {}); assert.match(linux.provenance, /NEEDS_CALIBRATION/u);
-    assert.ok(Object.keys(platformCounterBaseline(root, 'win32').routes).length > 10);
+test('unmeasured platforms never inherit Windows budgets; CI timing cannot fail or pass timing acceptance', () => {
+    temporary(root => {
+        const directory = path.join(root, 'tests/node/synthetic');
+        fs.mkdirSync(directory, { recursive: true });
+        fs.writeFileSync(path.join(directory, 'walk-counter-baseline.json'), JSON.stringify({ schema: 1, routes: { sentinel: {} } }));
+        fs.writeFileSync(path.join(directory, 'walk-counter-platforms.json'), JSON.stringify({ schema: 1, platforms: {
+            linux: { status: 'NEEDS_CALIBRATION', evidence: 'Deliberately unmeasured unit fixture.', baseline: null }
+        } }));
+        const linux = platformCounterBaseline(root, 'linux');
+        assert.deepEqual(linux.routes, {}); assert.match(linux.provenance, /NEEDS_CALIBRATION/u);
+        assert.deepEqual(Object.keys(platformCounterBaseline(root, 'win32').routes), ['sentinel']);
+    });
     const walk = judgeWalk(results, [], 'full', true);
     const summary = buildStandSummary({ ...input, walk });
     assert.equal(summary.speed.step_timing, 'INCONCLUSIVE');

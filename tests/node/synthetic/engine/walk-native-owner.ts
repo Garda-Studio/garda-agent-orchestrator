@@ -1,3 +1,4 @@
+import { nativeOwnerClockOffset } from './walk-clock';
 import { spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -29,7 +30,7 @@ export class NativeWalkOwner {
         this.fullSuite = taskValidationGateName(argv[0]) === 'full-suite-validation';
         const { NODE_TEST_CONTEXT: _context, ...env } = process.env;
         // Match the existing fixture clock; no evidence timestamps are rewritten after publication.
-        const offset = Date.now() - (performance.timeOrigin + performance.now());
+        const offset = nativeOwnerClockOffset();
         this.child = spawn(process.execPath, [...inspect ? ['--inspect-brk=127.0.0.1:0'] : [],
             __filename, JSON.stringify(argv), String(offset)], {
             cwd: root, windowsHide: true, detached: process.platform !== 'win32', env,

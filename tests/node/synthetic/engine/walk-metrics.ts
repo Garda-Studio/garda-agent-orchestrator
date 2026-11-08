@@ -81,7 +81,7 @@ export function fileCounterKey(key: string): string {
  * every key whose counterIdentities aggregate can share a name with a workCounters counter (and therefore a budget).
  * Other raw keys (product visit/derivation/realpath counters) are diagnostics that no reducer consults.
  */
-const VERDICT_WORK_KEY = /^(?:process:|payload_read|file_hash:|file_probes|subprocess|root_chain_|timeline_|json_parse_verified_timeline_event|visit:verified_timeline_|visit:timeline_cloned_event)/u;
+const VERDICT_WORK_KEY = /^(?:process:|payload_read|file_hash:|file_probes|subprocess|root_chain_|timeline_|json_parse_verified_timeline_event|visit:verified_timeline_|visit:timeline_cloned_event|acl_probe:initial:)/u;
 export function isVerdictWorkKey(key: string): boolean { return VERDICT_WORK_KEY.test(key); }
 
 /**
@@ -140,7 +140,7 @@ export function subprocessTimeouts(step: WalkStep): Record<string, number> {
 
 /** Fixture roots are scenario scoped; within a scenario they are constant, so only the relative input remains. */
 export function normalizeCounterIdentity(raw: string): string {
-    return raw.replace(/^((?:file_hash|payload_read|timeline_[a-z_]+|json_parse_verified_timeline_event|visit:[a-z_]+):)(?:[A-Za-z]:)?[^:]*?garda-walk-[A-Za-z0-9]+[\\/]/u, '$1').replace(/\\/gu, '/');
+    return raw.replace(/^((?:file_hash|payload_read|acl_probe:(?:initial|final)|timeline_[a-z_]+|json_parse_verified_timeline_event|visit:[a-z_]+):)(?:[A-Za-z]:)?[^:]*?garda-walk-[A-Za-z0-9]+[\\/]/u, '$1').replace(/\\/gu, '/');
 }
 
 /** The raw inputs behind each aggregate counter: which files were hashed, which commands ran. */
@@ -160,8 +160,14 @@ export function counterIdentities(step: WalkStep): Record<string, Record<string,
         const timelineInputs = key === 'timeline_parse' || key === 'timeline_verify'
             ? Object.keys(measurement.work).filter(input => input.startsWith('timeline_capture:') && input.endsWith('.jsonl'))
                 .map(normalizeCounterIdentity).sort() : [];
+        // The principal query has identical argv for every protected path. Its authority inputs
+        // are the actual ACL subjects, not just the command digest (a parent/child handoff adds paths).
+        const aclInputs = aggregate === 'subprocess:powershell.exe'
+            ? Object.keys(measurement.work).filter(input => input.startsWith('acl_probe:initial:'))
+                .map(normalizeCounterIdentity).sort() : [];
         const identities = result[aggregate] ??= {}, identity = normalizeCounterIdentity(key)
-            + (timelineInputs.length ? ':' + JSON.stringify(timelineInputs) : '');
+            + (timelineInputs.length ? ':' + JSON.stringify(timelineInputs) : '')
+            + (aclInputs.length ? ':acl=' + JSON.stringify(aclInputs) : '');
         identities[identity] = (identities[identity] ?? 0) + count;
     }
     identitySnapshots.set(measurement, result);

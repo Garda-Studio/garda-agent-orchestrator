@@ -1,3 +1,5 @@
+import NATIVE_COUNTER_SHAPES from '../native-counter-input-shapes.json';
+import { WALK_CLOCK_OFFSET } from './walk-clock';
 import { isPlainRecord } from '../../../../src/core/records';
 import { observeStandOracle } from './stand-check-observation';
 import './walk-route-observer';
@@ -255,6 +257,7 @@ function writeTextFile(filePath: string, content: string): void {
 let clockOffsetMs = 0;
 const RealDate = Date;
 class ShiftedDate extends RealDate {
+    static get [WALK_CLOCK_OFFSET](): number { return clockOffsetMs; }
     constructor(...values: unknown[]) {
         if (values.length === 0) super(RealDate.now() + clockOffsetMs);
         else super(...values as [number]);
@@ -265,7 +268,7 @@ class ShiftedDate extends RealDate {
 }
 
 function withShiftedClock<T>(action: () => Promise<T>): Promise<T> {
-    globalThis.Date = ShiftedDate as DateConstructor;
+    globalThis.Date = ShiftedDate as unknown as DateConstructor;
     return action().finally(() => {
         globalThis.Date = RealDate;
         clockOffsetMs = 0;
@@ -581,9 +584,40 @@ export function isWalkEffectReinspection(error: unknown): boolean {
     return error instanceof NextStepEffectPlanStaleError;
 }
 
+/** Native v4 selectors/receipts add measured proof inputs. Existing budgets stay as the strict unadmitted fallback. */
+export function measuredNativeCounterState(admitted: string | undefined, events: WalkResult['events'], nativeBundlePrepared = false): string | undefined {
+    if (admitted?.startsWith('native-api-selected-')) return admitted;
+    const currentEntry = events.some(event => event.type === 'TASK_MODE_ENTERED'
+        && event.details.profile_policy_snapshot_required === true
+        && typeof event.details.profile_policy_snapshot_hash === 'string'
+        && /^[a-f0-9]{64}$/u.test(event.details.profile_policy_snapshot_hash));
+    let id: string;
+    if (admitted) id = 'native-v4-' + admitted;
+    else if (currentEntry) {
+        const preflight = [...events].reverse().find(event => event.type === 'PREFLIGHT_CLASSIFIED'
+            && isPlainRecord(event.details.required_reviews));
+        const lanes = preflight ? Object.entries(preflight.details.required_reviews as Record<string, unknown>)
+            .filter(([, value]) => value === true).map(([name]) => name).sort() : null;
+        id = 'native-v4-task--' + (lanes === null ? 'preflight-pending' : lanes.join('+') || 'no-reviews');
+    } else if (nativeBundlePrepared && !events.some(event => event.type === 'TASK_MODE_ENTERED')) id = 'native-v4-pre-entry';
+    else return admitted;
+    // The manifest lists independently measured input sets, never thresholds selected from observed work.
+    return NATIVE_COUNTER_SHAPES.shapes.some(shape => shape.id === id) ? id : admitted;
+}
+
 /** A fixture's calibration applies only after native admission, never from its scenario label alone. */
 export function admittedCounterState(state: string | undefined, events: WalkResult['events'], taskId = WALK_TASK_ID,
     parentEvents: WalkResult['events'] = [], declaredRecipeAdmitted = false): string | undefined {
+    if (state === 'native-api-selected-initial' || state === 'native-api-selected-remediation') {
+        const admitted = events.some(event => {
+            const required = event.details.required_reviews;
+            return event.type === 'PREFLIGHT_CLASSIFIED' && Number(event.details.changed_files_count) > 0
+                && isPlainRecord(required) && ['code', 'api', 'test'].every(lane => required[lane] === true)
+                && Object.values(required).filter(value => value === true).length === 3;
+        });
+        const restarted = events.some(event => event.type === 'REVIEW_CYCLE_RESTARTED');
+        return admitted ? restarted ? 'native-api-selected-remediation' : 'native-api-selected-initial' : undefined;
+    }
     if (state === 'stack-decomposition-planning') return taskId === WALK_TASK_ID && events.some(event =>
         event.type === 'TASK_MODE_ENTERED' && event.details.task_profile === 'strict'
         && typeof event.details.planned_source_visibility_sha256 === 'string'
@@ -942,18 +976,21 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
                     .replace('<provider-controller fail-closed availability: closed|stateless>', 'stateless');
             }
         }
-        const workspaceSha256 = hashWorkspace(repoRoot);
+        // A native Git refusal is the result under test. Stand bookkeeping must not ask the same
+        // broken Git operation again and hide that returned refusal behind a fixture exception.
+        const workspaceSha256 = result.next_gate === 'git-observation'
+            ? walkNonGitWorkspaceFingerprint(repoRoot) : hashWorkspace(repoRoot);
         const eventInspection = inspectWalkTaskEvents(repoRoot, taskId);
         const taskEventRecords = eventInspection.events;
         const taskEvents = taskEventRecords.length;
         const step: WalkStep = {
             index, taskId, gate: result.next_gate, status: result.status, command, navigatorMs: ms, commandMs: 0,
             exitCode: null, output: '', reason: result.reason || '', taskEvents, workspaceSha256, measurement,
-            counterState: admittedCounterState(context.scenario.counterState, taskEventRecords, taskId,
+            counterState: measuredNativeCounterState(admittedCounterState(context.scenario.counterState, taskEventRecords, taskId,
                 taskId !== WALK_TASK_ID && context.scenario.counterState?.endsWith('child-tree')
                     ? inspectWalkTaskEvents(repoRoot).events : [],
                 context.scenario.counterState?.startsWith('declared-recipe-')
-                    ? readProjectValidationAuthority(repoRoot) !== null : false),
+                    ? readProjectValidationAuthority(repoRoot) !== null : false), taskEventRecords, true),
             ...(eventInspection.error ? { eventReadError: eventInspection.error } : {}),
             ...(preparation.length ? { preparation } : {}),
             ...(diagnostic ? { diagnostic } : {})
