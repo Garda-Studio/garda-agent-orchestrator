@@ -132,6 +132,8 @@ export interface WalkScenario {
     /** Inspect a linked child after native parent preparation; commands retain their printed task identity. */
     inspectTask?: (steps: readonly WalkStep[]) => string;
     act?: (repoRoot: string, gate: string | null, steps: readonly WalkStep[], run: (argv: string[]) => Promise<void>) => Promise<boolean>;
+    /** The scenario executes one RED gate per declared invocation instead of the suggested single-command placeholder. */
+    agentExecutesRed?: boolean;
     /** Run a printed command in an externally controlled native owner instead of awaiting it in-process. */
     execute?: (repoRoot: string, step: WalkStep) => Promise<boolean>;
     /** Always stop external owners before removing their disposable repository, including on failure. */
@@ -400,6 +402,18 @@ async function runGate(gateArgv: string[]): Promise<{ exitCode: number; output: 
     } finally {
         process.exitCode = previousExitCode;
     }
+}
+
+/** Bind each target to the corresponding selected invocation, including a deliberate broad attempt. */
+export function walkTaskSelectionPlan(selected: string, targets: readonly string[], fixture: WalkFixtureDescriptor, taskId: string) {
+    const descriptor = inspectValidationCommand(selected, 'test', { allowConjunction: true }).descriptor;
+    if (!descriptor) throw new Error('Agent selected an invalid task command: ' + selected);
+    return { targets: targets.map(target => {
+        const own = fixture.taskTestInvocations?.findIndex(run => run.targets.includes(target)) ?? 0;
+        const invocation = own >= 0 && own < descriptor.invocations.length ? own : 0;
+        return { path: target, invocation, entrypoint: descriptor.invocations[invocation].executable,
+            reason: `${taskId}: this entrypoint verifies the declared task behavior for ${target}.` };
+    }), ...(fixture.taskTestSupport ? { support: fixture.taskTestSupport } : {}) };
 }
 
 function navigate(repoRoot: string, scenarioId: string, taskId = WALK_TASK_ID, prior: WalkStep[] = []): { result: ReturnType<typeof resolveNextStep>; ms: number; measurement: NextStepMeasurement | null; diagnostic?: DiagnosticRecord } {
@@ -859,7 +873,7 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
         const { result, ms, measurement, diagnostic } = navigation;
         context.scenario.inspectNavigation?.(result, steps);
         const launchCommand = result.commands.find((entry) => entry.command.includes('launch_artifact_path'))?.command;
-        let command = launchCommand ?? result.commands[0]?.command ?? null;
+        let command: string | null = launchCommand ?? result.commands[0]?.command ?? null;
         if (context.scenario.unreachableReviewer && result.next_gate === 'record-review-result'
             && result.reason.includes('If your reviewer cannot be reached')) {
             command = result.commands.find(entry => entry.command.includes('restart-review-cycle'))?.command ?? command;
@@ -874,6 +888,11 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
             const selection = result.commands.find(entry => entry.command.includes('workflow set') && (entry.command.includes('--task-test-command') || entry.command.includes('--full-suite-command')));
             if (selection) { command = selection.command; result.next_gate = 'task-test-selection'; }
         }
+        // Intermediate gates accept one command. Multi-invocation test-first scenarios run
+        // their RED cycle and later focused GREEN commands separately, recording every call.
+        const separateTestFirstRuns = context.scenario.agentExecutesRed
+            && ['test-first-expected-failure', 'run-intermediate-command', 'project-validation-evidence'].includes(String(result.next_gate));
+        if (separateTestFirstRuns) command = null;
         const lane = command ? argumentValue(command, '--review-type') : '';
         if (command) {
             const fixture = context.scenario.fixture ?? NODE_WALK_FIXTURE;
@@ -905,14 +924,7 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
                     args.push(...context.scenario.selectionTargets.flatMap(target => ['--focused-required-test-path', target]));
                 }
                 const targets = args.flatMap((arg, index) => arg === '--focused-required-test-path' ? [args[index + 1]] : []);
-                const descriptor = inspectValidationCommand(selected, 'test', { allowConjunction: true }).descriptor;
-                if (!descriptor) throw new Error('Agent selected an invalid task command: ' + selected);
-                const declaration = { targets: targets.map(target => {
-                    const own = fixture.taskTestInvocations?.findIndex(run => run.targets.includes(target)) ?? 0;
-                    const invocation = own >= 0 && own < descriptor.invocations.length ? own : 0;
-                    return { path: target, invocation, entrypoint: descriptor.invocations[invocation].executable,
-                        reason: `${taskId}: this entrypoint verifies the declared task behavior for ${target}.` };
-                }), ...(fixture.taskTestSupport ? { support: fixture.taskTestSupport } : {}) };
+                const declaration = walkTaskSelectionPlan(selected, targets, fixture, taskId);
                 args.push('--task-test-plan', JSON.stringify(declaration));
                 command = args.map(arg => JSON.stringify(arg)).join(' ');
             }
@@ -1097,7 +1109,14 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
             if (isDeadEnd(result)) return { outcome: 'dead_end', detail: result.next_gate + ': ' + result.reason };
             const action = await captureArtifactReads(repoRoot, () => actWithoutGate(context, result));
             step.reads = action.reads;
-            if (action.value) continue;
+            if (action.value) {
+                if (separateTestFirstRuns) {
+                    step.exitCode = 0;
+                    step.output = result.next_gate === 'test-first-expected-failure'
+                        ? 'Executed each declared RED command separately.' : 'Executed each declared focused command separately.';
+                }
+                continue;
+            }
             if (injection && context.injected && result.status === 'BLOCKED' && hasHumanRecovery(result.reason)) return { outcome: 'blocked', detail: result.reason };
             return { outcome: 'agent_stuck', detail: result.next_gate + ': ' + result.reason + (step.output ? '\n' + step.output : '') };
         }

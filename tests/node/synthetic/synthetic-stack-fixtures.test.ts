@@ -10,9 +10,10 @@ import { inspectValidationCommand } from '../../../src/core/validation-command-c
 import { NODE_WALK_FIXTURE, seedWalkFixture, walkFixtureTemplateKey } from './engine/walk-fixture';
 import { STACK_MANIFESTS, STACK_FIXTURE_ROOT, stackInvocations, stackFixture, stackExecutionViolations,
     readStackExecutions, stackMatrixIdentity, stackSelectedCases, blockingStackObservations, STACK_COUNTER_STATE_IDS, type StackTaskPlan, type StackManifest, type StackMode } from './engine/walk-stack-fixtures';
-import { admittedCounterState } from './engine/navigator-walk';
+import { admittedCounterState, walkTaskSelectionPlan } from './engine/navigator-walk';
 import type { CounterBaseline } from './engine/walk-metrics';
-import { STACK_WALK_SCENARIOS, stackScenario, stackAdapterRegressions, applyStackEdits, stackSourceEdit } from './engine/walk-stack-scenarios';
+import { STACK_WALK_SCENARIOS, STACK_REVIEW_VARIANTS, stackScenario, stackAdapterRegressions, applyStackEdits, stackSourceEdit } from './engine/walk-stack-scenarios';
+import { COVERAGE_WALK_SCENARIOS } from './engine/walk-coverage-scenarios';
 import { UNKNOWN_STACK_CONTRACT_SCENARIOS, UNKNOWN_GATE_OBLIGATIONS } from './engine/walk-unknown-stack-contract';
 import { assertWalkResumeIdentity } from './engine/walk-run-store';
 
@@ -115,6 +116,72 @@ test('A3 selects two components, and both polyglot combinations require two tech
         assert.equal(run(root, second.technology, second.argv), 0);
         assert.deepEqual(stackExecutionViolations(root, plan), []);
     });
+});
+
+test('Vite broad attempt binds one real task target to each invocation and keeps both when narrowed', () => {
+    const manifest = STACK_MANIFESTS.find(item => item.id === 'vite-playwright')!;
+    const scenario = stackScenario(manifest, 6, 'generic');
+    const fixture = scenario.fixture!;
+    assert.equal(fixture.taskTestInvocations!.length, 2);
+    assert.deepEqual(scenario.selectionTargets, manifest.suites.map(suite => suite.target));
+    const descriptor = inspectValidationCommand(scenario.testSelectionCommand!, 'test', { allowConjunction: true }).descriptor!;
+    const plan = walkTaskSelectionPlan(scenario.testSelectionCommand!, scenario.selectionTargets!, fixture, 'T-WALK');
+    assert.equal(descriptor.invocations.length, 2);
+    for (const [index, invocation] of fixture.taskTestInvocations!.entries()) {
+        assert.deepEqual(plan.targets.filter(target => target.invocation === index).map(target => target.path), invocation.targets);
+        assert.ok(plan.targets.some(target => target.invocation === index));
+    }
+    assert.notEqual(fixture.taskTestCommand, fixture.projectTestCommand);
+});
+
+test('polyglot RED scenario executes each bound command separately before implementation', async () => {
+    for (const manifest of STACK_MANIFESTS.filter(item => item.id.startsWith('polyglot-'))) {
+        const scenario = stackScenario(manifest, 7, 'generic');
+        const calls: string[][] = [];
+        assert.equal(scenario.agentExecutesRed, true);
+        assert.equal(await scenario.act!('.', 'test-first-expected-failure', [], async argv => { calls.push(argv); }), true);
+        assert.equal(calls.length, 2);
+        for (const [index, argv] of calls.entries()) {
+            assert.ok(argv.includes('--expect-failure'));
+            const command = argv[argv.indexOf('--command') + 1];
+            assert.equal(command, scenario.fixture!.taskTestInvocations![index].command);
+            assert.ok(!command.includes(' && '));
+            const claims = argv.flatMap((value, i) => value === '--selected-case' ? [JSON.parse(argv[i + 1]).source] : []);
+            assert.deepEqual(claims, scenario.fixture!.taskTestInvocations![index].targets);
+        }
+    }
+});
+
+test('Rust contract paths add API to mixed tasks, while protected fixes reuse refactor', () => {
+    const rust = STACK_MANIFESTS.find(item => item.id === 'rust')!;
+    for (const archetype of [1, 3, 5, 6, 7, 8]) {
+        const scenario = stackScenario(rust, archetype, 'generic');
+        assert.ok(scenario.edits.some(edit => /contract[^/]*\.rs$/iu.test(edit.path)));
+        assert.equal(scenario.expectedReviews.api, 1);
+        assert.ok(scenario.expectedModes.includes('api:FULL'));
+    }
+    assert.deepEqual(stackScenario(rust, 2, 'generic').expectedModes, ['test:FULL']);
+    for (const scenario of STACK_REVIEW_VARIANTS.filter(item => item.id.endsWith('-protected-fix'))) {
+        assert.deepEqual(scenario.expectedReviews, { code: 2, security: 2, refactor: 1, test: 2 });
+        assert.deepEqual(scenario.expectedModes.slice(-3), ['code:DELTA', 'security:FULL', 'test:DELTA']);
+    }
+});
+
+test('timeout coverage selects a task test that remains running until the configured timeout', () => {
+    const scenario = COVERAGE_WALK_SCENARIOS.find(item => item.id === 'coverage-full-suite-timeout')!;
+    const fixture = scenario.fixture!;
+    assert.equal(scenario.testSelectionCommand, 'node tests/app.test.ts');
+    assert.notEqual(scenario.testSelectionCommand, fixture.projectTestCommand);
+    assert.deepEqual(scenario.selectionTargets, ['tests/app.test.ts']);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-task-timeout-'));
+    try {
+        seedWalkFixture(root, fixture);
+        // The walk similarly clears node:test's parent context before executing project commands.
+        const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+        const child = spawnSync(process.execPath, ['tests/app.test.ts'], { cwd: root, env, timeout: 1500, windowsHide: true, encoding: 'utf8' });
+        assert.equal((child.error as NodeJS.ErrnoException | undefined)?.code, 'ETIMEDOUT',
+            `status=${child.status} stdout=${child.stdout} stderr=${child.stderr}`);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('own failure requires a source repair, and opaque RED precedes implementation on unchanged tests', () => {

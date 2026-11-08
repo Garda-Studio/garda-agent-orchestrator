@@ -51,7 +51,10 @@ export function stackCommand(technology: StackTechnology, argv: readonly string[
 /** Polyglot tasks have one invocation per technology, with all its own target groups in that invocation. */
 export function stackInvocations(manifest: StackManifest, archetype: number): StackInvocation[] {
     if (archetype === 4) return [];
-    const suites = archetype === 3 || archetype === 8 || archetype === 9 || manifest.id.startsWith('polyglot-')
+    // A broad selection must bind at least one task target to every invocation, including
+    // stacks whose project command spans multiple tools (such as Vitest and Playwright).
+    const suites = archetype === 3 || archetype === 8 || archetype === 9
+        || archetype === 6 && manifest.technologies.length > 1 || manifest.id.startsWith('polyglot-')
         ? manifest.suites : manifest.suites.slice(0, 1);
     return manifest.technologies.flatMap(technology => {
         const targets = suites.filter(suite => suite.technology === technology.id).map(suite => suite.target);

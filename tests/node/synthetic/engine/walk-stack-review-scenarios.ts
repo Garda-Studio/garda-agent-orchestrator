@@ -12,23 +12,23 @@ import { mutateSweepFile, WRONG_GATES, WRONG_GATE_CHECKPOINTS, type ArtifactKind
 const BUNDLE = 'garda-agent-orchestrator';
 const REVIEWS = BUNDLE + '/runtime/reviews/';
 const LANES = ['code', 'security', 'refactor', 'test'];
-const INITIAL = LANES.map(lane => lane + ':FULL');
 export const STACK_REVIEW_FAMILIES = ['policy-change', 'review-edit', 'lost-receipt', 'corrupt-receipt',
     'lost-context', 'corrupt-context', 'lost-report', 'corrupt-report', 'report-correction',
     'wrong-gate', 'repeated-command', 'stale-lock', 'reset'] as const;
 export type StackReviewFamily = typeof STACK_REVIEW_FAMILIES[number];
 
 /** Canonical change roles feed the existing independent rule oracle, never the product's observed policy. */
-export function stackReviewExpectation(kinds: readonly string[], dependencies: EconomyFacts['dependencies'] = {}) {
+export function stackReviewExpectation(kinds: readonly string[], dependencies: EconomyFacts['dependencies'] = {}, lanes: readonly string[] = LANES) {
     const facts: EconomyFacts = { scope: [SWEEP_EDITS['edit-production'].path], dependencies,
-        reviews: LANES.map(lane => ({ lane, mode: 'FULL', launched: 0, completed: 1, recorded: 2 })) };
+        reviews: lanes.map(lane => ({ lane, mode: 'FULL', launched: 0, completed: 1, recorded: 2 })) };
     const bounds = reviewEconomyBound(3, kinds, facts);
     const repeat = bounds.filter(bound => bound.repeats).map(bound => bound.modes.map(mode => bound.lane + ':' + mode).join('|'));
-    return { bounds, modes: [...INITIAL, ...repeat] };
+    return { bounds, modes: [...lanes.map(lane => lane + ':FULL'), ...repeat] };
 }
 
 function expectations(modes: string[]) {
-    return { expectedModes: modes, expectedReviews: Object.fromEntries(LANES.map(lane =>
+    const lanes = [...new Set(modes.map(mode => mode.split(':')[0]))];
+    return { expectedModes: modes, expectedReviews: Object.fromEntries(lanes.map(lane =>
         [lane, modes.filter(mode => mode.startsWith(lane + ':')).length])) };
 }
 function recorded(steps: readonly WalkStep[], lane = 'test'): number {
@@ -57,12 +57,17 @@ function inspectSelectionMissing(root: string): void {
 export function stackCompactReviewScenario(manifest: StackManifest, family: 'review-edit' | 'lost-evidence' | 'reset-and-wrong-gate', auto = false): WalkScenario {
     const base = stackScenario(manifest, 8, auto && manifest.adapter ? 'auto' : 'generic');
     let phase = 0, executionFloor = 0, newEntryChecked = false;
-    const small = stackReviewExpectation(['edit-production']);
-    const large = stackReviewExpectation(['edit-production-large']);
+    const lanes = base.expectedModes.map(mode => mode.split(':')[0]);
+    const small = stackReviewExpectation(['edit-production'], {}, lanes);
+    const large = stackReviewExpectation(['edit-production-large'], {}, lanes);
     const dependencies = Object.fromEntries(REVIEW_LANES.map(lane => [lane, lane === 'test' ? ['security'] : []]));
-    const lost = stackReviewExpectation(['delete-artifact:' + REVIEWS + 'T-WALK-security-receipt.json'], dependencies);
-    const reset = stackReviewExpectation(['reset-task']);
-    const modes = family === 'review-edit' ? [...small.modes, ...large.modes.slice(INITIAL.length)]
+    const lost = stackReviewExpectation(['delete-artifact:' + REVIEWS + 'T-WALK-security-receipt.json'], dependencies, lanes);
+    const reset = stackReviewExpectation(['reset-task'], {}, lanes);
+    const largeRepeats = large.modes.slice(lanes.length);
+    // The 241-line source edit exceeds the 120-line API-change performance threshold;
+    // this is the first performance review, while unchanged API review is reused.
+    if (lanes.includes('api')) largeRepeats.splice(largeRepeats.findIndex(mode => mode.startsWith('test:')), 0, 'performance:FULL');
+    const modes = family === 'review-edit' ? [...small.modes, ...largeRepeats]
         : family === 'lost-evidence' ? lost.modes : reset.modes;
     const scenario: WalkScenario = { ...base, id: `stack-${manifest.id}-${family}`, ...expectations(modes),
         enforceReviewExpectations: true,
@@ -83,7 +88,7 @@ export function stackCompactReviewScenario(manifest: StackManifest, family: 'rev
             }
             if (!justRecorded(steps) || recorded(steps) !== phase + 1 || phase >= (family === 'review-edit' ? 2 : 1)) return;
             // The initial task, and then the small edit, must finish every required review before the next fault.
-            for (const lane of LANES) assert.equal(recorded(steps, lane), phase === 1 && ['code', 'test'].includes(lane) ? 2 : 1);
+            for (const lane of lanes) assert.equal(recorded(steps, lane), phase === 1 && ['code', 'test'].includes(lane) ? 2 : 1);
             executionFloor = readStackExecutions(root).length;
             if (family === 'review-edit') {
                 const suite = manifest.suites[0];
@@ -193,7 +198,8 @@ export function stackDeepReviewScenario(manifest: StackManifest, family: StackRe
     const artifactFamily = /^(?:lost|corrupt)-/u.test(family);
     const disturbance: SweepDisturbance = artifactFamily ? { kind: family.startsWith('lost-') ? 'delete-artifact' : 'corrupt-artifact',
         artifact: { path: targetPath, kind: artifactKind as ArtifactKind } } : fault;
-    const expected = stackReviewExpectation(artifactFamily ? ['delete-artifact:' + REVIEWS + 'T-WALK-test-receipt.json'] : []);
+    const expected = stackReviewExpectation(artifactFamily ? ['delete-artifact:' + REVIEWS + 'T-WALK-test-receipt.json'] : [], {},
+        base.expectedModes.map(mode => mode.split(':')[0]));
     // Lost context has no DELTA base (§6.2); receipt/report loss retains the shared oracle's mode alternatives.
     if (artifactFamily && artifactKind === 'context') expected.modes = expected.modes.map(mode => mode.includes('|') ? 'test:FULL' : mode);
     let fired = false;
@@ -235,7 +241,7 @@ export const STACK_DEEP_REVIEW_SCENARIOS = STACK_MANIFESTS.flatMap(manifest =>
                     ? 'build-review-context' : 'required-reviews-check';
             } else if (family === 'report-correction' && suffix === '-unreachable') {
                 scenario.unreachableReviewer = true;
-                Object.assign(scenario, expectations([...INITIAL, 'test:FULL']));
+                Object.assign(scenario, expectations([...base.expectedModes, 'test:FULL']));
             } else if (family === 'report-correction' && suffix) {
                 scenario.disturbances = [{ kind: suffix === '-invalid-shape' ? 'invalid-report-shape' : 'missing-report-semantics', lane: 'test' }];
             }

@@ -10,7 +10,7 @@ import { navigationQueryForEvents, navigationLatestEvent } from '../../gate-runt
 import { readInvocationVerifiedEventIndex } from '../../gate-runtime/timeline/task-events-integrity';
 import { selectVerifiedEvents, verifiedEventPosition } from '../../gate-runtime/timeline/task-verified-event-index';
 import { buildTaskTestSelectionCommand, resolveTestSelectionRoute, resolveOutOfScopeFullSuiteRoute, resolveTaskTestFailureRoute } from './next-step-full-suite-routing';
-import { withInvocationGitReadObservation } from '../../core/invocation-git-observation';
+import { InvocationGitObservationError, withInvocationGitReadObservation } from '../../core/invocation-git-observation';
 import { withInvocationReadObservation } from '../../core/invocation-read-observation';
 import { countNextStepWork, countNextStepArrayCopy, measureNextStepPhase, withNextStepMeasurement } from '../../core/next-step-measurement';
 import { formatInstalledBundleMaintenanceGuidance } from '../protected-control-plane/installed-bundle-guard';
@@ -29,6 +29,7 @@ import { isValidatedCompletionFinalizationFailure } from '../completion/completi
 import { findUnapprovedActiveImplementationOwners } from '../workspace/active-implementation-ownership';
 import { assertWorkflowTransactionReadable } from '../../core/workflow-transaction-state';
 import * as path from 'node:path';
+import { types } from 'node:util';
 
 import {
     LEGACY_REVIEW_EXECUTION_POLICY_MODE,
@@ -6416,10 +6417,55 @@ function resolveNextStepWithEffectController(
 function inspectNextStepEffects(options: NextStepPresentationOptions): {
     result: NextStepResult;
     plan: NextStepEffectPlan | null;
+    refused: boolean;
 } {
     const effects = createNextStepEffectPlanner();
-    const result = withInvocationGitReadObservation(() => withInvocationReadObservation(() => withTaskQueueReadSnapshot(() => resolveNextStepWithEffectController(options, effects))));
-    return { result, plan: effects.pendingPlan() };
+    try {
+        const result = withInvocationGitReadObservation(() => withInvocationReadObservation(() => withTaskQueueReadSnapshot(() => resolveNextStepWithEffectController(options, effects))));
+        return { result, plan: effects.pendingPlan(), refused: false };
+    } catch (error: unknown) {
+        let cause: unknown = error;
+        for (let depth = 0; depth < 8 && cause && typeof cause === 'object' && !types.isProxy(cause); depth++) {
+            if (cause instanceof InvocationGitObservationError) {
+                return { result: buildGitObservationRefusal(options, cause), plan: null, refused: true };
+            }
+            const descriptor = Object.getOwnPropertyDescriptor(cause, 'cause');
+            cause = descriptor && 'value' in descriptor ? descriptor.value : null;
+        }
+        throw error;
+    }
+}
+
+function buildGitObservationRefusal(options: NextStepPresentationOptions, error: InvocationGitObservationError): NextStepResult {
+    const repoRoot = path.resolve(options.repoRoot || '.');
+    const taskId = assertValidTaskId(options.taskId);
+    const display = (value: string): string => value.replace(/\\/gu, '/');
+    const cli = display(path.join(resolveBundleRootForNextStep(repoRoot), 'bin', 'garda.js'));
+    const command = `node ${quoteCommandValue(cli)} next-step ${quoteCommandValue(taskId)} --repo-root ${quoteCommandValue(display(repoRoot))}`
+        + (options.eventsRoot ? ` --events-root ${quoteCommandValue(display(options.eventsRoot))}` : '')
+        + (options.reviewsRoot ? ` --reviews-root ${quoteCommandValue(display(options.reviewsRoot))}` : '');
+    const unavailable = 'Unavailable until Git observations are authenticated.';
+    return buildResult({
+        taskId, navigatorCommand: command, status: 'BLOCKED', nextGate: 'git-observation',
+        title: 'Retry the Git observation before continuing.',
+        reason: `${error.message} Workspace authority and planned effects were not accepted. `
+            + 'Resolve the reported Git problem or wait for repository inputs to stabilize, then retry next-step.',
+        commands: [buildCommand('Retry next-step', command)],
+        missingArtifacts: [], presentArtifacts: [],
+        fullSuite: { enabled: null, command: null, placement: null, config_path: null,
+            config_source: 'unavailable_workflow_config', note: unavailable },
+        review: {
+            required_reviews: [], review_execution_policy_mode: LEGACY_REVIEW_EXECUTION_POLICY_MODE,
+            review_execution_policy_source: 'workflow_config_fallback', review_finding_policy_id: 'unavailable',
+            review_finding_policy_source: 'unavailable_git_observation',
+            review_finding_policy_actions: { critical: 'unavailable', high: 'unavailable', medium: 'unavailable',
+                low: 'unavailable', residual_risk: 'unavailable' },
+            launchable_review_types: [], blocked_review_lanes: [], failed_review_type: null,
+            next_review_type: null, blocked_review_dependencies: [], ordinary_doc_review_skips: [],
+            trust: null, trust_note: unavailable
+        },
+        auditStatus: 'INCOMPLETE', profile: null, warnings: [unavailable]
+    });
 }
 
 export function resolveNextStep(options: NextStepPresentationOptions): NextStepResult {
@@ -6434,6 +6480,7 @@ export function executeNextStepEffects(
     expectedPlanSha256: string
 ): NextStepResult {
     const inspected = inspectNextStepEffects(options);
+    if (inspected.refused) return inspected.result;
     assertNextStepEffectPlanHash(inspected.plan, expectedPlanSha256);
     const deferred: Array<() => unknown> = [];
     const effects = createNextStepEffectExecutor(inspected.plan, deferred);

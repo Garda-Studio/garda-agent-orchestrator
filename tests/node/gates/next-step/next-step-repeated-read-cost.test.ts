@@ -8,6 +8,7 @@ import { readInvocationPathObservation, observedInvocationValue, readInvocationT
 import { readNativeRealpath } from '../../../../src/core/paths';
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import { currentProcessOwnsReviewTransactionLock, resolveReviewTransactionLockPath, resolveCanonicalReviewsDirectoryPath, readCurrentReviewArtifactIndexEntry } from '../../../../src/gate-runtime/review/reviews-index';
+import { withReviewArtifactReadBarrier, writeReviewArtifactText } from '../../../../src/gate-runtime/review/review-artifacts';
 
 function fixture(t: TestContext) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-repeated-reads-'));
@@ -177,4 +178,105 @@ test('an owned lock heartbeat can advance without changing its generation', t =>
         fs.writeFileSync(owner, JSON.stringify({ ...metadata, heartbeat_at_utc: '2026-01-01T00:01:00Z' }));
         assert.equal(currentProcessOwnsReviewTransactionLock(reviews), true);
     });
+});
+
+
+test('nested and sequential barriers share one invocation generation and final check', t => {
+    const { reviews, owner } = fixture(t);
+    const run = (count: number) => measure(() => {
+        for (let index = 0; index < count; index++) {
+            withReviewArtifactReadBarrier(reviews, () => withReviewArtifactReadBarrier(reviews, () => undefined));
+        }
+    });
+    const single = run(1), repeated = run(6);
+    assert.ok((single.work['payload_read:' + owner] || 0) > 0, 'the generation locks must retain live owner checks');
+    assert.equal(repeated.work['payload_read:' + owner], single.work['payload_read:' + owner]);
+    assert.throws(() => withInvocationReadObservation(() => {
+        withReviewArtifactReadBarrier(reviews, () => undefined);
+        fs.writeFileSync(path.join(reviews, 'reviews-index.json'), '{"version":0}');
+        withReviewArtifactReadBarrier(reviews, () => undefined);
+    }), /Review artifact read snapshot was invalidated/u);
+});
+
+test('a stale shared generation cannot authorize an intervening publication', t => {
+    const { reviews } = fixture(t), target = path.join(reviews, 'T-READ-code.md');
+    let refused = false;
+    assert.throws(() => withInvocationReadObservation(() => withReviewArtifactReadBarrier(reviews, () => {
+        withReviewArtifactReadBarrier(reviews, () => undefined);
+        fs.writeFileSync(path.join(reviews, 'reviews-index.json'), '{"version":0}');
+        try { writeReviewArtifactText(target, 'must not publish'); }
+        catch (error: unknown) {
+            assert.match(String(error), /Review artifact read snapshot was invalidated/u);
+            refused = true;
+        }
+    })), /Review artifact read snapshot was invalidated/u);
+    assert.equal(refused, true);
+    assert.equal(fs.existsSync(target), false);
+});
+
+test('independent concurrent barriers still reject a changed generation', async t => {
+    const { reviews } = fixture(t);
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const first = withReviewArtifactReadBarrier(reviews, async () => { await hold; });
+    const second = withReviewArtifactReadBarrier(reviews, async () => { await hold; });
+    fs.writeFileSync(path.join(reviews, 'reviews-index.json'), '{"version":0}');
+    release();
+    await Promise.all([
+        assert.rejects(first, /Review artifact read snapshot was invalidated/u),
+        assert.rejects(second, /Review artifact read snapshot was invalidated/u)
+    ]);
+});
+
+test('a detached participant checks freshness after its invocation closes', async t => {
+    const { reviews } = fixture(t);
+    let release!: () => void, detached!: Promise<void>;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    withInvocationReadObservation(() => {
+        detached = withReviewArtifactReadBarrier(reviews, async () => { await hold; });
+    });
+    fs.writeFileSync(path.join(reviews, 'reviews-index.json'), '{"version":0}');
+    release();
+    await assert.rejects(detached, /Review artifact read snapshot was invalidated/u);
+});
+
+
+test('released invocation generations still guard writes against intervening changes', t => {
+    const { reviews } = fixture(t), target = path.join(reviews, 'T-READ-code.md');
+    let refused = false;
+    assert.throws(() => withInvocationReadObservation(() => {
+        withReviewArtifactReadBarrier(reviews, () => {
+            fs.writeFileSync(path.join(reviews, 'reviews-index.json'), '{"version":0}');
+        });
+        try { writeReviewArtifactText(target, 'must not publish'); }
+        catch (error: unknown) {
+            assert.match(String(error), /Review artifact read snapshot was invalidated/u);
+            refused = true;
+        }
+    }), /Review artifact read snapshot was invalidated/u);
+    assert.equal(refused, true);
+    assert.equal(fs.existsSync(target), false);
+});
+
+
+test('write authority resolves a retargeted review root live', t => {
+    const { root, reviews } = fixture(t);
+    const alias = path.join(root, 'review-alias'), replacement = path.join(root, 'other-reviews');
+    fs.mkdirSync(replacement);
+    try { fs.symlinkSync(reviews, alias, process.platform === 'win32' ? 'junction' : 'dir'); }
+    catch (error: unknown) { t.skip('Directory aliases unavailable: ' + String(error)); return; }
+    let refused = false;
+    assert.throws(() => withInvocationReadObservation(() => {
+        withReviewArtifactReadBarrier(alias, () => undefined);
+        if (process.platform === 'win32') fs.rmdirSync(alias);
+        else fs.unlinkSync(alias);
+        fs.symlinkSync(replacement, alias, process.platform === 'win32' ? 'junction' : 'dir');
+        try { writeReviewArtifactText(path.join(alias, 'T-READ-code.md'), 'must not publish'); }
+        catch (error: unknown) {
+            assert.match(String(error), /Review artifact read snapshot was invalidated/u);
+            refused = true;
+        }
+    }), /changed|invalidated/iu);
+    assert.equal(refused, true);
+    assert.equal(fs.existsSync(path.join(replacement, 'T-READ-code.md')), false);
 });

@@ -80,8 +80,14 @@ export function stackScenario(manifest: StackManifest, archetype: number, mode: 
     let narrow = false, repaired = false, implementedAfterRed = false;
     const sourceEdits = suites.map(suite => stackSourceEdit(suite, archetype));
     const testEdits = suites.map(suite => stackTestEdit(suite, archetype));
-    const ordinaryModes = archetype === 4 ? [] : archetype === 2 ? ['test:FULL'] : archetype === 8 || gateTour
-        ? ['code:FULL', 'security:FULL', 'refactor:FULL', 'test:FULL'] : ['code:FULL', 'test:FULL'];
+    // Contract-named Rust test files are an API surface under the review path policy.
+    // A test-only task suppresses domain reviews; mixed tasks retain them.
+    const apiContract = archetype !== 2 && archetype !== 4
+        && suites.some(suite => /contract[^/]*\.rs$/iu.test(suite.target));
+    const ordinaryModes = archetype === 4 ? [] : archetype === 2 ? ['test:FULL'] : [
+        'code:FULL', ...(archetype === 8 || gateTour ? ['security:FULL', 'refactor:FULL'] : []),
+        ...(apiContract ? ['api:FULL'] : []), 'test:FULL'
+    ];
     const ordinary: WalkScenario = {
         id: `stack-${manifest.id}-a${archetype}-${mode}`, fixture, taskTitle: task.criteria,
         ...([1, 6].includes(archetype) && STACK_COUNTER_STATE_IDS.has('stack-fixture-' + manifest.id + '-a1-a6')
@@ -94,6 +100,7 @@ export function stackScenario(manifest: StackManifest, archetype: number, mode: 
         ...(archetype === 8
             ? { counterState: manifest.id === 'cmake' ? 'stack-four-lane-cmake-task' : 'stack-four-lane-task' } : {}),
         taskNotes: `Acceptance: ${task.criteria}${archetype === 7 ? ' Test-first: expected-red.' : ''}`,
+        ...(archetype === 7 && invocations.length > 1 ? { agentExecutesRed: true } : {}),
         edits: archetype === 4 ? [{ path: 'docs/guide.md', append: 'Partner identity is checked before order totals are exposed.\n' }]
             : archetype === 2 || archetype === 7 ? testEdits : [...sourceEdits, ...testEdits],
         profile: archetype === 4 ? 'docs-only' : 'balanced',
@@ -208,8 +215,8 @@ export const STACK_REVIEW_VARIANTS: readonly WalkScenario[] = STACK_MANIFESTS.fi
             { ...base, id: base.id + '-protected-fix', failures: { test: 1 },
                 edits: [...base.edits, { path: 'security/partner-guard' + path.extname(suite.source), append: suite.comment + ' Partner authorization boundary\n' }],
                 fix: [{ path: 'security/partner-guard' + path.extname(suite.source), append: suite.comment + ' Reject replaced partner authority\n' }],
-                expectedReviews: { code: 2, security: 2, refactor: 2, test: 2 },
-                expectedModes: [...initial, 'code:DELTA', 'security:FULL', 'refactor:DELTA', 'test:DELTA'] },
+                expectedReviews: { code: 2, security: 2, refactor: 1, test: 2 },
+                expectedModes: [...initial, 'code:DELTA', 'security:FULL', 'test:DELTA'] },
             { ...base, id: base.id + '-scope-expansion', failures: { test: 1 },
                 fix: [{ path: 'components/new-partner/guard' + path.extname(suite.source), append: suite.comment + ' New partner guard source\n' }],
                 expectedReviews: { code: 2, security: 2, refactor: 2, test: 2 }, expectedModes: [...initial, ...initial] }

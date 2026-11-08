@@ -5,6 +5,13 @@ import { runGit } from '../../cli/commands/gate-test-helpers';
 import type { WalkScenario } from './navigator-walk';
 import { executeLegacyRed, legacyTaskFixture } from './walk-legacy-task-contract';
 
+const TIMEOUT_TASK_COMMAND = 'node tests/app.test.ts';
+const timeoutFixture = legacyTaskFixture(TIMEOUT_TASK_COMMAND);
+timeoutFixture.files = { ...timeoutFixture.files,
+    'tests/app.test.ts': 'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { readFileSync } from "node:fs";\n'
+        + 'test("status timeout", async () => { assert.match(readFileSync("src/app.ts", "utf8"), /return "ready"/); '
+        + 'await new Promise(resolve => setTimeout(resolve, 60000)); });\n' };
+
 const TASK = 'T-WALK';
 const BUNDLE = 'garda-agent-orchestrator';
 const EDITS = [{ path: 'src/app.ts', append: '// coverage family\n' }, { path: 'tests/app.test.ts', append: '// coverage family\n' }];
@@ -112,10 +119,16 @@ export const COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
                 expectedReviews: { code: 1, api: 1, test: 1 }, expectedModes: ['code:FULL', 'api:FULL', 'test:FULL'] } : {})
         })),
     handoff('full-suite-timeout', 'full-suite-timeout-repair-task', /one meaningful linked (?:repair|child) task/iu, {
+        fixture: timeoutFixture,
         selectionTargets: ['tests/app.test.ts'],
-        testSelectionCommand: 'node scripts/full-suite-check.cjs',
+        testSelectionCommand: TIMEOUT_TASK_COMMAND,
         expectedFailingGates: ['full-suite-validation'],
-        configure: configureSuiteTimeout
+        configure: root => {
+            const file = path.join(root, BUNDLE, 'live/config/workflow-config.json');
+            const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+            Object.assign(config.full_suite_validation, { timeout_ms: 1000, timeout_retry_count: 0 });
+            fs.writeFileSync(file, JSON.stringify(config));
+        }
     }),
     ...(['singular', 'unmaterialized', 'changed-scope'] as const).map(kind => handoff('repair-child-' + kind,
         kind === 'changed-scope' ? 'full-suite-repair-child-scope' : 'full-suite-repair-child-handoff',

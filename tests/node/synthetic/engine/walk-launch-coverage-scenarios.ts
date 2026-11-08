@@ -1,4 +1,5 @@
 import { splitCommandLine } from '../../../../src/core/command-line';
+import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -78,12 +79,15 @@ const scenarios: WalkScenario[] = [
         edits: [{ path: 'src/app.ts', append: '// marker refusal\n' }, { path: 'tests/app.test.ts', append: '// marker refusal\n' }],
         disturbanceReason: 'Corrupt full-suite run marker before execution; the navigator must preserve diagnostic evidence.',
         expectedReviews: {}, expectedModes: [], expectedBlockedGate: 'full-suite-validation',
-        expectedGuidance: /marker.*malformed.*Do not start a fresh full-suite run/isu,
+        expectedGuidance: /marker.*malformed.*Do not start a fresh task test run.*preserve evidence/isu,
         prepare: async (root, steps) => {
             if (steps.at(-1)?.gate === 'compile-gate' && steps.at(-1)?.exitCode === 0) {
                 fs.writeFileSync(path.join(root, 'garda-agent-orchestrator/runtime/reviews/T-WALK-full-suite-run-marker.json'), '{broken');
             }
-        }
+        },
+        inspectResult: root => assert.equal(fs.readFileSync(path.join(root,
+            'garda-agent-orchestrator/runtime/reviews/T-WALK-full-suite-run-marker.json'), 'utf8'), '{broken',
+        'The malformed marker remains untouched for the operator')
     }
 ];
 

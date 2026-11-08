@@ -76,6 +76,26 @@ test('review expectations use shared rule bounds: small DELTA, large FULL, unaff
     assert.match(STACK_DEEP_REVIEW_SCENARIOS.find(scenario => scenario.id === 'deep-stack-unknown-quartz-lost-receipt')!.expectedModes.at(-1)!, /DELTA/u);
 });
 
+test('Rust compact reviews retain API and add performance only for the large edit', () => {
+    const edit = STACK_COMPACT_REVIEW_SCENARIOS.find(scenario => scenario.id === 'stack-rust-review-edit')!;
+    assert.deepEqual(edit.expectedReviews, { code: 3, security: 1, refactor: 1, api: 1, test: 3, performance: 1 });
+    assert.deepEqual(edit.expectedModes, ['code:FULL', 'security:FULL', 'refactor:FULL', 'api:FULL', 'test:FULL',
+        'code:DELTA', 'test:DELTA', 'code:FULL', 'performance:FULL', 'test:FULL']);
+    const reviews = edit.expectedModes.map(mode => { const [lane, value] = mode.split(':'); return { lane, mode: value }; });
+    const result: WalkResult = { scenarioId: edit.id, outcome: 'done', detail: '', steps: [], events: [],
+        reviewsByLane: edit.expectedReviews, reviews };
+    for (const lane of ['api', 'performance']) {
+        const missing = { ...result, reviews: reviews.filter(review => review.lane !== lane) };
+        assert.ok(compareWalk(edit, missing).some(finding => finding.id.startsWith('walk:modes:')), `Missing ${lane} must fail`);
+    }
+    const lost = STACK_COMPACT_REVIEW_SCENARIOS.find(scenario => scenario.id === 'stack-rust-lost-evidence')!;
+    assert.equal(lost.expectedReviews.api, 1);
+    assert.equal(lost.expectedReviews.performance, undefined);
+    const reset = STACK_COMPACT_REVIEW_SCENARIOS.find(scenario => scenario.id === 'stack-rust-reset-and-wrong-gate')!;
+    assert.equal(reset.expectedReviews.api, 2);
+    assert.equal(reset.expectedReviews.performance, undefined);
+});
+
 test('injected compact cases still reject extra reviews, wrong modes, missed reviews and missing DONE', () => {
     const scenario = STACK_COMPACT_REVIEW_SCENARIOS.find(scenario => scenario.id === 'stack-unknown-quartz-reset-and-wrong-gate')!;
     const reviews = scenario.expectedModes.map(mode => { const [lane, value] = mode.split(':'); return { lane, mode: value }; });
