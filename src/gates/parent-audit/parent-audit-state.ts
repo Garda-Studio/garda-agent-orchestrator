@@ -5,7 +5,7 @@ import { withTaskTimelineReadSnapshot } from '../../gate-runtime/task-events';
 import { captureTaskTimelineReadSnapshotSha256, assertTaskTimelineReadSnapshotCurrent } from '../../gate-runtime/timeline/task-timeline-read-snapshot';
 import { isDeepStrictEqual } from 'node:util';
 import { parentRecordDigest, readParentEvents } from './parent-audit-auth';
-import { parentEventHash, readParentCompletionContract, readParentQueue, readParentRecordedReview } from './parent-audit-contract';
+import { parentEventHash, readParentCompletionContract, readParentCompletionContractSnapshot, readParentQueue, readParentRecordedReview } from './parent-audit-contract';
 import { captureParentSource, readAcceptedParentChildren, assertParentWipPreserved } from './parent-audit-graph';
 import { readAcceptedParentAuditResult } from './parent-audit-evidence';
 import { readParentAuditFollowUp } from './parent-audit-follow-up';
@@ -39,10 +39,11 @@ export function inspectParentCompletion(root: string, taskId: string): ParentCom
 }
 
 function assertParentInspectionCurrent(root: string, taskId: string, snapshot: NonNullable<ReturnType<typeof inspectParentCompletionSnapshot>>): void {
-    const result = snapshot.inspection, contract = readParentCompletionContract(root, taskId);
+    const result = snapshot.inspection, authenticated = readParentCompletionContractSnapshot(root, taskId);
+    const contract = authenticated?.contract;
     if (!contract || !isDeepStrictEqual(contract, result.contract)) throw new Error('Parent completion contract changed during qualification.');
     if (result.implementationPending) {
-        if (!restoredImplementationPending(root, contract)
+        if (!restoredImplementationPending(root, contract, authenticated!.events)
             || !isDeepStrictEqual(readAcceptedParentChildren(root, contract), result.childSources)) {
             throw new Error('Restored parent implementation prerequisites changed during qualification.');
         }
@@ -61,8 +62,7 @@ function assertParentInspectionCurrent(root: string, taskId: string, snapshot: N
 /** A phase choice, never a PASS proof. Only a native restore can resume the
  * parent's ordinary gates. Once SOURCE is recorded, aggregate acceptance owns
  * continuation again; a handwritten DONE row cannot provide either authority. */
-function restoredImplementationPending(root: string, contract: ParentCompletionContract): boolean {
-    const events = readParentEvents(root, contract.task_id);
+function restoredImplementationPending(root: string, contract: ParentCompletionContract, events: readonly Record<string, unknown>[]): boolean {
     if (events.some(event => event.event_type === 'DECOMPOSED_PARENT_COMPLETED')) return false;
     const restored = events.reduce((latest, event, index) => event.event_type === 'FULL_SUITE_REPAIR_WIP_RESTORED' && event.outcome === 'PASS' ? index : latest, -1);
     if (restored < 0 || events.some((event, index) => index > restored && event.event_type === 'TASK_SOURCE_COMMIT_ACCEPTED')) return false;
@@ -114,15 +114,16 @@ function inspectParentCompletionSnapshot(root: string, taskId: string): {
 } | null {
     const key = root + '\0' + taskId;
     if (inspecting.has(key)) throw new Error('Cyclic parent acceptance graph.');
-    const contract = readParentCompletionContract(root, taskId);
-    if (!contract) return null;
+    const authenticated = readParentCompletionContractSnapshot(root, taskId);
+    if (!authenticated) return null;
+    const contract = authenticated.contract;
     inspecting.add(key);
     try {
         const inspection: ParentCompletionInspection = { contract, contractSha256: parentRecordDigest(contract), childSources: [],
             ready: false, result: null, followUpTaskId: null, violations: [] };
         let source: ReturnType<typeof captureParentSource> | null = null;
         try {
-            if (restoredImplementationPending(root, contract)) {
+            if (restoredImplementationPending(root, contract, authenticated.events)) {
                 inspection.childSources = readAcceptedParentChildren(root, contract);
                 inspection.implementationPending = true;
                 return { inspection, source };
