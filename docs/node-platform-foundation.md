@@ -200,7 +200,9 @@ Local release proof remains stricter than the CI fast release matrix:
 3. `npm run test:release-smoke`
 4. `npm run validate:release`
 
-Task test execution optimization compatibility guardrails:
+### Full-suite optimization compatibility guardrails
+
+For Garda source development, full-suite refers to the repository's release-validation test coverage. In installed projects, task-test validation remains bound to the selected task tests. Runner optimizations preserve that selection and every required evidence check.
 
 - Do not replace mandatory task test validation with focused shards, smoke tests, or `validate:release:fast`; optimized modes may only change how equivalent task test evidence is produced and aggregated.
 - The optimized local command is copy-paste safe as `npm run test:sharded`; it still runs the mandatory task test selection, emits shard logs, duration telemetry, and a fail-closed aggregate result. Use `npm test` as the standard fallback when validating without the optimized runner.

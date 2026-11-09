@@ -4,6 +4,9 @@ Stable clause inventory of stack-universal-validation-concept.md (binding review
 
 When the concept changes, add a stable ID here before mapping its property in stand-properties.json. The meta-test enumerates this inventory independently of property mappings, and rejects missing IDs and new gates. Never delete a failed rule or weaken an expectation to obtain green.
 
+Each bracketed token in this literal inventory is a stable clause identifier.
+
+```text
 - [C2.1] Own tests only: run and fix only the task tests; never impose the project-wide command.
 - [C2.2] Generic mode is the base of every gate and requires no stack knowledge.
 - [C2.3] Adapters add evidence only; missing, uncertain or unrecognized adapters fall back and never downgrade admission or PASS.
@@ -108,3 +111,4 @@ When the concept changes, add a stable ID here before mapping its property in st
 - [C7.5.5] One summary contains pass/fail per pillar and links to all details.
 - [C7.5.6] Change budgets, timing baselines and expectations only with a written reason, never to hide a red result.
 - [C7.5.7] Isolate long runs from other heavy work; full test groups belong to external manual CI.
+```
