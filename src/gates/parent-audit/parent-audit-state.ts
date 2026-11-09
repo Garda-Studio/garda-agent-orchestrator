@@ -62,12 +62,15 @@ function assertParentInspectionCurrent(root: string, taskId: string, snapshot: N
  * parent's ordinary gates. Once SOURCE is recorded, aggregate acceptance owns
  * continuation again; a handwritten DONE row cannot provide either authority. */
 function restoredImplementationPending(root: string, contract: ParentCompletionContract): boolean {
-    const entry = readParentQueue(root).entries.get(contract.task_id);
-    if (!isTaskQueueActiveStatus(entry?.status ?? null) && !isTaskQueueDoneStatus(entry?.status ?? null)) return false;
     const events = readParentEvents(root, contract.task_id);
     if (events.some(event => event.event_type === 'DECOMPOSED_PARENT_COMPLETED')) return false;
     const restored = events.reduce((latest, event, index) => event.event_type === 'FULL_SUITE_REPAIR_WIP_RESTORED' && event.outcome === 'PASS' ? index : latest, -1);
     if (restored < 0 || events.some((event, index) => index > restored && event.event_type === 'TASK_SOURCE_COMMIT_ACCEPTED')) return false;
+    // SOURCE already ended the implementation phase above. Only a candidate
+    // resumed implementation needs another queue-status read; aggregate audit
+    // still validates its canonical queue and every SOURCE/validation proof.
+    const entry = readParentQueue(root).entries.get(contract.task_id);
+    if (!isTaskQueueActiveStatus(entry?.status ?? null) && !isTaskQueueDoneStatus(entry?.status ?? null)) return false;
     return assertFullSuiteRepairParentWipPreserved(root, contract, events);
 }
 
