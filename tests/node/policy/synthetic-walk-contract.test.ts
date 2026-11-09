@@ -294,9 +294,15 @@ function preSelectionCounterBaseline(): CounterBaseline {
 test('selection calibration retains subprocess limits and rejects work above each measured bound', () => {
     const baseline = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-baseline.json', 'utf8')) as CounterBaseline;
     const calibration = readSelectionCounterCalibration();
+    const nativeShapes = JSON.parse(fs.readFileSync('tests/node/synthetic/native-counter-input-shapes.json', 'utf8')) as { shapes: Array<{ id: string }> };
+    const laterProfiles = new Set(['stack-fixture-spring-maven-two-modules', 'native-api-selected-initial',
+        'native-api-selected-remediation', ...nativeShapes.shapes.map(shape => shape.id)]);
     const sections: Record<string, { routes: CounterBaseline['routes'] }> = { ordinary: baseline, ...baseline.states };
-    const subprocessBudgets = Object.entries(sections).flatMap(([state, section]) => Object.entries(section.routes)
-        .flatMap(([route, metrics]) => Object.entries(metrics).filter(([metric]) => metric.startsWith('subprocess:'))
+    // Preserve the original fingerprint: later sealed profiles and the newly observed PowerShell metric
+    // have their own calibrations. Every current subprocess ceiling is exercised by the test below.
+    const subprocessBudgets = Object.entries(sections).filter(([state]) => !laterProfiles.has(state))
+        .flatMap(([state, section]) => Object.entries(section.routes)
+        .flatMap(([route, metrics]) => Object.entries(metrics).filter(([metric]) => metric.startsWith('subprocess:') && metric !== 'subprocess:powershell.exe')
             .map(([metric, budget]) => [state + '|' + route + '|' + metric, budget] as const)))
         .sort(([a], [b]) => a.localeCompare(b));
     assert.equal(createHash('sha256').update(JSON.stringify(subprocessBudgets)).digest('hex'), calibration.unchangedSubprocessBudgetSha256);
@@ -334,6 +340,36 @@ test('selection calibration retains subprocess limits and rejects work above eac
         assert.equal(probe.before['visit:timeline_cloned_event'] ?? 0, 0);
         assert.equal(probe.after['visit:timeline_cloned_event'] ?? 0, 0);
     }
+});
+
+test('all current subprocess calibration sections reject one extra call', () => {
+    const baseline = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-baseline.json', 'utf8')) as CounterBaseline;
+    const sections: Record<string, { routes: CounterBaseline['routes'] }> = { ordinary: baseline, ...baseline.states };
+    const currentBudgets = Object.entries(sections).flatMap(([state, section]) => Object.entries(section.routes)
+        .flatMap(([route, metrics]) => Object.entries(metrics).filter(([metric]) => metric.startsWith('subprocess:'))
+            .map(([metric, budget]) => [state + '|' + route + '|' + metric, budget] as const)))
+        .sort(([a], [b]) => a.localeCompare(b));
+    // Lock the complete separately accepted surface too; the original calibration hash above stays unchanged.
+    assert.equal(createHash('sha256').update(JSON.stringify(currentBudgets)).digest('hex'),
+        '9c0adc6eea0b010b785fb4b0fb779636c421aac5aaf158e3c0da669a7188e052');
+    const programs = new Set<string>();
+    for (const [state, section] of Object.entries(sections)) for (const [route, metrics] of Object.entries(section.routes)) {
+        for (const [metric, budget] of Object.entries(metrics)) {
+            if (!metric.startsWith('subprocess:')) continue;
+            const program = metric.slice('subprocess:'.length), limit = budget.expected + budget.tolerance;
+            programs.add(program);
+            for (const extra of [0, 1]) {
+                const current = { ...step(0), route, counterState: state === 'ordinary' ? undefined : state,
+                    measurement: { phases_ms: {}, work: { ['process:spawnSync:' + program + ':calibration-control']: limit + extra } } };
+                const failures = analyzeWalkMetrics([result([current])], baseline, false).anomalies
+                    .filter(entry => entry.kind === 'counter-budget' && entry.metric === metric);
+                assert.equal(failures.length, extra, state + '/' + route + '/' + metric);
+            }
+        }
+    }
+    assert.ok(programs.has('git'));
+    assert.ok(programs.has('icacls.exe'));
+    assert.ok(programs.has('powershell.exe'));
 });
 
 test('review fixes calibrate unique payload reads and the actual selection and native-ref routes', () => {
