@@ -27,6 +27,8 @@ type Event = Readonly<Record<string, unknown>>;
 const ORIGINAL_SUITE_EVENTS = new Set(['FULL_SUITE_VALIDATION_PASSED', 'FULL_SUITE_VALIDATION_WARNED', 'FULL_SUITE_VALIDATION_FAILED']);
 export interface NativeParentObligationProofs {
     status: 'QUALIFIED' | 'BLOCKED';
+    /** Prerequisites qualified for ordinary restored implementation, never aggregate PASS. */
+    implementationPending?: boolean;
     native: NativeDecomposedParentFacts;
     qualifiedProofs: DecomposedParentRequiredProof[];
     violations: string[];
@@ -332,9 +334,10 @@ export function readNativeParentObligationProofs(
         return withNativeParentReadScope(root, id, scope => {
             observed.proof = readParentObligations(root, id, scope);
             return observed.proof;
-        }, result => result?.status === 'QUALIFIED', readChildAudit);
+        }, result => result?.status === 'QUALIFIED' || result?.implementationPending === true, readChildAudit);
     } catch (error: unknown) {
-        if (observed.proof?.status !== 'QUALIFIED') throw error;
+        if (!observed.proof || (observed.proof.status !== 'QUALIFIED' && !observed.proof.implementationPending)) throw error;
+        observed.proof.implementationPending = false;
         observed.proof.status = 'BLOCKED'; observed.proof.violations.push(error instanceof Error ? error.message : String(error));
         return observed.proof;
     }

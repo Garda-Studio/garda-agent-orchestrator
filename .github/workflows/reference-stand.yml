@@ -86,9 +86,12 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24'
+      - name: Verify pinned native field producer
+        run: node scripts/ci/reference-stand-source-fixtures.cjs
       - name: Validate manual selection
         id: matrix
         run: node scripts/ci/reference-stand-matrix.cjs

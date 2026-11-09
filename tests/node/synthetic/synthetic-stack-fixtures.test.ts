@@ -11,7 +11,9 @@ import { NODE_WALK_FIXTURE, seedWalkFixture, walkFixtureTemplateKey } from './en
 import { STACK_MANIFESTS, STACK_FIXTURE_ROOT, stackInvocations, stackFixture, stackExecutionViolations,
     readStackExecutions, stackMatrixIdentity, stackSelectedCases, blockingStackObservations, STACK_COUNTER_STATE_IDS, type StackTaskPlan, type StackManifest, type StackMode } from './engine/walk-stack-fixtures';
 import { admittedCounterState, walkTaskSelectionPlan } from './engine/navigator-walk';
-import type { CounterBaseline } from './engine/walk-metrics';
+import { analyzeWalkMetrics, counterBudgets, type CounterBaseline } from './engine/walk-metrics';
+import { platformCounterBaseline } from './engine/walk-platform-baselines';
+import { measuredNativeCounterState, type WalkResult } from './engine/navigator-walk';
 import { STACK_WALK_SCENARIOS, STACK_REVIEW_VARIANTS, stackScenario, stackAdapterRegressions, applyStackEdits, stackSourceEdit } from './engine/walk-stack-scenarios';
 import { COVERAGE_WALK_SCENARIOS } from './engine/walk-coverage-scenarios';
 import { UNKNOWN_STACK_CONTRACT_SCENARIOS, UNKNOWN_GATE_OBLIGATIONS } from './engine/walk-unknown-stack-contract';
@@ -60,9 +62,16 @@ test('stack calibration preserves every legacy budget and needs native task admi
         'stack-five-lane-native-child-tree', 'leaf-test-review-reuse', 'task-test-failure-repair', 'retained-task-test-failure',
         'stack-retained-broad-failure', 'stack-four-lane-task', 'task-local-full-suite-child-tree', 'task-local-expected-red',
         'declared-recipe-task-local-reviewed', 'declared-recipe-task-local-docs-only', 'matrix-test-review-reuse']);
+    const apiEvidence = JSON.parse(fs.readFileSync('tests/node/synthetic/api-counter-calibration-evidence.json', 'utf8')) as { previousRouteNames: string[] };
+    const nativeShapes = JSON.parse(fs.readFileSync('tests/node/synthetic/native-counter-input-shapes.json', 'utf8')) as { shapes: Array<{ id: string }> };
+    const laterAcceptedProfiles = new Set(['stack-fixture-spring-maven-two-modules', 'native-api-selected-initial',
+        'native-api-selected-remediation', ...nativeShapes.shapes.map(shape => shape.id)]);
+    const oldRoutes = Object.fromEntries(Object.entries(baseline.routes)
+        .filter(([id]) => apiEvidence.previousRouteNames.includes(id))
+        .map(([id, metrics]) => [id, Object.fromEntries(Object.entries(metrics).filter(([metric]) => metric !== 'subprocess:powershell.exe'))]));
     const oldStates = Object.fromEntries(Object.entries(baseline.states ?? {}).filter(([state]) =>
-        !STACK_COUNTER_STATE_IDS.has(state) && !additionalProfiles.has(state)));
-    assert.equal(createHash('sha256').update(JSON.stringify({ routes: baseline.routes, states: oldStates })).digest('hex'),
+        !STACK_COUNTER_STATE_IDS.has(state) && !additionalProfiles.has(state) && !laterAcceptedProfiles.has(state)));
+    assert.equal(createHash('sha256').update(JSON.stringify({ routes: oldRoutes, states: oldStates })).digest('hex'),
         evidence.universalMergeStackCalibration.oldRoutesAndStatesSha256);
     for (const state of STACK_COUNTER_STATE_IDS) {
         assert.equal(admittedCounterState(state, []), undefined);
@@ -252,7 +261,7 @@ test('wrong module/filter is refused; generic opaque evidence needs no recognize
         fs.unlinkSync(path.join(root, '.git/stand-invocations.jsonl'));
         assert.equal(run(root, invocation.technology, invocation.argv), 0);
         const output = readStackExecutions(root)[0].output;
-        assert.doesNotMatch(output, /\bPASS\b|^ok |✔/mu);
+        assert.doesNotMatch(output, /\bPASS\b|^ok |РІСљвЂќ/mu);
         assert.ok(stackFixture(manifest, 'generic', plan.invocations).passedCaseQuote(root, invocation.targets[0], invocation.targets[0], output));
         fs.appendFileSync(path.join(root, invocation.targets[0]), '# changed after execution\n');
         assert.equal(stackFixture(manifest, 'generic').passedCaseQuote(root, invocation.targets[0], invocation.targets[0], output), undefined);
@@ -306,4 +315,73 @@ test('legacy descriptor retains exact Node files and opaque gate-tour declares e
     }
     assert.notEqual(walkFixtureTemplateKey(UNKNOWN_STACK_CONTRACT_SCENARIOS[0].fixture!),
         walkFixtureTemplateKey(UNKNOWN_STACK_CONTRACT_SCENARIOS[1].fixture!));
+});
+
+interface SingleRepairCounterEvidence {
+    state: string; parent: string; route: string;
+    previous: Record<string, { routes_sha256: string; state_ids: string[]; states_sha256: string }>;
+    measurements: Array<{ platform: string; counters: Record<string, number>; hashInputs: Array<{ id: string; count: number }> }>;
+    history: Array<{ platform: string; appendedEvents: number; commandsEqual: boolean; increases: unknown[];
+        before: Record<string, number>; after: Record<string, number>; beforeInputs: unknown[]; afterInputs: unknown[] }>;
+}
+function singleRepairEvidence(): SingleRepairCounterEvidence {
+    return JSON.parse(fs.readFileSync('tests/node/synthetic/single-repair-counter-calibration-evidence.json', 'utf8')) as SingleRepairCounterEvidence;
+}
+
+test('single repair handoff calibration preserves every earlier Windows and Linux budget', () => {
+    const evidence = singleRepairEvidence();
+    const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+    for (const [platform, prior] of Object.entries(evidence.previous)) {
+        const baseline = platformCounterBaseline(process.cwd(), platform);
+        assert.equal(digest(baseline.routes), prior.routes_sha256);
+        assert.equal(digest(Object.fromEntries(prior.state_ids.map(id => [id, baseline.states![id]]))), prior.states_sha256);
+        assert.equal(baseline.states![evidence.state].inherits, evidence.parent);
+        assert.deepEqual(Object.keys(baseline.states![evidence.state].routes), [evidence.route]);
+    }
+    assert.notEqual(measuredNativeCounterState(admittedCounterState(evidence.parent, []), []), evidence.state,
+        'a scenario label without native admission cannot select the calibration');
+});
+
+test('single repair handoff measures 28 distinct inputs and no extra constant work after five authenticated events', () => {
+    const evidence = singleRepairEvidence();
+    assert.equal(evidence.measurements.length, 2);
+    for (const row of evidence.measurements) {
+        const baseline = platformCounterBaseline(process.cwd(), row.platform);
+        const budgets = counterBudgets(baseline, evidence.route, evidence.state)!;
+        assert.equal(new Set(row.hashInputs.map(input => input.id)).size, 28);
+        assert.ok(row.hashInputs.every(input => input.count === 1));
+        for (const [metric, value] of Object.entries(row.counters))
+            assert.ok(budgets[metric] && value <= budgets[metric].expected + budgets[metric].tolerance, row.platform + '/' + metric);
+        assert.equal(budgets['subprocess:git'].expected, 0);
+        assert.equal(budgets['subprocess:powershell.exe'].expected, row.platform === 'win32' ? 4 : 0);
+        assert.equal(budgets['subprocess:icacls.exe'].expected, row.platform === 'win32' ? 4 : 0);
+    }
+    assert.equal(evidence.history.length, 2);
+    for (const probe of evidence.history) {
+        assert.equal(probe.appendedEvents, 5); assert.equal(probe.commandsEqual, true);
+        assert.deepEqual(probe.increases, []); assert.deepEqual(probe.beforeInputs, probe.afterInputs);
+        for (const metric of ['file_hash:file', 'payload_reads', 'subprocess:git', 'subprocess:icacls.exe', 'subprocess:powershell.exe',
+            'timeline_parse', 'timeline_verify', 'timeline_capture:file', 'timeline_payload_read:file'])
+            assert.equal(probe.before[metric] ?? 0, probe.after[metric] ?? 0, probe.platform + '/' + metric);
+    }
+});
+
+test('one excess hash, Git, ACL or PowerShell operation still fails the single repair handoff limits', () => {
+    const evidence = singleRepairEvidence();
+    for (const platform of ['win32', 'linux']) {
+        const budgets = counterBudgets(platformCounterBaseline(process.cwd(), platform), evidence.route, evidence.state)!;
+        for (const metric of ['file_hash:file', 'subprocess:git', 'subprocess:icacls.exe', 'subprocess:powershell.exe']) {
+            const budget = budgets[metric], limit = budget.expected + budget.tolerance;
+            const result = (extra: number): WalkResult => ({ scenarioId: 'single-repair-counter-oracle-negative-control', steps: [{
+                index: 0, route: evidence.route, status: 'BLOCKED', gate: 'child-task', command: null,
+                taskEvents: 21, navigatorMs: 1, commandMs: 0, exitCode: null, reason: '', output: '', workspaceSha256: '',
+                measurement: { phases_ms: {}, work: metric === 'file_hash:file'
+                    ? Object.fromEntries(Array.from({ length: limit + extra }, (_, index) => ['file_hash:input-' + index, 1]))
+                    : { ['process:spawnSync:' + metric.slice('subprocess:'.length) + ':counter-control']: limit + extra } }
+            }] } as WalkResult);
+            const scoped: CounterBaseline = { schema: 1, provenance: 'Single-operation oracle negative control', routes: { [evidence.route]: { [metric]: budget } } };
+            assert.equal(analyzeWalkMetrics([result(0)], scoped, false).anomalies.length, 0);
+            assert.ok(analyzeWalkMetrics([result(1)], scoped, false).anomalies.some(row => row.kind === 'counter-budget'), platform + '/' + metric);
+        }
+    }
 });

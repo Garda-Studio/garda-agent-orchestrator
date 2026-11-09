@@ -662,6 +662,23 @@ export function resolveTaskQueueTerminalDecisionRoute(options: {
         };
     }
 
+    // A decomposed timeout-repair parent must restore its authenticated suspended WIP
+    // before parent acceptance inspects that restore. The restore gate still qualifies
+    // every completed child SOURCE, manifest binding and workspace conflict itself.
+    if (isTaskQueueDecomposedStatus(taskQueueStatus) && permanentSplitRequiredLatchEvidence?.valid
+        && permanentSplitRequiredLatchEvidence.guard_kind === 'full_suite_repair') {
+        const repairRestoreRoute = resolveCompletedFullSuiteRepairWipRestoreRoute({
+            repoRoot: options.repoRoot,
+            reviewsRoot: options.reviewsRoot,
+            taskId: options.taskId,
+            cliPrefix: options.cliPrefix,
+            taskEntries: options.taskEntries,
+            taskEntry: options.taskEntry,
+            fullSuiteArtifactPath: options.fullSuiteArtifactPath
+        });
+        if (repairRestoreRoute) return { ...repairRestoreRoute, presentArtifacts: options.corePresentArtifacts };
+    }
+
     const parentAuditRoute = resolveParentAuditNavigation(options);
     if (parentAuditRoute) return { ...parentAuditRoute, presentArtifacts: options.corePresentArtifacts };
 
@@ -944,23 +961,6 @@ export function resolveTaskQueueTerminalDecisionRoute(options: {
         const tasksToComplete = completionState?.hasLinkedChildren && completionState.complete
             ? [...new Set([...completionState.completedDecomposedTaskIds, options.taskId])]
             : [];
-        if (completionState?.hasLinkedChildren && completionState.complete) {
-            const repairRestoreRoute = resolveCompletedFullSuiteRepairWipRestoreRoute({
-                repoRoot: options.repoRoot,
-                reviewsRoot: options.reviewsRoot,
-                taskId: options.taskId,
-                cliPrefix: options.cliPrefix,
-                taskEntries: options.taskEntries,
-                taskEntry: options.taskEntry,
-                fullSuiteArtifactPath: options.fullSuiteArtifactPath
-            });
-            if (repairRestoreRoute) {
-                return {
-                    ...repairRestoreRoute,
-                    presentArtifacts: options.corePresentArtifacts
-                };
-            }
-        }
         const syncResult = tasksToComplete.length > 0
             ? effects.run({
                 kind: 'complete-decomposed-parents',

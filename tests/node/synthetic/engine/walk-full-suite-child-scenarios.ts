@@ -8,6 +8,7 @@ import { COVERAGE_WALK_SCENARIOS, configureSuiteTimeout } from './walk-coverage-
 import type { WalkScenario } from './navigator-walk';
 import { legacyRepairFixture } from './walk-legacy-task-contract';
 import { NODE_WALK_FIXTURE } from './walk-fixture';
+import { assertRestoredParentPhaseGuards } from './walk-restored-parent-controls';
 
 const TASK = 'T-WALK', BUNDLE = 'garda-agent-orchestrator';
 const LANES = ['code', 'security', 'performance', 'test'];
@@ -95,6 +96,7 @@ function repairScenario(escapeChildScope = false, failParentValidation = false):
                             throw new Error('Native restore lost the suspended parent edit: ' + edit.path);
                         }
                     }
+                    if (failParentValidation) assertRestoredParentPhaseGuards(root, TASK);
                     restored = true;
                 }
             } else {

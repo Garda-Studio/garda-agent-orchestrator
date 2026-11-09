@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { mergeReferenceShards, sealReferenceShard, type ShardIdentity } from './engine/reference-shards';
 import { parseStandShard, partitionWalkWork, shardPlan, sweepWork, workCost, workIds } from './engine/walk-sharding';
-import { walkHash, atomicWalkJson, readWalkResultIndex, walkResultIndex, WalkRunStore } from './engine/walk-run-store';
+import { walkHash, atomicWalkJson, atomicWalkText, readWalkResultIndex, walkResultIndex, WalkRunStore } from './engine/walk-run-store';
 import { judgeWalk } from './engine/walk-verdict';
 import { platformCounterBaseline } from './engine/walk-platform-baselines';
 import { buildStandSummary, type SummaryInput } from './engine/stand-summary';
@@ -257,3 +257,39 @@ test('CI timing reports retain an explicit non-baseline marker even when called 
     const report = JSON.parse(fs.readFileSync(path.join(root, 'step-timing.json'), 'utf8')) as TimingReport;
     assert.equal(report.ci, true); assert.equal(report.verdict, 'INCONCLUSIVE'); assert.equal(report.acceptable_for_baseline, false);
 }));
+
+const nativeFs: typeof fs = require('node:fs');
+const atomicWriters = [
+    { name: 'JSON', bytes: JSON.stringify({ status: 'new' }) + '\n', write: (file: string) => atomicWalkJson(file, { status: 'new' }) },
+    { name: 'text', bytes: 'new report\n', write: (file: string) => atomicWalkText(file, 'new report\n') }
+];
+for (const writer of atomicWriters) {
+    for (const code of ['EPERM', 'EACCES', 'EBUSY']) test(`atomic stand artifacts retry transient ${code} for ${writer.name}`, t => temporary(root => {
+        const file = path.join(root, 'progress.txt'); fs.writeFileSync(file, 'previous complete report');
+        const rename = fs.renameSync, pauses: number[] = []; let attempts = 0;
+        t.mock.method(Atomics, 'wait', (_array: Int32Array | BigInt64Array, _index: number, _expected: number | bigint, delay?: number) => { pauses.push(delay ?? 0); return 'timed-out' as const; });
+        t.mock.method(nativeFs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => {
+            assert.equal(fs.readFileSync(file, 'utf8'), 'previous complete report');
+            assert.equal(fs.readFileSync(from, 'utf8'), writer.bytes, 'each attempt keeps the complete streamed temporary file');
+            attempts++;
+            if (attempts < 3) throw Object.assign(new Error('Transient sharing conflict'), { code });
+            return rename(from, to);
+        });
+        writer.write(file);
+        assert.equal(fs.readFileSync(file, 'utf8'), writer.bytes);
+        assert.equal(attempts, 3); assert.deepEqual(pauses, [10, 25]);
+        assert.deepEqual(fs.readdirSync(root), ['progress.txt']);
+    }));
+    for (const code of ['EPERM', 'ENOSPC']) test(`atomic stand artifacts retain failure and old bytes on ${code} for ${writer.name}`, t => temporary(root => {
+        const file = path.join(root, 'progress.txt'); fs.writeFileSync(file, 'previous complete report');
+        const failure = Object.assign(new Error('Persistent replacement refusal'), { code });
+        let attempts = 0; const pauses: number[] = [];
+        t.mock.method(Atomics, 'wait', (_array: Int32Array | BigInt64Array, _index: number, _expected: number | bigint, delay?: number) => { pauses.push(delay ?? 0); return 'timed-out' as const; });
+        t.mock.method(nativeFs, 'renameSync', () => { attempts++; throw failure; });
+        assert.throws(() => writer.write(file), error => error === failure);
+        assert.equal(fs.readFileSync(file, 'utf8'), 'previous complete report');
+        assert.equal(attempts, code === 'EPERM' ? 5 : 1);
+        assert.deepEqual(pauses, code === 'EPERM' ? [10, 25, 50, 100] : []);
+        assert.deepEqual(fs.readdirSync(root), ['progress.txt']);
+    }));
+}

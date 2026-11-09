@@ -16,7 +16,7 @@ export const EXPECTATION_SOURCES = ['engine/walk-scenarios.ts', 'engine/walk-sta
     'engine/walk-field-cases.ts', 'engine/walk-field-case-ids.ts', 'engine/stand-check-plan.ts', 'engine/stand-check-observation.ts',
     'engine/stand-properties.ts', 'stand-properties.json', '../../../docs/stand/concept-rules.md',
     'engine/walk-clock.ts', 'engine/walk-native-owner.ts', 'engine/walk-plan.ts', 'engine/walk-progress.ts', '../../fixtures/stacks/review-rotation.json',
-    'engine/walk-economy.ts', 'known-findings.json', 'known-walk-findings.json', 'known-uncovered-routes.json', 'api-counter-calibration-evidence.json', 'native-counter-input-shapes.json', 'native-counter-calibration-evidence.json', 'engine/walk-metrics.ts', 'engine/navigator-walk.ts',
+    'engine/walk-run-store.ts', 'engine/walk-restored-parent-controls.ts', 'engine/walk-economy.ts', 'known-findings.json', 'known-walk-findings.json', 'known-uncovered-routes.json', 'api-counter-calibration-evidence.json', 'native-counter-input-shapes.json', 'native-counter-calibration-evidence.json', 'single-repair-counter-calibration-evidence.json', 'engine/walk-metrics.ts', 'engine/navigator-walk.ts',
     '../../fixtures/stacks/tasks.json', '../../fixtures/stacks/catalog.json'];
 export function fileDigest(file: string): string { return createHash('sha256').update(fs.readFileSync(file)).digest('hex'); }
 export function expectationManifest(root: string): Record<string, string> {

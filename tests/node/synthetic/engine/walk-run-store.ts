@@ -65,6 +65,21 @@ export function walkHash(value: unknown): string {
     return hash.digest('hex');
 }
 
+/** Preserve atomic replacement under a short Windows sharing conflict. Never
+ * unlink the destination or swallow a permanent write failure. The same bounded
+ * delays as the production atomic writer apply; JSON stays streamed. */
+function replaceWalkArtifact(temporary: string, file: string): void {
+    const delays = [10, 25, 50, 100];
+    for (let attempt = 0; ; attempt++) {
+        try { fs.renameSync(temporary, file); return; }
+        catch (error: unknown) {
+            const code = String((error as NodeJS.ErrnoException | undefined)?.code || '');
+            if (!['EACCES', 'EBUSY', 'EPERM'].includes(code) || attempt >= delays.length) throw error;
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delays[attempt]);
+        }
+    }
+}
+
 /** Readers see either the previous complete file or the new complete file, never a prefix. Bytes equal JSON.stringify. */
 export function atomicWalkJson(file: string, value: unknown): void {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -76,7 +91,7 @@ export function atomicWalkJson(file: string, value: unknown): void {
                 offset += fs.writeSync(descriptor, bytes, offset, bytes.length - offset); };
             streamWalkJson(value, write); write('\n');
         } finally { fs.closeSync(descriptor); }
-        fs.renameSync(temporary, file);
+        replaceWalkArtifact(temporary, file);
     } finally { fs.rmSync(temporary, { force: true }); }
 }
 
@@ -85,7 +100,7 @@ export function atomicWalkText(file: string, value: string): void {
     const temporary = file + '.' + process.pid + '.' + randomUUID() + '.tmp';
     try {
         fs.writeFileSync(temporary, value, { flag: 'wx' });
-        fs.renameSync(temporary, file);
+        replaceWalkArtifact(temporary, file);
     } finally { fs.rmSync(temporary, { force: true }); }
 }
 

@@ -41,6 +41,10 @@ test('reference stand is manual only, immutable, bounded, least privilege and up
     assert.equal((workflow.match(/fail-fast: false/gu) ?? []).length, 2);
     assert.equal((workflow.match(/ref: \$\{\{ github.sha \}\}/gu) ?? []).length, 3);
     assert.equal((workflow.match(/cache: npm/gu) ?? []).length, 2);
+    const plan = workflow.slice(workflow.indexOf('  plan:'), workflow.indexOf('  shard:'));
+    assert.match(plan, /fetch-depth: 0/u);
+    assert.ok(plan.indexOf('Verify pinned native field producer') < plan.indexOf('Validate manual selection'));
+    assert.match(plan, /run: node scripts\/ci\/reference-stand-source-fixtures[.]cjs/u);
     assert.match(workflow, /shell: bash/u); assert.match(workflow, /command -v icacls/u);
     for (const timeout of workflow.matchAll(/timeout-minutes: (\d+)/gu)) assert.ok(Number(timeout[1]) < 360);
     assert.match(workflow, /name: Upload partial evidence even on failure\n {8}if: always\(\)/u);

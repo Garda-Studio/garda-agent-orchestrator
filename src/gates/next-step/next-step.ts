@@ -157,8 +157,7 @@ import {
     isOrchestratorSourceCheckout
 } from '../protected-control-plane/protected-control-plane';
 import {
-    getProjectMemoryImpactLifecycleEvidence,
-    resolveProjectMemoryImpactArtifactRequirement,
+    createProjectMemoryImpactLifecycleReader,
     type ProjectMemoryImpactLifecycleEvidence
 } from '../project-memory-impact/project-memory-impact';
 import { getCurrentNoOpEventSha256, getNoOpEvidence } from '../task-mode/no-op';
@@ -3183,7 +3182,7 @@ export function resolveNextStepDecisionRoute(
     };
     // Assessing project memory reads every live and template memory document. Only routes that report the summary
     // (or route closeout on the evidence) build it, once per invocation and inside the same read observation.
-    const projectMemoryImpactArtifact = resolveProjectMemoryImpactArtifactRequirement({
+    const projectMemoryImpactArtifact = createProjectMemoryImpactLifecycleReader({
         repoRoot,
         taskId,
         preflightPath
@@ -3191,11 +3190,7 @@ export function resolveNextStepDecisionRoute(
     let projectMemoryEvidence: ProjectMemoryImpactLifecycleEvidence | undefined;
     const readProjectMemoryEvidence = (): ProjectMemoryImpactLifecycleEvidence => {
         if (!projectMemoryEvidence) {
-            projectMemoryEvidence = getProjectMemoryImpactLifecycleEvidence({
-                repoRoot,
-                taskId,
-                preflightPath
-            });
+            projectMemoryEvidence = projectMemoryImpactArtifact.read();
         }
         return projectMemoryEvidence;
     };

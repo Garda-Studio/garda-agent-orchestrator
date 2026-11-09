@@ -160,6 +160,11 @@ function buildNativeAggregateAudit(options: TaskAuditSummaryOptions, events: Rea
     try { proof = readNativeParentObligationProofs(repoRoot, taskId,
         childTaskId => buildTaskAuditSummaryForPurpose({ repoRoot, taskId: childTaskId }, inspectReviewHistory)); }
     catch (error: unknown) { blockers.push({ gate: 'decomposed-parent-obligations', reason: error instanceof Error ? error.message : String(error) }); }
+    // The proof reader authenticates the restore archive, child SOURCE, graph,
+    // queue and final snapshot rechecks. This selects ordinary implementation
+    // gates, not a successful aggregate audit. SOURCE closes this phase; the
+    // unchanged parent-audit authority then enforces aggregate acceptance.
+    if (proof?.implementationPending) return null;
     const canonicalParentMarker = Boolean(proof?.native.facts.decomposition || proof?.native.facts.completion);
     if (!parentMarker && !canonicalParentMarker && proof && !isTaskQueueDecomposedStatus(proof.native.facts.taskStatus)) return null;
     if (!proof && blockers.length === 0) return null;
