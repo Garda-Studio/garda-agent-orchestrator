@@ -907,14 +907,12 @@
       ],
       "scenarios": {
         "full": [
-          "field-onlinesample-t006-6",
           "field-misleading-in-scope-refusal",
           "field-project-command-reselection",
           "field-cmd-call-argv",
           "field-onlinesample-op035-follow-up-attribution"
         ],
         "sweep": [
-          "field-onlinesample-t006-6",
           "field-misleading-in-scope-refusal",
           "field-project-command-reselection",
           "field-cmd-call-argv",

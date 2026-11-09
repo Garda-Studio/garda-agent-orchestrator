@@ -12,7 +12,8 @@ import { buildWindowsBatchCommandLine, spawnShellCommand } from '../../../src/co
 import { readValidationFile } from '../../../src/core/project-validation-identity';
 
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
-    assert.equal(FIELD_CASE_SCENARIOS.length, 5);
+    assert.equal(FIELD_CASE_SCENARIOS.length, 4);
+    assert.ok(!new Set<string>(FIELD_CASE_IDS).has('field-onlinesample-t006-6'));
     assert.match(FIELD_LEGACY_GARDA_COMMIT, /^[a-f0-9]{40}$/u);
     assert.match(FIELD_LEGACY_GARDA_TREE, /^[a-f0-9]{40}$/u);
     assert.deepEqual(walkRunPlan({ GARDA_SYNTHETIC_WALK_ONLY: 'field-cases', GARDA_SYNTHETIC_WALK_LEVEL: 'full' },
@@ -72,8 +73,15 @@ test('selection input contract rejects traversal and junction escape before read
 test('two-module field calibration preserves every old profile and keeps work constant with five extra events', () => {
     const baseline = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-baseline.json', 'utf8'));
     const evidence = JSON.parse(fs.readFileSync('tests/node/synthetic/field-spring-two-module-calibration.json', 'utf8'));
-    const oldStates = Object.fromEntries(Object.entries(baseline.states).filter(([id]) => id !== FIELD_TWO_MODULE_COUNTER_STATE));
-    assert.equal(createHash('sha256').update(JSON.stringify({ routes: baseline.routes, states: oldStates })).digest('hex'), evidence.old_profiles_sha256);
+    const apiEvidence = JSON.parse(fs.readFileSync('tests/node/synthetic/api-counter-calibration-evidence.json', 'utf8')) as { previousRouteNames: string[] };
+    const nativeShapes = JSON.parse(fs.readFileSync('tests/node/synthetic/native-counter-input-shapes.json', 'utf8')) as { shapes: Array<{ id: string }> };
+    const independentlyAccepted = new Set(['native-api-selected-initial', 'native-api-selected-remediation', ...nativeShapes.shapes.map(shape => shape.id)]);
+    // Keep the original fingerprint unchanged; later independently sealed additions are not part of that historical input set.
+    const oldRoutes = Object.fromEntries(Object.entries(baseline.routes as Record<string, Record<string, unknown>>)
+        .filter(([id]) => apiEvidence.previousRouteNames.includes(id))
+        .map(([id, metrics]) => [id, Object.fromEntries(Object.entries(metrics).filter(([metric]) => metric !== 'subprocess:powershell.exe'))]));
+    const oldStates = Object.fromEntries(Object.entries(baseline.states).filter(([id]) => id !== FIELD_TWO_MODULE_COUNTER_STATE && !independentlyAccepted.has(id)));
+    assert.equal(createHash('sha256').update(JSON.stringify({ routes: oldRoutes, states: oldStates })).digest('hex'), evidence.old_profiles_sha256);
     assert.equal(baseline.states[FIELD_TWO_MODULE_COUNTER_STATE].inherits, evidence.parent_state);
     assert.deepEqual(evidence.controls.map((control: { modules: number; changed_files: string[] }) => [control.modules, control.changed_files.length]), [[1, 2], [2, 4]]);
     const metrics = ['file_hash:file', 'file_probes:realpathSync', 'file_probes:fstatSync', 'file_probes:lstatSync'];

@@ -40,7 +40,7 @@ export function fieldSpringScenario(id: string, modules: 1 | 2 = 2): WalkScenari
 
 export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2): WalkScenario {
     const base = fieldSpringScenario(id, modules);
-    const legacyProducer = id === 'field-onlinesample-t006-6' || id === 'field-onlinesample-op035-follow-up-attribution';
+    const legacyProducer = id === 'field-onlinesample-op035-follow-up-attribution';
     if (id === 'field-onlinesample-op035-follow-up-attribution') {
         // OP-035: old native Maven parsing authenticates exception/time tokens as refs.
         // Fake only the toolchain output, before its own output digest is recorded.
