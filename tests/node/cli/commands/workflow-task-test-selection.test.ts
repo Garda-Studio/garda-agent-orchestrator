@@ -7,11 +7,12 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { handleWorkflow } from '../../../../src/cli/commands/workflow-command';
 import { withInvocationReadObservation } from '../../../../src/core/invocation-read-observation';
+import { readNativeRealpath } from '../../../../src/core/paths';
 import { withInvocationGitReadObservation } from '../../../../src/core/invocation-git-observation';
 import { withNextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import { buildDefaultWorkflowConfig, normalizeOptionalQualityChecksConfig } from '../../../../src/core/workflow-config';
 import { resolveWorkflowRoots } from '../../../../src/cli/commands/workflow/workflow-command-state';
-import { assertTaskTestSelectionCurrent, resolveTaskTestSelectionAuthority } from '../../../../src/cli/commands/workflow/workflow-command-task-test-selection';
+import { assertTaskTestSelectionCurrent, readDeclaredTaskTestSelection, resolveTaskTestSelectionAuthority } from '../../../../src/cli/commands/workflow/workflow-command-task-test-selection';
 import { writeWorkflowConfigAuditRecord } from '../../../../src/cli/commands/workflow/workflow-command-mutation';
 import { appendMandatoryTaskEvent, readTaskTimelineJsonlEntries } from '../../../../src/gate-runtime/task-events';
 import { getTaskModeEvidence } from '../../../../src/gates/task-mode';
@@ -1346,4 +1347,52 @@ test('selector rejects an invalid task timeline without modifying shared config'
 test('disabled test gate never receives autonomous selection', () => {
     const f = fixture({ enabled: false });
     try { assert.throws(() => select(f.root), /enabled test gate/i); } finally { f.cleanup(); }
+});
+
+
+test('selection authority reuses the invocation native root observation and retains its final check', () => {
+    const f = fixture();
+    const native = require('node:fs') as typeof fs;
+    const original = native.realpathSync.native;
+    let rootReads = 0;
+    try {
+        select(f.root);
+        const roots = resolveWorkflowRoots({ targetRoot: f.root });
+        native.realpathSync.native = ((...args: Parameters<typeof original>) => {
+            if (String(args[0]) === f.root) rootReads++;
+            return original(...args);
+        }) as typeof original;
+        withInvocationReadObservation(() => {
+            const root = readNativeRealpath(f.root);
+            assert.equal(rootReads, 1);
+            assert.equal(readDeclaredTaskTestSelection(roots, TASK_ID)?.workspace_root, root);
+            assert.equal(rootReads, 1, 'authority comparison must reuse the observed root');
+        });
+        assert.equal(rootReads, 2, 'the native root is checked again before invocation acceptance');
+    } finally { native.realpathSync.native = original; f.cleanup(); }
+});
+
+test('selection authority refuses native root drift and refreshes the root on the next invocation', () => {
+    const f = fixture();
+    const native = require('node:fs') as typeof fs;
+    const original = native.realpathSync.native;
+    let drift = false;
+    try {
+        select(f.root);
+        const roots = resolveWorkflowRoots({ targetRoot: f.root });
+        native.realpathSync.native = ((...args: Parameters<typeof original>) => {
+            const resolved = original(...args);
+            return drift && String(args[0]) === f.root ? path.join(String(resolved), 'changed-root') : resolved;
+        }) as typeof original;
+        assert.throws(() => withInvocationReadObservation(() => {
+            const root = readNativeRealpath(f.root);
+            assert.equal(readDeclaredTaskTestSelection(roots, TASK_ID)?.workspace_root, root);
+            drift = true;
+        }), /Invocation native realpath changed/u);
+        assert.equal(withInvocationReadObservation(() => readDeclaredTaskTestSelection(roots, TASK_ID)), undefined,
+            'a new invocation must not inherit the old canonical root');
+        assert.equal(readDeclaredTaskTestSelection(roots, TASK_ID), undefined, 'unobserved reads remain fresh');
+        drift = false;
+        assert.ok(withInvocationReadObservation(() => readDeclaredTaskTestSelection(roots, TASK_ID)));
+    } finally { native.realpathSync.native = original; f.cleanup(); }
 });

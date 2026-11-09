@@ -13,6 +13,7 @@ import { stringSha256 } from '../../../gate-runtime/hash';
 import { getTaskModeEvidence } from '../../../gates/task-mode/task-mode';
 import { createInvocationReadMemoKey, memoizeInvocationRead, isInvocationReadObservationActive } from '../../../core/invocation-read-observation';
 import { readInvocationPathObservation } from '../../../core/invocation-file-observation';
+import { readNativeRealpath } from '../../../core/paths';
 import { computeSnapshotFingerprint, readHeadSha, resolveWorkspaceSnapshotRequest, type WorkspaceSnapshotRequest } from '../../../gates/workspace/workspace-snapshot-cache';
 import { findOtherActiveImplementationOwners, findUnapprovedActiveImplementationOwners } from '../../../gates/workspace/active-implementation-ownership';
 import { getClassificationConfig } from '../../../gates/preflight/classify-change-config';
@@ -675,7 +676,7 @@ function captureTaskTestSelectionAuthority(roots: WorkflowCommandRoots, taskId: 
             if (reset && entries.indexOf(reset) > entries.indexOf(entry)) return { selection: missing };
             stale.targets = authority.targets.map(target => target.path);
             staleTargets = stale.targets;
-            if (authority.workspace_root !== fs.realpathSync.native(roots.targetRoot)
+            if (authority.workspace_root !== readNativeRealpath(roots.targetRoot)
                 || (authority.require_operator_confirmation === true && !authority.operator_confirmed_at_utc)) return { selection: stale };
             if (declarationOnly) {
                 // A coherent refresh changes execution identity, not the task's declared file roles.
