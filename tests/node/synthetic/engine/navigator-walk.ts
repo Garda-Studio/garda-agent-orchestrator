@@ -924,7 +924,8 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
         let command: string | null = launchCommand ?? result.commands[0]?.command ?? null;
         if (context.scenario.unreachableReviewer && result.next_gate === 'record-review-result'
             && result.reason.includes('If your reviewer cannot be reached')) {
-            command = result.commands.find(entry => entry.command.includes('restart-review-cycle'))?.command ?? command;
+            const restart = result.commands.find(entry => entry.command.includes('restart-review-cycle'));
+            if (restart) { command = restart.command; result.next_gate = 'restart-review-cycle'; }
         }
         if (context.scenario.preferredOutOfScopeRepair && result.next_gate === 'task-test-selection'
             && result.commands.some(entry => entry.command.includes('materialize-full-suite-repair-task'))) {
@@ -1497,7 +1498,7 @@ async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenar
             if (!variants.length) {
                 const result = await finish(context);
                 try { scenario.inspectResult?.(repoRoot, result); }
-                catch (error) { result.outcome = 'exception'; result.detail = 'Fixture oracle: ' + String(error); }
+                catch (error) { result.outcome = 'exception'; result.detail = [result.detail, 'Fixture oracle: ' + String(error)].filter(Boolean).join('\n'); }
                 onResult?.(result);
                 return [result];
             }
