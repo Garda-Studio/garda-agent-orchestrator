@@ -8,6 +8,35 @@ import { COMMON_REVIEW_MATRIX, MATRIX_MODES, commonReviewMatrixCells, matrixLaun
 import { STACK_MANIFESTS } from './engine/walk-stack-fixtures';
 import { assertMatrixReuseReceipt, nativeReviewMatrixScenario, requireMatrixReuseOrigin } from './engine/review-matrix-native';
 
+test('the five T-022-2 audit controls encode scope, changed intent, first review, structural repair and recovery rules', () => {
+    const controls = COMMON_REVIEW_MATRIX.filter(row => row.id.startsWith('audit-'));
+    assert.equal(controls.length, 5);
+    const s1 = controls.find(row => row.id === 'audit-s1-config-expansion')!;
+    assert.equal(s1.repairs[0].kind, 'new-config');
+    assert.deepEqual(s1.launches, ['code:FULL', 'code:FULL', 'refactor:FULL', 'api:FULL', 'test:FULL']);
+    const s2 = controls.find(row => row.id === 'audit-s2-changed-intent')!;
+    assert.ok(s2.changeIntentAfterSecurityPass);
+    assert.equal(s2.launches.filter(value => value === 'code:FULL').length, 2);
+    assert.ok(s2.launches.every(value => value.endsWith(':FULL')));
+    const s3 = controls.find(row => row.id === 'audit-s3-production-structural-fix')!;
+    assert.deepEqual(s3.launches.slice(-4), ['code:DELTA', 'refactor:DELTA', 'performance:DELTA', 'test:FULL']);
+    assert.equal(s3.launches.filter(value => value.startsWith('test:')).length, 1, 'No previous test review can serve as a DELTA base');
+    const s4 = controls.find(row => row.id === 'audit-s4-structural-test-28')!;
+    assert.equal(s4.repairs[0].lines, 28);
+    assert.equal(s4.structuralTestThreshold, 20, 'The field input freezes a lower structural threshold before entry');
+    assert.deepEqual(s4.launches.slice(7), ['refactor:DELTA', 'test:DELTA']);
+    const recovery = controls.find(row => row.id === 'audit-recovery-no-fresh-review')!;
+    assert.ok(recovery.exerciseCloseoutRecovery);
+    assert.deepEqual(recovery.launches, ['code:FULL', 'refactor:FULL', 'api:FULL', 'test:FULL']);
+    for (const entry of controls) {
+        const cell = commonReviewMatrixCells().find(cell => cell.row === entry.id)!;
+        const valid = { id: cell.id, outcome: 'done', launches: entry.launches, findings: [], nativeSteps: 50 };
+        assert.deepEqual(reviewMatrixProblems([valid], [cell]), []);
+        assert.ok(reviewMatrixProblems([{ ...valid, launches: [...entry.launches, 'code:FULL'] }], [cell])
+            .some(problem => problem.startsWith('review-contract:')), entry.id + ': extra fresh review must fail');
+    }
+});
+
 test('one common review matrix instantiates every row on every stack and all four dependency modes', () => {
     const cells = commonReviewMatrixCells();
     assert.equal(cells.length, COMMON_REVIEW_MATRIX.length * STACK_MANIFESTS.length * MATRIX_MODES.length);

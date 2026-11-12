@@ -12,6 +12,7 @@ import { MATRIX_LANES, matrixLaunchContract, matrixScenarioId, type MatrixMode, 
 import { stackScenario } from './walk-stack-scenarios';
 import { stackCommand, stackInvocations, type StackManifest } from './walk-stack-fixtures';
 import { inspectPreservedDeltaAuthority } from './walk-preserved-delta-field-scenarios';
+import { NativeWalkOwner, waitForOwner } from './walk-native-owner';
 
 /** An independent oracle for every carried lane, including FULL origins and repeated DELTA carries. */
 export function assertMatrixReuseReceipt(origin: Record<string, unknown>, receipt: Record<string, unknown>, currentPreflight: string,
@@ -126,6 +127,16 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
     });
     const newTest = path.posix.join(path.posix.dirname(suite.target), 'matrix-added.test' + path.posix.extname(suite.target));
     const newSource = extraSource(99);
+    const newConfig = 'config/matrix-settings.json';
+    const intentDocument = 'docs/matrix-intent-context.md';
+    if (entry.changeIntentAfterSecurityPass) fixture.files[intentDocument] = 'Existing task behavior notes.\n';
+    if (entry.exerciseCloseoutRecovery) fixture.files['.stand/runner.cjs'] =
+        'if(require("node:fs").existsSync(".git/matrix-block-tests")) {'
+        + 'require("node:fs").writeFileSync(".git/matrix-tests-ready", "ready");'
+        + 'const deadline=performance.now()+120000;'
+        + 'while(!require("node:fs").existsSync(".git/matrix-release-tests")) {'
+        + 'if(performance.now()>deadline)process.exit(97);Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25);}}\n'
+        + fixture.files['.stand/runner.cjs'];
     // Preserve existing directory spelling: Windows merges tests into Tests, while
     // native contained-file admission requires the exact canonical relative path.
     const testDirectory = Object.keys(fixture.files).find(file => /^tests\//iu.test(file))?.split('/')[0] ?? 'tests';
@@ -142,12 +153,20 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
     let addedTestDeclared = false;
     let evidenceFaultApplied = false;
     let compileInterrupted = false;
+    let intentChanged = false, recoveryExercised = false;
+    let originalCriteria: Record<string, unknown> | undefined;
+    const changedIntent = 'Update task behavior and require the recorded acceptance examples to cover empty input.';
+    let recoveryOwner: NativeWalkOwner | undefined;
     const preservesDelta = entry.interruptTestRemediationCompile
         || ['passed-delta-then-test', 'source-then-two-test-repairs'].includes(entry.id);
     const originalDelta = new Map<string, Record<string, unknown>>();
     const freshReceipts = new Map<string, MatrixReceiptOrigin>();
     const repairs = entry.repairs.map(step => ({ reviewType: step.lane, attempt: step.attempt,
-        edits: step.kind === 'source' ? sources.slice(0, step.files ?? 1).map(file => ({ path: file, append: (comment + ' fixed\n').repeat(step.lines) }))
+        edits: step.kind === 'source-test' ? [{ path: sources[0], append: comment + ' bounded production fix\n' },
+            { path: suite.target, append: (comment + ' structural regression fix\n').repeat(step.lines) }]
+            : step.kind === 'new-config' ? [{ path: sources[0], append: comment + ' bounded production fix\n' },
+                { path: newConfig, append: '{"matrix_enabled":true}\n' }]
+            : step.kind === 'source' ? sources.slice(0, step.files ?? 1).map(file => ({ path: file, append: (comment + ' fixed\n').repeat(step.lines) }))
             : [{ path: step.kind === 'test' ? suite.target : step.kind === 'document' ? 'docs/matrix-guide.md'
                 : step.kind === 'new-test' ? newTest : step.kind === 'helper' ? helper : newSource,
             append: step.kind === 'document' ? 'Clarified task behavior.\n'
@@ -161,6 +180,7 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
         taskTitle: 'Common review transition: ' + entry.id, taskNotes: 'Acceptance: ' + entry.rule,
         get testSelectionCommand() { return invocations.map(invocation => invocation.command).join(' && '); },
         requiredLanes: entry.required, edits: [...base.edits, ...extraEdits,
+            ...entry.changeIntentAfterSecurityPass ? [{ path: intentDocument, append: 'Document existing input behavior.\n' }] : [],
             ...entry.repairs.some(step => step.kind === 'helper') ? [{ path: helper, append: comment + ' initial task helper change\n' }] : []],
         remediationSequence: repairs, failureAttempts: Object.fromEntries([...new Set(repairs.map(step => step.reviewType))]
             .map(lane => [lane, repairs.filter(step => step.reviewType === lane).map(step => step.attempt)])),
@@ -177,16 +197,69 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
         configure: root => {
             addedTestDeclared = false;
             evidenceFaultApplied = false; compileInterrupted = false;
+            intentChanged = false; recoveryExercised = false; recoveryOwner = undefined;
+            originalCriteria = undefined;
             originalDelta.clear(); freshReceipts.clear(); base.configure?.(root);
             const file = path.join(root, 'garda-agent-orchestrator/live/config/paths.json');
             const paths = JSON.parse(fs.readFileSync(file, 'utf8'));
             paths.file_roles = { ...paths.file_roles, ...Object.fromEntries([...sources, newSource].map(source => [source, 'source'])),
-                [newTest]: 'test', [helper]: 'test' };
+                [newTest]: 'test', [helper]: 'test', [newConfig]: 'source' };
+            if (entry.structuralTestThreshold) paths.test_refactor_changed_lines_threshold = entry.structuralTestThreshold;
             fs.writeFileSync(file, JSON.stringify(paths));
         },
         prepare: async (root, steps, run) => {
             await base.prepare?.(root, steps, run);
             const last = steps.at(-1), reviewsRoot = path.join(root, 'garda-agent-orchestrator/runtime/reviews');
+            if (entry.changeIntentAfterSecurityPass && !intentChanged && last?.gate === 'record-review-result' && last.exitCode === 0
+                && last.command?.includes('--review-type "security"')) {
+                const before = JSON.parse(fs.readFileSync(path.join(reviewsRoot, 'T-WALK-preflight.json'), 'utf8'));
+                assert.ok(before.effective_review_snapshot.inputs.task_intent);
+                assert.notEqual(before.effective_review_snapshot.inputs.task_intent, changedIntent);
+                originalCriteria = JSON.parse(fs.readFileSync(path.join(reviewsRoot, 'T-WALK-security-review-context.json'), 'utf8')).task_criteria_binding;
+                // An actual in-scope docs edit makes recovery necessary. Keep TASK.md/card/decisions unchanged:
+                // the FULL oracle must test changed intent, not be satisfied by a second changed criteria input.
+                fs.appendFileSync(path.join(root, intentDocument), 'Clarify the existing boundary example.\n'.repeat(8));
+                await run(['restart-coherent-cycle', '--task-id', 'T-WALK', '--repo-root', '.',
+                    '--preflight-path', 'garda-agent-orchestrator/runtime/reviews/T-WALK-preflight.json',
+                    '--task-intent', changedIntent, '--operator-confirmed', 'yes', '--operator-confirmed-at-utc', new Date().toISOString()]);
+                const after = JSON.parse(fs.readFileSync(path.join(reviewsRoot, 'T-WALK-preflight.json'), 'utf8'));
+                assert.equal(after.effective_review_snapshot.inputs.task_intent, changedIntent);
+                intentChanged = true;
+            }
+            if (entry.exerciseCloseoutRecovery && !recoveryExercised && last?.gate === 'record-review-result' && last.exitCode === 0
+                && last.command?.includes('--review-type "test"')) {
+                const probe = (args: string[]) => spawnSync(process.execPath, [require.resolve('../../../../src/cli/main'), 'gate', ...args],
+                    { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+                const wrong = probe(['matrix-invalid-command', '--task-id', 'T-WALK']);
+                assert.equal(wrong.error, undefined);
+                assert.notEqual(wrong.status, 0, 'The wrong command must really be refused');
+                const args = ['full-suite-validation', '--task-id', 'T-WALK', '--repo-root', '.',
+                    '--preflight-path', 'garda-agent-orchestrator/runtime/reviews/T-WALK-preflight.json'];
+                fs.writeFileSync(path.join(root, '.git/matrix-block-tests'), 'block one real test owner');
+                recoveryOwner = new NativeWalkOwner(root, args);
+                const marker = path.join(reviewsRoot, 'T-WALK-full-suite-run-marker.json');
+                try {
+                    await waitForOwner('matrix native task-test marker', () => {
+                        recoveryOwner!.assertRunning();
+                        return fs.existsSync(path.join(root, '.git/matrix-tests-ready')) && fs.existsSync(marker);
+                    });
+                    const before = fs.readFileSync(marker);
+                    const busy = probe(args);
+                    assert.equal(busy.error, undefined);
+                    assert.notEqual(busy.status, 0, 'A second gate must refuse the actual occupied marker');
+                    assert.match(busy.stdout + busy.stderr, /marker/iu);
+                    assert.match(busy.stdout + busy.stderr, /occupied|already|running|active|in.progress/iu);
+                    assert.deepEqual(fs.readFileSync(marker), before, 'The live owner marker must remain intact');
+                    last.preparation ??= [];
+                    last.preparation.push({ command: 'gate matrix-invalid-command', output: wrong.stdout + wrong.stderr },
+                        { command: args.join(' '), output: busy.stdout + busy.stderr });
+                } finally {
+                    fs.writeFileSync(path.join(root, '.git/matrix-release-tests'), 'release');
+                    await recoveryOwner.finish();
+                    fs.unlinkSync(path.join(root, '.git/matrix-block-tests'));
+                }
+                recoveryExercised = true;
+            }
             if (last?.gate === 'record-review-result' && last.exitCode === 0) {
                 const lane = /--review-type "([^"]+)"/u.exec(last.command || '')?.[1];
                 if (lane) {
@@ -260,6 +333,26 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
                 return;
             }
             assert.equal(result.outcome, 'done');
+            if (entry.changeIntentAfterSecurityPass) {
+                assert.ok(intentChanged, 'The actual task-intent must change after three accepted FULLs');
+                assert.equal(result.events.filter(event => event.type === 'COHERENT_CYCLE_RESTARTED').length, 1);
+                const restarted = result.events.findIndex(event => event.type === 'COHERENT_CYCLE_RESTARTED');
+                assert.ok(!result.events.slice(restarted).some(event => event.type === 'REVIEW_RECORDED' && event.details.reused_existing_review === true),
+                    'Changed criteria forbid preserving old PASS evidence');
+                for (const lane of ['code', 'db', 'security', 'test']) {
+                    const context = JSON.parse(fs.readFileSync(path.join(root, 'garda-agent-orchestrator/runtime/reviews',
+                        'T-WALK-' + lane + '-review-context.json'), 'utf8'));
+                    assert.equal(context.task_criteria_binding.task_intent, changedIntent);
+                    assert.ok(originalCriteria);
+                    assert.notEqual(originalCriteria.task_intent, changedIntent);
+                    for (const key of ['schema', 'task_id', 'task_rows', 'task_card', 'task_operator_decisions'])
+                        assert.deepEqual(context.task_criteria_binding[key], originalCriteria[key], 'Only intent may change the criteria: ' + key);
+                }
+            }
+            if (entry.exerciseCloseoutRecovery) {
+                assert.ok(recoveryExercised, 'The actual occupied marker and invalid command must both be observed');
+                await assertNativeCompletedCommit(root, true);
+            }
             if (entry.id === 'initial-full') await assertNativeCompletedCommit(root);
             if (entry.repairs.some(step => step.kind === 'helper')) {
                 const restart = [...result.events].reverse().find(event => event.type === 'REVIEW_CYCLE_RESTARTED');
@@ -314,6 +407,10 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
                     && step.exitCode === 0), 'The expanded selection must pass native task-test validation');
             }
         }
+    };
+    if (entry.exerciseCloseoutRecovery) scenario.cleanup = async root => {
+        await recoveryOwner?.killTree();
+        await base.cleanup?.(root);
     };
     return scenario;
 }

@@ -4,7 +4,7 @@ import { STACK_MANIFESTS } from './walk-stack-fixtures';
 export const MATRIX_MODES = ['strict_sequential', 'parallel_all', 'test_after_code', 'code_first_optional'] as const;
 export const MATRIX_LANES = ['code', 'db', 'security', 'refactor', 'api', 'performance', 'infra', 'dependency', 'test'] as const;
 export type MatrixMode = typeof MATRIX_MODES[number];
-export type MatrixRepair = 'source' | 'test' | 'document' | 'new-test' | 'new-source' | 'helper';
+export type MatrixRepair = 'source' | 'test' | 'document' | 'new-test' | 'new-source' | 'helper' | 'source-test' | 'new-config';
 export interface MatrixRepairStep { lane: string; attempt: number; kind: MatrixRepair; lines: number; files?: number }
 export interface ReviewMatrixRow {
     id: string; rule: string; required: string[]; repairs: MatrixRepairStep[];
@@ -14,8 +14,13 @@ export interface ReviewMatrixRow {
     evidenceFault?: 'lost-receipt' | 'corrupt-receipt' | 'lost-report' | 'corrupt-report' | 'lost-context' | 'corrupt-context';
     reportFault?: 'broken' | 'unreachable';
     interruptTestRemediationCompile?: boolean;
+    /** Frozen project policy input, selected before task entry. */
+    structuralTestThreshold?: number;
+    changeIntentAfterSecurityPass?: boolean;
+    exerciseCloseoutRecovery?: boolean;
 }
 const INITIAL = ['code:FULL', 'refactor:FULL', 'api:FULL', 'test:FULL'];
+const FIELD_LANES = ['code', 'db', 'security', 'refactor', 'api', 'performance', 'test'];
 const repair = (lane: string, kind: MatrixRepair, lines = 1, attempt = 1, files?: number): MatrixRepairStep =>
     ({ lane, kind, lines, attempt, ...(files ? { files } : {}) });
 const row = (id: string, rule: string, repairs: MatrixRepairStep[], tail: string[], extra: Partial<ReviewMatrixRow> = {}): ReviewMatrixRow =>
@@ -23,6 +28,20 @@ const row = (id: string, rule: string, repairs: MatrixRepairStep[], tail: string
 
 /** Finite guard/transition classes, not a claim to enumerate infinitely long programs or repair sequences. */
 export const COMMON_REVIEW_MATRIX: readonly ReviewMatrixRow[] = [
+    row('audit-s1-config-expansion', 'R1: a failed CODE baseline cannot authorize DELTA after a new non-test config joins scope.',
+        [repair('code', 'new-config')], [], { launches: ['code:FULL', ...INITIAL] }),
+    row('audit-s2-changed-intent', 'R2: changing task-intent invalidates every old PASS; mandatory lanes restart in FULL.', [], [],
+        { required: ['db', 'security'], changeIntentAfterSecurityPass: true,
+            launches: ['code:FULL', 'db:FULL', 'security:FULL', 'code:FULL', 'db:FULL', 'security:FULL', 'test:FULL'] }),
+    row('audit-s3-production-structural-fix', 'R3/R4/R5: bounded production and structural test fix repeats CODE/REFACTOR/PERFORMANCE in DELTA; first TEST is FULL.',
+        [repair('performance', 'source-test', 28)], [], { required: FIELD_LANES.filter(lane => !['code', 'test'].includes(lane)),
+            structuralTestThreshold: 20, launches: [...FIELD_LANES.slice(0, -1).map(lane => lane + ':FULL'),
+                'code:DELTA', 'refactor:DELTA', 'performance:DELTA', 'test:FULL'] }),
+    row('audit-s4-structural-test-28', 'R4/R5: 28 structural test lines repeat REFACTOR/TEST in DELTA; other accepted lanes are reused.',
+        [repair('test', 'test', 28)], [], { required: FIELD_LANES.filter(lane => !['code', 'test'].includes(lane)),
+            structuralTestThreshold: 20, launches: [...FIELD_LANES.map(lane => lane + ':FULL'), 'refactor:DELTA', 'test:DELTA'] }),
+    row('audit-recovery-no-fresh-review', 'Recovery of a wrong command, occupied native test marker and closeout adds zero fresh reviews.', [], [],
+        { exerciseCloseoutRecovery: true }),
     row('initial-full', 'Every required lane starts in FULL exactly once.', [], []),
     row('test-small-test', 'Small test-only fix preserves all upstream lanes.', [repair('test', 'test')], ['test:DELTA']),
     row('test-small-source', 'A production fix reaches CODE and TEST, preserving unrelated reviews.',

@@ -11,6 +11,19 @@ import { reviewStackCount } from './walk-plan';
 
 const EVENT_BUCKET_SIZE = 50;
 
+/** Observed paths only. A capture refusal must never be presented as live-summary calibration. */
+export function loadedCodePathReport(results: readonly WalkResult[]) {
+    return results.map(result => {
+        const steps = result.steps.filter(step => !step.reusedPrefix);
+        const count = (key: string) => steps.filter(step => (step.measurement?.work[key] ?? 0) > 0).length;
+        const unavailable = count('loaded_code_receipts_unavailable');
+        return { scenario: result.scenarioId, steps: steps.length, receiptsUnavailable: unavailable,
+            summaryCaptureRejected: count('closed-review-summary:rejected:capture'), summaryAccepted: count('closed-review-summary:accepted'),
+            limitation: unavailable ? 'Native history fallback: no early-loader receipts. Route instrumentation transforms executable bytes; '
+                + 'preloading the issuer alone cannot certify this process. Needs a fresh uninstrumented native-loader process and separate route coverage.' : null };
+    });
+}
+
 interface GrowthBucket {
     scenario: string;
     route: string;
@@ -25,6 +38,7 @@ interface GrowthBucket {
 export interface WalkReport {
     scenarios: Array<{ id: string; counterState?: string; outcome: string; steps: number; taskEvents: number; reviews: string[]; terminalRoute: string; detail: string; replay: string }>;
     measurement: string;
+    loadedCodePath?: ReturnType<typeof loadedCodePathReport>;
     journals: Array<{ path: string; scenario: string; taskEvents: number }>;
     growth: GrowthBucket[];
     findings: StandFinding[];
@@ -123,6 +137,7 @@ export function buildWalkReport(results: readonly WalkResult[], findings: StandF
         measurement: results.some((result) => result.steps.some((step) => step.diagnostic))
             ? 'real process, runDiagnostics journal; phases are inclusive and must not be summed'
             : 'in-process only; startup and shutdown are not measured',
+        loadedCodePath: loadedCodePathReport(results),
         journals: results.flatMap((result) => result.steps.flatMap((step) => step.diagnostic
             ? [{ path: step.diagnostic.stdout_file.replace(/\.stdout\.txt$/u, '.json'),
                 scenario: result.scenarioId, taskEvents: step.taskEvents }] : [])),
@@ -152,6 +167,8 @@ export function buildWalkReport(results: readonly WalkResult[], findings: StandF
 export function renderWalkReport(report: WalkReport): string {
     return [
         '# Synthetic navigator walk', '', report.measurement, '',
+        'Loaded-code / closed-summary paths (observed steps; unavailable receipts do not calibrate the live summary path):',
+        ...(report.loadedCodePath ?? []).map(row => JSON.stringify(row)), '',
         'Coverage: ' + report.coverage.gates.filter(entry => entry.steps).length + '/' + report.coverage.gates.length + ' gates; '
             + report.coverage.blocked.filter(entry => entry.steps).length + '/' + report.coverage.blocked.length + ' BLOCKED route points. '
             + report.coverage.unaccounted.length + ' unexplained gaps. ' + report.executedSteps + ' executed steps; '

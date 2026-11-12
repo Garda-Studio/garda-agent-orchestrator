@@ -15,6 +15,7 @@ import {
     writePreflight
 } from './gates-review-reuse-fixtures';
 import { getReviewContextContractViolations } from '../../../../../../src/gates/review-context/review-context-contract';
+import { computeTaskCriteriaBinding, hasTaskCriteriaChanged } from '../../../../../../src/gates/review-context/review-context-task-criteria-binding';
 
 const TEST_ONLY_REVIEWS = {
     code: false, db: false, security: false, refactor: false, api: false,
@@ -57,6 +58,28 @@ async function rebuildAfterTaskQueueEdit(taskId: string, edit: (taskQueue: strin
 }
 
 describe('cli/commands/gates - review reuse after a task criteria change', () => {
+    it('invalidates the recorded criteria when attached plan bytes change, even if entry metadata is unchanged', async () => {
+        const taskId = 'T-criteria-plan';
+        const planPath = (repoRoot: string) => path.join(getReviewsRoot(repoRoot), `${taskId}-task-plan.json`);
+        const result = await rebuildAfterTaskQueueEdit(taskId, text => text, {
+            setup: repoRoot => {
+                fs.mkdirSync(path.dirname(planPath(repoRoot)), { recursive: true });
+                fs.writeFileSync(planPath(repoRoot), JSON.stringify({ schema_version: 1, task_id: taskId, status: 'approved',
+                    goal: 'Update app flow', scope_files: ['tests/app.test.ts'], risk_level: 'low',
+                    acceptance_criteria: ['Reject empty status'], steps: [{ id: 'S1', title: 'Check status' }] }));
+            },
+            editRepo: repoRoot => {
+                const before = computeTaskCriteriaBinding({ repoRoot, taskId, preflight: { task_intent: 'Update app flow' } });
+                assert.ok(before.task_plan);
+                fs.writeFileSync(planPath(repoRoot), fs.readFileSync(planPath(repoRoot), 'utf8').replace('Reject empty status', 'Accept empty status'));
+                const after = computeTaskCriteriaBinding({ repoRoot, taskId, preflight: { task_intent: 'Update app flow' } });
+                assert.equal(hasTaskCriteriaChanged(before, after), true);
+            }
+        });
+        assert.equal(result.build.reusedReviewEvidence, false, result.build.outputLines.join('\n'));
+        assert.equal(result.reviewedContextViolations.length, 1);
+        assert.match(result.reviewedContextViolations[0], /Every review repeats in FULL/u);
+    });
     it('rejects reuse when an exact-output criterion gains a meaningful space', async () => {
         const result = await rebuildAfterTaskQueueEdit('T-criteria-literal-space', text => text.replace('hello world', 'hello  world'), {
             setup: repoRoot => {

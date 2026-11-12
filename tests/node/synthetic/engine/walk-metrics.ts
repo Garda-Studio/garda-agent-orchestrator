@@ -82,7 +82,36 @@ export function fileCounterKey(key: string): string {
  * Other raw keys (product visit/derivation/realpath counters) are diagnostics that no reducer consults.
  */
 const VERDICT_WORK_KEY = /^(?:process:|payload_read|file_hash:|file_probes|subprocess|root_chain_|timeline_|json_parse_verified_timeline_event|visit:verified_timeline_|visit:timeline_cloned_event|acl_probe:initial:)/u;
-export function isVerdictWorkKey(key: string): boolean { return VERDICT_WORK_KEY.test(key); }
+export function isVerdictWorkKey(key: string): boolean {
+    return VERDICT_WORK_KEY.test(key) || /^(?:acl_probe:final:|acl_batch_probe:initial:|acl_batch_hit:initial$|loaded_code_|closed-review-summary:)/u.test(key);
+}
+
+/** One initial directory/file acquisition is the unit, whether batched or individually acquired.
+ * Final freshness reads remain individual. Raw process counters are retained in the trace. */
+export function aclPairProcessAdjustment(work: Record<string, number>): number {
+    const prefix = 'acl_probe:initial:';
+    const inputs = Object.keys(work).filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
+    let pairs = 0;
+    for (const directory of inputs) {
+        if (!/[\\/](?:reviews|task-events)$/u.test(directory)) continue;
+        const child = inputs.find(file => file.slice(0, directory.length + 1) === directory + (directory.includes('\\') ? '\\' : '/')
+            && !/[\\/]/u.test(file.slice(directory.length + 1)) && file.endsWith('.json' + (directory.endsWith('task-events') ? 'l' : '')));
+        if (child && [directory, child].every(file => work[prefix + file] === 1 && work['acl_probe:final:' + file] === 1)) pairs++;
+    }
+    const batches = Object.entries(work).filter(([key]) => key.startsWith('acl_batch_probe:initial:')).reduce((sum, [, count]) => sum + count, 0);
+    // No inferred batching credit: each successful batch must have exactly two observed hits.
+    const successful = (work['acl_batch_hit:initial'] ?? 0) / 2;
+    if (!Number.isInteger(successful) || successful > batches || successful > pairs) return 0;
+    return Math.max(0, pairs - successful);
+}
+
+const EVENT_COUNTERS = new Set(['timeline_events', 'json_parse_verified_timeline_event', 'visit:verified_timeline_index_event']);
+/** C3: one mandatory pass, zero extra events/bytes. Old sample sizes and their tolerances are not allowances. */
+function proportionalLimit(step: WalkStep, key: string): number | undefined {
+    if (!EVENT_COUNTERS.has(key) && key !== 'timeline_bytes') return undefined;
+    if (step.timelineInput?.error) return 0;
+    return key === 'timeline_bytes' ? step.timelineInput?.bytes ?? 0 : step.timelineInput?.events ?? step.taskEvents;
+}
 
 /**
  * The same result with each measurement reduced to the work keys a verdict reads. The stored record keeps the complete
@@ -115,6 +144,10 @@ export function workCounters(step: WalkStep): Record<string, number> {
             add(fileCounterKey(key), count);
         }
     }
+    // The native snapshot reader counts task-mode JSON in the same byte scalar. Remove one independently
+    // measured envelope, never a multiple of its read counter: a repeated envelope read still fails.
+    if (result.timeline_bytes !== undefined && !step.timelineInput?.error)
+        result.timeline_bytes = Math.max(0, result.timeline_bytes - (step.timelineInput?.envelopeBytes ?? 0));
     // Ancestor walks above the disposable root are stated at the reference chain depth, so budgets compare the
     // navigator's work wherever TMP points. Partial chain probes and every other probe count unchanged.
     const chain = rootChainProbes(measurement.work, measurement.io);
@@ -128,6 +161,8 @@ export function workCounters(step: WalkStep): Record<string, number> {
         const name = 'subprocess:' + key;
         if (result[name] !== undefined) result[name] = Math.max(0, result[name] - count);
     }
+    if (result['subprocess:icacls.exe'] !== undefined)
+        result['subprocess:icacls.exe'] = Math.max(0, result['subprocess:icacls.exe'] - aclPairProcessAdjustment(measurement.work));
     counterSnapshots.set(measurement, result);
     return result;
 }
@@ -246,7 +281,14 @@ export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: Cou
             const growth = fittedGrowth(group.map(entry => ({ events: entry.step.taskEvents, value: entry.step.navigatorMs })));
             if (group.length >= 3 && eventSpan >= 50 && growth > TIME_POLICY.growthMsPer100Events) add(group.at(-1)!, 'time-growth', 'wall_ms/100events', growth, TIME_POLICY.growthMsPer100Events);
             for (const [key, budget] of Object.entries(counterBudgets(baseline, route, group[0].step.counterState) ?? {})) {
-                if (!budget.constantWithEvents) continue;
+                const proportional = proportionalLimit(group[0].step, key) !== undefined;
+                if (!budget.constantWithEvents && !proportional) continue;
+                if (proportional) {
+                    const residual = fittedGrowth(group.map(entry => ({ events: entry.step.taskEvents,
+                        value: (workCounters(entry.step)[key] ?? 0) - proportionalLimit(entry.step, key)! })), 2);
+                    if (residual > 0) add(group.at(-1)!, 'counter-growth', key + ':excess/100events', residual, 0);
+                    continue;
+                }
                 // Growth with event history means the SAME inputs cost more as history grows. Calls that count a
                 // different input set are different evidence states (scope files exist, a binding was written);
                 // they are fitted separately and their difference is reported with the exact inputs, never hidden.
@@ -287,6 +329,16 @@ export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: Cou
             for (const [program, count] of Object.entries(subprocessTimeouts(entry.step))) {
                 add(entry, 'time-subprocess-timeout', 'subprocess_timeout:' + program, count, 0);
             }
+            // Pair normalization must not create slack for an ordinary path's extra native acquisition.
+            // A batch replaces two subject reads. Count its two hits, then compare to distinct phase/subject
+            // inputs. Preserve failed-batch process cost in the route ceiling below and all raw counters.
+            const work = entry.step.measurement?.work ?? {};
+            const subjects = Object.keys(work).filter(key => /^acl_probe:(?:initial|final):/u.test(key)).length;
+            const rawAcl = (workCounters(entry.step)['subprocess:icacls.exe'] ?? 0) + aclPairProcessAdjustment(work);
+            const batches = Object.entries(work).filter(([key]) => key.startsWith('acl_batch_probe:initial:'))
+                .reduce((sum, [, count]) => sum + count, 0);
+            const acquisitions = rawAcl - batches + (work['acl_batch_hit:initial'] ?? 0);
+            if (subjects && acquisitions > subjects) add(entry, 'counter-budget', 'subprocess:icacls.exe/subjects', acquisitions, subjects);
             const budgets = counterBudgets(baseline, route, entry.step.counterState);
             if (!budgets) {
                 const state = entry.step.counterState ?? '';
@@ -297,8 +349,8 @@ export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: Cou
             for (const [key, value] of Object.entries(workCounters(entry.step))) {
                 const budget = budgets[key];
                 if (!budget) add(entry, 'missing-baseline', key, value, 0);
-                else if (value > budget.expected + budget.tolerance) {
-                    add(entry, 'counter-budget', key, value, budget.expected + budget.tolerance);
+                else if (value > (proportionalLimit(entry.step, key) ?? budget.expected + budget.tolerance)) {
+                    add(entry, 'counter-budget', key, value, proportionalLimit(entry.step, key) ?? budget.expected + budget.tolerance);
                     const chain = key.startsWith('file_probes:') && entry.step.measurement
                         ? rootChainProbes(entry.step.measurement.work, entry.step.measurement.io).probes[key.slice('file_probes:'.length)] : undefined;
                     if (chain) anomalies[anomalies.length - 1].rootChain = chain;

@@ -179,6 +179,8 @@ export interface WalkStep {
     output: string;
     reason: string;
     taskEvents: number;
+    /** Independently inspected, distinct timeline inputs; never derived from the counted passes. */
+    timelineInput?: { events: number; bytes: number; files: string[]; envelopeBytes?: number; envelopeFiles?: string[]; error?: string };
     eventReadError?: string;
     effectReinspection?: true;
     workspaceSha256: string;
@@ -582,6 +584,37 @@ function readTaskEvents(repoRoot: string, taskId = WALK_TASK_ID): WalkResult['ev
 export function inspectWalkTaskEvents(repoRoot: string, taskId = WALK_TASK_ID): { events: WalkResult['events']; error?: string } {
     try { return { events: readTaskEvents(repoRoot, taskId) }; }
     catch (error) { return { events: [], error: 'Cannot inspect task events for ' + taskId + ': ' + String(error) }; }
+}
+
+/** Outside navigator measurement. Parent acceptance can authenticate several child timelines too. */
+export function inspectWalkTimelineInput(repoRoot: string, work: Record<string, number>): NonNullable<WalkStep['timelineInput']> {
+    const files = Object.keys(work).filter(key => key.startsWith('timeline_capture:') && key.endsWith('.jsonl'))
+        .map(key => key.slice('timeline_capture:'.length));
+    const envelopes = Object.keys(work).filter(key => key.startsWith('timeline_payload_read:') && key.endsWith('-task-mode.json'))
+        .map(key => key.slice('timeline_payload_read:'.length));
+    const input: NonNullable<WalkStep['timelineInput']> = { events: 0, bytes: 0, files: [], envelopeBytes: 0, envelopeFiles: [] };
+    const directory = path.resolve(repoRoot, DEFAULT_BUNDLE_NAME, 'runtime/task-events');
+    const reviews = path.resolve(repoRoot, DEFAULT_BUNDLE_NAME, 'runtime/reviews');
+    const normalize = walkFixtureByteNormalizer(repoRoot);
+    try {
+        for (const file of [...new Set([...files, ...envelopes])].sort()) {
+            const envelope = envelopes.includes(file);
+            if (path.dirname(path.resolve(file)) !== (envelope ? reviews : directory)) throw new Error('Timeline input outside fixture runtime: ' + file);
+            // An absent timeline is an observed input before task entry, not an unreadable payload.
+            if (!fs.existsSync(file) && !work['timeline_payload_read:' + file]) continue;
+            const bytes = fs.readFileSync(file);
+            const size = work.timeline_bytes_normalized !== undefined && !work.timeline_bytes_normalization_failed
+                ? normalize(bytes) : bytes.length;
+            const relative = path.relative(repoRoot, file).replace(/\\/gu, '/');
+            if (envelope) { input.envelopeFiles!.push(relative); input.envelopeBytes! += size; }
+            else {
+                input.files.push(relative);
+                input.events += bytes.toString('utf8').split('\n').filter(line => line.trim()).length;
+                input.bytes += size;
+            }
+        }
+    } catch (error) { input.error = String(error); }
+    return input;
 }
 
 export function scenarioDisturbanceLabels(scenario: WalkScenario): string[] {
@@ -1002,9 +1035,10 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
         const eventInspection = inspectWalkTaskEvents(repoRoot, taskId);
         const taskEventRecords = eventInspection.events;
         const taskEvents = taskEventRecords.length;
+        const timelineInput = inspectWalkTimelineInput(repoRoot, measurement?.work ?? {});
         const step: WalkStep = {
             index, taskId, gate: result.next_gate, status: result.status, command, navigatorMs: ms, commandMs: 0,
-            exitCode: null, output: '', reason: result.reason || '', taskEvents, workspaceSha256, measurement,
+            exitCode: null, output: '', reason: result.reason || '', taskEvents, timelineInput, workspaceSha256, measurement,
             counterState: measuredNativeCounterState(admittedCounterState(context.scenario.counterState, taskEventRecords, taskId,
                 taskId !== WALK_TASK_ID && context.scenario.counterState?.endsWith('child-tree')
                     ? inspectWalkTaskEvents(repoRoot).events : [],

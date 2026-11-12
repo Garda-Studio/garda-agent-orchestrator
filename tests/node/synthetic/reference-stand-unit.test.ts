@@ -1,5 +1,5 @@
-import { admittedCounterState, type WalkResult } from './engine/navigator-walk';
-import { analyzeWalkMetrics, counterBudgets, workCounters, type CounterBaseline } from './engine/walk-metrics';
+import { admittedCounterState, inspectWalkTimelineInput, type WalkResult } from './engine/navigator-walk';
+import { analyzeWalkMetrics, counterBudgets, verdictResult, workCounters, type CounterBaseline } from './engine/walk-metrics';
 import './engine/walk-route-observer';
 import { canonicalizeTempRoot, installRootChainProbes, REFERENCE_ROOT_CHAIN_DIRECTORIES, rootChainProbes } from './engine/walk-root-chain';
 import { spawnSync } from 'node:child_process';
@@ -17,12 +17,110 @@ import { checkpointInputs, compareTiming, measureCheckpoint, timingCheckpointMat
 import { assertWalkResumeIdentity, atomicWalkJson, walkHash } from './engine/walk-run-store';
 import { walkRunPlan } from './engine/walk-plan';
 import type { WalkReport } from './engine/walk-report';
+import { loadedCodePathReport } from './engine/walk-report';
 import { WALK_SCENARIOS } from './engine/walk-scenarios';
 import { configureTimingSession, finishTimingSession, sampleTimingCheckpoint, type TimingBaseline, type TimingReport } from './engine/step-timing-session';
 import { TIMING_PROTOCOL, type TimingRow } from './engine/step-timing';
 import { contractSelections } from './engine/stand-contract';
 
 const data = path.resolve('tests/node/synthetic');
+
+test('one full timeline pass scales with input; even one repeated event or byte fails', () => {
+    const keys = ['timeline_events', 'json_parse_verified_timeline_event', 'visit:verified_timeline_index_event', 'timeline_bytes'];
+    const baseline: CounterBaseline = { schema: 1, provenance: 'One mandatory pass, independent input lengths', routes: {
+        'READY/unit': Object.fromEntries(keys.map(key => [key, { expected: 14, tolerance: 5, constantWithEvents: false }]))
+    } };
+    const fixture = (extraKey?: string, extra = 1): WalkResult => ({ scenarioId: 'timeline-pass-control',
+        steps: [14, 108, 370].map((taskEvents, index) => ({ index, taskEvents, route: 'READY/unit', navigatorMs: 1,
+            command: 'node garda gate unit', timelineInput: { events: taskEvents, bytes: taskEvents * 101, files: ['task.jsonl'] },
+            measurement: { work: Object.fromEntries(keys.map(key => [key,
+                (key === 'timeline_bytes' ? taskEvents * 101 : taskEvents) + (key === extraKey ? extra : 0)])), io: {}, phases_ms: {} }
+        })) } as unknown as WalkResult);
+    assert.deepEqual(analyzeWalkMetrics([fixture()], baseline, true).anomalies, []);
+    for (const key of keys) for (const extra of [1, 370]) {
+        const failures = analyzeWalkMetrics([fixture(key, extra)], baseline, true).anomalies;
+        assert.equal(failures.filter(item => item.kind === 'counter-budget' && item.metric === key).length, 3, key);
+        assert.deepEqual(analyzeWalkMetrics([verdictResult(fixture(key, extra))], baseline, true).anomalies, failures);
+    }
+    const doubled = fixture();
+    for (const step of doubled.steps) step.measurement!.work.timeline_events *= 2;
+    assert.ok(analyzeWalkMetrics([doubled], baseline, true).anomalies.some(item => item.kind === 'counter-growth'
+        && item.metric === 'timeline_events:excess/100events' && item.limit === 0));
+});
+
+test('the stand reports real loaded-code refusals, never synthesized summary acceptance', () => {
+    const result = { scenarioId: 'missing-receipts', steps: [{ measurement: { work: {
+        loaded_code_receipts_unavailable: 1, 'closed-review-summary:rejected:capture': 1
+    } } }] } as unknown as WalkResult;
+    const [row] = loadedCodePathReport([result]);
+    assert.equal(row.receiptsUnavailable, 1);
+    assert.equal(row.summaryCaptureRejected, 1);
+    assert.equal(row.summaryAccepted, 0);
+    assert.match(row.limitation!, /fresh uninstrumented native-loader process/u);
+    assert.deepEqual(loadedCodePathReport([verdictResult(result)]), [row]);
+});
+
+test('timeline bytes exclude exactly one independently inspected task-mode envelope and retain repeated reads', () => temporary(root => {
+    const runtime = path.join(root, 'garda-agent-orchestrator/runtime');
+    fs.mkdirSync(path.join(runtime, 'task-events'), { recursive: true });
+    fs.mkdirSync(path.join(runtime, 'reviews'), { recursive: true });
+    const timeline = path.join(runtime, 'task-events/T-WALK.jsonl');
+    const child = path.join(runtime, 'task-events/T-WALK-F1.jsonl');
+    const envelope = path.join(runtime, 'reviews/T-WALK-task-mode.json');
+    const bytes = Buffer.from('{"unit":"событие"}\n{"unit":2}\n');
+    fs.writeFileSync(timeline, bytes); fs.writeFileSync(child, '{}\n');
+    fs.writeFileSync(envelope, '{"unit":"mode"}');
+    const envelopeBytes = fs.statSync(envelope).size;
+    const work = { ['timeline_capture:' + timeline]: 2, ['timeline_capture:' + child]: 1,
+        ['timeline_payload_read:' + envelope]: 2, timeline_events: 3, timeline_bytes: bytes.length + 3 + envelopeBytes };
+    const timelineInput = inspectWalkTimelineInput(root, work);
+    assert.equal(timelineInput.events, 3, 'A second capture cannot double the allowed event count');
+    assert.equal(timelineInput.bytes, bytes.length + 3, 'UTF-8 bytes, not character counts');
+    assert.equal(timelineInput.envelopeBytes, envelopeBytes, 'A second read cannot double the envelope allowance');
+    assert.equal(timelineInput.error, undefined);
+    const result = (extra: number) => ({ scenarioId: 'byte-envelope', steps: [{ index: 0, taskEvents: 2, timelineInput,
+        navigatorMs: 1, route: 'READY/unit', measurement: { work: { timeline_events: work.timeline_events,
+            timeline_bytes: work.timeline_bytes + extra }, io: {}, phases_ms: {} }
+    }] } as unknown as WalkResult);
+    const baseline: CounterBaseline = { schema: 1, provenance: 'Distinct timeline inputs plus one task-mode envelope', routes: {
+        'READY/unit': { timeline_events: { expected: 14, tolerance: 5, constantWithEvents: false },
+            timeline_bytes: { expected: 14, tolerance: 5, constantWithEvents: false } }
+    } };
+    assert.deepEqual(analyzeWalkMetrics([result(0)], baseline, true).anomalies, []);
+    for (const extra of [1, envelopeBytes, bytes.length + 3])
+        assert.ok(analyzeWalkMetrics([result(extra)], baseline, true).anomalies.some(item => item.metric === 'timeline_bytes'));
+    const absent = inspectWalkTimelineInput(root, { ['timeline_capture:' + path.join(runtime, 'task-events/absent.jsonl')]: 1 });
+    assert.equal(absent.error, undefined, 'Before task entry an unconsumed absent timeline contributes zero');
+    assert.equal(absent.bytes, 0);
+}));
+
+test('ACL budget compares the same pair work across batching and >128-entry fallback, preserving extra calls', () => {
+    const fixture = (batches: number, extra = 0): WalkResult => {
+        const work: Record<string, number> = { 'process:spawnSync:icacls.exe:unit': 8 - batches + extra };
+        for (const directory of ['C:/garda-walk-unit/runtime/reviews', 'C:/garda-walk-unit/runtime/task-events']) {
+            const file = directory + (directory.endsWith('reviews') ? '/T-WALK-task-mode.json' : '/T-WALK.jsonl');
+            for (const phase of ['initial', 'final']) for (const subject of [directory, file]) work['acl_probe:' + phase + ':' + subject] = 1;
+        }
+        if (batches) { work['acl_batch_probe:initial:C:/garda-walk-unit/runtime/reviews'] = batches; work['acl_batch_hit:initial'] = 2 * batches; }
+        return { scenarioId: 'acl-pair-control', steps: [{ taskEvents: 1, index: 0, route: 'READY/unit', navigatorMs: 1,
+            measurement: { work, io: {}, phases_ms: {} } }] } as unknown as WalkResult;
+    };
+    const baseline: CounterBaseline = { schema: 1, provenance: 'Existing six-process ordinary pair path', routes: {
+        'READY/unit': { 'subprocess:icacls.exe': { expected: 7, tolerance: 0, constantWithEvents: true } }
+    } };
+    for (const batches of [0, 1, 2]) {
+        const input = fixture(batches);
+        assert.equal(workCounters(input.steps[0])['subprocess:icacls.exe'], 6);
+        assert.equal(input.steps[0].measurement!.work['process:spawnSync:icacls.exe:unit'], 8 - batches);
+        assert.deepEqual(analyzeWalkMetrics([input], baseline, true).anomalies, []);
+        assert.deepEqual(workCounters(verdictResult(input).steps[0]), workCounters(input.steps[0]));
+        assert.ok(analyzeWalkMetrics([fixture(batches, 1)], baseline, true).anomalies.some(item => item.kind === 'counter-budget'
+            && item.metric === 'subprocess:icacls.exe/subjects'), 'Normalization cannot create one extra native process of slack');
+    }
+    const missingFinal = fixture(0);
+    delete missingFinal.steps[0].measurement!.work['acl_probe:final:C:/garda-walk-unit/runtime/reviews/T-WALK-task-mode.json'];
+    assert.equal(workCounters(missingFinal.steps[0])['subprocess:icacls.exe'], 7, 'Incomplete observations earn no pair credit');
+});
 const manifest = JSON.parse(fs.readFileSync(path.join(data, 'step-timing-manifest.json'), 'utf8')) as TimingManifest;
 function temporary(run: (root: string) => void) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-reference-unit-'));

@@ -47,7 +47,9 @@ const inventory = matrix.commonReviewMatrixCells();
 const catalogHash = hash({ rows: matrix.COMMON_REVIEW_MATRIX, cells: inventory });
 async function run() {
     if (!['run', 'merge', 'inventory'].includes(action)) throw new Error('Use run, merge or inventory');
-    if (action === 'inventory') { console.log(JSON.stringify({ catalogHash, rows: matrix.COMMON_REVIEW_MATRIX, cells: inventory }, null, 2)); return; }
+    if (action === 'inventory') { console.log(JSON.stringify({ catalogHash, rows: matrix.COMMON_REVIEW_MATRIX, cells: inventory,
+        auditControls: matrix.COMMON_REVIEW_MATRIX.filter(row => row.id.startsWith('audit-')).map(row => ({ id: row.id, rule: row.rule,
+            expected: matrix.matrixLaunchContract(row) })) }, null, 2)); return; }
     if (!options.report) throw new Error('--report is required');
     const output = path.resolve(options.report);
     if (fs.existsSync(output)) throw new Error('Use a new report directory; failed runs are never overwritten');
@@ -157,7 +159,7 @@ async function run() {
                 findings, nativeSteps: result.steps.length };
             // Retain all measured next-step phases/work counters, distinct from gate duration. This correctness
             // matrix introduces new input shapes; it never rewrites or replaces the original stand's work ceilings.
-            const retained = { cell, source, expected: matrix.matrixLaunchContract(entry), result, findings };
+            const retained = { cell, source, rule: entry.rule, expected: matrix.matrixLaunchContract(entry), result, findings };
             const evidenceFile = path.join(output, 'cells', cell.id + (findings.length ? '.json' : '.json.gz'));
             fs.mkdirSync(path.dirname(evidenceFile), { recursive: true });
             if (findings.length) atomic(evidenceFile, retained);

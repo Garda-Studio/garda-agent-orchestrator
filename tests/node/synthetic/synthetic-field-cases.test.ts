@@ -1,3 +1,4 @@
+import './engine/walk-route-observer';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -10,6 +11,86 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { buildWindowsBatchCommandLine, spawnShellCommand } from '../../../src/core/subprocess';
 import { readValidationFile } from '../../../src/core/project-validation-identity';
+import { splitCommandLine } from '../../../src/core/command-line';
+import { handleGate } from '../../../src/cli/commands/gate-command';
+import { createWalkTemplate, walkTask, type WalkScenario } from './engine/navigator-walk';
+import { removeWalkDirectory } from './engine/walk-checkpoint';
+import { captureWalkOutput } from './engine/walk-output';
+
+test('field OP-036: a generated coherent restart retains unchanged declared tests for selection',
+    { timeout: 1_800_000, concurrency: false }, async () => {
+        const baseline = WALK_SCENARIOS.find(scenario => scenario.id === 'clean-pass');
+        assert.ok(baseline);
+        const targets = ['tests/app.test.ts', 'tests/auth.test.cjs'];
+        const modePath = 'garda-agent-orchestrator/runtime/reviews/T-WALK-task-mode.json';
+        const handshakePath = 'garda-agent-orchestrator/runtime/reviews/T-WALK-handshake.json';
+        let disturbed = false;
+        let observedRestart = false;
+        let verifiedMode = false;
+        const scenario: WalkScenario = {
+            ...baseline,
+            id: 'field-onlinesample-op036-coherent-restart-targets',
+            // The declared tests remain unchanged while the unrelated implementation changes.
+            edits: baseline.edits.filter(edit => edit.path === 'src/app.ts'),
+            selectionTargets: targets,
+            testSelectionCommand: 'node --test tests/app.test.ts tests/auth.test.cjs',
+            inspectNavigation: result => {
+                if (result.next_gate !== 'restart-coherent-cycle') return;
+                const command = result.commands[0]?.command ?? '';
+                assert.ok(command.includes('restart-coherent-cycle'));
+                for (const target of targets) assert.ok(!command.includes(target), command);
+                observedRestart = true;
+            },
+            execute: async (_root, step) => {
+                if (step.gate !== 'enter-task-mode') return false;
+                const argv = splitCommandLine(step.command);
+                const gate = argv.indexOf('gate');
+                assert.ok(gate >= 0);
+                argv.push(...targets.flatMap(target => ['--planned-changed-file', target]));
+                step.command = argv.map(arg => JSON.stringify(arg)).join(' ');
+                const output: string[] = [];
+                const previousExitCode = process.exitCode;
+                try {
+                    process.exitCode = 0;
+                    await captureWalkOutput(output, () => handleGate(argv.slice(gate + 1)));
+                    step.exitCode = Number(process.exitCode ?? 0);
+                    step.output = output.join('\n');
+                } finally {
+                    process.exitCode = previousExitCode;
+                }
+                assert.equal(step.exitCode, 0, step.output);
+                return true;
+            },
+            prepare: async (root, steps) => {
+                const last = steps.at(-1);
+                if (!disturbed && last?.gate === 'compile-gate' && last.exitCode === 0) {
+                    fs.unlinkSync(path.join(root, handshakePath));
+                    disturbed = true;
+                }
+                if (!verifiedMode && last?.gate === 'restart-coherent-cycle' && last.exitCode === 0) {
+                    const mode = JSON.parse(fs.readFileSync(path.join(root, modePath), 'utf8')) as { planned_changed_files: string[] };
+                    for (const target of targets) assert.ok(mode.planned_changed_files.includes(target), JSON.stringify(mode.planned_changed_files));
+                    verifiedMode = true;
+                }
+            },
+            inspectResult: (_root, result) => {
+                assert.equal(result.outcome, 'done', result.detail);
+                assert.ok(observedRestart && verifiedMode);
+                const restart = result.steps.find(step => step.gate === 'restart-coherent-cycle' && step.exitCode === 0);
+                assert.ok(restart);
+                assert.ok(result.steps.some(step => step.index > restart.index && step.gate === 'task-test-selection' && step.exitCode === 0));
+                assert.ok(result.steps.some(step => step.index > restart.index && step.gate === 'full-suite-validation' && step.exitCode === 0));
+                assert.deepEqual(result.reviews.map(review => review.lane + ':' + review.mode), ['code:FULL', 'test:FULL']);
+            }
+        };
+        const template = await createWalkTemplate(path.resolve('.'));
+        try {
+            const result = await walkTask(template, scenario);
+            assert.equal(result.outcome, 'done', `${result.detail}\n${result.steps.map(step => `${step.gate}:${step.exitCode}`).join(' > ')}`);
+        } finally {
+            removeWalkDirectory(template);
+        }
+    });
 
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
     assert.equal(FIELD_CASE_SCENARIOS.length, 7);

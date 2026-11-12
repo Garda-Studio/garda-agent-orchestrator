@@ -50,7 +50,7 @@ test('task criteria: row bookkeeping, other rows and whitespace do not change th
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot, 'Change the status renderer  ')), false);
 }));
 
-test('task criteria: title, notes, case and the task intent are criteria', () => withRepo((repoRoot, write) => {
+test('task criteria: title, notes and case are criteria; intent wording is audited separately', () => withRepo((repoRoot, write) => {
     write([row({})]);
     const before = binding(repoRoot);
     write([row({ title: 'Change the status renderer and reject empty status' })]);
@@ -58,7 +58,10 @@ test('task criteria: title, notes, case and the task intent are criteria', () =>
     write([row({ notes: 'Keep the api.' })]);
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true);
     write([row({})]);
-    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot, 'Change the status renderer and reject empty status')), true);
+    const refined = binding(repoRoot, 'Change the status renderer while preserving behavior');
+    assert.equal(hasTaskCriteriaChanged(before, refined), false);
+    assert.notEqual(before.task_intent_sha256, refined.task_intent_sha256);
+    assert.equal(before.task_intent, 'Change the status renderer');
     write([]);
     assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true, 'removing the task row changes the criteria');
     write([row({}), row({ title: 'A conflicting duplicate row' })]);
@@ -134,8 +137,8 @@ test('task criteria: internal spaces, indentation and line structure change the 
     const literal = binding(repoRoot);
     write([row({ notes: 'Output exactly `hello  world`.' })]);
     assert.equal(hasTaskCriteriaChanged(literal, binding(repoRoot)), true);
-    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, '    echo hello'), binding(repoRoot, '   echo hello')), true);
-    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, 'one\nline'), binding(repoRoot, 'one line')), true);
+    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, '    echo hello'), binding(repoRoot, '   echo hello')), false);
+    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, 'one\nline'), binding(repoRoot, 'one line')), false);
     write([row({ notes: CARD_LINK })], ['### Acceptance criteria', '', '    echo hello', '- first', '  - nested', 'one line']);
     const card = binding(repoRoot);
     for (const changed of [
@@ -146,6 +149,22 @@ test('task criteria: internal spaces, indentation and line structure change the 
         write([row({ notes: CARD_LINK })], changed);
         assert.equal(hasTaskCriteriaChanged(card, binding(repoRoot)), true);
     }
+}));
+
+test('task criteria: intent-only requirements and new intent-derived review obligations fail closed', () => withRepo((repoRoot, write) => {
+    write([]);
+    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, 'Output JSON'), binding(repoRoot, 'Output YAML')), true);
+    write([row({})]);
+    const before = binding(repoRoot, 'Render the status');
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot, 'Render the status after authorization checks')), true);
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot, 'Render the status endpoint')), true);
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot, 'Render the status with lower latency')), true);
+    const securityLaneOnly = (intent: string) => computeTaskCriteriaBinding({ repoRoot, taskId: 'T-1',
+        preflight: { task_intent: intent, required_reviews: { security: true } } });
+    assert.equal(hasTaskCriteriaChanged(securityLaneOnly('Render the status'), securityLaneOnly('Render the status after authorization checks')), true,
+        'a required security lane alone does not prove coverage of a newly activated trust-boundary matrix');
+    write([row({ title: '', notes: '' })]);
+    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, 'Output JSON'), binding(repoRoot, 'Output YAML')), true);
 }));
 
 test('task criteria: review contexts are checked, legacy contexts without task-card criteria are not', () => withRepo((repoRoot, write) => {

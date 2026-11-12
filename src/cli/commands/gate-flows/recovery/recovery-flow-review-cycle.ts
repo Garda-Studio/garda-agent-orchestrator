@@ -1,4 +1,4 @@
-import { resolveRestartTaskIntent } from '../../../../gates/review-context/review-context-task-criteria-binding';
+import { resolveRestartTaskIntent, taskIntentSha256 } from '../../../../gates/review-context/review-context-task-criteria-binding';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { FileRoleBindings } from '../../../../core/file-role-bindings';
@@ -52,6 +52,7 @@ import { resolveRemediationOriginReviewType } from '../../../../gates/review-rem
 import { resolveReviewRestartApproval } from './recovery-flow-review-restart-approval';
 import {
     resolveAuthoritativeReviewRemediationDecision,
+    resolveProfilePolicySnapshotSha256,
     type AuthoritativeReviewRemediationDecision,
     type ReviewRemediationDecisionClassification,
     type ReviewRemediationModePolicyValidationInputs,
@@ -487,6 +488,21 @@ export function resolveRuntimeDecisionInputs(options: {
             const baseline = JSON.parse(fs.readFileSync(baselineSnapshotPath, 'utf8')) as Record<string, unknown>;
             const bindings = baseline.bindings as Record<string, unknown> | undefined;
             const policy = bindings?.policy as Record<string, unknown> | undefined;
+            // An unchanged authenticated PASS needs no repair review. Empty deltas otherwise classify as
+            // ambiguous, which would turn a wording-only restart into unrelated FULL reviews. Keep every
+            // freshness, criteria, scope and policy guard; reuse still authenticates each lane separately.
+            if (typeof options.currentTaskIntent === 'string' && originReceipt?.passed === true
+                && delta.changed_files.length === 0 && delta.file_deltas.length === 0 && delta.scope.membership_unchanged
+                && !modeGuards.taskCriteriaChanged && !modeGuards.policyChanged && !modeGuards.uncertainCrossFileImpact
+                && modeGuards.scopeReviewTypes !== null && modeGuards.protectedBoundarySignals.length === 0
+                && policy?.profile_policy_snapshot_sha256 === resolveProfilePolicySnapshotSha256(options.profilePolicySnapshot)
+                && delta.full_review_reasons.every(reason => delta.mode_policy_assessment?.full_review_reasons.includes(reason))) {
+                return { currentReviewType, modePolicyValidationInputs: null, classification: {
+                    source: 'runtime_fix', classification: { category: 'unchanged_review_scope',
+                        reason: `Authenticated passed baseline ${baselineSnapshotSha256} has unchanged scope, content, criteria and policy.`,
+                        blocked_before_reuse: false, invalidated_review_types: [] }
+                } };
+            }
             const laneDeltas: NonNullable<typeof delta.lane_deltas> = {};
             if (!delta.full_review_required) {
                 for (const reviewType of options.carriedInvalidatedReviewTypes ?? []) {
@@ -514,6 +530,7 @@ export function resolveRuntimeDecisionInputs(options: {
                 currentReviewType,
                 modePolicyValidationInputs: {
                     consecutiveDeltaReviews,
+                    reviewedReviewTypes: [...laneReviews.keys()],
                     protectedBoundarySignals: modeGuards.protectedBoundarySignals,
                     scopeReviewTypes: modeGuards.scopeReviewTypes,
                     deltaReadyReviewTypes: [...laneReviews.entries()]
@@ -718,6 +735,17 @@ export async function runRestartReviewCycleCommand(
     }) || '').trim();
     if (!taskSummary) {
         throw new Error('Task intent could not be resolved for review-cycle restart.');
+    }
+    const previousTaskIntent = resolveRestartTaskIntent({ repoRoot, taskId: resolvedTaskId,
+        preflight: previousPreflight.preflight, taskMode: previousTaskMode });
+    const taskIntentUpdate = taskIntentSha256(resolvedTaskId, previousTaskIntent) === taskIntentSha256(resolvedTaskId, taskSummary)
+        ? null : { task_id: resolvedTaskId, previous_task_intent: previousTaskIntent, task_intent: taskSummary,
+            previous_task_intent_sha256: taskIntentSha256(resolvedTaskId, previousTaskIntent),
+            task_intent_sha256: taskIntentSha256(resolvedTaskId, taskSummary) };
+    if (reviewEvidenceOnly && taskIntentUpdate) {
+        return { outputLines: ['REVIEW_CYCLE_RESTART_REFUSED', `TaskId: ${resolvedTaskId}`,
+            'An intent update requires ordinary restart-review-cycle so classification and reviewer requirements are refreshed.'],
+        exitCode: EXIT_GATE_FAILURE };
     }
     // The older criteria comparison (failed-review contexts without a criteria binding) keeps its own inputs.
     const legacyTaskCriteria = String(options.taskIntent || previousTaskMode.task_summary || '').trim();
@@ -1566,6 +1594,7 @@ export async function runRestartReviewCycleCommand(
                 targets: ignoredRemediationTargetAssessment.targets,
                 violations: ignoredRemediationTargetAssessment.violations
             },
+            ...(taskIntentUpdate ? { task_intent_update: taskIntentUpdate } : {}),
             remediation_fix_classification: remediationFixClassification,
             authoritative_review_decision: authoritativeDecision,
             authoritative_review_classification: authoritativeDecisionInputs.classification,
@@ -1616,6 +1645,7 @@ export async function runRestartReviewCycleCommand(
             extraDetails: {
                 remediation_artifact_path: gateHelpers.normalizePath(remediationArtifactPath),
                 remediation_artifact_sha256: requireArtifactSha256(remediationArtifactPath, 'review-remediation-cycle'),
+                ...(taskIntentUpdate ? { task_intent_update: taskIntentUpdate } : {}),
                 impact_analysis_source: remediationImpactAnalysis.source,
                 affected_files_count: scopeBoundary.currentChangedFiles.length,
                 remediation_category: remediationFixClassification.category,

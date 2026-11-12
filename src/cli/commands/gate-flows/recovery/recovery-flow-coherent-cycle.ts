@@ -105,7 +105,7 @@ export async function runRestartCoherentCycleCommand(
             review_restart_changed_files: reviewRestartApproval.changedFilesAfterReviewGate
         }
         : {};
-    const replayScope = resolveReplayScope(options, previousPreflight);
+    const replayScope = resolveReplayScope(options, previousPreflight, previousTaskMode);
     // Reclassify with the current preflight's intent unless the agent names a new one: a
     // restart for lost evidence then keeps the task-criteria binding of every passed review.
     const taskSummary = String(options.taskIntent || resolveRestartTaskIntent({

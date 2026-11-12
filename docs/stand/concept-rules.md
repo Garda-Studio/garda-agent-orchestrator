@@ -70,7 +70,7 @@ Each bracketed token in this literal inventory is a stable clause identifier.
 - [C6.2.1] Keep passed reviews while their bound context is unchanged.
 - [C6.2.2] Use DELTA for eligible small changes; large changes or lost contexts require FULL.
 - [C6.2.3] Repeat only affected lanes and declared dependents once after edits or lost/corrupt/stale inputs.
-- [C6.2.4] Policy adoption keeps passed reviews; changed acceptance criteria rerun all required lanes FULL.
+- [C6.2.4] Approved policy adoption keeps passed reviews. Changed acceptance criteria, task-row scope, linked criteria artifacts, attached plans or unapproved policy changes rerun all required lanes FULL. Rewording/refining task intent with unchanged scope, criteria and verification requirements keeps passed reviews; audit the new wording against the task and show it to later reviewers without rewriting earlier review evidence. If intent is the only requirement source, or activates different verification obligations, fail closed to FULL.
 - [C6.2.5] Ask the same reachable reviewer to correct malformed reports; FULL rerun only when unreachable.
 - [C6.2.6] Test reselection/rerun invalidates only lanes whose validation inputs changed, normally the test lane.
 - [C6.2.7] Wrong gates, repeated commands and stale locks cost no extra reviews.

@@ -1,4 +1,5 @@
 import { readReviewTaskCard, type ReviewTaskCard } from './review-context-task-card';
+import { resolvePreflightTaskIntent } from './review-context-task-criteria-binding';
 import { TASK_QUEUE_FILENAME } from '../../core/orchestration-constants';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -320,15 +321,15 @@ export function buildTaskCriteria(options: {
 }): ReviewContextTaskCriteria {
     const taskRow = readTaskQueueRowForReviewContext(options.repoRoot, options.taskId);
     const taskSummary = String(options.taskModeEvidence?.task_summary || '').trim();
-    const preflightTaskIntent = String(options.preflight.task_intent || options.preflight.taskIntent || '').trim();
-    const taskIntent = taskSummary || preflightTaskIntent || taskRow.title || '';
+    const preflightTaskIntent = resolvePreflightTaskIntent(options.preflight).trim();
+    const taskIntent = preflightTaskIntent || taskSummary || taskRow.title || '';
     const taskScope = getTaskOwnedPreflightScopeFromPreflight(options.repoRoot, options.preflight);
     return {
         task_card: readReviewTaskCard(options.repoRoot, options.taskId),
         task_intent: {
             available: !!taskIntent,
             text: taskIntent || null,
-            source: taskSummary ? 'task-mode' : preflightTaskIntent ? 'preflight' : taskRow.title ? 'TASK.md title' : null
+            source: preflightTaskIntent ? 'preflight' : taskSummary ? 'task-mode' : taskRow.title ? 'TASK.md title' : null
         },
         task_scope: taskScope,
         task_row: taskRow,
@@ -337,6 +338,7 @@ export function buildTaskCriteria(options: {
         reviewer_instructions: [
             'Reconcile every linked task-card acceptance criterion and operator scope note with the implementation and executed tests. A follow-up fingerprint or test-only diff does not narrow the operator deliverable. Report missing deliverables as findings; do not silently defer them.',
             'Judge findings against the task intent, current task-scoped operator decision, TASK.md row, and approved plan criteria when available.',
+            'Task intent is the latest explanatory wording. TASK.md scope, linked task-card criteria, operator decisions and the approved plan define the accepted requirements. If intent introduces a requirement absent from those sources, report the discrepancy and require it to be recorded in the criteria before acceptance; wording cannot silently add or waive a requirement.',
             'A valid current operator decision supersedes conflicting TASK.md row text for task-criteria interpretation only; it cannot waive gates, findings, security controls, or completion evidence.',
             'If accepted criteria intentionally limit scope or verification, do not report broader work as an active defect solely because it is outside those accepted criteria.',
             'If the criteria are unsafe, too weak, inconsistent with the diff, or conflict with mandatory gates, report that as a scope-adequacy risk or actionable follow-up with rationale.',

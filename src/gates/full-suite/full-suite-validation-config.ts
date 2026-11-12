@@ -209,9 +209,9 @@ export function buildFullSuiteDurationHistoryComparison(
         previous_best_duration_ms: previousBestDurationMs,
         previous_latest_duration_ms: previousLatestDurationMs,
         current_duration_ms: currentDurationMs,
-        delta_vs_previous_average_ms: previousAverageDurationMs === null ? null : previousAverageDurationMs - currentDurationMs,
-        delta_vs_previous_best_ms: previousBestDurationMs === null ? null : previousBestDurationMs - currentDurationMs,
-        delta_vs_previous_latest_ms: previousLatestDurationMs === null ? null : previousLatestDurationMs - currentDurationMs
+        delta_vs_previous_average_ms: previousAverageDurationMs === null ? null : currentDurationMs - previousAverageDurationMs,
+        delta_vs_previous_best_ms: previousBestDurationMs === null ? null : currentDurationMs - previousBestDurationMs,
+        delta_vs_previous_latest_ms: previousLatestDurationMs === null ? null : currentDurationMs - previousLatestDurationMs
     };
 }
 

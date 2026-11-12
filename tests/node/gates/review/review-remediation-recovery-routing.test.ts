@@ -423,6 +423,22 @@ function routeOptions(
 }
 
 describe('review remediation selective recovery routing', () => {
+    it('explains first test FULL by missing earlier coverage although frozen policy permits DELTA', () => {
+        const profilePolicySnapshot = makeSnapshot();
+        const delta = makeDelta('structural_test', 'code');
+        assert.ok(delta.mode_policy_assessment?.delta_eligible_review_types.includes('test'));
+        const decision = resolveFixtureAuthoritativeDecision({ taskId: TASK_ID, currentReviewType: 'code',
+            classification: { source: 'delta', delta, profilePolicySnapshot,
+                baselineProfilePolicySnapshotSha256: sha256RedactedJsonPayload(profilePolicySnapshot) },
+            requiredReviews: { code: true, refactor: true, test: true }, reviewExecutionPolicyMode: 'strict_sequential'
+        }, { reviewedReviewTypes: ['code'] });
+        assert.equal(decision.status, 'READY', JSON.stringify(decision));
+        const lane = decision.lane_decisions.find(entry => entry.review_type === 'test');
+        assert.equal(lane?.mode, 'FULL');
+        assert.equal(lane?.reason_code, 'first_review_requires_full');
+        assert.match(lane?.reason || '', /no earlier review/u);
+        assert.doesNotMatch(lane?.reason || '', /policy does not permit/u);
+    });
     it('allows fresh current-pass evidence through a reuse block without allowing reused evidence', () => {
         const blockedReason = 'invalidated remediation lane requires a fresh review';
 
