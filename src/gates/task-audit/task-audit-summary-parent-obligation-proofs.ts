@@ -13,7 +13,7 @@ import { getProjectMemoryImpactLifecycleEvidence } from '../project-memory-impac
 import { readAuthenticatedSplitRequiredWipManifestSnapshot } from '../split-required/split-required-wip-runtime-handoff-contracts';
 import { resolveWipRoot } from '../split-required/split-required-wip-contracts';
 import { validateAdvancedManifestBlobs, validateManifestFileReferences } from '../split-required/split-required-wip-restore-plan';
-import { assertNativeParentQueueCurrent, readNativeDecomposedParentFacts, readNativeParentQueueInput,
+import { assertNativeParentQueueCurrent, readNativeDecomposedParentFacts, readNativeParentArtifactInput, readNativeParentQueueInput,
     withNativeParentQueueReadScope, type NativeDecomposedParentFacts } from './task-audit-summary-lifecycle';
 import { readNativeChildSourceAcceptance, readNativeSourceCompositionProof, readParentAuditProofRecord } from './task-audit-summary-decomposed-parent-proofs';
 import { getTaskModeEvidence } from '../task-mode/task-mode-evidence';
@@ -248,7 +248,8 @@ function readParentObligations(repoRoot: string, taskId: string, scope: ParentRe
     return withTaskTimelineReadSnapshot(eventsRoot, id, () => {
         readNativeParentQueueInput(root);
         const files = ['strict-decomposition-decision', 'preflight'].map(kind => joinOrchestratorPath(root, 'runtime/reviews/' + id + '-' + kind + '.json'));
-        const inputs = files.map(file => readTransactionBytes(root, file));
+        const inputs = files.map((file, index) => index === 1
+            ? readNativeParentArtifactInput(root, file) : readTransactionBytes(root, file));
         const native = readNativeDecomposedParentFacts(root, id, child => {
             scope.sourceEpoch ??= readParentSourceEpoch(root);
             // Native strict decisions already require parent-derived child IDs.

@@ -688,8 +688,8 @@ export function withNativeParentQueueReadScope<T>(repoRoot: string, read: () => 
     finally { nativeParentQueueScopes.delete(root); }
 }
 
-function captureNativeParentQueue(root: string): Buffer | null {
-    const file = path.join(root, TASK_QUEUE_FILENAME);
+/** Initial parent evidence shares invocation bytes; qualification checkpoints stay live. */
+export function readNativeParentArtifactInput(root: string, file: string): Buffer | null {
     const observed = readInvocationPathObservation(file);
     if (!observed) return readTransactionBytes(root, file);
     // Keep the transaction reader's no-link, regular-file, link-count and size
@@ -709,9 +709,10 @@ function captureNativeParentQueue(root: string): Buffer | null {
 
 export function readNativeParentQueueInput(repoRoot: string): Buffer | null {
     const root = path.resolve(repoRoot), scope = nativeParentQueueScopes.get(root);
-    if (!scope) return captureNativeParentQueue(root);
+    const file = path.join(root, TASK_QUEUE_FILENAME);
+    if (!scope) return readNativeParentArtifactInput(root, file);
     if (!scope.captured) {
-        scope.bytes = captureNativeParentQueue(root);
+        scope.bytes = readNativeParentArtifactInput(root, file);
         scope.captured = true;
     }
     return scope.bytes === null ? null : Buffer.from(scope.bytes);

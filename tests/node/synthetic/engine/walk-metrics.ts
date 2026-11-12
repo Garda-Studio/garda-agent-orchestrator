@@ -83,7 +83,7 @@ export function fileCounterKey(key: string): string {
  */
 const VERDICT_WORK_KEY = /^(?:process:|payload_read|file_hash:|file_probes|subprocess|root_chain_|timeline_|json_parse_verified_timeline_event|visit:verified_timeline_|visit:timeline_cloned_event|acl_probe:initial:)/u;
 export function isVerdictWorkKey(key: string): boolean {
-    return VERDICT_WORK_KEY.test(key) || /^(?:acl_probe:final:|acl_batch_probe:initial:|acl_batch_hit:initial$|loaded_code_|closed-review-summary:)/u.test(key);
+    return VERDICT_WORK_KEY.test(key) || /^(?:acl_probe:final:|acl_batch_probe:initial:|acl_batch_hit:initial$|loaded_code_|closed-review-summary:|code\.capture$|visit:loaded_code_initial_file$)/u.test(key);
 }
 
 /** One initial directory/file acquisition is the unit, whether batched or individually acquired.
@@ -118,7 +118,8 @@ function proportionalLimit(step: WalkStep, key: string): number | undefined {
  * raw measurement; this copy only bounds what a merge holds in memory for the union of all shards.
  */
 export function verdictResult(result: WalkResult): WalkResult {
-    return { ...result, steps: result.steps.map(step => !step.measurement?.work ? step : { ...step, measurement: { ...step.measurement,
+    return { ...result, ...(result.nativeBudget ? { nativeBudget: verdictResult(result.nativeBudget) } : {}),
+        steps: result.steps.map(step => !step.measurement?.work ? step : { ...step, measurement: { ...step.measurement,
         work: Object.fromEntries(Object.entries(step.measurement.work).filter(([key]) => isVerdictWorkKey(key))) } }) };
 }
 

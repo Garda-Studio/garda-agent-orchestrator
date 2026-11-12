@@ -2,6 +2,7 @@ import NATIVE_COUNTER_SHAPES from '../native-counter-input-shapes.json';
 import { hasPreservedDeltaCounterInputs, hasTwoSourceApiCounterInputs, PRESERVED_DELTA_COUNTER_STATE,
     TWO_SOURCE_API_INITIAL_STATE, TWO_SOURCE_API_REMEDIATION_STATE } from './walk-preserved-delta-counter-state';
 import { WALK_CLOCK_OFFSET } from './walk-clock';
+import { nativeEffectNeedsReinspection, nativeWalkCommand, nativeWalkNavigation } from './walk-native';
 import { prepareEmptyWalkWindowsAcl } from './walk-windows-acl-fixture';
 import { resolveWalkReviewFix, walkRemediationEdits, type WalkRemediationStep } from './walk-remediation-script';
 import { isPlainRecord } from '../../../../src/core/records';
@@ -39,7 +40,7 @@ import { TRUST_BOUNDARY_ANALYSIS_RULE_ID } from '../../../../src/core/trust-boun
 import { runAgentInit } from '../../../../src/lifecycle/agent-init';
 import { UPDATE_CHECK_OPT_OUT_ENV } from '../../../../src/lifecycle/update-availability/update-availability-types';
 import { REVIEW_LANES, type StandFinding } from '../../../../scripts/node-foundation/synthetic/model';
-import { runDiagnostics, type DiagnosticRecord } from '../../../../scripts/node-foundation/diagnose-next-step';
+import type { DiagnosticRecord } from '../../../../scripts/node-foundation/diagnose-next-step';
 import { initializeGitRepo, runGit } from '../../cli/commands/gate-test-helpers';
 import { validationDigest } from '../../../../src/core/project-validation-identity';
 import { readProjectValidationAuthority } from '../../../../src/core/project-validation-authority';
@@ -221,6 +222,9 @@ export interface WalkReview {
 }
 
 export interface WalkResult {
+    /** Independent replay: coverage stays on this record; budget reduction uses this native trace. */
+    nativeBudget?: WalkResult;
+    pairedElapsedMs?: number;
     scenarioId: string;
     counterState?: string;
     outcome: WalkOutcome;
@@ -383,6 +387,11 @@ function applyEdits(repoRoot: string, edits: readonly WalkEdit[]): void {
 
 async function runCommand(command: string): Promise<{ exitCode: number; output: string; threw?: boolean }> {
     const argv = splitCommandLine(command);
+    if (process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS) {
+        const index = argv.findIndex(value => ['workflow', 'gate', 'next-step'].includes(value));
+        if (index < 0) throw new Error('The stand cannot execute this native command: ' + command);
+        return nativeWalkCommand(argv.slice(index));
+    }
     if (argv.includes('workflow')) {
         const output: string[] = [];
         try {
@@ -405,6 +414,7 @@ async function runCommand(command: string): Promise<{ exitCode: number; output: 
 }
 
 async function runGate(gateArgv: string[]): Promise<{ exitCode: number; output: string; threw?: boolean }> {
+    if (process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS) return nativeWalkCommand(['gate', ...gateArgv]);
     const output: string[] = [];
     const previousExitCode = process.exitCode;
     try {
@@ -433,8 +443,7 @@ export function walkTaskSelectionPlan(selected: string, targets: readonly string
 function navigate(repoRoot: string, scenarioId: string, taskId = WALK_TASK_ID, prior: WalkStep[] = []): { result: ReturnType<typeof resolveNextStep>; ms: number; measurement: NextStepMeasurement | null; diagnostic?: DiagnosticRecord } {
     const outputDir = process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS;
     if (outputDir) {
-        const run = runDiagnostics({ repoRoot, taskId, outputDir, label: scenarioId,
-            cpuProfile: process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS_CPU === '1' });
+        const run = nativeWalkNavigation(repoRoot, taskId, scenarioId);
         const diagnostic = run.records[0];
         if (run.exitCode || diagnostic.issues.length) throw new Error('Navigator diagnostics failed: ' + JSON.stringify(diagnostic.issues));
         return {
@@ -1216,7 +1225,16 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
             const started = performance.now();
             beginRouteObservation();
             try {
-                const executed = await captureArtifactReads(repoRoot, async () => executeNextStepEffects({ taskId, repoRoot }, planSha256));
+                const executed = await captureArtifactReads(repoRoot, async () => {
+                    if (!process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS) return executeNextStepEffects({ taskId, repoRoot }, planSha256);
+                    const native = nativeWalkCommand(['next-step', taskId, '--repo-root', repoRoot,
+                        '--execute-effects', '--effect-plan-sha256', planSha256, '--as-json']);
+                    if (native.exitCode) {
+                        if (nativeEffectNeedsReinspection(native.output)) throw new NextStepEffectPlanStaleError(native.output);
+                        throw new Error(native.output);
+                    }
+                    return JSON.parse(native.output) as ReturnType<typeof resolveNextStep>;
+                });
                 const effect = executed.value;
                 step.reads = executed.reads;
                 step.effectResult = { gate: effect.next_gate, status: effect.status,

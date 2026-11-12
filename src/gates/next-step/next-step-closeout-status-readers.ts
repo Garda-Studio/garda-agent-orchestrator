@@ -1,5 +1,6 @@
 import { readNavigationAuditCycle } from '../task-audit/task-audit-summary-navigation';
 import { readMaterializedTerminalProjection } from '../task-audit/task-audit-materialized-terminal';
+import { readInvocationTextFile } from '../../core/invocation-file-observation';
 import * as fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import * as path from 'node:path';
@@ -201,8 +202,8 @@ function finalCloseoutMatchesMaterializedLedger(
     ) {
         return false;
     }
-    const actualJson = fs.readFileSync(closeoutJsonPath, 'utf8');
-    const actualMarkdown = fs.readFileSync(closeoutMarkdownPath, 'utf8');
+    const actualJson = readInvocationTextFile(closeoutJsonPath);
+    const actualMarkdown = readInvocationTextFile(closeoutMarkdownPath);
     if (
         sha256Text(actualJson) !== expectedJsonSha256
         || sha256Text(actualMarkdown) !== expectedMarkdownSha256
@@ -279,15 +280,15 @@ export function readReadyFinalReportSummary(
         const expectedCloseout = { ...summary.final_closeout, generated_utc: generatedUtc, artifact_state: 'MATERIALIZED' as const };
         const expectedAttestation = expectedCloseout.review_integrity_attestation;
         if (!generatedUtc || !expectedAttestation || expectedAttestation.completion_allowed !== true
-            || fs.readFileSync(closeoutJsonPath, 'utf8') !== `${JSON.stringify(expectedCloseout, null, 2)}\n`) return null;
+            || readInvocationTextFile(closeoutJsonPath) !== `${JSON.stringify(expectedCloseout, null, 2)}\n`) return null;
         canonicalCloseout = expectedCloseout;
     }
     const expectedMarkdown = `${formatFinalCloseoutMarkdown(canonicalCloseout)}\n`;
-    if (fs.readFileSync(closeoutMarkdownPath, 'utf8') !== expectedMarkdown) {
+    if (readInvocationTextFile(closeoutMarkdownPath) !== expectedMarkdown) {
         return null;
     }
     const expectedFinalUserReport = `${formatFinalUserReport(canonicalCloseout)}\n`;
-    const actualFinalUserReport = fs.readFileSync(finalUserReportPath, 'utf8');
+    const actualFinalUserReport = readInvocationTextFile(finalUserReportPath);
     if (actualFinalUserReport !== expectedFinalUserReport) {
         return null;
     }

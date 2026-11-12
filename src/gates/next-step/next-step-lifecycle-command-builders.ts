@@ -1,4 +1,5 @@
 import { countNextStepWork } from '../../core/next-step-measurement';
+import { readInvocationTextFile } from '../../core/invocation-file-observation';
 import { fileSha256, isOrchestratorSourceCheckout } from '../shared/helpers';
 import { isSourceCheckoutGeneratedRuntimeArtifactPath, splitGeneratedRuntimeControlPlaneArtifacts } from '../shared/generated-runtime-artifacts';
 import { normalizeDirtyWorkspaceBaseline } from '../workspace/dirty-worktree-protection';
@@ -831,7 +832,7 @@ function buildReviewAuthorshipAttestationDefault(
 ): string | null {
     try {
         const preflightPath = path.resolve(repoRoot, preflightCommandPath);
-        const preflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>;
+        const preflight = JSON.parse(readInvocationTextFile(preflightPath)) as Record<string, unknown>;
         const requiredReviews = isPlainRecord(preflight.required_reviews)
             ? preflight.required_reviews
             : {};

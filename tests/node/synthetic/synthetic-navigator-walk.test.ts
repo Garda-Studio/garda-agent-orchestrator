@@ -20,6 +20,7 @@ import { configureTimingSession, finishTimingSession } from './engine/step-timin
 import { getProviderEntryById, getProviderEnvironmentDetectionMarkers, normalizeProviderId } from '../../../src/core/provider/provider-registry';
 import { parseStandShard, partitionWalkWork, shardPlan, SWEEP_BASELINES, workIds, type WalkWork } from './engine/walk-sharding';
 import { judgeWalk } from './engine/walk-verdict';
+import { nativeWalkPathFindings, replayNativeWalkFamily } from './engine/walk-native';
 
 // Walks name their provider explicitly. The operator's own agent shell (for example CLAUDECODE inside Claude Code)
 // must not change runtime identity resolution, or the verdict would depend on where the stand was started.
@@ -176,18 +177,44 @@ async function executeWorker(items: WorkItem[]): Promise<void> {
             if (!template) { template = await createWalkTemplate(path.resolve('.'), scenario.fixture); templates.set(key, template); }
             const variants = item.variants?.map(value => ({ ...scenario, id: value.id, injection: value.injection, expectedReviews: {}, expectedModes: [] }));
             const accepted = new Set<string>();
-            const accept = (result: WalkResult) => {
+            const accept = (result: WalkResult, extra: StandFinding[] = []) => {
                 const expected = variants?.find(entry => entry.id === result.scenarioId) ?? { ...scenario, id: result.scenarioId };
-                const value = { result, findings: compareWalk(expected, result) };
+                const value = { result, findings: [...compareWalk(process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS
+                    ? { ...expected, expectedRoutes: undefined } : expected, result), ...extra,
+                    ...process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS ? nativeWalkPathFindings(result) : []] };
                 store.save(value);
                 accepted.add(result.scenarioId);
                 if (!process.env.GARDA_SYNTHETIC_WALK_WORK) observe(value);
             };
             const started = performance.now();
+            const coverage: WalkResult[] = [];
             try {
-                await walkTaskFamily(template, scenario, variants, accept);
+                await walkTaskFamily(template, scenario, variants, result => { coverage.push(result); });
+                // A fresh process reconstructs scenario closures and fixture state; never replay a mutated closure.
+                // Diagnostics explicitly selects native-only exploration. Ordinary budget runs pair both paths.
+                if (!process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS && process.env.GARDA_SYNTHETIC_STEP_TIMING !== '1') {
+                    const directory = path.join(REPORT_ROOT, 'native-' + item.baseline);
+                    const native = await replayNativeWalkFamily(item, directory);
+                    assert.deepEqual(native.results.map(value => value.scenarioId).sort(), coverage.map(value => value.scenarioId).sort(),
+                        'Native and coverage replays must contain the same scenarios');
+                    for (const result of coverage) {
+                        result.nativeBudget = native.results.find(value => value.scenarioId === result.scenarioId)!;
+                        result.pairedElapsedMs = performance.now() - started;
+                    }
+                    for (const result of coverage) {
+                        accept(result, native.findings[result.scenarioId].map(finding => ({ ...finding, id: 'native:' + finding.id })));
+                    }
+                } else for (const result of coverage) accept(result);
                 if (variants) store.finishFamily(itemIds(item));
             } catch (error) {
+                // Retain completed coverage even if the native replay crashes. Empty native work cannot
+                // become an in-process budget fallback or a successful native acceptance claim.
+                for (const result of coverage.filter(value => !accepted.has(value.scenarioId))) {
+                    result.nativeBudget ??= { scenarioId: result.scenarioId, outcome: 'exception', detail: String(error),
+                        steps: [], reviewsByLane: {}, reviews: [], events: [] };
+                    accept(result, [{ layer: 'walk', kind: 'contract', id: 'walk:native-replay:' + result.scenarioId,
+                        summary: 'Native budget replay failed: ' + String(error), detail: { scenario: result.scenarioId } }]);
+                }
                 for (const id of itemIds(item).filter(id => !accepted.has(id))) accept({ scenarioId: id,
                     outcome: 'exception', detail: String(error), elapsedMs: performance.now() - started,
                     steps: [], reviewsByLane: {}, reviews: [], events: [] });
@@ -211,7 +238,7 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
     const seed = Number(process.env.GARDA_SYNTHETIC_SEED ?? 0x6a726461);
     assert.ok(Number.isSafeInteger(seed) && seed >= 0 && seed <= 0xffffffff, 'Seed must be an unsigned 32-bit integer');
     const replay = process.env.GARDA_SYNTHETIC_WALK_REPLAY_MANIFEST;
-    const identity = { version: 2, stackMatrix: stackMatrixIdentity(), seed, level: LEVEL, provider: WALK_PROVIDER, scenarioManifest: PLAN.scenarioIds,
+    const identity = { version: 2, budgetPath: 'paired-native-v1', stackMatrix: stackMatrixIdentity(), seed, level: LEVEL, provider: WALK_PROVIDER, scenarioManifest: PLAN.scenarioIds,
         reviewRotation: PLAN.reviewRotation,
         only: PLAN.only, disturbance: PLAN.disturbance, runSweep: PLAN.runSweep, shard: SHARD ?? null,
         quiet: process.env.GARDA_SYNTHETIC_WALK_QUIET === '1',

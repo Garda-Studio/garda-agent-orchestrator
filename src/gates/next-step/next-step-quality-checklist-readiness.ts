@@ -190,7 +190,7 @@ function qualityChecklistAnswersMaterializationRequired(options: {
         return true;
     }
     try {
-        const binding = JSON.parse(fs.readFileSync(bindingPath, 'utf8')) as Record<string, unknown>;
+        const binding = JSON.parse(readInvocationTextFile(bindingPath)) as Record<string, unknown>;
         const template = assessment.template as unknown as Record<string, unknown>;
         const expectedPolicySha256 = currentAnswersTemplatePolicySha256({ binding, template });
         const scalarKeys = [
