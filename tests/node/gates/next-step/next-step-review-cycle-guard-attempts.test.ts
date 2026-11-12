@@ -193,6 +193,52 @@ describe('gates/next-step review cycle guard attempts', () => {
             'superseded snapshot loss must not make an altered timeline trustworthy');
     });
 
+    it('treats a lost snapshot shared with a later reuse record as lost evidence of that lane only', () => {
+        const repoRoot = makeTempRepo();
+        fs.mkdirSync(reviewsRoot(repoRoot), { recursive: true });
+        const record = (index: number, content: string, extra: Record<string, unknown> = {}) => {
+            const sha = sha256Text(content);
+            appendEvent(repoRoot, TASK_ID, 'REVIEW_RECORDED', 'PASS', {
+                review_type: 'code', reviewer_identity: 'agent:code-1', verdict_token: 'REVIEW PASSED',
+                review_context_sha256: sha256Text(`code-context-${index}`),
+                review_artifact_path: path.join(reviewsRoot(repoRoot), `${TASK_ID}-code.md`),
+                review_artifact_snapshot_path: path.join(reviewsRoot(repoRoot), `${TASK_ID}-code-artifact-${sha}.md`),
+                review_artifact_snapshot_sha256: sha,
+                receipt_snapshot_path: path.join(reviewsRoot(repoRoot), `${TASK_ID}-code-receipt-${index}.json`),
+                ...extra
+            });
+        };
+        const read = () => readReviewCycleGuardAttempts(repoRoot, path.join(eventsRoot(repoRoot), `${TASK_ID}.jsonl`), TASK_ID,
+            normalizeReviewCycleGuardConfig({ enabled: true, action: 'BLOCK_FOR_OPERATOR_DECISION', max_failed_non_test_reviews: 99,
+                max_total_non_test_reviews: 99, excluded_review_types: [], auto_split_enabled: false }), null);
+        // A recompile re-records the accepted code review by reuse, bound to the same immutable snapshot, which is lost.
+        record(1, '# code review\n');
+        record(2, '# code review\n', { reused_existing_review: true });
+        const reused = read();
+        assert.equal(reused.timelineValid, true, 'one lost snapshot is lost evidence of the latest result, not damaged history');
+        assert.deepEqual(reused.lostCurrentResultReviewTypes, ['code']);
+
+        // A separate earlier result with its own lost snapshot is still relied upon in the open cycle.
+        const other = makeTempRepo();
+        fs.mkdirSync(reviewsRoot(other), { recursive: true });
+        const recordOther = (index: number, content: string) => {
+            const sha = sha256Text(content);
+            appendEvent(other, TASK_ID, 'REVIEW_RECORDED', 'PASS', {
+                review_type: 'code', reviewer_identity: `agent:code-${index}`, verdict_token: 'REVIEW PASSED',
+                review_context_sha256: sha256Text(`code-context-${index}`),
+                review_artifact_path: path.join(reviewsRoot(other), `${TASK_ID}-code.md`),
+                review_artifact_snapshot_path: path.join(reviewsRoot(other), `${TASK_ID}-code-artifact-${sha}.md`),
+                review_artifact_snapshot_sha256: sha,
+                receipt_snapshot_path: path.join(reviewsRoot(other), `${TASK_ID}-code-receipt-${index}.json`)
+            });
+        };
+        recordOther(1, '# first code review\n');
+        recordOther(2, '# second code review\n');
+        assert.equal(readReviewCycleGuardAttempts(other, path.join(eventsRoot(other), `${TASK_ID}.jsonl`), TASK_ID,
+            normalizeReviewCycleGuardConfig({ enabled: true, action: 'BLOCK_FOR_OPERATOR_DECISION', max_failed_non_test_reviews: 99,
+                max_total_non_test_reviews: 99, excluded_review_types: [], auto_split_enabled: false }), null).timelineValid, false);
+    });
+
     it('does not block closeout when successful non-test review attempts exceed the total limit', () => {
         const repoRoot = makeTempRepo();
         writeJson(
@@ -875,7 +921,7 @@ describe('gates/next-step review cycle guard attempts', () => {
 
             assert.equal(result.timelineValid, true);
             assert.equal(result.attempts.length, 2);
-            assert.equal(reviewDirectoryReads, 1);
+            assert.equal(reviewDirectoryReads, 0, 'Exact snapshot membership must not enumerate the review catalog');
             assert.equal(immutableSnapshotReads.get(artifactSnapshotKey), 1);
             assert.equal(immutableSnapshotReads.get(receiptSnapshotKey), 1);
         } finally {

@@ -65,14 +65,12 @@ describe('cli/commands/gates review launch prepared prompt artifacts', () => {
         const prompt = buildCopyPasteReviewerLaunchPrompt(buildPromptOptions('Codex'));
 
         assert.ok(prompt.includes('Reviewer-only boundary: you are not the main orchestrating agent for TASK.md.'));
-        assert.ok(prompt.includes('Do not run Garda workflow/navigation/validation gates such as next-step'));
-        assert.ok(prompt.includes('record-reviewer-delegation-started'));
-        assert.ok(prompt.includes('complete-reviewer-launch'));
-        assert.ok(prompt.includes('record-review-result'));
+        assert.ok(prompt.includes('Do not run Garda workflow gates or record results'));
+        assert.ok(prompt.includes('gate record-review-result --check-only'));
         assert.ok(prompt.includes('Do not launch another reviewer or subagent'));
         assert.ok(prompt.includes('Only read the artifacts named in this handoff and write the completed review JSON to the single ReviewOutputPath'));
         assert.ok(prompt.includes('Missing prior focused execution evidence is not by itself a finding or residual risk'));
-        assert.ok(prompt.includes('execute the smallest safe relevant local test or validation command yourself for exactly one relevant repository test or validation target'));
+        assert.ok(prompt.includes('execute the smallest safe relevant local test or validation command yourself for its declared repository test or validation target files, with no unrelated or directory target'));
         assert.ok(prompt.includes('command_outcome (`passed`, `failed`, `unavailable`, or `prohibited`)'));
         assert.ok(prompt.includes(
             "keep evidence.location as a concrete path:line inside the assigned lane's authenticated changed-file evidence domain"
@@ -88,11 +86,11 @@ describe('cli/commands/gates review launch prepared prompt artifacts', () => {
             '[garda:evidence-only:missing-focused-validation] target=<exact-repository-relative-validation-path>; action=run-and-record-focused-validation'
         ));
         assert.ok(prompt.includes('Reviewer terminal contract: inspect only the authenticated scope'));
-        assert.ok(prompt.includes('After writing or returning that one object, stop immediately'));
+        assert.ok(prompt.includes('Fix every diagnostic and rerun it until it passes'));
         assert.ok(prompt.trimEnd().endsWith(buildReviewerTerminalContractLines().join('\n')));
         assert.ok(
             prompt.lastIndexOf('Reviewer terminal contract:')
-                > prompt.lastIndexOf('Write the final review report to ReviewOutputPath')
+                > prompt.lastIndexOf('Write the draft review JSON to ReviewOutputPath')
         );
         assert.equal(prompt.includes('prefer `gate run-intermediate-command`'), false);
     });
@@ -108,7 +106,7 @@ describe('cli/commands/gates review launch prepared prompt artifacts', () => {
             assert.ok(prompt.includes(
                 '[garda:evidence-only:missing-focused-validation] target=<exact-repository-relative-validation-path>; action=run-and-record-focused-validation'
             ), reviewType);
-            assert.ok(prompt.includes('Never invoke Garda navigation, gate, launch, invocation, result, receipt, TASK.md, or project-memory commands'), reviewType);
+            assert.ok(prompt.includes('record-review-result --check-only is the required read-only exception'), reviewType);
             assert.ok(prompt.includes('Never launch a reviewer, subagent, or descendant agent'), reviewType);
             assert.ok(prompt.includes('write exactly one review JSON object to ReviewOutputPath'), reviewType);
             assert.ok(prompt.trimEnd().endsWith(buildReviewerTerminalContractLines().join('\n')), reviewType);

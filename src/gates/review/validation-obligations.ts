@@ -26,9 +26,10 @@ export function readValidationReviewObligations(options: {
     const preflightPath = resolveCurrentNoOpPreflightPath(options.repoRoot, options.taskId, options.preflightPath);
     const retained = readValidationFile(options.repoRoot,
         path.relative(path.resolve(options.repoRoot), preflightPath).replace(/\\/gu, '/'));
-    // This facade synchronizes REVIEW_CONTRACTS as well as checking live policy.
+    // This facade synchronizes REVIEW_CONTRACTS and authenticates the frozen preflight. A pending lane-only
+    // proposal cannot invalidate its execution facts; fresh launches/adoption still use strict live validation.
     // Keep that call at the consumer boundary; never hide it inside a result memo.
-    const validated = validatePreflightForReview(preflightPath, options.taskId, options.taskModePath);
+    const validated = validatePreflightForReview(preflightPath, options.taskId, options.taskModePath, 'frozen-validation-evidence');
     if (validated.errors.length > 0) throw new Error(`Declared validation preflight rejected: ${validated.errors.join(' ')}`);
     if (validated.preflight_hash !== retained.identity.sha256
         || validationDigest(validated.preflight) !== validationDigest(JSON.parse(retained.bytes.toString('utf8'))))

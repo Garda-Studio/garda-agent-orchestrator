@@ -107,9 +107,15 @@ function damageHandshake(handshake: string, content: string | null): void {
     else fs.writeFileSync(handshake, content);
 }
 
-test('lost startup and corrupt preflight name the authenticated snapshot before requesting restart', { timeout: 300_000 }, () => {
+// The restart cannot read a corrupt preflight, but the preflight is classified again anyway: Garda rebuilds the startup
+// evidence through the real gates first, so classify-change publishes the preflight after it and no command is missing.
+test('lost startup and corrupt preflight rebuild startup evidence before classifying the preflight again', { timeout: 300_000 }, () => {
     const repoRoot = fixture();
     try {
+        // The real handshake gate checks the shared start-task router.
+        fs.appendFileSync(path.join(repoRoot, '.git', 'info', 'exclude'), '.agents/\n');
+        fs.mkdirSync(path.join(repoRoot, '.agents', 'workflows'), { recursive: true });
+        fs.writeFileSync(path.join(repoRoot, '.agents', 'workflows', 'start-task.md'), '# Start task\n');
         runShellSmokeForTask(repoRoot, TASK_ID);
         fs.appendFileSync(path.join(repoRoot, 'src/app.ts'), '\nexport const changed = true;\n');
         const reviewsRoot = getReviewsRoot(repoRoot);
@@ -120,15 +126,19 @@ test('lost startup and corrupt preflight name the authenticated snapshot before 
         fs.writeFileSync(preflight, '{broken');
         fs.writeFileSync(path.join(reviewsRoot, `${TASK_ID}-handshake.json`), '{broken');
         const decision = nextStep(repoRoot);
-        assert.equal(decision.next_gate, 'startup-evidence-recovery', decision.reason);
-        assert.match(decision.reason, /Ask the operator to restore the original authenticated preflight evidence/u);
-        assert.ok(decision.reason.includes(snapshot.replace(/\\/gu, '/')));
-        assert.match(decision.reason, /sha256 [a-f0-9]{64}/u);
-        assert.deepEqual(decision.commands, []);
+        assert.equal(decision.next_gate, 'handshake-diagnostics', decision.reason);
+        assert.match(decision.reason, /classified preflight is lost too and is classified again after it/u);
+        assert.doesNotMatch(decision.reason, /task-reset|restore the original/u);
+        assert.equal(decision.commands.length, 1);
+        assert.match(decision.commands[0].command, /gate handshake-diagnostics/u);
+        // Nothing is repaired silently: the corrupt preflight stays until classify-change replaces it.
         assert.equal(fs.readFileSync(preflight, 'utf8'), '{broken');
-        fs.copyFileSync(snapshot, preflight);
-        // This minimal fixture has not yet loaded its post-preflight rule pack.
-        assert.equal(nextStep(repoRoot).next_gate, 'load-rule-pack');
+        assert.ok(fs.existsSync(snapshot));
+        const rerun = runCli(repoRoot, ['handshake-diagnostics', '--task-id', TASK_ID]);
+        assert.equal(rerun.code, 0, rerun.output);
+        assert.equal(nextStep(repoRoot).next_gate, 'shell-smoke-preflight');
+        runShellSmokeForTask(repoRoot, TASK_ID);
+        assert.equal(nextStep(repoRoot).next_gate, 'classify-change');
     } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
 });
 
@@ -197,9 +207,12 @@ test('real CLI keeps the operator handoff when the task timeline cannot prove th
         fs.writeFileSync(timeline, lines.join('\n'));
         const decision = nextStep(repoRoot);
         assert.equal(decision.status, 'BLOCKED');
-        assert.equal(decision.next_gate, 'startup-evidence-recovery', decision.reason);
-        assert.match(decision.reason, /Ask the operator to preserve the task evidence and source work, reset the task/iu);
-        assert.deepEqual(decision.commands, []);
+        // Edited authenticated history stops every append, so the integrity handoff comes before the startup route.
+        assert.equal(decision.next_gate, 'task-reset', decision.reason);
+        assert.match(decision.reason, /Authenticated task history changed[\s\S]*restore the authentic timeline[\s\S]*reset the task/iu);
+        // The operator handoff still names an executable command: the side-effect-free reset preview.
+        assert.equal(decision.commands.length, 1);
+        assert.match(decision.commands[0].command, /gate task-reset --task-id "[^"]+" --reopen --dry-run/u);
         assert.equal(fs.readFileSync(handshake, 'utf8'), '{broken');
     } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
 });
@@ -234,5 +247,39 @@ test('real CLI names the classified task intent in every restart command for los
         const decision = nextStep(repoRoot);
         assert.equal(decision.next_gate, 'restart-coherent-cycle', decision.reason);
         assert.match(decision.commands[0].command, restart);
+    } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+});
+
+// One unparseable timeline line makes every append refuse. next-step names that exact line and an executable command
+// instead of looping on effects; once the operator removes only that line, routing resumes from intact history.
+test('real CLI hands an unparseable task timeline line to the operator with an executable command', { timeout: 300_000 }, () => {
+    const repoRoot = fixture();
+    try {
+        runShellSmokeForTask(repoRoot, TASK_ID);
+        const timeline = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'task-events', `${TASK_ID}.jsonl`);
+        const intact = fs.readFileSync(timeline, 'utf8');
+        const before = nextStep(repoRoot);
+        fs.appendFileSync(timeline, '{torn\n');
+        const line = intact.split('\n').filter(Boolean).length + 1;
+        const decision = nextStep(repoRoot);
+        assert.equal(decision.status, 'BLOCKED');
+        assert.equal(decision.next_gate, 'task-reset', decision.reason);
+        assert.ok(decision.reason.includes(`has 1 unparseable line(s): ${line}.`), decision.reason);
+        assert.match(decision.reason, /remove exactly these lines[\s\S]*every passed review is kept/u);
+        assert.equal(decision.commands.length, 1);
+        assert.match(decision.commands[0].command, /gate task-reset --task-id "[^"]+" --reopen --dry-run/u);
+        assert.equal(fs.readFileSync(timeline, 'utf8'), intact + '{torn\n', 'next-step never edits task history');
+        const preview = runCli(repoRoot, ['task-reset', '--task-id', TASK_ID, '--reopen', '--dry-run']);
+        assert.equal(preview.code, 0, preview.output);
+        assert.equal(fs.readFileSync(timeline, 'utf8'), intact + '{torn\n', 'the advertised preview preserves task history');
+        // With an edited authenticated event as well, removing lines cannot restore intact history.
+        fs.writeFileSync(timeline, intact.replace('Handshake diagnostics passed', 'Handshake diagnostics passed (edited)') + '{torn\n');
+        const tampered = nextStep(repoRoot);
+        assert.equal(tampered.next_gate, 'task-reset', tampered.reason);
+        assert.doesNotMatch(tampered.reason, /unparseable line/u);
+        assert.match(tampered.reason, /Authenticated task history changed/u);
+        assert.match(tampered.commands[0]?.command ?? '', /gate task-reset --task-id "[^"]+" --reopen --dry-run/u);
+        fs.writeFileSync(timeline, intact);
+        assert.equal(nextStep(repoRoot).next_gate, before.next_gate);
     } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
 });

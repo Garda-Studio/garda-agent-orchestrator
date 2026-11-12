@@ -1296,7 +1296,7 @@ function materializeSplitRequiredLatchTransaction(
 }
 
 /** A completed native WIP restore clears only its own timeout-repair latch. It does not
- * accept the parent: classify, compile, full-suite validation and reviews remain required. */
+ * accept the parent: classify, compile, task test validation and reviews remain required. */
 export function hasFullSuiteRepairRestoreClearedEvidence(params: {
     eventsRoot: string; taskId: string; latchEvidence: SplitRequiredLatchEvidence;
 }): boolean {
@@ -1308,7 +1308,7 @@ export function hasFullSuiteRepairRestoreClearedEvidence(params: {
         const guard = isPlainRecord(artifact.guard_details) ? artifact.guard_details : null;
         const manifestPath = typeof guard?.wip_manifest_path === 'string' ? normalizePath(guard.wip_manifest_path) : '';
         const children = Array.isArray(guard?.repair_child_task_ids) ? guard.repair_child_task_ids : [];
-        if (!manifestPath || children.length < 2 || children.some(id => typeof id !== 'string')
+        if (!manifestPath || children.length < 1 || children.some(id => typeof id !== 'string')
             || new Set(children).size !== children.length) return false;
         const sameChildren = (value: unknown): boolean => Array.isArray(value) && value.length === children.length
             && new Set(value).size === children.length && children.every(id => value.includes(id));

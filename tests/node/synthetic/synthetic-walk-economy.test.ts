@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { compareWalk, isAllowedSweepHandoff, needsInjectedImplementation, observeReviewerLaunch, policyReentryCommand, shouldApproveInjectedRestart,
+import { compareWalk, isAllowedSweepHandoff, needsInjectedImplementation, observeReviewerLaunch, approvePolicyAdoption, isReviewPolicyRefusal, shouldApproveInjectedRestart,
     type WalkResult, type WalkReview, type WalkScenario, type WalkStep } from './engine/navigator-walk';
 import { artifactLane, economyFacts, judgeReviewEconomy, renderReviewEconomy, reviewEconomyBound, summarizeReviewEconomy, SWEEP_EDITS,
     type EconomyFacts } from './engine/walk-economy';
@@ -313,7 +313,6 @@ test('DELTA and unknown launches are safety findings whenever FULL is required, 
     for (const [step, disturbances, launches, expected] of [
         [26, ['reset-task'], ['code:DELTA', 'test:FULL'], 'code:reset'],
         [26, ['change-criteria'], ['code:DELTA', 'test:FULL'], 'code:criteria'],
-        [26, ['change-policy'], ['code:DELTA', 'test:FULL'], 'code:criteria'],
         [26, ['edit-production', lostCode], ['code:DELTA', 'test:DELTA'], 'code:lost-evidence-with-fix'],
         [20, ['stale-lock'], ['test:DELTA'], 'test:not-run'],
         [14, ['edit-production'], ['code:DELTA', 'test:FULL'], 'code:first-review']
@@ -322,6 +321,10 @@ test('DELTA and unknown launches are safety findings whenever FULL is required, 
         const invalid = verdict(step, disturbances, launches, facts).excess.filter(entry => entry.kind === 'delta-where-full');
         assert.deepEqual(invalid.map(entry => entry.lane + ':' + entry.rule), [expected], disturbances.join(','));
     }
+    // An adopted review-lane change keeps the passed code review: a relaunch is extra, not a FULL the rules require.
+    assert.equal(reviewEconomyBound(26, ['change-policy'], CLEAN).find(entry => entry.lane === 'code')?.rule, 'policy');
+    assert.deepEqual(excess(26, ['change-policy'], []), []);
+    assert.deepEqual(excess(26, ['change-policy'], ['code:DELTA']), ['extra-launch:code']);
     assert.deepEqual(excess(20, ['stale-lock'], ['test:unknown']), ['unknown-mode:test']);
     assert.deepEqual(excess(26, ['reset-task'], ['code:unknown', 'test:FULL']), ['unknown-mode:code']);
     assert.deepEqual(excess(26, ['reset-task'], ['code:FULL', 'code:DELTA', 'test:FULL']),
@@ -526,16 +529,24 @@ test('an early injected edit does not replace the task\'s still-pending implemen
     assert.equal(needsInjectedImplementation(['repeat-last'], false, 'compile-gate'), false);
 });
 
-test('policy recovery follows the explicit re-entry instruction without inventing approval', () => {
+test('policy recovery follows the navigator adoption route with the modeled user approval', () => {
     const injection: SweepInjection = { seed: 42, baseline: 'clean-pass', step: 1, gate: 'load-rule-pack', disturbances: [{ kind: 'change-policy' }] };
-    const entry = { ...blankStep(0), gate: 'enter-task-mode', exitCode: 0, command: 'node garda gate enter-task-mode --task-id T-WALK' };
     const refused = { ...blankStep(1), gate: 'load-rule-pack', exitCode: 3,
-        output: 'Task profile policy inputs changed after preflight (review lane policy). Re-enter task mode and generate a fresh preflight before review routing.' };
-    assert.equal(policyReentryCommand(injection, refused, [entry, refused], true), entry.command);
-    assert.equal(policyReentryCommand(injection, refused, [entry, refused], false), null, 'A post-review-gate change still needs the user approval');
-    assert.equal(policyReentryCommand({ ...injection, disturbances: [{ kind: 'change-criteria' }] }, refused, [entry, refused], true), null);
-    assert.equal(policyReentryCommand(injection, { ...refused, output: 'Different failure' }, [entry, refused], true), null);
-    assert.equal(policyReentryCommand(injection, refused, [{ ...entry, command: entry.command + ' --operator-confirmed yes' }, refused], true), null);
+        output: 'Task profile policy inputs changed after preflight (review lane policy). The task keeps the review policy frozen at task-mode entry: '
+            + 'revert the change, or after the operator approves it re-enter task mode with --adopt-changed-review-policy and fresh operator confirmation.' };
+    assert.equal(isReviewPolicyRefusal(injection, refused), true, 'the refusal returns to the navigator instead of ending the walk');
+    assert.equal(isReviewPolicyRefusal({ ...injection, disturbances: [{ kind: 'change-criteria' }] }, refused), false);
+    assert.equal(isReviewPolicyRefusal(injection, { ...refused, output: 'Different failure' }), false);
+
+    const digest = 'c'.repeat(64);
+    const route = `node garda gate enter-task-mode --task-id "T-WALK" --adopt-changed-review-policy "${digest}" `
+        + '--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>" --repo-root "."';
+    assert.equal(approvePolicyAdoption(injection, 'enter-task-mode', route, '2026-11-05T12:00:00.000Z'),
+        route.replace('<ISO-8601 timestamp>', '2026-11-05T12:00:00.000Z'));
+    assert.equal(approvePolicyAdoption(injection, 'load-rule-pack', route), null);
+    assert.equal(approvePolicyAdoption({ ...injection, disturbances: [{ kind: 'change-criteria' }] }, 'enter-task-mode', route), null);
+    assert.equal(approvePolicyAdoption(injection, 'enter-task-mode', route.replace(`"${digest}"`, '""')), null,
+        'only the navigator command with its digest is approved');
 });
 
 test('terminal variants judge launches, but unfinished variants cannot miss future reviews', () => {

@@ -53,9 +53,9 @@ export const RECOVERY_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
     { ...CLEAN, id: 'coverage-separate-review-invocation', separateReviewInvocation: true, expectedGates: ['record-review-invocation'] },
     { ...CLEAN, id: 'coverage-stateless-output-correction', reviewerAttestation: 'controller',
         disturbances: [{ kind: 'invalid-report-shape', lane: 'code' }],
-        expectedReviews: { code: 1 }, expectedModes: ['code:FULL'], expectedFailingGates: ['record-review-result'],
-        // A broken authentic report stays with its original reviewer until recorded or the session is gone.
-        expectedBlockedGate: 'wait-for-original-reviewer', expectedGuidance: /same open reviewer.*session is gone.*restart-review-cycle/isu },
+        expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL'],
+        // A reachable original reviewer corrects its report without another launch.
+        expectedFailingGates: ['record-review-result'] },
     { ...CLEAN, id: 'coverage-missing-correction-package',
         disturbanceReason: 'Replace report bytes after authenticated launch completion; rejection cannot publish a correction package.',
         // A digest-bound completed output replaces modified transport bytes before validation.
@@ -68,10 +68,11 @@ export const RECOVERY_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
             fs.writeFileSync(launch.review_output_path, JSON.stringify(report, null, 2) + '\n');
             const now = new Date(); fs.utimesSync(launch.review_output_path, now, now);
         } },
+    // Only unparseable bytes: the operator handoff names the line and keeps every passed review if it is removed.
     { ...family('coverage-optional-skill-activation'), id: 'coverage-malformed-task-events',
         disturbanceReason: 'Append malformed timeline bytes before optional-skill activation.',
         expectedReviews: {}, expectedModes: [], expectedGates: [],
-        expectedBlockedGate: 'task-events-summary', expectedGuidance: /malformed/iu,
+        expectedBlockedGate: 'task-reset', expectedGuidance: /unparseable line[\s\S]*task-reset --task-id "T-WALK" --reopen --dry-run/iu,
         prepare: async (root, steps) => {
             if (steps.at(-1)?.gate === 'classify-change' && steps.at(-1)?.exitCode === 0) {
                 fs.appendFileSync(path.join(root, BUNDLE, 'runtime/task-events', TASK + '.jsonl'), '{bad\n');

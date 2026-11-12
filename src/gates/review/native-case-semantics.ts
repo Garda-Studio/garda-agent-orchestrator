@@ -5,11 +5,24 @@ import { readValidationFile, validationDigest } from '../../core/project-validat
 import { MAX_RETAINED_VALIDATION_OUTPUT_BYTES, readRetainedValidationReports } from '../../core/validation-report-evidence';
 import type { ValidationReportEvidenceBinding } from '../../core/validation-report-contract';
 import { isPlainRecord } from '../../core/records';
-import { assertCurrentIntermediateSelection, latestMatchingIntermediateAttempt, selectionMatchesCase } from '../../core/intermediate-selected-cases';
+import { assertCurrentIntermediateSelection, intermediateInvocationIdentity, intermediateSourcePathKey, latestMatchingIntermediateAttempt, selectionMatchesCase } from '../../core/intermediate-selected-cases';
 import type { QualityValidationObligation } from '../quality-checklist/quality-checklist-validation-phases';
 import { validationPaths } from '../project-validation/authority';
 import type { ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
 import { readTaskOwnedIntermediateExecutionEvidence } from './focused-intermediate-evidence';
+import { iterateRemediationOriginCandidates } from '../review-remediation/review-remediation-origin';
+import { collectRemediationLaneHistory } from '../review-remediation/review-remediation-scope-review-types';
+import { validateReviewRemediationBaselineArtifact } from '../review-remediation/review-remediation-baseline';
+import { resolveFailedReviewTaskCriteriaChange } from '../review-remediation/review-remediation-task-criteria';
+import { readInvocationVerifiedEventIndex } from '../../gate-runtime/timeline/task-events-integrity';
+import { readTaskTimelineValidationJsonLinesCompatible } from '../../gate-runtime/timeline/task-events-helpers';
+import { selectVerifiedEvents } from '../../gate-runtime/timeline/task-verified-event-index';
+
+interface NativeCaseTimelineEvent extends Record<string, unknown> {
+    event_type: string; task_id: string;
+    details: Record<string, unknown>;
+    integrity: { task_sequence: number };
+}
 
 const MAX_CONTROL_BYTES = 8 * 1024 * 1024;
 const MAX_QUOTE_CHARS = 4096;
@@ -18,7 +31,10 @@ const HASH = /^[a-f0-9]{64}$/u;
 
 export class NativeCaseExecutionUnavailableError extends Error {
     constructor(readonly violations: readonly string[]) {
-        super(`Native case execution is unavailable: ${violations.join(' ')}`);
+        super(`Current selected case execution is missing or rejected: ${violations.join(' ')} `
+            + 'Run gate run-intermediate-command --task-id "<task-id>" --command-source targeted-test '
+            + '--command "<task-test-command>" --preflight-path "<current-preflight>" '
+            + '--selected-case \'{"source":"<target>","case_id":"<case>","selector":"<exact selector>"}\'.');
     }
 }
 
@@ -37,10 +53,43 @@ export interface NativeCaseResolution {
     evidence_quote: string; reasoning: string;
 }
 
+/** Retain semantic facts actually accepted by an authenticated independent PASS. This never supplies
+ * current process evidence: the caller must first authenticate the latest matching successful run.
+ */
+function readReviewedSemanticBindings(repoRoot: string, taskId: string, reviewTypes: string[], taskIntent: string): QualityValidationObligation[] {
+    const candidates = iterateRemediationOriginCandidates({ repoRoot, taskId, requiredReviewTypes: reviewTypes,
+        mayIncludeBaseline: baseline => {
+            const coverage = isPlainRecord(baseline) && isPlainRecord(baseline.origin_coverage_contract)
+                ? baseline.origin_coverage_contract : null;
+            return Array.isArray(coverage?.obligations) && coverage.obligations.some(obligation =>
+                isPlainRecord(obligation) && isPlainRecord(obligation.validation_binding)
+                && isPlainRecord(obligation.validation_binding.case_execution)
+                && !obligation.validation_binding.case_execution.expected_failure);
+        } });
+    const history = collectRemediationLaneHistory({ repoRoot, taskId });
+    for (const candidate of candidates) {
+        if (candidate.failed) continue;
+        const details = history.lanes.get(candidate.reviewType)?.details;
+        const hash = String(details?.remediation_baseline_snapshot_sha256 ?? '');
+        const baseline = validateReviewRemediationBaselineArtifact({
+            artifactPath: path.resolve(repoRoot, String(details?.remediation_baseline_snapshot_path ?? '')),
+            expectedArtifactSha256: hash, expectedTaskId: taskId, expectedReviewType: candidate.reviewType });
+        if (!baseline.valid || !baseline.artifact || resolveFailedReviewTaskCriteriaChange({ repoRoot, taskId,
+            baseline: baseline.artifact, baselineSha256: hash, currentTaskIntent: taskIntent }) !== false) continue;
+        const bindings = baseline.artifact.origin_coverage_contract?.obligations.flatMap(obligation =>
+            obligation.validation_binding?.case_execution && !obligation.validation_binding.case_execution.expected_failure
+                ? [obligation.validation_binding] : []) ?? [];
+        if (bindings.length) return bindings;
+    }
+    return [];
+}
+
 export function readNativeCaseObligations(options: {
     repoRoot: string; taskId: string; preflightPath: string; preflightSha256: string;
     scopeContentSha256: string; sources: readonly TrustBoundarySourceEvidence[];
     inspection?: ValidationEvidenceInspection;
+    preserveSemanticBinding?: boolean;
+    requiredCommandByCase?: ReadonlyMap<string, string>;
 }): QualityValidationObligation[] {
     if (!options.sources.length) return [];
     const timelinePath = validationPaths(options.repoRoot, options.taskId).timeline;
@@ -52,45 +101,109 @@ export function readNativeCaseObligations(options: {
         expectedScopeContentSha256: options.scopeContentSha256, maxTimelineBytes: MAX_CONTROL_BYTES,
         maxTimelineEvents: 10_000, maxEntries: MAX_BOUNDARY_SOURCE_REFERENCES,
         maxIntermediateCandidatesScanned: 1024 });
-    if (!proof.entries.length) throw new NativeCaseExecutionUnavailableError(proof.warnings);
-    const events = timeline.bytes.toString('utf8').split(/\r?\n/u).filter(Boolean).map(line => JSON.parse(line)).reverse();
+    const absoluteTimelinePath = path.resolve(options.repoRoot, timelinePath);
+    const captured = readInvocationVerifiedEventIndex(absoluteTimelinePath, options.taskId);
+    // Preserve validation's whitespace-row rejection on the native fallback. Successful captures
+    // share the original verified records, selecting only the evidence this reader actually uses.
+    const indexed = captured && readTaskTimelineValidationJsonLinesCompatible(absoluteTimelinePath) ? captured : null;
+    const events: NativeCaseTimelineEvent[] = indexed
+        ? selectVerifiedEvents(indexed, ['INTERMEDIATE_COMMAND_RUN', 'INTERMEDIATE_COMMAND_STARTED',
+            'TEST_FIRST_EXPECTED_FAILURE_RECORDED', 'REVIEW_RECORDED']).slice().reverse() as unknown as NativeCaseTimelineEvent[]
+        : timeline.bytes.toString('utf8').split(/\r?\n/u).filter(Boolean).map(line => JSON.parse(line) as NativeCaseTimelineEvent).reverse();
+    if (!proof.entries.length) {
+        const boundary = proof.carried_task_mode_sequence ?? proof.latest_task_mode_sequence;
+        const hasCurrentAttempt = boundary != null && events.some(event =>
+            ['INTERMEDIATE_COMMAND_RUN', 'INTERMEDIATE_COMMAND_STARTED'].includes(event.event_type)
+            && event.task_id === options.taskId && event.integrity?.task_sequence > boundary);
+        // An older adoption has no carry authority. Its historical runs stay stale, while an unattempted
+        // current check remains executable PENDING work rather than rejected current evidence.
+        throw new NativeCaseExecutionUnavailableError(boundary != null && !hasCurrentAttempt ? [] : proof.warnings);
+    }
     const attempts = events.filter(event => ['INTERMEDIATE_COMMAND_RUN', 'INTERMEDIATE_COMMAND_STARTED', 'TEST_FIRST_EXPECTED_FAILURE_RECORDED'].includes(event.event_type)
         && event.task_id === options.taskId && event.details?.command_source !== 'typecheck'
-        && event.details?.preflight_sha256 === options.preflightSha256
-        && event.integrity?.task_sequence > (proof.latest_task_mode_sequence ?? Infinity));
+        && (proof.carried_task_mode_sequence !== undefined || event.details?.preflight_sha256 === options.preflightSha256)
+        && event.integrity?.task_sequence > (proof.carried_task_mode_sequence ?? proof.latest_task_mode_sequence ?? Infinity));
     const sources = readBoundarySourceEvidence({ repoRoot: options.repoRoot,
         references: options.sources.map(source => ({ filePath: source.source_identity.path, caseId: source.case_id })),
         expectedSources: [...new Map(options.sources.map(source => [source.source_identity.path, source.source_identity])).values()] });
     if (sources.violations.length) throw new Error(sources.violations.join(' '));
+    let reviewedBindings: QualityValidationObligation[] | undefined;
     const obligations = sources.sourceEvidence.map(source => {
-        const latestRun = latestMatchingIntermediateAttempt(attempts, source.source_identity.path, source.case_id);
+        const requiredCommand = options.requiredCommandByCase?.get(JSON.stringify([source.source_identity.path, source.case_id]));
+        const matchingAttempts = requiredCommand ? attempts.filter(event =>
+            intermediateInvocationIdentity(event.details?.command) === requiredCommand) : attempts;
+        const latestRun = latestMatchingIntermediateAttempt(matchingAttempts, source.source_identity.path, source.case_id);
         const latest = proof.entries.find(entry => entry.command_source !== 'typecheck'
             && entry.event_task_sequence === latestRun?.integrity?.task_sequence);
         if (!latest) throw new NativeCaseExecutionUnavailableError([
             `The latest matching command for ${source.source_identity.path} / ${source.case_id} is not an authenticated successful execution.`]);
-        if (latest.selected_case_binding) {
-            assertCurrentIntermediateSelection(options.repoRoot, latest.selected_case_binding, [source.source_identity.path]);
+        const validateSelection = (entry: typeof latest) => {
+            if (!entry.selected_case_binding) return;
+            assertCurrentIntermediateSelection(options.repoRoot, entry.selected_case_binding, [source.source_identity.path]);
             const start = attempts.find(event => event.event_type === 'INTERMEDIATE_COMMAND_STARTED'
-                && event.details.execution_id === latest.execution_id
-                && event.integrity.task_sequence < latest.event_task_sequence);
-            if (!start || start.details.command !== latest.command
-                || start.details.artifact_path !== latestRun.details.artifact_path
-                || validationDigest(start.details.selected_case_selection) !== validationDigest(latest.selected_case_binding.before)
-                || validationDigest(start.details.report_evidence ?? null) !== validationDigest(latest.report_evidence ?? null)
-                || !selectionMatchesCase(latest.selected_case_binding.before, source.source_identity.path, source.case_id)
-                || !latest.selected_case_binding.before.sources.some(identity => validationDigest(identity) === validationDigest(source.source_identity)))
+                && event.details.execution_id === entry.execution_id
+                && event.integrity.task_sequence < entry.event_task_sequence);
+            const run = attempts.find(event => event.integrity?.task_sequence === entry.event_task_sequence);
+            if (!start || start.details.command !== entry.command
+                || start.details.artifact_path !== run?.details.artifact_path
+                || validationDigest(start.details.selected_case_selection) !== validationDigest(entry.selected_case_binding.before)
+                || validationDigest(start.details.report_evidence ?? null) !== validationDigest(entry.report_evidence ?? null)
+                || !selectionMatchesCase(entry.selected_case_binding.before, source.source_identity.path, source.case_id)
+                || !entry.selected_case_binding.before.sources.some(identity => validationDigest(identity) === validationDigest(source.source_identity)))
                 throw new NativeCaseExecutionUnavailableError(['Selected execution source/start binding is missing or foreign.']);
+        };
+        validateSelection(latest);
+        if (options.preserveSemanticBinding && reviewedBindings === undefined) {
+            const reviewTypes = [...new Set(events.filter(event => event.event_type === 'REVIEW_RECORDED')
+                .map(event => String(event.details?.review_type ?? '')).filter(Boolean))];
+            const preflight = JSON.parse(readValidationFile(options.repoRoot,
+                path.relative(options.repoRoot, options.preflightPath).replace(/\\/gu, '/')).bytes.toString('utf8'));
+            reviewedBindings = reviewTypes.length ? readReviewedSemanticBindings(options.repoRoot, options.taskId,
+                reviewTypes, String(preflight.effective_review_snapshot?.inputs?.task_intent ?? preflight.task_intent ?? '')) : [];
         }
-        const execution: NativeCaseExecution = { record_path: latest.artifact_path, record_sha256: latest.artifact_sha256,
-            output_path: latest.output_artifact_path, output_sha256: latest.output_artifact_sha256,
-            output_size_bytes: latest.output_artifact_size_bytes, output_encoding: latest.output_encoding ?? 'utf8',
-            ...(latest.report_evidence ? { report_evidence: latest.report_evidence } : {}),
-            event_task_sequence: latest.event_task_sequence, scope_content_sha256: options.scopeContentSha256 };
-        const binding = { task_id: options.taskId, preflight_sha256: options.preflightSha256,
+        const reviewed = reviewedBindings?.find(binding => binding.target_id === source.case_id
+            && validationDigest(binding.source_identity) === validationDigest(source.source_identity)
+            && binding.case_execution?.scope_content_sha256 === options.scopeContentSha256
+            && (!requiredCommand || events.some(event => event.integrity?.task_sequence === binding.case_execution?.event_task_sequence
+                && intermediateInvocationIdentity(event.details?.command) === requiredCommand)));
+        if (reviewed?.case_execution) {
+            const execution = reviewed.case_execution;
+            const retained = readValidationFile(options.repoRoot, path.relative(options.repoRoot,
+                path.resolve(options.repoRoot, execution.record_path)).replace(/\\/gu, '/'), MAX_CONTROL_BYTES);
+            if (retained.identity.sha256 !== execution.record_sha256)
+                throw new Error('Retained reviewed execution record changed.');
+            retainedNativeCaseOutput(options.repoRoot, execution);
+            const record = JSON.parse(retained.bytes.toString('utf8')) as Record<string, unknown>;
+            if (record.selected_case_binding !== undefined) {
+                assertCurrentIntermediateSelection(options.repoRoot, record.selected_case_binding, []);
+                const outputs = new Set(execution.report_evidence?.declarations.map(report => intermediateSourcePathKey(report.path)) ?? []);
+                assertCurrentIntermediateSelection(options.repoRoot, record.selected_case_binding,
+                    record.selected_case_binding.before.sources.filter(input => !outputs.has(intermediateSourcePathKey(input.path))).map(input => input.path));
+            }
+            return structuredClone(reviewed);
+        }
+        // A successful rerun proves current execution, but does not invalidate an independent review
+        // of the same unchanged source/case. Keep its retained semantic evidence, after checking latest.
+        const anchor = options.preserveSemanticBinding && proof.carried_preflight_sha256
+            ? proof.entries.find(entry => entry.preflight_sha256 === proof.carried_preflight_sha256
+                && entry.command === latest.command && entry.command_source === latest.command_source
+                && (!entry.selected_case_binding || selectionMatchesCase(entry.selected_case_binding.before,
+                    source.source_identity.path, source.case_id))) : undefined;
+        const selected = anchor ?? latest;
+        validateSelection(selected);
+        const execution: NativeCaseExecution = { record_path: selected.artifact_path, record_sha256: selected.artifact_sha256,
+            output_path: selected.output_artifact_path, output_sha256: selected.output_artifact_sha256,
+            output_size_bytes: selected.output_artifact_size_bytes, output_encoding: selected.output_encoding ?? 'utf8',
+            ...(selected.report_evidence ? { report_evidence: selected.report_evidence } : {}),
+            event_task_sequence: selected.event_task_sequence, scope_content_sha256: options.scopeContentSha256 };
+        // Retain the original obligation/coverage binding when the authenticated execution was carried.
+        const bindingPreflight = selected.event_task_sequence <= (proof.latest_task_mode_sequence ?? -1)
+            ? selected.preflight_sha256! : options.preflightSha256;
+        const binding = { task_id: options.taskId, preflight_sha256: bindingPreflight,
             source_identity: source.source_identity, case_id: source.case_id, case_execution: execution };
         return { id: validationDigest(binding), recipe_id: 'native-task-command', target_id: source.case_id,
-            selector: source.case_id, source_identity: source.source_identity, snapshot_sha256: options.preflightSha256,
-            execution: 'OBSERVED' as const, attempt_id: latest.artifact_sha256, result_status: 'UNRESOLVED',
+            selector: source.case_id, source_identity: source.source_identity, snapshot_sha256: bindingPreflight,
+            execution: 'OBSERVED' as const, attempt_id: selected.artifact_sha256, result_status: 'UNRESOLVED',
             result_sha256: null, case_execution: { ...execution } };
     });
     if (new Set(obligations.map(item => item.id)).size !== obligations.length)

@@ -1,10 +1,11 @@
+import { runFullSuiteValidationWithSelection as runFullSuiteValidationCommand } from '../../../../task-test-selection-fixtures';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { runBuildReviewContextCommand } from '../../../../../../src/cli/commands/gate-build-handlers';
-import { runFullSuiteValidationCommand } from '../../../../../../src/cli/commands/gates';
+
 import { resolveCanonicalReviewReceiptPath } from '../../../../../../src/cli/commands/gate-review-handlers/context/review-context-runtime-validation';
 import {
     bindAuthoritativeRemediationDecisionToPreflight

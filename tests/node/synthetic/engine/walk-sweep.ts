@@ -28,6 +28,8 @@ export type SweepDisturbance =
     | { kind: 'wrong-gate'; gate: WrongGate };
 export interface SweepInjection {
     seed: number; baseline: string; step: number; gate: string | null;
+    /** Scripted checkpoints follow a gate/lane instead of a lifecycle offset. step records the resolved index. */
+    checkpoint?: { lane?: string };
     disturbances: SweepDisturbance[];
     /**
      * What the undisturbed baseline did. A wrong-gate variant must not review more or restart more, must not reach
@@ -38,6 +40,11 @@ export interface SweepInjection {
     economy?: EconomyFacts;
     /** Independent scenario expectation, when criteria or reset actually change which lanes remain required. */
     requiredAtDone?: string[];
+}
+
+export function walkInjectionDue(injection: SweepInjection, index: number, gate: string | null, lane: string): boolean {
+    return injection.checkpoint ? gate === injection.gate && (!injection.checkpoint.lane || lane === injection.checkpoint.lane)
+        : index === injection.step;
 }
 
 export function artifactKind(file: string): ArtifactKind | null {

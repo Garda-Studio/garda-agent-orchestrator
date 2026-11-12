@@ -308,7 +308,7 @@ function appendEvent(
         timestamp_utc: timestampUtc || new Date().toISOString(),
         details,
         integrity: {
-            schema_version: 1,
+            schema_version: previousIntegrity?.schema_version === 2 ? 2 : 1,
             task_sequence: taskSequence,
             prev_event_sha256: previousEventSha256,
             event_sha256: null
@@ -1474,8 +1474,8 @@ describe('gates/next-step strict decomposition', () => {
         assert.equal(result.next_gate, 'child-task');
         assert.ok(result.commands[0].command.includes(`next-step "${TASK_ID}-1"`));
         assert.ok(result.reason.includes('linked parent-derived strict child tasks match the decision artifact'));
-        assert.ok(result.reason.includes('Before entering the selected child task, inspect workflow-config.full_suite_validation.command against that child scope.'));
-        assert.ok(result.reason.includes('exclude suspended siblings'));
+        assert.ok(result.reason.includes('Enter the selected child task and refresh its preflight, then use the task-scoped test-selection route for that child scope.'));
+        assert.ok(result.reason.includes('exclude suspended sibling tests'));
         assert.ok(taskMd.includes(`| ${TASK_ID} | 🟪 DECOMPOSED |`));
         assert.ok(events.includes('"event_type":"STRICT_DECOMPOSITION_SPLIT_ROUTED"'));
         assert.ok(events.includes('"event_type":"SPLIT_REQUIRED_WIP_CAPTURED"'));

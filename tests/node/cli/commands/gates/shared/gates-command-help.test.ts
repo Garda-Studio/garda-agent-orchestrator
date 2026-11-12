@@ -117,7 +117,11 @@ describe('cli/commands/gates command help and syntax remediation', () => {
             },
             {
                 argv: ['gate', 'full-suite-validation', '--help'],
-                expectedSnippets: ['gate full-suite-validation', '--task-id "<task-id>"', '--preflight-path']
+                expectedSnippets: ['gate task-test-validation', '--task-id "<task-id>"', '--preflight-path']
+            },
+            {
+                argv: ['gate', 'task-test-validation', '--help'],
+                expectedSnippets: ['gate task-test-validation', '--task-id "<task-id>"', '--preflight-path']
             },
             {
                 argv: ['gate', 'restart-coherent-cycle', '--help'],
@@ -131,6 +135,7 @@ describe('cli/commands/gates command help and syntax remediation', () => {
                 expectedSnippets: [
                     'gate record-review-result',
                     'close or release the delegated reviewer after the receipt persists',
+                    'With --check-only, validate the draft against the current launch and findings contract',
                     '--reviewer-execution-mode "delegated_subagent"'
                 ]
             },
@@ -155,6 +160,14 @@ describe('cli/commands/gates command help and syntax remediation', () => {
         }
     });
 
+    it('documents a single full-suite repair child and the authorized materialization command', () => {
+        const help = buildGateHelpText('materialize-full-suite-repair-task');
+        assert.match(help, /one or more meaningful linked children/u);
+        assert.match(help, /independent Repair scope paths.*more only for independent repairs/u);
+        assert.match(help, /without asking the operator.*run the printed command/u);
+        assert.doesNotMatch(help, /two-or-more|multi-child|at least two/u);
+    });
+
     it('prints help successfully for every public gate subcommand', async () => {
         const sourceCheckoutNestedCwd = getSourceCheckoutNestedCwd();
         for (const gateName of getAllShimmedGateNames()) {
@@ -162,7 +175,7 @@ describe('cli/commands/gates command help and syntax remediation', () => {
             assert.equal(result.exitCode, 0, gateName);
             assert.equal(result.errors.length, 0, gateName);
             const combinedOutput = result.logs.join('\n');
-            assert.ok(combinedOutput.includes(`gate ${gateName}`), gateName);
+            assert.ok(combinedOutput.includes(`gate ${gateName === 'full-suite-validation' ? 'task-test-validation' : gateName}`), gateName);
             assert.ok(combinedOutput.includes('Usage'), gateName);
             assert.ok(!combinedOutput.includes('TaskId must not be empty'), gateName);
             assert.ok(!combinedOutput.includes('ReviewType must not be empty'), gateName);
@@ -180,7 +193,7 @@ describe('cli/commands/gates command help and syntax remediation', () => {
             .map(match => match[1]);
         assert.deepEqual(
             documentedGates.sort(),
-            getAllShimmedGateNames().sort(),
+            getAllShimmedGateNames().map(name => name === 'full-suite-validation' ? 'task-test-validation' : name).sort(),
             'the reference inventory must contain every dispatched gate exactly once and no unknown gates'
         );
         assert.ok(inventory[1].includes('`garda gate --help`'));
@@ -246,7 +259,7 @@ describe('cli/commands/gates command help and syntax remediation', () => {
             assert.ok(errorOutput.includes(`Canonical task-id syntax for '${gateName}'`), gateName);
             const expectedSuggestedCommand = gateName === 'next-step'
                 ? 'Suggested command: node bin/garda.js next-step "T-008" --repo-root "."'
-                : `Suggested command: node bin/garda.js gate ${gateName} --task-id "T-008"`;
+                : `Suggested command: node bin/garda.js gate ${gateName === 'full-suite-validation' ? 'task-test-validation' : gateName} --task-id "T-008"`;
             assert.ok(errorOutput.includes(expectedSuggestedCommand), gateName);
             const suggestedLine = errorOutput
                 .split('\n')

@@ -82,7 +82,7 @@ import type {
     WorkflowFileConfigData,
     WorkflowSetResult
 } from './workflow-command-types';
-import { assertTaskTestSelectionCurrent, resolveTaskTestSelectionAuthority } from './workflow-command-task-test-selection';
+import { publishTaskTestSelection, resolveTaskTestSelectionAuthority } from './workflow-command-task-test-selection';
 
 function resolveProtectedManifestRefreshRoot(roots: ReturnType<typeof resolveWorkflowRoots>): string {
     return isRecognizedBundleName(path.basename(roots.bundleRoot))
@@ -880,6 +880,24 @@ function handleSetLocked(
     const noopFields = requestedFields.filter((field) => !actualChangedFieldSet.has(field));
     const taskTestSelection = resolveTaskTestSelectionAuthority(options, roots, currentValidated, nextValidated, requestedFields);
 
+    if (taskTestSelection) {
+        if (taskTestSelection.require_operator_confirmation) {
+            requireWorkflowSetOperatorConfirmation(options);
+            taskTestSelection.operator_confirmed_at_utc = String(options.operatorConfirmedAtUtc).trim();
+        }
+        const auditPath = publishTaskTestSelection(roots, taskTestSelection);
+        return {
+            ...buildWorkflowShowResult(roots, {
+                rawConfig: currentValidated, config: currentValidated, exists: state.exists,
+                missingReviewExecutionPolicyMode: null
+            }),
+            action: 'set', status: 'CHANGED', changed: true,
+            requested_fields: requestedFields, changed_fields: ['task_test_selection.command'], noop_fields: [],
+            audit_path: normalizeOutputPath(auditPath), protected_manifest_path: null,
+            task_test_selection_command: taskTestSelection.command
+        };
+    }
+
     const taskResetAuditRepairRequested = !changed
         && requestedFields.includes('task_reset.enabled')
         && nextValidated.task_reset?.enabled === true
@@ -900,10 +918,9 @@ function handleSetLocked(
         const safeSelfGuardHardening = requestedFields.length === 1
             && requestedFields[0] === 'orchestrator_work_policy.mode'
             && nextValidated.orchestrator_work_policy?.mode === 'deny_agent_entry';
-        if (!safeSelfGuardHardening && (!taskTestSelection || taskTestSelection.require_operator_confirmation)) {
+        if (!safeSelfGuardHardening) {
             requireWorkflowSetOperatorConfirmation(options);
         }
-        if (taskTestSelection) assertTaskTestSelectionCurrent(roots, taskTestSelection);
         if (workflowConfigChanged || localCommitAuditRequested || projectValidationAdmissionRequested) {
             const currentFileText = state.exists ? fs.readFileSync(roots.configPath, 'utf8') : '';
             if (workflowConfigChanged) writeWorkflowConfig(roots.configPath, nextValidated, transaction);
@@ -942,7 +959,6 @@ function handleSetLocked(
         protectedManifestPath = refreshWorkflowProtectedManifest(resolveProtectedManifestRefreshRoot(roots), transaction);
     }
 
-    if (taskTestSelection) assertTaskTestSelectionCurrent(roots, taskTestSelection);
     const result: WorkflowSetResult = {
         ...buildWorkflowShowResult(roots, {
             rawConfig: nextValidated,

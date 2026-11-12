@@ -65,9 +65,9 @@ test('wrong gates while a review is in flight and after reviews are recorded cos
         assert.ok(baseline);
         // Step indexes of the clean-pass baseline: 19 waits for the code review result, 26 for required-reviews-check.
         const checkpoints: Array<{ step: number; gate: string; route: string; wrong: WrongGate[] }> = [
-            { step: 19, gate: 'record-review-result', route: 'BLOCKED/record-review-result/code',
+            { step: 20, gate: 'record-review-result', route: 'BLOCKED/record-review-result/code',
                 wrong: ['compile-gate', 'build-review-context', 'completion-gate', 'restart-coherent-cycle'] },
-            { step: 26, gate: 'required-reviews-check', route: 'BLOCKED/required-reviews-check',
+            { step: 27, gate: 'required-reviews-check', route: 'BLOCKED/required-reviews-check',
                 wrong: ['compile-gate', 'build-review-context', 'completion-gate', 'restart-coherent-cycle'] }
         ];
         const template = await createWalkTemplate(path.resolve('.'));

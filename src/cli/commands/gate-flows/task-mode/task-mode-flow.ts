@@ -1,3 +1,6 @@
+import { publishWorkspacePlannedFiles, workspacePlannedFilesDigest } from '../../../../core/workspace-planned-files';
+import { prepareNativeTaskEntryJson } from '../../../../core/task-entry-json';
+import { redactSecretText, serializeRedactedJson } from '../../../../core/redaction';
 import { assertProtectedTaskEntryStoreWritable } from '../../../../core/auth/protected-task-continuation';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -36,6 +39,9 @@ import {
     readTaskQueueMetadata
 } from '../../../../gates/task-audit/task-audit-summary-collectors';
 import * as gateHelpers from '../../../../gates/shared/helpers';
+import { readReviewPolicyAdoption } from '../../../../gates/required-reviews/required-reviews-check-contracts';
+import { capturePolicyValidationCarry } from '../../../../gates/review/policy-validation-carry';
+import { parseOperatorConfirmationYes, validateFreshOperatorConfirmation } from '../../../../core/operator-confirmation';
 import {
     resolveTaskProfileSelection
 } from '../../../../policy/task-profile-selection';
@@ -212,6 +218,44 @@ function readReusableProfilePolicySnapshot(
     return null;
 }
 
+/**
+ * A task keeps the review policy frozen at its first entry. Only an operator-approved re-entry adopts a changed
+ * review-lane selection; any other policy change must be reverted or the task reset.
+ */
+function adoptChangedReviewPolicy(
+    orchestratorRoot: string,
+    taskId: string,
+    frozen: TaskProfilePolicySnapshot | null,
+    approvedDigest: string,
+    options: Pick<EnterTaskModeCommandOptions, 'operatorConfirmed' | 'operatorConfirmedAtUtc'>
+): TaskProfilePolicySnapshot {
+    if (!/^[a-f0-9]{64}$/u.test(approvedDigest)) {
+        throw new Error('--adopt-changed-review-policy requires the policy digest the navigator showed with the review-lane changes.');
+    }
+    const adoption = frozen ? readReviewPolicyAdoption(orchestratorRoot, frozen, new Date().toISOString()) : null;
+    if (!adoption?.snapshot) {
+        throw new Error(`--adopt-changed-review-policy applies only when the review policy frozen for ${taskId} has changed inputs; none changed.`);
+    }
+    if (adoption.unadoptableChanges.length > 0) {
+        throw new Error(`--adopt-changed-review-policy adopts review-lane changes only, but the change for ${taskId} also alters `
+            + `${adoption.unadoptableChanges.join(', ')}. Revert those changes, or ask the operator to reset the task.`);
+    }
+    if (adoption.digest !== approvedDigest) {
+        // The operator approved what the navigator showed; a proposal that changed since then was never approved.
+        throw new Error(`The review-policy change for ${taskId} differs from the one approved (digest ${approvedDigest}); `
+            + `it is now ${adoption.laneChanges.join('; ')}. Rerun the navigator, show the operator the current changes and ask again.`);
+    }
+    validateFreshOperatorConfirmation({
+        actionLabel: 'Adopting the changed task review policy',
+        confirmed: parseOperatorConfirmationYes(options.operatorConfirmed),
+        confirmedAtUtc: String(options.operatorConfirmedAtUtc || '').trim(),
+        requireConfirmedAtUtc: true,
+        instruction: `Review policy changed for ${taskId} (${adoption.laneChanges.join('; ')}). `
+            + 'Ask the operator to approve these review-lane changes, or revert them.'
+    });
+    return adoption.snapshot;
+}
+
 export interface EnterTaskModeCommandOptions {
     repoRoot?: string;
     taskId?: unknown;
@@ -225,6 +269,7 @@ export interface EnterTaskModeCommandOptions {
     orchestratorWork?: unknown;
     workflowConfigWork?: unknown;
     upgradeExistingTaskMode?: unknown;
+    adoptChangedReviewPolicy?: unknown;
     operatorConfirmed?: unknown;
     operatorConfirmedAtUtc?: unknown;
     allowedDirtyWorkflowConfigFiles?: unknown;
@@ -349,8 +394,14 @@ function runEnterTaskModeWithOwnershipLock(
         protectedPlannedFiles,
         workflowConfigPlannedFiles
     } = resolveTaskModeEntryScope(repoRoot, options.plannedChangedFiles);
+    const previousTaskMode = readImplementationTaskMode(repoRoot, taskId);
+    const preserveOwnershipBaseline = !!previousTaskMode && (
+        previousTaskMode.evidence_status !== 'EVIDENCE_FILE_MISSING' || !!previousTaskMode.timeline_artifact_path
+    );
+    const planSelection = selectTaskModePlan(repoRoot, taskId, String(options.planPath || '').trim(),
+        preserveOwnershipBaseline ? previousTaskMode?.plan ?? null : undefined);
     const currentDirtyWorkspaceBaseline = captureDirtyWorkspaceBaseline(
-        repoRoot, plannedChangedFiles, ownershipLock, { taskId, handle: taskPlanLock }
+        repoRoot, plannedChangedFiles, ownershipLock, { taskId, handle: taskPlanLock }, planSelection.plan?.scope_files
     );
     const orchestratorWork = parseBooleanOption(options.orchestratorWork, false);
     const workflowConfigWork = parseBooleanOption(options.workflowConfigWork, false);
@@ -375,13 +426,20 @@ function runEnterTaskModeWithOwnershipLock(
 
     const profilesConfigPath = path.join(orchestratorRoot, 'live', 'config', 'profiles.json');
     const profilesConfigExists = fs.existsSync(profilesConfigPath) && fs.statSync(profilesConfigPath).isFile();
-    const reusableProfilePolicySnapshot = readReusableProfilePolicySnapshot(repoRoot, taskId, artifactPath, {
+    const frozenProfilePolicySnapshot = readReusableProfilePolicySnapshot(repoRoot, taskId, artifactPath, {
         requireSnapshot: profilesConfigExists
     });
-    const previousTaskMode = readImplementationTaskMode(repoRoot, taskId);
-    const preserveOwnershipBaseline = !!previousTaskMode && (
-        previousTaskMode.evidence_status !== 'EVIDENCE_FILE_MISSING' || !!previousTaskMode.timeline_artifact_path
-    );
+    const approvedPolicyDigest = options.adoptChangedReviewPolicy === undefined ? null
+        : String(options.adoptChangedReviewPolicy).trim().toLowerCase();
+    const reusableProfilePolicySnapshot = approvedPolicyDigest !== null
+        ? adoptChangedReviewPolicy(orchestratorRoot, taskId, frozenProfilePolicySnapshot, approvedPolicyDigest, options)
+        : frozenProfilePolicySnapshot;
+    const reviewPolicyAdoption = approvedPolicyDigest === null ? null : {
+        approved_digest: approvedPolicyDigest,
+        previous_snapshot_hash: frozenProfilePolicySnapshot?.snapshot_hash,
+        validation_carry: capturePolicyValidationCarry(repoRoot, taskId)
+    };
+    const recoveryValidationCarry = approvedPolicyDigest === null ? capturePolicyValidationCarry(repoRoot, taskId, true) : null;
     const preservedScope = resolveTaskModeScopeUpgrade({
         repoRoot, taskId, artifactPath,
         requested: upgradeExistingTaskMode || preserveOwnershipBaseline,
@@ -392,15 +450,13 @@ function runEnterTaskModeWithOwnershipLock(
     });
     const scopeUpgrade = upgradeExistingTaskMode || activeTaskApproval ? preservedScope : null;
     const dirtyWorkspaceBaseline = preservedScope?.dirtyWorkspaceBaseline || currentDirtyWorkspaceBaseline;
-    const planSelection = selectTaskModePlan(repoRoot, taskId, String(options.planPath || '').trim(),
-        preserveOwnershipBaseline ? previousTaskMode?.plan ?? null : undefined);
 
     const equalFiles = (left: string[], right: string[]): boolean => JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
     const protectedContinuation = (upgradeExistingTaskMode || preserveOwnershipBaseline) && preservedScope && previousTaskMode
         && ['IN_PROGRESS', 'IN_REVIEW'].includes(String(readTaskQueueStatus(repoRoot, taskId)))
         && !String(options.operatorConfirmed || '').trim() && !String(options.operatorConfirmedAtUtc || '').trim()
         && previousTaskMode.orchestrator_work === orchestratorWork && previousTaskMode.workflow_config_work === workflowConfigWork
-        && previousTaskMode.provider === routingDecision.provider && previousTaskMode.task_summary === String(options.taskSummary || '')
+        && previousTaskMode.provider === routingDecision.provider && previousTaskMode.task_summary === redactSecretText(String(options.taskSummary || '').trim())
         && previousTaskMode.routed_to === routingDecision.routedTo
         && equalFiles(previousTaskMode.planned_changed_files, plannedChangedFiles)
         ? resolveProtectedTaskContinuation({ repoRoot, taskId, artifactPath, currentConfigHashes: workflowConfigFileHashes }) : null;
@@ -409,7 +465,8 @@ function runEnterTaskModeWithOwnershipLock(
         repoRoot,
         orchestratorRoot,
         taskId,
-        options: { ...options, provider: routingDecision.provider, routedTo: routingDecision.routedTo },
+        options: { ...options, taskSummary: redactSecretText(String(options.taskSummary || '').trim()),
+            provider: routingDecision.provider, routedTo: routingDecision.routedTo },
         plannedChangedFiles,
         protectedPlannedFiles,
         workflowConfigPlannedFiles,
@@ -541,7 +598,11 @@ function runEnterTaskModeWithOwnershipLock(
     if (orchestratorWork || workflowConfigWork) assertProtectedTaskEntryStoreWritable(repoRoot);
     // The pinned policy snapshot is large and is read on every navigation. Keep its
     // full redacted JSON and authenticated contents, without repeated indentation bytes.
-    writeReviewArtifactJson(artifactPath, taskModeArtifact, { compact: true });
+    const plannedSourceVisibilitySha256 = workspacePlannedFilesDigest(taskId,
+        [...plannedChangedFiles, ...(taskModeArtifact.plan?.scope_files ?? [])], taskModeArtifact.plan?.plan_sha256);
+    const nativeEntryJson = prepareNativeTaskEntryJson(taskModeArtifact);
+    const serializedNativeEntry = serializeRedactedJson(nativeEntryJson, 0);
+    writeReviewArtifactJson(artifactPath, nativeEntryJson, { compact: true });
 
     const metricsPath = options.metricsPath
         ? requireResolvedPath(resolvePathForWrite(options.metricsPath, repoRoot), 'MetricsPath')
@@ -588,6 +649,8 @@ function runEnterTaskModeWithOwnershipLock(
                 : `Task mode entered via ${taskModeArtifact.entry_mode}.`,
             {
                 artifact_path: normalizeOptionalPath(artifactPath),
+                ...(reviewPolicyAdoption ? { review_policy_adoption: reviewPolicyAdoption } : {}),
+                ...(recoveryValidationCarry ? { review_policy_validation_carry: recoveryValidationCarry } : {}),
                 active_task_approval: activeTaskApproval
                     ? { ...activeTaskApproval, task_mode_sha256: gateHelpers.fileSha256(artifactPath) }
                     : null,
@@ -613,6 +676,7 @@ function runEnterTaskModeWithOwnershipLock(
                 runtime_identity_violations: taskModeArtifact.runtime_identity_violations,
                 routed_to: taskModeArtifact.routed_to,
                 actor: taskModeArtifact.actor,
+                planned_source_visibility_sha256: plannedSourceVisibilitySha256,
                 plan_guided: !!taskModeArtifact.plan,
                 plan_path: taskModeArtifact.plan?.plan_path ?? null,
                 plan_sha256: taskModeArtifact.plan?.plan_sha256 ?? null,
@@ -683,7 +747,7 @@ function runEnterTaskModeWithOwnershipLock(
 
     try {
         if (orchestratorWork || workflowConfigWork) publishProtectedTaskContinuation({ repoRoot, taskId, artifactPath,
-            currentConfigHashes: workflowConfigFileHashes, expectedArtifact: taskModeArtifact,
+            currentConfigHashes: workflowConfigFileHashes, expectedArtifact: JSON.parse(serializedNativeEntry),
             operatorConfirmed: options.operatorConfirmed, operatorConfirmedAtUtc: options.operatorConfirmedAtUtc,
             previous: protectedContinuation });
     } catch (error) {
@@ -692,6 +756,10 @@ function runEnterTaskModeWithOwnershipLock(
             'Protected authority publication failed; task-mode artifact was invalidated.', { reason: getErrorMessage(error) });
         throw error;
     }
+
+    publishWorkspacePlannedFiles(repoRoot, taskId,
+        [...plannedChangedFiles, ...(taskModeArtifact.plan?.scope_files ?? [])], taskModeArtifact.plan?.plan_sha256,
+        gateHelpers.stringSha256(serializedNativeEntry) ?? '');
 
     if (routingDecision.provider && routingDecision.routedTo) {
         emitProviderRoutingEvent(

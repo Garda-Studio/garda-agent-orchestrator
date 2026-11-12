@@ -107,8 +107,8 @@ test('dependency, test and infra retain only the generated narrow focused-valida
         const fixture = materializeSkill(context, skill);
         const { handoff } = generatedHandoff(fixture, skill);
         assert.match(fixture.instructions, /Missing prior focused execution evidence alone is not a finding or residual risk/u);
-        assert.match(fixture.instructions, /exactly one relevant authenticated repository target/u);
-        assert.match(fixture.instructions, /reserved F-000 only with the exact evidence-only marker and target required by the generated handoff/u);
+        assert.match(fixture.instructions, /generated focused-self-validation contract for relevant authenticated repository targets/u);
+        assert.match(fixture.instructions, /That contract owns the target mapping and evidence rules/u);
         assert.match(handoff.promptTemplateArtifactText, /F-000/u);
         assert.match(handoff.rolePromptArtifactText, /\[garda:evidence-only:missing-focused-validation\]/u);
     }
@@ -127,7 +127,7 @@ test('test strategy and its materialized checklist retain distinct-failure overl
 
 test('infra implementation advice cannot authorize mandatory-review commands or platform claims', context => {
     const fixture = materializeSkill(context, SKILLS[2]);
-    assert.match(fixture.instructions, /mandatory reviewer, never run Garda, edit source, deploy\/apply resources, access live infrastructure or credentials, or run Terraform plan/u);
+    assert.match(fixture.instructions, /mandatory reviewer, run the handoff's required read-only `record-review-result --check-only` command, but do not run other Garda commands, edit source, deploy\/apply resources, access live infrastructure or credentials, or run Terraform plan/u);
     assert.match(fixture.instructions, /checklist below never grant command authority/u);
     assert.match(fixture.instructions, /Only the separately authorized implementation executor may select and run infrastructure commands/u);
     assert.doesNotMatch(fixture.instructions, /Execute the actual lint\/template\/validate\/plan commands from/u);

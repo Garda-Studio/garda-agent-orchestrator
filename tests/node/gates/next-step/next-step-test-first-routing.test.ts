@@ -1,3 +1,4 @@
+import { runFullSuiteValidationWithSelection as runFullSuiteValidationCommand } from '../../task-test-selection-fixtures';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -5,13 +6,21 @@ import * as path from 'node:path';
 
 // Executes native next-step effect plans before returning the actual routing decision.
 import { resolveNextStep } from './next-step-test-support';
-import { runRestartCoherentCycleCommand, runRecordStrictDecompositionDecisionCommand, runBuildReviewContextCommand, runCompileGateCommand, runFullSuiteValidationCommand, runLoadRulePackCommand } from '../../../../src/cli/commands/gates';
+import {
+    runRestartCoherentCycleCommand,
+    runRecordStrictDecompositionDecisionCommand,
+    runBuildReviewContextCommand,
+    runCompileGateCommand,
+    runLoadRulePackCommand
+} from '../../../../src/cli/commands/gates';
 import { runIntermediateCommandCommand } from '../../../../src/cli/commands/gates';
 import { buildFullSuiteValidationEvidence, getReviewContextFullSuiteValidationViolations } from '../../../../src/gates/review-context/review-context-validation-evidence';
 import { hasReportedFailedTestCase, readReportedTestCases } from '../../../../src/cli/commands/gate-flows/command-run/intermediate-command-scope';
 import { buildTestFirstExpectedFailureRoute } from '../../../../src/gates/next-step/next-step-test-first-routing';
 import { requiredExpectedRedFiles } from '../../../../src/gates/test-first/expected-red-scope';
-import { readExpectedRedExecutionEvidence } from '../../../../src/gates/test-first/expected-red-evidence';
+import { readExpectedRedExecutionEvidence, readExpectedRedReviewObligations, readRetainedExpectedRedRejection } from '../../../../src/gates/test-first/expected-red-evidence';
+import { readReviewPolicyAdoption } from '../../../../src/gates/required-reviews/required-reviews-check-contracts';
+import { readImmutableValidationEventSnapshot } from '../../../../src/gates/project-validation/attempt-evidence';
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import { resolveAuthoritativeReviewValidationObligations } from '../../../../src/gates/review-context/review-context-coverage';
 import { getNativeCaseResolutionViolations } from '../../../../src/gates/review/native-case-semantics';
@@ -24,6 +33,7 @@ import {
 } from '../../../../src/gates/shared/focused-intermediate-command-grammar';
 import { hasTestFirstExpectedRedDeclaration } from '../../../../src/gates/test-first/test-first-declaration';
 import { buildDefaultWorkflowConfig } from '../../../../src/core/workflow-config';
+import { loadFullSuiteValidationConfig } from '../../../../src/core/full-suite-validation-config';
 import { handleWorkflow } from '../../../../src/cli/commands/workflow-command';
 import { runClassifyChangeCommand } from '../../../../src/cli/commands/gates';
 import { executeValidationRecipe } from '../../../../src/gates/project-validation/execution';
@@ -39,6 +49,7 @@ import { initializeGitRepo, loadTaskEntryRulePack, runEnterTaskMode, runHandshak
 import {
     createTempRepo,
     getOrchestratorRoot,
+    runCliWithCapturedOutput,
     readTaskTimelineEvents,
     seedInitAnswers,
     seedTaskQueue
@@ -129,6 +140,19 @@ function resolveRoute(fixture: Fixture) {
         workspaceReady: true,
         currentChangedFiles: fixture.preflight.changed_files as string[]
     });
+}
+
+/** Case validation binds the test lane; code is only the fallback without mandatory test review. */
+function semanticValidationLane(fixture: Fixture): string {
+    const preflight = JSON.parse(fs.readFileSync(fixture.preflightPath, 'utf8')) as Record<string, unknown>;
+    return resolveValidationSemanticReviewLanes(preflight.effective_review_snapshot as EffectiveReviewSnapshot)[0];
+}
+
+/** The validation obligations the semantic lane's review context must project for the current preflight. */
+function semanticValidationObligations(fixture: Fixture) {
+    const preflight = JSON.parse(fs.readFileSync(fixture.preflightPath, 'utf8')) as Record<string, unknown>;
+    return resolveAuthoritativeReviewValidationObligations({ ...fixture, preflight,
+        reviewType: semanticValidationLane(fixture) });
 }
 
 function buildRecipeFixture(mode = 'failed', testPath = 'specifications/case', options: {
@@ -256,6 +280,51 @@ afterEach(() => {
     }
 });
 
+it('retains native test-first RED and GREEN across approved lane adoption and coherent re-entry', async () => {
+    const testPath = 'modules/safety/checkcase.custom';
+    const fixture = buildRecipeFixture('failed', testPath, { withRecipe: false, opaqueAssertion: true, productionReadiness: true });
+    const runOptions = { repoRoot: fixture.repoRoot, taskId: TASK_ID, commandSource: 'targeted-test',
+        command: `"${process.execPath}" opaque-checker "${testPath}"`, preflightPath: fixture.preflightPath,
+        selectedCases: [{ source: testPath, case_id: 'source readiness', selector: testPath }] };
+    const red = await runIntermediateCommandCommand({ ...runOptions, expectFailure: true });
+    assert.equal(red.exitCode, 0, red.outputLines.join('\n'));
+    fs.writeFileSync(path.join(fixture.repoRoot, 'src/app.ts'), 'ready');
+    const classify = () => {
+        runClassifyChangeCommand({ ...fixture, taskId: TASK_ID, taskIntent: 'Expected-red declared recipe',
+            outputPath: fixture.preflightPath, changedFiles: [testPath, 'src/app.ts'], emitMetrics: false });
+        return readImmutableValidationEventSnapshot(fixture.repoRoot, TASK_ID);
+    };
+    classify();
+    const green = await runIntermediateCommandCommand(runOptions);
+    assert.equal(green.exitCode, 0, green.outputLines.join('\n'));
+    const read = () => {
+        const current = readImmutableValidationEventSnapshot(fixture.repoRoot, TASK_ID);
+        return readExpectedRedReviewObligations({ ...fixture, taskId: TASK_ID, preflightSha256: current.preflight_sha256 });
+    };
+    const original = read();
+    assert.ok(original.some(item => item.case_execution?.expected_failure));
+    const bundle = path.join(fixture.repoRoot, 'garda-agent-orchestrator');
+    const mode = JSON.parse(fs.readFileSync(path.join(bundle, `runtime/reviews/${TASK_ID}-task-mode.json`), 'utf8'));
+    const file = path.join(bundle, 'live/config/profiles.json');
+    const profiles = JSON.parse(fs.readFileSync(file, 'utf8'));
+    profiles.built_in_profiles[mode.profile_policy_snapshot.source.effective_profile].review_policy.code = 'auto';
+    fs.writeFileSync(file, JSON.stringify(profiles, null, 2));
+    const adoption = readReviewPolicyAdoption(bundle, mode.profile_policy_snapshot);
+    assert.ok(adoption.digest); assert.deepEqual(adoption.unadoptableChanges, []);
+    for (const adopt of [true, false]) {
+        const entered = runEnterTaskMode({ repoRoot: fixture.repoRoot, taskId: TASK_ID,
+            entryMode: 'EXPLICIT_TASK_EXECUTION', requestedDepth: 2, taskSummary: 'Expected-red declared recipe',
+            provider: 'Codex', plannedChangedFiles: [testPath, 'src/app.ts'],
+            ...(adopt ? { adoptChangedReviewPolicy: adoption.digest, operatorConfirmed: 'yes',
+                operatorConfirmedAtUtc: new Date().toISOString() } : {}) });
+        assert.equal(entered.exitCode, 0, entered.outputLines.join('\n'));
+        loadTaskEntryRulePack(fixture.repoRoot, TASK_ID); runHandshakeForTask(fixture.repoRoot, TASK_ID); runShellSmokeForTask(fixture.repoRoot, TASK_ID);
+        const current = classify();
+        assert.equal(readRetainedExpectedRedRejection({ ...fixture, taskId: TASK_ID, preflightSha256: current.preflight_sha256 }), null);
+        assert.deepEqual(read(), original, 'passed reviews must keep their exact RED/GREEN obligation bindings');
+    }
+});
+
 describe('next-step test-first expected-red routing', () => {
     for (const reentry of [false, true]) it(`blocks ${reentry ? 'pre-entry' : 'changed'} retained RED through next-step and builds review after approved marker removal without reset`, async () => {
         const testPath = 'modules/safety/checkcase.custom';
@@ -301,7 +370,9 @@ describe('next-step test-first expected-red routing', () => {
         assert.match(blocked.reason, /with operator approval remove/u);
         assert.ok(!blocked.commands.some(command => command.command.includes('task-reset')));
         const review = () => runBuildReviewContextCommand({ ...fixture, reviewType: 'code', depth: 2 });
-        await assert.rejects(review, error => {
+        // Case validation, including retained RED, binds only the semantic validation lane; its review
+        // context projects these obligations after the strict upstream code lane.
+        assert.throws(() => semanticValidationObligations(fixture), error => {
             assert.ok(String(error).includes(testPath), String(error));
             assert.match(String(error), /fresh RED for the current test bytes/u);
             assert.match(String(error), /with operator approval remove/u);
@@ -349,6 +420,14 @@ describe('next-step test-first expected-red routing', () => {
         assert.equal(quality.exitCode, 0, quality.outputLines.join('\n'));
         const compile = await runCompileGateCommand({ ...fixture, taskId: TASK_ID, emitMetrics: false });
         assert.equal(compile.exitCode, 0, compile.outputLines.join('\n'));
+        const selected = await runCliWithCapturedOutput(['workflow', 'set', '--target-root', fixture.repoRoot, '--task-id', TASK_ID,
+            '--full-suite-command', loadFullSuiteValidationConfig(fixture.repoRoot).command,
+            '--focused-required-test-path', testPath,
+            '--reason', `${TASK_ID} verifies the declared source readiness behavior.`,
+            '--task-test-plan', JSON.stringify({ targets: [{ path: testPath, entrypoint: 'driver',
+                reason: `The driver reads ${testPath} and asserts source readiness in src/app.ts.` }] })],
+        { cwd: fixture.repoRoot });
+        assert.equal(selected.exitCode, 0, [...selected.logs, ...selected.errors].join('\n'));
         const suite = await runFullSuiteValidationCommand({ ...fixture, taskId: TASK_ID });
         assert.equal(suite.exitCode, 0, suite.outputText);
         const next = () => resolveNextStep({ repoRoot: fixture.repoRoot, taskId: TASK_ID });
@@ -364,7 +443,8 @@ describe('next-step test-first expected-red routing', () => {
         assertRecovery(blocked.reason);
         assert.ok(!blocked.commands.some(command => command.command.includes('task-reset')));
         const review = () => runBuildReviewContextCommand({ ...fixture, reviewType: 'code', depth: 2 });
-        await assert.rejects(review, error => { assertRecovery(String(error)); return true; });
+        // Case validation, including retained recipe RED, binds only the semantic validation lane.
+        assert.throws(() => semanticValidationObligations(fixture), error => { assertRecovery(String(error)); return true; });
         const entriesBefore = readTaskTimelineEvents(fixture.repoRoot, TASK_ID)
             .filter(event => event.event_type === 'TASK_MODE_ENTERED').length;
         const taskPath = path.join(fixture.repoRoot, 'TASK.md');
@@ -565,7 +645,7 @@ describe('next-step test-first expected-red routing', () => {
             .map(answer => ({ ...answer, status: 'PASS', answer: 'Checked actual recipe execution order and current source/output identities.' }));
         const quality = runQualityChecklistCommand({ ...fixture, taskId: TASK_ID, answersJson: JSON.stringify(answers), emitMetrics: false });
         assert.equal(quality.exitCode, 0, quality.outputLines.join('\n'));
-        const obligations = () => resolveAuthoritativeReviewValidationObligations({ ...fixture, reviewType: 'code' });
+        const obligations = () => resolveAuthoritativeReviewValidationObligations({ ...fixture, reviewType: semanticValidationLane(fixture) });
         if (cancelled) assert.throws(obligations, /RED|nonzero|cancelled|execution/i);
         else assert.equal(obligations()?.find(item => item.case_execution?.expected_failure)?.attempt_id, newer.attempt_id);
     });
@@ -589,7 +669,7 @@ describe('next-step test-first expected-red routing', () => {
             .map(answer => ({ ...answer, status: 'PASS', answer: 'Checked the actual isolated recipe execution and retained source/output identities.' }));
         const quality = runQualityChecklistCommand({ ...fixture, taskId: TASK_ID, answersJson: JSON.stringify(answers), emitMetrics: false });
         assert.equal(quality.exitCode, 0, quality.outputLines.join('\n'));
-        const paired = resolveAuthoritativeReviewValidationObligations({ ...fixture, reviewType: 'code' });
+        const paired = resolveAuthoritativeReviewValidationObligations({ ...fixture, reviewType: semanticValidationLane(fixture) });
         assert.equal(paired?.length, 2);
         assert.equal(paired!.filter(item => item.case_execution?.expected_failure).length, 1);
         assert.equal(paired!.filter(item => !item.case_execution?.expected_failure).length, 1);
@@ -753,7 +833,7 @@ describe('next-step test-first expected-red routing', () => {
         assert.equal(green.exitCode, 0, green.outputLines.join('\n'));
         assert.equal(resolveRoute(fixture)?.nextGate, 'test-first-expected-failure');
     });
-    it('requires every nested RED case to pass instead of accepting skipped or replaced children', async () => {
+    it('retains nested reporter contradictions for independent review without changing process outcomes', async () => {
         const fixture = buildRecipeFixture('failed', TEST_PATH, { withRecipe: false, fixtureReadiness: true, nestedReport: true });
         const command = `"${process.execPath}" opaque-checker "${TEST_PATH}"`;
         const red = await runIntermediateCommandCommand({ repoRoot: fixture.repoRoot, taskId: TASK_ID,
@@ -771,19 +851,29 @@ describe('next-step test-first expected-red routing', () => {
             const green = await runIntermediateCommandCommand({ repoRoot: fixture.repoRoot, taskId: TASK_ID,
                 commandSource: 'targeted-test', command, preflightPath: fixture.preflightPath });
             assert.equal(green.exitCode, 0, green.outputLines.join('\n'));
-            if (mode === 'normal') assert.equal(resolveRoute(fixture), null);
-            else assert.equal(resolveRoute(fixture)?.nextGate, 'test-first-expected-failure', mode);
+            assert.equal(resolveRoute(fixture), null, mode);
+            const paired = readExpectedRedReviewObligations({ ...fixture, taskId: TASK_ID,
+                preflightSha256: fileSha256(fixture.preflightPath) });
+            assert.ok(paired.every(binding => binding.result_status === 'UNRESOLVED'),
+                'Process evidence must not claim case semantics from nested TAP.');
         }
     });
     for (const failure of ['missing runner', 'assertless process'] as const) {
-        it(`does not mistake ${failure} failure for a reported failed test case`, async () => {
+        it(`retains ${failure} failure without claiming assertion RED`, async () => {
             const fixture = buildRecipeFixture('failed', TEST_PATH, { withRecipe: false });
             const program = failure === 'missing runner' ? 'missing-runner.cjs' : 'assertless-checker';
             const run = await runIntermediateCommandCommand({ repoRoot: fixture.repoRoot, taskId: TASK_ID,
                 commandSource: 'targeted-test', command: `"${process.execPath}" ${program} ${TEST_PATH}`,
                 preflightPath: fixture.preflightPath, expectFailure: true });
-            assert.notEqual(run.exitCode, 0, 'A failed process alone cannot establish a failed test case.');
-            assert.equal(resolveRoute(fixture)?.nextGate, 'test-first-expected-failure');
+            assert.equal(run.exitCode, 0, run.outputLines.join('\n'));
+            const red = readExpectedRedExecutionEvidence({ ...fixture, taskId: TASK_ID,
+                preflightSha256: fileSha256(fixture.preflightPath) });
+            assert.ok(red?.obligations.length);
+            assert.ok(red.obligations.every(binding => binding.result_status === 'UNRESOLVED'));
+            assert.equal(resolveRoute(fixture)?.nextGate, 'implementation');
+            assert.ok(getNativeCaseResolutionViolations({ repoRoot: fixture.repoRoot,
+                obligations: red.obligations, entries: [], requireExpectedRed: true }).length,
+            'A failed process alone cannot close independent assertion semantics.');
         });
     }
 
@@ -830,7 +920,8 @@ describe('next-step test-first expected-red routing', () => {
         fs.appendFileSync(path.join(fixture.repoRoot, 'driver'), '\n');
         const route = resolveRoute(fixture);
         assert.equal(route?.nextGate, 'test-first-expected-failure');
-        assert.deepEqual(route?.commands, []);
+        assert.match(route?.commands[0].command ?? '', /--command "<task-test-command>"/u);
+        assert.match(route?.reason ?? '', /Optional recipe cannot apply/u);
     });
     it('requires the exact case-sensitive expected-red Notes marker', () => {
         assert.equal(hasTestFirstExpectedRedDeclaration({ notes: 'Test-first: expected-red.' }), true);
@@ -887,13 +978,13 @@ describe('next-step test-first expected-red routing', () => {
         assert.deepEqual(evaluated, ['baseline', 'expected-red']);
     });
 
-    it('requires the actual reporter-capable project command instead of guessing a runner', () => {
+    it('offers a generic command declaration without guessing a runner or reporter', () => {
         const fixture = buildFixture();
 
         const route = resolveRoute(fixture);
 
         assert.equal(route?.nextGate, 'test-first-expected-failure');
-        assert.deepEqual(route?.commands, []);
+        assert.match(route?.commands[0].command ?? '', /--command "<task-test-command>"/u);
         assert.match(route?.reason || '', /actual project --command/u);
         assert.match(route?.reason || '', /--selected-case.*ordinary independent review/u);
         assert.match(route?.reason || '', /admitted recipe/u);
@@ -911,7 +1002,7 @@ describe('next-step test-first expected-red routing', () => {
         const route = resolveRoute(fixture);
 
         assert.equal(route?.nextGate, 'test-first-expected-failure');
-        assert.deepEqual(route?.commands, []);
+        assert.match(route?.commands[0].command ?? '', /--command "<task-test-command>"/u);
         assert.match(route?.reason || '', /--selected-case.*ordinary independent review/u);
         assert.match(route?.reason || '', /admitted recipe/u);
     });
@@ -1035,7 +1126,7 @@ describe('next-step test-first expected-red routing', () => {
         const route = resolveRoute(fixture);
 
         assert.equal(route?.nextGate, 'test-first-expected-failure');
-        assert.deepEqual(route?.commands, []);
+        assert.match(route?.commands[0].command ?? '', /--expect-failure/u);
     });
 
     it('keeps undeclared and non-test-only scopes on the ordinary fail-closed path', () => {

@@ -1,3 +1,4 @@
+import { activateStartedFixtureTask, selectConfiguredTaskTests } from '../../task-test-selection-fixtures';
 import { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -125,6 +126,9 @@ export function makeTempRepo(): string {
         ''
     ].join('\n'), 'utf8');
     fs.writeFileSync(path.join(repoRoot, 'src', 'app.ts'), 'export const value = 1;\n', 'utf8');
+    fs.mkdirSync(path.join(repoRoot, 'tests'), { recursive: true });
+    fs.writeFileSync(path.join(repoRoot, 'tests/fixture-task-validation.test.cjs'),
+        "require('node:test').test('fixture regression input', () => {});\n");
     fs.writeFileSync(
         path.join(repoRoot, 'garda-agent-orchestrator', 'live', 'skills', 'code-review', 'SKILL.md'),
         '# code-review fixture\n',
@@ -207,14 +211,14 @@ export function makeTempRepo(): string {
             'The parent implementation is suspended in the manifest and the captured paths were removed from the worktree.',
             '1. Treat the parent as SPLIT_REQUIRED, create linked parent-derived suffix task IDs, then rerun next-step so the gate moves it to DECOMPOSED.',
             '2. Allocate child ids from {{SUGGESTED_CHILD_TASK_IDS}}.',
-            '3. Before entering any ordinary child task, inspect the configured `workflow-config.full_suite_validation.command` against that child scope.',
-            '4. If retargeting is necessary, keep current-child tests covered, exclude suspended sibling tests, and leave an already-suitable command unchanged.',
+            '3. Enter each ordinary child task and refresh preflight, then record its task-scoped test selection.',
+            '4. Keep current-child tests covered and exclude suspended sibling tests; operator confirmation is required only when `task_test_selection.require_operator_confirmation` is enabled.',
             '5. The validation lane runs that configured command directly; do not wrap it in `run-intermediate-command`.',
             '',
             '## Constraints',
             '- Do not mark the parent DONE merely because child tasks were created.',
             '- Do not hand-edit the parent status to bypass SPLIT_REQUIRED.',
-            '- Do not auto-edit workflow config, broaden a focused child test command to all project tests, skip operator approval for protected config changes, or retarget full-suite validation during an active child cycle.',
+            '- Do not auto-edit workflow config, broaden a focused child test command to all project tests, skip operator approval for protected config changes.',
             '- Reviewer follow-ups use {{SUGGESTED_FOLLOWUP_TASK_ID}} style ids.',
             ''
         ].join('\n'),
@@ -411,6 +415,7 @@ export function writeReviewCycleContinuation(
 }
 
 export function seedStartedTask(repoRoot: string, taskId: string): void {
+    activateStartedFixtureTask(repoRoot, taskId);
     writeJson(path.join(reviewsRoot(repoRoot), `${taskId}-task-mode.json`), buildTaskModeArtifact({
         taskId,
         entryMode: 'EXPLICIT_TASK_EXECUTION',
@@ -636,6 +641,9 @@ export function writePreflight(
     const boundPreflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>;
     appendEvent(repoRoot, taskId, 'PREFLIGHT_CLASSIFIED', 'INFO', {
         output_path: normalizeForTimeline(preflightPath),
+        output_sha256: fileSha256(preflightPath),
+        scope_sha256: snapshot.scope_sha256,
+        scope_content_sha256: snapshot.scope_content_sha256,
         effective_review_snapshot: boundPreflight.effective_review_snapshot
     });
     if (options.seedPostPreflight !== false) {
@@ -665,6 +673,7 @@ export function seedCompilePass(repoRoot: string, taskId: string, timestampUtc?:
         scope_sha256: snapshot.scope_sha256
     });
     appendEvent(repoRoot, taskId, 'COMPILE_GATE_PASSED', 'PASS', {}, timestampUtc);
+    selectConfiguredTaskTests(repoRoot, taskId);
 }
 
 export function writeGitAutoPreflight(
@@ -703,6 +712,9 @@ export function writeGitAutoPreflight(
     const boundPreflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>;
     appendEvent(repoRoot, taskId, 'PREFLIGHT_CLASSIFIED', 'INFO', {
         output_path: normalizeForTimeline(preflightPath),
+        output_sha256: fileSha256(preflightPath),
+        scope_sha256: snapshot.scope_sha256,
+        scope_content_sha256: snapshot.scope_content_sha256,
         effective_review_snapshot: boundPreflight.effective_review_snapshot
     });
     seedPostPreflightRulePack(repoRoot, taskId, preflightPath);

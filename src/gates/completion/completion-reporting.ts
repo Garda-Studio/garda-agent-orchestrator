@@ -134,6 +134,9 @@ export function formatCompletionGateResult(result: Record<string, unknown>): str
         `Status: ${result.status}`,
         `Outcome: ${result.outcome}`
     ];
+    if (result.recorded_out_of_scope_failures_notice) lines.push(result.outcome === 'PASS'
+        ? String(result.recorded_out_of_scope_failures_notice)
+        : String(result.recorded_out_of_scope_failures_notice).replace('Task completed with', 'Task has'));
     const reviewTrustSummary = result.review_trust_summary && typeof result.review_trust_summary === 'object'
         ? result.review_trust_summary as Record<string, unknown>
         : null;

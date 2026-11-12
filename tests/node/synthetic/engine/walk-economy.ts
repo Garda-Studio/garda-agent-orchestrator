@@ -1,4 +1,5 @@
 import { CONTRACT } from '../../../../scripts/node-foundation/synthetic/oracle';
+import { observeStandOracle } from './stand-check-observation';
 import type { WalkResult, WalkReview, WalkScenario, WalkStep } from './navigator-walk';
 
 /**
@@ -37,7 +38,9 @@ export const ECONOMY_RULES = Object.freeze({
     'large-fix': 'Passed review (or a finished one not yet recorded), large fix inside its scope: FULL.',
     'scope-expansion': 'A non-test, non-document file enters the task scope: everything FULL.',
     'protected-owner': 'A protected area changed: its owning review runs FULL; other reached reviews follow their own fix rules.',
-    criteria: 'Task criteria or review policy changed: everything FULL.',
+    criteria: 'Task criteria changed: everything FULL.',
+    policy: 'An approved review-lane policy change: passed reviews are kept (reuse binds scope and rules, not the lane '
+        + 'selection); a lane it newly requires runs once in FULL.',
     'broken-report': 'Broken reviewer report: the same open reviewer corrects it; no new launch.',
     'lost-evidence': 'Lost or broken review evidence, no code change: only that lane and lanes depending on it repeat. The rule names no mode.',
     'lost-evidence-with-fix': 'A code or test edit together with lost evidence of a review: that review repeats once in FULL; the edit follows '
@@ -243,7 +246,8 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
         const edit = SWEEP_EDITS[kind];
         return edit.role === 'new-production' || (edit.role === 'production' || edit.role === 'protected') && !facts.scope.includes(edit.path);
     });
-    const criteria = parsed.some(entry => entry.kind === 'change-criteria' || entry.kind === 'change-policy');
+    const criteria = parsed.some(entry => entry.kind === 'change-criteria');
+    const policy = parsed.some(entry => entry.kind === 'change-policy');
     const onlyDocuments = parsed.some(entry => entry.kind === 'edit-document') && !fixKinds.length;
     const baselineLanes = [...new Set(facts.reviews.map(review => review.lane))];
     const lost = new Set<string>(), broken = new Set<string>(), lostRecorded = new Set<string>();
@@ -267,11 +271,11 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
         const keep = (rule: EconomyRule) => ({ lane, state, planned, repeats: 0, required: 0, modes: [] as ReviewMode[], rule, questions: [] as string[] });
         // The current criteria mutation preserves the reviewed scope and reset preserves the planned files.
         // Only an independently modeled change may remove a baseline lane, not Garda's own reclassification.
-        const stillRequired = !(criteria || reset) || !requiredAtDone || requiredAtDone.includes(lane);
+        const stillRequired = !(criteria || policy || reset) || !requiredAtDone || requiredAtDone.includes(lane);
         if (!baselineLanes.includes(lane)) {
-            // Which lanes a changed file set or changed criteria require is review policy, not a repeat rule: such a
-            // first review runs once in FULL. Within the reviewed files only an edit that reaches the lane can require it.
-            return criteria || scopeChanged || reached.has(lane) ? { ...keep('first-review'), planned: [{ mode: 'FULL' }],
+            // Which lanes a changed file set, changed criteria or an adopted policy require is review policy, not a repeat
+            // rule: such a first review runs once in FULL. Within the reviewed files only an edit that reaches the lane can require it.
+            return criteria || policy || scopeChanged || reached.has(lane) ? { ...keep('first-review'), planned: [{ mode: 'FULL' }],
                 required: Number((firstRequired?.includes(lane) ?? false) || lane === 'code' && fixKinds.some(kind => {
                     const role = SWEEP_EDITS[kind].role;
                     return role === 'production' || role === 'new-production' || role === 'protected';
@@ -290,6 +294,7 @@ export function reviewEconomyBound(step: number, disturbances: readonly string[]
         if (state === 'pending') return { ...keep('not-run'), required: Number(stillRequired), requiredMode: 'FULL' };
         const strict = ((): LaneBound => {
             if (criteria) return { ...keep('criteria'), repeats: 1, required: Number(stillRequired), requiredMode: 'FULL', modes: ['FULL'] };
+            if (policy && !reset && !scopeChanged && !fixKinds.length && !lost.has(lane) && !reopened.has(lane)) return keep('policy');
             if (reset) return { ...keep('reset'), repeats: 1, required: Number(stillRequired), modes: ['FULL'] };
             if (scopeChanged) return { ...keep('scope-expansion'), repeats: 1, required: 1, modes: ['FULL'] };
             const lostRequired = lostRecorded.has(lane) ? 1 : 0;
@@ -331,6 +336,7 @@ function describeAllowed(bound: LaneBound): string {
  * Judges launches in every terminal variant. Only a DONE walk can be missing a future required launch.
  */
 export function judgeReviewEconomy(result: Pick<WalkResult, 'outcome' | 'reviews' | 'sweep'> & Partial<Pick<WalkResult, 'events'>>): EconomyVerdict | null {
+    observeStandOracle('review-economy');
     const sweep = result.sweep;
     if (!sweep?.economy) return null;
     const observed = result.reviews.filter(review => (review.step ?? -1) >= sweep.step);

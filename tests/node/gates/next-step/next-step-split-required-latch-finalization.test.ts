@@ -214,8 +214,8 @@ describe('gates/next-step split-required latch finalization', () => {
         assert.equal(result.commands.length, 1);
         assert.ok(result.commands[0].command.includes('next-step "T-647"'));
         assert.ok(result.reason.includes('stayed permanent after later status/config/scope drift'));
-        assert.ok(result.reason.includes('Before entering the selected child task, inspect workflow-config.full_suite_validation.command against that child scope.'));
-        assert.ok(result.reason.includes('keep current-child tests covered, exclude suspended siblings, leave an already-suitable command unchanged'));
+        assert.ok(result.reason.includes('Enter the selected child task and refresh its preflight, then use the task-scoped test-selection route for that child scope.'));
+        assert.ok(result.reason.includes('Keep current-child tests covered and exclude suspended sibling tests.'));
         assert.ok(taskMd.includes('| T-646 | 🟪 DECOMPOSED |'));
         assert.ok(events.includes('"event_type":"SPLIT_REQUIRED_RESTORED"'));
         assert.ok(events.includes('"event_type":"SPLIT_REQUIRED_CLEARED"'));
@@ -297,7 +297,7 @@ describe('gates/next-step split-required latch finalization', () => {
         assert.equal(result.status, 'SPLIT_REQUIRED');
         assert.equal(result.next_gate, 'split-required-latch');
         assert.equal(result.commands.length, 0);
-        assert.ok(result.reason.includes('cannot continue through classify, compile, review, full-suite, completion, or final closeout gates'));
+        assert.ok(result.reason.includes('cannot continue through classify, compile, review, task test validation, completion, or final closeout gates'));
         assert.ok(fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8').includes('| T-638 | 🟫 SPLIT_REQUIRED |'));
         assert.ok(text.includes('Status: SPLIT_REQUIRED'));
     });
@@ -345,8 +345,8 @@ describe('gates/next-step split-required latch finalization', () => {
         assert.equal(result.commands.length, 1);
         assert.ok(result.commands[0].command.includes('next-step "T-641"'));
         assert.ok(result.reason.includes('transitioned the parent from SPLIT_REQUIRED to DECOMPOSED'));
-        assert.ok(result.reason.includes('Before entering the selected child task, inspect workflow-config.full_suite_validation.command against that child scope.'));
-        assert.ok(result.reason.includes('never retarget during an active child cycle'));
+        assert.ok(result.reason.includes('Enter the selected child task and refresh its preflight, then use the task-scoped test-selection route for that child scope.'));
+        assert.ok(result.reason.includes('operator confirmation is required only when task_test_selection.require_operator_confirmation is enabled'));
         assert.ok(fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8').includes('| T-640 | 🟪 DECOMPOSED |'));
         assert.ok(text.includes('Status: DECOMPOSED'));
     });

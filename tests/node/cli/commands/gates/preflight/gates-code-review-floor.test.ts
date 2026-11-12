@@ -1,3 +1,4 @@
+import { runFullSuiteValidationWithSelection as runFullSuiteValidationCommand } from '../../../../task-test-selection-fixtures';
 import { describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,8 +11,10 @@ import {
 import { buildDefaultWorkflowConfig } from '../../../../../../src/core/workflow-config';
 import { buildSharedStartTaskWorkflowContent } from '../../../../../../src/materialization/content-builders';
 import {
-    runClassifyChangeCommand, runCompileGateCommand, runFullSuiteValidationCommand,
-    runHandshakeDiagnosticsCommand, runShellSmokePreflightCommand
+    runClassifyChangeCommand,
+    runCompileGateCommand,
+    runHandshakeDiagnosticsCommand,
+    runShellSmokePreflightCommand
 } from '../../../../../../src/cli/commands/gates';
 import { resolveNextStep } from '../../../../../../src/gates/next-step/next-step';
 

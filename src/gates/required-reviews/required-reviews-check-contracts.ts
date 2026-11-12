@@ -1,4 +1,5 @@
 // Extracted from required-reviews-check.ts; keep behavior changes in the facade tests.
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { buildReviewVerdictTokenSet } from '../../gate-runtime/review-context';
@@ -179,7 +180,8 @@ export function testExpectedVerdict(errors: string[], label: string, required: b
 export function validatePreflightForReview(
     preflightPath: string,
     explicitTaskId: string,
-    explicitTaskModePath = ''
+    explicitTaskModePath = '',
+    inspection: 'live' | 'frozen-validation-evidence' = 'live'
 ) {
     let preflight;
     try {
@@ -324,20 +326,16 @@ export function validatePreflightForReview(
                         frozenProfileSnapshot.review_lane_selection.review_capabilities,
                         currentCatalog
                     );
-                    const liveProfileSnapshot = buildTaskProfilePolicySnapshot(
-                        bundleRoot,
-                        frozenProfileSnapshot.source.task_profile,
-                        {
-                            reviewExecutionPolicyMode: frozenProfileSnapshot.review_execution_policy.mode,
-                            reviewExecutionPolicyConfigured: frozenProfileSnapshot.review_execution_policy.configured,
-                            fullSuiteValidationEnabled:
-                                frozenProfileSnapshot.review_execution_policy.full_suite_validation?.enabled,
-                            fullSuiteValidationPlacement:
-                                frozenProfileSnapshot.review_execution_policy.full_suite_validation?.placement,
-                            lockTimestampUtc: frozenProfileSnapshot.lock_timestamp_utc
-                        }
-                    );
-                    assertReviewProfileInputsCurrent(frozenProfileSnapshot, liveProfileSnapshot, currentCatalog);
+                    const liveProfileSnapshot = buildLiveTaskProfilePolicySnapshot(bundleRoot, frozenProfileSnapshot);
+                    // Reading authenticated facts on the pinned preflight grants no new review launch or adoption.
+                    // It must remain possible to finish an already-started reviewer while a lane-only proposal waits.
+                    try {
+                        assertReviewProfileInputsCurrent(frozenProfileSnapshot, liveProfileSnapshot, currentCatalog);
+                    } catch (error) {
+                        if (inspection !== 'frozen-validation-evidence') throw error;
+                        const proposal = readReviewPolicyAdoption(bundleRoot, frozenProfileSnapshot);
+                        if (!proposal.snapshot || proposal.unadoptableChanges.length > 0) throw error;
+                    }
                     assertEffectiveReviewSnapshotCurrent(
                         snapshot,
                         currentCatalog,
@@ -363,11 +361,161 @@ export function validatePreflightForReview(
     };
 }
 
+function buildLiveTaskProfilePolicySnapshot(
+    bundleRoot: string,
+    frozenSnapshot: TaskProfilePolicySnapshot
+): TaskProfilePolicySnapshot {
+    return rebuildTaskProfilePolicySnapshot(bundleRoot, frozenSnapshot, frozenSnapshot.lock_timestamp_utc);
+}
+
+/**
+ * The frozen snapshot rebuilt from the current review-policy inputs. The task's own profile, review execution,
+ * full-suite and follow-up closure choices stay as frozen, so only the inputs the drift check compares can change.
+ */
+export function rebuildTaskProfilePolicySnapshot(
+    bundleRoot: string,
+    frozenSnapshot: TaskProfilePolicySnapshot,
+    lockTimestampUtc: string
+): TaskProfilePolicySnapshot {
+    return buildTaskProfilePolicySnapshot(bundleRoot, frozenSnapshot.source.task_profile, {
+        reviewExecutionPolicyMode: frozenSnapshot.review_execution_policy.mode,
+        reviewExecutionPolicyConfigured: frozenSnapshot.review_execution_policy.configured,
+        fullSuiteValidationEnabled: frozenSnapshot.review_execution_policy.full_suite_validation?.enabled,
+        fullSuiteValidationPlacement: frozenSnapshot.review_execution_policy.full_suite_validation?.placement,
+        reviewFollowUpTaskClosurePolicy: frozenSnapshot.review_follow_up_task_closure_policy,
+        lockTimestampUtc
+    });
+}
+
+/**
+ * Names the review-policy inputs that changed since a task-mode snapshot froze them, or returns null.
+ * Review routing refuses on it; operator-approved task-mode re-entry adopts the changed inputs only when it is set.
+ */
+export function readTaskProfilePolicyDrift(bundleRoot: string, frozenSnapshot: TaskProfilePolicySnapshot): string | null {
+    const currentCatalog = readReviewCatalogConfigFile(
+        path.join(bundleRoot, 'live', 'config', 'review-catalog.json'),
+        { knownSkillIds: collectKnownReviewSkillIds(readSkillsHeadlinesIfPresent(bundleRoot)?.payload.skills) }
+    );
+    return describeReviewProfileInputDrift(
+        frozenSnapshot, buildLiveTaskProfilePolicySnapshot(bundleRoot, frozenSnapshot), currentCatalog
+    );
+}
+
+/** Frozen validation facts may finish a started reviewer; fresh preparation requires live policy inputs. */
+export function assertFreshReviewPolicyInputs(bundleRoot: string, frozenSnapshot: TaskProfilePolicySnapshot): void {
+    const drift = readTaskProfilePolicyDrift(bundleRoot, frozenSnapshot);
+    if (drift) throw new Error(`Task profile policy inputs changed after preflight (${drift}). `
+        + 'Run next-step to show the review-lane changes and the operator-approved adoption command, or revert the change. '
+        + 'Generate a fresh preflight after adoption before preparing a new reviewer.');
+}
+
+export interface ReviewPolicyAdoption {
+    /** The drift the POST_PREFLIGHT refusal reports, or null when the frozen policy is current. */
+    drift: string | null;
+    /** Review-lane settings the adoption would change, as `lane: before -> after`. */
+    laneChanges: string[];
+    /** Snapshot fields outside review-lane selection that also changed; any of them makes the drift unadoptable. */
+    unadoptableChanges: string[];
+    /**
+     * Binds an operator's approval to exactly this proposal: the frozen snapshot it replaces and the review-lane
+     * selection and config hashes it adopts. Any later change to the proposal changes the digest.
+     */
+    digest: string | null;
+    snapshot: TaskProfilePolicySnapshot | null;
+}
+
+// Bookkeeping that differs for every rebuild, and the review-lane selection an operator approves.
+const ADOPTABLE_SNAPSHOT_FIELDS = new Set(['lock_timestamp_utc', 'config_hashes', 'config_hash', 'snapshot_hash', 'review_lane_selection']);
+// Config files whose effect on the task is compared field by field; any other changed file hash is a change the
+// operator would not see (for example workflow-config.json, which later gates trust through this snapshot).
+const ADOPTABLE_CONFIG_HASHES = new Set(['profiles', 'review_capabilities']);
+
+function describeChangedEntries(label: string, before: unknown, after: unknown): string[] {
+    const left = (before && typeof before === 'object' ? before : {}) as Record<string, unknown>;
+    const right = (after && typeof after === 'object' ? after : {}) as Record<string, unknown>;
+    return [...new Set([...Object.keys(left), ...Object.keys(right)])].sort()
+        .filter((key) => canonicalJson(left[key]) !== canonicalJson(right[key]))
+        .map((key) => `${label}${key}: ${canonicalJson(left[key] ?? null)} -> ${canonicalJson(right[key] ?? null)}`);
+}
+
+function canonicalJson(value: unknown): string {
+    if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+    if (value && typeof value === 'object') {
+        return `{${Object.keys(value).sort().map((key) =>
+            `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`).join(',')}}`;
+    }
+    return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * What adopting the current review-policy inputs would freeze for a task. Adoption covers review-lane selection
+ * only: a rebuilt snapshot that also changes another part of the policy (finding policy, depth, triggers, the
+ * effective profile and so on) is reported as unadoptable instead of being adopted unseen.
+ */
+export function readReviewPolicyAdoption(
+    bundleRoot: string,
+    frozenSnapshot: TaskProfilePolicySnapshot,
+    lockTimestampUtc = frozenSnapshot.lock_timestamp_utc
+): ReviewPolicyAdoption {
+    const drift = readTaskProfilePolicyDrift(bundleRoot, frozenSnapshot);
+    if (!drift) return { drift: null, laneChanges: [], unadoptableChanges: [], digest: null, snapshot: null };
+    const snapshot = rebuildTaskProfilePolicySnapshot(bundleRoot, frozenSnapshot, lockTimestampUtc);
+    const frozen = frozenSnapshot as unknown as Record<string, unknown>;
+    const rebuilt = snapshot as unknown as Record<string, unknown>;
+    const unadoptableChanges = [...new Set([...Object.keys(frozen), ...Object.keys(rebuilt)])].sort()
+        .filter((key) => !ADOPTABLE_SNAPSHOT_FIELDS.has(key))
+        .filter((key) => {
+            if (key !== 'source') return canonicalJson(frozen[key]) !== canonicalJson(rebuilt[key]);
+            // The workspace's own active profile is informational; the task's effective profile is not.
+            const { runtime_active_profile: _a, runtime_profile_source: _b, ...frozenSource } = frozenSnapshot.source;
+            const { runtime_active_profile: _c, runtime_profile_source: _d, ...rebuiltSource } = snapshot.source;
+            return canonicalJson(frozenSource) !== canonicalJson(rebuiltSource);
+        });
+    for (const key of [...new Set([...Object.keys(frozenSnapshot.config_hashes), ...Object.keys(snapshot.config_hashes)])].sort()) {
+        if (!ADOPTABLE_CONFIG_HASHES.has(key) && frozenSnapshot.config_hashes[key] !== snapshot.config_hashes[key]) {
+            unadoptableChanges.push(`config_hashes.${key}`);
+        }
+    }
+    const before = frozenSnapshot.review_lane_selection;
+    const after = snapshot.review_lane_selection;
+    // Every lane-selection difference is shown, so a lost lane cannot hide behind a stricter-looking one.
+    const laneChanges = [
+        ...describeChangedEntries('', before.profile_review_policy, after.profile_review_policy),
+        ...describeChangedEntries('capability ', before.review_capabilities, after.review_capabilities),
+        ...describeChangedEntries('active ', before.effective_review_policy, after.effective_review_policy),
+        ...(canonicalJson(before.safety_floors_applied) === canonicalJson(after.safety_floors_applied) ? []
+            : [`safety floors: ${canonicalJson(before.safety_floors_applied)} -> ${canonicalJson(after.safety_floors_applied)}`])
+    ];
+    if (laneChanges.length === 0) unadoptableChanges.push('no visible review-lane change to approve');
+    const digest = createHash('sha256').update(canonicalJson({
+        frozen_snapshot_hash: frozenSnapshot.snapshot_hash,
+        review_lane_selection: after,
+        config_hashes: snapshot.config_hashes
+    })).digest('hex');
+    return { drift, laneChanges, unadoptableChanges, digest, snapshot };
+}
+
 function assertReviewProfileInputsCurrent(
     frozenSnapshot: TaskProfilePolicySnapshot,
     liveSnapshot: TaskProfilePolicySnapshot,
     currentCatalog: Parameters<typeof resolveProfileReviewCatalogPolicy>[3]
 ): void {
+    const inputDetails = describeReviewProfileInputDrift(frozenSnapshot, liveSnapshot, currentCatalog);
+    if (inputDetails) {
+        throw new Error(
+            `Task profile policy inputs changed after preflight (${inputDetails}). ` +
+            'The task keeps the review policy frozen at task-mode entry: revert the change, or after the operator ' +
+            'approves it re-enter task mode with --adopt-changed-review-policy and fresh operator confirmation, ' +
+            'then generate a fresh preflight before review routing.'
+        );
+    }
+}
+
+function describeReviewProfileInputDrift(
+    frozenSnapshot: TaskProfilePolicySnapshot,
+    liveSnapshot: TaskProfilePolicySnapshot,
+    currentCatalog: Parameters<typeof resolveProfileReviewCatalogPolicy>[3]
+): string | null {
     const profileInputKeys = ['profiles', 'review_capabilities', 'token_economy', 'skill_packs', 'paths'];
     const changedInputs = profileInputKeys.filter(
         (key) => frozenSnapshot.config_hashes[key] !== liveSnapshot.config_hashes[key]
@@ -384,11 +532,6 @@ function assertReviewProfileInputsCurrent(
         liveSnapshot.review_lane_selection.review_capabilities,
         currentCatalog
     );
-    if (changedInputs.length > 0 || livePolicy.policy_sha256 !== frozenPolicy.policy_sha256) {
-        const inputDetails = changedInputs.length > 0 ? changedInputs.join(', ') : 'review lane policy';
-        throw new Error(
-            `Task profile policy inputs changed after preflight (${inputDetails}). ` +
-            'Re-enter task mode and generate a fresh preflight before review routing.'
-        );
-    }
+    if (changedInputs.length === 0 && livePolicy.policy_sha256 === frozenPolicy.policy_sha256) return null;
+    return changedInputs.length > 0 ? changedInputs.join(', ') : 'review lane policy';
 }

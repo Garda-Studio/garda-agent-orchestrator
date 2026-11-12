@@ -258,8 +258,8 @@ function validateParentCanResumeAfterWipRestore(repoRoot: string, taskId: string
 
 function validateRepairChildrenDone(repoRoot: string, childTaskIds: string[]): string[] {
     const taskPath = path.join(repoRoot, TASK_QUEUE_FILENAME);
-    if (childTaskIds.length < 2) {
-        return ['At least two repair child task ids are required in the WIP manifest.'];
+    if (childTaskIds.length < 1) {
+        return ['At least one repair child task id is required in the WIP manifest.'];
     }
     if (!fs.existsSync(taskPath) || !fs.statSync(taskPath).isFile()) {
         return [`repair children completion check failed: TASK.md missing at ${normalizePath(taskPath)}.`];

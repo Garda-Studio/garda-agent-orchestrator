@@ -20,6 +20,7 @@ import {
     getReviewOutputCorrectionArtifactPath,
     isProviderOwnedReviewOutputCorrectionSessionAttestationSource,
     readReviewOutputCorrectionArtifact,
+    resolveLegacyReviewOutputCorrectionTransport,
     resolveReviewOutputCorrectionTransport,
     requiresReviewOutputCorrectionFailClosedAvailabilityEvidence,
     REVIEW_OUTPUT_CORRECTION_FAIL_CLOSED_ATTESTATION_SOURCE,
@@ -1079,7 +1080,7 @@ function correctionArtifactDerivesFromPredecessorPackage(options: {
     ) {
         return false;
     }
-    const initialRecovery = resolveReviewOutputCorrectionTransport({
+    const recoveryOptions = {
         diagnostics: artifact.diagnostics,
         capabilities: {
             gate_normalization: false,
@@ -1088,14 +1089,21 @@ function correctionArtifactDerivesFromPredecessorPackage(options: {
         correctionAttempt: artifact.recovery.correction_attempt,
         maxCorrectionAttempts: artifact.recovery.max_correction_attempts,
         findingsSemanticFingerprint: artifact.binding.findings_semantic_fingerprint,
-        sessionAvailability: 'pending'
-    });
+        sessionAvailability: 'pending' as const
+    };
     const {
         artifact_sha256: _artifactSha256,
         producer_response_attestation: _producerResponseAttestation,
         ...artifactWithoutDerivedFields
     } = artifact;
-    return [options.correctionArtifactPath, null].some((correctionArtifactPath) => {
+    // Packages persisted before provider-agnostic correction recorded the capability-gated choice and its
+    // instruction text. Either derivation must still reproduce the exact predecessor bytes.
+    const derivations = [
+        { initialRecovery: resolveReviewOutputCorrectionTransport(recoveryOptions), legacyInstructions: false },
+        { initialRecovery: resolveLegacyReviewOutputCorrectionTransport(recoveryOptions), legacyInstructions: true }
+    ].flatMap((derivation) => [options.correctionArtifactPath, null]
+        .map((correctionArtifactPath) => ({ ...derivation, correctionArtifactPath })));
+    return derivations.some(({ initialRecovery, legacyInstructions, correctionArtifactPath }) => {
         const predecessorWithoutHash: Omit<ReviewOutputCorrectionArtifact, 'artifact_sha256'> = {
             ...artifactWithoutDerivedFields,
             state: initialRecovery.transport === 'full_reviewer_relaunch'
@@ -1117,7 +1125,8 @@ function correctionArtifactDerivesFromPredecessorPackage(options: {
                     transport: initialRecovery.transport,
                     reviewerIdentity: artifact.binding.reviewer_identity,
                     correctionArtifactPath,
-                    correctionAttempt: artifact.recovery.correction_attempt
+                    correctionAttempt: artifact.recovery.correction_attempt,
+                    legacyInstructions
                 })
             }
         };

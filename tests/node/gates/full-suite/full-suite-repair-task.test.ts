@@ -1,4 +1,5 @@
 import { readTaskQueueStatusToken } from '../../../../src/core/task-queue/task-queue-status';
+import { resolveActiveTaskIds } from '../../../../src/core/active-task-state';
 import { parseCanonicalActiveTaskQueue, parseTaskMdTableRow, replaceTaskMdTableCell } from '../../../../src/core/task-md-table';
 import { afterEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
@@ -229,13 +230,51 @@ function assertMaterializationControlPlaneRolledBack(repoRoot: string, originalT
 }
 
 describe('full-suite repair task materialization', () => {
+    it('materializes a single task-owned failure repair child without refs or an audit verdict', () => {
+        const { repoRoot, preflightPath, fullSuitePath } = makeRepo();
+        const artifact = readJson(fullSuitePath);
+        Object.assign(artifact, { status: 'FAILED', timed_out: false });
+        delete artifact.timeout_policy;
+        writeJson(fullSuitePath, artifact);
+        const taskPath = path.join(repoRoot, 'TASK.md');
+        fs.writeFileSync(taskPath, fs.readFileSync(taskPath, 'utf8').split('\n')
+            .filter(line => !line.startsWith(`| ${SECOND_CHILD_TASK_ID} |`))
+            .map(line => line.replace(`, \`${SECOND_CHILD_TASK_ID}\``, '')).join('\n'));
+        fs.writeFileSync(path.join(repoRoot, 'src/app.ts'), 'export const value = 2;\n');
+        const result = materializeFullSuiteRepairTask({ repoRoot, taskId: TASK_ID, preflightPath,
+            fullSuiteArtifactPath: fullSuitePath });
+        assert.equal(result.status, 'MATERIALIZED', result.violations.join('\n'));
+        assert.deepEqual(result.child_task_ids, [CHILD_TASK_ID]);
+        assert.ok(result.wip_manifest_path);
+        assert.equal(runGit(repoRoot, ['diff', 'HEAD']).trim(), '');
+    });
+
+    it('materializes blocking out-of-scope failures through the existing scoped repair handoff', () => {
+        const { repoRoot, preflightPath, fullSuitePath } = makeRepo();
+        const artifact = readJson(fullSuitePath);
+        Object.assign(artifact, { status: 'FAILED', timed_out: false,
+            out_of_scope_failure_detected: true, out_of_scope_audit_verdict: 'BLOCKED',
+            out_of_scope_failure_policy: 'AUDIT_AND_BLOCK',
+            out_of_scope_failure_refs: ['com.onlinesample.architecture.ModuleBoundaryTest'] });
+        delete artifact.timeout_policy;
+        writeJson(fullSuitePath, artifact);
+        fs.writeFileSync(path.join(repoRoot, 'src/app.ts'), 'export const value = 2;\n');
+        const result = materializeFullSuiteRepairTask({ repoRoot, taskId: TASK_ID, preflightPath,
+            fullSuiteArtifactPath: fullSuitePath });
+        assert.equal(result.status, 'MATERIALIZED', result.violations.join('\n'));
+        assert.deepEqual(result.child_task_ids, [CHILD_TASK_ID, SECOND_CHILD_TASK_ID]);
+        assert.ok(result.wip_manifest_path);
+        assert.doesNotMatch(fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8'),
+            new RegExp(`\\| ${TASK_ID} \\| DONE \\|`));
+        assert.match(fs.readFileSync(fullSuitePath, 'utf8'), /AUDIT_AND_BLOCK/u);
+    });
     afterEach(() => {
         for (const tempRoot of tempRoots.splice(0)) {
             fs.rmSync(tempRoot, { recursive: true, force: true });
         }
     });
 
-    it('rejects a singular repair child before parent WIP is suspended', () => {
+    it('materializes one repair child, requires its completion, and restores parent WIP', () => {
         const { repoRoot, preflightPath, fullSuitePath } = makeRepo();
         const taskPath = path.join(repoRoot, 'TASK.md');
         fs.writeFileSync(taskPath, [
@@ -249,6 +288,9 @@ describe('full-suite repair task materialization', () => {
         ].join('\n'), 'utf8');
         fs.writeFileSync(path.join(repoRoot, 'src', 'app.ts'), 'export const value = 2;\n', 'utf8');
         runGit(repoRoot, ['add', 'src/app.ts']);
+        fs.writeFileSync(path.join(repoRoot, 'src', 'app.ts'), 'export const value = 3;\n', 'utf8');
+        const criteria = () => computeTaskCriteriaBinding({ repoRoot, taskId: TASK_ID, preflight: { task_intent: 'Repair the suite' } });
+        const beforeHandoff = criteria();
 
         const materialized = materializeFullSuiteRepairTask({
             repoRoot,
@@ -257,18 +299,43 @@ describe('full-suite repair task materialization', () => {
             fullSuiteArtifactPath: fullSuitePath
         });
 
-        assert.equal(materialized.status, 'BLOCKED');
-        assert.equal(materialized.wip_manifest_path, null);
+        assert.equal(materialized.status, 'MATERIALIZED', materialized.output_lines.join('\n'));
+        assert.ok(materialized.wip_manifest_path);
+        assert.equal(hasTaskCriteriaChanged(beforeHandoff, criteria()), false, 'A single-child WIP note is authenticated bookkeeping');
         assert.deepEqual(materialized.child_task_ids, [CHILD_TASK_ID]);
-        assert.ok(materialized.violations.some((violation) => violation.includes('requires at least two meaningful linked child tasks')));
-        assert.match(fs.readFileSync(taskPath, 'utf8'), new RegExp(`\\| ${TASK_ID} \\| IN_PROGRESS \\|`));
+        assert.deepEqual(readJson(materialized.wip_manifest_path).child_scopes, [
+            { task_id: CHILD_TASK_ID, paths: ['README.md'] }
+        ]);
+        assert.equal(runGit(repoRoot, ['diff', 'HEAD']).trim(), '');
+        const restore = () => restoreMaterializedWip({
+            repoRoot, fullSuitePath, manifestPath: materialized.wip_manifest_path!
+        });
+        assert.equal(restore().status, 'BLOCKED', 'An unfinished single child still blocks restore');
+        fs.appendFileSync(path.join(repoRoot, 'README.md'), 'Bounded timeout repair.\n');
+        runGit(repoRoot, ['add', 'README.md']);
+        runGit(repoRoot, ['commit', '-qm', 'Complete bounded repair in disposable fixture']);
+        setTaskStatus(repoRoot, CHILD_TASK_ID, 'DONE');
+        const restored = restore();
+        assert.equal(restored.status, 'RESTORED', restored.output_lines.join('\n'));
+        const eventsRoot = path.join(repoRoot, 'garda-agent-orchestrator/runtime/task-events');
+        const latchEvidence = readSplitRequiredLatchEvidence({ eventsRoot, reviewsRoot: path.dirname(fullSuitePath), taskId: TASK_ID });
+        assert.equal(hasFullSuiteRepairRestoreClearedEvidence({ eventsRoot, taskId: TASK_ID, latchEvidence }), true,
+            'A single completed repair child must clear only its authenticated restored-parent latch');
+        assert.ok(resolveActiveTaskIds(repoRoot, path.join(repoRoot, 'garda-agent-orchestrator'), [], {
+            includeAmbiguousRuntimeTasks: false, includeStaleRuntimeActiveTasks: false
+        }).has(TASK_ID), 'The native restore must reactivate the parent for test selection and subsequent gates');
+        assert.match(fs.readFileSync(taskPath, 'utf8'), new RegExp(`\\| ${TASK_ID} \\| .*IN_PROGRESS .*\\|`));
+        assert.equal(normalizeNewlines(fs.readFileSync(path.join(repoRoot, 'src/app.ts'), 'utf8')), 'export const value = 3;\n');
         assert.match(runGit(repoRoot, ['diff', '--cached', '--', 'src/app.ts']), /\+export const value = 2;/);
+        assert.match(runGit(repoRoot, ['diff', '--', 'src/app.ts']), /\+export const value = 3;/);
+        assert.match(fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8'), /Bounded timeout repair/);
     });
 
-    it('rejects a repair proposal from a full-suite artifact that did not time out', () => {
+    it('rejects a repair proposal from successful validation', () => {
         const { repoRoot, preflightPath, fullSuitePath } = makeRepo();
         const fullSuiteArtifact = readJson(fullSuitePath);
         fullSuiteArtifact.timed_out = false;
+        fullSuiteArtifact.status = 'PASSED';
         writeJson(fullSuitePath, fullSuiteArtifact);
         const taskPath = path.join(repoRoot, 'TASK.md');
         fs.writeFileSync(path.join(repoRoot, 'src', 'app.ts'), 'export const value = 2;\n', 'utf8');
@@ -283,7 +350,7 @@ describe('full-suite repair task materialization', () => {
 
         assert.equal(materialized.status, 'BLOCKED');
         assert.equal(materialized.wip_manifest_path, null);
-        assert.match(materialized.violations.join('\n'), /timed_out=true/);
+        assert.match(materialized.violations.join('\n'), /failed non-timeout run.*exhausted blocking timeout/);
         assert.match(fs.readFileSync(taskPath, 'utf8'), new RegExp(`\\| ${TASK_ID} \\| IN_PROGRESS \\|`));
         assert.match(runGit(repoRoot, ['diff', '--cached', '--', 'src/app.ts']), /\+export const value = 2;/);
     });
@@ -3083,7 +3150,7 @@ describe('full-suite repair task materialization', () => {
         });
 
         assert.equal(evidence.materialized, false);
-        assert.match(evidence.reason, /requires at least two unique child_task_ids/);
+        assert.match(evidence.reason, /requires one or more unique child_task_ids/);
     });
 
     it('blocks when the manifest path is replaced after materialization validation', () => {

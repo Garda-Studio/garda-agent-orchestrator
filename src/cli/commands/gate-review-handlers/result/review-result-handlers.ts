@@ -21,7 +21,6 @@ import {
     emitReviewOutputCorrectionAcceptedEventAsync,
     emitReviewOutputCorrectionFullReviewRequiredEventAsync,
     emitReviewOutputCorrectionInvocationAttestedEventAsync,
-    emitReviewOutputCorrectionNormalizedEventAsync,
     emitReviewOutputCorrectionRequiredEventAsync,
     emitReviewOutputCorrectionTransportEventAsync,
     emitReviewerDelegationStartedEventAsync,
@@ -74,6 +73,7 @@ import {
 } from '../../../../gates/review-reuse/review-reuse';
 import {
     resolveReviewerPromptArtifactBinding,
+    resolveReviewerHandoffArtifactBindings,
     buildReviewerInputPostRunProof
 } from '../../../../gates/review/review-prompt-artifact';
 import { bindReviewerHandoffInputsOrRecordRejection } from '../launch/reviewer-handoff-input-rejection';
@@ -116,6 +116,7 @@ import {
 import {
     resolveReviewerLaunchArtifactPathForWrite
 } from '../launch/review-artifact-path-support';
+import { assertPreparedReviewerLaunchArtifact } from '../launch/review-launch-prepared-artifact';
 import {
     isCompletedReviewerLaunchAttemptConsumed
 } from '../launch/reviewer-handoff-support';
@@ -149,15 +150,14 @@ import {
     buildReviewOutputCorrectionCorrectionOnlyAcceptance,
     buildReviewOutputCorrectionLiveContinuationAcceptance,
     buildReviewOutputCorrectionArtifact,
-    classifyReviewOutputCorrectionDiagnostics,
     computeReviewFindingsSemanticFingerprint,
     computeRawReviewOutputSha256,
     getRejectedReviewOutputArtifactPath,
     getReviewOutputCorrectionArtifactPath,
     getReviewOutputCorrectionLaunchArtifactPath,
+    hasPendingLegacyOriginalReviewerCorrection,
     hasCommittedReviewOutputCorrectionTransportEvent,
     isProviderOwnedReviewOutputCorrectionSessionAttestationSource,
-    normalizeReviewOutputMechanically,
     persistReviewOutputCorrection,
     persistReviewOutputCorrectionTransportSelection,
     readReviewOutputCorrectionArtifact,
@@ -1156,9 +1156,8 @@ function resolveAuthenticatedReviewOutputCorrectionCapabilities(options: {
         && !/^(?:garda_prepare_reviewer_launch|orchestrator_mock|manual|mock|test|placeholder)$/iu.test(
             attestationSource
         )
-        // Native Codex agent tools can continue a reviewer conversation, but do not
-        // expose a provider response receipt that Garda can bind to corrected
-        // output bytes. Keep that controller on the correction-only fallback.
+        // This flag describes the native integration only; the calling agent may
+        // still return to this reviewer through the provider-independent route.
         && ![
             'multi_agent_v1',
             'multi_agent_v1.spawn_agent',
@@ -2946,8 +2945,10 @@ async function handleRecordReviewResultUnlocked(
                 ? options.correctionForkContext
                 : null
         };
+        const legacyOriginalContinuation = hasPendingLegacyOriginalReviewerCorrection(correctionArtifact)
+            && producerAttestation.producer_identity === correctionArtifact.binding.reviewer_identity;
         const expectedProviderResponseEventType =
-            correctionArtifact.recovery.selected_transport === 'live_reviewer_continuation'
+            correctionArtifact.recovery.selected_transport === 'live_reviewer_continuation' || legacyOriginalContinuation
                 ? 'REVIEW_OUTPUT_CORRECTION_LIVE_CONTINUATION'
                 : correctionArtifact.recovery.selected_transport === 'api_conversation_continuation'
                     ? 'REVIEW_OUTPUT_CORRECTION_API_CONTINUATION'
@@ -2955,7 +2956,7 @@ async function handleRecordReviewResultUnlocked(
                         ? 'REVIEW_OUTPUT_CORRECTION_INVOCATION_ATTESTED'
                         : '';
         const expectedProviderResponseReviewerIdentity =
-            correctionArtifact.recovery.selected_transport === 'correction_only_invocation'
+            correctionArtifact.recovery.selected_transport === 'correction_only_invocation' && !legacyOriginalContinuation
                 ? producerAttestation.producer_identity
                 : reviewerIdentity;
         const providerResponseEvent = [...timelineEvents].reverse().find((event) => {
@@ -3092,7 +3093,8 @@ async function handleRecordReviewResultUnlocked(
             );
         }
         if (correctionMatchesOriginalReviewerAttempt) {
-            if (correctionArtifact.recovery.selected_transport === 'wait_for_original_reviewer') {
+            if (correctionArtifact.recovery.selected_transport === 'wait_for_original_reviewer'
+                && !hasPendingLegacyOriginalReviewerCorrection(correctionArtifact)) {
                 throw new Error(
                     'Wait for the original reviewer and restore its authenticated continuation before recording a correction.'
                 );
@@ -3140,80 +3142,6 @@ async function handleRecordReviewResultUnlocked(
             violations: [...findingsValidation.violations, legacyUnpinnedFindings
                 ? 'Completed reviewer output has no authenticated digest or preservable findings.'
                 : 'Completed reviewer output does not match its authenticated digest.'] };
-        if (!findingsUntrusted && !findingsValidation.valid && findingsValidation.detected) {
-            const correctionDiagnostics = classifyReviewOutputCorrectionDiagnostics(findingsValidation.violations);
-            const reviewExecutionContract = isPlainRecord(parsedReviewContext.review_execution)
-                ? parsedReviewContext.review_execution
-                : null;
-            const delta = reviewExecutionContract && isPlainRecord(reviewExecutionContract.delta)
-                ? reviewExecutionContract.delta
-                : null;
-            const findingReconciliation = reviewExecutionContract
-                && isPlainRecord(reviewExecutionContract.finding_reconciliation)
-                ? reviewExecutionContract.finding_reconciliation
-                : null;
-            const normalized = normalizeReviewOutputMechanically({
-                content: reviewContent,
-                diagnostics: correctionDiagnostics,
-                bindings: {
-                    taskId,
-                    reviewType,
-                    reviewContextSha256,
-                    reviewTreeStateSha256: dependencies.getReviewTreeStateSha256(parsedReviewContext) || '',
-                    coverageContractSha256: isPlainRecord(parsedReviewContext.coverage_contract)
-                        ? String(parsedReviewContext.coverage_contract.contract_sha256 || '').trim().toLowerCase()
-                        : null,
-                    reviewExecution: reviewExecutionContract
-                        ? {
-                            mode: reviewExecutionContract.mode,
-                            contract_sha256: reviewExecutionContract.contract_sha256,
-                            covered_delta_targets: Array.isArray(delta?.required_delta_targets)
-                                ? delta.required_delta_targets
-                                : [],
-                            inspected_prior_finding_ids: Array.isArray(findingReconciliation?.resolvable_finding_ids)
-                                ? findingReconciliation.resolvable_finding_ids
-                                : []
-                        }
-                        : null
-                }
-            });
-            if (normalized.normalized) {
-                const normalizedValidation = validateFindingsOnlyReviewOutput({
-                    reviewContent: normalized.content,
-                    taskId,
-                    reviewType,
-                    reviewContextSha256,
-                    reviewTreeStateSha256: dependencies.getReviewTreeStateSha256(parsedReviewContext) || null,
-                    coverageContract: parsedReviewContext.coverage_contract as ReviewCoverageContract | null | undefined,
-                    expectedReviewExecutionContract: parsedReviewContext.review_execution as ReviewRemediationReviewContract,
-                    repoRoot,
-                    evidenceSnapshotCommit: resolveReviewCoverageEvidenceSnapshotCommit(preflightPayload)
-                });
-                if (normalizedValidation.valid && normalizedValidation.report) {
-                    reviewContent = normalized.content;
-                    reviewMaterializationFidelity = 'gate_mechanical_correction';
-                    findingsValidation = normalizedValidation;
-                    const normalizedEvent = await emitReviewOutputCorrectionNormalizedEventAsync(
-                        gateHelpers.joinOrchestratorPath(repoRoot, ''),
-                        taskId,
-                        reviewType,
-                        {
-                            task_id: taskId,
-                            review_type: reviewType,
-                            reviewer_identity: reviewerIdentity,
-                            review_context_sha256: reviewContextSha256,
-                            review_tree_state_sha256: dependencies.getReviewTreeStateSha256(parsedReviewContext) || null,
-                            original_output_sha256: rawReviewOutputSha256,
-                            findings_semantic_fingerprint: normalized.fingerprint,
-                            corrected_fields: correctionDiagnostics.map((diagnostic) => diagnostic.code)
-                        }
-                    );
-                    if (!normalizedEvent || taskEventAppendHasBlockingFailure(normalizedEvent, false)) {
-                        throw new Error(`Gate-owned review output normalization telemetry failed for '${reviewType}'.`);
-                    }
-                }
-            }
-        }
         if (!findingsValidation.detected || !findingsValidation.valid || !findingsValidation.report) {
             if (
                 pendingCorrectionArtifact
@@ -3552,12 +3480,14 @@ async function handleRecordReviewResultUnlocked(
         ? (() => {
             const acceptanceReason =
                 'Attested corrected output preserved the bound reviewer attempt and findings semantic fingerprint.';
+            const legacyOriginalContinuation = hasPendingLegacyOriginalReviewerCorrection(pendingCorrectionArtifact)
+                && pendingCorrectionProducerAttestation.producer_identity === pendingCorrectionArtifact.binding.reviewer_identity;
             const providerContinuation = [
                 'live_reviewer_continuation',
                 'api_conversation_continuation'
-            ].includes(pendingCorrectionArtifact.recovery.selected_transport);
+            ].includes(pendingCorrectionArtifact.recovery.selected_transport) || legacyOriginalContinuation;
             const liveContinuation = pendingCorrectionArtifact.recovery.selected_transport
-                === 'live_reviewer_continuation';
+                === 'live_reviewer_continuation' || legacyOriginalContinuation;
             const acceptedCorrection = liveContinuation
                 ? buildReviewOutputCorrectionLiveContinuationAcceptance({
                     artifactPath: correctionArtifactPath,
@@ -3630,7 +3560,7 @@ async function handleRecordReviewResultUnlocked(
                         transportAttestation?.provider_response_event_sha256
                         || providerResponseAttestation?.provider_response_event_sha256
                         || null,
-                    selected_transport: pendingCorrectionArtifact.recovery.selected_transport,
+                    selected_transport: acceptedCorrection.recovery.selected_transport,
                     correction_package_sha256: pendingCorrectionLaunchInputSha256,
                     provider_id: pendingCorrectionArtifact.transport_binding?.provider_id || null,
                     provider_capabilities_sha256:
@@ -3836,6 +3766,96 @@ async function handleRecordReviewResultWithDependencies(
     const taskId = assertValidTaskId(options.taskId);
     const reviewType = assertCanonicalReviewTypeId(options.reviewType);
     const repoRoot = normalizePathValue(options.repoRoot || '.');
+    if (options.checkOnly === true) {
+        const paths = dependencies.resolveCanonicalReviewPaths(
+            repoRoot, taskId, reviewType,
+            options.preflightPath || gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'reviews', `${taskId}-preflight.json`)),
+            options.reviewContextPath
+        );
+        const output = await resolveReviewOutputInput(options, repoRoot, path.dirname(paths.preflightPath),
+            taskId, reviewType, dependencies.readReviewOutputFromStdin);
+        // Git status may otherwise refresh the index as an optimization. The draft
+        // check must not write even optional Git metadata.
+        const optionalLocks = process.env.GIT_OPTIONAL_LOCKS;
+        process.env.GIT_OPTIONAL_LOCKS = '0';
+        try {
+            const preflight = JSON.parse(fs.readFileSync(paths.preflightPath, 'utf8')) as Record<string, unknown>;
+            const context = JSON.parse(fs.readFileSync(paths.contextPath, 'utf8')) as Record<string, unknown>;
+            const contextSha256 = fileSha256(paths.contextPath) || '';
+            dependencies.assertReviewContextContractOrThrow({ taskId, reviewType, contextPath: paths.contextPath,
+                reviewContext: context, preflightPath: paths.preflightPath, preflightSha256: fileSha256(paths.preflightPath),
+                preflightPayload: preflight, requireStrictBindingMetadata: !!options.reviewContextPath, repoRoot });
+            const timelinePath = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${taskId}.jsonl`));
+            if (inspectTaskEventFile(timelinePath, taskId).status !== 'PASS') {
+                throw new Error('Reviewer self-check requires an intact task event history.');
+            }
+            const events = readDependencyTimelineEvents(timelinePath);
+            const prepared = [...events].reverse().find(event => event.event_type === 'REVIEWER_LAUNCH_PREPARED'
+                && getArtifactStringField(event.details || {}, 'task_id') === taskId
+                && getArtifactStringField(event.details || {}, 'review_type').toLowerCase() === reviewType
+                && getArtifactStringField(event.details || {}, 'review_context_sha256').toLowerCase() === contextSha256);
+            const launchPathValue = getArtifactStringField(prepared?.details || {}, 'reviewer_launch_artifact_path');
+            if (!launchPathValue) throw new Error('Reviewer self-check requires a prepared launch bound to this review context.');
+            const launchPath = resolveReviewerLaunchArtifactPathForWrite({ repoRoot, taskId, reviewType, artifactPathValue: launchPathValue });
+            const launch = JSON.parse(fs.readFileSync(launchPath, 'utf8')) as Record<string, unknown>;
+            const bindingOptions = { repoRoot, contextPath: paths.contextPath, reviewContext: context, gateName: 'record-review-result' };
+            const prompt = resolveReviewerPromptArtifactBinding(bindingOptions);
+            const handoff = resolveReviewerHandoffArtifactBindings(bindingOptions);
+            const plannedIdentity = getArtifactStringField(launch, 'planned_reviewer_identity', 'reviewer_identity');
+            const resolvedIdentity = getArtifactStringField(launch, 'reviewer_identity');
+            if (getArtifactStringField(launch, 'attestation_state') === 'launched') {
+                const launchHash = fileSha256(launchPath) || '';
+                const completed = findCompletedReviewerLaunchAttempt(events, launch, launchPath, launchHash);
+                const invocation = events.find(event => event.event_type === 'REVIEWER_INVOCATION_ATTESTED'
+                    && getArtifactStringField(event.details || {}, 'reviewer_launch_artifact_sha256').toLowerCase() === launchHash
+                    && getArtifactStringField(event.details || {}, 'review_context_sha256').toLowerCase() === contextSha256);
+                if (!completed || completed.task_id !== taskId || completed.actor !== 'orchestrator' || completed.outcome !== 'INFO'
+                    || !invocation || isCompletedReviewerLaunchAttemptConsumed(events, launch)
+                    || getArtifactStringField(launch, 'task_id') !== taskId || getArtifactStringField(launch, 'review_type') !== reviewType
+                    || getArtifactStringField(launch, 'review_context_sha256').toLowerCase() !== contextSha256
+                    || normalizeArtifactPathForComparison(getArtifactStringField(launch, 'review_output_path'))
+                        !== normalizeArtifactPathForComparison(output.reviewOutputSourcePath || '')) {
+                    throw new Error('Reviewer self-check requires the intact, unconsumed completed launch and its matching invocation.');
+                }
+            } else {
+                assertPreparedReviewerLaunchArtifact({ artifactPath: launchPath, taskId, reviewType,
+                    reviewerExecutionMode: 'delegated_subagent', reviewerIdentity: plannedIdentity,
+                    ...(resolvedIdentity !== plannedIdentity ? { resolvedReviewerIdentity: resolvedIdentity } : {}),
+                    reviewContextSha256: contextSha256, routingEventSha256: getArtifactStringField(launch, 'routing_event_sha256'),
+                    reviewerPromptSha256: prompt.reviewerPromptSha256,
+                    rolePromptSha256: handoff.rolePrompt?.artifactSha256, promptTemplateSha256: handoff.promptTemplate.artifactSha256,
+                    outputTemplateSha256: handoff.outputTemplate.artifactSha256, evidenceManifestSha256: handoff.evidenceManifest.artifactSha256,
+                    reviewTreeStateSha256: dependencies.getReviewTreeStateSha256(context), reviewOutputPath: output.reviewOutputSourcePath,
+                    allowedAttestationStates: ['prepared', 'delegation_started'], timelineEvents: events });
+            }
+            assertReviewTreeStateFreshOrHistoricalFailure({ repoRoot, reviewContext: context, contextPath: paths.contextPath,
+                gateName: 'record-review-result', allowHistoricalFailedReviewResult: false });
+            const validation = validateFindingsOnlyReviewOutput({ reviewContent: output.reviewContent, taskId, reviewType,
+                reviewContextSha256: contextSha256, reviewTreeStateSha256: dependencies.getReviewTreeStateSha256(context) || null,
+                coverageContract: context.coverage_contract as ReviewCoverageContract | null | undefined,
+                expectedReviewExecutionContract: context.review_execution as ReviewRemediationReviewContract,
+                repoRoot, evidenceSnapshotCommit: resolveReviewCoverageEvidenceSnapshotCommit(preflight) });
+            if (!validation.detected || !validation.valid || !validation.report) {
+                let diagnostics = validation.violations;
+                if (!validation.detected) {
+                    try {
+                        JSON.parse(output.reviewContent);
+                        diagnostics = ['The report must be one JSON object, without a wrapper or verdict token.'];
+                    } catch (error) {
+                        diagnostics = [`Invalid JSON: ${error instanceof Error ? error.message : String(error)}`];
+                    }
+                }
+                throw new Error('Review output self-check failed:\n' +
+                    (diagnostics.length ? diagnostics : ['Return exactly one findings-only JSON object.'])
+                        .map(violation => `- ${violation}`).join('\n'));
+            }
+            console.log(`REVIEW_OUTPUT_SELF_CHECK_PASSED: ${reviewType}`);
+            return;
+        } finally {
+            if (optionalLocks === undefined) delete process.env.GIT_OPTIONAL_LOCKS;
+            else process.env.GIT_OPTIONAL_LOCKS = optionalLocks;
+        }
+    }
     const launchArtifactPath = resolveReviewerLaunchArtifactPathForWrite({
         repoRoot,
         taskId,
@@ -4173,15 +4193,17 @@ async function handleRecordReviewOutputCorrectionResponseUnlocked(gateArgv: stri
     }
     const correctionArtifact = correctionRead.artifact;
     const selectedTransport = correctionArtifact.recovery.selected_transport;
-    if (selectedTransport === 'wait_for_original_reviewer') {
+    const legacyOriginalContinuation = hasPendingLegacyOriginalReviewerCorrection(correctionArtifact);
+    if (selectedTransport === 'wait_for_original_reviewer' && !legacyOriginalContinuation) {
         throw new Error('Wait for the original reviewer and restore its authenticated continuation before recording a correction.');
     }
     if (!correctionArtifact.binding.findings_semantic_fingerprint
-        && !['live_reviewer_continuation', 'api_conversation_continuation'].includes(selectedTransport)) {
+        && !['live_reviewer_continuation', 'api_conversation_continuation'].includes(selectedTransport)
+        && !legacyOriginalContinuation) {
         throw new Error('Correction response cannot preserve unpinned findings. Restart this review with a fresh reviewer.');
     }
     const binding = correctionArtifact.transport_binding;
-    const isLiveContinuation = selectedTransport === 'live_reviewer_continuation';
+    const isLiveContinuation = selectedTransport === 'live_reviewer_continuation' || legacyOriginalContinuation;
     const isApiContinuation = selectedTransport === 'api_conversation_continuation';
     if (
         correctionArtifact.state !== 'REVIEW_OUTPUT_CORRECTION_REQUIRED'
@@ -4193,15 +4215,13 @@ async function handleRecordReviewOutputCorrectionResponseUnlocked(gateArgv: stri
         || (
             isLiveContinuation
             && (
-                binding.session_availability !== 'pending'
-                || binding.provider_capabilities.live_reviewer_continuation !== true
+                binding.session_availability !== 'pending' && !legacyOriginalContinuation
             )
         )
         || (
             isApiContinuation
             && (
                 binding.session_availability !== 'stateless'
-                || binding.provider_capabilities.api_conversation_continuation !== true
             )
         )
     ) {
@@ -4354,7 +4374,7 @@ async function handleRecordReviewOutputCorrectionResponseUnlocked(gateArgv: stri
         gateHelpers.joinOrchestratorPath(repoRoot, ''),
         taskId,
         reviewType,
-        selectedTransport,
+        isLiveContinuation ? 'live_reviewer_continuation' : 'api_conversation_continuation',
         {
             task_id: taskId,
             review_type: reviewType,
@@ -4373,7 +4393,7 @@ async function handleRecordReviewOutputCorrectionResponseUnlocked(gateArgv: stri
                 correctionArtifact.binding.reviewer_invocation_event_sha256,
             availability_provider_response_sha256: providerResponseSha256,
             provider_response_output_path: normalizePath(reviewOutputPath),
-            selected_transport: selectedTransport,
+            selected_transport: isLiveContinuation ? 'live_reviewer_continuation' : 'api_conversation_continuation',
             correction_attempt: correctionArtifact.recovery.correction_attempt,
             previous_correction_package_sha256: correctionPackageSha256,
             correction_package_sha256: correctionPackageSha256,

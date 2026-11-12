@@ -1,3 +1,5 @@
+import { runFullSuiteValidationWithSelection as runFullSuiteValidationCommand } from '../../../../task-test-selection-fixtures';
+import { buildDefaultWorkflowConfig } from '../../../../../../src/core/workflow-config';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -6,7 +8,7 @@ import { beforeEach, it, type TestContext } from 'node:test';
 import { runClassifyChangeCommand } from '../../../../../../src/cli/commands/gates';
 import { applyEffectiveTaskPolicyToPreflightResult } from '../../../../../../src/cli/commands/gate-flows/compile/compile-flow-classify';
 import { buildDomainReviewSurface } from '../../../../../../src/cli/commands/gate-flows/compile/compile-flow-shared-evidence';
-import { runFullSuiteValidationCommand } from '../../../../../../src/cli/commands/gate-flows/full-suite/full-suite-validation-flow';
+
 import { readReviewCatalogConfigFile } from '../../../../../../src/core/review-catalog';
 import { isFullSuiteNotRequiredForDocsOnlyScope } from '../../../../../../src/gates/full-suite/full-suite-validation';
 import { classifyChange, getClassificationConfig, getReviewCapabilities } from '../../../../../../src/gates/preflight/classify-change';
@@ -71,8 +73,9 @@ function createPolicyRoot(): string {
     }));
     writeFile(root, `${configRoot}/workflow-config.json`, JSON.stringify({
         full_suite_validation: {
+            ...buildDefaultWorkflowConfig().full_suite_validation,
             enabled: true,
-            command: 'node suite-fixture.cjs',
+            command: 'node --test tests/suite-fixture.test.cjs',
             timeout_ms: 30000,
             placement: 'after_compile_before_reviews'
         },
@@ -134,11 +137,13 @@ function createPolicyClassifier(profile: string, taskIntent = TASK_INTENT) {
 function createPolicyFixture(profile: string, plannedFiles: string[]): PolicyFixture {
     const root = createPolicyRoot();
     const taskId = 'T-MIXED-POLICY';
-    writeFile(root, 'suite-fixture.cjs', [
+    writeFile(root, 'tests/suite-fixture.test.cjs', [
         'const assert = require("node:assert/strict");',
         'const fs = require("node:fs");',
-        'assert.equal(process.cwd(), __dirname);',
-        'fs.appendFileSync("suite-ran.log", "ran\\n");'
+        'require("node:test").test("fixture workspace", () => {',
+        'assert.equal(process.cwd(), require("node:path").resolve(__dirname, ".."));',
+        'fs.appendFileSync("suite-ran.log", "ran\\n");',
+        '});'
     ].join('\n'));
     writeFile(root, '.gitignore', 'garda-agent-orchestrator/runtime/\nsuite-ran.log\n');
     seedTaskQueue(root, taskId, 'TODO', profile, 'Mixed scope policy fixture', TASK_INTENT);

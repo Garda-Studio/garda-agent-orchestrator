@@ -1,5 +1,9 @@
+import { recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
+import { recordedOutOfScopeFollowUpViolations } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { resolveRestartTaskIntentFromPreflightPath } from '../review-context/review-context-task-criteria-binding';
 import * as path from 'node:path';
+import { taskValidationSemanticReviewViolations } from '../../core/task-validation-plan';
+import { resolveReviewReuseClassificationConfig } from '../review-reuse/review-reuse';
 import {
     computeProtectedSnapshotDigest,
     normalizePath,
@@ -55,8 +59,8 @@ import {
     buildCoherentCycleRestartCommand,
     buildReviewCycleRestartCommand
 } from './completion-reporting';
+import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_SELECTION } from '../full-suite/task-full-suite-config';
 import {
-    loadFullSuiteValidationConfig,
     isFullSuiteNotRequiredForDocsOnlyScope,
     isFullSuiteNotRequiredForZeroDiffNoReviewableScope
 } from '../full-suite';
@@ -204,8 +208,14 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
         frozenReviewDependencyGraph,
         frozenGraphContractRequired
     );
+    const taskFullSuite = loadTaskFullSuiteConfig(repoRoot, resolvedTaskId);
+    const validationPlan = taskFullSuite.selection.plan ?? taskFullSuite.selection.reviewedPreflight?.plan;
+    if (validationPlan) errors.push(...taskValidationSemanticReviewViolations(validationPlan,
+        Array.isArray(preflight.changed_files) ? preflight.changed_files.map(String) : [],
+        resolveReviewReuseClassificationConfig(preflight, repoRoot).test_trigger_regexes,
+        toPlainRecord(preflight.required_reviews) || {}));
     const fullSuiteValidationConfig = bindFullSuiteValidationBarrier(
-        loadFullSuiteValidationConfig(repoRoot),
+        taskFullSuite.config,
         reviewDependencyGraph
     );
     const noOpEvidence = getNoOpEvidence(repoRoot, resolvedTaskId, options.noOpArtifactPath || '', preflightPath);
@@ -610,6 +620,7 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
         }))
     });
     errors.push(...deferredFollowupEvidence.violations);
+    errors.push(...recordedOutOfScopeFollowUpViolations(repoRoot, resolvedTaskId || ''));
 
     // Plan metadata from task-mode evidence (informational, never blocks)
     const planEvidence = {
@@ -634,6 +645,11 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
         fullSuiteNotRequiredForDocsOnly,
         errors
     });
+    if (fullSuiteValidationRequired && taskFullSuite.selection.status !== 'current') {
+        const violation = taskFullSuite.selection.status === 'stale' ? taskFullSuite.selection.reason || STALE_TASK_TEST_SELECTION : MISSING_TASK_TEST_SELECTION;
+        errors.push(violation);
+        fullSuiteValidationEvidence.violations.push(violation);
+    }
 
     const projectMemoryImpactEvidence = getProjectMemoryImpactLifecycleEvidence({
         repoRoot,
@@ -726,6 +742,7 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
         review_trust_summary: reviewTrustSummary,
         deferred_followup_evidence: deferredFollowupEvidence,
         full_suite_validation_evidence: fullSuiteValidationEvidence,
+        recorded_out_of_scope_failures_notice: recordedOutOfScopeNotice(repoRoot, resolvedTaskId || ''),
         project_memory_impact_evidence: projectMemoryImpactEvidence,
         zero_diff_evidence: zeroDiffEvidence,
         dirty_workspace_protection_evidence: dirtyWorkspaceProtectionEvidence,

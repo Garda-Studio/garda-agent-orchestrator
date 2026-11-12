@@ -2,6 +2,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { FIXTURE_TASK_TEST_COMMAND } from '../../task-test-selection-fixtures';
 import {
     buildFullSuiteValidationEvidence,
     getReviewContextFullSuiteValidationViolations
@@ -14,8 +15,9 @@ import {
     buildReviewContextScopeFixture, seedFullSuiteValidation
 } from '../next-step/next-step-full-suite-fixtures';
 
-function seedCurrentCompile(repoRoot: string): void {
-    seedCompilePass(repoRoot, TASK_ID, new Date().toISOString());
+function seedCurrentCompile(repoRoot: string, testSelection = false): void {
+    // Deliberately forged preflights below must reach the security check without authorizing them again.
+    seedCompilePass(repoRoot, TASK_ID, new Date().toISOString(), { testSelection });
 }
 
 function makeFixture(scopeCategory = 'docs-only') {
@@ -25,7 +27,7 @@ function makeFixture(scopeCategory = 'docs-only') {
     writeJson(configPath, {
         ...config,
         full_suite_validation: { ...config.full_suite_validation, enabled: true,
-            command: 'npm test', placement: 'after_compile_before_reviews' },
+            command: FIXTURE_TASK_TEST_COMMAND, placement: 'after_compile_before_reviews' },
         project_memory_maintenance: { ...config.project_memory_maintenance, enabled: false }
     });
     seedStartedTask(repoRoot, TASK_ID);
@@ -34,7 +36,7 @@ function makeFixture(scopeCategory = 'docs-only') {
     const preflightPath = writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true }, {
         scopeCategory, changedFiles: scopeCategory === 'docs-only' ? ['docs/runbook.md'] : ['src/app.ts']
     });
-    seedCurrentCompile(repoRoot);
+    seedCurrentCompile(repoRoot, true);
     const options = { repoRoot, taskId: TASK_ID, reviewType: 'code', preflightPath,
         preflightSha256: fileSha256(preflightPath) };
     return { options, configPath };

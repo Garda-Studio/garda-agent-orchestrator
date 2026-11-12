@@ -4,9 +4,36 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { collectFullSuiteValidationEvidence } from '../../../../src/gates/completion/completion-full-suite-evidence';
-import { getFullSuiteTestSelectionViolations } from '../../../../src/gates/full-suite/full-suite-test-selection';
+import { getChangedTestPaths, getFullSuiteTestSelectionViolations } from '../../../../src/gates/full-suite/full-suite-test-selection';
 
 describe('current task test selection', () => {
+    it('keeps declared test roles mandatory and honors an explicit source role over filename patterns', t => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-declared-test-selection-'));
+        t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+        const config = path.join(root, 'garda-agent-orchestrator/live/config');
+        fs.mkdirSync(config, { recursive: true });
+        fs.writeFileSync(path.join(config, 'paths.json'), JSON.stringify({ file_roles: {
+            'checks/order.case': 'test', 'checks/old.case': 'test', 'tests/source.test.ts': 'source'
+        } }));
+        for (const file of ['checks/order.case', 'tests/source.test.ts']) {
+            fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+            fs.writeFileSync(path.join(root, file), '// repository-defined role\n');
+        }
+        assert.deepEqual(getChangedTestPaths(root, ['checks/order.case', 'tests/source.test.ts']), ['checks/order.case']);
+        const violations = getFullSuiteTestSelectionViolations(root, 'node --test checks/old.case', ['checks/order.case']);
+        assert.equal(violations.length, 1);
+        assert.ok(violations[0].includes('checks/order.case'));
+        assert.deepEqual(getFullSuiteTestSelectionViolations(root, 'node --test checks/order.case', ['checks/order.case']), []);
+    });
+    it('rejects both assignment and separate-argument skip selectors even without changed tests', t => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-skip-selection-'));
+        t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+        for (const command of ['node --test --test-skip-pattern=widget', 'node --test --test-skip-pattern widget',
+            'pytest --deselect=tests/test_widget.py::test_widget', 'mvn verify -DskipTests']) {
+            assert.ok(getFullSuiteTestSelectionViolations(root, command, []).some(value => value.includes('skips tests')), command);
+        }
+        assert.deepEqual(getFullSuiteTestSelectionViolations(root, 'mvn verify -DskipTests=false', []), []);
+    });
     it('rejects the OnlineSample previous-task selector instead of accepting its green exit', t => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-test-selection-'));
         t.after(() => fs.rmSync(root, { recursive: true, force: true }));

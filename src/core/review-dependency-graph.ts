@@ -128,9 +128,23 @@ function isEvidenceOnlyRelaunchedReviewOrderValid(options: {
         || event.event_type === 'TASK_MODE_ENTERED' || event.event_type === 'TASK_RESET'
         || event.event_type === 'COHERENT_CYCLE_RESTARTED'
     ))) return false;
+    return hasBoundReviewLaunchAfter(events, downstreamReviewId, downstream, restart.sequence);
+}
+
+/** Bind the result to one complete, authenticated launch after the required ordering boundary. */
+function hasBoundReviewLaunchAfter(
+    events: readonly ReviewDependencyTimelineEventLike[], downstreamReviewId: string,
+    downstream: ReviewDependencyTimelineEventLike, afterSequence: number
+): boolean {
+    const latest = (predicate: (event: ReviewDependencyTimelineEventLike) => boolean) =>
+        findLatestTimelineEventLike(events, predicate);
+    const taskId = downstream.task_id;
+    const identity = downstream.details?.reviewer_identity;
+    const context = downstream.details?.review_context_sha256;
+    const tree = downstream.details?.review_tree_state_sha256;
     const started = latest(event => event.event_type === 'REVIEWER_DELEGATION_STARTED'
-        && normalizeTimelineReviewId(event) === downstreamReviewId && event.sequence > restart.sequence
-        && event.sequence < downstream.sequence);
+        && normalizeTimelineReviewId(event) === downstreamReviewId && event.sequence < downstream.sequence);
+    if (!started || started.sequence <= afterSequence) return false;
     if (!started || started.task_id !== taskId || started.actor !== 'orchestrator' || started.outcome !== 'INFO'
         || !started.integrity || !SHA256_PATTERN.test(String(started.integrity.event_sha256 || ''))
         || started.details?.reviewer_identity !== identity || started.details?.review_context_sha256 !== context
@@ -243,6 +257,98 @@ export function isEvidenceOnlyPreservedReviewOrderValid(options: {
             || accepted.details?.preflight_sha256 !== preflightHash) return false;
     }
     return invalidatedUpstream;
+}
+
+/**
+ * An evidence-only restart repeated the upstream lane while the downstream lane, prepared earlier, had not finished.
+ * Its phase predates the repeated upstream result, but the downstream reviewer itself was started only after that
+ * result, on the same reviewed tree and preflight. The caller must verify the entire native timeline first.
+ */
+function isEvidenceOnlyRestartedUpstreamOrderValid(options: {
+    events: readonly ReviewDependencyTimelineEventLike[];
+    downstreamReviewId: string;
+    upstreamReviewId: string;
+    downstreamPhaseSequence: number;
+}): boolean {
+    const { events, downstreamReviewId, upstreamReviewId, downstreamPhaseSequence } = options;
+    const latest = (predicate: (event: ReviewDependencyTimelineEventLike) => boolean) =>
+        findLatestTimelineEventLike(events, predicate);
+    const restart = latest(event => event.event_type === 'REVIEW_CYCLE_RESTARTED');
+    const downstream = latest(event => event.event_type === 'REVIEW_RECORDED' && normalizeTimelineReviewId(event) === downstreamReviewId);
+    const upstream = latest(event => event.event_type === 'REVIEW_RECORDED' && normalizeTimelineReviewId(event) === upstreamReviewId);
+    const previousUpstream = latest(event => event.event_type === 'REVIEW_RECORDED'
+        && normalizeTimelineReviewId(event) === upstreamReviewId && event.sequence < downstreamPhaseSequence);
+    const compile = latest(event => event.event_type === 'COMPILE_GATE_PASSED' && event.sequence < downstreamPhaseSequence);
+    if (!restart || !downstream || !upstream || !previousUpstream || !compile) return false;
+    const taskId = String(downstream.task_id || '').trim();
+    const details = restart.details;
+    const tree = String(downstream.details?.review_tree_state_sha256 || '');
+    const preflight = String(downstream.details?.preflight_sha256 || '');
+    const context = String(downstream.details?.review_context_sha256 || '');
+    const identity = String(downstream.details?.reviewer_identity || '');
+    if (!taskId || !identity || ![tree, preflight, context].every(value => SHA256_PATTERN.test(value))
+        || restart.sequence <= downstreamPhaseSequence || upstream.sequence <= restart.sequence
+        || downstream.sequence <= upstream.sequence
+        || previousUpstream.sequence <= compile.sequence
+        || [previousUpstream, upstream, downstream].some(event => event.task_id !== taskId || event.actor !== 'gate' || event.outcome !== 'PASS'
+            || !isAcceptedReviewTimelineRecord(event))
+        || upstream.details?.review_tree_state_sha256 !== tree || upstream.details?.preflight_sha256 !== preflight
+        || previousUpstream.details?.review_tree_state_sha256 !== tree || previousUpstream.details?.preflight_sha256 !== preflight
+        || restart.task_id !== taskId || restart.actor !== 'orchestrator' || restart.outcome !== 'PASS'
+        || !restart.integrity || !SHA256_PATTERN.test(String(restart.integrity.event_sha256 || ''))
+        || details?.task_id !== taskId || details.event_type !== 'REVIEW_CYCLE_RESTARTED' || details.status !== 'PASSED'
+        || details.detection_source !== 'review_evidence_only' || details.detected_changed_files_count !== 0
+        || details.preflight_sha256 !== preflight || !Array.isArray(details.invalidated_review_types)
+        || !details.invalidated_review_types.includes(upstreamReviewId)
+        || details.invalidated_review_types.includes(downstreamReviewId)) return false;
+    // The downstream lane had not finished before the restart, and nothing reopened the cycle after it.
+    if (events.some(event => event.event_type === 'REVIEW_RECORDED' && normalizeTimelineReviewId(event) === downstreamReviewId
+        && event.sequence > downstreamPhaseSequence && event.sequence < restart.sequence)) return false;
+    if (events.some(event => event.sequence > downstreamPhaseSequence && event !== restart && (
+        event.event_type === 'REVIEW_CYCLE_RESTARTED' || event.event_type === 'COMPILE_GATE_PASSED'
+        || event.event_type === 'TASK_MODE_ENTERED' || event.event_type === 'TASK_RESET'
+        || event.event_type === 'COHERENT_CYCLE_RESTARTED'
+    ))) return false;
+    // The recorded downstream attempt was routed and started after the repeated upstream result.
+    const routed = latest(event => event.event_type === 'REVIEWER_DELEGATION_ROUTED'
+        && normalizeTimelineReviewId(event) === downstreamReviewId && event.sequence < downstream.sequence);
+    const started = latest(event => event.event_type === 'REVIEWER_DELEGATION_STARTED'
+        && normalizeTimelineReviewId(event) === downstreamReviewId && event.sequence < downstream.sequence);
+    if (!routed || !started || routed.sequence <= upstream.sequence || started.sequence <= routed.sequence
+        || started.task_id !== taskId || started.actor !== 'orchestrator' || started.outcome !== 'INFO'
+        || !started.integrity || !SHA256_PATTERN.test(String(started.integrity.event_sha256 || ''))
+        || started.details?.reviewer_identity !== identity || started.details?.review_context_sha256 !== context
+        || started.details?.review_tree_state_sha256 !== tree) return false;
+    return hasBoundReviewLaunchAfter(events, downstreamReviewId, downstream, routed.sequence);
+}
+
+/**
+ * The one order rule required-reviews-check and completion-gate apply to a downstream review phase: it must not have
+ * started before the latest upstream result, except when that result rebinds an earlier one by reuse, or an
+ * authenticated evidence-only restart provably preserved or relaunched the order. `isVerifiedTimeline` is evaluated
+ * only when an evidence-only proof is needed.
+ */
+export function isDownstreamReviewPhaseOrderValid(options: {
+    events: readonly ReviewDependencyTimelineEventLike[];
+    downstreamReviewId: string;
+    upstreamReviewId: string;
+    downstreamPhaseSequence: number;
+    isVerifiedTimeline: () => boolean;
+    dependencyGraph?: CompiledReviewDependencyGraph | null;
+}): boolean {
+    const { events, downstreamReviewId, upstreamReviewId, downstreamPhaseSequence } = options;
+    const upstream = findLatestTimelineEventLike(events, event => event.event_type === 'REVIEW_RECORDED'
+        && normalizeTimelineReviewId(event) === upstreamReviewId);
+    if (!upstream || upstream.sequence <= downstreamPhaseSequence) return true;
+    const floor = events.reduce((sequence, event) => event.event_type === 'COMPILE_GATE_PASSED'
+        || event.event_type === 'REVIEW_CYCLE_RESTARTED' ? Math.max(sequence, event.sequence) : sequence, Number.NEGATIVE_INFINITY);
+    if (upstream.details?.reused_existing_review === true && events.some(event => event.sequence < downstreamPhaseSequence
+        && event.sequence >= floor && event.event_type === 'REVIEW_RECORDED'
+        && normalizeTimelineReviewId(event) === upstreamReviewId && isAcceptedReviewTimelineRecord(event))) return true;
+    if (!options.isVerifiedTimeline()) return false;
+    const proof = { events, downstreamReviewId, upstreamReviewId, downstreamPhaseSequence };
+    return isEvidenceOnlyPreservedReviewOrderValid({ ...proof, verifiedTimeline: true, dependencyGraph: options.dependencyGraph })
+        || isEvidenceOnlyRestartedUpstreamOrderValid(proof);
 }
 
 export function bindFullSuiteValidationBarrier<
@@ -414,9 +520,9 @@ export function getReviewDependencyTimelineOrderViolations(
                 && latestUntypedReviewPhase.sequence >= timelineOrderFloorSequence
                 ? [latestUntypedReviewPhase]
                 : [];
-        // An evidence-only restart may keep a completed downstream lane. Check
-        // its original ordering and authenticated preservation with the same
-        // rule completion uses, instead of silently dropping its old phase.
+        // An evidence-only restart may keep a completed downstream lane, or let a prepared one finish after the
+        // repeated upstream result. Check its original phase with the same rule completion uses, instead of
+        // silently dropping the phase that predates the restart.
         if (downstreamPhases.length === 0
             && latestReviewCycleRestart?.details?.detection_source === 'review_evidence_only'
             && (latestCompileSequence == null || latestReviewCycleRestart.sequence >= latestCompileSequence)) {
@@ -425,14 +531,13 @@ export function getReviewDependencyTimelineOrderViolations(
                 && event.sequence < latestReviewCycleRestart.sequence);
             const record = findLatestTimelineEventLike(events, event => event.event_type === 'REVIEW_RECORDED'
                 && normalizeTimelineReviewId(event) === downstreamReviewId);
-            if (phase && record && record.sequence < latestReviewCycleRestart.sequence) {
+            if (phase && record && record.sequence > phase.sequence) {
                 for (const upstreamReviewId of dependencyGraph.dependencies[downstreamReviewId] || []) {
                     const upstream = findLatestTimelineEventLike(events, event => event.event_type === 'REVIEW_RECORDED'
                         && normalizeTimelineReviewId(event) === upstreamReviewId);
-                    if (upstream && upstream.sequence > phase.sequence
-                        && !isEvidenceOnlyPreservedReviewOrderValid({ events, downstreamReviewId, upstreamReviewId,
-                            downstreamPhaseSequence: phase.sequence, verifiedTimeline: options.verifiedTimeline === true,
-                            dependencyGraph })) {
+                    if (upstream && !isDownstreamReviewPhaseOrderValid({ events, downstreamReviewId, upstreamReviewId,
+                        downstreamPhaseSequence: phase.sequence, isVerifiedTimeline: () => options.verifiedTimeline === true,
+                        dependencyGraph })) {
                         violations.push({ code: 'downstream_started_early', downstream_review_id: downstreamReviewId,
                             upstream_review_id: upstreamReviewId, downstream_phase_sequence: phase.sequence,
                             upstream_record_sequence: upstream.sequence });
@@ -479,15 +584,9 @@ export function getReviewDependencyTimelineOrderViolations(
                     });
                     continue;
                 }
-                const validReuseRebind = upstreamRecord.details?.reused_existing_review === true
-                    && events.some((event) => (
-                        event.sequence < downstreamPhase.sequence
-                        && event.sequence >= timelineOrderFloorSequence
-                        && event.event_type === 'REVIEW_RECORDED'
-                        && normalizeTimelineReviewId(event) === upstreamReviewId
-                        && isAcceptedReviewTimelineRecord(event)
-                    ));
-                if (upstreamRecord.sequence > downstreamPhase.sequence && !validReuseRebind) {
+                if (!isDownstreamReviewPhaseOrderValid({ events, downstreamReviewId, upstreamReviewId,
+                    downstreamPhaseSequence: downstreamPhase.sequence,
+                    isVerifiedTimeline: () => options.verifiedTimeline === true, dependencyGraph })) {
                     violations.push({
                         code: 'downstream_started_early',
                         downstream_review_id: downstreamReviewId,

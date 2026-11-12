@@ -14,7 +14,7 @@ test('a reviewer that may have read changed context is repeated, not completed u
         const variant: WalkScenario = { ...baseline, id: 'active-context-changed-input', expectedReviews: {}, expectedModes: [],
             prepare: async (repoRoot, steps, run) => {
                 await baseline.prepare?.(repoRoot, steps, run);
-                if (steps.length !== 18 || changedAndRead) return;
+                if (steps.length !== 19 || changedAndRead) return;
                 const file = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews/T-WALK-code-review-context.json');
                 const context = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
                 context.task_criteria = { changed_during_review: 'Reviewer observed different criteria' };
@@ -41,7 +41,7 @@ test('a context damaged after signed post-run proof is restored without repeatin
         const variant: WalkScenario = { ...baseline, id: 'recorded-context-post-run-proof', expectedReviews: {}, expectedModes: [],
             prepare: async (repoRoot, steps, run) => {
                 await baseline.prepare?.(repoRoot, steps, run);
-                if (steps.length !== 20 || damaged) return;
+                if (steps.length !== 21 || damaged) return;
                 const file = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews/T-WALK-code-review-context.json');
                 const context = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
                 context.task_criteria = { changed_after_recording: true };

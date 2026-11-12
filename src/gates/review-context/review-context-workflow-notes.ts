@@ -63,7 +63,7 @@ function isMaterializedRepairNote(repoRoot: string, taskId: string, manifestPath
             || !hash(artifact.full_suite_artifact_sha256) || hash(artifact.full_suite_artifact_sha256) !== hash(manifest.full_suite_artifact_sha256)
             || !pathsEqual(String(artifact.full_suite_artifact_path || ''), String(manifest.full_suite_artifact_path || ''))
             || !Array.isArray(manifest.child_task_ids)
-            || manifest.child_task_ids.length < 2 || !Array.isArray(artifact.child_task_ids)
+            || manifest.child_task_ids.length < 1 || !Array.isArray(artifact.child_task_ids)
             || JSON.stringify(manifest.child_task_ids) !== JSON.stringify(artifact.child_task_ids)
             || JSON.stringify(details.child_task_ids) !== JSON.stringify(artifact.child_task_ids)) continue;
         return true;

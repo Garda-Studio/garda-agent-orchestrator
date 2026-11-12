@@ -252,8 +252,8 @@ export const FINAL_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
     {
         id: 'coverage-correction-missing-semantics', edits: EDITS, reviewerAttestation: 'controller',
         disturbances: [{ kind: 'missing-report-semantics', lane: 'code' }],
-        expectedReviews: { code: 1 }, expectedModes: ['code:FULL'], expectedFailingGates: ['record-review-result'],
-        expectedBlockedGate: 'restart-review-cycle', expectedGuidance: /correction cannot safely continue.*fresh context.*full reviewer/isu
+        expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL'],
+        expectedFailingGates: ['record-review-result']
     },
     {
         ...EVIDENCE_EDGE_WALK_SCENARIOS.find(scenario => scenario.id === 'coverage-operator-no-reset')!,
@@ -317,11 +317,13 @@ export const FINAL_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
         ...EVIDENCE_EDGE_WALK_SCENARIOS.find(scenario => scenario.id === 'coverage-corrupt-correction-package')!,
         id: 'coverage-correction-lost-launch',
         disturbanceReason: 'Lose the real completed launch artifact after native rejection of malformed reviewer output.',
-        expectedBlockedGate: 'restart-review-cycle',
-        expectedGuidance: /does not provide one unambiguous resolved reviewer identity.*restart the review cycle/isu,
+        expectedBlockedGate: undefined,
+        expectedGuidance: undefined,
+        expectedModes: ['code:FULL', 'test:FULL', 'test:FULL'],
+        expectedReviews: { code: 1, test: 2 },
         prepare: async (root, steps) => {
             const last = steps.at(-1);
-            if (last?.gate !== 'record-review-result' || !last.exitCode) return;
+            if (last?.gate !== 'record-review-result' || !last.exitCode || steps.some(step => step.gate === 'restart-review-cycle')) return;
             if (!last.output.includes("report contains unknown field 'unexpected'")) throw new Error('Expected native report-shape rejection.');
             fs.unlinkSync(path.join(root, 'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/test/reviewer-launch.json'));
         }

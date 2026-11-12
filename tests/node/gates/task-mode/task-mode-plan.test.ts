@@ -1,3 +1,4 @@
+import { initializeGitRepo } from '../../cli/commands/gate-test-helpers';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -17,6 +18,7 @@ import {
 } from '../../../../src/gates/task-mode';
 import {runEnterTaskModeCommand} from '../../../../src/cli/commands/gates';
 import { handleEnterTaskMode } from '../../../../src/cli/commands/gate-task-handlers';
+import { readReviewPolicyAdoption } from '../../../../src/gates/required-reviews/required-reviews-check-contracts';
 import { EXIT_GATE_FAILURE } from '../../../../src/cli/exit-codes';
 import {serializeTaskPlan, validateTaskPlan} from '../../../../src/schemas/task-plan';
 import {formatCompletionGateResult} from '../../../../src/gates/completion';
@@ -151,6 +153,7 @@ function runEnterTaskModeWithDefaultRouting(options: Parameters<typeof runEnterT
         fs.writeFileSync(routedFilePath, '# routed workflow fixture\n', 'utf8');
     }
 
+    if (!fs.existsSync(path.join(repoRoot, '.git'))) initializeGitRepo(repoRoot);
     return runEnterTaskModeCommand({
         startBanner: 'Garda captures my mind',
         provider: 'Codex',
@@ -1550,6 +1553,43 @@ test('runEnterTaskModeCommand records task-selected and runtime profiles separat
         assert.equal(rerunEvidence.evidence_status, 'PASS');
         assert.equal(rerunEvidence.profile_policy_snapshot_status, 'PASS');
         assert.equal(rerunEvidence.profile_policy_snapshot_hash, firstSnapshotHash);
+
+        // Only an operator-approved re-entry adopts the changed review policy, and it keeps the task's own profile.
+        // The navigator shows the lane changes with the digest that binds the operator's approval to them.
+        const shown = readReviewPolicyAdoption(bundleDir, artifact.profile_policy_snapshot);
+        assert.match(shown.digest ?? '', /^[a-f0-9]{64}$/u);
+        const reenter = (overrides: Record<string, unknown>) => runEnterTaskModeWithDefaultRouting({
+            repoRoot: tmpDir, taskId: 'T-100', entryMode: 'EXPLICIT_TASK_EXECUTION', requestedDepth: 1, effectiveDepth: 1,
+            taskSummary: 'Profile routing test rerun', emitMetrics: false, adoptChangedReviewPolicy: shown.digest, ...overrides
+        });
+        assert.throws(() => reenter({}), /--operator-confirmed requires the exact value "yes"/u);
+        assert.throws(() => reenter({ operatorConfirmed: 'yes' }), /requires --operator-confirmed-at-utc/u);
+        const confirmedNow = () => ({ operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() });
+        assert.throws(() => reenter({ ...confirmedNow(), adoptChangedReviewPolicy: 'yes' }), /requires the policy digest the navigator showed/u);
+        assert.throws(() => reenter({ ...confirmedNow(), adoptChangedReviewPolicy: 'b'.repeat(64) }),
+            /differs from the one approved[\s\S]*ask again/u, 'an approval of another proposal adopts nothing');
+        assert.equal(JSON.parse(fs.readFileSync(artifactPath, 'utf8')).profile_policy_snapshot.snapshot_hash, firstSnapshotHash,
+            'a refused adoption keeps the frozen policy');
+        const taskQueuePath = path.join(tmpDir, 'TASK.md');
+        fs.writeFileSync(taskQueuePath, fs.readFileSync(taskQueuePath, 'utf8').replace('| fast | fixture |', '| balanced | fixture |'), 'utf8');
+        // A finding-policy edit riding along with the lane change cannot be adopted unseen.
+        const withFindingEdit = JSON.parse(fs.readFileSync(profilesPath, 'utf8'));
+        withFindingEdit.built_in_profiles.fast.review_finding_policy.findings.critical = 'ignore';
+        fs.writeFileSync(profilesPath, JSON.stringify(withFindingEdit), 'utf8');
+        assert.throws(() => reenter({ operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() }),
+            /adopts review-lane changes only, but the change for T-100 also alters [^.]*review_finding_policy/u);
+        assert.equal(JSON.parse(fs.readFileSync(artifactPath, 'utf8')).profile_policy_snapshot.snapshot_hash, firstSnapshotHash);
+        fs.writeFileSync(profilesPath, JSON.stringify(mutatedProfiles), 'utf8');
+        assert.equal(reenter({ operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() }).exitCode, 0);
+        const adopted = JSON.parse(fs.readFileSync(artifactPath, 'utf8')).profile_policy_snapshot;
+        assert.notEqual(adopted.snapshot_hash, firstSnapshotHash);
+        assert.equal(adopted.review_lane_selection.effective_review_policy.test, true, 'the approved review-lane change applies');
+        assert.equal(adopted.source.task_profile, 'fast', 'the task profile frozen at first entry is kept');
+        assert.equal(adopted.source.effective_profile, 'fast');
+        assert.equal(adopted.review_finding_policy.policy_id, 'custom');
+        assert.equal(getTaskModeEvidence(tmpDir, 'T-100').profile_policy_snapshot_hash, adopted.snapshot_hash);
+        assert.throws(() => reenter({ operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() }),
+            /applies only when the review policy frozen for T-100 has changed inputs/u);
     } finally {
         cleanupDir(tmpDir);
     }

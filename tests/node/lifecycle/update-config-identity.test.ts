@@ -6,6 +6,7 @@ import * as os from 'node:os';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
+import { parseCommandChain } from '../../../src/core/command-line';
 import '../isolate-compile-cache';
 import { mergeWorkflowConfigWithTemplate, resolveWorkflowConfigTemplateDefaults } from '../../../src/core/workflow-config';
 import { PROJECT_MEMORY_REQUIRED_FILE_NAMES } from '../../../src/core/project-memory';
@@ -58,7 +59,7 @@ function nativeCli(projectRoot: string, args: string[], sourceRoot?: string): st
     return result.stdout;
 }
 
-function readNextStep(projectRoot: string): { next_gate: string; reason: string } {
+function readNextStep(projectRoot: string): { next_gate: string; reason: string; commands: Array<{ command: string }> } {
     return JSON.parse(nativeCli(projectRoot, ['next-step', TASK_ID, '--repo-root', '.', '--as-json']));
 }
 
@@ -161,6 +162,12 @@ function createActiveUpdateWorkspace(serialize: (value: unknown) => string, scen
                     '--full-suite-command', scenario.suiteCommand, '--full-suite-enabled', 'true'] : []),
                 '--local-commit-enabled', 'true',
                 '--operator-confirmed', 'yes', '--operator-confirmed-at-utc', new Date().toISOString()]);
+            // The archived installer defaults this optional capability off. Admit it before task
+            // entry so ordinary update can preserve the task's capable frozen review policy.
+            if (installSource !== sourceRoot) {
+                nativeCli(projectRoot, ['skills', 'add', 'quality-architecture', '--bundle-root', bundleRoot], installSource);
+            }
+            nativeCli(projectRoot, ['review-capabilities', 'enable', 'test', '--bundle-root', bundleRoot], installSource);
         } else {
             const initialUpdate = runUpdate(updateOptions);
             assert.equal(initialUpdate.materializationStatus, 'PASS');
@@ -585,6 +592,25 @@ async function verifyConfiguredProjectChecks(projectRoot: string): Promise<void>
     await observeConfiguredProjectCase(projectRoot);
     publishConfiguredProjectChecklist(projectRoot, preflightPath);
     nativeCli(projectRoot, ['gate', 'compile-gate', '--task-id', TASK_ID, '--preflight-path', preflightPath, '--repo-root', '.']);
+    const decision = readNextStep(projectRoot);
+    if (decision.next_gate === 'record-strict-decomposition-decision') {
+        const command = decision.commands[0].command
+            .replace('<atomic|single-cycle|split-required>', 'single-cycle')
+            .replace('<why this decomposition-enabled task is atomic, single-cycle, or must split>',
+                'One bounded purchase calculation and its direct regression execute together in the configured project checks.')
+            .replace('<constraint or none>', 'The purchase source and its direct acceptance test form one validation cycle.');
+        const args = parseCommandChain(command)[0];
+        assert.ok(args.includes('gate'), command);
+        nativeCli(projectRoot, args.slice(args.indexOf('gate')));
+    }
+    const selection = readNextStep(projectRoot);
+    assert.equal(selection.next_gate, 'task-test-selection', selection.reason);
+    const plan = { targets: [{ path: setup.test,
+        entrypoint: parseCommandChain(setup.suite)[0][1],
+        reason: 'The configured project driver executes the purchase acceptance case.' }] };
+    nativeCli(projectRoot, ['workflow', 'set', '--full-suite-command', setup.suite, '--task-id', TASK_ID,
+        '--reason', `${TASK_ID} verifies the configured purchase validation and acceptance criteria`,
+        '--focused-required-test-path', setup.test, '--task-test-plan', JSON.stringify(plan), '--target-root', '.']);
     nativeCli(projectRoot, ['gate', 'full-suite-validation', '--task-id', TASK_ID,
         '--preflight-path', preflightPath, '--repo-root', '.']);
     const suite = JSON.parse(fs.readFileSync(path.join(projectRoot,

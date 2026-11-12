@@ -29,6 +29,7 @@ import type {
 } from '../../../src/reports/report-data-contract';
 import { writeRollbackRecords } from '../../../src/lifecycle/common';
 import { buildProfileFindingPolicyProjection } from '../../../src/cli/commands/profile/profile-finding-policy';
+import { admitLegacyFullSuiteFixture, appendFixtureCompileEvent } from '../task-test-selection-fixtures';
 
 type WorkflowConfig = ReturnType<typeof buildDefaultWorkflowConfig>;
 const DEFAULT_QUALITY_CHECK_SCOPE_CATEGORY = 'mixed';
@@ -656,18 +657,9 @@ function buildQualityChecklistAnswers(options: {
 }
 
 function writeCompileEvent(repoRoot: string, taskId = 'T-100', timestamp = '2026-05-16T00:01:00.000Z'): string {
-    const eventsRoot = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'task-events');
-    fs.mkdirSync(eventsRoot, { recursive: true });
-    fs.writeFileSync(path.join(eventsRoot, `${taskId}.jsonl`), `${JSON.stringify({
-        schema_version: 2,
-        task_id: taskId,
-        timestamp_utc: timestamp,
-        event_type: 'COMPILE_GATE_PASSED',
-        outcome: 'PASS',
-        actor: 'orchestrator',
-        message: 'compile passed',
-        details: {}
-    })}\n`);
+    const preflightPath = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews', `${taskId}-preflight.json`);
+    admitLegacyFullSuiteFixture(repoRoot, taskId, preflightPath);
+    appendFixtureCompileEvent(repoRoot, taskId, timestamp);
     return timestamp;
 }
 
@@ -705,11 +697,7 @@ function writeFullSuiteArtifact(repoRoot: string, options: {
             preflight_path: options.preflightPath,
             preflight_sha256: createHash('sha256').update(fs.readFileSync(options.preflightPath)).digest('hex'),
             compile_gate_timestamp: options.compileTimestamp,
-            scope_binding: {
-                changed_files_sha256: sha256Text('src/reports/report-data-contract.ts'),
-                scope_sha256: sha256Text('scope'),
-                scope_content_sha256: sha256Text('content')
-            }
+            scope_binding: JSON.parse(fs.readFileSync(options.preflightPath, 'utf8')).metrics
         }
     }, null, 2));
 }
@@ -2017,7 +2005,7 @@ test('buildReportDataContract exposes tasks, workflow config, and instruction ta
     assert.equal(report.system_state.workflow.full_suite_command, 'npm test');
     assert.equal(report.system_state.workflow.full_suite_timeout_blocker, true);
     assert.equal(report.system_state.workflow.full_suite_timeout_retry_count, 1);
-    assert.match(report.system_state.workflow.full_suite_timeout_forecast_label || '', /Recommended full-suite command timeout/u);
+    assert.match(report.system_state.workflow.full_suite_timeout_forecast_label || '', /Recommended task test command timeout/u);
     assert.equal(report.system_state.workflow.task_reset_ready, false);
     assert.equal(report.system_state.scope_budget.status, 'error');
     assert.equal(report.system_state.scope_budget.evaluation.status, 'BLOCK');
@@ -2432,7 +2420,7 @@ test('buildReportDataContract reads latest full-suite pointer in System State', 
     assert.equal(report.system_state.workflow.full_suite_timeout_attempts_exhausted, true);
     assert.equal(report.system_state.workflow.full_suite_timeout_warning_only_continuation, true);
     assert.equal(report.system_state.workflow.full_suite_timeout_latest_warning, 'latest timeout warning');
-    assert.match(report.system_state.workflow.full_suite_timeout_forecast_label || '', /Recommended full-suite command timeout/u);
+    assert.match(report.system_state.workflow.full_suite_timeout_forecast_label || '', /Recommended task test command timeout/u);
 });
 
 test('buildReportTaskDetail exposes current full-suite pass duration and forecast', () => {

@@ -160,6 +160,14 @@ export interface ReviewOutputCorrectionArtifact {
     artifact_sha256?: string;
 }
 
+/** Legacy pending packages may still receive a response from their original reviewer. */
+export function hasPendingLegacyOriginalReviewerCorrection(artifact: ReviewOutputCorrectionArtifact): boolean {
+    return artifact.state === REVIEW_OUTPUT_CORRECTION_REQUIRED
+        && ['wait_for_original_reviewer', 'correction_only_invocation'].includes(artifact.recovery.selected_transport)
+        && !!artifact.transport_binding
+        && ['pending', 'stateless', 'not_applicable'].includes(artifact.transport_binding.session_availability);
+}
+
 export interface ReviewOutputMechanicalBindings {
     taskId: string;
     reviewType: string;
@@ -320,6 +328,8 @@ export function buildReviewOutputCorrectionHandoff(options: {
     reviewerIdentity: string;
     correctionArtifactPath?: string | null;
     correctionAttempt?: number;
+    /** Audit only: reproduce the instruction text that packages persisted before provider-agnostic correction carry. */
+    legacyInstructions?: boolean;
 }): ReviewOutputCorrectionHandoff {
     const launchInputArtifactPath = options.correctionArtifactPath
         ? normalizePath(options.correctionArtifactPath)
@@ -340,7 +350,9 @@ export function buildReviewOutputCorrectionHandoff(options: {
                 'Continue the named delegated reviewer with only ReviewerCorrectionInputArtifactPath. ' +
                 'The reviewer must apply the bound validator diagnostics, preserve any existing findings, and return exactly one corrected JSON object. ' +
                 'Keep the same reviewer session open until the result is accepted and its receipt is persisted; then close or release it. ' +
-                'Pipe the returned object to the navigator-provided record-review-result command.'
+                (options.legacyInstructions
+                    ? 'Pipe the returned object to the navigator-provided record-review-result command.'
+                    : 'Write the returned object to the original ReviewOutputPath and use the navigator-provided recording commands.')
         };
     }
     if (options.transport === 'api_conversation_continuation') {
@@ -351,7 +363,9 @@ export function buildReviewOutputCorrectionHandoff(options: {
             fork_context: null,
             instruction:
                 'Continue the bound provider conversation with only ReviewerCorrectionInputArtifactPath. ' +
-                'Return exactly one corrected JSON object preserving any existing findings, then pipe it to the navigator-provided record-review-result command. ' +
+                (options.legacyInstructions
+                    ? 'Return exactly one corrected JSON object preserving any existing findings, then pipe it to the navigator-provided record-review-result command. '
+                    : 'Return exactly one corrected JSON object preserving any existing findings, write it to the original ReviewOutputPath, then use the navigator-provided recording commands. ') +
                 'Keep the conversation available for correction until the result is accepted and its receipt is persisted.'
         };
     }
@@ -514,6 +528,57 @@ export function resolveReviewOutputCorrectionTransport(options: {
 }): { transport: ReviewOutputCorrectionTransport; reason: string; available: ReviewOutputCorrectionTransport[] } {
     const limit = options.maxCorrectionAttempts ?? DEFAULT_REVIEW_OUTPUT_CORRECTION_LIMIT;
     const available: ReviewOutputCorrectionTransport[] = [];
+    // The calling agent owns the reviewer relationship. A registry capability describes
+    // an integration, not whether that agent can return to its reviewer.
+    available.push('live_reviewer_continuation');
+    available.push('api_conversation_continuation');
+    if (options.capabilities.correction_only_invocation) available.push('correction_only_invocation');
+    available.push('full_reviewer_relaunch');
+    const forceReasons = (options.forceFullReviewReasons || []).map((reason) => reason.trim()).filter(Boolean);
+    if (forceReasons.length > 0) {
+        return { transport: 'full_reviewer_relaunch', reason: forceReasons.join(' '), available };
+    }
+    if (options.correctionAttempt > limit) {
+        return {
+            transport: 'full_reviewer_relaunch',
+            reason: `Correction recovery exhausted its bound of ${limit} attempt(s).`,
+            available
+        };
+    }
+    // An existing provider conversation can be continued even when it has no live
+    // reviewer session. This is still the same reviewer and requires the same receipt.
+    if (options.sessionAvailability === 'stateless') {
+        return { transport: 'api_conversation_continuation', reason: 'Continue the bound provider conversation.', available };
+    }
+    if (
+        !['closed', 'stateless'].includes(options.sessionAvailability || 'available')
+    ) {
+        return {
+            transport: 'live_reviewer_continuation',
+            reason: options.sessionAvailability === 'pending'
+                ? 'Ask the original reviewer to correct its report; authenticate the returned response.'
+                : 'The original delegated reviewer session is available.',
+            available
+        };
+    }
+    // A closed or unreachable reviewer cannot provide a correction to this launch.
+    // Historical API and correction-only packages remain readable.
+    return {
+        transport: 'full_reviewer_relaunch',
+        reason: 'The original reviewer correction transport is unavailable; repeat this review in FULL.',
+        available
+    };
+}
+
+/**
+ * The capability-gated transport choice that packages persisted before provider-agnostic correction recorded.
+ * Audit only: it lets a historical package re-derive its exact predecessor bytes. Never use it for routing.
+ */
+export function resolveLegacyReviewOutputCorrectionTransport(
+    options: Parameters<typeof resolveReviewOutputCorrectionTransport>[0]
+): ReturnType<typeof resolveReviewOutputCorrectionTransport> {
+    const limit = options.maxCorrectionAttempts ?? DEFAULT_REVIEW_OUTPUT_CORRECTION_LIMIT;
+    const available: ReviewOutputCorrectionTransport[] = [];
     if (options.capabilities.gate_normalization) available.push('gate_normalization');
     if (options.capabilities.live_reviewer_continuation) available.push('live_reviewer_continuation');
     if (options.capabilities.api_conversation_continuation) available.push('api_conversation_continuation');
@@ -550,7 +615,6 @@ export function resolveReviewOutputCorrectionTransport(options: {
     if (options.capabilities.api_conversation_continuation) {
         return { transport: 'api_conversation_continuation', reason: 'The provider supports bound conversation continuation.', available };
     }
-    // Preserve the old package format for historical audit. Navigation never launches this transport.
     if (options.findingsSemanticFingerprint !== null && options.capabilities.correction_only_invocation) {
         return { transport: 'correction_only_invocation', reason: 'Use one bounded correction-only invocation.', available };
     }
@@ -654,9 +718,7 @@ export function buildReviewOutputCorrectionArtifact(options: {
         correction_only_invocation: capabilities.correction_only_invocation
     };
     const sessionAvailability = options.sessionAvailability || (
-        capabilities.live_reviewer_continuation
-            ? 'pending'
-            : capabilities.api_conversation_continuation ? 'stateless' : 'not_applicable'
+        !capabilities.live_reviewer_continuation && capabilities.api_conversation_continuation ? 'stateless' : 'pending'
     );
     const recovery = resolveReviewOutputCorrectionTransport({
         diagnostics,
@@ -737,10 +799,9 @@ export function isProviderOwnedReviewOutputCorrectionSessionAttestationSource(va
     const normalized = String(value || '').trim().toLowerCase();
     return Boolean(normalized)
         && normalized !== REVIEW_OUTPUT_CORRECTION_FAIL_CLOSED_ATTESTATION_SOURCE
-        && !/^(?:unknown|n\/a|na|null|none|manual|mock|test|placeholder|<.*>)$/iu.test(normalized)
-        && /(?:followup|session|conversation|continuation|resume|spawn|subagent|task|tool|launch|run|invocation)/iu.test(
-            normalized
-        );
+        // The source must match the already authenticated original invocation; its
+        // spelling is not a provider capability or evidence of a continuation.
+        && !/^(?:unknown|n\/a|na|null|none|manual|mock|test|placeholder|garda_prepare_reviewer_launch|orchestrator_mock|<.*>)$/iu.test(normalized);
 }
 
 function assertProviderOwnedCorrectionSessionAttestationSource(value: string): string {
@@ -910,18 +971,15 @@ function buildReviewOutputCorrectionProviderContinuationAcceptance(
     const providerResponseEventSha256 = normalizeSha256(options.providerResponseEventSha256);
     const providerResponseSha256 = normalizeSha256(options.providerResponseSha256);
     const isLiveContinuation = selectedTransport === 'live_reviewer_continuation';
-    const providerCapability = isLiveContinuation
-        ? binding?.provider_capabilities.live_reviewer_continuation
-        : binding?.provider_capabilities.api_conversation_continuation;
     const expectedSessionAvailability: ReviewOutputCorrectionSessionAvailability = isLiveContinuation
         ? 'pending'
         : 'stateless';
+    const legacyOriginalContinuation = isLiveContinuation && hasPendingLegacyOriginalReviewerCorrection(options.artifact);
     if (
         options.artifact.state !== REVIEW_OUTPUT_CORRECTION_REQUIRED
-        || options.artifact.recovery.selected_transport !== selectedTransport
+        || (options.artifact.recovery.selected_transport !== selectedTransport && !legacyOriginalContinuation)
         || !binding
-        || binding.session_availability !== expectedSessionAvailability
-        || providerCapability !== true
+        || (binding.session_availability !== expectedSessionAvailability && !legacyOriginalContinuation)
     ) {
         throw new Error(
             `Provider correction acceptance requires a pending '${selectedTransport}' correction package.`
@@ -1375,14 +1433,6 @@ export function readReviewOutputCorrectionArtifact(artifactPath: string): {
             && (
                 artifact.transport_binding.session_availability
                     !== acceptedContinuationSessionAvailability
-                || (
-                    artifact.recovery.selected_transport === 'live_reviewer_continuation'
-                    && artifact.transport_binding.provider_capabilities.live_reviewer_continuation !== true
-                )
-                || (
-                    artifact.recovery.selected_transport === 'api_conversation_continuation'
-                    && artifact.transport_binding.provider_capabilities.api_conversation_continuation !== true
-                )
                 || !transportAttestation
                 || transportAttestation.reviewer_identity !== artifact.binding.reviewer_identity
                 || transportAttestation.provider_invocation_id
@@ -1528,6 +1578,10 @@ export function verifyCorrectedReviewOutput(options: {
     const transportBinding = options.artifact.transport_binding;
     const producer = options.producerAttestation;
     const invocationEvidence = options.producerInvocationEvidence;
+    const legacyOriginalContinuation = hasPendingLegacyOriginalReviewerCorrection(options.artifact)
+        && producer.producer_identity === binding.reviewer_identity;
+    const selectedTransport = legacyOriginalContinuation
+        ? 'live_reviewer_continuation' : options.artifact.recovery.selected_transport;
     if (binding.review_context_sha256 !== options.reviewContextSha256.toLowerCase()) {
         violations.push('Review context changed after correction was requested.');
     }
@@ -1543,7 +1597,7 @@ export function verifyCorrectedReviewOutput(options: {
     if (options.artifact.state !== REVIEW_OUTPUT_CORRECTION_REQUIRED) {
         violations.push('Review output correction is not in a pending correction state.');
     }
-    if (options.artifact.recovery.selected_transport === 'wait_for_original_reviewer') {
+    if (selectedTransport === 'wait_for_original_reviewer') {
         violations.push('The original reviewer continuation must be authenticated before accepting a correction.');
     }
     if (!transportBinding) {
@@ -1557,7 +1611,8 @@ export function verifyCorrectedReviewOutput(options: {
             violations.push('Correction transport provider capability evidence is invalid.');
         }
         if (
-            options.artifact.recovery.selected_transport === 'live_reviewer_continuation'
+            selectedTransport === 'live_reviewer_continuation'
+            && !legacyOriginalContinuation
             && !['pending', 'available'].includes(transportBinding.session_availability)
         ) {
             violations.push('Live reviewer continuation has invalid session availability state.');
@@ -1606,13 +1661,7 @@ export function verifyCorrectedReviewOutput(options: {
     if (!normalizeSha256(producer.provider_invocation_event_sha256)) {
         violations.push('Correction producer must reference provider-owned reviewer invocation evidence.');
     }
-    if (
-        !producer.attestation_source
-        || /^(?:garda_prepare_reviewer_launch|orchestrator_mock|manual|mock|test|placeholder)$/iu.test(
-            producer.attestation_source
-        )
-        || !/(?:spawn|subagent|task|tool|launch|run|invocation)/iu.test(producer.attestation_source)
-    ) {
+    if (!isProviderOwnedReviewOutputCorrectionSessionAttestationSource(producer.attestation_source)) {
         violations.push('Correction attestation source must be provider/controller-owned invocation evidence.');
     }
     if (
@@ -1647,7 +1696,7 @@ export function verifyCorrectedReviewOutput(options: {
     }
     if (
         ['live_reviewer_continuation', 'api_conversation_continuation'].includes(
-            options.artifact.recovery.selected_transport
+            selectedTransport
         )
         && producer.producer_identity !== binding.reviewer_identity
     ) {
@@ -1655,7 +1704,7 @@ export function verifyCorrectedReviewOutput(options: {
     }
     if (
         ['live_reviewer_continuation', 'api_conversation_continuation'].includes(
-            options.artifact.recovery.selected_transport
+            selectedTransport
         )
         && transportBinding?.provider_invocation_id
         && producer.provider_invocation_id !== transportBinding.provider_invocation_id
@@ -1664,7 +1713,7 @@ export function verifyCorrectedReviewOutput(options: {
     }
     if (
         ['live_reviewer_continuation', 'api_conversation_continuation'].includes(
-            options.artifact.recovery.selected_transport
+            selectedTransport
         )
         && (
             !invocationEvidence
@@ -1679,13 +1728,13 @@ export function verifyCorrectedReviewOutput(options: {
             'live_reviewer_continuation',
             'api_conversation_continuation',
             'correction_only_invocation'
-        ].includes(options.artifact.recovery.selected_transport)
+        ].includes(selectedTransport)
     ) {
         const correctedOutputSha256 = computeRawReviewOutputSha256(options.correctedOutput);
-        const expectedResponseEventType = options.artifact.recovery.selected_transport
+        const expectedResponseEventType = selectedTransport
             === 'live_reviewer_continuation'
             ? 'REVIEW_OUTPUT_CORRECTION_LIVE_CONTINUATION'
-            : options.artifact.recovery.selected_transport === 'api_conversation_continuation'
+            : selectedTransport === 'api_conversation_continuation'
                 ? 'REVIEW_OUTPUT_CORRECTION_API_CONTINUATION'
                 : 'REVIEW_OUTPUT_CORRECTION_INVOCATION_ATTESTED';
         if (
@@ -1696,7 +1745,7 @@ export function verifyCorrectedReviewOutput(options: {
             violations.push('Provider correction output lacks a provider-owned response receipt bound to its bytes.');
         }
     }
-    if (options.artifact.recovery.selected_transport === 'correction_only_invocation') {
+    if (selectedTransport === 'correction_only_invocation') {
         if (producer.producer_identity === binding.reviewer_identity) {
             violations.push('Correction-only invocation must use a fresh reviewer identity.');
         }
@@ -1730,7 +1779,7 @@ export function verifyCorrectedReviewOutput(options: {
         violations.push('The rejected output has a legacy redacted findings fingerprint; a fresh review is required.');
     }
     if (!binding.findings_semantic_fingerprint && !['live_reviewer_continuation', 'api_conversation_continuation']
-        .includes(options.artifact.recovery.selected_transport)) {
+        .includes(selectedTransport)) {
         violations.push(MISSING_FINDINGS_FINGERPRINT_REASON);
     }
     if (!correctedFingerprint) {
@@ -1772,7 +1821,10 @@ async function executeReviewOutputCorrectionWithAdapterUnlocked(options: {
             ? [options.artifact.recovery.reason]
             : []
     });
-    const transport = executableCorrectionTransport(selection.transport);
+    const selectedTransport = executableCorrectionTransport(selection.transport);
+    const transport = (selectedTransport === 'live_reviewer_continuation' && !options.adapter.continueReview)
+        || (selectedTransport === 'api_conversation_continuation' && !options.adapter.continueApiConversation)
+        ? 'full_reviewer_relaunch' : selectedTransport;
     const telemetryEvent = {
         task_id: options.artifact.task_id,
         review_type: options.artifact.review_type,

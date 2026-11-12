@@ -109,6 +109,11 @@ function normalizeNonEmptyPath(value: unknown): string | null {
     return normalized || null;
 }
 
+function receiptPathKey(value: unknown): string | null {
+    const normalized = normalizeNonEmptyPath(value);
+    return process.platform === 'win32' ? normalized?.toLowerCase() || null : normalized;
+}
+
 function normalizeNonNegativeInteger(value: unknown): number | null {
     return Number.isInteger(value) && Number(value) >= 0 ? Number(value) : null;
 }
@@ -300,7 +305,7 @@ function validateFollowUpSatisfaction(options: {
     assertEqual(violations, 'Review findings follow-up source validation status', sourceValidation?.status, 'accepted');
     assertEqual(violations, 'Review findings follow-up source validation accepted', sourceValidation?.accepted, true);
     const sourceReceipt = toPlainRecord(artifact.source_receipt);
-    const expectedReceiptPath = normalizePath(options.expectedReceiptPath || options.receiptPath);
+    const expectedReceiptPath = receiptPathKey(options.expectedReceiptPath || options.receiptPath);
     const expectedReceiptSha256 = normalizeHash(options.expectedReceiptSha256)
         || readReviewArtifactFileSha256(options.receiptPath);
     const materializationPolicy = toPlainRecord(artifact.materialization_policy);
@@ -312,7 +317,7 @@ function validateFollowUpSatisfaction(options: {
     const currentReusedReceiptMatches = authenticatedGroupedMode
         && options.reusedExistingReview
         && !!normalizeHash(sourceReceipt?.receipt_sha256)
-        && normalizeNonEmptyPath(sourceReceipt?.receipt_path) === normalizePath(options.receiptPath)
+        && receiptPathKey(sourceReceipt?.receipt_path) === receiptPathKey(options.receiptPath)
         && normalizeHash(sourceReceipt?.receipt_sha256) === readReviewArtifactFileSha256(options.receiptPath);
     const intermediateReceiptMatches = authenticatedGroupedMode
         && hasAuthenticatedIntermediateGroupedReceiptSource({
@@ -324,7 +329,7 @@ function validateFollowUpSatisfaction(options: {
             sourceReceiptPath: String(sourceReceipt?.receipt_path || ''), sourceReceiptSha256: normalizeHash(sourceReceipt?.receipt_sha256)
         });
     if (!currentReusedReceiptMatches && !intermediateReceiptMatches) {
-        assertEqual(violations, 'Review findings follow-up source receipt path', normalizeNonEmptyPath(sourceReceipt?.receipt_path), expectedReceiptPath);
+        assertEqual(violations, 'Review findings follow-up source receipt path', receiptPathKey(sourceReceipt?.receipt_path), expectedReceiptPath);
         assertEqual(violations, 'Review findings follow-up source receipt sha256', normalizeHash(sourceReceipt?.receipt_sha256), expectedReceiptSha256);
     }
     const summary = toPlainRecord(artifact.summary);

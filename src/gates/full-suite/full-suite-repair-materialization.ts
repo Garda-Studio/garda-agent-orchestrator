@@ -48,6 +48,7 @@ import {
 } from './full-suite-repair-contracts';
 import {
     isRepairQualifiedFullSuiteArtifact,
+    isBlockingOutOfScopeFullSuiteFailure,
     resolveFullSuiteRepairDecompositionState,
     sameRepairChildTaskIds
 } from './full-suite-repair-decomposition';
@@ -104,14 +105,18 @@ function readRepairTaskProposal(fullSuiteArtifactPath: string, parentTaskId: str
         return {
             proposal: null,
             violations: [
-                `Current full-suite artifact is not a repair-qualified exhausted timeout for ${parentTaskId}; `
-                + 'expected matching task_id, timed_out=true, timeout_blocker=true, attempts_exhausted=true, '
-                + 'and a structured repair_task_proposal.'
+                `Current full-suite artifact is not a repair-qualified failed validation or exhausted timeout for ${parentTaskId}; `
+                + 'expected matching task identity and a failed non-timeout run, or an exhausted blocking timeout '
+                + 'with a structured repair_task_proposal.'
             ]
         };
     }
     const timeoutPolicy = isPlainRecord(artifact?.timeout_policy) ? artifact.timeout_policy : null;
-    const proposal = isPlainRecord(timeoutPolicy?.repair_task_proposal)
+    const proposal = isBlockingOutOfScopeFullSuiteFailure(artifact) || (artifact?.status === 'FAILED' && artifact.timed_out !== true) ? {
+        suggested_task_id: `${parentTaskId}-F1`, title: 'Repair selected task test failures',
+        area: 'workflow/full-suite-repair',
+        rationale: 'Selected task validation must pass before DONE; a declared bounded repair child preserves parent WIP.'
+    } : isPlainRecord(timeoutPolicy?.repair_task_proposal)
         ? timeoutPolicy.repair_task_proposal
         : null;
     if (!proposal) {
@@ -242,13 +247,13 @@ export function readFullSuiteRepairTaskMaterializationEvidence(params: {
     ));
     if (
         !artifactChildTaskIdsWellFormed
-        || artifactChildTaskIds.length < 2
+        || artifactChildTaskIds.length < 1
         || new Set(artifactChildTaskIds).size !== artifactChildTaskIds.length
         || Object.prototype.hasOwnProperty.call(artifact, 'child_task_id')
     ) {
         return {
             materialized: false,
-            reason: 'full-suite repair artifact requires at least two unique child_task_ids and must not use child_task_id',
+            reason: 'full-suite repair artifact requires one or more unique child_task_ids and must not use child_task_id',
             artifact_path: normalizePath(artifactPath)
         };
     }
@@ -781,7 +786,7 @@ function materializeFullSuiteRepairTaskUnlocked(
                 repoRoot,
                 taskId: params.taskId,
                 status: 'BLOCKED',
-                action: 'Create a real multi-child repair decomposition before suspending parent WIP.',
+                action: 'Declare one meaningful linked repair task with independent Repair scope paths (more only for independent repairs), without asking the operator, then run the printed command to suspend parent WIP.',
                 reason: decomposition.violations.join(' '),
                 detailsPath: fullSuiteArtifactPath,
                 legacyLines: [
@@ -1027,7 +1032,7 @@ function materializeFullSuiteRepairTaskUnlocked(
             reviewsRoot,
             taskId: params.taskId,
             guardKind: 'full_suite_repair',
-            guardReason: 'Full-suite timeout blocker exhausted retry policy and requires multi-child repair scope.',
+            guardReason: `Full-suite blocker requires linked repair scope. ${proposal.rationale}`,
             rawGuardSummary: proposal.rationale,
             preflightPath,
             guardDetails: {
@@ -1128,7 +1133,7 @@ function materializeFullSuiteRepairTaskUnlocked(
             params.taskId,
             'FULL_SUITE_REPAIR_TASK_MATERIALIZED',
             'BLOCKED',
-            'Full-suite timeout repair handoff materialized and parent WIP suspended.',
+            'Full-suite repair handoff materialized and parent WIP suspended.',
             {
                 artifact_path: normalizePath(artifactPath),
                 artifact_sha256: sha256Text(`${JSON.stringify(materializationArtifact, null, 2)}\n`),
@@ -1155,7 +1160,7 @@ function materializeFullSuiteRepairTaskUnlocked(
                 taskId: params.taskId,
                 status: 'MATERIALIZED',
                 action: 'Continue parent routing through the repair children.',
-                reason: 'Full-suite timeout repair handoff materialized and parent WIP suspended.',
+                reason: 'Full-suite repair handoff materialized and parent WIP suspended.',
                 detailsPath: artifactPath,
                 detailsHint: 'Parent routing should continue via the repair children.',
                 legacyLines: [

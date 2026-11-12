@@ -164,7 +164,7 @@ function appendEvent(
         timestamp_utc: timestampUtc || new Date().toISOString(),
         details,
         integrity: {
-            schema_version: 1,
+            schema_version: previousIntegrity?.schema_version === 2 ? 2 : 1,
             task_sequence: taskSequence,
             prev_event_sha256: previousEventSha256,
             event_sha256: null
@@ -691,9 +691,9 @@ describe('gates/next-step decomposed parent routing', () => {
         assert.equal(result.commands.length, 1);
         assert.ok(result.commands[0].command.includes('next-step "T-502"'));
         assert.ok(result.reason.includes('T-500 -> T-502'));
-        assert.ok(result.reason.includes('Before entering the selected child task, inspect workflow-config.full_suite_validation.command against that child scope.'));
-        assert.ok(result.reason.includes('use the existing workflow set --full-suite-command route with required operator confirmation before enter-task-mode'));
-        assert.ok(result.reason.includes('leave an already-suitable command unchanged'));
+        assert.ok(result.reason.includes('Enter the selected child task and refresh its preflight, then use the task-scoped test-selection route for that child scope.'));
+        assert.ok(result.reason.includes('operator confirmation is required only when task_test_selection.require_operator_confirmation is enabled'));
+        assert.ok(result.reason.includes('Confirm an already-suitable command through the same task-scoped selection'));
         assert.ok(text.includes('Status: DECOMPOSED'));
         assert.ok(text.includes('NextGate: child-task'));
     });

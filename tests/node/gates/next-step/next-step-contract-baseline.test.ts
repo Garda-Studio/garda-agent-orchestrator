@@ -118,7 +118,7 @@ function appendEvent(
         timestamp_utc: timestampUtc,
         details,
         integrity: {
-            schema_version: 1,
+            schema_version: previousIntegrity?.schema_version === 2 ? 2 : 1,
             task_sequence: taskSequence,
             prev_event_sha256: typeof previousIntegrity?.event_sha256 === 'string'
                 ? previousIntegrity.event_sha256
@@ -160,7 +160,7 @@ function inflateTaskTimeline(repoRoot: string, taskId: string, minimumBytes: num
                 padding: 'x'.repeat(2048)
             },
             integrity: {
-                schema_version: 1,
+                schema_version: previousIntegrity?.schema_version === 2 ? 2 : 1,
                 task_sequence: taskSequence,
                 prev_event_sha256: previousHash,
                 event_sha256: null
@@ -1623,7 +1623,10 @@ describe('next-step refactor contract baseline', () => {
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
 
-        assert.equal(result.next_gate, 'load-rule-pack');
+        // An unparseable line stops every append, so the early integrity route stops before any activation.
+        assert.equal(result.next_gate, 'task-reset');
+        assert.match(result.reason, /unparseable line/u);
+        assert.match(result.commands[0]?.command || '', /gate task-reset --task-id "T-CONTRACT-1" --reopen --dry-run/u);
         assert.equal(result.optional_skill_selection?.timeline_invalid_json, true);
         assert.deepEqual(result.optional_skill_selection?.activated_skill_ids, []);
         assert.deepEqual(result.optional_skill_selection?.pending_activation_skill_ids, ['node-backend']);
@@ -1646,15 +1649,16 @@ describe('next-step refactor contract baseline', () => {
         const text = formatNextStepText(result);
 
         assert.equal(result.status, 'BLOCKED');
-        assert.equal(result.next_gate, 'task-events-summary');
+        // The early integrity route names the exact unparseable line and the operator repair before any activation.
+        assert.equal(result.next_gate, 'task-reset');
         assert.equal(result.optional_skill_selection?.timeline_invalid_json, true);
         assert.deepEqual(result.optional_skill_selection?.activated_skill_ids, []);
         assert.deepEqual(result.optional_skill_selection?.pending_activation_skill_ids, ['node-backend']);
-        assert.match(result.commands[0]?.command || '', /gate task-events-summary --task-id "T-CONTRACT-1" --as-json/u);
+        assert.match(result.commands[0]?.command || '', /gate task-reset --task-id "T-CONTRACT-1" --reopen --dry-run/u);
         assert.doesNotMatch(result.commands[0]?.command || '', /activate-optional-skill/u);
         assert.match(text, /^OptionalSkillTimelineInvalidJson: true$/mu);
-        assert.match(result.title, /Repair malformed task timeline/u);
-        assert.match(text, /^  Do: Inspect task timeline integrity$/mu);
+        assert.match(result.title, /remove unparseable task timeline lines/u);
+        assert.match(result.reason, /repair rebuild-indexes --confirm/u);
         assert.doesNotMatch(text, /^Title:/mu);
     });
 

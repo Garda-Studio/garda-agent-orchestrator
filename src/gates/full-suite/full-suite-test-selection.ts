@@ -2,13 +2,35 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { parseCommandChain } from '../../core/command-line';
 import { getClassificationConfig } from '../preflight/classify-change-config';
-import { matchAnyRegex } from '../../gate-runtime/text-utils';
+import { isTestScopePath, createTaskTestScopeMatcher } from '../../core/file-role-bindings';
+import { createInvocationReadMemoKey, memoizeInvocationRead } from '../../core/invocation-read-observation';
 
-/** Reject provable exclusions, not infer semantic coverage from a successful command. */
-export function getFullSuiteTestSelectionViolations(repoRoot: string, command: string, changedFiles: readonly string[]): string[] {
-    const patterns = getClassificationConfig(repoRoot).test_trigger_regexes;
-    const tests = changedFiles.map(file => file.replace(/\\/gu, '/'))
-        .filter(file => matchAnyRegex(file, patterns, { caseInsensitive: true }) && fs.existsSync(path.resolve(repoRoot, file)));
+const CHANGED_TEST_PATHS = createInvocationReadMemoKey<readonly string[]>('changed-test-paths');
+
+function isExistingDirectory(repoRoot: string, value: string): boolean {
+    try { return fs.statSync(path.resolve(repoRoot, value)).isDirectory(); } catch { return false; }
+}
+
+export function getChangedTestPaths(repoRoot: string, changedFiles: readonly string[], declaredTests: readonly string[] = []): readonly string[] {
+    const files = changedFiles.map(file => file.replace(/\\/gu, '/'));
+    return memoizeInvocationRead(CHANGED_TEST_PATHS, JSON.stringify([path.resolve(repoRoot), files, declaredTests]), () => {
+        const classification = getClassificationConfig(repoRoot);
+        const isTaskTest = createTaskTestScopeMatcher(classification.test_trigger_regexes, classification.file_roles, declaredTests);
+        return Object.freeze(files.filter(file => isTaskTest(file)
+            && fs.existsSync(path.resolve(repoRoot, file))));
+    }).value;
+}
+
+/** Legacy adapter observations. New task plans use the generic association contract.
+ * These observations may be shown to review, never substituted for process identity or semantics.
+ */
+export function getExcludedChangedTests(repoRoot: string, command: string, changedFiles: readonly string[]): string[] {
+    return getExcludedTestPaths(repoRoot, command, getChangedTestPaths(repoRoot, changedFiles));
+}
+
+/** Reuse an invocation's already classified, existing test paths without probing them again. */
+export function getExcludedTestPaths(repoRoot: string, command: string, tests: readonly string[]): string[] {
+    const classification = getClassificationConfig(repoRoot);
     if (!tests.length) return [];
     let tokens: string[];
     try { const chain = parseCommandChain(command); if (chain.length !== 1) return []; tokens = chain[0]; }
@@ -30,12 +52,28 @@ export function getFullSuiteTestSelectionViolations(repoRoot: string, command: s
         && (executable.startsWith('pytest') || tokens.includes('--test') || tokens.includes('pytest')))
         || /^(?:vitest|jest)(?:\.cmd|\.exe)?$/u.test(executable)) {
         const targets = tokens.slice(1).filter(token => !token.startsWith('-') && !token.includes('=')
-            && matchAnyRegex(token.split('::')[0], patterns, { caseInsensitive: true }))
+            && (isTestScopePath(token.split('::')[0], classification.test_trigger_regexes, classification.file_roles)
+                || isExistingDirectory(repoRoot, token)))
             .map(token => token.split('::')[0].replace(/\\/gu, '/').replace(/^\.\//u, ''));
         if (targets.length && targets.every(target => !/[*?\[\]{}]/u.test(target))) {
             excluded = tests.filter(file => !targets.some(target => file === target || file.startsWith(target.replace(/\/$/u, '') + '/')));
         }
     }
+    return excluded;
+}
+
+export function getFullSuiteTestSelectionViolations(repoRoot: string, command: string, changedFiles: readonly string[]): string[] {
+    const violations = formatFullSuiteTestSelectionViolations(getExcludedChangedTests(repoRoot, command, changedFiles));
+    try {
+        const tokens = parseCommandChain(command).flat();
+        if (tokens.some(token => /^(?:-D(?:skipTests|maven\.test\.skip|surefire\.skip|failsafe\.skip)(?:=(?!false$).*)?|--test-skip-pattern(?:=.*)?|--deselect(?:=.*)?)$/iu.test(token))) {
+            violations.push('The selected test command explicitly skips tests. Select a command that runs the task tests.');
+        }
+    } catch { /* The command contract reports invalid syntax. */ }
+    return violations;
+}
+
+export function formatFullSuiteTestSelectionViolations(excluded: readonly string[]): string[] {
     return excluded.length ? ['Configured test command explicitly excludes current changed tests: ' + excluded.join(', ')
         + '. Select current task tests through the audited workflow test-selection route (or an operator-approved project runner), refresh preflight, and rerun validation. Do not disable the test gate.'] : [];
 }

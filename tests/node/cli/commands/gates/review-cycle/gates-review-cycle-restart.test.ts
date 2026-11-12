@@ -2117,9 +2117,12 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
         ) as Record<string, unknown>;
         assert.equal(rejectedLaunchArtifact.attestation_state, 'launched');
         assert.equal(rejectedLaunchArtifact.launch_failure_stage, undefined);
+        // The calling agent first asks its own reviewer to correct the report; a FULL rerun is the executable fallback.
         const reportCorrectionRoute = resolveNextStep({ taskId, repoRoot });
-        assert.equal(reportCorrectionRoute.next_gate, 'restart-review-cycle', reportCorrectionRoute.reason);
-        assert.match(reportCorrectionRoute.reason, /cannot safely continue/u);
+        assert.equal(reportCorrectionRoute.next_gate, 'record-review-result', reportCorrectionRoute.reason);
+        assert.match(reportCorrectionRoute.reason, /Ask your reviewer to correct its report/u);
+        assert.match(reportCorrectionRoute.reason, /If your reviewer cannot be reached, launch a new FULL reviewer/u);
+        assert.match(reportCorrectionRoute.commands[1]?.command || '', /gate restart-review-cycle/u);
 
         const restartResult = await runRestartReviewCycleCommand({
             repoRoot,

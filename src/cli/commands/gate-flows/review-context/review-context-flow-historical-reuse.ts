@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import type { ReviewRemediationReviewContractValidationAuthority } from '../../../../gates/review-remediation/review-remediation-review-contract';
 import * as path from 'node:path';
 import { findLostReviewGateEvidence } from '../../../../gates/review/review-artifact-recovery';
 
@@ -246,6 +247,7 @@ function collectHistoricalReviewReuseCandidates(options: {
 }
 
 export async function tryReuseReviewEvidence(options: {
+    reviewExecutionValidationAuthority?: ReviewRemediationReviewContractValidationAuthority | null;
     repoRoot: string;
     taskId: string;
     reviewType: string;
@@ -253,6 +255,7 @@ export async function tryReuseReviewEvidence(options: {
     preflightPayload: Record<string, unknown>;
     reviewContextPath: string;
     previousReviewContextReuseSha256?: string | null;
+    previousReviewContextText?: string | null;
     timelineEventsSummary?: TimelineEventsSummaryResult | null;
     remediationPreservedScopeMismatchReason?: string | null;
     remediationFixBaseTreeStateSha256s?: readonly string[] | null;
@@ -414,6 +417,8 @@ export async function tryReuseReviewEvidence(options: {
             reviewType: options.reviewType,
             preflightPayload: options.preflightPayload,
             previousReviewContextReuseSha256: options.previousReviewContextReuseSha256,
+            previousReviewContextText: options.previousReviewContextText,
+            currentReviewContext,
             timelineEvents,
             latestCompilePassSequence,
             nonTestReviewScope,
@@ -439,6 +444,7 @@ export async function tryReuseReviewEvidence(options: {
             gateHelpers.joinOrchestratorPath(options.repoRoot, ''),
             options.taskId,
             () => materializeReusedReviewEvidence({
+                reviewExecutionValidationAuthority: options.reviewExecutionValidationAuthority,
                 repoRoot: options.repoRoot,
                 taskId: options.taskId,
                 reviewType: options.reviewType,

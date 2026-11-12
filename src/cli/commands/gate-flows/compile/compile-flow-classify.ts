@@ -4,10 +4,14 @@ import { splitGeneratedRuntimeControlPlaneArtifacts } from '../../../../gates/sh
 import { assertNoInstalledBundleScope } from '../../../../gates/protected-control-plane/installed-bundle-guard';
 import * as fs from 'node:fs';
 import { freezeProjectValidationAdmission } from '../../../../gates/project-validation/authority';
+import { loadDeclaredTaskTestSelection } from '../../../../gates/full-suite/task-full-suite-config';
+import { taskValidationRequiresSemanticReview } from '../../../../core/task-validation-plan';
+import { isTestScopePath } from '../../../../core/file-role-bindings';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isPlainRecord } from '../../../../core/records';
 import { readValidationFile } from '../../../../core/project-validation-identity';
+import { computeTaskCriteriaBinding } from '../../../../gates/review-context/review-context-task-criteria-binding';
 import { preflightSnapshotPath, readLostPreflightSnapshot, restoredPreflightText } from '../../../../gates/preflight/preflight-restoration';
 import { hasAuthenticatedZeroDiffAuditScope } from '../../../../gates/next-step/next-step-preflight-workspace-readiness';
 import {
@@ -454,6 +458,9 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
         : explicitChangedFilesProvided
         ? 'explicit_changed_files'
         : (options.useStaged ? (includeUntracked ? 'git_staged_plus_untracked' : 'git_staged_only') : 'git_auto');
+    const taskModeEvidenceForClassification = resolvedTaskId
+        ? getTaskModeEvidence(repoRoot, resolvedTaskId, resolvedTaskModePath)
+        : null;
     const ordinaryWorkspaceSnapshot = requestedSplitCheckpointRange
         ? null
         : getWorkspaceSnapshotCached(
@@ -503,9 +510,6 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
         workspaceSnapshot.detection_source,
         workspaceSnapshot.changed_files
     );
-    const taskModeEvidenceForClassification = resolvedTaskId
-        ? getTaskModeEvidence(repoRoot, resolvedTaskId, resolvedTaskModePath)
-        : null;
     const snapshotReviewTriggerPolicy = taskModeEvidenceForClassification?.evidence_status === 'PASS'
         && taskModeEvidenceForClassification.profile_policy_snapshot_status === 'PASS'
         && taskModeEvidenceForClassification.profile_policy_snapshot
@@ -518,8 +522,14 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
     const reviewExecutionPolicy = loadReviewExecutionPolicyConfig(repoRoot);
     const isSourceCheckout = gateHelpers.isOrchestratorSourceCheckout(repoRoot);
     const projectValidationAdmission = freezeProjectValidationAdmission(repoRoot);
+    const taskTestSelection = resolvedTaskId ? loadDeclaredTaskTestSelection(repoRoot, resolvedTaskId) : undefined;
+    const semanticTestReviewRequired = taskValidationRequiresSemanticReview(taskTestSelection?.validation_plan,
+        workspaceSnapshot.changed_files, classificationConfig.test_trigger_regexes);
+    const taskTestPaths = (taskTestSelection?.targets.map(target => target.path) ?? [])
+        .filter(file => !isTestScopePath(file, classificationConfig.test_trigger_regexes, classificationConfig.file_roles));
+    const declaredTestPaths = [...new Set([...projectValidationAdmission.declared_test_paths, ...taskTestPaths])];
     const result: ClassifyChangeResult = classifyChange({
-        declaredTestPaths: projectValidationAdmission.declared_test_paths,
+        declaredTestPaths,
         normalizedFiles: workspaceSnapshot.changed_files,
         repoRoot,
         isSourceCheckout,
@@ -539,6 +549,7 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
         reviewCapabilities,
         reviewExecutionPolicyMode: reviewExecutionPolicy.mode
     });
+    if (semanticTestReviewRequired) result.required_reviews.test = true;
     (result as unknown as Record<string, unknown>).authorized_files = authorizedFiles;
     const projectValidation = projectValidationAdmission.binding;
     if (projectValidation) (result as unknown as Record<string, unknown>).project_validation = projectValidation;
@@ -1208,6 +1219,7 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 legacyRequiredReviews: result.required_reviews,
                 codeReviewSafetyFloor: requiresCodeReviewSafetyFloor(result, effectiveTaskPolicy),
                 taskRequiredReviewIds: [...new Set([
+                    ...(semanticTestReviewRequired ? ['test'] : []),
                     ...result.task_required_review_declaration?.applied_reviews ?? [],
                     ...[...options.remediationRequiredReviewTypes ?? [],
                         ...collectRestartRequiredReviewTypes(orchestratorRoot, resolvedTaskId)]
@@ -1360,6 +1372,16 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                     // Older or unretainable preflights keep their existing recovery behavior.
                 }
             }
+            if (outputPath && outputSha256 === null) {
+                try {
+                    // Carry needs the actual classified bytes even for a custom output path or a
+                    // preflight too large for the optional recovery snapshot. Never hash replacement bytes.
+                    const current = readValidationFile(repoRoot,
+                        path.relative(repoRoot, outputPath).replace(/\\/gu, '/'), 8 * 1024 * 1024);
+                    if (current.bytes.toString('utf8') === `${JSON.stringify(result, null, 2)}\n`)
+                        outputSha256 = current.identity.sha256;
+                } catch { /* Unreadable or replaced output grants no historical carry authority. */ }
+            }
             const admittedPreflight = appendMandatoryTaskEvent(
                 orchestratorRoot,
                 resolvedTaskId,
@@ -1376,6 +1398,8 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                     changed_lines_total: result.metrics.changed_lines_total,
                     scope_sha256: result.metrics.scope_sha256,
                     scope_content_sha256: result.metrics.scope_content_sha256,
+                    task_criteria_sha256: computeTaskCriteriaBinding({ repoRoot, taskId: resolvedTaskId,
+                        preflight: result as unknown as Record<string, unknown> }).sha256,
                     code_changed: codeChanged,
                     required_reviews: result.required_reviews,
                     review_execution_policy: result.review_execution_policy ?? null,

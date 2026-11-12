@@ -5,6 +5,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { isolateTestRunnerEnvironment } from '../../process-environment-fixtures';
+import { withCurrentTaskTestSelectionFixture } from './task-test-selection-fixture';
 import { buildTaskModeArtifact } from '../../../../src/gates/task-mode';
 import { getCurrentWorkflowConfigFileHashes } from '../../../../src/gates/workflow-config/workflow-config-work';
 import { runCliWithCapturedOutput, writeCompilePassEvidence } from '../../cli/commands/gate-test-helpers';
@@ -18,6 +19,7 @@ import {
 const roots: string[] = [];
 const REJECTED = /run.marker.*(owner|occupied|changed)|EEXIST/iu;
 beforeEach((context) => (context as TestContext).after(isolateTestRunnerEnvironment()));
+beforeEach(withCurrentTaskTestSelectionFixture);
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 function fixture() {
     const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-run-marker-owner-'));

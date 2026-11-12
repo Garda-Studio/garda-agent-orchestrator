@@ -2,6 +2,8 @@ import { LOST_LAUNCH_CONTROL_RECOVERY } from '../../../../gates/review/review-ar
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { getTaskModeEvidence } from '../../../../gates/task-mode/task-mode';
+import { assertFreshReviewPolicyInputs } from '../../../../gates/required-reviews/required-reviews-check-contracts';
 import {
     buildReviewReceiptReviewerProvenance,
     assertReviewLifecycleGuard,
@@ -206,6 +208,9 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
 
     const repoRoot = normalizePathValue(options.repoRoot || '.');
     assertReviewLifecycleGuard(repoRoot, taskId, 'prepare-reviewer-launch', 'review_phase');
+    const taskMode = getTaskModeEvidence(repoRoot, taskId, String(options.taskModePath || ''));
+    if (taskMode.profile_policy_snapshot)
+        assertFreshReviewPolicyInputs(gateHelpers.joinOrchestratorPath(repoRoot, ''), taskMode.profile_policy_snapshot);
     const launchArtifactPath = resolveReviewerLaunchArtifactPathForWrite({
         repoRoot,
         taskId,

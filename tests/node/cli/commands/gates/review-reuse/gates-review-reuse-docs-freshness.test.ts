@@ -30,6 +30,8 @@ for (const schemaVersion of [3, 4] as const) {
                 assert.deepEqual(taskMode.profile_policy_snapshot.review_trigger_policy.test_path_regexes, ['(^|/)custom-specs/']);
             }
             const changedFiles = ['docs/usage.md'];
+            const frozenPathsConfigText = frozenCustomTests ? fs.readFileSync(
+                path.join(repoRoot, 'garda-agent-orchestrator/live/config/paths.json'), 'utf8') : '';
             if (includeTests) {
                 fs.writeFileSync(path.join(repoRoot, 'garda-agent-orchestrator/live/config/paths.json'), JSON.stringify({
                     runtime_roots: ['src/', 'tests/', 'custom-specs/']
@@ -66,6 +68,28 @@ for (const schemaVersion of [3, 4] as const) {
             try {
                 process.chdir(repoRoot);
                 process.exitCode = 0;
+                if (frozenCustomTests) {
+                    // The live paths.json no longer matches the frozen policy: fresh context preparation fails
+                    // closed until the drift is reverted (paths changes are not adoptable).
+                    const pathsConfigPath = path.join(repoRoot, 'garda-agent-orchestrator/live/config/paths.json');
+                    const errors: string[] = [];
+                    const originalConsoleError = console.error;
+                    console.error = (...args: unknown[]) => { errors.push(args.map(String).join(' ')); };
+                    try {
+                        await runCliMainWithHandling([
+                            'gate', 'build-review-context', '--review-type', 'code', '--depth', '2',
+                            '--preflight-path', preflightPath, '--output-path', contextPath, '--repo-root', repoRoot
+                        ]);
+                    } finally {
+                        console.error = originalConsoleError;
+                    }
+                    assert.notEqual(process.exitCode, 0);
+                    assert.match(errors.join('\n'), /Task profile policy inputs changed after preflight \(paths\)/u);
+                    assert.equal(readTaskTimelineEvents(repoRoot, taskId)
+                        .filter((event) => event.event_type === 'REVIEW_RECORDED').length, initialRecordedCount);
+                    fs.writeFileSync(pathsConfigPath, frozenPathsConfigText, 'utf8');
+                    process.exitCode = 0;
+                }
                 for (let attempt = 0; attempt < 2; attempt += 1) {
                     await runCliMainWithHandling([
                         'gate', 'build-review-context', '--review-type', 'code', '--depth', '2',

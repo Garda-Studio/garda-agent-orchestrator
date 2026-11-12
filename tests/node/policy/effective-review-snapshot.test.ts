@@ -41,6 +41,8 @@ import {
 import {
     REVIEW_CONTRACTS,
     readConfiguredReviewContracts,
+    readReviewPolicyAdoption,
+    readTaskProfilePolicyDrift,
     resolveExpectedReviewVerdicts,
     validatePreflightForReview
 } from '../../../src/gates/required-reviews/required-reviews-check-contracts';
@@ -287,7 +289,8 @@ function buildProfileActivityFixture(
 
 test('declared validation rejects missing or incapable mandatory semantic review lanes', () => {
     const resolve = resolveValidationSemanticReviewLanes;
-    assert.deepEqual(resolve(buildSnapshot(false, { legacyRequiredReviews: { code: true, test: true } })), ['code', 'test']);
+    assert.deepEqual(resolve(buildSnapshot(false, { legacyRequiredReviews: { code: true, test: true } })), ['test']);
+    assert.deepEqual(resolve(buildSnapshot(false, { legacyRequiredReviews: { code: true } })), ['code']);
     assert.deepEqual(resolve(buildProfileActivityFixture('test', true, true).snapshot), ['test']);
     assert.throws(() => resolve(buildProfileActivityFixture('test', true, false).snapshot), /capable.*mandatory/u);
     assert.throws(() => resolve(buildSnapshot(false, { legacyRequiredReviews: {} })), /capable.*mandatory/u);
@@ -298,6 +301,24 @@ test('declared validation rejects missing or incapable mandatory semantic review
     const forged = JSON.parse(JSON.stringify(explicit.snapshot));
     forged.required_reviews.test = true;
     assert.throws(() => resolve(forged), /snapshot/u);
+});
+
+test('semantic validation ownership follows frozen mandatory lanes without bypassing test capability', () => {
+    const resolve = resolveValidationSemanticReviewLanes;
+    const both = buildSnapshot(false, { legacyRequiredReviews: { code: true, test: true } });
+    const catalog = buildCatalog();
+    const profilePolicy = resolveProfileReviewCatalogPolicy('balanced', { test: true },
+        Object.fromEntries(catalog.review_types.map(lane => [lane.id, lane.id !== 'test'])) as ReviewCapabilitiesConfigMap,
+        catalog);
+    const incapableTest = buildEffectiveReviewSnapshot({
+        catalog, profilePolicy, profileSnapshotSha256: PROFILE_HASH,
+        legacyRequiredReviews: { code: true, test: true }, scopeCategory: 'code',
+        taskIntent: 'Review validation semantics', changedFiles: ['src/handler.ts'], taskTriggers: {}
+    });
+    assert.deepEqual(resolve(both), ['test']);
+    assert.throws(() => resolve(incapableTest), /capability disabled: test/u);
+    const optionalTest = buildSnapshot(false, { legacyRequiredReviews: { code: true, test: false } });
+    assert.deepEqual(resolve(optionalTest), ['code']);
 });
 
 test('validates required built-in lanes with disabled capabilities through frozen reconstruction', () => {
@@ -1226,6 +1247,8 @@ test('downstream routing preserves frozen policy across non-routing profile drif
         fs.appendFileSync(path.join(configDir, 'profiles.json'), '\n', 'utf8');
 
         assert.deepEqual(validatePreflightForReview(preflightPath, 'T-729-3').errors, []);
+        assert.equal(readTaskProfilePolicyDrift(bundleRoot, frozenProfileSnapshot), null,
+            'non-routing profile bytes are not a review-policy change');
 
         const profilesPath = path.join(configDir, 'profiles.json');
         const profiles = JSON.parse(fs.readFileSync(profilesPath, 'utf8')) as Record<string, any>;
@@ -1235,6 +1258,21 @@ test('downstream routing preserves frozen policy across non-routing profile drif
         assert.ok(validatePreflightForReview(preflightPath, 'T-729-3').errors.some(
             (error) => /profile policy inputs changed after preflight \(review lane policy\)/iu.test(error)
         ));
+        // Operator-approved re-entry checks the same drift the refusal reports before adopting the change.
+        assert.equal(readTaskProfilePolicyDrift(bundleRoot, frozenProfileSnapshot), 'review lane policy');
+        const adoption = readReviewPolicyAdoption(bundleRoot, frozenProfileSnapshot);
+        assert.ok(adoption.laneChanges.some((change) => /^code: .* -> false$/u.test(change)), adoption.laneChanges.join('; '));
+        // The code lane is a safety floor here, so it stays active and no `active code` change is reported.
+        assert.equal(adoption.laneChanges.some((change) => change.startsWith('active code: ')),
+            frozenProfileSnapshot.review_lane_selection.effective_review_policy.code
+                !== adoption.snapshot?.review_lane_selection.effective_review_policy.code);
+        assert.deepEqual(adoption.unadoptableChanges, []);
+
+        // A workflow-config edit riding along with the lane change would rebind later gates' trusted config hash.
+        const workflowConfigPath = path.join(configDir, 'workflow-config.json');
+        const workflowConfig = JSON.parse(fs.readFileSync(workflowConfigPath, 'utf8')) as Record<string, unknown>;
+        fs.writeFileSync(workflowConfigPath, `${JSON.stringify({ ...workflowConfig, synthetic_drift_probe: true }, null, 2)}\n`, 'utf8');
+        assert.ok(readReviewPolicyAdoption(bundleRoot, frozenProfileSnapshot).unadoptableChanges.includes('config_hashes.workflow_config'));
     } finally {
         fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

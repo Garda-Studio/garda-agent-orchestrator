@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
     compileReviewDependencyGraph,
     getReviewDependencyTimelineOrderViolations,
+    isDownstreamReviewPhaseOrderValid,
     isEvidenceOnlyPreservedReviewOrderValid,
     type ReviewDependencyTimelineEventLike
 } from '../../../src/core/review-dependency-graph';
@@ -145,4 +146,74 @@ test('a freshly relaunched review uses its authenticated delegation for order af
         const copy = structuredClone(events); mutate(copy);
         assert.equal(valid(copy), false, label);
     }
+});
+
+// An evidence-only restart repeats the upstream lane while the downstream lane, prepared earlier, has not finished.
+// Both review gates judge its pre-restart phase with the same shared rule.
+function restartedUpstreamEvents(): ReviewDependencyTimelineEventLike[] {
+    const binding = { review_type: 'test', reviewer_identity: 'agent:test', review_context_sha256: hash('b'), review_tree_state_sha256: hash('e'),
+        reviewer_launch_attempt_id: 'attempt-test', provider_invocation_id: 'provider-test' };
+    const orchestrator = (entry: ReviewDependencyTimelineEventLike) => { entry.actor = 'orchestrator'; entry.outcome = 'INFO'; return entry; };
+    return [
+        event('COMPILE_GATE_PASSED', 1),
+        event('REVIEW_RECORDED', 2, { review_type: 'code', review_tree_state_sha256: hash('e'), preflight_sha256: hash('f') }),
+        event('REVIEW_PHASE_STARTED', 3, { review_type: 'test' }),
+        event('REVIEW_CYCLE_RESTARTED', 4, { task_id: taskId, event_type: 'REVIEW_CYCLE_RESTARTED', status: 'PASSED',
+            detection_source: 'review_evidence_only', detected_changed_files_count: 0, preflight_sha256: hash('f'),
+            invalidated_review_types: ['code'], preserved_review_types: [] }),
+        event('REVIEW_RECORDED', 5, { review_type: 'code', review_tree_state_sha256: hash('e'), preflight_sha256: hash('f') }),
+        orchestrator(event('REVIEWER_DELEGATION_ROUTED', 6, binding)),
+        orchestrator(event('REVIEWER_DELEGATION_STARTED', 7, binding)),
+        orchestrator(event('REVIEWER_LAUNCH_COMPLETED', 8, { ...binding, reviewer_launch_artifact_sha256: hash('d') })),
+        orchestrator(event('REVIEWER_INVOCATION_ATTESTED', 9, { ...binding, reviewer_launch_artifact_sha256: hash('d') })),
+        event('REVIEW_RECORDED', 10, { ...binding, preflight_sha256: hash('f'), receipt_sha256: hash('c'),
+            reviewer_provenance: { event_sha256: hash('9'), task_sequence: 9 } })
+    ];
+}
+const sharedValid = (events: ReviewDependencyTimelineEventLike[], verified = true) => isDownstreamReviewPhaseOrderValid({
+    events, downstreamReviewId: 'test', upstreamReviewId: 'code', downstreamPhaseSequence: 3, isVerifiedTimeline: () => verified });
+
+test('a downstream review started after the repeated upstream result keeps its pre-restart phase valid in both gates', () => {
+    const events = restartedUpstreamEvents();
+    assert.equal(sharedValid(events), true);
+    assert.deepEqual(getReviewDependencyTimelineOrderViolations(graph, events, { verifiedTimeline: true }), []);
+    // The review gate no longer accepts this phase by omission: an unverified timeline is refused like completion does.
+    assert.equal(sharedValid(events, false), false);
+    assert.equal(getReviewDependencyTimelineOrderViolations(graph, events)[0]?.code, 'downstream_started_early');
+    for (const [label, mutate] of [
+        ['routed before the repeated upstream', (copy: ReviewDependencyTimelineEventLike[]) => { copy[5].sequence = 4.5; }],
+        ['downstream invalidated too', (copy: ReviewDependencyTimelineEventLike[]) => { copy[3].details!.invalidated_review_types = ['code', 'test']; }],
+        ['changed workspace', (copy: ReviewDependencyTimelineEventLike[]) => { copy[3].details!.detected_changed_files_count = 1; }],
+        ['forged restart', (copy: ReviewDependencyTimelineEventLike[]) => { copy[3].actor = 'user'; }],
+        ['different reviewed tree', (copy: ReviewDependencyTimelineEventLike[]) => { copy[4].details!.review_tree_state_sha256 = hash('c'); }],
+        ['wrong invocation', (copy: ReviewDependencyTimelineEventLike[]) => { copy[9].details!.reviewer_provenance = { event_sha256: hash('c') }; }],
+        ['wrong invocation sequence', (copy: ReviewDependencyTimelineEventLike[]) => { copy[9].details!.reviewer_provenance = { event_sha256: hash('9'), task_sequence: 8 }; }],
+        ['wrong attempt', (copy: ReviewDependencyTimelineEventLike[]) => { copy[8].details!.reviewer_launch_attempt_id = 'different'; }],
+        ['wrong provider', (copy: ReviewDependencyTimelineEventLike[]) => { copy[8].details!.provider_invocation_id = 'different'; }],
+        ['wrong launch artifact', (copy: ReviewDependencyTimelineEventLike[]) => { copy[7].details!.reviewer_launch_artifact_sha256 = hash('c'); }],
+        ['no completion', (copy: ReviewDependencyTimelineEventLike[]) => { copy.splice(7, 1); }],
+        ['duplicate delegation', (copy: ReviewDependencyTimelineEventLike[]) => { copy.push({ ...copy[6], sequence: 11 }); }],
+        ['failed original upstream', (copy: ReviewDependencyTimelineEventLike[]) => { copy[1].details!.verdict = 'fail'; }],
+        ['later compile', (copy: ReviewDependencyTimelineEventLike[]) => { copy.push(event('COMPILE_GATE_PASSED', 11)); }]
+    ] as const) {
+        const copy = structuredClone(restartedUpstreamEvents()); mutate(copy);
+        assert.equal(sharedValid(copy), false, label);
+    }
+});
+
+test('reuse never excuses an early phase using a failed or previous-cycle upstream record', () => {
+    for (const previous of [event('REVIEW_RECORDED', 2, { review_type: 'code', verdict: 'fail' }),
+        event('REVIEW_RECORDED', 0, { review_type: 'code' })]) {
+        const events = [previous, event('COMPILE_GATE_PASSED', 1), event('REVIEW_PHASE_STARTED', 3, { review_type: 'test' }),
+            event('REVIEW_RECORDED', 4, { review_type: 'code', reused_existing_review: true })];
+        assert.equal(sharedValid(events), false);
+        assert.equal(getReviewDependencyTimelineOrderViolations(graph, events, { verifiedTimeline: true })[0]?.code,
+            'downstream_started_early');
+    }
+});
+
+test('without a restart the shared rule keeps refusing a downstream phase that started before its upstream result', () => {
+    const events = restartedUpstreamEvents().filter(entry => entry.event_type !== 'REVIEW_CYCLE_RESTARTED');
+    assert.equal(sharedValid(events), false);
+    assert.equal(getReviewDependencyTimelineOrderViolations(graph, events, { verifiedTimeline: true })[0]?.code, 'downstream_started_early');
 });

@@ -34,9 +34,19 @@ export function walkNonGitWorkspaceFingerprint(root: string): string {
 /** Metadata events and changing command hashes cannot make an unchanged multi-gate cycle look like progress. */
 export class WalkProgressGuard {
     private readonly visits = new Map<string, number>();
+    private readonly policyEpochs = new Map<string, string>();
+    private readonly adoptedPolicies = new Set<string>();
     constructor(private readonly limit = 3) {}
-    observe(workspace: string, gate: string | null, lane: string, action: string, taskId = ''): boolean {
-        const key = JSON.stringify([taskId, workspace, gate, lane, action]);
+    /** A successful operator-approved policy adoption requires a fresh startup/checklist cycle, even on unchanged code. */
+    adoptReviewPolicy(taskId: string, digest: string): void {
+        if (!/^[a-f0-9]{64}$/u.test(digest)) throw new Error('Progress boundary requires an approved policy digest');
+        const key = JSON.stringify([taskId, digest]);
+        if (this.adoptedPolicies.has(key)) return;
+        this.adoptedPolicies.add(key);
+        this.policyEpochs.set(taskId, digest);
+    }
+    observe(workspace: string, gate: string | null, lane: string, action: string, taskId = '', classification = ''): boolean {
+        const key = JSON.stringify([taskId, this.policyEpochs.get(taskId), workspace, classification, gate, lane, action]);
         const count = (this.visits.get(key) ?? 0) + 1;
         this.visits.set(key, count);
         return count > this.limit;

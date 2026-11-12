@@ -327,10 +327,7 @@ function quoteReviewerLaunchCommandValue(value: string): string {
 }
 
 function quoteRecordReviewResultCommandValue(value: string): string {
-    const normalizedValue = value.replace(/\\/g, '/');
-    return normalizedValue.includes("'")
-        ? quoteCommandValue(normalizedValue)
-        : `'${normalizedValue}'`;
+    return quoteCommandValue(value.replace(/\\/g, '/'));
 }
 
 function toRepoRelativeCommandPath(repoRoot: string, artifactPath: string): string {
@@ -530,7 +527,7 @@ export function buildCopyPasteReviewerLaunchPrompt(options: ReviewerLaunchPrompt
         `Repository: ${options.repoRoot}`,
         ...[compactGuidance(options.repoRoot, options.taskId || '', true)].filter(Boolean),
         'Reviewer-only boundary: you are not the main orchestrating agent for TASK.md.',
-        'Do not run Garda workflow/navigation/validation gates such as next-step, classify-change, compile-gate, full-suite-validation, build-review-context, record-review-routing, prepare-reviewer-launch, record-reviewer-delegation-started, complete-reviewer-launch, record-review-invocation, or record-review-result.',
+        'Do not run Garda workflow gates or record results. The required read-only record-review-result --check-only command below is the sole exception.',
         'Do not launch another reviewer or subagent, and do not modify reviewer launch/control artifacts, task events, preflight artifacts, review context artifacts, receipts, TASK.md, or project memory.',
         'Only read the artifacts named in this handoff and write the completed review JSON to the single ReviewOutputPath when file writing is available.'
     ];
@@ -551,7 +548,7 @@ export function buildCopyPasteReviewerLaunchPrompt(options: ReviewerLaunchPrompt
         `EvidenceManifestSha256: ${options.evidenceManifestSha256}`,
         `Fill OutputTemplatePath exactly, preserving the required JSON object shape: ${options.outputTemplatePath}`,
         `OutputTemplateSha256: ${options.outputTemplateSha256}`,
-        'Required JSON fields: schema_version, task_id, review_type, review_context_sha256, tree_state_sha256, validation_notes, coverage_ledger, findings, residual_risks, reviewer_notes.',
+        'Required JSON fields: schema_version, task_id, review_type, review_context_sha256, tree_state_sha256, validation_notes, coverage_ledger, review_execution, findings, residual_risks, reviewer_notes.',
         `Required JSON binding values: task_id=${options.taskId || '<task-id>'}; review_type=${options.reviewType}; review_context_sha256=${options.reviewContextSha256 || '<review-context-sha256>'}; tree_state_sha256=${options.reviewTreeStateSha256 || '<tree-state-sha256>'}.`,
         ...(options.reviewExecutionBindings
             ? [`Required review execution binding: mode=${options.reviewExecutionBindings.review_execution_mode}; contract_sha256=${options.reviewExecutionBindings.review_execution_contract_sha256}; full_scope_sha256=${options.reviewExecutionBindings.review_execution_full_scope_sha256}; complete_scope_lineage_sha256=${options.reviewExecutionBindings.review_execution_complete_scope_lineage_sha256}; finding_reconciliation_sha256=${options.reviewExecutionBindings.review_execution_finding_reconciliation_sha256}.`]
@@ -561,8 +558,10 @@ export function buildCopyPasteReviewerLaunchPrompt(options: ReviewerLaunchPrompt
         'Do not include review verdict, PASS/FAIL, status, downstream disposition, profile strictness, or remediation policy fields.',
         ...buildExhaustiveReviewContractLines(),
         ...buildReviewerFocusedSelfValidationContractLines(),
-        `Write the final review report to ReviewOutputPath when file writing is available, or return the filled report in your final response: ${options.reviewOutputPath}`,
-        'Do not replace the required JSON object with a summary sentence. After writing or returning that one object, stop immediately.',
+        `Write the draft review JSON to ReviewOutputPath: ${options.reviewOutputPath}`,
+        `Required last step, from the repository root: ${buildReviewerHandoffCliPrefix(options.repoRoot)} gate record-review-result --check-only --task-id ${quoteRecordReviewResultCommandValue(options.taskId || '<task-id>')} --review-type ${quoteRecordReviewResultCommandValue(options.reviewType)} --review-output-path ${quoteRecordReviewResultCommandValue(toRepoRelativeCommandPath(options.repoRoot, options.reviewOutputPath))} --repo-root "."`,
+        'This check is read-only. Fix every diagnostic and rerun it until it passes; only then return the same JSON object. It does not record the review.',
+        'Do not replace the required JSON object with a summary sentence.',
         ...buildReviewerTerminalContractLines()
     );
     return lines.join('\n');
@@ -616,11 +615,11 @@ export function buildReviewerLaunchInputHandoffArtifact(
             'Act as the delegated reviewer named by this artifact.',
             'You are not the main orchestrating agent for TASK.md.',
             'Do not launch another reviewer or subagent.',
-            'Do not run Garda workflow/navigation/validation gates such as next-step, classify-change, compile-gate, full-suite-validation, build-review-context, record-review-routing, prepare-reviewer-launch, record-reviewer-delegation-started, complete-reviewer-launch, record-review-invocation, or record-review-result.',
+            'Do not run Garda workflow gates or record results. The required read-only record-review-result --check-only command in the launch prompt is the sole exception.',
             'Do not modify reviewer launch/control artifacts, task events, preflight artifacts, review context artifacts, receipts, TASK.md, or project memory.',
             'Only read the artifacts named in this handoff.',
             ...buildReviewerFocusedSelfValidationContractLines().map((line) => line.replace(/^- /u, '')),
-            'Write the completed review report to review_output_path when file writing is available, or return it in the final response, then stop immediately.',
+            'Write the completed review report to review_output_path, run the required read-only self-check from the launch prompt, and return the same JSON only after the check passes.',
             ...buildReviewerTerminalContractLines().map((line) => line.replace(/^- /u, ''))
         ],
         local_trust_boundary: options.localTrustBoundary

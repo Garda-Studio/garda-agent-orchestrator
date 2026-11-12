@@ -4,8 +4,10 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { isolateTestRunnerEnvironment } from '../../process-environment-fixtures';
+import { withCurrentTaskTestSelectionFixture } from './task-test-selection-fixture';
 
 beforeEach((context) => (context as TestContext).after(isolateTestRunnerEnvironment()));
+beforeEach(withCurrentTaskTestSelectionFixture);
 
 import { EXIT_GATE_FAILURE } from '../../../../src/cli/exit-codes';
 import { UNCONFIGURED_FULL_SUITE_VALIDATION_COMMAND } from '../../../../src/core/constants';
@@ -407,7 +409,7 @@ describe('gates/full-suite-validation', () => {
             assert.equal(artifact.status, 'PASSED');
             assert.deepEqual(artifact.command_provenance, {
                 schema_version: 1,
-                source: 'workflow_config.full_suite_validation.command',
+                source: 'task_scoped_test_selection',
                 execution_mode: 'DIRECT_ARGV',
                 validation_status: 'PASSED',
                 rejection_reason: null,
@@ -957,7 +959,7 @@ describe('gates/full-suite-validation', () => {
             fs.rmSync(tempDir, { recursive: true, force: true });
         });
 
-        it('rejects compound shell syntax before launch and records command provenance', async () => {
+        it('rejects shell pipes before launch and records command provenance', async () => {
             const repoRoot = path.resolve(process.cwd());
             const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-fsv-cli-compound-command-'));
             const configDir = path.join(tempDir, 'garda-agent-orchestrator', 'live', 'config');
@@ -975,7 +977,7 @@ describe('gates/full-suite-validation', () => {
             const command = [
                 `"${process.execPath.replace(/\\/g, '/')}"`,
                 `"${firstScript.replace(/\\/g, '/')}"`,
-                '&&',
+                '|',
                 `"${process.execPath.replace(/\\/g, '/')}"`,
                 `"${secondScript.replace(/\\/g, '/')}"`
             ].join(' ');
@@ -1013,11 +1015,11 @@ describe('gates/full-suite-validation', () => {
             assert.equal(artifact.exit_code, null);
             assert.deepEqual(artifact.command_provenance, {
                 schema_version: 1,
-                source: 'workflow_config.full_suite_validation.command',
+                source: 'task_scoped_test_selection',
                 execution_mode: 'DIRECT_ARGV',
                 validation_status: 'REJECTED',
                 rejection_reason: 'SHELL_CONTROL_OPERATOR',
-                detected_syntax: '&&'
+                detected_syntax: '|'
             });
             assert.ok(artifact.violations.some((line: string) => line.includes('source-file runner or trusted wrapper script')));
             fs.rmSync(tempDir, { recursive: true, force: true });

@@ -1,3 +1,4 @@
+import { selectConfiguredTaskTests, runFullSuiteValidationWithSelection as runFullSuiteValidationCommand } from '../task-test-selection-fixtures';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -20,7 +21,6 @@ import {
     runCompileGateCommand,
     runDocImpactGateCommand,
     runEnterTaskModeCommand,
-    runFullSuiteValidationCommand,
     runHandshakeDiagnosticsCommand,
     runLoadRulePackCommand,
     runProjectMemoryImpactCommand,
@@ -542,6 +542,8 @@ test('orchestration happy path reaches DONE from setup through task audit', { co
             emitMetrics: false
         }), 'compile-gate');
 
+        assertNextGate(workspaceRoot, 'task-test-selection');
+        selectConfiguredTaskTests(workspaceRoot, TASK_ID);
         assertNextGate(workspaceRoot, 'full-suite-validation');
         assertGatePassed(await runFullSuiteValidationCommand({
             repoRoot: workspaceRoot,

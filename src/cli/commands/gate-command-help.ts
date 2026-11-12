@@ -8,7 +8,7 @@ import {
 } from '../../core/constants';
 import { isOrchestratorSourceCheckout } from '../../gates/shared/helpers';
 import { REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE } from '../../gates/review-remediation/review-remediation-impact-template';
-import { bold, cyan, dim, green, styleHelpCommandLine } from './cli-format-output';
+import { bold, cyan, dim, green } from './cli-colors';
 
 interface GateHelpEntry {
     summary: string;
@@ -163,8 +163,8 @@ function buildPreflightGateHelpEntries(
         },
         'enter-task-mode': {
             ...createSingleUsageEntry(
-                'Enter explicit task mode before any implementation, with runtime identity pinned through explicit provider selection; omit --requested-depth to use the selected task profile depth, or pass it as an explicit operator override. If unfinished tasks own this worktree, ask the operator before using repeated --allow-active-task <id> with --operator-confirmed yes, --operator-confirmed-at-utc, and an explicit --planned-changed-file scope. The approval is task-specific and reused by later gates.',
-                `${cliPrefix} gate enter-task-mode --task-id "${TASK_ID_PLACEHOLDER}" --entry-mode "EXPLICIT_TASK_EXECUTION" [--requested-depth "<1|2|3>"] --task-summary "<task summary>" --provider "<provider>" [--routed-to "<provider-bridge-or-entrypoint>"] [--start-banner "<repo-owned-marker>"] [--orchestrator-work] [--workflow-config-work] [--upgrade-existing-task-mode] [--allow-active-task "<unfinished-task-id>" ...] [--planned-changed-file "<task-owned-file>" ...] [--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"] --repo-root "."`,
+                'Enter explicit task mode before any implementation, with runtime identity pinned through explicit provider selection; omit --requested-depth to use the selected task profile depth, or pass it as an explicit operator override. If unfinished tasks own this worktree, ask the operator before using repeated --allow-active-task <id> with --operator-confirmed yes, --operator-confirmed-at-utc, and an explicit --planned-changed-file scope. The approval is task-specific and reused by later gates. The review policy frozen at first entry stays for the task; after the operator approves a changed review policy, re-enter with --adopt-changed-review-policy "<policy digest the navigator showed>" and the same fresh operator confirmation.',
+                `${cliPrefix} gate enter-task-mode --task-id "${TASK_ID_PLACEHOLDER}" --entry-mode "EXPLICIT_TASK_EXECUTION" [--requested-depth "<1|2|3>"] --task-summary "<task summary>" --provider "<provider>" [--routed-to "<provider-bridge-or-entrypoint>"] [--start-banner "<repo-owned-marker>"] [--orchestrator-work] [--workflow-config-work] [--upgrade-existing-task-mode] [--adopt-changed-review-policy "<policy-digest>"] [--allow-active-task "<unfinished-task-id>" ...] [--planned-changed-file "<task-owned-file>" ...] [--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"] --repo-root "."`,
                 true
             )
         },
@@ -279,7 +279,7 @@ function buildPreflightGateHelpEntries(
         },
         'quality-checklist': {
             ...createGateHelpEntry(
-                'Record the configured optional quality checklist as machine-readable advisory gate evidence; answers input must include one answer object per active rule for the current preflight scope. Prefer --answers-path or --answers-stdin for PowerShell-safe JSON input. The navigator materializes or refreshes the bound --answers-path for the active preflight questions before printing this command. Use ACTION_REQUIRED only for follow-up the implementation agent should address before compile/review/full-suite; this gate never replaces reviewer receipts.',
+                'Record the configured optional quality checklist as machine-readable advisory gate evidence; answers input must include one answer object per active rule for the current preflight scope. Prefer --answers-path or --answers-stdin for PowerShell-safe JSON input. The navigator materializes or refreshes the bound --answers-path for the active preflight questions before printing this command. Use ACTION_REQUIRED only for follow-up the implementation agent should address before compile/review/task tests; this gate never replaces reviewer receipts.',
                 [
                     `${cliPrefix} gate quality-checklist --task-id "${TASK_ID_PLACEHOLDER}" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --answers-path "${buildBundleRelativePath(bundleName, `runtime/tmp/${TASK_ID_PLACEHOLDER}-quality-checklist-answers.json`)}" --repo-root "."`,
                     `Get-Content -Raw -LiteralPath "${buildBundleRelativePath(bundleName, `runtime/tmp/${TASK_ID_PLACEHOLDER}-quality-checklist-answers.json`)}" | ${cliPrefix} gate quality-checklist --task-id "${TASK_ID_PLACEHOLDER}" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --answers-stdin --repo-root "."`,
@@ -290,7 +290,7 @@ function buildPreflightGateHelpEntries(
         },
         'run-intermediate-command': {
             ...createGateHelpEntry(
-                'Run an opt-in auditable intermediate validation command with full raw output artifact and compact visible output. --timeout-ms overrides the default 120000 ms command timeout for slow runs such as cold container pulls.--expect-failure requires explicit operator approval before adding the exact TASK.md Notes marker "Test-first: expected-red", a current test-only preflight, and a focused changed test; changing that test invalidates its RED. Record fresh RED for current test bytes if still reproducible, or with operator approval remove the marker and continue ordinary tests, compile, full suite and every required review without task-reset. A real nonzero test exit is recorded as successful expected-red evidence, while timeout, cancellation, or an unexpected pass fails closed.',
+                'Run an opt-in auditable intermediate validation command with full raw output artifact and compact visible output. --timeout-ms overrides the default 120000 ms command timeout for slow runs such as cold container pulls.--expect-failure requires explicit operator approval before adding the exact TASK.md Notes marker "Test-first: expected-red", a current test-only preflight, and a focused changed test; changing that test invalidates its RED. Record fresh RED for current test bytes if still reproducible, or with operator approval remove the marker and continue ordinary tests, compile, task tests and every required review without task-reset. A real nonzero test exit is recorded as successful expected-red evidence, while timeout, cancellation, or an unexpected pass fails closed.',
                 [
                     `${cliPrefix} gate run-intermediate-command --task-id "${TASK_ID_PLACEHOLDER}" --command-source targeted-test --command "<validation command producing reports/result.xml>" --report-file '{"path":"reports/result.xml","max_bytes":1048576}' --repo-root "."`,
                     `${cliPrefix} gate run-intermediate-command --task-id "${TASK_ID_PLACEHOLDER}" --command-source "<targeted-test|typecheck|validation|node-test>" --command "<validation command>" [--selected-case '{"source":"<test file>","case_id":"<case>","selector":"<selector>"}'] --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --coverage-contract-sha256 "<coverage contract sha256>" --repo-root "."`,
@@ -322,8 +322,10 @@ function buildPreflightGateHelpEntries(
             )
         },
         'compile-gate': {
-            ...createGateHelpEntry('Run the mandatory compile/build/type-check commands selected by the guarded compile flow; full test suites belong to full-suite-validation.', [
+            ...createGateHelpEntry('Run the mandatory compile/build/type-check commands selected by the guarded compile flow; selected task tests belong to task-test-validation.', [
                 `${cliPrefix} gate compile-gate --task-id "${TASK_ID_PLACEHOLDER}" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --repo-root "."`,
+                `${cliPrefix} gate compile-gate --task-id "${TASK_ID_PLACEHOLDER}" --compile-command "<task-compile-command>" --repo-root "."`,
+                `${cliPrefix} gate compile-gate --task-id "${TASK_ID_PLACEHOLDER}" --compile-not-applicable-reason "<why this stack has no separate compile phase>" --repo-root "."`,
                 `${cliPrefix} gate compile-gate --task-id "${TASK_ID_PLACEHOLDER}" --allow-full-test-compile-command --allow-full-test-compile-command-reason "<operator-approved reason>" --repo-root "."`
             ], true)
         },
@@ -379,7 +381,7 @@ function buildReviewGateHelpEntries(
         },
         'record-review-result': {
             ...createSingleUsageEntry(
-                'Materialize exact delegated reviewer output from stdin into canonical raw-output artifacts, receipts, and routing telemetry; close or release the delegated reviewer after the receipt persists.',
+                'Materialize delegated reviewer output and receipts; close or release the delegated reviewer after the receipt persists. With --check-only, validate the draft against the current launch and findings contract without recording evidence or changing state.',
                 `${cliPrefix} gate record-review-result --task-id "${TASK_ID_PLACEHOLDER}" --review-type "<review-type>" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --review-output-stdin --reviewer-execution-mode "delegated_subagent" --reviewer-identity "<agent:...>" --repo-root "."`,
                 true
             )
@@ -456,10 +458,11 @@ function buildReviewGateHelpEntries(
         },
         'materialize-review-follow-up-tasks': {
             ...createGateHelpEntry(
-                'Materialize idempotent F-suffixed backlog tasks from accepted review_findings_disposition and validation artifacts, carrying severity, evidence, remediation, receipt hashes, validation hashes, and a stable fingerprint.',
+                'Materialize idempotent F-suffixed backlog tasks from accepted review findings. Use review-type recorded-out-of-scope for separate grouped test-run obligations, regardless of review lanes or review follow-up policy.',
                 [
                     `${cliPrefix} gate materialize-review-follow-up-tasks --task-id "${TASK_ID_PLACEHOLDER}" --review-type "<review-type>" --disposition-artifact-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-<review-type>-findings-disposition.json`)}" --repo-root "."`,
-                    `${cliPrefix} gate materialize-review-follow-up-tasks --task-id "${TASK_ID_PLACEHOLDER}" --review-type "<review-type>" --disposition-artifact-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-<review-type>-findings-disposition.json`)}" --receipt-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-<review-type>-receipt.json`)}" --artifact-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-<review-type>-findings-follow-ups.json`)}" --repo-root "."`
+                    `${cliPrefix} gate materialize-review-follow-up-tasks --task-id "${TASK_ID_PLACEHOLDER}" --review-type "<review-type>" --disposition-artifact-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-<review-type>-findings-disposition.json`)}" --receipt-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-<review-type>-receipt.json`)}" --artifact-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-<review-type>-findings-follow-ups.json`)}" --repo-root "."`,
+                    `${cliPrefix} gate materialize-review-follow-up-tasks --task-id "${TASK_ID_PLACEHOLDER}" --review-type recorded-out-of-scope --repo-root "."`
                 ],
                 true
             )
@@ -481,14 +484,14 @@ function buildLifecycleGateHelpEntries(
         },
         'full-suite-validation': {
             ...createSingleUsageEntry(
-                'Run repository-wide test suite as part of mandatory closeout (when enabled). Enable it through workflow set --full-suite-enabled true --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>" after operator approval. Follow next-step for the configured full-suite placement; do not edit workflow-config.json directly.',
-                `${cliPrefix} gate full-suite-validation --task-id "${TASK_ID_PLACEHOLDER}" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --repo-root "."`,
+                'Run the selected task tests and required regressions (when enabled). Select commands and targets for the current task; a new entry, re-entry or reset requires a fresh selection. Follow next-step for validation placement. Legacy full-suite-validation and --full-suite-* remain aliases; internal evidence identifiers stay unchanged.',
+                `${cliPrefix} gate task-test-validation --task-id "${TASK_ID_PLACEHOLDER}" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --repo-root "."`,
                 true
             )
         },
         'full-suite-run-marker-recovery': {
             ...createGateHelpEntry(
-                'Inspect an interrupted full-suite run marker and clear only dead current-cycle markers after explicit confirmation.',
+                'Inspect an interrupted task test run marker and clear only dead current-cycle markers after explicit confirmation.',
                 [
                     `${cliPrefix} gate full-suite-run-marker-recovery --task-id "${TASK_ID_PLACEHOLDER}" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --repo-root "."`,
                     `${cliPrefix} gate full-suite-run-marker-recovery --task-id "${TASK_ID_PLACEHOLDER}" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --clear-dead-marker --operator-confirmed yes --repo-root "."`
@@ -498,7 +501,7 @@ function buildLifecycleGateHelpEntries(
         },
         'materialize-full-suite-repair-task': {
             ...createSingleUsageEntry(
-                'Validate an audited two-or-more-child repair handoff for an exhausted full-suite timeout blocker, suspend task-owned parent WIP, and latch the parent as split-required.',
+                'Validate an audited repair handoff with one or more meaningful linked children for an exhausted task test timeout blocker or an AUDIT_AND_BLOCK out-of-scope failure. Declare one repair task with independent Repair scope paths (more only for independent repairs), without asking the operator, then run the printed command to suspend parent WIP and latch the repair handoff.',
                 `${cliPrefix} gate materialize-full-suite-repair-task --task-id "${TASK_ID_PLACEHOLDER}" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --full-suite-artifact-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-full-suite-validation.json`)}" --repo-root "."`,
                 true
             )
@@ -540,7 +543,7 @@ function buildLifecycleGateHelpEntries(
             ], true)
         },
         'next-step': {
-            ...createGateHelpEntry('Default task-loop navigator: show the single next orchestrator command, effective full-suite config, review launchable batch, blocked lanes, and legacy NextReview compatibility.', [
+            ...createGateHelpEntry('Default task-loop navigator: show the single next orchestrator command, effective task test validation config, review launchable batch, blocked lanes, and legacy NextReview compatibility.', [
                 `${cliPrefix} next-step "${TASK_ID_PLACEHOLDER}" --repo-root "."`,
                 `${cliPrefix} gate next-step "${TASK_ID_PLACEHOLDER}" --repo-root "."`,
                 `${cliPrefix} gate next-step --task-id "${TASK_ID_PLACEHOLDER}" --repo-root "."`,
@@ -678,6 +681,7 @@ function resolveSuggestedCommand(entry: GateHelpEntry, mistakenTaskId: string | 
 }
 
 export function buildGateCommandOverviewText(repoRoot = process.cwd()): string {
+    const { styleHelpCommandLine } = require('./cli-help-output') as typeof import('./cli-help-output');
     const resolvedRepoRoot = resolveGateHelpRepoRoot(repoRoot);
     const { cliPrefix } = buildGateHelpCatalogContext(resolvedRepoRoot);
     return [
@@ -699,13 +703,14 @@ export function buildGateCommandOverviewText(repoRoot = process.cwd()): string {
 }
 
 export function buildGateHelpText(gateName: string, repoRoot = process.cwd()): string {
+    const { styleHelpCommandLine } = require('./cli-help-output') as typeof import('./cli-help-output');
     const entry = getGateHelpEntry(gateName, repoRoot);
     if (!entry) {
         throw new Error(`Unknown gate: ${gateName}`);
     }
     return [
         'GARDA_COMMAND_HELP',
-        `${cyan('gate')} ${cyan(gateName)}`,
+        `${cyan('gate')} ${cyan(gateName === 'full-suite-validation' ? 'task-test-validation' : gateName)}`,
         dim(entry.summary),
         '',
         bold('Usage'),
@@ -718,7 +723,7 @@ export function buildGateHelpText(gateName: string, repoRoot = process.cwd()): s
 
 export function getGateHelpEntry(gateName: string, repoRoot = process.cwd()): GateHelpInfo {
     const resolvedRepoRoot = resolveGateHelpRepoRoot(repoRoot);
-    const entry = getGateHelpEntries(resolvedRepoRoot)[gateName];
+    const entry = getGateHelpEntries(resolvedRepoRoot)[gateName === 'task-test-validation' ? 'full-suite-validation' : gateName];
     if (!entry) {
         throw new Error(`Unknown gate: ${gateName}`);
     }

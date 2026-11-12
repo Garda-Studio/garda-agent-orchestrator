@@ -35,7 +35,7 @@
     "test:lifecycle": "node scripts/node-foundation/build-scripts.cjs test.js tests/node/lifecycle",
     "test:lifecycle:network": "node scripts/node-foundation/test-lifecycle-network.cjs",
     "test:bin": "node scripts/node-foundation/build-scripts.cjs test.js tests/node/bin tests/node/materialization",
-    "test:packaging": "node scripts/node-foundation/build-scripts.cjs test.js tests/node/packaging/pack-smoke.test.ts tests/node/packaging/publish-runtime.test.ts tests/node/packaging/package-surface.test.ts tests/node/packaging/embedded-bundle-parity.test.ts tests/node/packaging/review-catalog-release-smoke.test.ts",
+    "test:packaging": "node scripts/node-foundation/build-scripts.cjs test.js --garda-shard-timeout-ms 1800000 tests/node/packaging/pack-smoke.test.ts tests/node/packaging/publish-runtime.test.ts tests/node/packaging/package-surface.test.ts tests/node/packaging/embedded-bundle-parity.test.ts tests/node/packaging/review-catalog-release-smoke.test.ts",
     "test:sharded": "node scripts/node-foundation/build-scripts.cjs test.js --garda-shards 2 --garda-shard-concurrency 2 tests/node/core tests/node/docs tests/node/agent-init-prompt.test.ts tests/node/bundle-source-fixtures.test.ts tests/node/gate-fixtures.test.ts tests/node/process-environment-fixtures.test.ts tests/node/gate-runtime tests/node/schemas tests/node/validators tests/node/repo tests/node/reports tests/node/compat tests/node/policy tests/node/runtime tests/node/gates tests/node/cli tests/node/lifecycle tests/node/bin tests/node/materialization",
     "test:full": "node scripts/node-foundation/build-scripts.cjs build.js node-foundation && node scripts/node-foundation/build-scripts.cjs test.js tests/node/core tests/node/docs tests/node/agent-init-prompt.test.ts tests/node/bundle-source-fixtures.test.ts tests/node/gate-fixtures.test.ts tests/node/process-environment-fixtures.test.ts tests/node/gate-runtime tests/node/schemas tests/node/validators tests/node/repo tests/node/reports tests/node/compat tests/node/policy tests/node/runtime tests/node/gates tests/node/cli tests/node/lifecycle tests/node/bin tests/node/materialization",
     "test:fast": "node scripts/node-foundation/build-scripts.cjs test.js tests/node/core tests/node/docs tests/node/agent-init-prompt.test.ts tests/node/bundle-source-fixtures.test.ts tests/node/gate-fixtures.test.ts tests/node/process-environment-fixtures.test.ts tests/node/gate-runtime tests/node/schemas tests/node/validators tests/node/repo tests/node/reports tests/node/compat tests/node/policy tests/node/runtime",
@@ -126,7 +126,9 @@
     "typescript-eslint": "^8.59.2"
   },
   "overrides": {
-    "brace-expansion": "5.0.12"
+    "brace-expansion": "5.0.12",
+    "glob": "14.0.2",
+    "minimatch": "11.0.1"
   },
   "c8": {
     "all": true,

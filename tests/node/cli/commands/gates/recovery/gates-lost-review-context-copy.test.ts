@@ -40,13 +40,13 @@ test('a lost context restores its authenticated copy, or repeats only that revie
                 prepare: async (repoRoot, steps) => {
                     const root = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime');
                     const context = path.join(root, 'reviews', `T-WALK-${lane}-review-context.json`);
-                    if (steps.length === 26 && id.startsWith('json-') && original) {
+                    if (steps.length === 27 && id.startsWith('json-') && original) {
                         const changed = JSON.parse(original) as Record<string, unknown>;
                         changed.unexpected_context_change = true;
                         fs.writeFileSync(context, JSON.stringify(changed, null, 2) + '\n');
                         original = '';
                     }
-                    if (prepared || steps.length !== 25) return;
+                    if (prepared || steps.length !== 26) return;
                     prepared = true;
                     if (id.startsWith('json-')) original = fs.readFileSync(context, 'utf8');
                     if (copy === 'valid') return;
@@ -58,7 +58,7 @@ test('a lost context restores its authenticated copy, or repeats only that revie
                     else if (copy === 'older') for (const file of fs.readdirSync(cache)) fs.unlinkSync(path.join(cache, file));
                     else fs.unlinkSync(cached);
                 },
-                injection: { seed: 0, baseline: baseline.id, step: 25, gate: 'record-review-result', economy: CLEAN,
+                injection: { seed: 0, baseline: baseline.id, step: 26, gate: 'record-review-result', economy: CLEAN,
                     disturbances: [{ kind, artifact: { path: `garda-agent-orchestrator/runtime/reviews/T-WALK-${lane}-review-context.json`, kind: 'context' } }] }
             };
         });
@@ -100,13 +100,13 @@ test('a parseable corruption of the unrecorded test context repeats only test ev
                 prepare: async (repoRoot, steps) => {
                     const root = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime');
                     const context = path.join(root, 'reviews', 'T-WALK-test-review-context.json');
-                    if (steps.length === 26 && original) {
+                    if (steps.length === 27 && original) {
                         const changed = JSON.parse(original) as Record<string, unknown>;
                         changed.unexpected_context_change = true;
                         fs.writeFileSync(context, JSON.stringify(changed, null, 2) + '\n');
                         original = '';
                     }
-                    if (prepared || steps.length !== 25) return;
+                    if (prepared || steps.length !== 26) return;
                     prepared = true;
                     original = fs.readFileSync(context, 'utf8');
                     if (copy === 'missing') {
@@ -114,7 +114,7 @@ test('a parseable corruption of the unrecorded test context repeats only test ev
                         fs.unlinkSync(path.join(root, 'tmp', '.review-context-cache', 'T-WALK', sha));
                     }
                 },
-                injection: { seed: 0, baseline: baseline.id, step: 25, gate: 'record-review-result', economy: CLEAN,
+                injection: { seed: 0, baseline: baseline.id, step: 26, gate: 'record-review-result', economy: CLEAN,
                     disturbances: [{ kind: 'corrupt-artifact', artifact: {
                         path: 'garda-agent-orchestrator/runtime/reviews/T-WALK-test-review-context.json', kind: 'context'
                     } }] }
@@ -146,14 +146,14 @@ test('a lost context without a copy after the review gate repeats only its revie
         const variant: WalkScenario = { ...baseline, id: 'context-copy-missing-after-review-gate', expectedReviews: {}, expectedModes: [],
             disturbanceReason: 'Exercise lost review context after the review gate passed.',
             prepare: async (repoRoot, steps) => {
-                if (removed || steps.length !== 28) return;
+                if (removed || steps.length !== 29) return;
                 removed = true;
                 const root = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime');
                 const context = path.join(root, 'reviews', 'T-WALK-code-review-context.json');
                 const sha = crypto.createHash('sha256').update(fs.readFileSync(context)).digest('hex');
                 fs.unlinkSync(path.join(root, 'tmp', '.review-context-cache', 'T-WALK', sha));
             },
-            injection: { seed: 0, baseline: baseline.id, step: 28, gate: 'doc-impact-gate', economy: CLEAN,
+            injection: { seed: 0, baseline: baseline.id, step: 29, gate: 'doc-impact-gate', economy: CLEAN,
                 disturbances: [{ kind: 'delete-artifact', artifact: {
                     path: 'garda-agent-orchestrator/runtime/reviews/T-WALK-code-review-context.json', kind: 'context'
                 } }] }
@@ -180,14 +180,14 @@ test('a finished test is recorded before recovering a lost code context without 
         const variant: WalkScenario = { ...baseline, id: 'context-copy-no-code-copy-finished-test', expectedReviews: {}, expectedModes: [],
             disturbanceReason: 'Exercise a finished unrecorded test while code context is lost.',
             prepare: async (repoRoot, steps) => {
-                if (removed || steps.length !== 25) return;
+                if (removed || steps.length !== 26) return;
                 removed = true;
                 const root = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime');
                 const context = path.join(root, 'reviews', 'T-WALK-code-review-context.json');
                 const sha = crypto.createHash('sha256').update(fs.readFileSync(context)).digest('hex');
                 fs.unlinkSync(path.join(root, 'tmp', '.review-context-cache', 'T-WALK', sha));
             },
-            injection: { seed: 0, baseline: baseline.id, step: 25, gate: 'record-review-result', economy: CLEAN,
+            injection: { seed: 0, baseline: baseline.id, step: 26, gate: 'record-review-result', economy: CLEAN,
                 disturbances: [{ kind: 'corrupt-artifact', artifact: {
                     path: 'garda-agent-orchestrator/runtime/reviews/T-WALK-code-review-context.json', kind: 'context'
                 } }] }
@@ -217,13 +217,13 @@ test('an older authenticated history without context copies keeps the finished o
         const variant: WalkScenario = { ...baseline, id: 'legacy-context-copy-finished-test', expectedReviews: {}, expectedModes: [],
             disturbanceReason: 'Exercise a context loss from before context-copy telemetry existed.',
             prepare: async (repoRoot, steps) => {
-                if (removed || steps.length !== 25) return;
+                if (removed || steps.length !== 26) return;
                 removed = true;
                 const cache = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp', '.review-context-cache', 'T-WALK');
                 for (const file of fs.readdirSync(cache)) fs.unlinkSync(path.join(cache, file));
                 restoreCurrentTelemetry();
             },
-            injection: { seed: 0, baseline: baseline.id, step: 25, gate: 'record-review-result', economy: CLEAN,
+            injection: { seed: 0, baseline: baseline.id, step: 26, gate: 'record-review-result', economy: CLEAN,
                 disturbances: [{ kind: 'delete-artifact', artifact: {
                     path: 'garda-agent-orchestrator/runtime/reviews/T-WALK-code-review-context.json', kind: 'context'
                 } }] }

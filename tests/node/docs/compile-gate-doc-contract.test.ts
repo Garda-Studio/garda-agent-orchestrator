@@ -7,6 +7,15 @@ function readRepoFile(relativePath: string): string {
     return fs.readFileSync(path.join(process.cwd(), relativePath), 'utf8');
 }
 
+test('task test selection docs invalidate production changes and retain only equivalent preflight refreshes', () => {
+    for (const relativePath of ['docs/cli-reference.md', 'template/skills/orchestration/SKILL.md']) {
+        const content = readRepoFile(relativePath);
+        assert.match(content, /Unchanged workspace scope and content retain the selection across equivalent preflight refreshes/u, relativePath);
+        assert.match(content, /[Pp]roduction or test changes, changed targets(?:,)? or a new task cycle require/u, relativePath);
+        assert.doesNotMatch(content, /unchanged test scope|changed tests or a new task cycle/iu, relativePath);
+    }
+});
+
 test('compile-gate docs and templates pin workflow-config fail-closed contract', () => {
     const surfaces = [
         'docs/cli-reference.md',

@@ -1140,7 +1140,8 @@ describe('cli/commands/gates – evidence-only review restart', () => {
 
             const route = resolveNextStepAfterEffects(task.taskId, task.repoRoot);
             assertEvidenceOnlyRoute(route, 'security');
-            assert.match(route.title, /reviewer identity before recording corrected findings/u);
+            // A lost launch record cannot bind a correction: the route is a FULL rerun of only this review.
+            assert.match(route.title, /fresh full 'security' reviewer/u);
             assert.match(route.reason, /repeats only 'security'/u);
             await runOfferedRestart(task, route.commands[0].command);
             assert.deepEqual(readCycle(task).authoritative_review_decision.invalidated_review_types, ['security']);

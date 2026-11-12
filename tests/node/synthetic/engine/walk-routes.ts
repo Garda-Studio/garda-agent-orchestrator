@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as ts from 'typescript';
+import { observeStandOracle } from './stand-check-observation';
 
 export interface SourceRoute {
     id: string;
@@ -130,8 +131,14 @@ export function observeRouteConstruction(construct: () => Payload, id: string): 
         if (!key) return value;
         const ids = new Set(id ? [id] : []);
         for (const parent of reads) {
+            // Some routing wrappers append actionable detail while retaining the same decision.
+            const sameReason = parent.reason === value.reason || (
+                typeof parent.reason === 'string' && parent.reason.length > 0
+                && typeof value.reason === 'string' && value.reason.startsWith(parent.reason + ' ')
+                && typeof parent.title === 'string' && parent.title === value.title
+            );
             if ((parent.nextGate ?? parent.next_gate ?? null) !== (value.nextGate ?? value.next_gate ?? null)
-                || parent.reason !== value.reason || parent.status !== undefined && value.status !== undefined && parent.status !== value.status) continue;
+                || !sameReason || parent.status !== undefined && value.status !== undefined && parent.status !== value.status) continue;
             for (const sourceId of lineage.get(parent) ?? []) ids.add(sourceId);
         }
         lineage.set(value, ids);
@@ -195,6 +202,7 @@ export interface RouteCoverage {
     invalidExemptions: string[];
 }
 export function routeCoverage(inventory: RouteInventory, steps: readonly { gate: string | null; status: string; routes?: string[]; stepId?: string }[], exemptions: UncoveredRoute[]): RouteCoverage {
+    observeStandOracle('route-coverage');
     const count = (observations: typeof steps) => new Set(observations.map((step, index) => step.stepId ?? index)).size;
     const gates = inventory.gates.map(id => ({ id: 'gate:' + id, steps: count(steps.filter(step => step.gate === id)) }));
     const blocked = inventory.points.filter(entry => entry.blocked).map(entry => ({ id: entry.id,

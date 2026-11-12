@@ -336,7 +336,7 @@ describe('gates/next-step review cycle guard split', () => {
         assert.equal(result.next_gate, 'split-required-latch');
         assert.equal(result.commands.length, 0);
         assert.ok(result.reason.includes(`TASK.md marks "${TASK_ID}" as SPLIT_REQUIRED`));
-        assert.ok(result.reason.includes('cannot continue through classify, compile, review, full-suite, completion, or final closeout gates'));
+        assert.ok(result.reason.includes('cannot continue through classify, compile, review, task test validation, completion, or final closeout gates'));
         assert.ok(taskMd.includes(`| ${TASK_ID} | 🟫 SPLIT_REQUIRED |`));
         assert.ok(events.includes('"event_type":"REVIEW_CYCLE_SPLIT_DECISION_RECORDED"'));
         assert.ok(events.includes('"event_type":"SPLIT_REQUIRED_LATCHED"'));
@@ -504,9 +504,9 @@ describe('gates/next-step review cycle guard split', () => {
         assert.ok(promptText.includes(`SuggestedChildTaskIds: \`${TASK_ID}-1\`, \`${TASK_ID}-2\`, \`${TASK_ID}-3\``));
         assert.ok(promptText.includes(`SuggestedReviewerFollowUpTaskId: \`${TASK_ID}-F1\``));
         assert.ok(promptText.includes('parent-derived suffix task IDs'));
-        assert.ok(promptText.includes('Before entering any ordinary child task, inspect the configured `workflow-config.full_suite_validation.command` against that child scope.'));
-        assert.ok(promptText.includes('keep current-child tests covered, exclude suspended sibling tests, and leave an already-suitable command unchanged'));
-        assert.ok(promptText.includes('Do not auto-edit workflow config, broaden a focused child test command to all project tests, skip operator approval for protected config changes, or retarget full-suite validation during an active child cycle.'));
+        assert.ok(promptText.includes('Enter each ordinary child task and refresh preflight, then record its task-scoped test selection.'));
+        assert.ok(promptText.includes('Keep current-child tests covered and exclude suspended sibling tests'));
+        assert.ok(promptText.includes('Do not auto-edit workflow config, broaden a focused child test command to all project tests, skip operator approval for protected config changes.'));
         assert.equal(promptText.includes('normal numeric task IDs'), false);
         assert.ok(promptText.includes('DECOMPOSED'));
         assert.ok(text.includes('Status: SPLIT_REQUIRED'));
@@ -596,6 +596,8 @@ describe('gates/next-step review cycle guard split', () => {
         assert.equal(promptText.includes('If the workspace contains parent diff, create a split checkpoint'), false);
         assert.equal(promptText.includes('create a split checkpoint before child execution'), false);
 
+        // Recover a lost mutable latch from the retained manifest, rather than reusing a current trusted latch.
+        fs.unlinkSync(latchPath);
         const preflightPath = path.join(reviewsRoot(repoRoot), `${TASK_ID}-preflight.json`);
         const reviewCycleGuard = readReviewCycleGuardEvaluation(repoRoot, eventsRoot(repoRoot), TASK_ID);
         const rerunLatch = materializeSplitRequiredLatch({

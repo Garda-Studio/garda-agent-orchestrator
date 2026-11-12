@@ -100,7 +100,8 @@ describe('native task reset one-action authority', () => {
     it('rejects stale authority after its bounded lifetime', (context) => {
         const value = fixture(); let effects = 0;
         try {
-            const issuedAt = Date.now(); const id = prepare(value);
+            // Take the clock after prepare: a slow runner must not leave the mocked time inside the lifetime.
+            const id = prepare(value); const issuedAt = Date.now();
             context.mock.method(Date, 'now', () => issuedAt + OPERATOR_CONFIRMATION_MAX_AGE_MS + 1000);
             assert.throws(() => consume(value, id, () => ++effects), /stale/);
             assert.equal(effects, 0);
