@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import { runHumanCommitCommand } from '../../../../src/cli/commands/gates';
+import { spawnSync } from 'node:child_process';
+import { buildTaskAuditSummary, synchronizeFinalCloseoutArtifacts } from '../../../../src/gates/task-audit/task-audit-summary';
+import { isLocalControlPlaneCommitPath } from '../../../../src/gates/task-audit/task-audit-summary-drift';
+import { runGit } from '../../cli/commands/gate-test-helpers';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { type WalkEdit, type WalkScenario } from './navigator-walk';
@@ -45,6 +50,68 @@ export function commonMatrixManifest(input: StackManifest): StackManifest {
     return manifest;
 }
 
+export async function assertNativeCompletedCommit(root: string, exerciseRecovery = false): Promise<void> {
+    const taskId = 'T-WALK';
+    const auditOptions = { taskId, repoRoot: root };
+    const accepted = buildTaskAuditSummary(auditOptions);
+    assert.equal(accepted.status, 'PASS', JSON.stringify(accepted.blockers));
+    const implementation = accepted.final_closeout.implementation_summary;
+    const files = implementation.changed_files!.filter(file => !isLocalControlPlaneCommitPath(file)).sort();
+    assert.ok(files.length);
+    const closeoutFile = accepted.final_closeout.artifact_paths.json;
+    const beforeHead = runGit(root, ['rev-parse', 'HEAD']).stdout.trim();
+    const commit = () => runHumanCommitCommand(['--operator-confirmed', 'yes', '--operator-confirmed-at-utc',
+        new Date().toISOString(), '--task-id', taskId, '-m', 'test: accept native reviewed task'], { cwd: root });
+
+    if (exerciseRecovery) {
+        const published = fs.readFileSync(closeoutFile);
+        const ledger = path.join(root, 'garda-agent-orchestrator/runtime/task-ledger', taskId + '.json');
+        const publishedLedger = fs.readFileSync(ledger);
+        const broken = structuredClone(accepted);
+        Object.assign(broken.final_closeout.implementation_summary, {
+            changed_files_sha256: null, scope_content_sha256: null, scope_sha256: null
+        });
+        assert.throws(() => synchronizeFinalCloseoutArtifacts(broken), /without authenticated scope hashes/u);
+        assert.deepEqual(fs.readFileSync(closeoutFile), published);
+        assert.deepEqual(fs.readFileSync(ledger), publishedLedger);
+
+        const file = path.join(root, files[0]);
+        const original = fs.readFileSync(file);
+        fs.appendFileSync(file, '\nchanged after acceptance\n');
+        runGit(root, ['add', '--', ...files]);
+        await assert.rejects(commit, /requires completion and task audit PASS/u);
+        assert.equal(runGit(root, ['rev-parse', 'HEAD']).stdout.trim(), beforeHead);
+        fs.writeFileSync(file, original);
+        assert.deepEqual(fs.readFileSync(closeoutFile), published);
+
+        // Reproduce the exact legacy null header, leaving the accepted preflight and events untouched.
+        const corrupt = JSON.parse(published.toString('utf8'));
+        Object.assign(corrupt.implementation_summary, broken.final_closeout.implementation_summary);
+        fs.writeFileSync(closeoutFile, JSON.stringify(corrupt));
+    }
+    runGit(root, ['add', '--', ...files]);
+    // Use a new process to exercise the workspace generation before task mode is in memory.
+    const refreshed = spawnSync(process.execPath, [require.resolve('../../../../src/cli/main'), 'gate',
+        'task-audit-summary', '--task-id', taskId, '--repo-root', root, '--as-json'],
+    { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+    assert.equal(refreshed.error, undefined, String(refreshed.error));
+    assert.equal(refreshed.status, 0, refreshed.stderr || refreshed.stdout);
+    const fresh = JSON.parse(refreshed.stdout).final_closeout.implementation_summary;
+    assert.equal(fresh.scope_content_sha256, implementation.scope_content_sha256);
+    assert.equal(fresh.changed_files_sha256, implementation.changed_files_sha256);
+
+    assert.equal(await commit(), 0);
+    const head = runGit(root, ['rev-parse', 'HEAD']).stdout.trim();
+    assert.notEqual(head, beforeHead);
+    assert.deepEqual(runGit(root, ['diff-tree', '--no-commit-id', '-r', '--name-only', '-z', head])
+        .stdout.split('\0').filter(Boolean).sort(), files);
+    const postCommit = buildTaskAuditSummary(auditOptions);
+    assert.equal(postCommit.status, 'PASS', JSON.stringify(postCommit.blockers));
+    const eventFile = path.join(root, 'garda-agent-orchestrator/runtime/task-events', taskId + '.jsonl');
+    const events = fs.readFileSync(eventFile, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(events.find(event => event.event_type === 'TASK_SOURCE_COMMIT_ACCEPTED')?.details?.commit_sha, head);
+}
+
 export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMatrixRow, mode: MatrixMode): WalkScenario {
     const manifest = commonMatrixManifest(input), invocations = stackInvocations(manifest, 3);
     const base = stackScenario(manifest, 3, 'generic', false, invocations), fixture = base.fixture!;
@@ -74,6 +141,9 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
     }
     let addedTestDeclared = false;
     let evidenceFaultApplied = false;
+    let compileInterrupted = false;
+    const preservesDelta = entry.interruptTestRemediationCompile
+        || ['passed-delta-then-test', 'source-then-two-test-repairs'].includes(entry.id);
     const originalDelta = new Map<string, Record<string, unknown>>();
     const freshReceipts = new Map<string, MatrixReceiptOrigin>();
     const repairs = entry.repairs.map(step => ({ reviewType: step.lane, attempt: step.attempt,
@@ -96,6 +166,8 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
             .map(lane => [lane, repairs.filter(step => step.reviewType === lane).map(step => step.attempt)])),
         ...matrixLaunchContract(entry), enforceReviewExpectations: true,
         ...(graph ? { dependencyGraph: graph } : {}),
+        ...(entry.interruptTestRemediationCompile ? { expectedFailingGates: ['restart-review-cycle'],
+            disturbanceReason: 'The stack compile command fails once during TEST remediation.' } : {}),
         ...(entry.evidenceFault ? { expectedFailingGates: ['required-reviews-check'], disturbanceReason: entry.evidenceFault,
             progressBoundary: () => String(evidenceFaultApplied) } : {}),
         ...(entry.reportFault ? { disturbances: [{ kind: 'broken-report', lane: 'test' }],
@@ -104,7 +176,8 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
             expectedGuidance: /Recorded 'test' review verdict is 'TEST REVIEW FAILED'\. Do not launch downstream reviewers or rerun 'test' before implementation changes are made\./u } : {}),
         configure: root => {
             addedTestDeclared = false;
-            evidenceFaultApplied = false; originalDelta.clear(); freshReceipts.clear(); base.configure?.(root);
+            evidenceFaultApplied = false; compileInterrupted = false;
+            originalDelta.clear(); freshReceipts.clear(); base.configure?.(root);
             const file = path.join(root, 'garda-agent-orchestrator/live/config/paths.json');
             const paths = JSON.parse(fs.readFileSync(file, 'utf8'));
             paths.file_roles = { ...paths.file_roles, ...Object.fromEntries([...sources, newSource].map(source => [source, 'source'])),
@@ -124,7 +197,7 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
             }
             const justRecordedTest = last?.gate === 'record-review-result' && last.exitCode === 0
                 && last.command?.includes('--review-type "test"');
-            if (justRecordedTest && ['passed-delta-then-test', 'source-then-two-test-repairs'].includes(entry.id)) {
+            if (justRecordedTest && preservesDelta) {
                 for (const lane of ['code', 'api']) {
                     const receipt = JSON.parse(fs.readFileSync(path.join(reviewsRoot, 'T-WALK-' + lane + '-receipt.json'), 'utf8'));
                     const origin = originalDelta.get(lane);
@@ -160,13 +233,34 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
             fixture.taskTestCommand = fixture.caseCommand = invocations.map(item => item.command).join(' && ');
             addedTestDeclared = true;
         },
-        inspectResult: (root, result) => {
-            base.inspectResult?.(root, result);
+        execute: async (root, step) => {
+            if (entry.interruptTestRemediationCompile && !compileInterrupted && originalDelta.size === 2
+                && step.gate === 'restart-review-cycle') {
+                fs.writeFileSync(path.join(root, '.git/stand-fail-compile-once'), '');
+                compileInterrupted = true;
+            }
+            return base.execute ? base.execute(root, step) : false;
+        },
+        inspectNavigation: (result, steps) => {
+            base.inspectNavigation?.(result, steps);
+            if (!entry.interruptTestRemediationCompile) return;
+            const interruption = steps.find(step => step.gate === 'restart-review-cycle' && step.exitCode
+                && step.output.includes('synthetic interruption of the compile command'));
+            if (!interruption || steps.some(step => step.index > interruption.index
+                && step.gate === 'restart-review-cycle' && step.exitCode === 0)) return;
+            assert.notEqual(result.next_gate, 'restart-coherent-cycle', result.reason);
+            if (result.next_gate === 'restart-review-cycle') {
+                assert.match(result.commands[0]?.command ?? '', /--review-type "test"/u);
+            }
+        },
+        inspectResult: async (root, result) => {
+            await base.inspectResult?.(root, result);
             if (entry.stopOnFailure) {
                 assert.equal(result.outcome, 'blocked');
                 return;
             }
             assert.equal(result.outcome, 'done');
+            if (entry.id === 'initial-full') await assertNativeCompletedCommit(root);
             if (entry.repairs.some(step => step.kind === 'helper')) {
                 const restart = [...result.events].reverse().find(event => event.type === 'REVIEW_CYCLE_RESTARTED');
                 assert.equal((restart?.details.authoritative_review_decision as { category?: string } | undefined)?.category,
@@ -189,7 +283,7 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
                     assertMatrixReuseReceipt(original.receipt, receipt, preflightSha, { original: original.reportSha256, current: actualReport });
                 }
             }
-            if (['passed-delta-then-test', 'source-then-two-test-repairs'].includes(entry.id)) {
+            if (preservesDelta) {
                 inspectPreservedDeltaAuthority(root, result, entry.id === 'source-then-two-test-repairs' ? 2 : 1);
                 assert.equal(originalDelta.size, 2, 'Observe both accepted DELTAs before the first TEST-only repair');
                 for (const lane of ['code', 'api']) {
@@ -199,6 +293,14 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
                     for (const key of ['review_context_sha256', 'review_tree_state_sha256', 'review_scope_sha256', 'code_scope_sha256'])
                         assert.equal(receipt['reused_from_' + key], origin[key], 'Final reuse must preserve the original signed receipt lineage');
                 }
+            }
+            if (entry.interruptTestRemediationCompile) {
+                assert.ok(compileInterrupted, 'The simulated toolchain must interrupt TEST remediation');
+                const failed = result.steps.filter(step => step.gate === 'restart-review-cycle' && step.exitCode);
+                assert.equal(failed.length, 1, 'Exactly one native restart must fail');
+                assert.match(failed[0].output, /synthetic interruption of the compile command/u);
+                assert.ok(result.steps.some(step => step.index > failed[0].index && step.gate === 'restart-review-cycle' && step.exitCode === 0));
+                assert.equal(result.events.filter(event => event.type === 'COHERENT_CYCLE_RESTARTED').length, 0);
             }
             if (entry.evidenceFault) assert.ok(evidenceFaultApplied, 'The declared evidence fault must actually fire');
             if (entry.repairs.some(step => step.kind === 'new-test')) {

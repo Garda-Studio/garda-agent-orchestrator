@@ -100,6 +100,7 @@ export interface ClassifyChangeMetrics {
 }
 
 export interface ClassifyChangeTriggers {
+    recorded_failure_recheck?: true;
     runtime_changed: boolean;
     runtime_code_changed: boolean;
     protected_control_plane_changed: boolean;
@@ -185,6 +186,7 @@ export interface ClassifyChangeTriggers {
 }
 
 export interface ClassifyChangeResult {
+    recorded_failure_recheck?: { command: string; targets: string[] };
     declared_test_paths?: string[];
     detection_source: string;
     review_coverage_contract_required: true;

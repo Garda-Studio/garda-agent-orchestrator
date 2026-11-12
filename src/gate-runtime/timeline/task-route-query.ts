@@ -245,14 +245,15 @@ export function routeHasBoundedEvents(query: TaskRouteQuery): boolean {
     const s = state(query); return bounded(s, s.last ?? undefined);
 }
 export interface RouteOrderedEvent {
-    event_type: string; outcome?: string; timestamp_utc: string; sequence: number;
+    event_type: string; task_id?: string; actor?: string; outcome?: string; timestamp_utc: string; sequence: number;
     details: Record<string, unknown> | null;
     integrity: { schema_version: number; task_sequence: number; prev_event_sha256: string | null; event_sha256: string };
 }
 function ordered(row: Row, immutableDetails = false): RouteOrderedEvent {
     countNextStepWork('visit:route_query_ordered_witness');
     const event = row.event, integrity = event.integrity as Record<string, unknown>;
-    return { event_type: text(event.event_type).toUpperCase(), outcome: text(event.outcome).toUpperCase() || undefined,
+    return { event_type: text(event.event_type).toUpperCase(), task_id: text(event.task_id) || undefined, actor: text(event.actor) || undefined,
+        outcome: text(event.outcome).toUpperCase() || undefined,
         timestamp_utc: text(event.timestamp_utc), sequence: row.ordinal,
         details: isPlainRecord(event.details) ? (immutableDetails ? cloneFrozenJson(event.details) : cloneJson(event.details)) : null,
         integrity: { schema_version: Number(integrity.schema_version), task_sequence: row.sequence,

@@ -1,6 +1,7 @@
 import { clearWorkspacePlannedFiles } from '../../core/workspace-planned-files';
 import { getTaskModeEvidence } from '../task-mode/task-mode-evidence';
 import { readInvocationTextFile } from '../../core/invocation-file-observation';
+import { readPreflightRecordedFailureRecheck } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
 import { recordedOutOfScopeFollowUpViolations } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { getChangedTestPaths, getExcludedTestPaths, formatFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
@@ -4286,7 +4287,8 @@ export function resolveNextStepDecisionRoute(
         return buildDecisionRouteResult(classifyDecision);
     }
 
-    const optionalSkillRefreshCommand = buildAuthenticatedScopeClassifyChangeCommand({
+    // Formatting a recovery command may query the Git index. Defer it until the route needs it.
+    const buildPreflightRefreshCommand = () => buildAuthenticatedScopeClassifyChangeCommand({
         repoRoot,
         cliPrefix,
         taskId,
@@ -4309,7 +4311,7 @@ export function resolveNextStepDecisionRoute(
         const command = gate === 'restart-coherent-cycle' ? startupEvidenceRestartCommand()
             : gate === 'load-rule-pack' ? taskEntryRulePackCommand
             : gate === 'handshake-diagnostics' ? handshakeDiagnosticsCommand
-            : gate === 'shell-smoke-preflight' ? shellSmokePreflightCommand : optionalSkillRefreshCommand;
+            : gate === 'shell-smoke-preflight' ? shellSmokePreflightCommand : buildPreflightRefreshCommand();
         return buildDecisionRouteResult({ status: 'BLOCKED', nextGate: gate,
             title: 'Bind declared task test roles to the preflight.', reason: declaredTestRoleRefreshReason,
             commands: [buildCommand('Refresh the declared task test roles with the ordered diagnostic prefix', command)] });
@@ -4320,14 +4322,14 @@ export function resolveNextStepDecisionRoute(
         taskEntry?.title || taskId,
         {
             repoRoot,
-            reclassifyCommand: optionalSkillRefreshCommand
+            get reclassifyCommand() { return buildPreflightRefreshCommand(); }
         }
     );
     const optionalSkillSelectionDecisionRoute = resolveOptionalSkillSelectionDecisionRoute({
         optionalSkillSelection: optionalSkillSelectionSummary,
         mandatoryRemediation: mandatoryOptionalSkillRemediation,
         mandatoryPolicyMode: isMandatoryOptionalSkillSelectionPolicyMode(optionalSkillSelectionSummary?.policy_mode),
-        refreshCommand: optionalSkillRefreshCommand,
+        get refreshCommand() { return buildPreflightRefreshCommand(); },
         timelineIntegrityCommand:
             `${cliPrefix} gate task-events-summary --task-id ${quoteCommandValue(taskId)} --as-json --repo-root "."`
     });
@@ -4511,7 +4513,7 @@ export function resolveNextStepDecisionRoute(
         )
         : '';
     const scopeChangeAfterReviewRecovery = resolveScopeChangeAfterReviewRecovery();
-    const workspaceRefreshCommand = buildAuthenticatedScopeClassifyChangeCommand({
+    const buildWorkspaceRefreshCommand = () => buildAuthenticatedScopeClassifyChangeCommand({
         repoRoot, cliPrefix, taskId, taskMode, taskModePath, preflightCommandPath,
         includePlannedScope: false, taskQueueEntries: taskEntries, taskIntent: classifyTaskIntent,
         changedFiles: getPreflightRefreshCommandChangedFiles({
@@ -4526,29 +4528,12 @@ export function resolveNextStepDecisionRoute(
         'load-rule-pack': taskEntryRulePackCommand,
         'handshake-diagnostics': handshakeDiagnosticsCommand,
         'shell-smoke-preflight': shellSmokePreflightCommand,
-        'classify-change': workspaceRefreshCommand,
+        get 'classify-change'() { return buildWorkspaceRefreshCommand(); },
         'restart-coherent-cycle': scopeCoherentRestartCommand
     };
     const preGuardRoute = resolvePreGuardDecisionRoute({
         preflightCycleReadiness,
-        preflightCycleRefreshCommand: buildAuthenticatedScopeClassifyChangeCommand({
-            repoRoot,
-            cliPrefix,
-            taskId,
-            taskMode,
-            taskModePath,
-            preflightCommandPath,
-            includePlannedScope: false,
-            taskIntent: classifyTaskIntent,
-            taskQueueEntries: taskEntries,
-            changedFiles: getPreflightRefreshCommandChangedFiles({
-                repoRoot,
-                taskMode,
-                preflight,
-                fallbackChangedFiles: getPreflightRefreshChangedFiles(repoRoot, taskMode, preflight),
-                workspaceSnapshotRequest
-            })
-        }),
+        get preflightCycleRefreshCommand() { return buildPreflightRefreshCommand(); },
         protectedControlPlane: {
             touched: preflightTouchesProtectedControlPlane(preflight),
             taskModeHasOrchestratorWork: Boolean(taskMode?.orchestrator_work),
@@ -4559,7 +4544,7 @@ export function resolveNextStepDecisionRoute(
         },
         postReviewSourceMutationGuard,
         workspaceReadiness: preGuardWorkspaceReadiness,
-        workspaceRefreshCommand,
+        get workspaceRefreshCommand() { return buildWorkspaceRefreshCommand(); },
         // Only a write without an authenticated remediation transition. Lost evidence with an unchanged
         // workspace keeps its ordinary restart route (decision 2) and needs no user approval.
         writeAfterReviewGate: writeAfterReviewGate
@@ -4575,7 +4560,7 @@ export function resolveNextStepDecisionRoute(
             : null,
         workspaceRefreshRecovery: scopeChangeAfterReviewRecovery ?? (pendingPreflightRefresh ? {
             ...pendingPreflightRefresh,
-            command: workspaceRefreshCommands[pendingPreflightRefresh.nextGate]
+            get command() { return workspaceRefreshCommands[pendingPreflightRefresh.nextGate]; }
         } : null),
         failedReviewRemediation: failedCurrentReviewStateForPreflight && isTaskQueueActiveStatus(taskEntry?.status ?? null)
             ? {
@@ -4615,6 +4600,8 @@ export function resolveNextStepDecisionRoute(
             }
             : null,
         coherentCycleReadiness,
+        interruptedReviewRestartCommand: coherentCycleReadiness.reviewRestartOrigin
+            ? buildPassedOriginRestartCommand(coherentCycleReadiness.reviewRestartOrigin, false) : undefined,
         navigatorCommand,
         postPreflightRulePack: {
             stage: resolveRulePackStage(rulePack),
@@ -5002,12 +4989,16 @@ export function resolveNextStepDecisionRoute(
     const selectionPolicy = isPlainRecord(workflowConfigRecord?.task_test_selection)
         ? workflowConfigRecord.task_test_selection : null;
     const requireSelectionConfirmation = selectionPolicy?.require_operator_confirmation === true;
+    const recordedFailureRecheck = preflight && classifiedPreflightSha256 === preflightSha256
+        && isPlainRecord(preflight.triggers) && preflight.triggers.recorded_failure_recheck === true
+        ? readPreflightRecordedFailureRecheck(preflight) : null;
     const selectionRouteOptions = {
         testSelectionViolations: taskFullSuite.selection.status === 'stale'
             ? [taskFullSuite.selection.reason || STALE_TASK_TEST_SELECTION] : taskFullSuite.selection.status === 'missing'
                 ? [MISSING_TASK_TEST_SELECTION] : formatFullSuiteTestSelectionViolations(excludedTests),
         testSelectionCommand: buildTaskTestSelectionCommand(cliPrefix, taskId,
-            [...new Set([...changedTests, ...taskFullSuite.selection.targets])], requireSelectionConfirmation),
+            [...new Set([...changedTests, ...taskFullSuite.selection.targets, ...(recordedFailureRecheck?.targets ?? [])])],
+            requireSelectionConfirmation, recordedFailureRecheck?.command),
         testSelectionReferenceCommand: loadFullSuiteValidationConfig(repoRoot).command,
         testSelectionRequiresConfirmation: requireSelectionConfirmation
     };
@@ -5127,7 +5118,7 @@ export function resolveNextStepDecisionRoute(
                 )
             })
             : null,
-        resolveBaselineOnlyPreImplementationRoute: () => buildBaselineOnlyPreImplementationRoute({
+        resolveBaselineOnlyPreImplementationRoute: () => recordedFailureRecheck ? null : buildBaselineOnlyPreImplementationRoute({
             repoRoot,
             cliPrefix,
             taskEntry,
@@ -5191,25 +5182,27 @@ export function resolveNextStepDecisionRoute(
                     taskId,
                     taskMode
                 ),
-                refreshPreflightCommand: buildAuthenticatedScopeClassifyChangeCommand({
-                    repoRoot,
-                    cliPrefix,
-                    taskId,
-                    taskMode,
-                    taskModePath,
-                    preflightCommandPath,
-                    includePlannedScope: false,
-                    taskIntent: classifyTaskIntent,
-                    taskQueueEntries: taskEntries,
-                    changedFiles: getPreflightRefreshCommandChangedFiles({
+                get refreshPreflightCommand() {
+                    return buildAuthenticatedScopeClassifyChangeCommand({
                         repoRoot,
-                        preflight,
+                        cliPrefix,
+                        taskId,
                         taskMode,
-                        workspaceSnapshotRequest,
-                        fallbackChangedFiles: preflightWorkspaceReadiness.currentChangedFiles
-                            ?? getPreflightRefreshChangedFiles(repoRoot, taskMode, preflight)
-                    })
-                }),
+                        taskModePath,
+                        preflightCommandPath,
+                        includePlannedScope: false,
+                        taskIntent: classifyTaskIntent,
+                        taskQueueEntries: taskEntries,
+                        changedFiles: getPreflightRefreshCommandChangedFiles({
+                            repoRoot,
+                            preflight,
+                            taskMode,
+                            workspaceSnapshotRequest,
+                            fallbackChangedFiles: preflightWorkspaceReadiness.currentChangedFiles
+                                ?? getPreflightRefreshChangedFiles(repoRoot, taskMode, preflight)
+                        })
+                    });
+                },
                 compileCommand: buildCompileGateCommand(
                     repoRoot,
                     cliPrefix,

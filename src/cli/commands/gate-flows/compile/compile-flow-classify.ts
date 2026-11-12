@@ -10,6 +10,7 @@ import { isTestScopePath } from '../../../../core/file-role-bindings';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isPlainRecord } from '../../../../core/records';
+import { readRecordedFailureRecheck } from '../../../../gates/full-suite/recorded-out-of-scope-follow-ups';
 import { readValidationFile } from '../../../../core/project-validation-identity';
 import { computeTaskCriteriaBinding } from '../../../../gates/review-context/review-context-task-criteria-binding';
 import { preflightSnapshotPath, readLostPreflightSnapshot, restoredPreflightText } from '../../../../gates/preflight/preflight-restoration';
@@ -350,6 +351,8 @@ export interface ClassifyChangeCommandOptions {
     forceAllDomainReviews?: unknown;
     forceCodeReview?: unknown;
     remediationRequiredReviewTypes?: readonly string[];
+    /** Internal authority from the native review restart, never a classify-change CLI option. */
+    reviewRestartOrigin?: { reviewType: string; taskModeSha256: string };
     outputPath?: string;
     metricsPath?: string;
     emitMetrics?: unknown;
@@ -717,6 +720,20 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 // Initial or malformed preflight evidence cannot remove profile reviews.
             }
         }
+        const canRecheckRecordedFailure = actualZeroDiffDetected && zeroDiffReviewPolicyRefreshAllowed
+            && taskQueueMetadata?.notes?.includes('out_of_scope_follow_up=grouped')
+            && !semanticTestReviewRequired && !Object.values(domainSurface).some(Boolean)
+            && (taskModeEvidence.planned_changed_files || []).every(file =>
+                isTestScopePath(file, classificationConfig.test_trigger_regexes, classificationConfig.file_roles))
+            && (taskModeEvidence.profile_policy_snapshot?.review_execution_policy.full_suite_validation
+                ?? loadFullSuiteValidationConfig(repoRoot)).enabled
+            && (workspaceSnapshot.detection_source === 'git_auto' && includeUntracked
+                || getWorkspaceSnapshotCached(repoRoot, 'git_auto', true, []).changed_files.length === 0);
+        const recordedFailureRecheck = canRecheckRecordedFailure ? readRecordedFailureRecheck(repoRoot, resolvedTaskId) : null;
+        if (recordedFailureRecheck) {
+            result.triggers.recorded_failure_recheck = true;
+            result.recorded_failure_recheck = recordedFailureRecheck;
+        }
         const profileGuardrailOptions = {
             domainSurface,
             forceAllDomainReviews: parseBooleanOption(options.forceAllDomainReviews, false),
@@ -724,13 +741,13 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
             localizationOnlyScope: isLocalizationOnlyReviewTriggerScope(result),
             protectedControlPlaneChanged: result.triggers.protected_control_plane_changed === true,
             protectedControlPlaneDocsOnly: result.triggers.protected_control_plane_docs_only === true,
-            zeroDiffBaselineOnly: zeroDiffReviewPolicyRefreshAllowed && isZeroDiffBaselineOnlyNoReviewableScope(
+            zeroDiffBaselineOnly: !!recordedFailureRecheck || (zeroDiffReviewPolicyRefreshAllowed && isZeroDiffBaselineOnlyNoReviewableScope(
                 result,
                 domainSurface,
                 taskModeEvidence.planned_changed_files || [],
                 taskModeEvidence.dirty_workspace_baseline?.changed_files || [],
                 authenticatedNoOpScope
-            )
+            ))
         };
         zeroDiffBaselineOnlyNoReviewableScope = profileGuardrailOptions.zeroDiffBaselineOnly;
         if (
@@ -1394,6 +1411,12 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                     mode: result.mode,
                     output_path: normalizeOptionalPath(outputPath),
                     output_sha256: outputSha256,
+                    ...(options.reviewRestartOrigin && outputSha256 ? {
+                        review_restart_origin: {
+                            review_type: options.reviewRestartOrigin.reviewType,
+                            task_mode_sha256: options.reviewRestartOrigin.taskModeSha256
+                        }
+                    } : {}),
                     changed_files_count: result.metrics.changed_files_count,
                     changed_lines_total: result.metrics.changed_lines_total,
                     scope_sha256: result.metrics.scope_sha256,

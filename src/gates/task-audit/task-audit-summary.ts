@@ -80,16 +80,19 @@ import {
 import {
     buildAuditedChangedFiles,
     buildPostDoneWorkspaceDriftBlocker,
+    readRecoverableCloseoutContentHash,
     isLocalControlPlaneCommitPath,
     resolveCommittableChangedFiles
 } from './task-audit-summary-drift';
 import {
+    createDeferredWorkspaceSnapshotRequest,
     resolveWorkspaceSnapshotRequest,
     type WorkspaceSnapshotRequest
 } from '../workspace/workspace-snapshot-cache';
 import { getTaskOwnedPreflightScopeFromPreflight } from '../workspace/dirty-worktree-protection';
 import { getNoOpEvidence } from '../task-mode';
 import { getCurrentNoOpEventSha256 } from '../task-mode/no-op';
+import { getTaskModeEvidence } from '../task-mode/task-mode-evidence';
 import {
     collectEvidenceArtifacts,
     collectRequiredReviewBlockers
@@ -423,13 +426,17 @@ function buildTaskAuditSummaryForPurpose(options: TaskAuditSummaryOptions, inspe
 
 function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, inspectReviewHistory: boolean): TaskAuditSummaryResult {
     const repoRoot = path.resolve(options.repoRoot);
-    const workspaceSnapshotRequest = resolveWorkspaceSnapshotRequest(
-        repoRoot,
-        options.workspaceSnapshotRequest
-    );
     const safeTaskId = assertValidTaskId(options.taskId);
     const eventsRoot = resolveEventsRoot(repoRoot, options.eventsRoot);
     const reviewsRoot = resolveReviewsRoot(repoRoot, options.reviewsRoot);
+    const taskModePath = path.join(reviewsRoot, `${safeTaskId}-task-mode.json`);
+    const workspaceSnapshotRequest = options.workspaceSnapshotRequest
+        ? resolveWorkspaceSnapshotRequest(repoRoot, options.workspaceSnapshotRequest)
+        : createDeferredWorkspaceSnapshotRequest(repoRoot, () => {
+            // Review coverage reads task mode later. Bind the same planned-source
+            // visibility before the first workspace read in a cold audit process.
+            getTaskModeEvidence(repoRoot, safeTaskId, taskModePath);
+        });
     const lazyReports = !inspectReviewHistory && isInvocationReadObservationActive();
     const reportValue = <T>(name: string, build: () => T): (() => T) => createReportProjectionValue(name, lazyReports, build,
         action => withTaskTimelineReadSnapshot(eventsRoot, safeTaskId, () => withReviewArtifactReadBarrier(reviewsRoot,
@@ -635,6 +642,7 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
         (g) => (countNextStepWork('visit:task-audit-summary:575'), g.gate === 'completion-gate' && g.status === 'PASS')
     );
     const hasMaterializedFinalCloseoutArtifact = fs.existsSync(finalCloseoutJsonPath) || fs.existsSync(finalCloseoutMarkdownPath);
+    let recoveredContentHash: string | null = null;
     if (hasCompletionPass && hasMaterializedFinalCloseoutArtifact) {
         const postDoneDriftBlocker = buildPostDoneWorkspaceDriftBlocker(
             repoRoot,
@@ -642,7 +650,14 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
             preflightSummary.changedFiles,
             preflight,
             finalCloseoutJsonPath,
-            workspaceSnapshotRequest
+            workspaceSnapshotRequest,
+            !lazyReports && integrityStatus === 'PASS' ? () => {
+                recoveredContentHash = readRecoverableCloseoutContentHash({
+                    repoRoot, taskId: safeTaskId, auditedFiles: changedFiles, finalCloseoutJsonPath,
+                    preflight: preflightSummary, events: fileOrderedEvents
+                });
+                return recoveredContentHash;
+            } : undefined
         );
         if (postDoneDriftBlocker) {
             blockers.push(postDoneDriftBlocker);
@@ -658,7 +673,6 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
         ? resolveCompiledReviewDependencyGraphFromPreflight(preflight, reviewExecutionPolicyMode)
         : null;
     const preflightSha256 = preflightSummary.sha256;
-    const taskModePath = path.join(reviewsRoot, `${safeTaskId}-task-mode.json`);
     const taskMode = safeReadJson(taskModePath);
     const profileReviewDecisions = readProfileReviewDecisions(taskMode, preflight, scopeCategory, requiredReviews);
     const reviewGatePath = path.join(reviewsRoot, `${safeTaskId}-review-gate.json`);
@@ -1070,7 +1084,8 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
         workspaceStatusSnapshot: getWorkspaceStatusSnapshot(),
         commitCommandTemplate: getCommitPresentation().commitCommandTemplate,
         commitCommandSuggestion: getCommitPresentation().commitCommandSuggestion,
-        workspaceSnapshotRequest
+        workspaceSnapshotRequest,
+        recoveredContentHash
     }));
 
     const result: TaskAuditSummaryResult = {

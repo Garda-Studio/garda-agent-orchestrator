@@ -94,6 +94,7 @@ export interface NextStepPreGuardRoutingOptions {
         expandedNonTestFiles?: string[];
     } | null;
     coherentCycleReadiness: NextStepReadinessState & { command?: string | null };
+    interruptedReviewRestartCommand?: string;
     navigatorCommand: string;
     postPreflightRulePack: NextStepPostPreflightRulePackRoutingOptions;
     optionalSkillActivation?: NextStepOptionalSkillActivationRoutingOptions | null;
@@ -218,6 +219,16 @@ export function resolveNextStepPreGuardRoute(
                 ? 'Only after the user approves a new review cycle: replace all eight <analysis> fields with task-specific details '
                     + '(at least 120 characters total; name an affected file)'
                 : 'Only after the user approves a new review cycle', write.approvedRestartCommand)]
+        };
+    }
+
+    if (options.interruptedReviewRestartCommand) {
+        return {
+            status: 'BLOCKED',
+            nextGate: 'restart-review-cycle',
+            title: 'Resume the unfinished review remediation cycle.',
+            reason: options.coherentCycleReadiness.reason,
+            commands: [buildCommand('Retry review remediation restart', options.interruptedReviewRestartCommand)]
         };
     }
 

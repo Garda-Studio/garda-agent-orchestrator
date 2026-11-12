@@ -1174,6 +1174,10 @@ export async function runRestartReviewCycleCommand(
             outputPath: refreshedPreflightPath,
             taskIntent: taskSummary,
             remediationRequiredReviewTypes: [...new Set([...previousRequiredReviewTypes, ...remediationRequiredReviewTypes])],
+            reviewRestartOrigin: !reviewRestartApproval.blockingEvent && originReviewType
+                && preflightDecisionInputs.classification.source === 'delta'
+                ? { reviewType: originReviewType, taskModeSha256: requireArtifactSha256(resolvedTaskModePath, 'task-mode') }
+                : undefined,
             changedFiles: resolveReviewRemediationClassifyChangedFiles(
                 replayScope,
                 scopeBoundary,

@@ -5,7 +5,6 @@ import * as path from 'node:path';
 import { getValidationTerminalViolations } from '../review/validation-terminal';
 import {
     buildReviewCoverageContract,
-    getReviewCoverageContractViolations,
     getPreparedReviewCoverageContractViolations,
     getReviewCoverageValidationSummaryContractViolations
 } from '../review/review-coverage-ledger';
@@ -278,12 +277,15 @@ export function buildReviewCoverageAuditSummary(options: {
             reviewExecution: authenticatedReviewExecution,
             executionAuthorityValid: authenticatedReviewExecution !== null
         });
-        const authoritativeContract = buildReviewCoverageContract({
-            reviewType,
-            changedFiles: coverageChangedFiles,
-            categoryIds: authoritativeCoverage?.categoryIds,
-            validationObligations
-        });
+        const authoritativeContract = authoritativeCoverage && authenticatedReviewExecution?.mode !== 'DELTA'
+            ? authoritativeCoverage.contract
+            : buildReviewCoverageContract({
+                reviewType,
+                changedFiles: coverageChangedFiles,
+                categoryIds: authoritativeCoverage?.categoryIds,
+                acceptanceCriteria: authoritativeCoverage?.acceptanceCriteria,
+                validationObligations
+            });
         const coverage = receipt?.review_coverage && typeof receipt.review_coverage === 'object' && !Array.isArray(receipt.review_coverage)
             ? receipt.review_coverage as Record<string, unknown>
             : null;
@@ -355,16 +357,8 @@ export function buildReviewCoverageAuditSummary(options: {
         }
         if (!preflight) {
             violations.push('current preflight is missing or unreadable for authoritative coverage reconstruction');
-        } else if (reuseObservedCoverage && authoritativeCoverage && authenticatedReviewExecution?.mode !== 'DELTA') {
-            violations.push(...getPreparedReviewCoverageContractViolations(contract, authoritativeCoverage.contract));
         } else {
-            violations.push(...getReviewCoverageContractViolations(contract, {
-                reviewType,
-                changedFiles: coverageChangedFiles,
-                categoryIds: authoritativeCoverage?.categoryIds,
-                acceptanceCriteria: authoritativeCoverage?.acceptanceCriteria,
-                validationObligations
-            }));
+            violations.push(...getPreparedReviewCoverageContractViolations(contract, authoritativeContract));
         }
         if (!context || !Number.isInteger(contextSchemaVersion) || contextSchemaVersion < 3) {
             violations.push('review context is missing, unreadable, or has an invalid schema version');

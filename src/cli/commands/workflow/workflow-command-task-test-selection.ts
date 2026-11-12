@@ -1,3 +1,4 @@
+import { readPreflightRecordedFailureRecheck } from '../../../gates/full-suite/recorded-out-of-scope-follow-ups';
 import { readRecordedOutOfScopeFailures, type RecordedOutOfScopeFailure } from '../../../gates/full-suite/recorded-out-of-scope-failures';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -143,6 +144,7 @@ function readCurrentPreflight(roots: WorkflowCommandRoots, taskId: string, entry
     selected?: Pick<TaskTestSelectionAuthority, 'preflight_sha256' | 'preflight_scope'>, workspaceSnapshotRequest?: WorkspaceSnapshotRequest): {
     hash: string; changedFiles: string[]; scope: TaskTestSelectionAuthority['preflight_scope'];
     classification?: ReturnType<typeof getClassificationConfig>;
+    recordedFailureRecheck?: ReturnType<typeof readPreflightRecordedFailureRecheck>;
 } {
     const eventsRoot = path.join(roots.bundleRoot, 'runtime/task-events');
     const timeline = path.join(eventsRoot, `${taskId}.jsonl`);
@@ -234,7 +236,14 @@ function readCurrentPreflight(roots: WorkflowCommandRoots, taskId: string, entry
         if (split && request.hasHeadChanges(changedFiles)) {
             fail('preflight files differ from the current worktree; refresh preflight.');
         }
+        const isRecordedFailureRecheck = isPlainRecord(preflight.triggers) && preflight.triggers.recorded_failure_recheck === true;
+        const recordedFailureRecheck = isRecordedFailureRecheck ? readPreflightRecordedFailureRecheck(preflight) : null;
+        if (isRecordedFailureRecheck && (!recordedFailureRecheck || current.changed_files.length > 0
+            || ((source !== 'git_auto' || !current.include_untracked) && request.read('git_auto', true, []).changed_files.length > 0))) {
+            fail('the recorded failure recheck requires a native command binding and a clean workspace; refresh preflight.');
+        }
         return { hash: file.identity.sha256, changedFiles, ...(classification ? { classification } : {}),
+            ...(recordedFailureRecheck ? { recordedFailureRecheck } : {}),
             scope: { scope_sha256: String(metrics.scope_sha256), scope_content_sha256: String(metrics.scope_content_sha256) } };
     });
 }
@@ -342,7 +351,12 @@ export function resolveTaskTestSelectionAuthority(
             fail(`product code '${target}' cannot be selected as a test target. Declare the real regression test with --focused-required-test-path <test-path> or --task-test-plan.`);
     }
     const reason = options.taskTestSelectionReason.trim();
-    validateRelevance(taskId, reason, targets, [...new Set([...bound.plannedFiles, ...preflight.changedFiles])], declaration);
+    const recheck = preflight.recordedFailureRecheck;
+    if (recheck && (next.full_suite_validation.command !== recheck.command
+        || recheck.targets.some(target => !targets.includes(target)))) {
+        fail('select the original authenticated failure command and all recorded test targets.');
+    }
+    validateRelevance(taskId, reason, targets, [...new Set([...bound.plannedFiles, ...preflight.changedFiles, ...(recheck?.targets ?? [])])], declaration);
     const supportPaths = (declaration.support ?? []).map(item => canonicalTarget(item.path));
     const isTaskTest = createTaskTestScopeMatcher(classification.test_trigger_regexes, classification.file_roles, targets, supportPaths);
     const changedTests = preflight.changedFiles.map(canonicalTarget)
@@ -719,6 +733,13 @@ function readTaskTestSelectionUncached(roots: WorkflowCommandRoots, taskId: stri
             const preflight = readCurrentPreflight(roots, taskId, authority.task_mode_entry_sha256, true, authority, workspaceSnapshotRequest);
             if (preflight.hash !== authority.preflight_sha256
                 && !isDeepStrictEqual(preflight.scope, authority.preflight_scope)) return { ...stale, reason: 'The selected preflight scope binding is stale. Refresh preflight and select current own tests again.' };
+            if (preflight.recordedFailureRecheck) {
+                const recheck = preflight.recordedFailureRecheck;
+                if (authority.command !== recheck.command
+                    || recheck.targets.some(target => !authority.targets.some(item => item.path === target))) {
+                    return { ...stale, reason: 'The recorded failure command or target binding is no longer current.' };
+                }
+            }
             const classification = preflight.classification ?? getClassificationConfig(roots.targetRoot);
             const boundTargets = new Set(authority.targets.map(item => item.path));
             const isTaskTest = createTaskTestScopeMatcher(classification.test_trigger_regexes, classification.file_roles,

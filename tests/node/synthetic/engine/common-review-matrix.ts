@@ -13,6 +13,7 @@ export interface ReviewMatrixRow {
     graph?: 'independent' | 'chain' | 'fanout';
     evidenceFault?: 'lost-receipt' | 'corrupt-receipt' | 'lost-report' | 'corrupt-report' | 'lost-context' | 'corrupt-context';
     reportFault?: 'broken' | 'unreachable';
+    interruptTestRemediationCompile?: boolean;
 }
 const INITIAL = ['code:FULL', 'refactor:FULL', 'api:FULL', 'test:FULL'];
 const repair = (lane: string, kind: MatrixRepair, lines = 1, attempt = 1, files?: number): MatrixRepairStep =>
@@ -33,6 +34,10 @@ export const COMMON_REVIEW_MATRIX: readonly ReviewMatrixRow[] = [
     row('passed-delta-then-test', 'Accepted CODE/API DELTA survives a later TEST-only repair and refreshed validation.',
         [repair('api', 'source'), repair('test', 'test')], ['code:DELTA', 'api:DELTA', 'test:FULL', 'test:DELTA'],
         { launches: ['code:FULL', 'refactor:FULL', 'api:FULL', 'code:DELTA', 'api:DELTA', 'test:FULL', 'test:DELTA'] }),
+    row('compile-interrupts-test-remediation', 'A compile interruption preserves accepted CODE/API DELTA and resumes the same TEST DELTA.',
+        [repair('api', 'source'), repair('test', 'test')], [],
+        { launches: ['code:FULL', 'refactor:FULL', 'api:FULL', 'code:DELTA', 'api:DELTA', 'test:FULL', 'test:DELTA'],
+            interruptTestRemediationCompile: true }),
     row('source-then-two-test-repairs', 'Repeated test repairs preserve the same original accepted DELTA authority.',
         [repair('api', 'source'), repair('test', 'test'), repair('test', 'test', 1, 2)], [],
         { launches: ['code:FULL', 'refactor:FULL', 'api:FULL', 'code:DELTA', 'api:DELTA', 'test:FULL', 'test:DELTA', 'test:DELTA'] }),

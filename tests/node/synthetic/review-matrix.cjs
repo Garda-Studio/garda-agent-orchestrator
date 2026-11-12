@@ -135,12 +135,12 @@ async function run() {
             const entry = matrix.COMMON_REVIEW_MATRIX.find(row => row.id === cell.row);
             const scenario = nativeReviewMatrixScenario(STACK_MANIFESTS.find(stack => stack.id === cell.stack), entry, cell.mode);
             const inspect = scenario.inspectResult;
-            scenario.inspectResult = (repoRoot, result) => {
+            scenario.inspectResult = async (repoRoot, result) => {
                 const retain = () => {
                     for (const relative of ['garda-agent-orchestrator/runtime/reviews', 'garda-agent-orchestrator/runtime/task-events'])
                         fs.cpSync(path.join(repoRoot, relative), path.join(output, 'failure-evidence', cell.id, relative), { recursive: true });
                 };
-                try { inspect?.(repoRoot, result); }
+                try { await inspect?.(repoRoot, result); }
                 catch (error) {
                     retain();
                     throw error;

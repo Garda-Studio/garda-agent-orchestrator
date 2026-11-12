@@ -87,7 +87,7 @@ export interface WalkScenario {
     taskNotes?: string;
     selectionTargets?: string[];
     /** Extra independent oracle, evaluated before the disposable repository is removed. */
-    inspectResult?: (repoRoot: string, result: WalkResult) => void;
+    inspectResult?: (repoRoot: string, result: WalkResult) => void | Promise<void>;
     preferredOutOfScopeRepair?: boolean;
     /** The agent knows its failed opaque command was broad and chooses the offered reselection. */
     reselectAfterFailure?: boolean;
@@ -1501,7 +1501,7 @@ async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenar
             };
             if (!variants.length) {
                 const result = await finish(context);
-                try { scenario.inspectResult?.(repoRoot, result); }
+                try { await scenario.inspectResult?.(repoRoot, result); }
                 catch (error) { result.outcome = 'exception'; result.detail = [result.detail, 'Fixture oracle: ' + String(error)].filter(Boolean).join('\n'); }
                 onResult?.(result);
                 return [result];

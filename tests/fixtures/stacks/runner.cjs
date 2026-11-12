@@ -23,6 +23,11 @@ let targets = invocation?.targets || [];
 let error = !compile && !broad && !invocation ? 'selector/module/target set differs from the task declaration' : '';
 const cwd = plan.repoRoot ? path.relative(fs.realpathSync(plan.repoRoot), fs.realpathSync(process.cwd())).replace(/\\/g, '/') || '.' : '.';
 if (cwd !== '.') error = 'runner cwd differs from the declared repository root';
+const compileFailure = '.git/stand-fail-compile-once';
+if (compile && !error && fs.existsSync(compileFailure)) {
+    fs.unlinkSync(compileFailure);
+    error = 'synthetic interruption of the compile command';
+}
 if (variant === 'ignored-selector') targets = fixture.suites.map(item => item.target);
 if (variant === 'dropped-second-module') targets = targets.slice(0, 1);
 if (variant === 'zero-tests' || variant === 'noop') targets = [];

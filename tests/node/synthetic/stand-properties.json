@@ -911,14 +911,18 @@
           "field-project-command-reselection",
           "field-cmd-call-argv",
           "field-onlinesample-op035-follow-up-attribution",
-          "field-onlinesample-passed-delta-after-test-repair"
+          "field-onlinesample-passed-delta-after-test-repair",
+          "field-onlinesample-t006-7-1-audit-only",
+          "field-onlinesample-t022-1-closeout"
         ],
         "sweep": [
           "field-misleading-in-scope-refusal",
           "field-project-command-reselection",
           "field-cmd-call-argv",
           "field-onlinesample-op035-follow-up-attribution",
-          "field-onlinesample-passed-delta-after-test-repair"
+          "field-onlinesample-passed-delta-after-test-repair",
+          "field-onlinesample-t006-7-1-audit-only",
+          "field-onlinesample-t022-1-closeout"
         ]
       },
       "inventoryPattern": "^field-",

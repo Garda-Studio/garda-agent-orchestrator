@@ -199,13 +199,15 @@ export function resolveTestSelectionRoute(options: Pick<NextStepFullSuiteValidat
 }
 
 export function buildTaskTestSelectionCommand(
-    cliPrefix: string, taskId: string, changedTests: readonly string[], requireConfirmation: boolean
+    cliPrefix: string, taskId: string, changedTests: readonly string[], requireConfirmation: boolean,
+    recordedCommand?: string
 ): string {
     const parts = [
         `${cliPrefix} workflow set`,
-        `--task-test-command ${quoteCommandValue('<command that runs only this task\'s tests and required regressions>')}`,
+        `--task-test-command ${quoteCommandValue(recordedCommand ?? '<command that runs only this task\'s tests and required regressions>')}`,
         `--task-id ${quoteCommandValue(taskId)}`,
-        `--reason ${quoteCommandValue(`${taskId} verifies <task behavior and regression relationships>`)}`,
+        `--reason ${quoteCommandValue(recordedCommand ? `${taskId} verifies the authenticated original failing test command.`
+            : `${taskId} verifies <task behavior and regression relationships>`)}`,
         ...changedTests.map(file => `--focused-required-test-path ${quoteCommandValue(file)}`)
     ];
     if (requireConfirmation) parts.push('--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp of operator approval>"');

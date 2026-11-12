@@ -7,7 +7,7 @@ import { withTaskQueueTransaction, writeTaskQueueFile } from '../../core/task-qu
 import { joinOrchestratorPath, normalizePath } from '../../core/orchestrator-paths';
 import { isPlainRecord } from '../../core/records';
 import { readInvocationFileContent } from '../../core/invocation-file-observation';
-import { appendMandatoryTaskEvent, readTaskTimelineJsonlEntries } from '../../gate-runtime/task-events';
+import { appendMandatoryTaskEvent, inspectTaskEventFile, readTaskTimelineJsonlEntries, withTaskTimelineReadSnapshot } from '../../gate-runtime/task-events';
 import { readRecordedOutOfScopeFailures, recordedFailureAttributionText, type RecordedOutOfScopeFailure } from './recorded-out-of-scope-failures';
 
 const EVENT = 'OUT_OF_SCOPE_FOLLOW_UP_MATERIALIZED';
@@ -28,6 +28,48 @@ function isGroupedFollowUp(taskId: string, row: { taskId: string; notes: string 
         && row.taskId.startsWith(`${taskId}-`) && /^[1-9][0-9]*$/u.test(row.taskId.slice(taskId.length + 1))
         && !!row.notes?.includes(`Child of \`${taskId}\`.`)
         && /(?:^|[\s;])out_of_scope_follow_up=grouped(?:[\s;.]|$)/u.test(row.notes);
+}
+
+/** Recover the exact test command from the parent's authenticated handoff, never from editable notes. */
+export function readRecordedFailureRecheck(repoRoot: string, taskId: string): { command: string; targets: string[] } | null {
+    const parent = taskId.replace(/-[1-9][0-9]*$/u, '');
+    if (parent === taskId || !isCanonicalTaskId(parent)) return null;
+    const taskPath = path.join(repoRoot, 'TASK.md');
+    const observed = readInvocationFileContent(taskPath);
+    const queue = parseCanonicalActiveTaskQueue(observed?.copyBytes().toString('utf8') ?? fs.readFileSync(taskPath, 'utf8'));
+    const row = queue.rows.find(item => item.taskId === taskId);
+    if (!queue.found || queue.diagnostics?.length || !row || !isGroupedFollowUp(parent, row)) return null;
+    const eventsRoot = joinOrchestratorPath(repoRoot, 'runtime/task-events');
+    const timeline = path.join(eventsRoot, parent + '.jsonl');
+    return withTaskTimelineReadSnapshot(eventsRoot, parent, () => {
+        if (inspectTaskEventFile(timeline, parent).status !== 'PASS') return null;
+        const hashes = new Set(readTaskTimelineJsonlEntries(timeline).flatMap(({ record }) => {
+            if (record?.event_type !== EVENT || record.actor !== 'gate' || record.outcome !== 'PASS'
+                || !isPlainRecord(record.details) || !Array.isArray(record.details.bindings)) return [];
+            return record.details.bindings.flatMap(binding => isPlainRecord(binding) && binding.task_id === taskId
+                && typeof binding.failure_event_sha256 === 'string' ? [binding.failure_event_sha256] : []);
+        }));
+        if (!hashes.size) return null;
+        const records = readRecordedOutOfScopeFailures(repoRoot, parent).filter(record =>
+            hashes.has(record.failure_event_sha256) && row.notes.includes(marker(parent, record))
+            && queue.rows.filter(item => item.notes.includes(marker(parent, record))).length === 1);
+        if (!records.length || records.length !== hashes.size || new Set(records.map(record => record.command)).size !== 1) return null;
+        const targets = [...new Set(records.flatMap(record => {
+            const plan = record.artifact.task_test_validation_plan;
+            return isPlainRecord(plan) && Array.isArray(plan.targets) ? plan.targets.flatMap(target =>
+                isPlainRecord(target) && typeof target.path === 'string' ? [target.path] : []) : [];
+        }))];
+        return targets.length ? { command: records[0].command, targets } : null;
+    });
+}
+
+/** Read the binding only after authenticating the preflight that published it. */
+export function readPreflightRecordedFailureRecheck(preflight: Record<string, unknown>): { command: string; targets: string[] } | null {
+    const binding = preflight.recorded_failure_recheck;
+    if (!isPlainRecord(binding) || typeof binding.command !== 'string' || !binding.command
+        || !Array.isArray(binding.targets) || !binding.targets.length
+        || !binding.targets.every(target => typeof target === 'string' && target)) return null;
+    return { command: binding.command, targets: binding.targets as string[] };
 }
 
 const followUpRoute = (taskId: string) =>
