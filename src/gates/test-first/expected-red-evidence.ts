@@ -15,6 +15,7 @@ import type { QualityValidationObligation } from '../quality-checklist/quality-c
 import { getCurrentIntermediateTestTargets } from '../../cli/commands/gate-flows/command-run/intermediate-command-scope';
 import { hasTestFirstExpectedRedDeclaration } from './test-first-declaration';
 import { readRecipeExpectedRedObligations, readRetainedRecipeExpectedRedRejection } from './expected-red-recipe-evidence';
+import { loadTaskFullSuiteConfig } from '../full-suite/task-full-suite-config';
 
 export interface ExpectedRedExecutionEvidence {
     schema_version: 1;
@@ -121,7 +122,14 @@ function projectExpectedRedExecutions(options: ExpectedRedEvidenceOptions, curre
                 result_status: 'UNRESOLVED', result_sha256: null, case_execution: execution });
         }
     }
-    const requiredSources = new Set(requiredExpectedRedFiles(preflight, options.repoRoot, classification).filter(file =>
+    const selection = loadTaskFullSuiteConfig(options.repoRoot, options.taskId).selection;
+    const observedSources = new Set([...obligations.values()].map(item => item.source_identity.path));
+    // An observed target's selected-case binding authenticates its support bytes; changed tests still require their own results below.
+    const coveredSupport = new Set(selection.status === 'current' ? selection.plan?.support
+        .filter(item => item.targets.some(target => observedSources.has(target)))
+        .map(item => item.path) : []);
+    const requiredSources = new Set(requiredExpectedRedFiles(preflight, options.repoRoot, classification)
+        .filter(file => typeof file !== 'string' || isTaskTest(file) || !coveredSupport.has(file)).filter(file =>
         currentOnly || preflight.scope_category === 'test-only' || typeof file === 'string'
             && isTaskTest(file)));
     if (!obligations.size || snapshot.changed_files.some(file => requiredSources.has(file)

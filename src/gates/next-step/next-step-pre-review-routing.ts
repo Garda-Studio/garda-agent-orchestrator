@@ -41,6 +41,7 @@ export interface NextStepPostPreflightRulePackRoutingOptions extends NextStepRea
 export interface NextStepCompileGateRoutingOptions extends NextStepReadinessState {
     compileGatePassed: boolean;
     compileCommandUnconfigured?: boolean;
+    retryStoredCompileCommand?: boolean;
     recoveryGate?: 'classify-change' | 'enter-task-mode';
     restartTaskModeCommand: string;
     refreshPreflightCommand: string;
@@ -443,6 +444,14 @@ export function resolveNextStepCompileGateRoute(
             reason: options.reason,
             commands: [buildCommand('Rerun the required task compile',
                 `${options.compileCommand} --compile-command "<task-compile-command>"`)]
+        };
+    }
+
+    if (options.compileCommandUnconfigured && options.retryStoredCompileCommand) {
+        return {
+            status: 'BLOCKED', nextGate: 'compile-gate', title: 'Fix and rerun the required task compile.',
+            reason: options.reason,
+            commands: [buildCommand('Rerun the stored task compile command', options.compileCommand)]
         };
     }
 

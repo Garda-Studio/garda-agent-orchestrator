@@ -8,6 +8,8 @@ import { runCompileGateCommand } from '../../../../src/cli/commands/gate-flows/c
 import { EXIT_GATE_FAILURE } from '../../../../src/cli/exit-codes';
 import { UNCONFIGURED_COMPILE_GATE_COMMAND } from '../../../../src/core/constants';
 import { buildDefaultWorkflowConfig } from '../../../../src/core/workflow-config';
+import { readCompileReadiness } from '../../../../src/gates/next-step/next-step-compile-readiness';
+import { resolveNextStepCompileGateRoute } from '../../../../src/gates/next-step/next-step-pre-review-routing';
 import { createTempRepo, removeTempRepoWithRetry, seedTaskQueue, seedInitAnswers, getReviewsRoot,
     initializeGitRepo, runGit, runEnterTaskMode, loadTaskEntryRulePack,
     runHandshakeForTask, runShellSmokeForTask, runExplicitPreflight, loadPostPreflightRulePack,
@@ -48,8 +50,40 @@ function fixture(changedFiles: string[], configured = true) {
     const run = (options: Partial<Parameters<typeof runCompileGateCommand>[0]> = {}) =>
         runCompileGateCommand({ repoRoot: root, taskId: TASK, preflightPath, emitMetrics: false, ...options });
     const evidence = () => JSON.parse(fs.readFileSync(path.join(getReviewsRoot(root), `${TASK}-compile-gate.json`), 'utf8'));
-    return { root, run, evidence, marker, fail, refresh, command };
+    return { root, run, evidence, marker, fail, refresh, command, preflightPath };
 }
+
+it('navigator retries the retained task-local compile after an actual failure with no project command', async () => {
+    const f = fixture(['src/app.ts'], false);
+    try {
+        fs.writeFileSync(f.fail, 'fail');
+        assert.equal((await f.run({ compileCommand: f.command })).exitCode, EXIT_GATE_FAILURE);
+        assert.equal(f.evidence().invocation_executions.length, 1);
+        const readiness = readCompileReadiness(f.root, getReviewsRoot(f.root),
+            path.join(f.root, 'garda-agent-orchestrator/runtime/task-events'), TASK, f.preflightPath);
+        const compileCommand = 'garda gate compile-gate --task-id "T-DOCS-COMPILE"';
+        const route = resolveNextStepCompileGateRoute({ ...readiness, compileGatePassed: false,
+            compileCommandUnconfigured: true, compileCommand,
+            refreshPreflightCommand: 'refresh', restartTaskModeCommand: 'restart' });
+        assert.ok(route);
+        assert.deepEqual(route.commands.map(item => item.command), [compileCommand]);
+        fs.unlinkSync(f.fail);
+        const retried = await f.run();
+        assert.equal(retried.exitCode, 0, retried.outputLines.join('\n'));
+        assert.deepEqual(f.evidence().compile_commands, [f.command]);
+    } finally { removeTempRepoWithRetry(f.root); }
+});
+
+it('still refuses task-local N/A after a required compile actually failed', async () => {
+    const f = fixture(['src/app.ts'], false);
+    try {
+        fs.writeFileSync(f.fail, 'fail');
+        assert.equal((await f.run({ compileCommand: f.command })).exitCode, EXIT_GATE_FAILURE);
+        const refused = await f.run({ compileNotApplicableReason: 'This stack does not have a separate compile phase.' });
+        assert.equal(refused.exitCode, EXIT_GATE_FAILURE);
+        assert.match(refused.outputLines.join('\n'), /Not-applicable cannot close a failed required compile/u);
+    } finally { removeTempRepoWithRetry(f.root); }
+});
 
 it('only exempts safe ordinary documentation, independently of the requested profile/category', () => {
     const root = createTempRepo();

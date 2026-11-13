@@ -17,6 +17,7 @@ import { normalizeGitRepoRelativePath } from '../../core/git-change-classificati
 import { getSafeWorktreePathState } from './worktree-path-state';
 import { normalizeGitChangeClassificationEvidence } from '../../core/git-change-classification';
 import { canonicalPathList, pathListSha256 } from '../shared/canonical-path-list';
+import { readUntrackedBuildOutputRegexes } from '../../core/build-output-paths';
 
 // Bind excluded build outputs separately. Version 8 is reserved by feature/2.0.
 const CACHE_VERSION = 10;
@@ -50,6 +51,7 @@ export interface WorkspaceSnapshotCacheEntry {
         include_untracked: boolean;
         explicit_changed_files_hash: string | null;
         planned_source_visibility_sha256: string;
+        untracked_build_output_regexes_sha256: string;
     };
     git_state: {
         head_sha: string | null;
@@ -257,9 +259,15 @@ function normalizeCacheParams(
         repo_root: normalizeRepoCacheKey(repoRoot),
         detection_source: normalizedSource,
         planned_source_visibility_sha256: captureWorkspacePlannedFiles(repoRoot).digest,
+        untracked_build_output_regexes_sha256: buildOutputFilterSha256(repoRoot),
         include_untracked: normalizedSource === 'git_staged_only' ? false : !!includeUntracked,
         explicit_changed_files_hash: stringSha256(normalizedExplicit.join('\n')) || ''
     };
+}
+
+function buildOutputFilterSha256(repoRoot: string): string {
+    // Matching is an OR over the validated patterns; order and duplicates do not change the filter.
+    return hashCanonicalJson([...new Set(readUntrackedBuildOutputRegexes(repoRoot))].sort());
 }
 
 function buildWorkspaceIdentitySha256(
@@ -710,6 +718,7 @@ function authenticateWorkspaceSnapshotCacheGeneration(
 ): void {
     if (
         generation.params.planned_source_visibility_sha256 !== captureWorkspacePlannedFiles(repoRoot).digest
+        || generation.params.untracked_build_output_regexes_sha256 !== buildOutputFilterSha256(repoRoot)
         || !workspaceSnapshotCacheGenerations.has(generation)
         || generation.repoKey !== normalizeRepoCacheKey(repoRoot)
         || generation.workspaceIdentitySha256 !== buildWorkspaceIdentitySha256(

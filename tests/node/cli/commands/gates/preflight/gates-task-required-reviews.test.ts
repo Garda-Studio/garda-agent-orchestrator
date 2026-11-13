@@ -5,10 +5,14 @@ import * as path from 'node:path';
 
 import { runClassifyChangeCommand, runRequiredReviewsCheckCommand } from '../../../../../../src/cli/commands/gates';
 import { serializeTaskPlan } from '../../../../../../src/schemas/task-plan';
+import { resolveNextStep } from '../../../../../../src/gates/next-step';
+import { splitCommandLine } from '../../../../../../src/core/command-line';
+import { runCliWithCapturedOutput } from '../../gate-test-helpers';
 import {
     captureExpectedError,
     createTempRepo,
     getReviewsRoot,
+    initializeGitRepo,
     loadTaskEntryRulePack,
     runEnterTaskMode,
     runHandshakeForTask,
@@ -112,6 +116,61 @@ function prepareTask(
 }
 
 describe('classify-change task required-review metadata', () => {
+    for (const previouslySelected of [false, true]) {
+        it(`navigator refuses an unavailable required lane with retained preflight selection=${previouslySelected}`, () => {
+            const repoRoot = createTempRepo(), taskId = 'T-navigate-api-disabled';
+            try {
+                prepareTask(repoRoot, taskId, previouslySelected
+                    ? 'Reviews: api; Required reviews: code, test.' : 'Required reviews: code, test.', true);
+                initializeGitRepo(repoRoot);
+                const preflight = classify(repoRoot, taskId);
+                assert.equal(preflight.required_reviews.api, previouslySelected);
+                seedBalancedProfileConfig(repoRoot, false);
+                const taskPath = path.join(repoRoot, 'TASK.md');
+                if (!previouslySelected) fs.writeFileSync(taskPath, fs.readFileSync(taskPath, 'utf8')
+                    .replace('Required reviews: code, test.', 'Reviews: api; Required reviews: code, test.'));
+                const preflightPath = path.join(getReviewsRoot(repoRoot), `${taskId}-preflight.json`);
+                const retained = fs.readFileSync(preflightPath, 'utf8');
+                const notes = fs.readFileSync(taskPath, 'utf8');
+                for (let call = 0; call < 2; call++) {
+                    const result = resolveNextStep({ repoRoot, taskId });
+                    assert.equal(result.status, 'BLOCKED');
+                    assert.equal(result.next_gate, 'task-metadata-validation');
+                    assert.match(result.title, /unavailable required review capability/u);
+                    assert.match(result.reason, /review lane 'api' is unavailable/u);
+                    assert.match(result.reason, /review-capabilities enable/u);
+                    assert.match(result.reason, /operator.*change.*task's required reviews/u);
+                    assert.deepEqual(result.commands, [], 'do not offer a classify-change that must fail');
+                }
+                assert.equal(fs.readFileSync(preflightPath, 'utf8'), retained);
+                assert.equal(fs.readFileSync(taskPath, 'utf8'), notes);
+            } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+        });
+    }
+
+    it('navigator refreshes omitted task review lanes and progresses on the next call', async () => {
+        const repoRoot = createTempRepo(), taskId = 'T-navigate-api';
+        try {
+            prepareTask(repoRoot, taskId, 'Required reviews: code, test.', true);
+            initializeGitRepo(repoRoot);
+            classify(repoRoot, taskId);
+            const taskPath = path.join(repoRoot, 'TASK.md');
+            fs.writeFileSync(taskPath, fs.readFileSync(taskPath, 'utf8').replace('Required reviews: code, test.',
+                'Reviews: api; Required reviews: code, test.'));
+            const first = resolveNextStep({ repoRoot, taskId });
+            assert.equal(first.next_gate, 'task-metadata-validation');
+            assert.equal(first.commands.length, 1);
+            assert.match(first.commands[0].command, /gate classify-change/u);
+            const recovery = await runCliWithCapturedOutput(splitCommandLine(first.commands[0].command).slice(2), { cwd: repoRoot });
+            assert.equal(recovery.exitCode, 0, [...recovery.logs, ...recovery.errors].join('\n'));
+            const refreshed = JSON.parse(fs.readFileSync(path.join(getReviewsRoot(repoRoot), `${taskId}-preflight.json`), 'utf8'));
+            assert.equal(refreshed.required_reviews.api, true);
+            const second = resolveNextStep({ repoRoot, taskId });
+            assert.notEqual(second.next_gate, 'task-metadata-validation', second.reason);
+            assert.ok(second.review.required_reviews.includes('api'));
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
     it('native required-reviews gate refuses an old preflight that omitted a current legacy requirement', { concurrency: false }, () => {
         const repoRoot = createTempRepo(), taskId = 'T-old-preflight-api';
         try {

@@ -35,23 +35,22 @@ export function normalizeUntrackedBuildOutputRegexes(value: unknown): string[] {
     return [...value];
 }
 
-function readBuildOutputMatchers(repoRoot: string): RegExp[] {
+export function readUntrackedBuildOutputRegexes(repoRoot: string): string[] {
     const configPath = joinOrchestratorPath(repoRoot, 'live/config/paths.json');
     let data: Record<string, unknown> = {};
     try { data = JSON.parse(readInvocationTextFile(configPath)); }
     catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
     }
-    const patterns = data[UNTRACKED_BUILD_OUTPUT_CONFIG_KEY] === undefined
-        ? DEFAULT_UNTRACKED_BUILD_OUTPUT_REGEXES
+    return data[UNTRACKED_BUILD_OUTPUT_CONFIG_KEY] === undefined
+        ? [...DEFAULT_UNTRACKED_BUILD_OUTPUT_REGEXES]
         : normalizeUntrackedBuildOutputRegexes(data[UNTRACKED_BUILD_OUTPUT_CONFIG_KEY]);
-    return patterns.map(pattern => new RegExp(pattern, 'i'));
 }
 
 export function filterUntrackedBuildOutputPaths(repoRoot: string, untrackedPaths: readonly string[],
     planned: WorkspacePlannedFiles = captureWorkspacePlannedFiles(repoRoot)): string[] {
     const plannedPaths = new Set(planned.paths);
-    const matchers = readBuildOutputMatchers(repoRoot);
+    const matchers = readUntrackedBuildOutputRegexes(repoRoot).map(pattern => new RegExp(pattern, 'i'));
     // The source checkout launches dist/src before any other runtime candidate.
     const retainExecutableRuntime = untrackedPaths.some(file => file.startsWith(SOURCE_CHECKOUT_EXECUTABLE_PREFIX))
         && isGardaSourceCheckout(repoRoot);

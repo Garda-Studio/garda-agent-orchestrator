@@ -6,6 +6,7 @@ import { runClassifyChangeCommand, runIntermediateCommandCommand } from '../../.
 import { handleSet } from '../../../../src/cli/commands/workflow/workflow-command-set';
 import { readValidationFile } from '../../../../src/core/project-validation-identity';
 import { buildDefaultWorkflowConfig } from '../../../../src/core/workflow-config';
+import { resolveReviewReuseClassificationConfig } from '../../../../src/gates/review-reuse/review-reuse';
 import { readExpectedRedExecutionEvidence, readExpectedRedReviewObligations, readRetainedExpectedRedRejection } from '../../../../src/gates/test-first/expected-red-evidence';
 import { createTempRepo, initializeGitRepo, loadTaskEntryRulePack, runEnterTaskMode,
     runHandshakeForTask, runShellSmokeForTask, seedInitAnswers, seedTaskQueue } from '../../cli/commands/gates/preflight/gates-preflight-fixtures';
@@ -14,13 +15,18 @@ import { readTaskTimelineEvents } from '../../cli/commands/gate-test-helpers';
 const TASK = 'T-OPAQUE-RED', TARGET = 'qa/purchase.case', SUPPORT = 'qa/membership.fixture';
 const RUNNER = 'tools/quartz', SOURCE = 'components/behavior.qz';
 
-function fixture(mutation?: string, explicitCases = true) {
+function fixture(mutation?: string, explicitCases = true, changedSupport = false, missingTest = false, sharedSupport = false,
+    supportTest?: { path: string; role: 'helper' | 'fixture'; fileRole: boolean }) {
     const repoRoot = createTempRepo();
+    const support = supportTest?.path ?? SUPPORT;
     const write = (file: string, bytes: string) => {
         fs.mkdirSync(path.dirname(path.join(repoRoot, file)), { recursive: true });
         fs.writeFileSync(path.join(repoRoot, file), bytes);
     };
-    write(SOURCE, 'before\n'); write(SUPPORT, 'membership\n');
+    write(SOURCE, 'before\n'); write(support, 'membership\n');
+    if (supportTest?.fileRole) write('garda-agent-orchestrator/live/config/paths.json',
+        JSON.stringify({ file_roles: { [support]: 'test' } }));
+    if (sharedSupport) write('qa/unexecuted.case', 'an unchanged declared test\n');
     write(RUNNER, "const fs = require('node:fs');\n"
         + `console.log('opaque behavior observation');\n`
         + (mutation ? `fs.appendFileSync(${JSON.stringify(mutation)}, 'mutated during execution');\n` : '')
@@ -36,21 +42,28 @@ function fixture(mutation?: string, explicitCases = true) {
     assert.equal(entry.exitCode, 0, entry.outputLines.join('\n'));
     loadTaskEntryRulePack(repoRoot, TASK); runHandshakeForTask(repoRoot, TASK); runShellSmokeForTask(repoRoot, TASK);
     write(TARGET, 'assert purchase behavior\n');
+    if (changedSupport) write(support, 'updated membership\n');
+    if (missingTest) write('qa/unexecuted.case', 'assert another behavior\n');
     const preflightPath = path.join(repoRoot, `garda-agent-orchestrator/runtime/reviews/${TASK}-preflight.json`);
     const classify = (implemented = false) => {
         const result = runClassifyChangeCommand({ repoRoot, taskId: TASK, taskIntent: 'Opaque production input TDD',
-            changedFiles: [TARGET, ...(implemented ? [SOURCE] : [])], outputPath: preflightPath, emitMetrics: false });
+            changedFiles: [TARGET, ...(changedSupport ? [support] : []), ...(missingTest ? ['qa/unexecuted.case'] : []),
+                ...(implemented ? [SOURCE] : [])], outputPath: preflightPath, emitMetrics: false });
         assert.ok(fs.existsSync(preflightPath), result.outputText);
     };
     classify();
-    const command = `node ${RUNNER} --input ${TARGET} --data ${SUPPORT} --implementation ${SOURCE}`;
+    const command = `node ${RUNNER} --input ${TARGET} --data ${support} --implementation ${SOURCE}`
+        + (missingTest || sharedSupport ? ' --other qa/unexecuted.case' : '');
+    const targets = [TARGET, ...(missingTest || sharedSupport ? ['qa/unexecuted.case'] : [])];
     const previous = process.cwd();
     try {
         process.chdir(repoRoot);
         handleSet({ targetRoot: repoRoot, taskId: TASK, fullSuiteCommand: command,
-            focusedRequiredTestPath: [TARGET], taskTestSelectionReason: `${TASK} verifies the current purchase behavior`,
+            focusedRequiredTestPath: targets, taskTestSelectionReason: sharedSupport
+                ? `${TASK}: qa/unexecuted.case verifies compatibility with ${TARGET} and ${SUPPORT}`
+                : `${TASK} verifies the current purchase behavior`,
             taskTestPlan: JSON.stringify({ support: [
-                { path: SUPPORT, role: 'fixture', targets: [TARGET] }, { path: RUNNER, role: 'runner', targets: [TARGET] }
+                { path: support, role: supportTest?.role ?? 'fixture', targets }, { path: RUNNER, role: 'runner', targets }
             ] }), json: true });
     } finally { process.chdir(previous); }
     // The declaration becomes part of the authenticated test-only classification.
@@ -63,6 +76,49 @@ function fixture(mutation?: string, explicitCases = true) {
     });
     const implement = () => { write(SOURCE, 'after\n'); classify(true); };
     return { repoRoot, write, classify, implement, run, options };
+}
+
+test('RED covers a changed declared fixture through its test result without a separate fixture result', async t => {
+    const f = fixture(undefined, true, true); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
+    const result = await f.run(true);
+    assert.equal(result.exitCode, 0, result.outputLines.join('\n'));
+    const red = readExpectedRedExecutionEvidence(f.options());
+    assert.ok(red, 'the declared support file must not need a standalone test result');
+    assert.deepEqual(red.obligations.map(item => item.source_identity.path), [TARGET]);
+    f.implement();
+    assert.equal((await f.run()).exitCode, 0);
+    assert.equal(readExpectedRedReviewObligations(f.options()).length, 2);
+});
+
+test('RED covers a shared fixture through its changed test while another declared test is unchanged', async t => {
+    const f = fixture(undefined, true, true, false, true); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
+    const result = await f.run(true);
+    assert.equal(result.exitCode, 0, result.outputLines.join('\n'));
+    assert.ok(readExpectedRedExecutionEvidence(f.options()));
+});
+
+test('RED still refuses a changed real test without its own result when a fixture is covered', async t => {
+    const f = fixture(undefined, true, true, true); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
+    assert.equal((await f.run(true)).exitCode, 0);
+    assert.equal(readExpectedRedExecutionEvidence(f.options()), null);
+});
+
+for (const fileRole of [false, true]) for (const role of ['helper', 'fixture'] as const) {
+    test(`RED requires its own result for a changed ${fileRole ? 'file_roles' : 'pattern'} test declared as ${role}`, async t => {
+        const support = fileRole ? 'qa/secondary.quartz' : 'tests/b.test.js';
+        const f = fixture(undefined, true, true, false, false, { path: support, role, fileRole });
+        t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
+        const preflight = JSON.parse(fs.readFileSync(f.options().preflightPath, 'utf8'));
+        const config = resolveReviewReuseClassificationConfig(preflight, f.repoRoot);
+        assert.equal(config.test_trigger_regexes.some(pattern => new RegExp(pattern, 'iu').test(support)), !fileRole);
+        assert.equal(config.file_roles?.[support], fileRole ? 'test' : undefined);
+        assert.ok(!preflight.declared_test_paths?.includes(support), 'support is not a declared runnable target');
+        const result = await f.run(true);
+        assert.equal(result.exitCode, 0, result.outputLines.join('\n'));
+        assert.equal(readExpectedRedExecutionEvidence(f.options()), null, 'another test cannot cover this changed test');
+        f.implement();
+        assert.throws(() => readExpectedRedReviewObligations(f.options()), /expected-RED|Expected-RED/u);
+    });
 }
 
 for (const explicitCases of [true, false]) test(`retains opaque implementation operands after RED with explicit cases=${explicitCases}`, async t => {

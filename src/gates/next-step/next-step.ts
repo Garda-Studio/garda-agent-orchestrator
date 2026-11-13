@@ -2912,12 +2912,12 @@ export function resolveNextStepDecisionRoute(
     let taskRequiredReviewSelectionStale = false;
     if (taskEntry) {
         try {
-            if (preflight) assertTaskRequiredReviewSelection(taskId, taskEntry.notes, preflight.required_reviews || {});
-            else resolveTaskRequiredReviewDeclaration({
+            resolveTaskRequiredReviewDeclaration({
                 taskId,
                 notes: taskEntry.notes,
                 reviewCapabilities: getReviewCapabilities(repoRoot)
             });
+            if (preflight) assertTaskRequiredReviewSelection(taskId, taskEntry.notes, preflight.required_reviews || {});
         } catch (error: unknown) {
             taskRequiredReviewDeclarationError = error instanceof Error ? error.message : String(error);
             taskRequiredReviewUnavailable = error instanceof TaskRequiredReviewUnavailableError;
@@ -3572,10 +3572,21 @@ export function resolveNextStepDecisionRoute(
                 ? 'Resolve the unavailable required review capability.'
                 : taskRequiredReviewSelectionStale ? 'Recover the omitted required review lanes.'
                 : 'Correct the TASK.md required-review declaration.',
-            reason: taskRequiredReviewUnavailable || taskRequiredReviewSelectionStale ? taskRequiredReviewDeclarationError :
+            reason: taskRequiredReviewUnavailable
+                ? `${taskRequiredReviewDeclarationError} Ask the operator to either enable the named lane through the existing ` +
+                    '`review-capabilities enable` workflow (with its required live skill), or approve a change to the task\'s required reviews, then rerun next-step.'
+                : taskRequiredReviewSelectionStale ? taskRequiredReviewDeclarationError :
                 `${taskRequiredReviewDeclarationError} Correct the task notes to the exact form ` +
                 '`Required reviews: lane, lane.` while preserving every required lane, then rerun the navigator before classify-change.',
-            commands: []
+            commands: taskRequiredReviewSelectionStale ? [buildCommand('Refresh preflight',
+                buildAuthenticatedScopeClassifyChangeCommand({
+                    repoRoot, cliPrefix, taskId, taskMode, taskModePath, preflightCommandPath,
+                    includePlannedScope: false, taskIntent: restartTaskIntent, taskQueueEntries: taskEntries,
+                    changedFiles: getPreflightRefreshCommandChangedFiles({
+                        repoRoot, taskMode, preflight, workspaceSnapshotRequest,
+                        fallbackChangedFiles: getPreflightRefreshChangedFiles(repoRoot, taskMode, preflight)
+                    })
+                }))] : []
         }
         : null;
     const taskMetadataValidationDecision = selectProjectedDecisionRoute(
@@ -5169,6 +5180,7 @@ export function resolveNextStepDecisionRoute(
             return resolveNextStepCompileGateRoute({
                 compileCommandUnconfigured: isPlainRecord(workflowConfigRecord?.compile_gate)
                     && workflowConfigRecord.compile_gate.command === UNCONFIGURED_COMPILE_GATE_COMMAND,
+                retryStoredCompileCommand: currentCompileReadiness.retryStoredCompileCommand,
                 planDriftExtraFiles: readLastCompilePlanDriftExtraFiles({
                     repoRoot, reviewsRoot, eventsRoot, taskId, preflight, preflightPath, preflightSha256, taskMode, taskModePath
                 }),
