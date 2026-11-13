@@ -7,6 +7,7 @@ import { hasPreservedDeltaCounterInputs, hasTwoSourceApiCounterInputs, PRESERVED
 import { measuredNativeCounterState, type WalkResult } from './engine/navigator-walk';
 import { platformCounterBaseline } from './engine/walk-platform-baselines';
 import { analyzeWalkMetrics, counterBudgets } from './engine/walk-metrics';
+import { calibrationCounterBaseline } from './engine/walk-counter-history';
 
 interface CalibrationRow {
     index: number; route: string; state: string; counters: Record<string, number>; hashInputs: string[]; hashCounts: number[];
@@ -72,7 +73,7 @@ test('initial and remediated two-source profiles require current native CODE pro
 test('new native Windows and Linux input profiles preserve every previous limit and every subprocess ceiling', () => {
     assert.deepEqual(Object.keys(evidence.platforms).sort(), ['linux', 'win32']);
     for (const [platform, record] of Object.entries(evidence.platforms)) {
-        const baseline = platformCounterBaseline(process.cwd(), platform);
+        const baseline = calibrationCounterBaseline('tests/node/synthetic', platformCounterBaseline(process.cwd(), platform), platform);
         assert.equal(digest(baseline.routes), record.previousRoutesSha256, platform + ': old ordinary limits');
         assert.equal(digest(Object.fromEntries(Object.entries(baseline.states!).filter(([id]) => !states.includes(id)))),
             record.previousStatesSha256, platform + ': old admitted states');

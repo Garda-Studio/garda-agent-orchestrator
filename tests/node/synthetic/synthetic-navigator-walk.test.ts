@@ -243,6 +243,7 @@ test('synthetic navigator coverage, disturbance and measurement stand', { timeou
         only: PLAN.only, disturbance: PLAN.disturbance, runSweep: PLAN.runSweep, shard: SHARD ?? null,
         quiet: process.env.GARDA_SYNTHETIC_WALK_QUIET === '1',
         diagnostics: !!process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS, cpu: process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS_CPU === '1',
+        counterAttribution: process.env.GARDA_STAND_COUNTER_ATTRIBUTION === '1',
         replay: replay ? walkHash(JSON.parse(fs.readFileSync(replay, 'utf8'))) : null, runInputsHash: walkHash(inputs.manifest) };
     const resume = process.env.GARDA_SYNTHETIC_WALK_RESUME;
     if (resume) {

@@ -1,5 +1,6 @@
 import './engine/walk-route-observer';
 import test from 'node:test';
+import { calibrationCounterBaseline } from './engine/walk-counter-history';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { FIELD_CASE_IDS, FIELD_CASE_SCENARIOS, FIELD_LEGACY_GARDA_COMMIT, FIELD_LEGACY_GARDA_TREE, FIELD_TWO_MODULE_COUNTER_STATE, fieldSpringScenario } from './engine/walk-field-cases';
@@ -168,7 +169,9 @@ test('selection input contract rejects traversal and junction escape before read
 });
 
 test('two-module field calibration preserves every old profile and keeps work constant with five extra events', () => {
-    const baseline = JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-baseline.json', 'utf8'));
+    const baseline = calibrationCounterBaseline('tests/node/synthetic', JSON.parse(fs.readFileSync('tests/node/synthetic/walk-counter-baseline.json', 'utf8')), 'win32');
+    const states = baseline.states;
+    assert.ok(states);
     const evidence = JSON.parse(fs.readFileSync('tests/node/synthetic/field-spring-two-module-calibration.json', 'utf8'));
     const apiEvidence = JSON.parse(fs.readFileSync('tests/node/synthetic/api-counter-calibration-evidence.json', 'utf8')) as { previousRouteNames: string[] };
     const nativeShapes = JSON.parse(fs.readFileSync('tests/node/synthetic/native-counter-input-shapes.json', 'utf8')) as { shapes: Array<{ id: string }> };
@@ -177,9 +180,9 @@ test('two-module field calibration preserves every old profile and keeps work co
     const oldRoutes = Object.fromEntries(Object.entries(baseline.routes as Record<string, Record<string, unknown>>)
         .filter(([id]) => apiEvidence.previousRouteNames.includes(id))
         .map(([id, metrics]) => [id, Object.fromEntries(Object.entries(metrics).filter(([metric]) => metric !== 'subprocess:powershell.exe'))]));
-    const oldStates = Object.fromEntries(Object.entries(baseline.states).filter(([id]) => id !== FIELD_TWO_MODULE_COUNTER_STATE && !independentlyAccepted.has(id)));
+    const oldStates = Object.fromEntries(Object.entries(states).filter(([id]) => id !== FIELD_TWO_MODULE_COUNTER_STATE && !independentlyAccepted.has(id)));
     assert.equal(createHash('sha256').update(JSON.stringify({ routes: oldRoutes, states: oldStates })).digest('hex'), evidence.old_profiles_sha256);
-    assert.equal(baseline.states[FIELD_TWO_MODULE_COUNTER_STATE].inherits, evidence.parent_state);
+    assert.equal(states[FIELD_TWO_MODULE_COUNTER_STATE].inherits, evidence.parent_state);
     assert.deepEqual(evidence.controls.map((control: { modules: number; changed_files: string[] }) => [control.modules, control.changed_files.length]), [[1, 2], [2, 4]]);
     const metrics = ['file_hash:file', 'file_probes:realpathSync', 'file_probes:fstatSync', 'file_probes:lstatSync'];
     for (const control of evidence.controls) {
@@ -188,7 +191,7 @@ test('two-module field calibration preserves every old profile and keeps work co
     }
     assert.equal(evidence.controls[1].history_control.before['file_hash:file'] - evidence.controls[0].history_control.before['file_hash:file'], 2);
     assert.equal(fieldSpringScenario('single-module-control', 1).selectionTargets!.length, 1);
-    for (const counters of Object.values(baseline.states[FIELD_TWO_MODULE_COUNTER_STATE].routes) as Array<Record<string, { tolerance: number; growthTolerance: number }>>) {
+    for (const counters of Object.values(states[FIELD_TWO_MODULE_COUNTER_STATE].routes) as Array<Record<string, { tolerance: number; growthTolerance: number }>>) {
         for (const [key, budget] of Object.entries(counters)) {
             assert.ok(!key.startsWith('subprocess:'));
             assert.equal(budget.tolerance, 0);

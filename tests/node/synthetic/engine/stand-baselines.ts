@@ -6,6 +6,7 @@ import { atomicWalkJson, walkHash } from './walk-run-store';
 import { timingDistribution } from './step-timing';
 import { validatePermanentReviewCases } from './walk-stack-review-scenarios';
 import type { PlatformBaselines } from './walk-platform-baselines';
+import { validateRecordedWorkPolicy } from './walk-recorded-work';
 
 export const BASELINE_FILES = {
     counters: 'walk-counter-baseline.json', timing: 'step-timing-baseline.json', expectations: 'stand-expectations.json', 'timing-manifest': 'step-timing-manifest.json',
@@ -17,7 +18,10 @@ export const EXPECTATION_SOURCES = ['engine/walk-scenarios.ts', 'engine/walk-sta
     'engine/stand-properties.ts', 'stand-properties.json', '../../../docs/stand/concept-rules.md', '../../../docs/stand/review-transition-matrix.md',
     'engine/walk-clock.ts', 'engine/walk-native-owner.ts', 'engine/walk-plan.ts', 'engine/walk-progress.ts', '../../fixtures/stacks/review-rotation.json',
     'engine/walk-run-store.ts', 'engine/walk-restored-parent-controls.ts', 'engine/walk-economy.ts', 'known-findings.json', 'known-walk-findings.json', 'known-uncovered-routes.json', 'api-counter-calibration-evidence.json', 'native-counter-input-shapes.json', 'native-counter-calibration-evidence.json', 'single-repair-counter-calibration-evidence.json', 'engine/walk-metrics.ts', 'engine/navigator-walk.ts',
-    '../../fixtures/stacks/tasks.json', '../../fixtures/stacks/catalog.json'];
+    'engine/walk-recorded-work.ts', 'engine/walk-recorded-work-observer.cjs', 'engine/walk-native-cli.cjs',
+    'engine/walk-counter-attribution.cjs',
+    'engine/walk-counter-history.ts',
+    '../../../docs/stand/recorded-work-budgets.md', '../../fixtures/stacks/tasks.json', '../../fixtures/stacks/catalog.json'];
 export function fileDigest(file: string): string { return createHash('sha256').update(fs.readFileSync(file)).digest('hex'); }
 export function expectationManifest(root: string): Record<string, string> {
     const sources = [...new Set([...EXPECTATION_SOURCES, ...fs.readdirSync(path.join(root, 'engine'))
@@ -53,6 +57,7 @@ export function acceptStandBaseline(root: string, decision: BaselineDecision): s
         if (candidate.schema !== 1 || !platforms || Object.hasOwn(platforms, 'win32')) throw new Error('Windows budgets stay in the original counter baseline');
         const previousPlatforms = (JSON.parse(previous.toString('utf8')) as PlatformBaselines).platforms;
         for (const [platform, entry] of Object.entries(platforms)) {
+            if (entry.baseline?.recordedWork) validateRecordedWorkPolicy(entry.baseline.recordedWork);
             if (!entry.evidence?.trim() || !['MEASURED', 'NEEDS_CALIBRATION'].includes(entry.status)
                 || entry.status === 'MEASURED' && !Object.keys(entry.baseline?.routes ?? {}).length
                 || entry.status === 'NEEDS_CALIBRATION' && entry.baseline !== null) throw new Error('Platform budgets require explicit measurement evidence or null NEEDS_CALIBRATION');
@@ -112,6 +117,7 @@ export function acceptStandBaseline(root: string, decision: BaselineDecision): s
         throw new Error('Expectation candidate must contain exact current expectation source hashes');
     }
     if (decision.kind === 'counters') {
+        if (candidate.recordedWork !== undefined) validateRecordedWorkPolicy(candidate.recordedWork);
         const old = JSON.parse(previous.toString('utf8')) as { routes: Record<string, Record<string, { expected: number; tolerance: number }>> };
         const next = candidate as unknown as typeof old;
         if (candidate.schema !== 1 || !next.routes) throw new Error('Invalid counter baseline');

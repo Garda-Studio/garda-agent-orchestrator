@@ -3,12 +3,15 @@ import type { StandFinding } from '../../../../scripts/node-foundation/synthetic
 import { splitCommandLine } from '../../../../src/core/command-line';
 import { observeStandOracle } from './stand-check-observation';
 import { rootChainProbes, type RootChainProbe } from './walk-root-chain';
+import { createHash } from 'node:crypto';
+import { RECORDED_COUNTERS, recordedAllowance, repeatedRecordedWork, stepRecordedWork, type RecordedWorkPolicy } from './walk-recorded-work';
 
 export interface CounterBudget { expected: number; tolerance: number; constantWithEvents: boolean; growthTolerance?: number }
 export interface CounterBaseline {
     schema: 1;
     provenance: string;
     routes: Record<string, Record<string, CounterBudget>>;
+    recordedWork?: RecordedWorkPolicy;
     /** Independently measured fixture states; only named route/counter overrides apply. */
     states?: Record<string, { provenance: string; inherits?: string; routes: Record<string, Record<string, CounterBudget>> }>;
 }
@@ -23,7 +26,8 @@ export function counterBudgets(baseline: CounterBaseline, route: string, state?:
             if (id === state) break; // An unmeasured family still reports missing ordinary routes.
             throw new Error('Unknown counter parent: ' + id);
         }
-        if (layer.routes[route]) layers.unshift(layer.routes[route]);
+        if (layer.routes[route]) layers.unshift(baseline.recordedWork?.retireStates.includes(id)
+            ? Object.fromEntries(Object.entries(layer.routes[route]).filter(([key]) => !RECORDED_COUNTERS.has(key))) : layer.routes[route]);
     }
     return baseline.routes[route] || layers.length ? Object.assign({}, baseline.routes[route], ...layers) : undefined;
 }
@@ -56,6 +60,20 @@ export const TIME_POLICY = Object.freeze({ medianMultiple: 8, minimumSpikeMs: 25
 const counterSnapshots = new WeakMap<object, Record<string, number>>();
 const identitySnapshots = new WeakMap<object, Record<string, Record<string, number>>>();
 const decisions = new WeakMap<object, { sourceRoutes: string[]; action: string }>();
+const recordedSignatures = new WeakMap<WalkStep, string>();
+
+function recordedSignature(result: WalkResult, step: WalkStep): string {
+    const retained = recordedSignatures.get(step); if (retained) return retained;
+    const files = Object.keys(step.measurement?.work ?? {}).filter(key => /^(?:file_hash:|payload_read:|acl_probe:)/u.test(key))
+        .map(normalizeCounterIdentity).sort();
+    const acquisition = Object.entries(step.measurement?.work ?? {}).filter(([key]) => /^(?:acl_batch_|subprocess_timeout:)/u.test(key))
+        .sort(([left], [right]) => left.localeCompare(right));
+    const policyFacts = [...new Set((result.events ?? []).slice(0, step.taskEvents).filter(event => /POLICY|CRITERIA/u.test(event.type))
+        .flatMap(event => Object.entries(event.details).filter(([key, value]) => /hash|sha256/u.test(key)
+            && typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value)).map(([key, value]) => key + ':' + String(value))))].sort();
+    const value = createHash('sha256').update(JSON.stringify([stepRecordedWork(result, step), files, policyFacts, acquisition])).digest('hex');
+    recordedSignatures.set(step, value); return value;
+}
 
 function decision(step: WalkStep): { sourceRoutes: string[]; action: string } {
     const cached = decisions.get(step); if (cached) return cached;
@@ -83,7 +101,7 @@ export function fileCounterKey(key: string): string {
  */
 const VERDICT_WORK_KEY = /^(?:process:|payload_read|file_hash:|file_probes|subprocess|root_chain_|timeline_|json_parse_verified_timeline_event|visit:verified_timeline_|visit:timeline_cloned_event|acl_probe:initial:)/u;
 export function isVerdictWorkKey(key: string): boolean {
-    return VERDICT_WORK_KEY.test(key) || /^(?:acl_probe:final:|acl_batch_probe:initial:|acl_batch_hit:initial$|loaded_code_|closed-review-summary:|code\.capture$|visit:loaded_code_initial_file$)/u.test(key);
+    return VERDICT_WORK_KEY.test(key) || /^(?:stand_loaded_|stand_unit|derive:|acl_probe:final:|acl_batch_probe:initial:|acl_batch_hit:initial$|loaded_code_|closed-review-summary:|code\.capture$|visit:loaded_code_initial_file$)/u.test(key);
 }
 
 /** One initial directory/file acquisition is the unit, whether batched or individually acquired.
@@ -187,6 +205,7 @@ export function counterIdentities(step: WalkStep): Record<string, Record<string,
     if (cached) return cached;
     const result: Record<string, Record<string, number>> = {};
     for (const [key, count] of Object.entries(measurement.work)) {
+        if (/^stand_(?:io:|loaded_)/u.test(key)) continue; // Input manifests/diagnosis have separate per-unit checks.
         const aggregate = key.startsWith('process:') ? 'subprocess:' + key.split(':')[2] : key.startsWith('payload_read:') ? 'payload_reads'
             : key.startsWith('file_hash:') ? 'file_hash:file' : fileCounterKey(key);
         // These native scalar counters count a set of timelines, not a single file. Parent acceptance
@@ -282,12 +301,27 @@ export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: Cou
             const growth = fittedGrowth(group.map(entry => ({ events: entry.step.taskEvents, value: entry.step.navigatorMs })));
             if (group.length >= 3 && eventSpan >= 50 && growth > TIME_POLICY.growthMsPer100Events) add(group.at(-1)!, 'time-growth', 'wall_ms/100events', growth, TIME_POLICY.growthMsPer100Events);
             for (const [key, budget] of Object.entries(counterBudgets(baseline, route, group[0].step.counterState) ?? {})) {
-                const proportional = proportionalLimit(group[0].step, key) !== undefined;
+                const recorded = baseline.recordedWork && RECORDED_COUNTERS.has(key);
+                const proportional = recorded || proportionalLimit(group[0].step, key) !== undefined;
                 if (!budget.constantWithEvents && !proportional) continue;
                 if (proportional) {
                     const residual = fittedGrowth(group.map(entry => ({ events: entry.step.taskEvents,
-                        value: (workCounters(entry.step)[key] ?? 0) - proportionalLimit(entry.step, key)! })), 2);
+                        value: recorded ? Math.max(0, (workCounters(entry.step)[key] ?? 0)
+                            - recordedAllowance(stepRecordedWork(entry.result, entry.step), key, baseline.recordedWork!) - budget.expected - budget.tolerance)
+                            : (workCounters(entry.step)[key] ?? 0) - proportionalLimit(entry.step, key)! })), 2);
                     if (residual > 0) add(group.at(-1)!, 'counter-growth', key + ':excess/100events', residual, 0);
+                    if (recorded) {
+                        const cohorts = new Map<string, typeof group>();
+                        for (const entry of group) {
+                            const signature = recordedSignature(entry.result, entry.step), members = cohorts.get(signature) ?? [];
+                            members.push(entry); cohorts.set(signature, members);
+                        }
+                        for (const members of cohorts.values()) {
+                            const growth = fittedGrowth(members.map(entry => ({ events: entry.step.taskEvents,
+                                value: workCounters(entry.step)[key] ?? 0 })), 2);
+                            if (growth > 0) add(members.at(-1)!, 'counter-growth', key + ':same-inputs/100events', growth, 0);
+                        }
+                    }
                     continue;
                 }
                 // Growth with event history means the SAME inputs cost more as history grows. Calls that count a
@@ -334,6 +368,13 @@ export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: Cou
             // A batch replaces two subject reads. Count its two hits, then compare to distinct phase/subject
             // inputs. Preserve failed-batch process cost in the route ceiling below and all raw counters.
             const work = entry.step.measurement?.work ?? {};
+            if (baseline.recordedWork && (entry.step.timelineInput?.files.length ?? 0) > 1
+                && (entry.step.recordedWorkInput?.taskFiles?.length ?? 0) < entry.step.timelineInput!.files.length)
+                add(entry, 'missing-baseline', 'recorded-task-input-manifest', 1, 0);
+            if (baseline.recordedWork?.loadedCode && stepRecordedWork(entry.result, entry.step).loadedInputError)
+                add(entry, 'missing-baseline', 'loaded-code-input-manifest', 1, 0);
+            if (baseline.recordedWork) for (const failure of repeatedRecordedWork(stepRecordedWork(entry.result, entry.step), work))
+                add(entry, 'counter-budget', failure.metric, failure.observed, failure.limit);
             const subjects = Object.keys(work).filter(key => /^acl_probe:(?:initial|final):/u.test(key)).length;
             const rawAcl = (workCounters(entry.step)['subprocess:icacls.exe'] ?? 0) + aclPairProcessAdjustment(work);
             const batches = Object.entries(work).filter(([key]) => key.startsWith('acl_batch_probe:initial:'))
@@ -349,9 +390,11 @@ export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: Cou
             }
             for (const [key, value] of Object.entries(workCounters(entry.step))) {
                 const budget = budgets[key];
+                const limit = proportionalLimit(entry.step, key) ?? (budget ? budget.expected + budget.tolerance
+                    + (baseline.recordedWork ? recordedAllowance(stepRecordedWork(entry.result, entry.step), key, baseline.recordedWork) : 0) : 0);
                 if (!budget) add(entry, 'missing-baseline', key, value, 0);
-                else if (value > (proportionalLimit(entry.step, key) ?? budget.expected + budget.tolerance)) {
-                    add(entry, 'counter-budget', key, value, proportionalLimit(entry.step, key) ?? budget.expected + budget.tolerance);
+                else if (value > limit) {
+                    add(entry, 'counter-budget', key, value, limit);
                     const chain = key.startsWith('file_probes:') && entry.step.measurement
                         ? rootChainProbes(entry.step.measurement.work, entry.step.measurement.io).probes[key.slice('file_probes:'.length)] : undefined;
                     if (chain) anomalies[anomalies.length - 1].rootChain = chain;

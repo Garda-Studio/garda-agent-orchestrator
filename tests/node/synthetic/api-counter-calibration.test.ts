@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { admittedCounterState, type WalkResult } from './engine/navigator-walk';
 import { analyzeWalkMetrics, counterBudgets, type CounterBaseline } from './engine/walk-metrics';
+import { calibrationCounterBaseline } from './engine/walk-counter-history';
 
 const root = path.resolve('tests/node/synthetic');
 const evidence = JSON.parse(fs.readFileSync(path.join(root, 'api-counter-calibration-evidence.json'), 'utf8')) as {
@@ -13,7 +14,7 @@ const evidence = JSON.parse(fs.readFileSync(path.join(root, 'api-counter-calibra
     probes: Array<{ route: string; appendedEvents: number; commandsEqual: boolean;
         before: Record<string, number>; after: Record<string, number>; beforeInputs: string[]; afterInputs: string[] }>;
 };
-const baseline = JSON.parse(fs.readFileSync(path.join(root, 'walk-counter-baseline.json'), 'utf8')) as CounterBaseline;
+const baseline = calibrationCounterBaseline(root, JSON.parse(fs.readFileSync(path.join(root, 'walk-counter-baseline.json'), 'utf8')) as CounterBaseline, 'win32');
 const states = ['native-api-selected-initial', 'native-api-selected-remediation'];
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 

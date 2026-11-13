@@ -1,4 +1,9 @@
 import NATIVE_COUNTER_SHAPES from '../native-counter-input-shapes.json';
+import { recordedWorkInput, recordedTaskWorkInput, inspectRecordedSkillInputs, type RecordedWorkInput } from './walk-recorded-work';
+import * as recordedMemo from '../../../../src/core/invocation-read-observation';
+import * as recordedMeasurement from '../../../../src/core/next-step-measurement';
+import * as recordedCode from '../../../../src/core/loaded-code-identity';
+import * as recordedFiles from '../../../../src/core/invocation-file-observation';
 import { hasPreservedDeltaCounterInputs, hasTwoSourceApiCounterInputs, PRESERVED_DELTA_COUNTER_STATE,
     TWO_SOURCE_API_INITIAL_STATE, TWO_SOURCE_API_REMEDIATION_STATE } from './walk-preserved-delta-counter-state';
 import { WALK_CLOCK_OFFSET } from './walk-clock';
@@ -50,6 +55,10 @@ import {
     buildFailedJsonReviewReport,
     buildNoFindingsJsonReviewReport
 } from '../../cli/commands/gates/review-result/gates-command-review-result-fixtures';
+
+const { installRecordedWorkObserver, installLoadedFileObserver } = require(path.resolve('tests/node/synthetic/engine/walk-recorded-work-observer.cjs'));
+installRecordedWorkObserver(recordedMemo, recordedMeasurement);
+installLoadedFileObserver(recordedCode, recordedFiles, recordedMeasurement);
 
 // Drives one synthetic task through the real navigator (tests/node/synthetic/README.md): the agent only runs
 // the command next-step gives it, edits files and answers what a real agent would answer.
@@ -181,7 +190,9 @@ export interface WalkStep {
     reason: string;
     taskEvents: number;
     /** Independently inspected, distinct timeline inputs; never derived from the counted passes. */
-    timelineInput?: { events: number; bytes: number; files: string[]; envelopeBytes?: number; envelopeFiles?: string[]; error?: string };
+    timelineInput?: { events: number; bytes: number; files: string[]; envelopeBytes?: number; envelopeFiles?: string[];
+        tasks?: Array<{ file: string; events: WalkResult['events']; error?: string }>; error?: string };
+    recordedWorkInput?: RecordedWorkInput;
     eventReadError?: string;
     effectReinspection?: true;
     workspaceSha256: string;
@@ -601,7 +612,7 @@ export function inspectWalkTimelineInput(repoRoot: string, work: Record<string, 
         .map(key => key.slice('timeline_capture:'.length));
     const envelopes = Object.keys(work).filter(key => key.startsWith('timeline_payload_read:') && key.endsWith('-task-mode.json'))
         .map(key => key.slice('timeline_payload_read:'.length));
-    const input: NonNullable<WalkStep['timelineInput']> = { events: 0, bytes: 0, files: [], envelopeBytes: 0, envelopeFiles: [] };
+    const input: NonNullable<WalkStep['timelineInput']> = { events: 0, bytes: 0, files: [], envelopeBytes: 0, envelopeFiles: [], tasks: [] };
     const directory = path.resolve(repoRoot, DEFAULT_BUNDLE_NAME, 'runtime/task-events');
     const reviews = path.resolve(repoRoot, DEFAULT_BUNDLE_NAME, 'runtime/reviews');
     const normalize = walkFixtureByteNormalizer(repoRoot);
@@ -618,7 +629,14 @@ export function inspectWalkTimelineInput(repoRoot: string, work: Record<string, 
             if (envelope) { input.envelopeFiles!.push(relative); input.envelopeBytes! += size; }
             else {
                 input.files.push(relative);
-                input.events += bytes.toString('utf8').split('\n').filter(line => line.trim()).length;
+                const lines = bytes.toString('utf8').split('\n').filter(line => line.trim());
+                input.events += lines.length;
+                try {
+                    input.tasks!.push({ file: relative, events: lines.map(line => {
+                        const event = JSON.parse(line) as { event_type: string; details?: Record<string, unknown> };
+                        return { type: event.event_type, details: event.details ?? {} };
+                    }) });
+                } catch (error) { input.tasks!.push({ file: relative, events: [], error: String(error) }); }
                 input.bytes += size;
             }
         }
@@ -1044,10 +1062,15 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
         const eventInspection = inspectWalkTaskEvents(repoRoot, taskId);
         const taskEventRecords = eventInspection.events;
         const taskEvents = taskEventRecords.length;
-        const timelineInput = inspectWalkTimelineInput(repoRoot, measurement?.work ?? {});
+        const { tasks: timelineTasks, ...timelineInput } = inspectWalkTimelineInput(repoRoot, measurement?.work ?? {});
         const step: WalkStep = {
             index, taskId, gate: result.next_gate, status: result.status, command, navigatorMs: ms, commandMs: 0,
             exitCode: null, output: '', reason: result.reason || '', taskEvents, timelineInput, workspaceSha256, measurement,
+            recordedWorkInput: recordedTaskWorkInput((timelineTasks?.length ? timelineTasks
+                : [{ file: DEFAULT_BUNDLE_NAME + '/runtime/task-events/' + taskId + '.jsonl', events: taskEventRecords }])
+                .map(task => ({ taskId: task.file, error: 'error' in task && typeof task.error === 'string' ? task.error : undefined,
+                input: recordedWorkInput(task.events, {}, inspectRecordedSkillInputs(repoRoot, task.events), context.scenario.edits.map(edit => edit.path)) })),
+                measurement?.work ?? {}),
             counterState: measuredNativeCounterState(admittedCounterState(context.scenario.counterState, taskEventRecords, taskId,
                 taskId !== WALK_TASK_ID && context.scenario.counterState?.endsWith('child-tree')
                     ? inspectWalkTaskEvents(repoRoot).events : [],
