@@ -12,6 +12,7 @@ import {
     resolvePreflightTaskIntent,
     resolveRestartTaskIntent
 } from '../../../../../../src/gates/review-context/review-context-task-criteria-binding';
+import { evaluateGateFlowStartupDiagnostics, resolveGateFlowTimelinePath } from '../../../../../../src/cli/commands/gate-flows/support/gate-flow-runtime';
 import { buildCoherentCycleRestartCommand } from '../../../../../../src/gates/completion/completion-reporting';
 
 // Operator rule: an agent supplement never changes task criteria; only an operator-confirmed intent change does, and the
@@ -172,3 +173,43 @@ for (const variant of ['changed intent', 'earlier agent supplement'] as const) {
         } finally { fs.rmSync(fixture.repoRoot, { recursive: true, force: true }); }
     });
 }
+
+// Recovery hints printed by compile and classify-change build the same coherent restart as the navigator.
+it('protected task: the startup-evidence recovery hint names the restart without a restated task intent', async () => {
+    const taskId = 'T-protected-restart-hint';
+    const fixture = await prepareProtectedTaskAtNavigatorRestart(taskId, AGENT_SUPPLEMENT);
+    try {
+        const violations = evaluateGateFlowStartupDiagnostics({
+            repoRoot: fixture.repoRoot, taskId, taskModePath: '',
+            timelinePath: resolveGateFlowTimelinePath(fixture.repoRoot, taskId),
+            preflightPath: path.relative(fixture.repoRoot, fixture.preflightPath).replace(/\\/gu, '/')
+        });
+        const hint = violations.join('\n');
+        const command = /Command: (.*restart-coherent-cycle.*)/u.exec(hint)?.[1];
+        assert.ok(command, hint);
+        assert.match(command, /--operator-confirmed yes/u);
+        assert.doesNotMatch(command, /--task-intent/u);
+        const restart = await runRestartCoherentCycleCommand(parseNavigatorRestartCommand(command, fixture.repoRoot));
+        assert.equal(restart.exitCode, 0, restart.outputLines.join('\n'));
+        assert.equal(intentUpdates(fixture.repoRoot, taskId), 0);
+        assert.equal(fixture.criteriaSha256(), fixture.criteriaBefore);
+    } finally { fs.rmSync(fixture.repoRoot, { recursive: true, force: true }); }
+});
+
+it('protected task: a restart over a preflight replaced by an older classification is refused before any state change', async () => {
+    const taskId = 'T-protected-restart-stale-preflight';
+    const fixture = await prepareProtectedTaskAtNavigatorRestart(taskId, AGENT_SUPPLEMENT);
+    try {
+        const preflight = JSON.parse(fs.readFileSync(fixture.preflightPath, 'utf8'));
+        // An older copy of the same task's preflight: it carries the earlier classified wording.
+        preflight.effective_review_snapshot.inputs.task_intent = TASK_SUMMARY;
+        if ('task_intent' in preflight) preflight.task_intent = TASK_SUMMARY;
+        fs.writeFileSync(fixture.preflightPath, `${JSON.stringify(preflight, null, 2)}\n`);
+        const eventsBefore = readTaskTimelineEvents(fixture.repoRoot, taskId).length;
+        const restart = await runRestartCoherentCycleCommand(parseNavigatorRestartCommand(fixture.command, fixture.repoRoot));
+        assert.notEqual(restart.exitCode, 0, restart.outputLines.join('\n'));
+        assert.match(restart.outputLines.join('\n'), /COHERENT_CYCLE_RESTART_REFUSED/u);
+        assert.match(restart.outputLines.join('\n'), /last classified/u);
+        assert.equal(readTaskTimelineEvents(fixture.repoRoot, taskId).length, eventsBefore);
+    } finally { fs.rmSync(fixture.repoRoot, { recursive: true, force: true }); }
+});

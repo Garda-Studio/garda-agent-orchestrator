@@ -45,6 +45,7 @@ import { runRecoveryFlowPreflightPipeline } from './recovery-flow-preflight-pipe
 import { readInterruptedCoherentCycleReadiness } from './recovery-flow-interrupted-coherent-cycle';
 import { resolveReviewRestartApproval } from './recovery-flow-review-restart-approval';
 import { readUnrequiredCoherentRestart } from './recovery-flow-restart-requirement';
+import { readRestartPreflightIntentViolation } from './recovery-flow-restart-intent-binding';
 
 export async function runRestartCoherentCycleCommand(
     options: RestartCoherentCycleCommandOptions
@@ -81,6 +82,15 @@ export async function runRestartCoherentCycleCommand(
     }
     // Refuse before any state change when the navigator does not route here: an agent that runs this gate
     // by mistake must not roll the task back and pay for a new review cycle.
+    const staleIntentViolation = readRestartPreflightIntentViolation({
+        repoRoot, taskId: resolvedTaskId, preflight: previousPreflight.preflight as unknown as Record<string, unknown>
+    });
+    if (staleIntentViolation) {
+        return {
+            outputLines: ['COHERENT_CYCLE_RESTART_REFUSED', `TaskId: ${resolvedTaskId}`, staleIntentViolation],
+            exitCode: EXIT_GATE_FAILURE
+        };
+    }
     const previousTaskIntent = resolveRestartTaskIntent({
         repoRoot, taskId: resolvedTaskId, preflight: previousPreflight.preflight, taskMode: previousTaskMode
     });
