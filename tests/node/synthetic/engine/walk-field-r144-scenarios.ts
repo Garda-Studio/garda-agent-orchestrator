@@ -13,6 +13,7 @@ import { LEGACY_BROAD_COMMAND, LEGACY_TASK_TARGET, legacySourceRoute } from './w
 import { STACK_MANIFESTS, readStackExecutions } from './walk-stack-fixtures';
 import { stackScenario } from './walk-stack-scenarios';
 import type { R144_FIELD_CASE_IDS, R144_KNOWN_GAP_IDS } from './walk-field-case-ids';
+import { criteriaDoubleContext, protectedRestart } from './walk-field-r144-restart-scenarios';
 
 /*
  * Permanent field cases for the defects the 1.4.4 final review found after the stand was green (reports
@@ -308,6 +309,10 @@ function failedTaskLocalCompile(): WalkScenario {
 
 export function r144FieldCase(id: typeof R144_FIELD_CASE_IDS[number]): WalkScenario {
     switch (id) {
+        case 'field-r144-protected-restart-keeps-criteria': return protectedRestart(id, false);
+        case 'field-r144-protected-restart-after-agent-supplement': return protectedRestart(id, true);
+        case 'field-r144-protected-restart-operator-criteria-change': return protectedRestart(id, false, true);
+        case 'field-r144-protected-restart-confirms-agent-supplement': return protectedRestart(id, true, true);
         case 'field-r144-lane-enable-keeps-passed-reviews': return laneChange(id, 'enable');
         case 'field-r144-lane-disable-keeps-passed-reviews': return laneChange(id, 'disable');
         case 'field-r144-lane-enable-with-criteria-change': return laneChange(id, 'enable-with-criteria');
@@ -319,7 +324,9 @@ export function r144FieldCase(id: typeof R144_FIELD_CASE_IDS[number]): WalkScena
     }
 }
 
-/** 2.0 known gaps (T-469 item 3): complete scenarios kept outside the registered catalog. */
+/** Known gaps (T-469 item 3, T-468): complete scenarios kept outside the registered catalog. */
 export function r144KnownGapCase(id: typeof R144_KNOWN_GAP_IDS[number]): WalkScenario {
+    if (id === 'field-r144-criteria-change-double-context') return criteriaDoubleContext(id, false);
+    if (id === 'field-r144-criteria-change-double-context-operator-intent') return criteriaDoubleContext(id, true);
     return id === 'field-r144-legacy-prefix-continue' ? legacyPrefixContinue() : legacyPrefixForgedLaunch();
 }
