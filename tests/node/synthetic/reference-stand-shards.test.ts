@@ -23,7 +23,7 @@ const MAX_STRING_LENGTH = bufferConstants.MAX_STRING_LENGTH;
 const ids = ['clean-pass', 'document-only', 'security-refactor-pass'];
 const source = { unit: 'immutable-source', platform: process.platform };
 const identity: ShardIdentity = { source, seed: '1785881697', level: 'full', provider: 'Codex', reviewStacks: '3', only: ids.join(','), ci: true };
-const checks: SummaryInput['checks'] = ['stand-unit', 'shard-unit', 'stand-meta', 'field-unit', 'validation-plan-unit', 'stack-review-unit',
+const checks: SummaryInput['checks'] = ['stand-unit', 'shard-unit', 'stand-meta', 'field-unit', 'field-lifecycle', 'validation-plan-unit', 'stack-review-unit',
     'contract', 'contract-selection', 'contract-tour', 'contract-rename', 'fixture-contract', 'economy', 'policy-reuse', 'walk']
     .map(id => ({ id, log: id + '.log', status: 'PASS', executed_tests: ['unit witness'], oracles_executed: ['route-coverage', 'work-budgets'] }));
 for (const check of checks) {

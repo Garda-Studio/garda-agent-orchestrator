@@ -148,6 +148,32 @@
       ]
     },
     {
+      "id": "field-lifecycle",
+      "kind": "suite",
+      "run": "field-lifecycle",
+      "levels": [
+        "short",
+        "full",
+        "sweep"
+      ],
+      "file": "tests/node/synthetic/synthetic-field-lifecycle.test.ts",
+      "tests": [
+        "field R3-1-A: a previous release with a large operator block under Skill Packs updates through the ",
+        "field R3-1-B: an unedited previous release migrates with a backup and passes VERIFY",
+        "field C2-1: an outdated marked selector is refreshed from the template and outside operator text is kept",
+        "field C2-6: a marked file without the selector and with an edited Skill Packs section keeps well-formed markers",
+        "field F1: every workspace-snapshot cache hit equals a fresh snapshot after each build-output configuration change"
+      ],
+      "cases": [
+        "field R3-1-A: a previous release with a large operator block under Skill Packs updates through the candidate launcher",
+        "field R3-1-A: a previous release with a large operator block under Skill Packs updates through the installed launcher",
+        "field R3-1-B: an unedited previous release migrates with a backup and passes VERIFY",
+        "field C2-1: an outdated marked selector is refreshed from the template and outside operator text is kept",
+        "field C2-6: a marked file without the selector and with an edited Skill Packs section keeps well-formed markers",
+        "field F1: every workspace-snapshot cache hit equals a fresh snapshot after each build-output configuration change"
+      ]
+    },
+    {
       "id": "trace-meta",
       "kind": "suite",
       "run": "stand-meta",
@@ -913,7 +939,15 @@
           "field-onlinesample-op035-follow-up-attribution",
           "field-onlinesample-passed-delta-after-test-repair",
           "field-onlinesample-t006-7-1-audit-only",
-          "field-onlinesample-t022-1-closeout"
+          "field-onlinesample-t022-1-closeout",
+          "field-r144-lane-enable-keeps-passed-reviews",
+          "field-r144-lane-disable-keeps-passed-reviews",
+          "field-r144-lane-enable-with-criteria-change",
+          "field-r144-omitted-required-lane-refresh",
+          "field-r144-unavailable-required-lane",
+          "field-r144-disabled-required-lane-after-selection",
+          "field-r144-red-changed-declared-fixture",
+          "field-r144-failed-task-local-compile-retry"
         ],
         "sweep": [
           "field-misleading-in-scope-refusal",
@@ -922,7 +956,15 @@
           "field-onlinesample-op035-follow-up-attribution",
           "field-onlinesample-passed-delta-after-test-repair",
           "field-onlinesample-t006-7-1-audit-only",
-          "field-onlinesample-t022-1-closeout"
+          "field-onlinesample-t022-1-closeout",
+          "field-r144-lane-enable-keeps-passed-reviews",
+          "field-r144-lane-disable-keeps-passed-reviews",
+          "field-r144-lane-enable-with-criteria-change",
+          "field-r144-omitted-required-lane-refresh",
+          "field-r144-unavailable-required-lane",
+          "field-r144-disabled-required-lane-after-selection",
+          "field-r144-red-changed-declared-fixture",
+          "field-r144-failed-task-local-compile-retry"
         ]
       },
       "inventoryPattern": "^field-",
@@ -3518,11 +3560,21 @@
       "gates": [],
       "checks": [
         "field-units",
-        "field-cases"
+        "field-cases",
+        "field-lifecycle"
       ],
       "levels": [
         "full",
         "sweep"
+      ]
+    },
+    {
+      "id": "FIELD.release-update",
+      "statement": "Updating a real installed previous release that carries operator edits succeeds: operator bytes outside managed sections survive, the shipped managed contract is present, the prior file is backed up and the installed VERIFY passes; managed-section refresh keeps ownership markers well formed and idempotent; a persistent cache hit always equals a fresh computation of the inputs it reads.",
+      "concept": [],
+      "gates": [],
+      "checks": [
+        "field-lifecycle"
       ]
     }
   ],

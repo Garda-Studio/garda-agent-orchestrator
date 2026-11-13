@@ -174,6 +174,8 @@ export interface WalkScenario {
     approveReviewRestart?: boolean;
     /** Before reverting, the agent runs that restart without the approval options (the gate must refuse). */
     tryRestartWithoutApproval?: boolean;
+    /** The modeled reviewer runs the required read-only self-check of its launch handoff before returning. */
+    reviewerSelfCheck?: boolean;
 }
 
 export interface WalkStep {
@@ -208,6 +210,8 @@ export interface WalkStep {
     disturbances?: string[];
     /** The agent reverted its write after REVIEW_GATE_PASSED, as next-step asked. */
     reverted?: boolean;
+    /** The modeled reviewer's required self-check before it returned its report. */
+    reviewerSelfCheck?: { lane: string; command: string; exitCode: number; stateUnchanged: boolean; output: string };
     /** The synthetic user approved a new review cycle after such a write. */
     userApproval?: boolean;
     /** The restart the agent tried without the user's approval, and the gate's answer. */
@@ -558,7 +562,7 @@ function resolveValidationCases(repoRoot: string, report: Record<string, unknown
     }
 }
 
-function writeReviewerReport(repoRoot: string, command: string, lane: string, content: 'failed' | 'clean' | 'broken', scenario?: WalkScenario): void {
+export function writeReviewerReport(repoRoot: string, command: string, lane: string, content: 'failed' | 'clean' | 'broken', scenario?: WalkScenario): void {
     const launchPath = path.resolve(repoRoot, argumentValue(command, '--reviewer-launch-artifact-path'));
     const launch = JSON.parse(fs.readFileSync(launchPath, 'utf8')) as { review_output_path?: string };
     const taskId = argumentValue(command, '--task-id') || WALK_TASK_ID;
@@ -824,6 +828,38 @@ function completeReviewer(context: WalkContext, command: string, lane: string): 
     review.completed = context.steps.at(-1)?.index ?? null;
     context.fixPending = failed && context.scenario.findingSeverity !== 'low';
     context.pendingReviewFailure = context.fixPending ? { reviewType: lane, attempt } : undefined;
+}
+
+/** The reviewer prompt's own required last step: the exact read-only self-check printed in its launch handoff. */
+export function reviewerSelfCheckCommand(launchPath: string): string | null {
+    const directory = path.dirname(launchPath);
+    const candidates = [launchPath, ...fs.existsSync(directory) ? fs.readdirSync(directory)
+        .filter(name => name.endsWith('.json')).sort().map(name => path.join(directory, name)) : []];
+    for (const file of [...new Set(candidates)]) {
+        let prompt: unknown;
+        try { prompt = (JSON.parse(fs.readFileSync(file, 'utf8')) as { copy_paste_reviewer_launch_prompt?: unknown }).copy_paste_reviewer_launch_prompt; }
+        catch { continue; }
+        const line = typeof prompt === 'string' ? /^Required last step, from the repository root: (.+)$/mu.exec(prompt)?.[1]?.trim() : undefined;
+        if (line) return line;
+    }
+    return null;
+}
+
+/**
+ * A contract-valid report must pass the reviewer's required self-check before the reviewer returns it. The modeled
+ * reviewer runs the printed command itself, so a gate that refuses valid history or launch evidence is observed.
+ */
+async function runReviewerSelfCheck(context: WalkContext, command: string, lane: string): Promise<NonNullable<WalkStep['reviewerSelfCheck']>> {
+    const selfCheck = reviewerSelfCheckCommand(path.resolve(context.repoRoot, argumentValue(command, '--reviewer-launch-artifact-path')));
+    if (!selfCheck) throw new Error('The ' + lane + ' reviewer handoff names no required self-check command.');
+    if (!splitCommandLine(selfCheck).includes('--check-only')) throw new Error('The required reviewer self-check is not read-only: ' + selfCheck);
+    const before = hashWalkState(context.repoRoot);
+    const run = await runCommand(selfCheck);
+    const record = { lane, command: selfCheck, exitCode: run.exitCode, stateUnchanged: hashWalkState(context.repoRoot) === before,
+        output: run.output.length > 4000 ? run.output.slice(0, 2000) + '\n[...truncated...]\n' + run.output.slice(-1500) : run.output };
+    if (run.exitCode || !record.stateUnchanged) throw new Error('The required ' + lane + ' reviewer self-check '
+        + (run.exitCode ? 'refused a contract-valid report' : 'changed runtime state') + ': ' + record.output);
+    return record;
 }
 
 async function continueReviewer(context: WalkContext, command: string, lane: string, reason: string): Promise<string | null> {
@@ -1286,7 +1322,10 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
         }
         if (context.fixPending && result.next_gate === 'restart-review-cycle') await actWithoutGate(context, result);
         if (result.next_gate === 'complete-reviewer-launch'
-            && !result.reason.includes('durable launched control artifact')) completeReviewer(context, command, lane);
+            && !result.reason.includes('durable launched control artifact')) {
+            completeReviewer(context, command, lane);
+            if (context.scenario.reviewerSelfCheck) step.reviewerSelfCheck = await runReviewerSelfCheck(context, command, lane);
+        }
         if (result.next_gate === 'enter-task-mode' && context.applied.includes('reset-task')) {
             // The modeled operator knows the task-owned files it is reopening, including the injected edits.
             command += resetPlannedFiles(context.scenario).map(file => ' --planned-changed-file ' + JSON.stringify(file)).join('');

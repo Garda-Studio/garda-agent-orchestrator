@@ -12,9 +12,10 @@ import { STACK_MANIFESTS, readStackExecutions, stackInvocations } from './walk-s
 import { stackScenario } from './walk-stack-scenarios';
 import { readRecordedOutOfScopeFailures } from '../../../../src/gates/full-suite/recorded-out-of-scope-failures';
 import { atomicWalkJson } from './walk-run-store';
-import { FIELD_CASE_IDS } from './walk-field-case-ids';
+import { FIELD_CASE_IDS, R144_FIELD_CASE_IDS } from './walk-field-case-ids';
 import { onlineSampleCloseoutScenario } from './walk-onlinesample-closeout-scenarios';
-export { FIELD_CASE_IDS } from './walk-field-case-ids';
+import { r144FieldCase } from './walk-field-r144-scenarios';
+export { FIELD_CASE_IDS, R144_FIELD_CASE_IDS } from './walk-field-case-ids';
 
 /** Pin the producer before the Maven attribution fix; never forge legacy references. */
 export const FIELD_LEGACY_GARDA_COMMIT = '73f6144e81054a8555805b239c67162a127f3325';
@@ -42,6 +43,7 @@ export function fieldSpringScenario(id: string, modules: 1 | 2 = 2): WalkScenari
 }
 
 export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2): WalkScenario {
+    if ((R144_FIELD_CASE_IDS as readonly string[]).includes(id)) return r144FieldCase(id as typeof R144_FIELD_CASE_IDS[number]);
     if (id === 'field-onlinesample-t022-1-closeout') return onlineSampleCloseoutScenario();
     if (id === 'field-onlinesample-t006-7-1-audit-only') return recordedFailureRecheckScenario();
     if (id === 'field-onlinesample-passed-delta-after-test-repair') return preservedDeltaFieldScenario();
