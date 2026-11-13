@@ -180,7 +180,8 @@ function captureContent(observation: InvocationPathObservation): InvocationFileC
         const filePath = observation.path;
         const before = observedInvocationValue(observation.targetIdentity);
         if (!before.isFile()) throw new Error('Invocation input is not a regular file: ' + filePath);
-        const descriptor = fs.openSync(filePath, 'r');
+        const descriptor = fs.openSync(filePath,
+            fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0));
         try {
             const descriptorBefore = fs.fstatSync(descriptor, { bigint: true });
             if (!descriptorBefore.isFile() || !sameStat(before, descriptorBefore)) {

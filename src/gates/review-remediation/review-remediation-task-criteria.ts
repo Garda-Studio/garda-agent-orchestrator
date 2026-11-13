@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { readInvocationFileContent, readInvocationTextFile } from '../../core/invocation-file-observation';
 import { isPathRealpathInsideRoot, joinOrchestratorPath } from '../../core/orchestrator-paths';
 import { inspectTaskEventFile } from '../../gate-runtime/task-events';
 import { computeTaskCriteriaBinding, hasTaskCriteriaChanged,
@@ -35,7 +36,7 @@ export function resolveFailedReviewTaskCriteriaChange(options: {
         const resolved = path.resolve(options.repoRoot, preflightPath);
         if (!isPathRealpathInsideRoot(resolved, options.repoRoot, { allowMissing: true })) return true;
         try {
-            const parsed: unknown = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+            const parsed: unknown = JSON.parse(readInvocationTextFile(resolved));
             if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) preflight = parsed as Record<string, unknown>;
         } catch { /* The criteria comparison below fails closed for unverifiable requirements. */ }
     }
@@ -55,8 +56,9 @@ export function resolveFailedReviewTaskCriteriaChange(options: {
     let bytes: Buffer | null = null;
     if (isPathRealpathInsideRoot(contextPath, options.repoRoot, { allowMissing: false })) {
         try {
-            const current = fs.readFileSync(contextPath);
-            if (createHash('sha256').update(current).digest('hex') === contextSha256) bytes = current;
+            const content = readInvocationFileContent(contextPath);
+            const current = content ? content.copyBytes() : fs.readFileSync(contextPath);
+            if ((content?.sha256 ?? createHash('sha256').update(current).digest('hex')) === contextSha256) bytes = current;
         } catch { /* Try the independently authenticated copy below. */ }
     }
     if (!bytes) {
