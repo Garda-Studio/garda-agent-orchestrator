@@ -2725,17 +2725,18 @@ function resolveRulePackStage(rulePack: Record<string, unknown> | null): string 
 }
 
 /**
- * A POST_PREFLIGHT refusal for changed task profile policy that is still current: it is newer than the latest
- * task-mode entry and the frozen policy still differs from the live inputs (a reverted change clears it).
+ * A current POST_PREFLIGHT refusal, or a task-required lane blocked by the frozen policy before classification.
+ * Both use the same operator-approved adoption; a reverted policy change clears the proposal.
  */
 function readProfilePolicyAdoptionRoute(
     repoRoot: string,
     taskMode: Record<string, unknown> | null,
     rulePack: Record<string, unknown> | null,
     events: readonly { event_type: string; sequence: number; details?: Record<string, unknown> | null }[],
-    buildAdoptionCommand: (policyDigest: string) => string
+    buildAdoptionCommand: (policyDigest: string) => string,
+    requiredLaneConflict: string | null = null
 ): NonNullable<NextStepStartupRouteOptions['profilePolicyAdoption']> | null {
-    const reason = readProfilePolicyRefusal(rulePack, events);
+    const reason = requiredLaneConflict || readProfilePolicyRefusal(rulePack, events);
     const frozen = taskMode?.profile_policy_snapshot;
     if (!reason || !isPlainRecord(frozen)) return null;
     try {
@@ -2910,13 +2911,21 @@ export function resolveNextStepDecisionRoute(
     let taskRequiredReviewDeclarationError: string | null = null;
     let taskRequiredReviewUnavailable = false;
     let taskRequiredReviewSelectionStale = false;
+    let taskRequiredReviewFrozenConflict: string | null = null;
     if (taskEntry) {
         try {
-            resolveTaskRequiredReviewDeclaration({
+            const declaration = resolveTaskRequiredReviewDeclaration({
                 taskId,
                 notes: taskEntry.notes,
                 reviewCapabilities: getReviewCapabilities(repoRoot)
             });
+            const frozen = taskMode?.profile_policy_snapshot;
+            const laneSelection = isPlainRecord(frozen) ? frozen.review_lane_selection : null;
+            const capabilities = isPlainRecord(laneSelection) ? laneSelection.review_capabilities : null;
+            const blocked = isPlainRecord(capabilities)
+                ? declaration?.applied_reviews.filter(lane => capabilities[lane] !== true) ?? [] : [];
+            if (blocked.length) taskRequiredReviewFrozenConflict = `Task-required review lanes ${blocked.join(', ')} are enabled `
+                + 'in the live capabilities but unavailable in the review policy frozen at task-mode entry.';
             if (preflight) assertTaskRequiredReviewSelection(taskId, taskEntry.notes, preflight.required_reviews || {});
         } catch (error: unknown) {
             taskRequiredReviewDeclarationError = error instanceof Error ? error.message : String(error);
@@ -3592,7 +3601,7 @@ export function resolveNextStepDecisionRoute(
     const taskMetadataValidationDecision = selectProjectedDecisionRoute(
         'task-metadata-validation',
         'normal',
-        taskMetadataValidationRoute
+        taskRequiredReviewSelectionStale ? null : taskMetadataValidationRoute
     );
     if (taskMetadataValidationDecision) {
         return buildDecisionRouteResult(taskMetadataValidationDecision);
@@ -4177,7 +4186,7 @@ export function resolveNextStepDecisionRoute(
         profilePolicyAdoption: readProfilePolicyAdoptionRoute(repoRoot, taskMode, rulePack, closeoutTimelineSnapshot.events,
             (policyDigest) => buildReviewPolicyAdoptionCommand(
                 repoRoot, cliPrefix, taskId, taskEntry, defaultExecutionProvider, taskMode, policyDigest
-            )),
+            ), taskRequiredReviewFrozenConflict),
         taskResetPreviewCommand: `${cliPrefix} gate task-reset --task-id ${quoteCommandValue(taskId)} --reopen --dry-run --repo-root "."`
     });
     if (!startupRoute) {
@@ -4253,7 +4262,9 @@ export function resolveNextStepDecisionRoute(
         if (splitRoute) return buildDecisionRouteResult(splitRoute);
     }
 
-    const classifyDecisionRoute = resolveClassifyDecisionRoute({
+    // An omitted-lane refresh waits for policy adoption and current startup evidence, using the ordered classify
+    // checkpoint. Otherwise classify-change refuses the frozen capability or the partial startup cycle.
+    const classifyDecisionRoute = taskRequiredReviewSelectionStale ? taskMetadataValidationRoute : resolveClassifyDecisionRoute({
         preflightExists: Boolean(preflight) && !lostPreflight,
         classifyChangePassed: isGatePassed(summary, 'classify-change'),
         readFailedGateRecovery: () => readFailedGateRecovery(
