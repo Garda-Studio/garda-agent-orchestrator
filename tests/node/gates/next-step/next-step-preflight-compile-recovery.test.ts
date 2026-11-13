@@ -992,8 +992,9 @@ describe('gates/next-step preflight compile recovery', () => {
 
         assert.equal(result.next_gate, 'restart-coherent-cycle');
         assert.ok(command.includes('gate restart-coherent-cycle'));
-        assert.ok(command.includes("--task-intent 'Classified coherent-cycle task'"), command);
-        assert.ok(!command.includes("--task-intent 'Restart protected coherent cycle'"));
+        // The confirmation is for protected re-entry only. Beside it, --task-intent would state an operator-confirmed
+        // criteria change, so the command leaves the intent to the restart, which keeps the classified wording.
+        assert.ok(!command.includes('--task-intent'), command);
         assert.ok(command.includes('--operator-confirmed yes'));
         assert.ok(command.includes("--operator-confirmed-at-utc '<ISO-8601 timestamp>'"));
     });

@@ -66,6 +66,19 @@ describe('gates/completion-reporting', () => {
         }
     });
 
+    it('never pairs the protected re-entry confirmation with a restated task intent', () => {
+        const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-completion-restart-protected-intent-'));
+        try {
+            const command = buildCoherentCycleRestartCommand(repoRoot, 'T-123', 'preflight.json', null, null, null,
+                { requiresOperatorConfirmation: true, taskIntent: 'Classified agent wording' });
+
+            assert.ok(command.includes('--operator-confirmed yes'), command);
+            assert.ok(!command.includes('--task-intent'), command);
+        } finally {
+            fs.rmSync(repoRoot, { recursive: true, force: true });
+        }
+    });
+
     it('carries attributed workflow-config scope in coherent-cycle restart guidance', () => {
         const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-completion-restart-scope-'));
         try {
