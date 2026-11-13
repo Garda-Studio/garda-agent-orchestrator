@@ -1394,7 +1394,8 @@ function resolveFrozenReviewExecutionPolicyBinding(
 function resolveTimelineBoundReviewDependencyGraph(
     eventsRoot: string,
     taskId: string,
-    preflight: Record<string, unknown> | null
+    preflight: Record<string, unknown> | null,
+    replacedPreflight?: { repoRoot: string; preflightPath: string }
 ): EffectiveReviewSnapshot['review_dependency_graph'] | undefined {
     if (!preflight?.effective_review_snapshot) {
         return undefined;
@@ -1435,6 +1436,13 @@ function resolveTimelineBoundReviewDependencyGraph(
     const eventSnapshotRecord = eventSnapshot as EffectiveReviewSnapshot;
     const preflightSnapshotRecord = preflightSnapshot as EffectiveReviewSnapshot;
     if (eventSnapshotRecord.snapshot_sha256 !== preflightSnapshotRecord.snapshot_sha256) {
+        // A real older copy has a valid snapshot hash but not the classified bytes. It is never current: leave the
+        // binding unresolved so the lost-preflight recovery (retained snapshot) takes over instead of a dead end.
+        // readLostPreflightSnapshot is non-null only when the current bytes differ from the authenticated
+        // output_sha256 of the latest PREFLIGHT_CLASSIFIED event and a retained snapshot proves the classification.
+        if (replacedPreflight && readLostPreflightSnapshot(replacedPreflight.repoRoot, taskId, replacedPreflight.preflightPath)) {
+            return undefined;
+        }
         throw new Error(
             'Preflight effective review snapshot does not match the latest PREFLIGHT_CLASSIFIED timeline binding.'
         );
@@ -3041,7 +3049,8 @@ export function resolveNextStepDecisionRoute(
     const timelineBoundReviewDependencyGraph = resolveTimelineBoundReviewDependencyGraph(
         eventsRoot,
         taskId,
-        preflight
+        preflight,
+        { repoRoot, preflightPath }
     );
     const reviewDependencyGraph = resolveCompiledReviewDependencyGraphFromPreflight(
         preflight,

@@ -5,7 +5,8 @@ import {
     loadTaskEntryRulePack, runHandshakeForTask, runShellSmokeForTask, runExplicitPreflight,
     loadPostPreflightRulePack, runRestartCoherentCycleCommand, readTaskTimelineEvents
 } from './gates-review-cycle-fixtures';
-import { resolveNextStep } from '../../../../../../src/gates/next-step/next-step';
+import { executeNextStepEffects, resolveNextStep } from '../../../../../../src/gates/next-step/next-step';
+import { runClassifyChangeCommand } from '../../../../../../src/cli/commands/gates';
 import { readOperatorTaskIntent } from '../../../../../../src/gates/review-context/review-context-task-intent';
 import {
     computeTaskCriteriaBinding,
@@ -212,4 +213,83 @@ it('protected task: a restart over a preflight replaced by an older classificati
         assert.match(restart.outputLines.join('\n'), /last classified/u);
         assert.equal(readTaskTimelineEvents(fixture.repoRoot, taskId).length, eventsBefore);
     } finally { fs.rmSync(fixture.repoRoot, { recursive: true, force: true }); }
+});
+
+// A real older classification (valid snapshot hash, earlier wording) replaces the preflight after a later classification.
+it('protected task: a refused restart over a really older preflight leads through next-step to a recovery that makes progress', async () => {
+    const taskId = 'T-protected-restart-older-copy';
+    const repoRoot = createTempRepo();
+    try {
+        seedRemediationRepoBase(repoRoot);
+        markAsSourceCheckout(repoRoot);
+        writeCurrentReviewCycleValidationSource(repoRoot);
+        writeReviewCapabilitiesConfig(repoRoot);
+        writeProfilesConfig(repoRoot);
+        writeWorkflowConfig(repoRoot, 'parallel_all');
+        initializeGitRepo(repoRoot);
+        writeProtectedControlPlaneManifest(repoRoot);
+        seedTaskQueue(repoRoot, taskId);
+        seedInitAnswers(repoRoot, 'Codex');
+        const changedFiles = ['src/app.ts', 'tests/app.test.ts'];
+        const entered = runEnterTaskMode({ repoRoot, taskId, taskSummary: TASK_SUMMARY, plannedChangedFiles: changedFiles,
+            orchestratorWork: true, operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() });
+        assert.equal(entered.exitCode, 0, entered.outputLines.join('\n'));
+        loadTaskEntryRulePack(repoRoot, taskId);
+        runHandshakeForTask(repoRoot, taskId);
+        runShellSmokeForTask(repoRoot, taskId);
+        fs.writeFileSync(path.join(repoRoot, 'src/app.ts'), 'export const value = 2;\n');
+        fs.writeFileSync(path.join(repoRoot, 'tests/app.test.ts'), 'it("checks export", () => {});\n');
+        const preflightPath = runExplicitPreflight(repoRoot, taskId, TASK_SUMMARY, changedFiles);
+        const olderBytes = fs.readFileSync(preflightPath);
+        runExplicitPreflight(repoRoot, taskId, AGENT_SUPPLEMENT, changedFiles);
+        const latestBytes = fs.readFileSync(preflightPath);
+        assert.notDeepEqual(olderBytes, latestBytes);
+        await prepareCurrentReviewCycleValidation(repoRoot, taskId, preflightPath);
+        loadPostPreflightRulePack(repoRoot, taskId, preflightPath);
+        fs.rmSync(path.join(getReviewsRoot(repoRoot), `${taskId}-handshake.json`));
+        fs.rmSync(path.join(getReviewsRoot(repoRoot), `${taskId}-compile-gate.json`));
+        const first = resolveNextStep({ repoRoot, taskId });
+        assert.equal(first.next_gate, 'restart-coherent-cycle', JSON.stringify(first));
+        const restartCommand = first.commands.find(entry => /restart-coherent-cycle/u.test(entry.command))?.command;
+        assert.ok(restartCommand);
+        // The older copy is a real earlier output of the product, so its snapshot hash is valid.
+        fs.writeFileSync(preflightPath, olderBytes);
+        const refused = await runRestartCoherentCycleCommand(parseNavigatorRestartCommand(restartCommand, repoRoot));
+        assert.notEqual(refused.exitCode, 0, refused.outputLines.join('\n'));
+        assert.match(refused.outputLines.join('\n'), /COHERENT_CYCLE_RESTART_REFUSED/u);
+        const criteriaOf = (bytes: Buffer) => computeTaskCriteriaBinding({ repoRoot, taskId, preflight: JSON.parse(bytes.toString('utf8')) }).sha256;
+        const recoveryGates = ['restart-coherent-cycle', 'handshake-diagnostics', 'shell-smoke-preflight', 'classify-change'];
+        const gates: string[] = [];
+        let next = resolveNextStep({ repoRoot, taskId });
+        for (let step = 0; step < 8; step += 1) {
+            // Side-effect-free inspection may first ask for a guarded effect plan; run it, then take the gate.
+            for (let guard = 0; next.next_gate === 'next-step-effect' && guard < 4; guard += 1) {
+                const planSha256 = /--effect-plan-sha256 "([a-f0-9]{64})"/u.exec(next.commands[0].command)?.[1];
+                assert.ok(planSha256, JSON.stringify(next.commands));
+                next = executeNextStepEffects({ taskId, repoRoot }, planSha256);
+            }
+            if (!recoveryGates.includes(String(next.next_gate))) break;
+            const command = next.commands[0]?.command ?? '';
+            assert.ok(command, JSON.stringify(next));
+            gates.push(String(next.next_gate));
+            if (next.next_gate === 'handshake-diagnostics') runHandshakeForTask(repoRoot, taskId);
+            else if (next.next_gate === 'shell-smoke-preflight') runShellSmokeForTask(repoRoot, taskId);
+            else if (next.next_gate === 'classify-change') {
+                // The recovery names the classified intent, never the older copy's wording.
+                assert.ok(command.includes(`--task-intent "${AGENT_SUPPLEMENT}"`), command);
+                runClassifyChangeCommand({ repoRoot, taskId, taskIntent: AGENT_SUPPLEMENT, changedFiles, outputPath: preflightPath,
+                    taskModePath: '', emitMetrics: false });
+            } else assert.fail(`the recovery must not offer ${next.next_gate}: ${command}`);
+            next = resolveNextStep({ repoRoot, taskId });
+        }
+        // Startup evidence is rebuilt in order, then the preflight is classified again; the restart is never offered.
+        assert.deepEqual(gates.slice(0, 3), ['handshake-diagnostics', 'shell-smoke-preflight', 'classify-change'], gates.join(','));
+        assert.ok(!gates.includes('restart-coherent-cycle'), gates.join(','));
+        assert.ok(!recoveryGates.includes(String(next.next_gate)), JSON.stringify(next));
+        // The task criteria never moved to the older wording, and nothing changed them without the operator.
+        const finalPreflight = fs.readFileSync(preflightPath);
+        assert.equal(resolvePreflightTaskIntent(JSON.parse(finalPreflight.toString('utf8'))), AGENT_SUPPLEMENT);
+        assert.equal(criteriaOf(finalPreflight), criteriaOf(latestBytes));
+        assert.equal(readTaskTimelineEvents(repoRoot, taskId).filter(event => event.event_type === 'TASK_INTENT_UPDATED').length, 0);
+    } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
 });
