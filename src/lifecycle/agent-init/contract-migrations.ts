@@ -264,6 +264,7 @@ function applySectionMigration(
         const bundleRoot = path.join(rootPath, resolveBundleName());
         const entry = writeRefreshedRule({ targetRoot: rootPath, bundleRoot, livePath, ruleFile,
             content: refreshed.content, refreshId, dryRun: false });
+        if (refreshed.notice) entry.warning = refreshed.notice;
         writeRuleRefreshReport(rootPath, bundleRoot, refreshId, [entry]);
         return true;
     }
