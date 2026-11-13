@@ -12,7 +12,8 @@ import {
     seedReusableReviewEvidence,
     seedTaskQueue,
     writeCompilePassEvidence,
-    writePreflight
+    writePreflight,
+    writeReviewCapabilitiesConfig
 } from './gates-review-reuse-fixtures';
 import { getReviewContextContractViolations } from '../../../../../../src/gates/review-context/review-context-contract';
 import { computeTaskCriteriaBinding, hasTaskCriteriaChanged } from '../../../../../../src/gates/review-context/review-context-task-criteria-binding';
@@ -22,39 +23,55 @@ const TEST_ONLY_REVIEWS = {
     test: true, performance: false, infra: false, dependency: false
 };
 
-/** A passed test review, then a TASK.md edit, then the review context is rebuilt for the current preflight. */
+const CODE_ONLY_REVIEWS = { ...TEST_ONLY_REVIEWS, code: true, test: false };
+
+const PASSED_REVIEWS = {
+    test: { verdict: 'TEST REVIEW PASSED', reviewer: 'agent:test-reviewer', changedFile: 'tests/app.test.ts',
+        content: 'it("works", () => {});\n', requiredReviews: TEST_ONLY_REVIEWS },
+    code: { verdict: 'REVIEW PASSED', reviewer: 'agent:code-reviewer', changedFile: 'src/app.ts',
+        content: 'export const app = 1;\n', requiredReviews: CODE_ONLY_REVIEWS }
+} as const;
+
+/** A passed review (test by default), then a TASK.md edit, then the review context is rebuilt for the current preflight. */
 async function rebuildAfterTaskQueueEdit(taskId: string, edit: (taskQueue: string) => string,
-    options: { setup?: (repoRoot: string) => void; editRepo?: (repoRoot: string) => void } = {}) {
+    options: { setup?: (repoRoot: string) => void; editRepo?: (repoRoot: string) => void; reviewType?: keyof typeof PASSED_REVIEWS;
+        priorPreflight?: Record<string, unknown>; currentPreflight?: Record<string, unknown> } = {}) {
+    const reviewType = options.reviewType ?? 'test';
+    const passed = PASSED_REVIEWS[reviewType];
     const repoRoot = createTempRepo();
     seedTaskQueue(repoRoot, taskId);
     options.setup?.(repoRoot);
     seedInitAnswers(repoRoot, 'Qwen');
-    fs.mkdirSync(path.join(repoRoot, 'tests'), { recursive: true });
-    fs.writeFileSync(path.join(repoRoot, 'tests', 'app.test.ts'), 'it("works", () => {});\n', 'utf8');
+    fs.mkdirSync(path.join(repoRoot, path.dirname(passed.changedFile)), { recursive: true });
+    fs.writeFileSync(path.join(repoRoot, passed.changedFile), passed.content, 'utf8');
     runEnterTaskMode({ repoRoot, taskId, taskSummary: 'Update app flow' });
     const priorPreflightPath = writePreflight(repoRoot, taskId, {
-        changed_files: ['tests/app.test.ts'], metrics: { changed_lines_total: 3 }, required_reviews: TEST_ONLY_REVIEWS
+        changed_files: [passed.changedFile], metrics: { changed_lines_total: 3 }, required_reviews: passed.requiredReviews,
+        ...options.priorPreflight
     }, `${taskId}-prior-preflight.json`);
-    const reviewContextPath = path.join(getReviewsRoot(repoRoot), `${taskId}-test-review-context.json`);
-    seedReusableReviewEvidence(repoRoot, taskId, 'test', 'TEST REVIEW PASSED', priorPreflightPath, reviewContextPath, 'agent:test-reviewer');
+    const reviewContextPath = path.join(getReviewsRoot(repoRoot), `${taskId}-${reviewType}-review-context.json`);
+    seedReusableReviewEvidence(repoRoot, taskId, reviewType, passed.verdict, priorPreflightPath, reviewContextPath, passed.reviewer);
     const reviewedContext = JSON.parse(fs.readFileSync(reviewContextPath, 'utf8')) as Record<string, unknown>;
 
     const taskQueuePath = path.join(repoRoot, 'TASK.md');
     fs.writeFileSync(taskQueuePath, edit(fs.readFileSync(taskQueuePath, 'utf8')), 'utf8');
     options.editRepo?.(repoRoot);
     const preflightPath = writePreflight(repoRoot, taskId, {
-        changed_files: ['tests/app.test.ts'], metrics: { changed_lines_total: 3 }, required_reviews: TEST_ONLY_REVIEWS
+        changed_files: [passed.changedFile], metrics: { changed_lines_total: 3 }, required_reviews: passed.requiredReviews,
+        ...options.currentPreflight
     });
     writeCompilePassEvidence(repoRoot, taskId, preflightPath);
     const preflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>;
     // The check required-reviews-check, completion-gate and next-step apply to the context the review was judged on.
     const reviewedContextViolations = getReviewContextContractViolations({
-        contextPath: reviewContextPath, reviewContext: reviewedContext, expectedTaskId: taskId, expectedReviewType: 'test',
+        contextPath: reviewContextPath, reviewContext: reviewedContext, expectedTaskId: taskId, expectedReviewType: reviewType,
         expectedPreflightPayload: preflight, repoRoot
     }).filter((violation) => violation.startsWith('Task criteria'));
-    const build = await runBuildReviewContextCommand({ reviewType: 'test', depth: '2', preflightPath, outputPath: reviewContextPath, repoRoot });
+    const build = await runBuildReviewContextCommand({ reviewType, depth: '2', preflightPath, outputPath: reviewContextPath, repoRoot });
+    const priorPreflight = JSON.parse(fs.readFileSync(priorPreflightPath, 'utf8')) as Record<string, unknown>;
     fs.rmSync(repoRoot, { recursive: true, force: true });
-    return { build, reviewedContext, reviewedContextViolations };
+    return { build, reviewedContext, reviewedContextViolations,
+        requiredReviews: { prior: priorPreflight.required_reviews as Record<string, boolean>, current: preflight.required_reviews as Record<string, boolean> } };
 }
 
 describe('cli/commands/gates - review reuse after a task criteria change', () => {
@@ -193,5 +210,56 @@ describe('cli/commands/gates - review reuse after a linked task-card change', ()
         assert.equal(result.build.reusedReviewEvidence, true, result.build.outputLines.join('\n'));
         assert.deepEqual(result.reviewedContextViolations, []);
         assert.notEqual((result.reviewedContext.task_criteria_binding as Record<string, unknown>).task_card, null);
+    });
+});
+
+describe('cli/commands/gates - review reuse after an approved review-lane policy change', () => {
+    // The changed scope already triggers these lanes; only the operator's lane enablement changes between the preflights.
+    // Task ids and the seeded intent avoid lane keywords, so no lane is required by intent alone.
+    const LANE_TRIGGERS = { api: true, performance: true, refactor: true };
+    const capabilities = (overrides: Record<string, boolean>) => (repoRoot: string) => { writeReviewCapabilitiesConfig(repoRoot, overrides); };
+    const lanePreflight = (lanes: Record<string, boolean>) => ({ triggers: LANE_TRIGGERS, required_reviews: { ...CODE_ONLY_REVIEWS, ...lanes } });
+    for (const [index, lane] of (['api', 'performance', 'refactor'] as const).entries()) {
+        it(`keeps the passed code review when the ${lane} lane is enabled for an unchanged scope`, async () => {
+            const result = await rebuildAfterTaskQueueEdit(`T-lane-${index}-enabled`, (text) => text, {
+                reviewType: 'code', setup: capabilities({ [lane]: false }), editRepo: capabilities({}),
+                priorPreflight: lanePreflight({}), currentPreflight: lanePreflight({ [lane]: true })
+            });
+            assert.deepEqual([result.requiredReviews.prior[lane], result.requiredReviews.current[lane]], [false, true],
+                'precondition: only the lane enablement changed');
+            assert.equal(result.build.reusedReviewEvidence, true, result.build.outputLines.join('\n'));
+            assert.deepEqual(result.reviewedContextViolations, []);
+        });
+    }
+
+    it('keeps the passed code review when an enabled lane is disabled', async () => {
+        const result = await rebuildAfterTaskQueueEdit('T-lane-disabled', (text) => text, {
+            reviewType: 'code', setup: capabilities({}), editRepo: capabilities({ api: false }),
+            priorPreflight: lanePreflight({ api: true }), currentPreflight: lanePreflight({})
+        });
+        assert.deepEqual([result.requiredReviews.prior.api, result.requiredReviews.current.api], [true, false]);
+        assert.equal(result.build.reusedReviewEvidence, true, result.build.outputLines.join('\n'));
+        assert.deepEqual(result.reviewedContextViolations, []);
+    });
+
+    it('still repeats the review when the scope gains a lane trigger', async () => {
+        const result = await rebuildAfterTaskQueueEdit('T-lane-triggered', (text) => text, {
+            reviewType: 'code', priorPreflight: { ...lanePreflight({}), triggers: { ...LANE_TRIGGERS, api: false } },
+            currentPreflight: lanePreflight({ api: true })
+        });
+        assert.equal(result.build.reusedReviewEvidence, false, result.build.outputLines.join('\n'));
+        assert.equal(result.reviewedContextViolations.length, 1);
+        assert.match(result.reviewedContextViolations[0], /Every review repeats in FULL/u);
+    });
+
+    it('still repeats the review when the requirements text changes together with the lane', async () => {
+        const result = await rebuildAfterTaskQueueEdit('T-lane-and-criteria', (text) =>
+            text.replace('Update app flow', 'Update app flow and reject empty status'), {
+            reviewType: 'code', setup: capabilities({ api: false }), editRepo: capabilities({}),
+            priorPreflight: lanePreflight({}), currentPreflight: lanePreflight({ api: true })
+        });
+        assert.equal(result.build.reusedReviewEvidence, false, result.build.outputLines.join('\n'));
+        assert.equal(result.reviewedContextViolations.length, 1);
+        assert.match(result.reviewedContextViolations[0], /Every review repeats in FULL/u);
     });
 });

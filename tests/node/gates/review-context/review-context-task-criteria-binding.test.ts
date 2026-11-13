@@ -167,6 +167,26 @@ test('task criteria: intent-only requirements and new intent-derived review obli
     assert.equal(hasTaskCriteriaChanged(binding(repoRoot, 'Output JSON'), binding(repoRoot, 'Output YAML')), true);
 }));
 
+test('task criteria: enabling or disabling a review lane for an unchanged scope is not a criteria change', () => withRepo((repoRoot, write) => {
+    write([row({})]);
+    const triggers = { security: true, api: true, performance: true, refactor: true };
+    const lanes = (required: Record<string, boolean>, laneTriggers: Record<string, boolean> = triggers) => computeTaskCriteriaBinding({
+        repoRoot, taskId: 'T-1', preflight: { ...preflight('Change the status renderer'), triggers: laneTriggers, required_reviews: required } });
+    const disabled = lanes({ code: true, security: false, api: false, performance: false, refactor: false });
+    for (const lane of ['security', 'api', 'performance', 'refactor']) {
+        const enabled = lanes({ code: true, security: false, api: false, performance: false, refactor: false, [lane]: true });
+        assert.equal(hasTaskCriteriaChanged(disabled, enabled), false, `enabling the ${lane} lane`);
+        assert.equal(hasTaskCriteriaChanged(enabled, disabled), false, `disabling the ${lane} lane`);
+    }
+    const untriggered = lanes({ code: true }, {});
+    for (const lane of ['security', 'api', 'performance', 'refactor']) {
+        assert.equal(hasTaskCriteriaChanged(untriggered, lanes({ code: true }, { [lane]: true })), true,
+            `a new ${lane} trigger is a changed verification obligation`);
+    }
+    assert.equal(hasTaskCriteriaChanged(untriggered, lanes({ code: true, api: true }, {})), false,
+        'a lane forced by review policy alone is not a task criterion');
+}));
+
 test('task criteria: review contexts are checked, legacy contexts without task-card criteria are not', () => withRepo((repoRoot, write) => {
     write([row({})]);
     const reviewed = binding(repoRoot);

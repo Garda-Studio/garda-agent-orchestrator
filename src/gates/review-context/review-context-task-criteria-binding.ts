@@ -67,15 +67,19 @@ export function taskIntentSha256(taskId: string, intent: string): string {
     return stringSha256(JSON.stringify([taskId, normalizeTaskCriteriaText(intent)]))!;
 }
 
+/**
+ * Obligations come from the classified scope and intent (`triggers`), never from `required_reviews`: that map also
+ * reflects review policy (lane enablement, profile forcing), and a policy change must not reset unrelated passed
+ * reviews. A newly enabled lane is still required by the preflight itself; task-declared lanes are already bound
+ * through the row notes and the plan.
+ */
 function intentReviewRequirements(intent: string, preflight?: Record<string, unknown> | null): TaskCriteriaBinding['intent_review_requirements'] {
-    const required = isRecord(preflight?.required_reviews) ? preflight.required_reviews : {};
     const triggers = isRecord(preflight?.triggers) ? preflight.triggers : {};
     return {
-        security: required.security === true || triggers.security === true || triggers.protected_control_plane_changed === true
-            || hasSecurityReviewIntent(intent),
-        api: required.api === true || hasApiReviewIntent(intent),
-        performance: required.performance === true || hasPerformanceReviewIntent(intent),
-        refactor: required.refactor === true || hasRefactorIntent(intent),
+        security: triggers.security === true || triggers.protected_control_plane_changed === true || hasSecurityReviewIntent(intent),
+        api: triggers.api === true || hasApiReviewIntent(intent),
+        performance: triggers.performance === true || hasPerformanceReviewIntent(intent),
+        refactor: triggers.refactor === true || hasRefactorIntent(intent),
         trust_boundary_analysis: assessTrustBoundaryAnalysisApplicability(preflight).required || hasSecurityReviewIntent(intent)
     };
 }
