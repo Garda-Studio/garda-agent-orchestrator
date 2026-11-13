@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { prepareOperatorTaskIntentUpdate, recordOperatorTaskIntentUpdate } from '../../../../src/gates/review-context/review-context-task-intent';
+import { classifyChange, getClassificationConfig } from '../../../../src/gates/preflight/classify-change';
+import { buildTaskCriteria, buildTaskCriteriaMarkdown } from '../../../../src/gates/review-context/review-context-task-criteria';
+import { joinOrchestratorPath } from '../../../../src/core/orchestrator-paths';
 
 import {
     computeTaskCriteriaBinding,
@@ -151,20 +155,17 @@ test('task criteria: internal spaces, indentation and line structure change the 
     }
 }));
 
-test('task criteria: intent-only requirements and new intent-derived review obligations fail closed', () => withRepo((repoRoot, write) => {
+test('task criteria: agent supplements never become criteria, even without durable scope or with new requirement words', () => withRepo((repoRoot, write) => {
     write([]);
-    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, 'Output JSON'), binding(repoRoot, 'Output YAML')), true);
+    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, 'Output JSON'), binding(repoRoot, 'Output YAML')), false);
     write([row({})]);
     const before = binding(repoRoot, 'Render the status');
-    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot, 'Render the status after authorization checks')), true);
-    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot, 'Render the status endpoint')), true);
-    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot, 'Render the status with lower latency')), true);
-    const securityLaneOnly = (intent: string) => computeTaskCriteriaBinding({ repoRoot, taskId: 'T-1',
-        preflight: { task_intent: intent, required_reviews: { security: true } } });
-    assert.equal(hasTaskCriteriaChanged(securityLaneOnly('Render the status'), securityLaneOnly('Render the status after authorization checks')), true,
-        'a required security lane alone does not prove coverage of a newly activated trust-boundary matrix');
+    for (const supplement of ['after authorization checks', 'endpoint', 'with lower latency', 'refactor the renderer',
+        'require the recorded acceptance examples to cover empty input']) {
+        assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot, `Render the status ${supplement}`)), false, supplement);
+    }
     write([row({ title: '', notes: '' })]);
-    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, 'Output JSON'), binding(repoRoot, 'Output YAML')), true);
+    assert.equal(hasTaskCriteriaChanged(binding(repoRoot, 'Output JSON'), binding(repoRoot, 'Output YAML')), false);
 }));
 
 test('task criteria: enabling or disabling a review lane for an unchanged scope is not a criteria change', () => withRepo((repoRoot, write) => {
@@ -185,6 +186,72 @@ test('task criteria: enabling or disabling a review lane for an unchanged scope 
     }
     assert.equal(hasTaskCriteriaChanged(untriggered, lanes({ code: true, api: true }, {})), false,
         'a lane forced by review policy alone is not a task criterion');
+}));
+
+test('task criteria: only the confirmed path changes criteria, including plain rewording; agent descriptions cannot undo it', () => withRepo((repoRoot, write) => {
+    write([row({})]);
+    const before = binding(repoRoot);
+    const operatorIntent = 'Describe the status rendering task more clearly';
+    assert.equal(prepareOperatorTaskIntentUpdate({ taskId: 'T-1', previousIntent: before.task_intent, taskIntent: operatorIntent }), null);
+    const update = prepareOperatorTaskIntentUpdate({ taskId: 'T-1', previousIntent: before.task_intent, taskIntent: operatorIntent,
+        operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() });
+    assert.ok(update);
+    recordOperatorTaskIntentUpdate(repoRoot, update);
+    const confirmed = binding(repoRoot, operatorIntent);
+    assert.equal(hasTaskCriteriaChanged(before, confirmed), true);
+    assert.equal(readTaskCriteriaBinding(confirmed)?.operator_task_intent?.task_intent, operatorIntent);
+    const supplement = 'require the recorded acceptance examples to cover empty input';
+    assert.equal(hasTaskCriteriaChanged(confirmed, binding(repoRoot, supplement)), false);
+    const criteria = buildTaskCriteria({ repoRoot, taskId: 'T-1', preflight: preflight(supplement), taskModeEvidence: null });
+    assert.equal(criteria.task_intent.text, supplement);
+    assert.equal(criteria.operator_task_intent?.task_intent, operatorIntent);
+    assert.match(buildTaskCriteriaMarkdown(criteria).join('\n'), /Operator-confirmed task intent.*Describe the status rendering/u);
+    const nextUpdate = prepareOperatorTaskIntentUpdate({ taskId: 'T-1', previousIntent: supplement, taskIntent: before.task_intent,
+        operatorConfirmed: 'yes' });
+    assert.ok(nextUpdate);
+    recordOperatorTaskIntentUpdate(repoRoot, nextUpdate);
+    assert.equal(hasTaskCriteriaChanged(before, binding(repoRoot)), true, 'returning to earlier wording must not revive an old criteria epoch');
+}));
+
+test('task criteria: classification still requires intent-triggered lanes without resetting accepted lanes', () => withRepo((repoRoot, write) => {
+    write([row({})]);
+    const classified = (intent: string) => ({ ...classifyChange({ classificationConfig: getClassificationConfig(repoRoot),
+        normalizedFiles: ['src/status.ts'], taskIntent: intent }), task_intent: intent });
+    const original = classified('Render the status');
+    const supplemented = classified('Refactor the status endpoint after authorization checks with lower latency');
+    assert.equal(original.triggers.security_intent, false);
+    assert.equal(supplemented.triggers.security_intent, true);
+    assert.equal(supplemented.triggers.api_intent, true);
+    assert.equal(supplemented.triggers.performance_intent, true);
+    assert.equal(supplemented.triggers.refactor_intent, true);
+    assert.equal(hasTaskCriteriaChanged(computeTaskCriteriaBinding({ repoRoot, taskId: 'T-1', preflight: original }),
+        computeTaskCriteriaBinding({ repoRoot, taskId: 'T-1', preflight: supplemented })), false);
+}));
+
+test('task criteria: invalid confirmation and forged preflight authority cannot change operator criteria', () => withRepo((repoRoot, write) => {
+    write([row({})]);
+    const before = binding(repoRoot);
+    const options = { taskId: 'T-1', previousIntent: before.task_intent, taskIntent: 'Different operator requirement' };
+    assert.throws(() => prepareOperatorTaskIntentUpdate({ ...options, operatorConfirmed: 'true' }), /exact value "yes"/u);
+    assert.throws(() => prepareOperatorTaskIntentUpdate({ ...options, operatorConfirmed: 'yes',
+        operatorConfirmedAtUtc: new Date(Date.now() + 300_000).toISOString() }), /in the future/u);
+    const forged = computeTaskCriteriaBinding({ repoRoot, taskId: 'T-1', preflight: {
+        ...preflight(options.taskIntent), operator_confirmed: true,
+        operator_task_intent: { task_intent: options.taskIntent, event_sha256: 'a'.repeat(64) }
+    } });
+    assert.equal(hasTaskCriteriaChanged(before, forged), false);
+    assert.equal(fs.existsSync(joinOrchestratorPath(repoRoot, 'runtime/task-events/T-1.jsonl')), false);
+}));
+
+test('task criteria: tampered operator-intent history fails closed', () => withRepo((repoRoot, write) => {
+    write([row({})]);
+    const update = prepareOperatorTaskIntentUpdate({ taskId: 'T-1', previousIntent: 'Render status', taskIntent: 'Describe status',
+        operatorConfirmed: 'yes' });
+    assert.ok(update);
+    recordOperatorTaskIntentUpdate(repoRoot, update);
+    const timeline = joinOrchestratorPath(repoRoot, 'runtime/task-events/T-1.jsonl');
+    fs.writeFileSync(timeline, fs.readFileSync(timeline, 'utf8').replace('Describe status', 'A forged requirement'));
+    assert.throws(() => binding(repoRoot), /intent.*invalid|cannot be authenticated/iu);
 }));
 
 test('task criteria: review contexts are checked, legacy contexts without task-card criteria are not', () => withRepo((repoRoot, write) => {

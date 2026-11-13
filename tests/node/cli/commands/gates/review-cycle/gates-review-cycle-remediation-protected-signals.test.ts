@@ -1,3 +1,4 @@
+import { prepareOperatorTaskIntentUpdate, recordOperatorTaskIntentUpdate } from '../../../../../../src/gates/review-context/review-context-task-intent';
 import {
     appendTaskEvent,
     assert,
@@ -514,11 +515,17 @@ test('a refined intent leaves durable criteria unchanged after a failed review',
     finally { cleanup(result); }
 });
 
-for (const source of ['row-scope', 'plan', 'intent-obligations'] as const) test(`${source} change resets every required lane to FULL`, () => {
+for (const source of ['row-scope', 'plan', 'operator-intent'] as const) test(`${source} change resets every required lane to FULL`, () => {
     const taskId = `T-criteria-all-full-${source}`;
     const result = criteriaScenario(taskId, { recordBinding: true, attachPlan: source === 'plan',
-        currentIntent: source === 'intent-obligations' ? 'Fix invoice rounding with authorization checks' : undefined,
+        currentIntent: source === 'operator-intent' ? 'Fix invoice rounding with authorization checks' : undefined,
         afterFailedReview: repoRoot => {
+            if (source === 'operator-intent') {
+                const update = prepareOperatorTaskIntentUpdate({ taskId, previousIntent: CRITERIA_TASK_TITLE,
+                    taskIntent: 'Fix invoice rounding with authorization checks', operatorConfirmed: 'yes' });
+                assert.ok(update);
+                recordOperatorTaskIntentUpdate(repoRoot, update);
+            }
             const artifact = source === 'row-scope' ? path.join(repoRoot, 'TASK.md')
                 : source === 'plan' ? path.join(getReviewsRoot(repoRoot), `${taskId}-task-plan.json`) : null;
             if (artifact) fs.writeFileSync(artifact, fs.readFileSync(artifact, 'utf8').replace('Fix the invoice rounding', 'Fix the invoice rounding and totals'));

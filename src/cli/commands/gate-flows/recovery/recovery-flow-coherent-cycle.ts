@@ -1,4 +1,5 @@
 import { resolveRestartTaskIntent } from '../../../../gates/review-context/review-context-task-criteria-binding';
+import { prepareOperatorTaskIntentUpdate, recordOperatorTaskIntentUpdate } from '../../../../gates/review-context/review-context-task-intent';
 import { EXIT_GATE_FAILURE } from '../../../exit-codes';
 import { getPreflightContext } from '../../../../gates/compile/compile-gate';
 import {
@@ -80,7 +81,16 @@ export async function runRestartCoherentCycleCommand(
     }
     // Refuse before any state change when the navigator does not route here: an agent that runs this gate
     // by mistake must not roll the task back and pay for a new review cycle.
-    const unrequiredRestart = readUnrequiredCoherentRestart(repoRoot, resolvedTaskId);
+    const previousTaskIntent = resolveRestartTaskIntent({
+        repoRoot, taskId: resolvedTaskId, preflight: previousPreflight.preflight, taskMode: previousTaskMode
+    });
+    const taskSummary = String(options.taskIntent || previousTaskIntent || '').trim();
+    if (!taskSummary) throw new Error('Task intent could not be resolved for coherent-cycle restart.');
+    const operatorIntentUpdate = options.taskIntent ? prepareOperatorTaskIntentUpdate({
+        taskId: resolvedTaskId, previousIntent: previousTaskIntent, taskIntent: taskSummary,
+        operatorConfirmed: options.operatorConfirmed, operatorConfirmedAtUtc: options.operatorConfirmedAtUtc
+    }) : null;
+    const unrequiredRestart = operatorIntentUpdate ? null : readUnrequiredCoherentRestart(repoRoot, resolvedTaskId);
     if (unrequiredRestart) {
         return {
             outputLines: [
@@ -106,14 +116,6 @@ export async function runRestartCoherentCycleCommand(
         }
         : {};
     const replayScope = resolveReplayScope(options, previousPreflight, previousTaskMode);
-    // Reclassify with the current preflight's intent unless the agent names a new one: a
-    // restart for lost evidence then keeps the task-criteria binding of every passed review.
-    const taskSummary = String(options.taskIntent || resolveRestartTaskIntent({
-        repoRoot, taskId: resolvedTaskId, preflight: previousPreflight.preflight, taskMode: previousTaskMode
-    }) || '').trim();
-    if (!taskSummary) {
-        throw new Error('Task intent could not be resolved for coherent-cycle restart.');
-    }
     const allowedDirtyWorkflowConfigFiles = previousTaskMode.orchestrator_work === true
         && previousTaskMode.workflow_config_work === true
         ? resolveRestartAllowedDirtyWorkflowConfigFiles(repoRoot, previousPreflight, replayScope.plannedChangedFiles)
@@ -127,7 +129,7 @@ export async function runRestartCoherentCycleCommand(
         preflightPath: resolvedPreflightPath,
         compileEvidencePath
     });
-    if (interruptedCycle.ready) {
+    if (interruptedCycle.ready && !operatorIntentUpdate) {
         const refreshedRequiredReviews = previousPreflight.preflight.required_reviews as Record<string, boolean>;
         const nextStepSummary = 'continue from current compile evidence after finalizing the interrupted coherent-cycle restart.';
         const restartArtifactPath = appendRestartCompletedEvidence({
@@ -207,6 +209,9 @@ export async function runRestartCoherentCycleCommand(
             planPath: previousTaskMode.plan?.plan_path || undefined,
             emitMetrics: options.emitMetrics
         }));
+
+        // Persist before classification so failed/interrupted compilation cannot revive old PASS criteria.
+        if (operatorIntentUpdate) recordOperatorTaskIntentUpdate(repoRoot, operatorIntentUpdate);
 
         ensureRestartStepPassed('load-rule-pack (TASK_ENTRY)', runLoadRulePackCommand({
             repoRoot,
@@ -307,6 +312,7 @@ export async function runRestartCoherentCycleCommand(
             restartReason: 'coherent_cycle_restart_after_downstream_boundary_or_invalid_preflight_order',
             nextStepSummary,
             extraDetails: {
+                ...(operatorIntentUpdate ? { task_intent_update: operatorIntentUpdate } : {}),
                 ...buildOptionalSkillRebindDetails(optionalSkillActivationRebind, optionalSkillDeclineRebind),
                 ...reviewRestartApprovalDetails,
                 ...(lostReviewEvidenceTypes.length ? { lost_review_evidence_types: lostReviewEvidenceTypes } : {})

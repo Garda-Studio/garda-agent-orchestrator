@@ -186,6 +186,8 @@ export interface ClassifyChangeTriggers {
 }
 
 export interface ClassifyChangeResult {
+    /** Scope facts for criteria binding; excludes intent wording and review-lane policy. */
+    scope_review_requirements?: Record<string, boolean>;
     recorded_failure_recheck?: { command: string; targets: string[] };
     declared_test_paths?: string[];
     detection_source: string;
@@ -371,6 +373,23 @@ export function classifyChange(options: ClassifyChangeOptions): ClassifyChangeRe
     const rawPerformanceTriggered = pathTriggers.performancePathTriggered || performanceHeuristicTriggered || performanceIntentTriggered;
     const apiTriggered = (pathTriggers.apiTriggered || apiIntentTriggered) && !testOnlyDomainReviewSuppressed;
     const performanceTriggered = rawPerformanceTriggered && !testOnlyDomainReviewSuppressed;
+    const scopePerformancePathTriggered = pathTriggers.performancePathTriggeredFiles.some(file =>
+        !pathTriggers.ordinaryCacheMaintenanceFiles.includes(file));
+    const scopeReviewRequirements = {
+        security: pathTriggers.securityTriggered,
+        api: pathTriggers.apiTriggered && !testOnlyDomainReviewSuppressed,
+        performance: !testOnlyDomainReviewSuppressed && (scopePerformancePathTriggered || isPerformanceHeuristicTriggered({
+            performancePathTriggered: scopePerformancePathTriggered, apiTriggered: pathTriggers.apiTriggered,
+            dbTriggered: pathTriggers.dbTriggered, runtimeCodeChanged: pathTriggers.runtimeCodeChanged,
+            onlySqlOrMigration: pathTriggers.onlySqlOrMigration, changedLinesTotal: companionEffectiveChangedLinesTotal,
+            performanceHeuristicMinLines
+        })),
+        refactor: refactorPathTriggered || buildRefactorHeuristicReasons({
+            runtimeChanged: pathTriggers.runtimeChanged, normalizedFilesCount: normalizedFiles.length,
+            renameCount, additionsTotal, deletionsTotal, runtimeCodeLikeCount: pathTriggers.runtimeCodeLikeCount,
+            dbTriggered: pathTriggers.dbTriggered, securityTriggered: pathTriggers.securityTriggered
+        }).length > 0
+    };
 
     const fastPathEligible = (
         pathTriggers.runtimeChanged
@@ -435,6 +454,7 @@ export function classifyChange(options: ClassifyChangeOptions): ClassifyChangeRe
                 }
                 : {})
         },
+        scope_review_requirements: scopeReviewRequirements,
         triggers: {
             runtime_changed: pathTriggers.runtimeChanged,
             runtime_code_changed: pathTriggers.runtimeCodeChanged,

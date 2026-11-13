@@ -12,7 +12,8 @@ import { taskCriteriaNotes } from './review-context-workflow-notes';
 import { readReviewValidationBytes } from './review-validation-invocation';
 import { getTaskModeEvidence } from '../task-mode/task-mode';
 import { isPathRealpathInsideRoot, normalizePath } from '../shared/helpers';
-import { hasApiReviewIntent, hasPerformanceReviewIntent, hasRefactorIntent, hasSecurityReviewIntent } from '../preflight/classify-change-intent';
+import { normalizeTaskCriteriaText, taskIntentSha256, readOperatorTaskIntent, type OperatorTaskIntent } from './review-context-task-intent';
+export { normalizeTaskCriteriaText, taskIntentSha256 } from './review-context-task-intent';
 import { assessTrustBoundaryAnalysisApplicability } from '../../core/trust-boundary-analysis';
 
 /**
@@ -31,10 +32,10 @@ export interface TaskCriteriaBinding {
     task_intent: string;
     /** Audits wording independently of the criteria digest; old review evidence is never rewritten. */
     task_intent_sha256: string;
-    /** Intent is criteria only when there is no durable task scope to interpret it against. */
-    unscoped_task_intent: string | null;
-    /** A wording edit must not hide a change to intent-derived verification obligations. */
-    intent_review_requirements: { security: boolean; api: boolean; performance: boolean; refactor: boolean; trust_boundary_analysis: boolean };
+    /** Only an authenticated operator-confirmed change makes intent a task criterion. */
+    operator_task_intent: OperatorTaskIntent | null;
+    /** Scope-derived obligations remain criteria independently of agent descriptions and lane policy. */
+    scope_review_requirements: { security: boolean; api: boolean; performance: boolean; refactor: boolean; trust_boundary_analysis: boolean };
     task_plan: { path: string; declared_sha256: string; content_sha256: string | null } | null;
     /** The linked task-card section: its path and the sha256 of its whitespace-normalized text. */
     task_card: { path: string; section_sha256: string } | null;
@@ -43,12 +44,8 @@ export interface TaskCriteriaBinding {
     sha256: string;
 }
 
-// Older bindings did not independently bind wording, plan bytes and intent-derived obligations.
-export const TASK_CRITERIA_BINDING_SCHEMA = 'garda.task-criteria-binding.v4';
-
-export function normalizeTaskCriteriaText(value: unknown): string {
-    return String(value ?? '').replace(/\r\n?/gu, '\n').replace(/[\t ]+$/gmu, '');
-}
+// Older bindings did not distinguish operator criteria from agent descriptions.
+export const TASK_CRITERIA_BINDING_SCHEMA = 'garda.task-criteria-binding.v5';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -57,30 +54,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function digestTaskCriteria(binding: Omit<TaskCriteriaBinding, 'sha256'>): string {
     return stringSha256(JSON.stringify([
         binding.schema, binding.task_id, binding.task_rows.map((row) => [row.title, row.notes]),
-        binding.unscoped_task_intent, binding.intent_review_requirements, binding.task_plan,
+        binding.operator_task_intent, binding.scope_review_requirements, binding.task_plan,
         binding.task_card ? [binding.task_card.path, binding.task_card.section_sha256] : null,
         binding.task_operator_decisions.map((entry) => [entry.text, entry.in_section])
     ]))!;
 }
 
-export function taskIntentSha256(taskId: string, intent: string): string {
-    return stringSha256(JSON.stringify([taskId, normalizeTaskCriteriaText(intent)]))!;
-}
-
-/**
- * Obligations come from the classified scope and intent (`triggers`), never from `required_reviews`: that map also
- * reflects review policy (lane enablement, profile forcing), and a policy change must not reset unrelated passed
- * reviews. A newly enabled lane is still required by the preflight itself; task-declared lanes are already bound
- * through the row notes and the plan.
- */
-function intentReviewRequirements(intent: string, preflight?: Record<string, unknown> | null): TaskCriteriaBinding['intent_review_requirements'] {
+/** Lane policy and explanatory intent cannot invalidate another lane's accepted review. */
+function scopeReviewRequirements(preflight?: Record<string, unknown> | null): TaskCriteriaBinding['scope_review_requirements'] {
     const triggers = isRecord(preflight?.triggers) ? preflight.triggers : {};
+    const scope = isRecord(preflight?.scope_review_requirements) ? preflight.scope_review_requirements : triggers;
+    const security = scope.security === true || triggers.protected_control_plane_changed === true;
     return {
-        security: triggers.security === true || triggers.protected_control_plane_changed === true || hasSecurityReviewIntent(intent),
-        api: triggers.api === true || hasApiReviewIntent(intent),
-        performance: triggers.performance === true || hasPerformanceReviewIntent(intent),
-        refactor: triggers.refactor === true || hasRefactorIntent(intent),
-        trust_boundary_analysis: assessTrustBoundaryAnalysisApplicability(preflight).required || hasSecurityReviewIntent(intent)
+        security,
+        api: scope.api === true,
+        performance: scope.performance === true,
+        refactor: scope.refactor === true,
+        trust_boundary_analysis: assessTrustBoundaryAnalysisApplicability({ ...preflight,
+            triggers: { ...triggers, security, security_intent: false } }).required
     };
 }
 
@@ -197,9 +188,8 @@ export function computeTaskCriteriaBinding(options: {
         task_rows: sources.task_rows,
         task_intent: taskIntent,
         task_intent_sha256: taskIntentSha256(taskId, taskIntent),
-        unscoped_task_intent: sources.task_rows.some(row => row.title.trim() || row.notes.trim())
-            || sources.task_card || sources.task_operator_decisions.length || taskPlan ? null : taskIntent,
-        intent_review_requirements: intentReviewRequirements(taskIntent, options.preflight),
+        operator_task_intent: readOperatorTaskIntent(options.repoRoot, taskId),
+        scope_review_requirements: scopeReviewRequirements(options.preflight),
         task_plan: taskPlan,
         task_card: sources.task_card,
         task_operator_decisions: sources.task_operator_decisions
@@ -211,10 +201,13 @@ export function computeTaskCriteriaBinding(options: {
 export function readTaskCriteriaBinding(value: unknown): TaskCriteriaBinding | null {
     if (!isRecord(value) || value.schema !== TASK_CRITERIA_BINDING_SCHEMA || typeof value.task_id !== 'string'
         || typeof value.task_intent !== 'string' || value.task_intent_sha256 !== taskIntentSha256(value.task_id, value.task_intent)
-        || (value.unscoped_task_intent !== null && value.unscoped_task_intent !== value.task_intent)
-        || !isRecord(value.intent_review_requirements)
+        || (value.operator_task_intent !== null && (!isRecord(value.operator_task_intent)
+            || typeof value.operator_task_intent.task_intent !== 'string'
+            || value.operator_task_intent.task_intent_sha256 !== taskIntentSha256(value.task_id, value.operator_task_intent.task_intent)
+            || !/^[a-f0-9]{64}$/u.test(String(value.operator_task_intent.event_sha256 || ''))))
+        || !isRecord(value.scope_review_requirements)
         || !['security', 'api', 'performance', 'refactor', 'trust_boundary_analysis']
-            .every(key => typeof (value.intent_review_requirements as Record<string, unknown>)[key] === 'boolean')
+            .every(key => typeof (value.scope_review_requirements as Record<string, unknown>)[key] === 'boolean')
         || !Array.isArray(value.task_rows)
         || !Array.isArray(value.task_operator_decisions) || typeof value.sha256 !== 'string') return null;
     const rows = value.task_rows.map((row) => isRecord(row) && typeof row.title === 'string' && typeof row.notes === 'string'
@@ -229,12 +222,10 @@ export function readTaskCriteriaBinding(value: unknown): TaskCriteriaBinding | n
             && (value.task_plan.content_sha256 === null || typeof value.task_plan.content_sha256 === 'string')
             ? { path: value.task_plan.path, declared_sha256: value.task_plan.declared_sha256, content_sha256: value.task_plan.content_sha256 } : undefined;
     if (rows.some((row) => !row) || decisions.some((entry) => !entry) || card === undefined || plan === undefined) return null;
-    if (value.unscoped_task_intent !== (rows.some(row => row && (row.title.trim() || row.notes.trim()))
-        || decisions.length || card || plan ? null : value.task_intent)) return null;
     const unsigned: Omit<TaskCriteriaBinding, 'sha256'> = {
         schema: TASK_CRITERIA_BINDING_SCHEMA, task_id: value.task_id, task_intent: value.task_intent,
-        task_intent_sha256: value.task_intent_sha256 as string, unscoped_task_intent: value.unscoped_task_intent as string | null,
-        intent_review_requirements: value.intent_review_requirements as TaskCriteriaBinding['intent_review_requirements'], task_plan: plan,
+        task_intent_sha256: value.task_intent_sha256 as string, operator_task_intent: value.operator_task_intent as OperatorTaskIntent | null,
+        scope_review_requirements: value.scope_review_requirements as TaskCriteriaBinding['scope_review_requirements'], task_plan: plan,
         task_rows: rows as TaskCriteriaBinding['task_rows'], task_card: card,
         task_operator_decisions: decisions as TaskCriteriaBinding['task_operator_decisions']
     };
@@ -272,7 +263,7 @@ export function getReviewContextTaskCriteriaViolation(options: {
     }
     if (!hasTaskCriteriaChanged(options.reviewContext.task_criteria_binding, current)) return null;
     return `Task criteria changed since this review context was built (the task's TASK.md row, attached plan, ` +
-        `linked task-card section, operator decisions or intent-derived requirements): recorded task_criteria_binding.sha256=` +
+        `linked task-card section, operator decisions, operator-confirmed intent or scope-derived requirements): recorded task_criteria_binding.sha256=` +
         `${readTaskCriteriaBinding(options.reviewContext.task_criteria_binding)?.sha256 || 'missing or invalid'}; ` +
         `current=${current.sha256}. Every review repeats in FULL against the current criteria.`;
 }
