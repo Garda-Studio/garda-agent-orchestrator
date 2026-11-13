@@ -449,7 +449,7 @@ export function resolveNextStepCompileGateRoute(
 
     if (options.compileCommandUnconfigured && options.retryStoredCompileCommand) {
         return {
-            status: 'BLOCKED', nextGate: 'compile-gate', title: 'Fix and rerun the required task compile.',
+            status: 'BLOCKED', nextGate: 'compile-gate', title: 'Fix the failure and rerun the stored task compile.',
             reason: options.reason,
             commands: [buildCommand('Rerun the stored task compile command', options.compileCommand)]
         };
