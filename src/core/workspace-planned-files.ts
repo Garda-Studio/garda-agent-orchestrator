@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { validationRelativePath } from './validation-relative-path';
+import { RetryableInvocationError } from './retryable-invocation-error';
 import { createInvocationReadMemoKey, memoizeInvocationRead, registerInvocationDependency } from './invocation-read-observation';
 
 /** Exact visibility hints, never directory grants or task ownership. No filesystem reads. */
@@ -70,7 +71,7 @@ export function captureWorkspacePlannedFiles(root: string): WorkspacePlannedFile
 export function assertWorkspacePlannedFilesCurrent(root: string, captured: WorkspacePlannedFiles): void {
     if (state(root).current.digest !== captured.digest || state(root).current.entry_sha256 !== captured.entry_sha256
         || (nativeEpochs.get(key(root)) ?? 0) !== captured.native_epoch)
-        throw new Error('Workspace planned-source scope changed during the retained generation; retry the invocation.');
+        throw new RetryableInvocationError('Workspace planned-source scope changed during the retained generation; retry the invocation.');
 }
 
 export function workspacePlannedFilesDigest(taskId: string, files: readonly string[], planDigest = ''): string {

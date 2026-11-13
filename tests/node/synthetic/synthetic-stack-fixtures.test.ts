@@ -13,6 +13,7 @@ import { STACK_MANIFESTS, STACK_FIXTURE_ROOT, stackInvocations, stackFixture, st
 import { admittedCounterState, walkTaskSelectionPlan } from './engine/navigator-walk';
 import { analyzeWalkMetrics, counterBudgets, type CounterBaseline } from './engine/walk-metrics';
 import { platformCounterBaseline } from './engine/walk-platform-baselines';
+import { calibrationCounterBaseline } from './engine/walk-counter-history';
 import { measuredNativeCounterState, type WalkResult } from './engine/navigator-walk';
 import { STACK_WALK_SCENARIOS, STACK_REVIEW_VARIANTS, stackScenario, stackAdapterRegressions, applyStackEdits, stackSourceEdit } from './engine/walk-stack-scenarios';
 import { COVERAGE_WALK_SCENARIOS } from './engine/walk-coverage-scenarios';
@@ -333,13 +334,26 @@ test('single repair handoff calibration preserves every earlier Windows and Linu
     const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
     for (const [platform, prior] of Object.entries(evidence.previous)) {
         const baseline = platformCounterBaseline(process.cwd(), platform);
-        assert.equal(digest(baseline.routes), prior.routes_sha256);
-        assert.equal(digest(Object.fromEntries(prior.state_ids.map(id => [id, baseline.states![id]]))), prior.states_sha256);
+        const historical = calibrationCounterBaseline(path.resolve('tests/node/synthetic'), baseline, platform);
+        assert.equal(digest(historical.routes), prior.routes_sha256);
+        assert.equal(digest(Object.fromEntries(prior.state_ids.map(id => [id, historical.states![id]]))), prior.states_sha256);
         assert.equal(baseline.states![evidence.state].inherits, evidence.parent);
         assert.deepEqual(Object.keys(baseline.states![evidence.state].routes), [evidence.route]);
     }
     assert.notEqual(measuredNativeCounterState(admittedCounterState(evidence.parent, []), []), evidence.state,
         'a scenario label without native admission cannot select the calibration');
+});
+
+test('single repair historical calibration rejects an unrecorded earlier budget change', () => {
+    const baseline = platformCounterBaseline(process.cwd(), 'win32');
+    const evidence = singleRepairEvidence();
+    const changed = structuredClone(baseline);
+    const id = evidence.previous.win32.state_ids.find(state =>
+        Object.values(changed.states![state].routes).some(counters => Object.keys(counters).length))!;
+    assert.ok(id, 'The negative control must change a real earlier state budget');
+    const counters = Object.values(changed.states![id].routes).find(row => Object.keys(row).length)!;
+    Object.values(counters)[0].expected++;
+    assert.throws(() => calibrationCounterBaseline(path.resolve('tests/node/synthetic'), changed, 'win32'), /history differs/u);
 });
 
 test('single repair handoff measures 28 distinct inputs and no extra constant work after five authenticated events', () => {

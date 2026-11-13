@@ -14,6 +14,7 @@ import { buildTaskTestSelectionCommand, resolveTestSelectionRoute, resolveOutOfS
 import { GitCommandError } from '../../core/git-helpers';
 import { InvocationGitObservationError, withInvocationGitReadObservation } from '../../core/invocation-git-observation';
 import { withInvocationReadObservation } from '../../core/invocation-read-observation';
+import { RetryableInvocationError } from '../../core/retryable-invocation-error';
 import { countNextStepWork, countNextStepArrayCopy, measureNextStepPhase, withNextStepMeasurement } from '../../core/next-step-measurement';
 import { formatInstalledBundleMaintenanceGuidance } from '../protected-control-plane/installed-bundle-guard';
 import { ExpectedRedEvidenceError, taskRequiresExpectedRed } from '../test-first/expected-red-evidence';
@@ -670,6 +671,8 @@ export interface NextStepResult {
     navigator_command: string;
     status: NextStepStatus;
     next_gate: string | null;
+    /** Only a discarded retained inspection can request a fresh invocation automatically. */
+    retryable?: true;
     title: string;
     reason: string;
     commands: NextStepCommand[];
@@ -6444,19 +6447,22 @@ function inspectNextStepEffects(options: NextStepPresentationOptions): {
         let cause: unknown = error;
         let commandFailure: GitCommandError | null = null;
         for (let depth = 0; depth < 8 && cause && typeof cause === 'object' && !types.isProxy(cause); depth++) {
+            if (cause instanceof RetryableInvocationError) {
+                return { result: buildObservationRefusal(options, cause, 'invocation'), plan: null, refused: true };
+            }
             if (cause instanceof InvocationGitObservationError) {
-                return { result: buildGitObservationRefusal(options, cause), plan: null, refused: true };
+                return { result: buildObservationRefusal(options, cause), plan: null, refused: true };
             }
             if (cause instanceof GitCommandError) commandFailure ??= cause;
             const descriptor = Object.getOwnPropertyDescriptor(cause, 'cause');
             cause = descriptor && 'value' in descriptor ? descriptor.value : null;
         }
-        if (commandFailure) return { result: buildGitObservationRefusal(options, commandFailure), plan: null, refused: true };
+        if (commandFailure) return { result: buildObservationRefusal(options, commandFailure), plan: null, refused: true };
         throw error;
     }
 }
 
-function buildGitObservationRefusal(options: NextStepPresentationOptions, error: Error): NextStepResult {
+function buildObservationRefusal(options: NextStepPresentationOptions, error: Error, kind: 'git' | 'invocation' = 'git'): NextStepResult {
     const repoRoot = path.resolve(options.repoRoot || '.');
     const taskId = assertValidTaskId(options.taskId);
     const display = (value: string): string => value.replace(/\\/gu, '/');
@@ -6464,12 +6470,14 @@ function buildGitObservationRefusal(options: NextStepPresentationOptions, error:
     const command = `node ${quoteCommandValue(cli)} next-step ${quoteCommandValue(taskId)} --repo-root ${quoteCommandValue(display(repoRoot))}`
         + (options.eventsRoot ? ` --events-root ${quoteCommandValue(display(options.eventsRoot))}` : '')
         + (options.reviewsRoot ? ` --reviews-root ${quoteCommandValue(display(options.reviewsRoot))}` : '');
-    const unavailable = 'Unavailable until Git observations are authenticated.';
-    return buildResult({
+    const subject = kind === 'git' ? 'Git' : 'invocation';
+    const unavailable = `Unavailable until ${subject} observations are authenticated.`;
+    const result = buildResult({
         taskId, navigatorCommand: command, status: 'BLOCKED', nextGate: 'git-observation',
-        title: 'Retry the Git observation before continuing.',
+        title: kind === 'git' ? 'Retry the Git observation before continuing.' : 'Retry the workspace observation before continuing.',
         reason: `${error.message} Workspace authority and planned effects were not accepted. `
-            + 'Resolve the reported Git problem or wait for repository inputs to stabilize, then retry next-step.',
+            + (kind === 'git' ? 'Resolve the reported Git problem or wait for repository inputs to stabilize, then retry next-step.'
+                : 'Wait for repository inputs to stabilize, then retry next-step with a fresh inspection.'),
         commands: [buildCommand('Retry next-step', command)],
         missingArtifacts: [], presentArtifacts: [],
         fullSuite: { enabled: null, command: null, placement: null, config_path: null,
@@ -6477,7 +6485,7 @@ function buildGitObservationRefusal(options: NextStepPresentationOptions, error:
         review: {
             required_reviews: [], review_execution_policy_mode: LEGACY_REVIEW_EXECUTION_POLICY_MODE,
             review_execution_policy_source: 'workflow_config_fallback', review_finding_policy_id: 'unavailable',
-            review_finding_policy_source: 'unavailable_git_observation',
+            review_finding_policy_source: kind === 'git' ? 'unavailable_git_observation' : 'unavailable_invocation_observation',
             review_finding_policy_actions: { critical: 'unavailable', high: 'unavailable', medium: 'unavailable',
                 low: 'unavailable', residual_risk: 'unavailable' },
             launchable_review_types: [], blocked_review_lanes: [], failed_review_type: null,
@@ -6486,6 +6494,7 @@ function buildGitObservationRefusal(options: NextStepPresentationOptions, error:
         },
         auditStatus: 'INCOMPLETE', profile: null, warnings: [unavailable]
     });
+    return kind === 'invocation' ? { ...result, retryable: true } : result;
 }
 
 export function resolveNextStep(options: NextStepPresentationOptions): NextStepResult {

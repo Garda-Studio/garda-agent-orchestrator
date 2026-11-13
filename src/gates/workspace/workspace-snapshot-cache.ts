@@ -1,4 +1,5 @@
 import { captureWorkspacePlannedFiles, assertWorkspacePlannedFilesCurrent } from '../../core/workspace-planned-files';
+import { RetryableInvocationError } from '../../core/retryable-invocation-error';
 import { observedInvocationValue, readInvocationFileContent, readInvocationPathObservation } from '../../core/invocation-file-observation';
 import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead, registerInvocationDependency } from '../../core/invocation-read-observation';
 import * as fs from 'node:fs';
@@ -706,7 +707,7 @@ function assertWorkspaceSnapshotCacheGenerationStable(
         explicitChangedFiles
     );
     if (verifiedFingerprint.fingerprint !== generation.fingerprint.fingerprint) {
-        throw new Error(
+        throw new RetryableInvocationError(
             'Workspace snapshot cache generation changed during authenticated snapshot resolution; retry the invocation.'
         );
     }

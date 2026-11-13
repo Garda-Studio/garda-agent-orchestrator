@@ -1,9 +1,26 @@
+import './engine/walk-route-observer';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { budgetWalkResults, buildWalkReport, loadedCodePathReport } from './engine/walk-report';
 import { verdictResult } from './engine/walk-metrics';
 import type { WalkResult } from './engine/navigator-walk';
+import { retryWalkNavigation } from './engine/navigator-walk';
 import { nativeEffectNeedsReinspection, nativeWalkPathFindings } from './engine/walk-native';
+
+test('navigation follows one structured retry and exposes a repeated refusal without retrying integrity errors', () => {
+    const command = 'node garda-agent-orchestrator/bin/garda.js next-step "T-WALK" --repo-root "."';
+    const result = { status: 'BLOCKED' as const, next_gate: 'git-observation', retryable: true as const,
+        reason: 'Workspace planned-source scope changed during the retained generation; retry the invocation.',
+        navigator_command: command, commands: [{ label: 'Retry next-step', command }] };
+    assert.equal(retryWalkNavigation(result, 'task-test-selection'), true);
+    assert.throws(() => retryWalkNavigation(result, 'git-observation'), /refusal repeated: Workspace planned-source scope changed/u);
+    assert.equal(retryWalkNavigation({ ...result, retryable: undefined }), false);
+    assert.equal(retryWalkNavigation({ ...result, next_gate: 'task-reset' }), false);
+    assert.equal(retryWalkNavigation({ ...result, status: 'READY' }), false);
+    assert.throws(() => retryWalkNavigation({ ...result, commands: [] }), /Invalid retryable/u);
+    assert.throws(() => retryWalkNavigation({ ...result, navigator_command: command + ' --execute-effects',
+        commands: [{ label: 'Retry', command: command + ' --execute-effects' }] }), /Invalid retryable/u);
+});
 
 test('native effect errors follow explicit reinspection guidance without hiding integrity refusals', () => {
     assert.equal(nativeEffectNeedsReinspection('FAIL\nNext-step effect plan is stale: expected abc, found def. Rerun next-step inspection.\n'), true);

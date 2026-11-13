@@ -730,6 +730,12 @@ function readTaskTestSelectionUncached(roots: WorkflowCommandRoots, taskId: stri
             if (!authority) return stale;
             const targetMismatch = authority.targets.find(target => readTarget(roots.targetRoot, target.path).sha256 !== target.sha256);
             if (targetMismatch) return { ...stale, reason: `Selected target '${targetMismatch.path}' changed after selection. Refresh preflight and select current own tests again.` };
+            // A cold reader can reach selection from expected-RED/quality inspection before
+            // the navigator's deferred workspace reader. Hydrate the authenticated entry
+            // before either reader binds the invocation's immutable workspace generation.
+            const taskMode = getTaskModeEvidence(roots.targetRoot, taskId);
+            if (taskMode.evidence_status !== 'PASS' || taskMode.evidence_hash !== authority.task_mode_artifact_sha256)
+                return { ...stale, reason: 'Current resolved task-mode evidence is required before checking the selected workspace.' };
             const preflight = readCurrentPreflight(roots, taskId, authority.task_mode_entry_sha256, true, authority, workspaceSnapshotRequest);
             if (preflight.hash !== authority.preflight_sha256
                 && !isDeepStrictEqual(preflight.scope, authority.preflight_scope)) return { ...stale, reason: 'The selected preflight scope binding is stale. Refresh preflight and select current own tests again.' };

@@ -7,6 +7,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { handleWorkflow } from '../../../../src/cli/commands/workflow-command';
 import { withInvocationReadObservation } from '../../../../src/core/invocation-read-observation';
+import { clearWorkspacePlannedFiles, captureWorkspacePlannedFiles } from '../../../../src/core/workspace-planned-files';
 import { readNativeRealpath } from '../../../../src/core/paths';
 import { withInvocationGitReadObservation } from '../../../../src/core/invocation-git-observation';
 import { withNextStepMeasurement } from '../../../../src/core/next-step-measurement';
@@ -156,6 +157,27 @@ function selector(root: string, options: { command?: string; targets?: string[];
 function select(root: string, options?: Parameters<typeof selector>[1]) {
     return capture(() => handleWorkflow(selector(root, options), PACKAGE_JSON));
 }
+
+test('a cold selection reader hydrates native planned visibility before retaining its workspace generation', () => {
+    const f = fixture();
+    try {
+        select(f.root);
+        const before = [TARGET, 'TASK.md'].map(file => fs.readFileSync(path.join(f.root, file)));
+        clearWorkspacePlannedFiles(f.root, TASK_ID);
+        withInvocationReadObservation(() => {
+            assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current');
+            const selected = captureWorkspacePlannedFiles(f.root);
+            const mode = getTaskModeEvidence(f.root, TASK_ID);
+            assert.equal(mode.evidence_status, 'PASS');
+            assert.equal(selected.entry_sha256, mode.evidence_hash);
+            assert.deepEqual(selected.paths, [SOURCE, TARGET]);
+        });
+        assert.deepEqual([TARGET, 'TASK.md'].map(file => fs.readFileSync(path.join(f.root, file))), before);
+        fs.appendFileSync(path.join(f.root, TARGET), '// changed after selection\n');
+        clearWorkspacePlannedFiles(f.root, TASK_ID);
+        assert.equal(withInvocationReadObservation(() => loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status), 'stale');
+    } finally { f.cleanup(); }
+});
 
 test('product targets are refused as tests while unknown-stack test targets remain selectable', () => {
     const f = fixture();

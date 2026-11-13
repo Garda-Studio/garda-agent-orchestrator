@@ -455,6 +455,17 @@ export function walkTaskSelectionPlan(selected: string, targets: readonly string
     }), ...(fixture.taskTestSupport ? { support: fixture.taskTestSupport } : {}) };
 }
 
+/** Follow only the navigator's structured inspection retry, once, keeping both measured steps. */
+export function retryWalkNavigation(result: Pick<ReturnType<typeof resolveNextStep>,
+    'status' | 'next_gate' | 'retryable' | 'commands' | 'navigator_command' | 'reason'>, previousGate?: string | null): boolean {
+    if (result.status !== 'BLOCKED' || result.next_gate !== 'git-observation' || result.retryable !== true) return false;
+    if (result.commands.length !== 1 || result.commands[0].command !== result.navigator_command
+        || splitCommandLine(result.navigator_command).includes('--execute-effects'))
+        throw new Error('Invalid retryable navigator instruction: ' + result.reason);
+    if (previousGate === 'git-observation') throw new Error('Retryable navigator refusal repeated: ' + result.reason);
+    return true;
+}
+
 function navigate(repoRoot: string, scenarioId: string, taskId = WALK_TASK_ID, prior: WalkStep[] = []): { result: ReturnType<typeof resolveNextStep>; ms: number; measurement: NextStepMeasurement | null; diagnostic?: DiagnosticRecord } {
     const outputDir = process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS;
     if (outputDir) {
@@ -1126,6 +1137,7 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
             return { outcome: 'agent_stuck', detail: 'Synthetic checkpoint before ' + step.gate + '/' + lane };
         }
         steps.push(step);
+        if (retryWalkNavigation(result, steps.at(-2)?.gate)) continue;
         if (result.status === 'DONE') {
             const afterDone = takeDisturbance(context, 'after-done-edit', '');
             if (afterDone) { applyEdits(repoRoot, [afterDone.edit]); continue; }
