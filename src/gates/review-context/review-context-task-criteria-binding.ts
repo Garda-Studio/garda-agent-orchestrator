@@ -60,7 +60,9 @@ function digestTaskCriteria(binding: Omit<TaskCriteriaBinding, 'sha256'>): strin
     ]))!;
 }
 
-/** Lane policy and explanatory intent cannot invalidate another lane's accepted review. */
+/** Lane policy and explanatory intent cannot invalidate another lane's accepted review.
+ * Operator intent is bound separately; its classification obligations must not enter this scope-only projection.
+ */
 function scopeReviewRequirements(preflight?: Record<string, unknown> | null): TaskCriteriaBinding['scope_review_requirements'] {
     const triggers = isRecord(preflight?.triggers) ? preflight.triggers : {};
     const scope = isRecord(preflight?.scope_review_requirements) ? preflight.scope_review_requirements : triggers;

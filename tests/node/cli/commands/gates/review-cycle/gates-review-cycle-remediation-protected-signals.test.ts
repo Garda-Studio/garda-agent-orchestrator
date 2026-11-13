@@ -521,7 +521,7 @@ for (const source of ['row-scope', 'plan', 'operator-intent'] as const) test(`${
         currentIntent: source === 'operator-intent' ? 'Fix invoice rounding with authorization checks' : undefined,
         afterFailedReview: repoRoot => {
             if (source === 'operator-intent') {
-                const update = prepareOperatorTaskIntentUpdate({ taskId, previousIntent: CRITERIA_TASK_TITLE,
+                const update = prepareOperatorTaskIntentUpdate({ repoRoot, taskId, previousIntent: CRITERIA_TASK_TITLE,
                     taskIntent: 'Fix invoice rounding with authorization checks', operatorConfirmed: 'yes' });
                 assert.ok(update);
                 recordOperatorTaskIntentUpdate(repoRoot, update);

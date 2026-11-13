@@ -1,3 +1,4 @@
+import { readTaskCriteriaBinding } from '../../../../gates/review-context/review-context-task-criteria-binding';
 import { publishClosedReviewAfterGate, type ClosedReviewGateCapture } from '../../../../gates/review-attempts/review-closed-cycle-gate-hooks';
 import { admitNativeReviewCadence } from '../../../../gates/review-attempts/review-cadence-admission';
 import { createHash } from 'node:crypto';
@@ -2565,6 +2566,7 @@ async function recordReviewReceiptFromArtifacts(options: {
         reviewExecutionFindingReconciliationSha256:
             reviewExecutionBindings.review_execution_finding_reconciliation_sha256,
         reviewContextReuseSha256: computeReviewContextReuseHash(parsedReviewContext),
+        taskCriteriaBindingSha256: readTaskCriteriaBinding(parsedReviewContext.task_criteria_binding)?.sha256,
         reviewCoverageContractSha256: reviewContextContractBindings.coverageContractSha256,
         reviewRuleContextSha256: reviewContextContractBindings.ruleContextSha256,
         reviewArtifactSha256: artifactSha256,

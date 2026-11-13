@@ -87,7 +87,7 @@ export async function runRestartCoherentCycleCommand(
     const taskSummary = String(options.taskIntent || previousTaskIntent || '').trim();
     if (!taskSummary) throw new Error('Task intent could not be resolved for coherent-cycle restart.');
     const operatorIntentUpdate = options.taskIntent ? prepareOperatorTaskIntentUpdate({
-        taskId: resolvedTaskId, previousIntent: previousTaskIntent, taskIntent: taskSummary,
+        repoRoot, taskId: resolvedTaskId, previousIntent: previousTaskIntent, taskIntent: taskSummary,
         operatorConfirmed: options.operatorConfirmed, operatorConfirmedAtUtc: options.operatorConfirmedAtUtc
     }) : null;
     const unrequiredRestart = operatorIntentUpdate ? null : readUnrequiredCoherentRestart(repoRoot, resolvedTaskId);

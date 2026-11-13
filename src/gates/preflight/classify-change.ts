@@ -1,4 +1,5 @@
 import { buildReviewExecutionPolicySummaryLine } from '../../core/review-execution-policy';
+import { readOperatorTaskIntent } from '../review-context/review-context-task-intent';
 import { declaredFileRole, isTestScopePath } from '../../core/file-role-bindings';
 import { matchAnyRegex } from '../../gate-runtime/text-utils';
 import {
@@ -242,6 +243,10 @@ export function classifyChange(options: ClassifyChangeOptions): ClassifyChangeRe
     const normalizedFiles = generatedRuntimeSplit.reviewableFiles;
     const ignoredGeneratedRuntimeFiles = generatedRuntimeSplit.ignoredGeneratedRuntimeFiles;
     const taskIntent = options.taskIntent || '';
+    const operatorIntent = options.repoRoot && options.taskId
+        ? readOperatorTaskIntent(options.repoRoot, options.taskId)?.task_intent : null;
+    // Classify each independently: explanatory wording cannot suppress an operator's obligation.
+    const taskIntents = [...new Set([taskIntent, operatorIntent].filter((intent): intent is string => !!intent))];
     const fastPathMaxFiles = options.fastPathMaxFiles || 2;
     const fastPathMaxChangedLines = options.fastPathMaxChangedLines || 40;
     const performanceHeuristicMinLines = options.performanceHeuristicMinLines || 120;
@@ -281,6 +286,7 @@ export function classifyChange(options: ClassifyChangeOptions): ClassifyChangeRe
         normalizedFiles: reviewTriggerFiles,
         repoRoot: options.repoRoot,
         taskIntent,
+        taskIntents,
         classificationConfig,
         callbacks: {
             testMatch,
@@ -335,15 +341,17 @@ export function classifyChange(options: ClassifyChangeOptions): ClassifyChangeRe
     const testOnlyDomainReviewSuppressed = scopeClassification.category === 'test-only';
     const runtimeIntentReviewEligible = (pathTriggers.runtimeCodeChanged || reviewableCodeChanged) && !testOnlyDomainReviewSuppressed;
 
-    const securityIntentClassification = runtimeIntentReviewEligible
-        ? classifySecurityReviewIntent(taskIntent)
-        : { triggered: false, reasons: [] };
+    const securityIntentClassifications = runtimeIntentReviewEligible ? taskIntents.map(classifySecurityReviewIntent) : [];
+    const securityIntentClassification = {
+        triggered: securityIntentClassifications.some(intent => intent.triggered),
+        reasons: [...new Set(securityIntentClassifications.flatMap(intent => intent.reasons))]
+    };
     const securityIntentTriggered = securityIntentClassification.triggered;
-    const apiIntentTriggered = runtimeIntentReviewEligible && hasApiReviewIntent(taskIntent);
-    const performanceIntentTriggered = runtimeIntentReviewEligible && hasPerformanceReviewIntent(taskIntent);
+    const apiIntentTriggered = runtimeIntentReviewEligible && taskIntents.some(hasApiReviewIntent);
+    const performanceIntentTriggered = runtimeIntentReviewEligible && taskIntents.some(hasPerformanceReviewIntent);
     const securityTriggered = pathTriggers.securityTriggered || securityIntentTriggered;
     const refactorIntentReviewEligible = runtimeIntentReviewEligible || testOnlyDomainReviewSuppressed;
-    const refactorIntentTriggered = refactorIntentReviewEligible && hasRefactorIntent(taskIntent);
+    const refactorIntentTriggered = refactorIntentReviewEligible && taskIntents.some(hasRefactorIntent);
     const refactorPathTriggeredFiles = testOnlyDomainReviewSuppressed
         ? []
         : pathTriggers.refactorPathTriggeredFiles;

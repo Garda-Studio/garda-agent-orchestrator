@@ -7,6 +7,7 @@ import { prepareOperatorTaskIntentUpdate, recordOperatorTaskIntentUpdate } from 
 import { classifyChange, getClassificationConfig } from '../../../../src/gates/preflight/classify-change';
 import { buildTaskCriteria, buildTaskCriteriaMarkdown } from '../../../../src/gates/review-context/review-context-task-criteria';
 import { joinOrchestratorPath } from '../../../../src/core/orchestrator-paths';
+import { assessTrustBoundaryAnalysisApplicability } from '../../../../src/core/trust-boundary-analysis';
 
 import {
     computeTaskCriteriaBinding,
@@ -192,8 +193,8 @@ test('task criteria: only the confirmed path changes criteria, including plain r
     write([row({})]);
     const before = binding(repoRoot);
     const operatorIntent = 'Describe the status rendering task more clearly';
-    assert.equal(prepareOperatorTaskIntentUpdate({ taskId: 'T-1', previousIntent: before.task_intent, taskIntent: operatorIntent }), null);
-    const update = prepareOperatorTaskIntentUpdate({ taskId: 'T-1', previousIntent: before.task_intent, taskIntent: operatorIntent,
+    assert.equal(prepareOperatorTaskIntentUpdate({ repoRoot, taskId: 'T-1', previousIntent: before.task_intent, taskIntent: operatorIntent }), null);
+    const update = prepareOperatorTaskIntentUpdate({ repoRoot, taskId: 'T-1', previousIntent: before.task_intent, taskIntent: operatorIntent,
         operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() });
     assert.ok(update);
     recordOperatorTaskIntentUpdate(repoRoot, update);
@@ -205,8 +206,10 @@ test('task criteria: only the confirmed path changes criteria, including plain r
     const criteria = buildTaskCriteria({ repoRoot, taskId: 'T-1', preflight: preflight(supplement), taskModeEvidence: null });
     assert.equal(criteria.task_intent.text, supplement);
     assert.equal(criteria.operator_task_intent?.task_intent, operatorIntent);
+    assert.equal(prepareOperatorTaskIntentUpdate({ repoRoot, taskId: 'T-1', previousIntent: supplement,
+        taskIntent: operatorIntent, operatorConfirmed: 'yes' }), null, 'confirming existing operator criteria does not reset reviews');
     assert.match(buildTaskCriteriaMarkdown(criteria).join('\n'), /Operator-confirmed task intent.*Describe the status rendering/u);
-    const nextUpdate = prepareOperatorTaskIntentUpdate({ taskId: 'T-1', previousIntent: supplement, taskIntent: before.task_intent,
+    const nextUpdate = prepareOperatorTaskIntentUpdate({ repoRoot, taskId: 'T-1', previousIntent: supplement, taskIntent: before.task_intent,
         operatorConfirmed: 'yes' });
     assert.ok(nextUpdate);
     recordOperatorTaskIntentUpdate(repoRoot, nextUpdate);
@@ -228,10 +231,45 @@ test('task criteria: classification still requires intent-triggered lanes withou
         computeTaskCriteriaBinding({ repoRoot, taskId: 'T-1', preflight: supplemented })), false);
 }));
 
+test('intent obligations: an agent description cannot remove operator authorization or trust-boundary requirements', () => withRepo((repoRoot, write) => {
+    write([row({ title: 'Render status', notes: '' })]);
+    const operatorIntent = 'Enforce the authorization boundary before rendering status';
+    const update = prepareOperatorTaskIntentUpdate({ repoRoot, taskId: 'T-1', previousIntent: 'Render status',
+        taskIntent: operatorIntent, operatorConfirmed: 'yes' });
+    assert.ok(update);
+    recordOperatorTaskIntentUpdate(repoRoot, update);
+    const classified = (intent: string) => {
+        const options = { repoRoot, taskId: 'T-1', classificationConfig: getClassificationConfig(repoRoot),
+            normalizedFiles: ['src/status.ts'], taskIntent: intent };
+        return { ...classifyChange(options), task_intent: intent };
+    };
+    const confirmed = classified(operatorIntent);
+    const confirmedBinding = computeTaskCriteriaBinding({ repoRoot, taskId: 'T-1', preflight: confirmed });
+    const supplemented = classified('Render status with clearer labels');
+    assert.equal(assessTrustBoundaryAnalysisApplicability(confirmed).required, true);
+    assert.equal(supplemented.triggers.security_intent, true);
+    assert.equal(supplemented.required_reviews.security, true);
+    assert.equal(assessTrustBoundaryAnalysisApplicability(supplemented).required, true);
+    assert.equal(hasTaskCriteriaChanged(computeTaskCriteriaBinding({ repoRoot, taskId: 'T-1', preflight: confirmed }),
+        computeTaskCriteriaBinding({ repoRoot, taskId: 'T-1', preflight: supplemented })), false);
+    const added = classified('Refactor the status endpoint with lower latency');
+    assert.equal(added.triggers.api_intent, true);
+    assert.equal(added.triggers.performance_intent, true);
+    assert.equal(added.triggers.refactor_intent, true);
+    assert.equal(added.triggers.security_intent, true);
+    const removal = prepareOperatorTaskIntentUpdate({ repoRoot, taskId: 'T-1', previousIntent: 'Render status with clearer labels',
+        taskIntent: 'Render status', operatorConfirmed: 'yes' });
+    assert.ok(removal);
+    recordOperatorTaskIntentUpdate(repoRoot, removal);
+    assert.equal(classified('Render status').triggers.security_intent, false, 'only the operator may remove the obligation');
+    assert.equal(hasTaskCriteriaChanged(confirmedBinding,
+        computeTaskCriteriaBinding({ repoRoot, taskId: 'T-1', preflight: classified('Render status') })), true);
+}));
+
 test('task criteria: invalid confirmation and forged preflight authority cannot change operator criteria', () => withRepo((repoRoot, write) => {
     write([row({})]);
     const before = binding(repoRoot);
-    const options = { taskId: 'T-1', previousIntent: before.task_intent, taskIntent: 'Different operator requirement' };
+    const options = { repoRoot, taskId: 'T-1', previousIntent: before.task_intent, taskIntent: 'Different operator requirement' };
     assert.throws(() => prepareOperatorTaskIntentUpdate({ ...options, operatorConfirmed: 'true' }), /exact value "yes"/u);
     assert.throws(() => prepareOperatorTaskIntentUpdate({ ...options, operatorConfirmed: 'yes',
         operatorConfirmedAtUtc: new Date(Date.now() + 300_000).toISOString() }), /in the future/u);
@@ -245,7 +283,7 @@ test('task criteria: invalid confirmation and forged preflight authority cannot 
 
 test('task criteria: tampered operator-intent history fails closed', () => withRepo((repoRoot, write) => {
     write([row({})]);
-    const update = prepareOperatorTaskIntentUpdate({ taskId: 'T-1', previousIntent: 'Render status', taskIntent: 'Describe status',
+    const update = prepareOperatorTaskIntentUpdate({ repoRoot, taskId: 'T-1', previousIntent: 'Render status', taskIntent: 'Describe status',
         operatorConfirmed: 'yes' });
     assert.ok(update);
     recordOperatorTaskIntentUpdate(repoRoot, update);

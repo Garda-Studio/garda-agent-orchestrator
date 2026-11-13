@@ -17,6 +17,7 @@ import {
 } from './gates-review-reuse-fixtures';
 import { getReviewContextContractViolations } from '../../../../../../src/gates/review-context/review-context-contract';
 import { computeTaskCriteriaBinding, hasTaskCriteriaChanged } from '../../../../../../src/gates/review-context/review-context-task-criteria-binding';
+import { prepareOperatorTaskIntentUpdate, recordOperatorTaskIntentUpdate } from '../../../../../../src/gates/review-context/review-context-task-intent';
 
 const TEST_ONLY_REVIEWS = {
     code: false, db: false, security: false, refactor: false, api: false,
@@ -35,7 +36,7 @@ const PASSED_REVIEWS = {
 /** A passed review (test by default), then a TASK.md edit, then the review context is rebuilt for the current preflight. */
 async function rebuildAfterTaskQueueEdit(taskId: string, edit: (taskQueue: string) => string,
     options: { setup?: (repoRoot: string) => void; editRepo?: (repoRoot: string) => void; reviewType?: keyof typeof PASSED_REVIEWS;
-        priorPreflight?: Record<string, unknown>; currentPreflight?: Record<string, unknown> } = {}) {
+        priorPreflight?: Record<string, unknown>; currentPreflight?: Record<string, unknown>; builds?: number; legacyReceipt?: boolean } = {}) {
     const reviewType = options.reviewType ?? 'test';
     const passed = PASSED_REVIEWS[reviewType];
     const repoRoot = createTempRepo();
@@ -50,7 +51,8 @@ async function rebuildAfterTaskQueueEdit(taskId: string, edit: (taskQueue: strin
         ...options.priorPreflight
     }, `${taskId}-prior-preflight.json`);
     const reviewContextPath = path.join(getReviewsRoot(repoRoot), `${taskId}-${reviewType}-review-context.json`);
-    seedReusableReviewEvidence(repoRoot, taskId, reviewType, passed.verdict, priorPreflightPath, reviewContextPath, passed.reviewer);
+    seedReusableReviewEvidence(repoRoot, taskId, reviewType, passed.verdict, priorPreflightPath, reviewContextPath, passed.reviewer,
+        { omitTaskCriteriaBinding: options.legacyReceipt });
     const reviewedContext = JSON.parse(fs.readFileSync(reviewContextPath, 'utf8')) as Record<string, unknown>;
 
     const taskQueuePath = path.join(repoRoot, 'TASK.md');
@@ -67,14 +69,35 @@ async function rebuildAfterTaskQueueEdit(taskId: string, edit: (taskQueue: strin
         contextPath: reviewContextPath, reviewContext: reviewedContext, expectedTaskId: taskId, expectedReviewType: reviewType,
         expectedPreflightPayload: preflight, repoRoot
     }).filter((violation) => violation.startsWith('Task criteria'));
-    const build = await runBuildReviewContextCommand({ reviewType, depth: '2', preflightPath, outputPath: reviewContextPath, repoRoot });
+    const builds = [];
+    for (let attempt = 0; attempt < (options.builds ?? 1); attempt++) {
+        builds.push(await runBuildReviewContextCommand({ reviewType, depth: '2', preflightPath, outputPath: reviewContextPath, repoRoot }));
+    }
+    const build = builds[0];
     const priorPreflight = JSON.parse(fs.readFileSync(priorPreflightPath, 'utf8')) as Record<string, unknown>;
     fs.rmSync(repoRoot, { recursive: true, force: true });
-    return { build, reviewedContext, reviewedContextViolations,
+    return { build, builds, reviewedContext, reviewedContextViolations,
         requiredReviews: { prior: priorPreflight.required_reviews as Record<string, boolean>, current: preflight.required_reviews as Record<string, boolean> } };
 }
 
 describe('cli/commands/gates - review reuse after a task criteria change', () => {
+    for (const legacyReceipt of [false, true]) for (const change of ['task row', 'operator intent'] as const) it(`R2-1: repeated context builds cannot revive a ${legacyReceipt ? 'legacy' : 'current'} PASS after changing ${change}`, async () => {
+        const result = await rebuildAfterTaskQueueEdit(`T-criteria-repeat-${change === 'task row' ? 'row' : 'intent'}`,
+            text => change === 'task row' ? text.replace('Update app flow', 'Update app flow and reject empty status') : text, {
+                reviewType: 'code', builds: 4, legacyReceipt,
+                editRepo: change === 'operator intent' ? repoRoot => {
+                    const update = prepareOperatorTaskIntentUpdate({ repoRoot, taskId: 'T-criteria-repeat-intent',
+                        previousIntent: 'Update app flow', taskIntent: 'Reject empty status', operatorConfirmed: 'yes' });
+                    assert.ok(update);
+                    recordOperatorTaskIntentUpdate(repoRoot, update);
+                } : undefined
+            });
+        assert.equal(result.reviewedContextViolations.length, 1);
+        for (const [attempt, built] of result.builds.entries()) {
+            assert.equal(built.reusedReviewEvidence, false, `Build ${attempt + 1}: ${built.outputLines.join('\n')}`);
+            assert.doesNotMatch(built.outputLines.join('\n'), /ReviewReuseDecision: accepted|CurrentPassReviewEvidence: True/u);
+        }
+    });
     it('invalidates the recorded criteria when attached plan bytes change, even if entry metadata is unchanged', async () => {
         const taskId = 'T-criteria-plan';
         const planPath = (repoRoot: string) => path.join(getReviewsRoot(repoRoot), `${taskId}-task-plan.json`);
@@ -113,6 +136,12 @@ describe('cli/commands/gates - review reuse after a task criteria change', () =>
         assert.equal(result.build.reusedReviewEvidence, true, result.build.outputLines.join('\n'));
         assert.deepEqual(result.reviewedContextViolations, []);
         assert.match(String((result.reviewedContext.task_criteria_binding as Record<string, unknown>).sha256), /^[a-f0-9]{64}$/u);
+    });
+
+    it('keeps legacy receipt evidence with unchanged criteria through repeated context builds', async () => {
+        const result = await rebuildAfterTaskQueueEdit('T-criteria-legacy-unchanged', text => text, { legacyReceipt: true, builds: 4 });
+        for (const built of result.builds) assert.equal(built.reusedReviewEvidence, true, built.outputLines.join('\n'));
+        assert.deepEqual(result.reviewedContextViolations, []);
     });
 
     it('keeps the passed review when another task row in TASK.md changes', async () => {

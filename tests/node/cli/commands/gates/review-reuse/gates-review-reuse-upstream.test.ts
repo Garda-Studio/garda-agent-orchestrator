@@ -1,4 +1,5 @@
 import { recordFixtureFullSuiteArtifact } from '../../../../task-test-selection-fixtures';
+import { buildCurrentReviewCycleCaseResolutions } from '../review-cycle/gates-review-cycle-fixtures';
 import { materializeReusedReviewEvidence } from '../../../../../../src/gates/review-reuse/review-reuse-materialization';
 import { normalizeReviewReceiptReviewerProvenance, type ReviewReceipt } from '../../../../../../src/gate-runtime/review-context';
 import { hasAuthenticatedIntermediateGroupedReceiptSource } from '../../../../../../src/gates/review/review-grouped-receipt-source';
@@ -146,9 +147,17 @@ async function seedTrustBoundaryChecklist(repoRoot: string, taskId: string, pref
     appendTaskEvent(getOrchestratorRoot(repoRoot), taskId, 'PREFLIGHT_CLASSIFIED', 'INFO',
         'Current review-reuse fixture preflight.', { output_path: preflightPath.replace(/\\/gu, '/'), ...metrics });
     writeCompilePassEvidence(repoRoot, taskId, preflightPath);
-    const execution = await runIntermediateCommandCommand({ repoRoot, taskId, preflightPath,
-        commandSource: 'targeted-test',
-        command: `node --experimental-strip-types --test --test-reporter=tap ${evidenceRelativePath}` });
+    const testContext = process.env.NODE_TEST_CONTEXT;
+    let execution: Awaited<ReturnType<typeof runIntermediateCommandCommand>>;
+    try {
+        delete process.env.NODE_TEST_CONTEXT;
+        execution = await runIntermediateCommandCommand({ repoRoot, taskId, preflightPath,
+            commandSource: 'targeted-test',
+            command: `node --experimental-strip-types --test --test-reporter=tap ${evidenceRelativePath}` });
+    } finally {
+        if (testContext === undefined) delete process.env.NODE_TEST_CONTEXT;
+        else process.env.NODE_TEST_CONTEXT = testContext;
+    }
     assert.equal(execution.exitCode, 0, execution.outputLines.join('\n'));
     const preflightSha256 = sha256File(preflightPath);
     const artifact = {
@@ -1938,6 +1947,7 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
         const priorPreflightPath = writePreflight(repoRoot, taskId, {
             changed_files: ['src/app.ts'],
             metrics: { changed_lines_total: 3 },
+            triggers: { security: true },
             required_reviews: requiredReviews
         }, `${taskId}-prior-preflight.json`);
         await seedTrustBoundaryChecklist(repoRoot, taskId, priorPreflightPath);
@@ -1956,7 +1966,8 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
                 verdict,
                 priorPreflightPath,
                 path.join(reviewsRoot, `${taskId}-${reviewType}-review-context.json`),
-                reviewerIdentity
+                reviewerIdentity,
+                { caseResolutions: buildCurrentReviewCycleCaseResolutions(repoRoot, taskId) }
             );
             const context = JSON.parse(fs.readFileSync(path.join(reviewsRoot, `${taskId}-${reviewType}-review-context.json`), 'utf8')) as {
                 coverage_contract: ReviewCoverageContract;
@@ -1972,7 +1983,7 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
             scope_category: 'mixed',
             changed_files: ['src/app.ts', workflowConfigRelativePath],
             metrics: { changed_lines_total: 5 },
-            triggers: { changed_workflow_config_files: [workflowConfigRelativePath] },
+            triggers: { security: true, changed_workflow_config_files: [workflowConfigRelativePath] },
             required_reviews: requiredReviews
         });
         await seedTrustBoundaryChecklist(repoRoot, taskId, preflightPath);
@@ -2190,7 +2201,7 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
-    it('reuses prior code-review evidence when non-runtime performance support is delegated to performance review', async () => {
+    for (const existingObligation of [false, true]) it(`${existingObligation ? 'reuses code PASS for an existing' : 'requires FULL code review for a new'} performance obligation when support is delegated`, async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-904a-code-reuse-performance-support';
         seedTaskQueue(repoRoot, taskId);
@@ -2206,6 +2217,7 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
         const priorPreflightPath = writePreflight(repoRoot, taskId, {
             changed_files: ['src/app.ts'],
             metrics: { changed_lines_total: 3 },
+            triggers: { performance: existingObligation },
             required_reviews: {
                 code: true,
                 db: false,
@@ -2213,7 +2225,7 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
                 refactor: false,
                 api: false,
                 test: false,
-                performance: false,
+                performance: existingObligation,
                 infra: false,
                 dependency: false
             }
@@ -2248,7 +2260,15 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
             preflightPath,
             outputPath: codeReviewContextPath
         });
-        assert.equal(codeBuild.reusedReviewEvidence, true);
+        assert.equal(codeBuild.reusedReviewEvidence, existingObligation, codeBuild.outputLines.join('\n'));
+        if (!existingObligation) {
+            const context = JSON.parse(fs.readFileSync(codeReviewContextPath, 'utf8'));
+            const priorReceipt = JSON.parse(fs.readFileSync(path.join(reviewsRoot, `${taskId}-code-receipt.json`), 'utf8'));
+            assert.notEqual(context.task_criteria_binding.sha256, priorReceipt.task_criteria_binding_sha256);
+            assert.equal(context.review_execution.mode, 'FULL');
+            fs.rmSync(repoRoot, { recursive: true, force: true });
+            return;
+        }
         assert.ok(codeBuild.outputLines.includes('ReviewReuseDecision: accepted'));
         assert.ok(codeBuild.outputLines.some((line) => line.includes('non-runtime performance support file(s) delegated')));
 

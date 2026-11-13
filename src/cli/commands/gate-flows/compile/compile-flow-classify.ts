@@ -537,6 +537,7 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
         repoRoot,
         isSourceCheckout,
         taskIntent: String(options.taskIntent || ''),
+        taskId: resolvedTaskId || undefined,
         fastPathMaxFiles: parseIntOption(options.fastPathMaxFiles, 2, 1),
         fastPathMaxChangedLines: parseIntOption(options.fastPathMaxChangedLines, 40, 1),
         performanceHeuristicMinLines: parseIntOption(options.performanceHeuristicMinLines, 120, 1),

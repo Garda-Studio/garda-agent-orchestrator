@@ -1,3 +1,4 @@
+import { readTaskCriteriaBinding } from '../review-context/review-context-task-criteria-binding';
 import { captureClosedReviewGate } from '../review-attempts/review-closed-cycle-capture';
 import { publishClosedReviewAfterGate } from '../review-attempts/review-closed-cycle-gate-hooks';
 import { admitNativeReviewCadence } from '../review-attempts/review-cadence-admission';
@@ -793,6 +794,7 @@ function buildReusedReviewReceipt(
     });
     const contractBindings = resolveReviewContextReuseContractBindings(currentReviewContext);
     const refreshedReceipt = buildReviewReceipt({
+        taskCriteriaBindingSha256: readTaskCriteriaBinding(currentReviewContext.task_criteria_binding)?.sha256,
         taskId: options.taskId,
         reviewType: options.reviewType,
         preflightSha256: options.currentPreflightHash,

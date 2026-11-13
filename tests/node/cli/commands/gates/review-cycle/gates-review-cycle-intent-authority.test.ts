@@ -10,7 +10,8 @@ import {
 import { handleRecordReviewResult } from '../../../../../../src/cli/commands/gate-review-handlers';
 import { hasTaskCriteriaChanged } from '../../../../../../src/gates/review-context/review-context-task-criteria-binding';
 
-for (const operatorConfirmed of [false, true]) it(`intent authority: ${operatorConfirmed ? 'operator change repeats every mandatory lane in FULL' : 'agent supplement preserves accepted code/db/security reviews'}`, async () => {
+for (const intentPath of ['agent', 'operator', 'confirm-supplement']) it(`intent authority: ${intentPath === 'confirm-supplement' ? 'operator can confirm the same words as an earlier agent supplement' : intentPath === 'operator' ? 'operator change repeats every mandatory lane in FULL' : 'agent supplement preserves accepted code/db/security reviews'}`, async () => {
+    const operatorConfirmed = intentPath !== 'agent';
     const repoRoot = createTempRepo();
     const taskId = `T-intent-authority-${operatorConfirmed ? 'operator' : 'agent'}`;
     const original = 'Export personal data securely';
@@ -65,7 +66,13 @@ for (const operatorConfirmed of [false, true]) it(`intent authority: ${operatorC
         }
         const before = readTaskTimelineEvents(repoRoot, taskId).filter(event => event.event_type === 'REVIEW_RECORDED').length;
         const taskQueueBefore = fs.readFileSync(path.join(repoRoot, 'TASK.md'));
-        if (operatorConfirmed) fs.appendFileSync(path.join(repoRoot, 'docs/intent.md'), 'Clarify the existing boundary example.\n'.repeat(8));
+        if (intentPath === 'operator') fs.appendFileSync(path.join(repoRoot, 'docs/intent.md'), 'Clarify the existing boundary example.\n'.repeat(8));
+        if (intentPath === 'confirm-supplement') {
+            const supplement = await runRestartReviewCycleCommand({ repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath,
+                changedFiles, taskIntent: refined });
+            assert.equal(supplement.exitCode, 0, supplement.outputLines.join('\n'));
+            assert.equal(readTaskTimelineEvents(repoRoot, taskId).filter(event => event.event_type === 'TASK_INTENT_UPDATED').length, 0);
+        }
         // Exactly the same wording travels through both paths. Only operator confirmation differs.
         const restart = operatorConfirmed
             ? await runRestartCoherentCycleCommand({ repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath,
@@ -73,6 +80,8 @@ for (const operatorConfirmed of [false, true]) it(`intent authority: ${operatorC
             : await runRestartReviewCycleCommand({ repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath,
                 changedFiles, taskIntent: refined });
         assert.equal(restart.exitCode, 0, restart.outputLines.join('\n'));
+        assert.equal(readTaskTimelineEvents(repoRoot, taskId).filter(event => event.event_type === 'TASK_INTENT_UPDATED').length,
+            operatorConfirmed ? 1 : 0);
         assert.deepEqual(fs.readFileSync(path.join(repoRoot, 'TASK.md')), taskQueueBefore);
         await prepareCurrentReviewCycleValidation(repoRoot, taskId, preflightPath);
         const currentPreflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8'));

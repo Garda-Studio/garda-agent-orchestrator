@@ -18,10 +18,11 @@ export function taskIntentSha256(taskId: string, intent: string): string {
 }
 
 export function prepareOperatorTaskIntentUpdate(options: {
-    taskId: string; previousIntent: string; taskIntent: string; operatorConfirmed?: unknown; operatorConfirmedAtUtc?: unknown;
+    repoRoot: string; taskId: string; previousIntent: string; taskIntent: string; operatorConfirmed?: unknown; operatorConfirmedAtUtc?: unknown;
 }) {
-    if (!String(options.operatorConfirmed || '').trim()
-        || taskIntentSha256(options.taskId, options.previousIntent) === taskIntentSha256(options.taskId, options.taskIntent)) return null;
+    if (!String(options.operatorConfirmed || '').trim()) return null;
+    const previousCriteriaIntent = readOperatorTaskIntent(options.repoRoot, options.taskId)?.task_intent ?? '';
+    if (taskIntentSha256(options.taskId, previousCriteriaIntent) === taskIntentSha256(options.taskId, options.taskIntent)) return null;
     validateFreshOperatorConfirmation({
         actionLabel: 'Changing task intent criteria',
         confirmed: parseOperatorConfirmationYes(options.operatorConfirmed),
@@ -30,8 +31,8 @@ export function prepareOperatorTaskIntentUpdate(options: {
     });
     return {
         task_id: options.taskId,
-        previous_task_intent: normalizeTaskCriteriaText(options.previousIntent),
-        previous_task_intent_sha256: taskIntentSha256(options.taskId, options.previousIntent),
+        previous_task_intent: normalizeTaskCriteriaText(previousCriteriaIntent),
+        previous_task_intent_sha256: taskIntentSha256(options.taskId, previousCriteriaIntent),
         task_intent: normalizeTaskCriteriaText(options.taskIntent),
         task_intent_sha256: taskIntentSha256(options.taskId, options.taskIntent),
         operator_confirmed: true,
@@ -65,7 +66,7 @@ export function readOperatorTaskIntent(repoRoot: string, taskId: string): Operat
         }
     });
     if (!['PASS', 'PASS_WITH_LEGACY_PREFIX', 'MISSING', 'EMPTY', 'LEGACY_ONLY'].includes(inspection.status)) {
-        throw new Error('Operator task intent history cannot be authenticated.');
+        throw new Error('Operator task intent history cannot be authenticated; reviewing task criteria requires an intact task event history.');
     }
     return latest;
 }
