@@ -425,7 +425,11 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // invocation share one captured review generation and defer its final check to invocation exit. The write guard now
 // checks that generation and any active barrier against a live realpath of the reviews directory. No writer, journal
 // owner or mutation edge changes.
-const BOUNDED_MUTATION_SURFACE_SHA256 = 'bca6273b5ffd9e056bf7d620476818f86a5fbc67bf9202352c1db2998eaeaa5b';
+// 2026-11-14 fix-ci1 audit since e3269edf: 119 bounded files / 28 journal edges. Frozen review projections
+// only brand checked reads; migration warnings keep report/backup writes in rule-refresh-report-store;
+// both update callers add a read-only manual-selector preflight. Review, update-apply, rollback and report
+// writers retain their existing journal owners. All changed files and owner paths were reviewed.
+const BOUNDED_MUTATION_SURFACE_SHA256 = 'ae6edc1bc3ffe1dc34eb89b0fc2707235bb9859e5ffd40f90729d0da4619ed69';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',
