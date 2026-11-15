@@ -127,13 +127,20 @@ export function captureAclPairEvidence(parent: string, requestedFile: string, de
         if ((identities.get(parent)!.mode & 0o170000n) !== 0o040000n
             || (identities.get(requestedFile)!.mode & 0o170000n) !== 0o100000n) return declined();
         stage = 'native-read';
+        // One logical pair request. Native process/timeout measurements retain every
+        // attempt; counting a retry as another batch would grant extra subject credit.
         countNextStepWork('acl_batch_probe:initial:' + parent);
-        const result = childProcess.spawnSync(path.join(getWindowsSystemDirectory(), 'icacls.exe'), [parent, '/T'],
-            // Up to 129 native ACL records include path-width indentation on every ACE.
-            // A 256 KiB truncation forced redundant individual probes on a second child.
-            { maxBuffer: 1024 * 1024, timeout: windowsAclNativeTimeout(deadline, requestedFile), windowsHide: true });
-        // Do not spend extra icacls processes falling back after a slow native read.
-        if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') throw new WindowsAclEvidenceUnavailableError(requestedFile);
+        const acquire = () => {
+            return childProcess.spawnSync(path.join(getWindowsSystemDirectory(), 'icacls.exe'), [parent, '/T'],
+                // Up to 129 native ACL records include path-width indentation on every ACE.
+                { maxBuffer: 1024 * 1024, timeout: windowsAclNativeTimeout(deadline, requestedFile), windowsHide: true });
+        };
+        const timedOut = (result: ReturnType<typeof acquire>) => (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
+        let result = acquire();
+        // Match the individual reader's two attempts within the SAME observation deadline.
+        // Keep the original object identities; a retry cannot rebaseline a replacement.
+        if (timedOut(result)) result = acquire();
+        if (timedOut(result)) throw new WindowsAclEvidenceUnavailableError(requestedFile);
         if (result.error || result.status !== 0 || !Buffer.isBuffer(result.stdout)) return declined();
         stage = 'output';
         const entries = parseAclEntries(result.stdout, files), afterFiles = siblings(parent);

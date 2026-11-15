@@ -126,18 +126,19 @@ export function summarizeDisturbedAnomalies(anomalies: readonly WalkAnomaly[]): 
     return [...groups.values()].sort((a, b) => b.records - a.records || a.route.localeCompare(b.route) || a.metric.localeCompare(b.metric));
 }
 
-export function buildWalkReport(results: readonly WalkResult[], findings: StandFinding[]): WalkReport {
+export function buildWalkReport(results: readonly WalkResult[], findings: StandFinding[], bounded = false): WalkReport {
     const root = path.resolve('.');
     const baseline = platformCounterBaseline(root);
     const quiet = process.env.GITHUB_ACTIONS !== 'true' && process.env.GARDA_SYNTHETIC_WALK_QUIET === '1';
     const budgetResults = budgetWalkResults(results);
     const disturbedResults = budgetResults.filter(result => result.sweep || result.disturbances?.length);
-    const metrics = analyzeWalkMetrics(budgetResults.filter(result => !result.sweep && !result.disturbances?.length), baseline, quiet);
-    const disturbedMetrics = analyzeWalkMetrics(disturbedResults, baseline, quiet);
-    const actualSteps = results.flatMap(result => result.steps.filter(step => !step.reusedPrefix));
+    const metrics = analyzeWalkMetrics(budgetResults.filter(result => !result.sweep && !result.disturbances?.length), baseline, quiet, bounded);
+    const disturbedMetrics = analyzeWalkMetrics(disturbedResults, baseline, quiet, bounded);
+    const executedSteps = results.reduce((sum, result) => sum + result.steps.filter(step => !step.reusedPrefix).length, 0);
     const observations = results.flatMap(result => result.steps.filter(step => !step.reusedPrefix).flatMap(step => {
         const stepId = result.scenarioId + ':' + step.index;
-        return [{ ...step, stepId }, ...(step.effectResult ? [{ ...step.effectResult, stepId }] : [])];
+        return [{ gate: step.gate, status: step.status, routes: step.routes, stepId },
+            ...(step.effectResult ? [{ gate: step.effectResult.gate, status: step.effectResult.status, routes: step.effectResult.routes, stepId }] : [])];
     }));
     return {
         scenarios: results.map((result) => {
@@ -172,7 +173,7 @@ export function buildWalkReport(results: readonly WalkResult[], findings: StandF
         reviewRotation: stackReviewRotation(Number(process.env.GARDA_SYNTHETIC_SEED ?? 0x6a726461),
             reviewStackCount(process.env.GARDA_SYNTHETIC_REVIEW_STACKS)),
         stackReviewDifferences: stackReviewDifferences(results),
-        executedSteps: actualSteps.length,
+        executedSteps,
         projectSize: budgetResults.flatMap(result => result.trackedFiles === undefined ? [] : [{ scenario: result.scenarioId,
             trackedFiles: result.trackedFiles, routes: analyzeWalkMetrics([result], baseline, false).routes }]),
         sweep: results.flatMap(result => result.sweep ? [{ scenario: result.scenarioId, ...result.sweep }] : []),

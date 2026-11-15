@@ -241,7 +241,11 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
                 try {
                     await waitForOwner('matrix native task-test marker', () => {
                         recoveryOwner!.assertRunning();
-                        return fs.existsSync(path.join(root, '.git/matrix-tests-ready')) && fs.existsSync(marker);
+                        if (!fs.existsSync(path.join(root, '.git/matrix-tests-ready')) || !fs.existsSync(marker)) return false;
+                        // The test child can be ready before its gate publishes onSpawn.
+                        // Compare bytes only after that owner's atomic child binding is complete.
+                        const value = JSON.parse(fs.readFileSync(marker, 'utf8'));
+                        return value.gate_pid === recoveryOwner!.child.pid && Number.isSafeInteger(value.child_pid) && value.child_pid > 0;
                     });
                     const before = fs.readFileSync(marker);
                     const busy = probe(args);

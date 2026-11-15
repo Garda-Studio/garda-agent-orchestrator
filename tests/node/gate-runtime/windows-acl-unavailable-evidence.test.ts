@@ -5,8 +5,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as childProcess from 'node:child_process';
 import { withInvocationReadObservation } from '../../../src/core/invocation-read-observation';
+import { withNextStepMeasurement, type NextStepMeasurement } from '../../../src/core/next-step-measurement';
 import { inspectTrustedWindowsWriteAuthority } from '../../../src/gate-runtime/timeline/windows-acl-authority';
-import { WINDOWS_ACL_NATIVE_TIMEOUT_MS, WindowsAclEvidenceUnavailableError } from '../../../src/gate-runtime/timeline/windows-acl-batch';
+import { WINDOWS_ACL_NATIVE_TIMEOUT_MS, WINDOWS_ACL_OBSERVATION_BUDGET_MS, WindowsAclEvidenceUnavailableError } from '../../../src/gate-runtime/timeline/windows-acl-batch';
 import { captureTaskTimelineAppendAuthority, readTaskTimelineTextFile, taskTimelineAwareFileExists } from '../../../src/gate-runtime/timeline/task-timeline-read-snapshot';
 
 const windowsOnly = { skip: process.platform !== 'win32' };
@@ -51,6 +52,49 @@ test('a transient individual timeout retries without rebaselining or adding atte
     } finally { native.spawnSync = original; }
 });
 
+test('a transient paired timeout retries the same bound objects and still validates each final ACL', windowsOnly, t => {
+    const file = fixture(t), original = native.spawnSync;
+    let pairs = 0, individuals = 0;
+    let measurement: NextStepMeasurement | undefined;
+    try {
+        native.spawnSync = ((command: string, args: string[], options: childProcess.SpawnSyncOptions) => {
+            if (path.basename(command).toLowerCase() === 'icacls.exe') {
+                if (args.includes('/T')) { pairs++; if (pairs === 1) return timeout(); }
+                else individuals++;
+            }
+            return original(command, args, options);
+        }) as typeof native.spawnSync;
+        assert.equal(withNextStepMeasurement(() => withInvocationReadObservation(() => readTaskTimelineTextFile(file)),
+            value => { measurement = value; }), '{}\n');
+        assert.equal(pairs, 2);
+        assert.equal(individuals, 2, 'both final observations stay independent');
+        assert.equal(Object.entries(measurement!.work).filter(([key]) => key.startsWith('acl_batch_probe:initial:'))
+            .reduce((sum, [, count]) => sum + count, 0), 1, 'one logical pair request cannot grant two batches of acquisition credit');
+        assert.equal(Object.entries(measurement!.work).filter(([key]) => key.startsWith('process:') && key.split(':')[2] === 'icacls.exe')
+            .reduce((sum, [, count]) => sum + count, 0), 4, 'all native attempts, including the timeout, remain measured');
+        assert.equal(measurement!.work['subprocess_timeout:icacls.exe'], 1);
+    } finally { native.spawnSync = original; }
+});
+
+test('paired retries never renew an exhausted observation deadline', windowsOnly, t => {
+    const file = fixture(t), original = native.spawnSync, now = Date.now;
+    let calls = 0, clock = now();
+    try {
+        Date.now = () => clock;
+        native.spawnSync = ((command: string, args: string[], options: childProcess.SpawnSyncOptions) => {
+            if (path.basename(command).toLowerCase() === 'icacls.exe') {
+                calls++;
+                clock += WINDOWS_ACL_OBSERVATION_BUDGET_MS;
+                return timeout();
+            }
+            return original(command, args, options);
+        }) as typeof native.spawnSync;
+        assert.throws(() => withInvocationReadObservation(() => readTaskTimelineTextFile(file)), unavailable);
+        assert.equal(calls, 1, 'no second native launch after the original deadline');
+        assert.equal(fs.readFileSync(file, 'utf8'), '{}\n');
+    } finally { native.spawnSync = original; Date.now = now; }
+});
+
 test('exhausted initial and final observations are unavailable and the next invocation can retry', windowsOnly, t => {
     for (const phase of ['initial', 'final']) {
         const file = fixture(t), original = native.spawnSync;
@@ -84,10 +128,33 @@ test('a timed-out pair does not spawn individual fallbacks or manufacture a miss
             return original(command, args, options);
         }) as typeof native.spawnSync;
         assert.throws(() => withInvocationReadObservation(() => taskTimelineAwareFileExists(file)), unavailable);
-        assert.equal(calls, 1);
+        assert.equal(calls, 2, 'two bounded pair attempts, no individual fallbacks');
         assert.deepEqual(fs.readFileSync(file), Buffer.from('{}\n'));
     } finally { native.spawnSync = original; }
     assert.equal(withInvocationReadObservation(() => readTaskTimelineTextFile(file)), '{}\n');
+});
+
+test('an untrusted ACL acquired after a paired timeout still refuses the read', windowsOnly, t => {
+    const file = fixture(t), original = native.spawnSync;
+    let pairs = 0;
+    const change = (args: string[]) => {
+        const result = original(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'icacls.exe'), args,
+            { encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+        assert.equal(result.status, 0, String(result.error || result.stderr));
+    };
+    try {
+        native.spawnSync = ((command: string, args: string[], options: childProcess.SpawnSyncOptions) => {
+            if (path.basename(command).toLowerCase() === 'icacls.exe' && args.includes('/T') && ++pairs === 1) {
+                change([file, '/grant', '*S-1-1-0:(W)']);
+                return timeout();
+            }
+            return original(command, args, options);
+        }) as typeof native.spawnSync;
+        assert.throws(() => withInvocationReadObservation(() => readTaskTimelineTextFile(file)), /^Error: Task timeline snapshot is unavailable:/u);
+        assert.equal(withInvocationReadObservation(() => inspectTrustedWindowsWriteAuthority(file)), false, 'the acquired untrusted grant is a negative authority verdict');
+        assert.equal(pairs, 2);
+        assert.equal(fs.readFileSync(file, 'utf8'), '{}\n');
+    } finally { native.spawnSync = original; change([file, '/remove:g', '*S-1-1-0']); }
 });
 
 test('append acquisition preserves unavailable evidence instead of reporting an authority change', windowsOnly, t => {

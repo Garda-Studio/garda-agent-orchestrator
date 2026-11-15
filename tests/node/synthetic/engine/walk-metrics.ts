@@ -243,8 +243,9 @@ function distribution(steps: readonly WalkStep[], value: (step: WalkStep) => num
         p95: sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)] ?? 0, max: sorted.at(-1) ?? 0,
         growthPer100Events: fittedGrowth(steps.map(step => ({ events: step.taskEvents, value: value(step) }))) };
 }
-export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: CounterBaseline, quiet: boolean): { routes: RouteMetrics[]; anomalies: WalkAnomaly[] } {
+export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: CounterBaseline, quiet: boolean, bounded = false): { routes: RouteMetrics[]; anomalies: WalkAnomaly[] } {
     observeStandOracle('work-budgets');
+    if (bounded) return boundedWalkMetrics(results, baseline, quiet);
     const grouped = new Map<string, Array<{ result: WalkResult; step: WalkStep }>>();
     for (const result of results) for (const step of result.steps) {
         if (step.reusedPrefix) continue;
@@ -401,6 +402,96 @@ export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: Cou
                 }
             }
         }
+    }
+    return { routes: routes.sort((a, b) => a.route.localeCompare(b.route)), anomalies };
+}
+
+interface MetricSample {
+    scenario: string; step: number; events: number; wall: number; core: number; outside: number;
+    counters: Record<string, number>; phases: Record<string, number>; decision: ReturnType<typeof decision>;
+    replay: string; cpuProfile?: string;
+}
+interface BoundedMetricRoute {
+    samples: MetricSample[]; partials: RouteMetrics[]; growth: WalkAnomaly[]; checks: WalkAnomaly[]; missingStates: Set<string>;
+}
+function numericDistribution(values: number[], growthPer100Events: number): Distribution {
+    values.sort((a, b) => a - b);
+    const middle = Math.floor(values.length / 2);
+    return { median: values.length % 2 ? values[middle] : ((values[middle - 1] ?? 0) + (values[middle] ?? 0)) / 2,
+        p95: values[Math.max(0, Math.ceil(values.length * 0.95) - 1)] ?? 0, max: values.at(-1) ?? 0, growthPer100Events };
+}
+
+/** The existing reducer judges complete proof identities one scenario at a time.
+ * Only numeric observations and the resulting report rows survive that scenario.
+ * Across scenarios, recompute exact distributions and decision-cohort spike medians;
+ * within-scenario growth/identity checks are unchanged. Nothing is sampled. */
+function boundedWalkMetrics(results: readonly WalkResult[], baseline: CounterBaseline, quiet: boolean): ReturnType<typeof analyzeWalkMetrics> {
+    const grouped = new Map<string, BoundedMetricRoute>();
+    const identities = new Set<string>();
+    const group = (route: string) => {
+        let value = grouped.get(route);
+        if (!value) { value = { samples: [], partials: [], growth: [], checks: [], missingStates: new Set() }; grouped.set(route, value); }
+        return value;
+    };
+    for (const result of results) {
+        if (identities.has(result.scenarioId)) throw new Error('Duplicate metric scenario identity: ' + result.scenarioId);
+        identities.add(result.scenarioId);
+        const states = new Map<number, string>();
+        for (const step of result.steps) {
+            if (step.reusedPrefix) continue;
+            const route = step.route ?? step.status + '/' + (step.gate ?? '(done)');
+            states.set(step.index, step.counterState ?? '');
+            group(route).samples.push({ scenario: result.scenarioId, step: step.index, events: step.taskEvents,
+                wall: step.navigatorMs, core: step.coreMs ?? step.navigatorMs, outside: step.outsideCoreMs ?? 0,
+                counters: workCounters(step), phases: step.measurement?.phases_ms ?? {}, decision: decision(step),
+                replay: (result.sweep ? 'GARDA_SYNTHETIC_SEED=' + result.sweep.seed + ' ' : '') + 'GARDA_SYNTHETIC_WALK_ONLY=' + result.scenarioId,
+                cpuProfile: step.cpuProfile ?? step.diagnostic?.cpu_profile_file ?? undefined });
+        }
+        const partial = analyzeWalkMetrics([result], baseline, quiet);
+        for (const row of partial.routes) group(row.route).partials.push(row);
+        for (const anomaly of partial.anomalies) {
+            if (anomaly.kind === 'time-spike') continue; // Needs the complete decision cohort's median below.
+            const target = group(anomaly.route);
+            if (anomaly.kind === 'missing-baseline' && anomaly.metric === 'route') {
+                const state = states.get(anomaly.step) ?? '';
+                if (target.missingStates.has(state)) continue;
+                target.missingStates.add(state);
+            }
+            (anomaly.kind.endsWith('growth') ? target.growth : target.checks).push(anomaly);
+        }
+    }
+    const routes: RouteMetrics[] = [], anomalies: WalkAnomaly[] = [];
+    for (const [route, { samples, partials, growth, checks }] of grouped) {
+        const counters = new Set(samples.flatMap(sample => Object.keys(sample.counters)));
+        const phases = new Set(samples.flatMap(sample => Object.keys(sample.phases)));
+        const growthByScenario = partials.flatMap(row => row.growthByScenario).map(row => ({ ...row,
+            counters: Object.fromEntries([...counters].map(key => [key, row.counters[key] ?? 0])),
+            phases: Object.fromEntries([...phases].map(key => [key, row.phases[key] ?? 0])) }));
+        const maximum = (read: (row: RouteMetrics['growthByScenario'][number]) => number) =>
+            growthByScenario.reduce((value, row) => Math.max(value, read(row)), 0);
+        routes.push({ route, calls: samples.length,
+            events: { min: samples.reduce((value, sample) => Math.min(value, sample.events), Infinity),
+                max: samples.reduce((value, sample) => Math.max(value, sample.events), -Infinity) },
+            wall_ms: numericDistribution(samples.map(sample => sample.wall), maximum(row => row.wall_ms)),
+            core_ms: numericDistribution(samples.map(sample => sample.core), maximum(row => row.core_ms)),
+            outside_core_ms: numericDistribution(samples.map(sample => sample.outside), maximum(row => row.outside_core_ms)),
+            phases: Object.fromEntries([...phases].sort().map(key => [key,
+                numericDistribution(samples.map(sample => sample.phases[key] ?? 0), maximum(row => row.phases[key]))])),
+            counters: Object.fromEntries([...counters].sort().map(key => [key,
+                numericDistribution(samples.map(sample => sample.counters[key] ?? 0), maximum(row => row.counters[key]))])),
+            evidenceCohorts: partials.flatMap(row => row.evidenceCohorts), growthByScenario });
+        const decisions = new Map<string, MetricSample[]>();
+        for (const sample of samples) {
+            const key = JSON.stringify(sample.decision), cohort = decisions.get(key) ?? [];
+            cohort.push(sample); decisions.set(key, cohort);
+        }
+        for (const cohort of decisions.values()) {
+            const limit = Math.max(TIME_POLICY.minimumSpikeMs, numericDistribution(cohort.map(sample => sample.wall), 0).median * TIME_POLICY.medianMultiple);
+            for (const sample of cohort) if (sample.wall > limit) anomalies.push({ kind: 'time-spike', severity: quiet ? 'failure' : 'warning', route,
+                scenario: sample.scenario, step: sample.step, metric: 'wall_ms', observed: sample.wall, limit,
+                ...sample.decision, replay: sample.replay, cpuProfile: sample.cpuProfile });
+        }
+        anomalies.push(...growth, ...checks);
     }
     return { routes: routes.sort((a, b) => a.route.localeCompare(b.route)), anomalies };
 }

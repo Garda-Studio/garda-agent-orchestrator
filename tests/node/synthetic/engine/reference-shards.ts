@@ -4,7 +4,7 @@ import type { StandFinding } from '../../../../scripts/node-foundation/synthetic
 import { fileDigest } from './stand-baselines';
 import { buildStandSummary, renderStandSummary, type SummaryInput } from './stand-summary';
 import { atomicWalkJson, atomicWalkText, assertWalkResumeIdentity, readWalkResultIndex, walkHash, walkResultIndex, WalkRunStore } from './walk-run-store';
-import { verdictResult } from './walk-metrics';
+import { MergeWalkRecords } from './walk-merge-records';
 import { shardPlan, sweepWork, SWEEP_BASELINES, workIds, type StandShard, type WalkWork } from './walk-sharding';
 import { walkRunPlan } from './walk-plan';
 import { WALK_SCENARIOS } from './walk-scenarios';
@@ -83,7 +83,7 @@ export function mergeReferenceShards(inputs: string, output: string, source: unk
     process.env.GARDA_SYNTHETIC_WALK_QUIET = !identity.ci && identity.quiet ? '1' : '0';
     const plan = walkRunPlan({ GARDA_SYNTHETIC_WALK_LEVEL: identity.level, GARDA_SYNTHETIC_SEED: identity.seed,
         GARDA_SYNTHETIC_REVIEW_STACKS: identity.reviewStacks, GARDA_SYNTHETIC_WALK_ONLY: identity.only ?? undefined }, WALK_SCENARIOS.map(item => item.id));
-    const records = new Map<string, WalkResult>(), findings: StandFinding[] = [];
+    const records = new Map<string, WalkResult>(), findings: StandFinding[] = [], payloads = new MergeWalkRecords();
     const checks: SummaryInput['checks'] = [];
     const baselineProblems = new Set<string>(), traceProblems = new Set<string>();
     let ownerInput: SummaryInput | undefined;
@@ -105,7 +105,7 @@ export function mergeReferenceShards(inputs: string, output: string, source: unk
         for (const entry of raw.records) {
             const sealed = store.readSealed(entry.id);
             if (!sealed || sealed.digest !== entry.digest || records.has(entry.id)) throw new Error('Duplicated or tampered scenario: ' + entry.id);
-            records.set(entry.id, verdictResult(sealed.record.result)); findings.push(...sealed.record.findings);
+            records.set(entry.id, payloads.view(store, entry.id, entry.digest, sealed.record.result)); findings.push(...sealed.record.findings);
         }
         findings.push(...raw.executionFindings.filter(finding => finding.id.startsWith('walk:worker:')));
         for (const problem of artifact.summaryInput.baselineProblems) baselineProblems.add(problem);
@@ -147,7 +147,7 @@ export function mergeReferenceShards(inputs: string, output: string, source: unk
     const previousOracleFile = process.env.GARDA_STAND_CHECK_EVIDENCE;
     process.env.GARDA_STAND_CHECK_EVIDENCE = oracleFile;
     let walk: ReturnType<typeof judgeWalk>;
-    try { walk = judgeWalk([...records.values()], findings, identity.level, !!identity.only); }
+    try { walk = judgeWalk([...records.values()], findings, identity.level, !!identity.only, true); }
     finally {
         if (previousOracleFile === undefined) delete process.env.GARDA_STAND_CHECK_EVIDENCE;
         else process.env.GARDA_STAND_CHECK_EVIDENCE = previousOracleFile;

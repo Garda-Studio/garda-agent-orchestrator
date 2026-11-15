@@ -209,8 +209,8 @@ jobs:
       - name: Merge complete evidence and return verdict
         if: ${{ !cancelled() && inputs.suite != 'review-matrix' }}
         env:
-          # The verdict reducer holds every shard's records at once, about 0.3 GB of heap per full shard after the
-          # verdict projection; the default V8 limit (2-4 GB by runner memory) is too small for ten or more shards.
+          # Keep the existing CI ceiling. Raw scenarios and their proof identities are now reduced one at a time;
+          # the 64/128-input regression runs under a separate 128 MiB heap limit.
           NODE_OPTIONS: --max-old-space-size=6144
         run: |
           mkdir -p "$RUNNER_TEMP/reference-inputs"
