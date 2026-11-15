@@ -170,7 +170,7 @@ function buildRecipeFixture(mode = 'failed', testPath = 'specifications/case', o
         fs.mkdirSync(path.dirname(router), { recursive: true });
         fs.writeFileSync(router, '# Fixture task router\nFollow next-step.\n');
         fs.mkdirSync(path.join(bundle, 'bin'), { recursive: true });
-        fs.writeFileSync(path.join(bundle, 'bin/garda.js'), 'console.log("1.4.4 fixture");');
+        fs.writeFileSync(path.join(bundle, 'bin/garda.js'), 'console.log("1.4.4-fixture");');
         fs.writeFileSync(path.join(bundle, 'VERSION'), '1.4.4\n');
         config.optional_quality_checks.enabled = false;
         // Pin a real syntax-check runner before task entry; Node 22.13 cannot check .ts directly.
