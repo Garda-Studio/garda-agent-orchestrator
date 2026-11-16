@@ -109,9 +109,9 @@ export function buildDomainReviewSurface(result: ClassificationResult): Record<s
     };
 }
 
+/** An empty diff has nothing to review, whatever lanes the task declares or the project surface offers. */
 export function isZeroDiffBaselineOnlyNoReviewableScope(
     result: ClassificationResult,
-    domainSurface: Record<string, boolean>,
     plannedChangedFiles: string[],
     dirtyWorkspaceBaselineChangedFiles: string[],
     authenticatedNoOpScope = false
@@ -131,8 +131,7 @@ export function isZeroDiffBaselineOnlyNoReviewableScope(
         && zeroDiffGuard?.zero_diff_detected === true
         && zeroDiffGuard?.status === 'BASELINE_ONLY'
         && zeroDiffGuard?.completion_requires_audited_no_op === true
-        && result.triggers.protected_control_plane_changed !== true
-        && !Object.values(domainSurface).some((value) => value === true);
+        && result.triggers.protected_control_plane_changed !== true;
 }
 
 export function getClassificationRenameCount(repoRoot: string, detectionSource: string, changedFiles: string[]): number {

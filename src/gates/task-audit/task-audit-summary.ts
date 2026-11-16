@@ -614,7 +614,7 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
     const preflightPath = preflightSummary.path;
     const preflight = preflightSummary.raw;
     if (preflight && taskMetadata) {
-        try { assertTaskRequiredReviewSelection(safeTaskId, taskMetadata.notes, requiredReviews); }
+        try { assertTaskRequiredReviewSelection(safeTaskId, taskMetadata.notes, requiredReviews, preflight); }
         catch (error: unknown) {
             blockers.push({ gate: 'required-reviews-check', reason: error instanceof Error ? error.message : String(error) });
         }

@@ -42,9 +42,26 @@ export class TaskRequiredReviewSelectionError extends Error {
     }
 }
 
+/**
+ * A classified baseline-only preflight with no changed file has nothing a reviewer can read.
+ * Declared lanes govern reviewable diffs; this empty scope closes only through audited no-op evidence.
+ */
+export function isZeroDiffNoReviewablePreflight(preflight: unknown): boolean {
+    if (!preflight || typeof preflight !== 'object' || Array.isArray(preflight)) return false;
+    const record = preflight as Readonly<Record<string, unknown>>;
+    const guardrails = record.profile_guardrails as Readonly<Record<string, unknown>> | null | undefined;
+    const zeroDiff = record.zero_diff_guard as Readonly<Record<string, unknown>> | null | undefined;
+    return guardrails?.zero_diff_no_reviewable_scope === true
+        && zeroDiff?.zero_diff_detected === true
+        && zeroDiff.status === 'BASELINE_ONLY'
+        && zeroDiff.completion_requires_audited_no_op === true
+        && Array.isArray(record.changed_files) && record.changed_files.length === 0;
+}
+
 /** Pure comparison: existing preflights must not silently omit task-owned lanes added or previously unrecognized. */
 export function assertTaskRequiredReviewSelection(taskId: string, notes: string | null | undefined,
-    requiredReviews: unknown): void {
+    requiredReviews: unknown, preflight?: unknown): void {
+    if (isZeroDiffNoReviewablePreflight(preflight)) return;
     const declaration = resolveTaskRequiredReviewDeclaration({ taskId, notes, reviewCapabilities: getDefaultReviewCapabilities() });
     const selected = requiredReviews && typeof requiredReviews === 'object' && !Array.isArray(requiredReviews)
         ? requiredReviews as Readonly<Record<string, unknown>> : {};

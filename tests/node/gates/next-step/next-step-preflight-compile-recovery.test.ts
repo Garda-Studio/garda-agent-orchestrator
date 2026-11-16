@@ -1830,4 +1830,56 @@ describe('gates/next-step preflight compile recovery', () => {
         assert.ok(command.includes('--changed-file "src/app.ts"'), command);
         assert.ok(!command.includes('--changed-file "src/legacy.ts"'), command);
     });
+
+    it('keeps an unchanged dirty baseline of another active task out of a planned-scope refresh', () => {
+        // OP-040: a normal (non-orchestrator) task with planned files must not adopt an unchanged
+        // baseline file that another allowed active task left in the worktree.
+        const repoRoot = makeTempRepo();
+        initGitRepo(repoRoot);
+        fs.mkdirSync(path.join(repoRoot, 'docs'), { recursive: true });
+        const otherTaskPath = path.join(repoRoot, 'docs', 'other-task.md');
+        fs.writeFileSync(otherTaskPath, 'unfinished work of another active task\n', 'utf8');
+        const otherTaskHash = fileSha256(otherTaskPath);
+        const baselineSnapshot = getWorkspaceSnapshot(repoRoot, 'git_auto', true, []);
+        seedStartedTask(repoRoot, TASK_ID);
+        writeJson(path.join(reviewsRoot(repoRoot), `${TASK_ID}-task-mode.json`), buildTaskModeArtifact({
+            taskId: TASK_ID,
+            entryMode: 'EXPLICIT_TASK_EXECUTION',
+            requestedDepth: 2,
+            effectiveDepth: 2,
+            taskSummary: 'Change planned source beside another active task',
+            startBanner: 'Garda captures my mind',
+            provider: 'Codex',
+            canonicalSourceOfTruth: 'Codex',
+            executionProviderSource: 'explicit_provider',
+            runtimeIdentityStatus: 'resolved',
+            plannedChangedFiles: ['src/app.ts'],
+            dirtyWorkspaceBaseline: {
+                detection_source: baselineSnapshot.detection_source,
+                include_untracked: baselineSnapshot.include_untracked,
+                changed_files: baselineSnapshot.changed_files,
+                changed_files_sha256: baselineSnapshot.changed_files_sha256,
+                scope_sha256: baselineSnapshot.scope_sha256,
+                file_hashes: { 'docs/other-task.md': otherTaskHash }
+            }
+        }));
+        const preflightPath = writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS }, {
+            changedFiles: ['src/app.ts']
+        });
+        const preflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>;
+        preflight.triggers = {
+            dirty_workspace_baseline_changed_files: ['docs/other-task.md'],
+            dirty_workspace_protected_files: ['docs/other-task.md'],
+            dirty_workspace_protected_file_hashes: { 'docs/other-task.md': otherTaskHash }
+        };
+        writeJson(preflightPath, preflight);
+        fs.appendFileSync(path.join(repoRoot, 'src', 'app.ts'), 'export const plannedChange = 2;\n', 'utf8');
+
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        const command = result.commands[0]?.command || '';
+
+        assert.equal(result.next_gate, 'classify-change', result.reason);
+        assert.ok(command.includes('--changed-file "src/app.ts"'), command);
+        assert.ok(!command.includes('docs/other-task.md'), command);
+    });
 });

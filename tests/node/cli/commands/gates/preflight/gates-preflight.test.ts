@@ -1825,6 +1825,46 @@ describe('cli/commands/gates — preflight', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
+    it('classify-change requires no declared review for an empty diff', { concurrency: false }, () => {
+        // OP-042: declared lanes review a diff. An empty diff has nothing to read, so it closes
+        // through audited no-op evidence instead of an unreachable review or test selection.
+        const repoRoot = createTempRepo();
+        const outputPath = path.join(repoRoot, 'preflight-declared-zero-diff.json');
+        const taskId = 'T-930-declared-zero-diff';
+        seedStrictProfileConfig(repoRoot);
+        fs.writeFileSync(path.join(repoRoot, '.gitignore'), 'TASK.md\ngarda-agent-orchestrator/runtime/\n', 'utf8');
+        seedInitAnswers(repoRoot);
+        initializeGitRepo(repoRoot);
+        seedTaskQueue(repoRoot, taskId, 'TODO', 'strict', 'Reviews: api, db.');
+        runEnterTaskMode({
+            repoRoot,
+            taskId,
+            requestedDepth: 2,
+            effectiveDepth: 2,
+            taskSummary: 'Close out work that is already in the baseline'
+        });
+        assert.equal(loadTaskEntryRulePack(repoRoot, taskId).exitCode, 0);
+        runHandshakeForTask(repoRoot, taskId);
+        runShellSmokeForTask(repoRoot, taskId);
+
+        const result = runClassifyChangeCommand({
+            repoRoot,
+            taskId,
+            taskIntent: 'Close out work that is already in the baseline',
+            outputPath,
+            emitMetrics: false
+        });
+
+        const payload = JSON.parse(result.outputText);
+        assert.deepEqual(payload.task_required_review_declaration.applied_reviews, ['api', 'db']);
+        assert.equal(payload.zero_diff_guard.status, 'BASELINE_ONLY');
+        assert.equal(payload.profile_guardrails.zero_diff_no_reviewable_scope, true);
+        assert.deepEqual(Object.entries(payload.required_reviews).filter(([, required]) => required === true), []);
+        assert.equal(payload.budget_forecast.required_reviews.length, 0);
+
+        fs.rmSync(repoRoot, { recursive: true, force: true });
+    });
+
     it('classify-change suppresses intent-only refactor reviews for git-auto zero-diff baseline-only closeout', { concurrency: false }, () => {
         const repoRoot = createTempRepo();
         const outputPath = path.join(repoRoot, 'preflight-zero-diff-refactor-intent.json');

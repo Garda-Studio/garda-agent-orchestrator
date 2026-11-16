@@ -480,21 +480,13 @@ function shouldLightenReviewForLocalizationOnlyScope(
         && LOCALIZATION_ONLY_SUPPRESSIBLE_REVIEW_TYPES.has(reviewType);
 }
 
-function hasAnyDomainSurface(domainSurface: Record<string, boolean> | undefined): boolean {
-    if (!domainSurface) {
-        return false;
-    }
-    return Object.values(domainSurface).some((value) => value === true);
-}
-
+/** An empty diff has nothing to review; only explicit force flags or a protected change keep reviews. */
 function isZeroDiffNoReviewableScope(scopeCategory: string, options: ProfileGuardrailOptions): boolean {
     return scopeCategory === 'empty'
         && options.zeroDiffBaselineOnly === true
         && options.forceAllDomainReviews !== true
         && options.forceCodeReview !== true
-        && options.protectedControlPlaneChanged !== true
-        && options.domainSurface !== undefined
-        && !hasAnyDomainSurface(options.domainSurface);
+        && options.protectedControlPlaneChanged !== true;
 }
 
 function readJsonFile<T>(filePath: string): T | null {

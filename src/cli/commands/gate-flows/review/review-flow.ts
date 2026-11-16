@@ -317,7 +317,7 @@ export function runRequiredReviewsCheckCommand(options: RequiredReviewsCheckComm
     const resolvedTaskId = validatedPreflight.resolved_task_id;
     if (resolvedTaskId) {
         assertTaskRequiredReviewSelection(resolvedTaskId, readTaskQueueEntries(repoRoot).get(resolvedTaskId)?.notes,
-            preflight.required_reviews || {});
+            preflight.required_reviews || {}, preflight);
     }
     const metricsPath = options.metricsPath
         ? requireResolvedPath(resolvePathForWrite(options.metricsPath, repoRoot), 'MetricsPath')

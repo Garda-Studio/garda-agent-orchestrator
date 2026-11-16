@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 
 import {
     applyTaskRequiredReviewDeclaration,
-    resolveTaskRequiredReviewDeclaration
+    assertTaskRequiredReviewSelection,
+    resolveTaskRequiredReviewDeclaration,
+    TaskRequiredReviewSelectionError
 } from '../../../../src/gates/preflight/classify-change-task-required-reviews';
 import { getDefaultReviewCapabilities } from '../../../../src/core/review-capabilities';
 
@@ -112,5 +114,21 @@ describe('task required-review declaration', () => {
             }),
             /review lane 'api' is unavailable because review-capabilities\.api is not enabled/
         );
+    });
+    it('exempts only an empty no-reviewable preflight from declared review lanes', () => {
+        const notes = 'Reviews: api, db.';
+        const empty = {
+            changed_files: [],
+            profile_guardrails: { zero_diff_no_reviewable_scope: true },
+            zero_diff_guard: { zero_diff_detected: true, status: 'BASELINE_ONLY', completion_requires_audited_no_op: true }
+        };
+        assert.doesNotThrow(() => assertTaskRequiredReviewSelection('T-1', notes, {}, empty));
+        // A real diff, or a zero diff that still counts as reviewable, keeps every declared lane.
+        for (const preflight of [undefined, { ...empty, changed_files: ['src/app.ts'] },
+            { ...empty, profile_guardrails: { zero_diff_no_reviewable_scope: false } },
+            { ...empty, zero_diff_guard: { ...empty.zero_diff_guard, status: 'CHANGED' } }]) {
+            assert.throws(() => assertTaskRequiredReviewSelection('T-1', notes, { api: true }, preflight),
+                (error: unknown) => error instanceof TaskRequiredReviewSelectionError && /db/u.test(error.message));
+        }
     });
 });

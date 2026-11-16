@@ -695,9 +695,11 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
             preflightErrors.push(error instanceof Error ? error.message : String(error));
         }
         const domainSurface = buildDomainReviewSurface(result);
+        // Declared lanes review a diff; an empty diff has nothing to review, so only an explicit
+        // force flag keeps reviews on a zero-diff scope.
         const zeroDiffReviewPolicyRefreshAllowed = !parseBooleanOption(options.forceAllDomainReviews, false)
-            && !parseBooleanOption(options.forceCodeReview, false)
-            && (result.task_required_review_declaration?.applied_reviews.length || 0) === 0;
+            && !parseBooleanOption(options.forceCodeReview, false);
+        const taskDeclaresReviews = (result.task_required_review_declaration?.applied_reviews.length || 0) > 0;
         (result.triggers as unknown as Record<string, unknown>).zero_diff_review_policy_refresh_allowed =
             actualZeroDiffDetected && zeroDiffReviewPolicyRefreshAllowed;
         let authenticatedNoOpScope = false;
@@ -721,7 +723,7 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 // Initial or malformed preflight evidence cannot remove profile reviews.
             }
         }
-        const canRecheckRecordedFailure = actualZeroDiffDetected && zeroDiffReviewPolicyRefreshAllowed
+        const canRecheckRecordedFailure = actualZeroDiffDetected && zeroDiffReviewPolicyRefreshAllowed && !taskDeclaresReviews
             && taskQueueMetadata?.notes?.includes('out_of_scope_follow_up=grouped')
             && !semanticTestReviewRequired && !Object.values(domainSurface).some(Boolean)
             && (taskModeEvidence.planned_changed_files || []).every(file =>
@@ -744,7 +746,6 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
             protectedControlPlaneDocsOnly: result.triggers.protected_control_plane_docs_only === true,
             zeroDiffBaselineOnly: !!recordedFailureRecheck || (zeroDiffReviewPolicyRefreshAllowed && isZeroDiffBaselineOnlyNoReviewableScope(
                 result,
-                domainSurface,
                 taskModeEvidence.planned_changed_files || [],
                 taskModeEvidence.dirty_workspace_baseline?.changed_files || [],
                 authenticatedNoOpScope

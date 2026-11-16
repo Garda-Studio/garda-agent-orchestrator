@@ -2444,7 +2444,12 @@ function getPreflightRefreshCommandChangedFiles(params: {
             ...getTaskModeDirtyWorkspaceBaselineChangedFiles(params.repoRoot, params.taskMode),
             ...getPreflightTriggerChangedFiles(params.repoRoot, params.preflight, 'dirty_workspace_baseline_changed_files')
         ]);
-        const dirtyBaselineFileHashes = getTaskModeDirtyWorkspaceBaselineFileHashes(params.repoRoot, params.taskMode);
+        // Task-mode hashes exist only for orchestrator work; an ordinary task proves an unchanged
+        // baseline through the preflight's protected hashes, exactly as the explicit-scope branch below.
+        const dirtyBaselineFileHashes = {
+            ...getTaskModeDirtyWorkspaceBaselineFileHashes(params.repoRoot, params.taskMode),
+            ...getPreflightTriggerFileHashes(params.repoRoot, params.preflight, 'dirty_workspace_protected_file_hashes')
+        };
         const unchangedDirtyBaselineSet = new Set(
             [...dirtyBaselineSet].filter((changedFile) => (
                 dirtyBaselineFileMatchesCurrent(params.repoRoot, changedFile, dirtyBaselineFileHashes)
@@ -2937,7 +2942,7 @@ export function resolveNextStepDecisionRoute(
                 ? declaration?.applied_reviews.filter(lane => capabilities[lane] !== true) ?? [] : [];
             if (blocked.length) taskRequiredReviewFrozenConflict = `Task-required review lanes ${blocked.join(', ')} are enabled `
                 + 'in the live capabilities but unavailable in the review policy frozen at task-mode entry.';
-            if (preflight) assertTaskRequiredReviewSelection(taskId, taskEntry.notes, preflight.required_reviews || {});
+            if (preflight) assertTaskRequiredReviewSelection(taskId, taskEntry.notes, preflight.required_reviews || {}, preflight);
         } catch (error: unknown) {
             taskRequiredReviewDeclarationError = error instanceof Error ? error.message : String(error);
             taskRequiredReviewUnavailable = error instanceof TaskRequiredReviewUnavailableError;
