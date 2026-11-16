@@ -91,7 +91,13 @@ const NODE_FOUNDATION_SERIAL_TEST_PATHS = new Set<string>([
     'tests/node/gates/next-step/next-step-review-failure-routing.test.ts',
     // Parallel shard contention can push these Git-heavy transactions past their 30 s budget.
     'tests/node/reports/local-ui-workflow-setting-transaction.test.ts',
-    'tests/node/reports/local-ui-server-network.test.ts'
+    'tests/node/reports/local-ui-server-network.test.ts',
+    // Each runs a real review-matrix cell or merges hundreds of MiB of sealed shard inputs.
+    // Under parallel shard load in release validation they exceed their child budgets.
+    'tests/node/repo/reference-merge-memory.test.ts',
+    'tests/node/repo/reference-owner-publication.test.ts',
+    'tests/node/repo/reference-restart-acl-timeout.test.ts',
+    'tests/node/repo/reference-restart-shell-timeout.test.ts'
 ]);
 
 const NODE_TEST_OPTIONS_WITH_VALUE = new Set<string>([
