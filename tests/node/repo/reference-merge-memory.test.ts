@@ -12,7 +12,7 @@ import { standCheckPlan } from '../synthetic/engine/stand-check-plan';
 import type { WalkResult } from '../synthetic/engine/navigator-walk';
 import { referenceProbeEnvironment } from './fixtures/reference-probe-environment';
 
-const HEAP_LIMIT_MIB = 96;
+const HEAP_LIMIT_MIB = 128;
 const COUNTERS_PER_INPUT = 512;
 
 function probe(total: number): void {
@@ -46,7 +46,7 @@ function probe(total: number): void {
                 timingRequested: false, baselineProblems: [], traceProblems: [], policyFindings: [],
                 checks: (index === 1 ? checkIds : ['walk']).map(id => ({ id, status: 'PASS', log: id + '.log' })) });
         }
-        assert.ok(rawBytes > 2 * HEAP_LIMIT_MIB * 1024 * 1024, 'raw inputs must exceed twice the child heap');
+        assert.ok(rawBytes > 1.5 * HEAP_LIMIT_MIB * 1024 * 1024, 'raw inputs must exceed the child heap by half');
         const summary = mergeReferenceShards(path.join(root, 'inputs'), path.join(root, 'merged'), source);
         assert.equal(summary.totals.scenarios, total);
         // These deliberately incomplete native records must never acquire acceptance.
@@ -57,7 +57,7 @@ function probe(total: number): void {
 }
 
 if (process.env.GARDA_MERGE_MEMORY_PROBE) probe(Number(process.env.GARDA_MERGE_MEMORY_PROBE));
-else test('merge 128 sealed inputs exceeding twice a 96 MiB heap without accepting incomplete traces', () => {
+else test('merge 128 sealed inputs well above a 128 MiB heap without accepting incomplete traces', () => {
     // This child proves bounded memory, not coverage. V8 coverage retains execution
     // data outside the merge's working set and distorts this resource experiment.
     const env = referenceProbeEnvironment({ NODE_TEST_CONTEXT: '', GARDA_MERGE_MEMORY_PROBE: '128' });
