@@ -2105,7 +2105,8 @@ for (const completion of ['sync', 'async'] as const) {
                 const retainedPath = `${receiptPath}.retained`;
                 fs.renameSync(receiptPath, retainedPath);
                 fs.writeFileSync(receiptPath, '{"version":2}\n', 'utf8');
-                assert.notEqual(fs.lstatSync(receiptPath).ino, fs.lstatSync(retainedPath).ino);
+                // Windows file IDs exceed 2^53; a Number ino can round two distinct files to one value.
+                assert.notEqual(fs.lstatSync(receiptPath, { bigint: true }).ino, fs.lstatSync(retainedPath, { bigint: true }).ino);
                 assert.equal(artifactIndex.readJsonSnapshot(receiptPath, receiptFileName, expectedSha256).valid, false);
                 return completion === 'async' ? Promise.resolve('divergent') : 'divergent';
             });
