@@ -8,7 +8,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
-import { acquireFilesystemLock, releaseFilesystemLock } from '../../../src/gate-runtime/task-events-locking';
+import { acquireFilesystemLock, releaseFilesystemLock, withFilesystemLock } from '../../../src/gate-runtime/task-events-locking';
 import { createUpdateAvailabilityService, prepareBackgroundUpdateAvailability, checkClaimedUpdateAvailability, readCachedUpdateAvailabilityView } from '../../../src/lifecycle/update-availability/update-availability-service';
 import { cachedUpdateAvailabilityNotice, prefetchUpdateAvailabilityNotice, scheduleUpdateAvailabilityCheck } from '../../../src/lifecycle/update-availability/update-availability-worker';
 
@@ -404,7 +404,10 @@ test('rejects a replaced scheduler lease during renewal', async t => {
     assert.equal(fs.existsSync(started), true, 'the real scheduler entered its probe with a valid owned lease');
     assert.ok((JSON.parse(fs.readFileSync(ticket, 'utf8')) as { heartbeatAt: number }).heartbeatAt > attemptedAt);
     const successor = JSON.stringify({ schema: 2, attemptedAt: Date.now(), heartbeatAt: Date.now(), attemptId: randomUUID() });
-    fs.writeFileSync(ticket, successor);
+    // A real successor launch replaces the ticket under the scheduler lock, as launchScheduler does;
+    // an unlocked write could interleave between the old scheduler's read and its renewal write.
+    withFilesystemLock(path.join(directory, 'scheduler.lock'), { timeoutMs: 5000, requireKnownDeadOwner: true, ownerLabel: 'update-scheduler' },
+        () => fs.writeFileSync(ticket, successor));
     await child;
     assert.equal(fs.readFileSync(ticket, 'utf8'), successor, 'the old scheduler cannot renew another launch identity');
 });
