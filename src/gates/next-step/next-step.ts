@@ -6360,7 +6360,9 @@ export function resolveNextStepDecisionRoute(
             fullSuitePlacement: fullSuiteConfig.placement,
             fullSuiteConfigPath: fullSuiteSummary.config_path,
             fullSuiteCommandText: fullSuiteConfig.command,
-            fullSuiteTestSelectionRoute: resolveTestSelectionRoute(selectionRouteOptions) ?? resolveOutOfScopeFullSuiteRoute(outOfScopeFailure)
+            // A scope that needs no task test (docs-only, or an empty diff closed by an audited no-op) has nothing to select.
+            fullSuiteTestSelectionRoute: !fullSuiteSelectionRequired ? null
+                : resolveTestSelectionRoute(selectionRouteOptions) ?? resolveOutOfScopeFullSuiteRoute(outOfScopeFailure)
                 ?? (fullSuiteCurrentGateStatus === 'FAIL' ? resolveTaskTestFailureRoute(fullSuiteCommand, fullSuiteRepairTaskCommand,
                     selectionRouteOptions.testSelectionCommand) : null),
             fullSuiteTimeoutForecastLine,
