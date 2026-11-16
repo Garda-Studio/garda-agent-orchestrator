@@ -3,6 +3,7 @@
 
 const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { writeSync } = require('node:fs');
 const path = require('node:path');
 
 const MAX_SAMPLE_COUNT = 30;
@@ -32,7 +33,10 @@ for (let index = 0; index < sampleCount; index += 1) {
     });
     const durationMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
     if (run.error || run.status !== 0) {
-        process.stderr.write(run.stderr || String(run.error || `next-step exited ${run.status}`));
+        // Preserve both output streams before exiting, including CLI errors
+        // returned as JSON on stdout.
+        writeSync(2, `next-step sample ${index + 1} failed (exit ${run.status}, signal ${run.signal || 'none'})\n`
+            + String(run.error || '') + run.stderr + run.stdout);
         process.exit(run.status || 1);
     }
     const timingLine = run.stderr.split(/\r?\n/u).find(line => line.startsWith('GARDA_NEXT_STEP_TIMING '));
@@ -41,7 +45,8 @@ for (let index = 0; index < sampleCount; index += 1) {
     const { generated_utc: _generatedUtc, ...stableOutput } = parsed;
     const normalizedOutput = JSON.stringify(stableOutput);
     if (expectedOutput !== null && normalizedOutput !== expectedOutput) {
-        process.stderr.write(`next-step output changed between samples 1 and ${index + 1}\n`);
+        writeSync(2, `next-step output changed between samples 1 and ${index + 1}\n`
+            + `sample 1: ${expectedOutput}\nsample ${index + 1}: ${normalizedOutput}\n`);
         process.exit(1);
     }
     expectedOutput = normalizedOutput;

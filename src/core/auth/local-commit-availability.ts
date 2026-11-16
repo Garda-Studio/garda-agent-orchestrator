@@ -7,7 +7,7 @@ import { joinOrchestratorPath } from '../orchestrator-paths';
 import { assertWorkflowTransactionReadable } from '../workflow-transaction-state';
 import { validateWorkflowConfig } from '../../schemas/config-artifacts';
 import { isPlainRecord } from '../records';
-import { statFileIdentitySync } from '../file-stat';
+import { lstatFileIdentitySync, statFileIdentitySync } from '../file-stat';
 import { observedInvocationValue, readInvocationFileContent, readInvocationPathObservation } from '../invocation-file-observation';
 import type { InvocationObservedValue } from '../invocation-file-observation';
 import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead,
@@ -160,7 +160,7 @@ function initializePermissionKey(context: PermissionContext): Buffer {
         const assertIdentity = () => {
             assertExistingPathIdentity(parent);
             const binding = bindContainedDestination(context.gitDirectory, context.keyPath);
-            const observed = fs.lstatSync(context.keyPath, { bigint: true });
+            const observed = lstatFileIdentitySync(context.keyPath, { bigint: true });
             if (observed.dev !== identity.dev || observed.ino !== identity.ino
                 || observed.birthtimeNs !== identity.birthtimeNs || observed.mode !== identity.mode) {
                 throw new Error('Local commit authentication key changed during initialization.');

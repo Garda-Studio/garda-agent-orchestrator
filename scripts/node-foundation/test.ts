@@ -92,8 +92,8 @@ const NODE_FOUNDATION_SERIAL_TEST_PATHS = new Set<string>([
     // Parallel shard contention can push these Git-heavy transactions past their 30 s budget.
     'tests/node/reports/local-ui-workflow-setting-transaction.test.ts',
     'tests/node/reports/local-ui-server-network.test.ts',
-    // Each runs a real review-matrix cell or merges hundreds of MiB of sealed shard inputs.
-    // Under parallel shard load in release validation they exceed their child budgets.
+    // Native cells still launch many CLI/Git/ACL processes; the memory proof still
+    // merges >192 MiB. Serialize their disk/process load even with child coverage off.
     'tests/node/repo/reference-merge-memory.test.ts',
     'tests/node/repo/reference-owner-publication.test.ts',
     'tests/node/repo/reference-restart-acl-timeout.test.ts',

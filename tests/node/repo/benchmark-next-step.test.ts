@@ -31,14 +31,15 @@ test('next-step benchmark validates inputs and reports stable process timings', 
         "const count = (Number(fs.existsSync(counterPath) ? fs.readFileSync(counterPath, 'utf8') : 0) + 1);",
         "fs.writeFileSync(counterPath, String(count));",
         "if (process.env.BENCHMARK_FAIL_CHILD === '1' && count === 2) {",
-        "    process.stderr.write('synthetic next-step failure\\n');",
+        "    const output = process.env.BENCHMARK_FAIL_STDOUT_ONLY === '1' ? process.stdout : process.stderr;",
+        "    output.write('synthetic next-step failure\\n');",
         "    process.exit(7);",
         "}",
         "const next_gate = process.env.BENCHMARK_CHANGE_OUTPUT === '1' && count === 2 ? 'changed' : 'stable';",
         "process.stdout.write(JSON.stringify({ generated_utc: String(count), next_gate, marker: 'same' }));"
     ].join('\n'));
 
-    const run = (sampleCount: string, changeOutput = false, failChild = false) => spawnSync(
+    const run = (sampleCount: string, changeOutput = false, failChild = false, stdoutOnly = false) => spawnSync(
         process.execPath,
         [benchmarkPath, 'T-BENCH', fixtureRoot, sampleCount],
         {
@@ -47,7 +48,8 @@ test('next-step benchmark validates inputs and reports stable process timings', 
             env: {
                 ...process.env,
                 BENCHMARK_CHANGE_OUTPUT: changeOutput ? '1' : '0',
-                BENCHMARK_FAIL_CHILD: failChild ? '1' : '0'
+                BENCHMARK_FAIL_CHILD: failChild ? '1' : '0',
+                BENCHMARK_FAIL_STDOUT_ONLY: stdoutOnly ? '1' : '0'
             }
         }
     );
@@ -89,6 +91,13 @@ test('next-step benchmark validates inputs and reports stable process timings', 
     assert.equal(failed.status, 7);
     assert.match(failed.stderr, /synthetic next-step failure/u);
     assert.equal(failed.stdout, '');
+    assert.equal(fs.readFileSync(counterPath, 'utf8'), '2');
+
+    fs.writeFileSync(counterPath, '0');
+    const stdoutFailure = run('6', false, true, true);
+    assert.equal(stdoutFailure.status, 7);
+    assert.match(stdoutFailure.stderr, /synthetic next-step failure/u);
+    assert.equal(stdoutFailure.stdout, '');
     assert.equal(fs.readFileSync(counterPath, 'utf8'), '2');
 });
 
