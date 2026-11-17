@@ -300,6 +300,7 @@ import {
 import {
     isFullSuiteSatisfiedBySemanticCycleResume,
     isReviewSatisfiedBySemanticCycleResume,
+    buildFailedReviewImplementationRoute,
     resolveFailedReviewRemediationRoute,
     resolveStrictSequentialUpstreamReuseRoute,
     type ReviewReuseCandidateHint
@@ -356,7 +357,9 @@ import {
 import {
     evaluatePostReviewSourceMutationGuard,
     hasAuthenticatedFixNowDisposition,
-    resolveAuthenticatedFixNowRemediationState
+    resolveAuthenticatedFixNowRemediationState,
+    resolveRebuiltContextFixNowRemediationState,
+    resolveUnchangedScopeFixNowRemediationState
 } from './next-step-post-review-source-mutation-guard';
 import {
     materializeSplitRequiredLatch,
@@ -4039,9 +4042,17 @@ export function resolveNextStepDecisionRoute(
             candidate.reviewType === reviewLaunchPlan.next_review_type && candidate.failed
         ))
         : undefined;
-    const failedCurrentReviewStateForPreflight = failedReviewStateFromLaunchPlan
+    const currentFailedReviewStateForPreflight = failedReviewStateFromLaunchPlan
         ?? resolveAuthenticatedFixNowRemediationState(reviewStates, reviewLaunchPlan.next_review_type)
         ?? undefined;
+    // A fix_now failure whose context was rebuilt on unchanged code keeps owning the remediation; the timeline,
+    // not the rebuilt context, authenticates it (see resolveRebuiltContextFixNowRemediationState).
+    const rebuiltContextFixNowState = !currentFailedReviewStateForPreflight && preflight && preflightSha256
+        ? resolveRebuiltContextFixNowRemediationState({
+            repoRoot, taskId, preflightSha256, reviewStates, preferredReviewType: reviewLaunchPlan.next_review_type
+        }) ?? undefined
+        : undefined;
+    const failedCurrentReviewStateForPreflight = currentFailedReviewStateForPreflight ?? rebuiltContextFixNowState;
     const failedReviewWorkspacePolicy = {
         failedReviewType: failedCurrentReviewStateForPreflight?.reviewType,
         failedReviewVerdict: failedCurrentReviewStateForPreflight?.verdictToken || failedCurrentReviewStateForPreflight?.failToken
@@ -4436,8 +4447,9 @@ export function resolveNextStepDecisionRoute(
         workspaceReadiness: preGuardWorkspaceReadiness,
         reviewStates,
         authorizedImplementationTransition: Boolean(
-            failedCurrentReviewStateForPreflight
-            && hasAuthenticatedFixNowDisposition(failedCurrentReviewStateForPreflight)
+            (failedCurrentReviewStateForPreflight
+                && hasAuthenticatedFixNowDisposition(failedCurrentReviewStateForPreflight))
+            || rebuiltContextFixNowState
         )
     });
 
@@ -5123,7 +5135,33 @@ export function resolveNextStepDecisionRoute(
             unresolvedRunMarkerPath: unresolvedFullSuiteRunMarkerPath
         });
     };
-    const validationDecisionRoute = auditedNoOpRebindRoute ?? resolveValidationDecisionRoute({
+    // An authenticated fix_now failure on the unchanged reviewed tree needs a fix before anything else. Recording
+    // that failure can change the canonical validation obligations, so the quality checklist and the review context
+    // look stale; refreshing them on unchanged code would only lead to a new reviewer for the same defect. The
+    // refresh is postponed, not skipped: the fix changes the workspace, which reopens preflight, compile, the
+    // checklist and the review context before the failed lane is reviewed again.
+    const unchangedScopeFixNowState = preflight && preflightSha256 && strictPreGuardWorkspaceReadiness.ready
+        ? resolveUnchangedScopeFixNowRemediationState({
+            repoRoot, taskId, preflightSha256, reviewStates, preferredReviewType: reviewLaunchPlan.next_review_type
+        }) ?? rebuiltContextFixNowState ?? null
+        : null;
+    const unchangedScopeFixNowRoute: NextStepDecisionRoutePayload | null = unchangedScopeFixNowState
+        ? buildFailedReviewImplementationRoute({
+            reviewType: unchangedScopeFixNowState.reviewType,
+            verdictToken: unchangedScopeFixNowState.verdictToken || unchangedScopeFixNowState.failToken || 'FAILED',
+            downstreamReviewTypes: getDownstreamReviewTypesFor(
+                unchangedScopeFixNowState.reviewType,
+                requiredReviewTypes,
+                summary.required_reviews,
+                reviewPolicy.mode,
+                reviewDependencyGraph
+            ),
+            rerunNavigator: buildCommand('Rerun navigator after fixing implementation', navigatorCommand),
+            postponedRefresh: 'The reviewed code is unchanged, so quality-checklist and review-context refreshes wait '
+                + 'until the fix; they run again with the refreshed preflight and compile before the re-review.'
+        })
+        : null;
+    const validationDecisionRoute = auditedNoOpRebindRoute ?? unchangedScopeFixNowRoute ?? resolveValidationDecisionRoute({
         resolveDeclaredValidationRoute: () => resolveDeclaredValidationDecisionRoute({
             readiness: qualityChecklistReadiness, cliPrefix, taskId
         }),

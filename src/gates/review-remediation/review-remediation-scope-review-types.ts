@@ -311,6 +311,12 @@ export function readAuthenticatedRemediationLaneReceipt(options: RemediationLane
     }
 }
 
+/** Events that open a new task, preflight or review cycle; a review recorded before one belongs to an older cycle. */
+const REMEDIATION_CYCLE_BOUNDARY_EVENT_TYPES: ReadonlySet<string> = new Set([
+    'TASK_MODE_ENTERED', 'TASK_RESET', 'TASK_DISCARDED', 'PREFLIGHT_STARTED', 'PREFLIGHT_CLASSIFIED',
+    'REVIEW_CYCLE_RESTARTED', 'COHERENT_CYCLE_RESTARTED'
+]);
+
 export function collectRemediationLaneHistory(options: {
     repoRoot: string;
     taskId: string;
@@ -326,12 +332,16 @@ export function collectRemediationLaneHistory(options: {
     let boundaryReached = false;
     let classifiedPreflight: { path: string; hash: string } | null = null;
     let authenticatedPreflightSha256: string | null = null;
+    let latestCycleBoundarySequence = 0;
     const pathKey = (value: unknown): string => {
         const resolved = path.resolve(options.repoRoot, String(value || ''));
         return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
     };
     const integrity = inspectTaskEventFile(timelinePath, options.taskId, {
         onIntegrityEvent: (event) => {
+            if (REMEDIATION_CYCLE_BOUNDARY_EVENT_TYPES.has(String(event.event_type))) {
+                latestCycleBoundarySequence = Number(isPlainRecord(event.integrity) ? event.integrity.task_sequence : 0) || 0;
+            }
             if (['TASK_MODE_ENTERED', 'TASK_RESET', 'TASK_DISCARDED', 'PREFLIGHT_STARTED', 'PREFLIGHT_FAILED'].includes(String(event.event_type))) {
                 classifiedPreflight = null;
                 authenticatedPreflightSha256 = null;
@@ -389,7 +399,7 @@ export function collectRemediationLaneHistory(options: {
             if (details.receipt_sha256) recordsByReceipt.set(lane + ':' + String(details.receipt_sha256), record);
         }
     });
-    return { integrity, lanes, timingEvents, trustedReceipts, authenticatedPreflightSha256 };
+    return { integrity, lanes, timingEvents, trustedReceipts, authenticatedPreflightSha256, latestCycleBoundarySequence };
 }
 
 /** The latest recorded review of a lane in the task timeline. */

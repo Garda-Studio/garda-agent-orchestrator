@@ -1,4 +1,6 @@
 import { isPlainRecord } from '../../core/records';
+import { readReviewArtifactFileSha256 } from '../../gate-runtime/review/review-artifacts';
+import { hasRecordedFixNowFailureOnReviewedTree } from '../review-remediation/review-remediation-origin';
 import {
     normalizeDomainScopeFingerprints,
     type DomainScopeFingerprintEntry,
@@ -62,6 +64,74 @@ export function resolveAuthenticatedFixNowRemediationState(
         ))
         : null;
     return preferredState ?? reviewStates.find(hasAuthenticatedFixNowDisposition) ?? null;
+}
+
+interface RecordedFixNowFailureOptions {
+    repoRoot: string;
+    taskId: string;
+    preflightSha256: string;
+    reviewStates: readonly ReviewArtifactState[];
+    preferredReviewType: string | null;
+}
+
+/**
+ * The first candidate (preferred review type first) whose latest record in the hash-chained task timeline is an
+ * authenticated fix_now failure for the current preflight on the reviewed tree of its review context: its receipt
+ * in place, delegated invocation attestation and trusted timing, its remediation baseline bound to that tree, and
+ * no later task, preflight or review-cycle boundary (see hasRecordedFixNowFailureOnReviewedTree).
+ */
+function findRecordedFixNowFailureState(
+    options: RecordedFixNowFailureOptions,
+    isCandidate: (state: ReviewArtifactState) => boolean
+): ReviewArtifactState | null {
+    const candidates = options.reviewStates.filter((state) => (
+        state.failureKind === null
+        && state.receiptExists && state.contextExists
+        && Boolean(state.contextReviewTreeStateSha256)
+        && state.receiptReviewTreeStateSha256 === state.contextReviewTreeStateSha256
+        && isCandidate(state)
+    ));
+    const ordered = [
+        ...candidates.filter((state) => state.reviewType === options.preferredReviewType),
+        ...candidates.filter((state) => state.reviewType !== options.preferredReviewType)
+    ];
+    return ordered.find((state) => {
+        const currentReceiptSha256 = readReviewArtifactFileSha256(state.receiptPath);
+        return Boolean(currentReceiptSha256) && hasRecordedFixNowFailureOnReviewedTree({
+            repoRoot: options.repoRoot,
+            taskId: options.taskId,
+            reviewType: state.reviewType,
+            preflightSha256: options.preflightSha256,
+            reviewTreeStateSha256: state.contextReviewTreeStateSha256!,
+            currentReceiptSha256: currentReceiptSha256!
+        });
+    }) ?? null;
+}
+
+/**
+ * An authenticated fix_now failure whose reviewed tree is still the tree of the current review context. Its
+ * findings validation is bound to the current preflight, so with a workspace that still matches that preflight
+ * the reviewed code is unchanged: no checklist or context refresh can resolve the failure, only a fix can. Its
+ * recorded evidence must authenticate too; an unattested or untrusted receipt keeps its own recovery route.
+ * The caller supplies the unchanged-workspace proof.
+ */
+export function resolveUnchangedScopeFixNowRemediationState(
+    options: RecordedFixNowFailureOptions
+): ReviewArtifactState | null {
+    return findRecordedFixNowFailureState(options, hasAuthenticatedFixNowDisposition);
+}
+
+/**
+ * The same unchanged-tree fix_now failure after its review context was rebuilt on the unchanged workspace. The
+ * receipt no longer matches the rebuilt context, so its findings validation is not current; the failure is then
+ * authenticated from the hash-chained task timeline alone.
+ */
+export function resolveRebuiltContextFixNowRemediationState(
+    options: RecordedFixNowFailureOptions
+): ReviewArtifactState | null {
+    return findRecordedFixNowFailureState(options, (state) => (
+        !state.ready && !state.failed && state.reviewFindingsValidationAccepted === true
+    ));
 }
 
 function hasAcceptedDeferredOrIgnoredDisposition(state: ReviewArtifactState): boolean {

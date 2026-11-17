@@ -42,39 +42,90 @@ export function* iterateRemediationOriginCandidates(options: {
         (history.lanes.get(right)?.sequence ?? -1) - (history.lanes.get(left)?.sequence ?? -1));
     for (const reviewType of reviewTypes) {
         const lane = history.lanes.get(reviewType);
-        const details = lane?.details;
-        const snapshotPathValue = String(details?.remediation_baseline_snapshot_path || '').trim();
-        const snapshotSha256 = String(details?.remediation_baseline_snapshot_sha256 || '').trim().toLowerCase();
-        if (!lane || !details || !snapshotPathValue || !/^[0-9a-f]{64}$/u.test(snapshotSha256)) continue;
-        const snapshotPath = path.resolve(options.repoRoot, snapshotPathValue);
-        const expectedName = `${options.taskId}-${reviewType}-remediation-baseline-${snapshotSha256}.json`.toLowerCase();
-        if (path.basename(snapshotPath).toLowerCase() !== expectedName
-            || !isPathRealpathInsideRoot(snapshotPath, reviewsRoot, { allowMissing: false })) continue;
-        if (options.mayIncludeBaseline) {
-            try {
-                if (!options.mayIncludeBaseline(JSON.parse(readReviewValidationBytes(snapshotPath).toString('utf8')))) continue;
-            } catch { continue; }
-        }
-        const baseline = validateReviewRemediationBaselineArtifact({
-            artifactPath: snapshotPath,
-            expectedArtifactSha256: snapshotSha256,
-            expectedTaskId: options.taskId,
-            expectedReviewType: reviewType,
-            // A kept (REUSE) review keeps the baseline of the review it reused, bound to the tree that review saw.
-            expectedReviewTreeStateSha256: lane.reviewedTree.trim() || null
-        });
-        if (!baseline.valid || !baseline.artifact) continue;
-        const receipt = readAuthenticatedRemediationLaneReceipt({
-            repoRoot: options.repoRoot, taskId: options.taskId, reviewType, details,
-            timingEvents: history.timingEvents, trustedReceipts: history.trustedReceipts
-        });
-        if (!receipt.authenticated) continue;
+        const authenticated = lane
+            ? authenticateLaneRecord({ ...options, reviewsRoot, history, reviewType, lane })
+            : null;
+        if (!lane || !authenticated) continue;
         yield {
             reviewType,
             sequence: lane.sequence,
-            failed: !receipt.passed || baseline.artifact.fix_now_items.length > 0
+            failed: !authenticated.receiptPassed || authenticated.fixNowItemCount > 0
         };
     }
+}
+
+type RemediationLaneHistory = ReturnType<typeof collectRemediationLaneHistory>;
+type RemediationLane = NonNullable<ReturnType<RemediationLaneHistory['lanes']['get']>>;
+
+/** The latest record of a lane binds an authenticated baseline of the tree it reviewed and an authenticated receipt. */
+function authenticateLaneRecord(options: {
+    repoRoot: string;
+    taskId: string;
+    reviewsRoot: string;
+    history: RemediationLaneHistory;
+    reviewType: string;
+    lane: RemediationLane;
+    mayIncludeBaseline?: (baseline: unknown) => boolean;
+}): { receiptPassed: boolean; fixNowItemCount: number } | null {
+    const { lane, reviewType } = options;
+    const details = lane.details;
+    const snapshotPathValue = String(details?.remediation_baseline_snapshot_path || '').trim();
+    const snapshotSha256 = String(details?.remediation_baseline_snapshot_sha256 || '').trim().toLowerCase();
+    if (!details || !snapshotPathValue || !/^[0-9a-f]{64}$/u.test(snapshotSha256)) return null;
+    const snapshotPath = path.resolve(options.repoRoot, snapshotPathValue);
+    const expectedName = `${options.taskId}-${reviewType}-remediation-baseline-${snapshotSha256}.json`.toLowerCase();
+    if (path.basename(snapshotPath).toLowerCase() !== expectedName
+        || !isPathRealpathInsideRoot(snapshotPath, options.reviewsRoot, { allowMissing: false })) return null;
+    if (options.mayIncludeBaseline) {
+        try {
+            if (!options.mayIncludeBaseline(JSON.parse(readReviewValidationBytes(snapshotPath).toString('utf8')))) return null;
+        } catch { return null; }
+    }
+    const baseline = validateReviewRemediationBaselineArtifact({
+        artifactPath: snapshotPath,
+        expectedArtifactSha256: snapshotSha256,
+        expectedTaskId: options.taskId,
+        expectedReviewType: reviewType,
+        // A kept (REUSE) review keeps the baseline of the review it reused, bound to the tree that review saw.
+        expectedReviewTreeStateSha256: lane.reviewedTree.trim() || null
+    });
+    if (!baseline.valid || !baseline.artifact) return null;
+    const receipt = readAuthenticatedRemediationLaneReceipt({
+        repoRoot: options.repoRoot, taskId: options.taskId, reviewType, details,
+        timingEvents: options.history.timingEvents, trustedReceipts: options.history.trustedReceipts
+    });
+    if (!receipt.authenticated) return null;
+    return { receiptPassed: receipt.passed, fixNowItemCount: baseline.artifact.fix_now_items.length };
+}
+
+/**
+ * The latest recorded review of `reviewType` is an authenticated failure with fix_now items, recorded for the current
+ * preflight on the reviewed tree that is still current, with no later task, preflight or review-cycle boundary.
+ * Such a failure stays the owner of the next step even when its review context was rebuilt afterwards (a rebuilt
+ * context changes the context and coverage hashes the receipt is checked against, but not the reviewed code).
+ * `currentReceiptSha256` must be the hash of the receipt file in place, which must be that record's receipt.
+ */
+export function hasRecordedFixNowFailureOnReviewedTree(options: {
+    repoRoot: string;
+    taskId: string;
+    reviewType: string;
+    preflightSha256: string;
+    reviewTreeStateSha256: string;
+    currentReceiptSha256: string;
+}): boolean {
+    const history = collectRemediationLaneHistory({ repoRoot: options.repoRoot, taskId: options.taskId });
+    if (history.integrity.status !== 'PASS') return false;
+    const lane = history.lanes.get(options.reviewType);
+    const details = lane?.details;
+    const normalized = (value: unknown): string => String(value || '').trim().toLowerCase();
+    if (!lane || !details || lane.sequence <= history.latestCycleBoundarySequence
+        || normalized(details.preflight_sha256) !== normalized(options.preflightSha256)
+        || normalized(details.receipt_sha256) !== normalized(options.currentReceiptSha256)
+        || normalized(details.review_tree_state_sha256) !== normalized(options.reviewTreeStateSha256)
+        || normalized(lane.reviewedTree) !== normalized(options.reviewTreeStateSha256)) return false;
+    const authenticated = authenticateLaneRecord({ ...options, history, lane,
+        reviewsRoot: joinOrchestratorPath(options.repoRoot, 'runtime/reviews') });
+    return Boolean(authenticated && !authenticated.receiptPassed && authenticated.fixNowItemCount > 0);
 }
 
 /**

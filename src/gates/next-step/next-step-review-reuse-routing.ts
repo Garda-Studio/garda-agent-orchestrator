@@ -220,6 +220,30 @@ function bindRecordResultOutputPath(command: string, reviewOutputPath: string): 
     return `${unpipedCommand} ${outputPathArgument}`;
 }
 
+/** The implementation route of an authenticated failed review; a refresh it postpones is named in `postponedRefresh`. */
+export function buildFailedReviewImplementationRoute(options: {
+    reviewType: string;
+    verdictToken: string;
+    downstreamReviewTypes: readonly string[];
+    rerunNavigator: ReviewReuseRoutingCommand;
+    postponedRefresh?: string;
+}): ReviewReuseRoutingRoute {
+    const downstreamText = options.downstreamReviewTypes.length > 0
+        ? ` Dependent reviews currently blocked by this failure: ${options.downstreamReviewTypes.join(', ')}.`
+        : '';
+    return {
+        status: 'BLOCKED',
+        nextGate: 'implementation',
+        title: `Fix failed '${options.reviewType}' review findings before continuing.`,
+        reason:
+            `Recorded '${options.reviewType}' review verdict is '${options.verdictToken}'. ` +
+            `Do not launch downstream reviewers or rerun '${options.reviewType}' before implementation changes are made. ` +
+            `Fix the findings, rerun compile-gate, then rebuild and rerun '${options.reviewType}' review.${downstreamText}` +
+            (options.postponedRefresh ? ` ${options.postponedRefresh}` : ''),
+        commands: [options.rerunNavigator]
+    };
+}
+
 export function resolveFailedReviewRemediationRoute(
     options: FailedReviewRemediationRouteOptions
 ): ReviewReuseRoutingRoute | null {
@@ -443,19 +467,12 @@ export function resolveFailedReviewRemediationRoute(
     }
 
     if (options.currentReviewRecordedEvidenceCurrent) {
-        const downstreamText = options.downstreamReviewTypes.length > 0
-            ? ` Dependent reviews currently blocked by this failure: ${options.downstreamReviewTypes.join(', ')}.`
-            : '';
-        return {
-            status: 'BLOCKED',
-            nextGate: 'implementation',
-            title: `Fix failed '${options.reviewType}' review findings before continuing.`,
-            reason:
-                `Recorded '${options.reviewType}' review verdict is '${options.verdictToken}'. ` +
-                `Do not launch downstream reviewers or rerun '${options.reviewType}' before implementation changes are made. ` +
-                `Fix the findings, rerun compile-gate, then rebuild and rerun '${options.reviewType}' review.${downstreamText}`,
-            commands: [options.commands.rerunNavigator]
-        };
+        return buildFailedReviewImplementationRoute({
+            reviewType: options.reviewType,
+            verdictToken: options.verdictToken,
+            downstreamReviewTypes: options.downstreamReviewTypes,
+            rerunNavigator: options.commands.rerunNavigator
+        });
     }
 
     if (options.currentReviewContextPrepared) {
