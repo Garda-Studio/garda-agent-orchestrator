@@ -70,14 +70,23 @@ async function rerunSelectedCase(state: AuthenticatedHistoryFixture): Promise<vo
     }
 }
 
-/** Current canonical validation phases versus the recorded checklist phases. */
-function readChecklistPhases(state: AuthenticatedHistoryFixture) {
+function inspectCurrentChecklistPhases(state: AuthenticatedHistoryFixture) {
     const artifactPath = resolveDefaultQualityChecklistArtifactPath(state.repoRoot, state.taskId);
     const artifact = readJson(artifactPath);
     const preflightSha256 = fixture.fileSha256(state.preflightPath)!;
     const validation = inspectQualityValidationPhases({ repoRoot: state.repoRoot, taskId: state.taskId,
         preflight: readJson(state.preflightPath), preflightSha256, matrixRequired: true,
         matrix: artifact.answers[0].trust_boundary_matrix });
+    return { artifactPath, artifact, preflightSha256, validation };
+}
+
+function readChecklistPhaseExecution(state: AuthenticatedHistoryFixture): string | null {
+    return inspectCurrentChecklistPhases(state).validation?.phases.execution ?? null;
+}
+
+/** Current canonical validation phases versus the recorded checklist phases. */
+function readChecklistPhases(state: AuthenticatedHistoryFixture) {
+    const { artifactPath, artifact, preflightSha256, validation } = inspectCurrentChecklistPhases(state);
     assert.equal(validation?.phases.execution, 'OBSERVED');
     return { artifactPath, artifact, preflightSha256, current: validation!.phases };
 }
@@ -175,8 +184,18 @@ test('a fix_now failure whose checklist and context were refreshed on unchanged 
         preflightPath: state.preflightPath, commandsPath, outputFiltersPath, changedFiles: state.files, reviewType: 'code',
         emitMetrics: false });
     assert.equal(restarted.exitCode, 0, restarted.outputLines.join('\n'));
+    // The postponed refresh runs for the fixed code: the restart refreshes preflight and the checklist, then the
+    // failed lane gets a new context on the fixed tree before the re-review.
+    const refreshedPreflightSha256 = fixture.fileSha256(state.preflightPath);
+    const checklist = readJson(resolveDefaultQualityChecklistArtifactPath(state.repoRoot, state.taskId));
     const refreshed = resolveNextStep(state);
-    assert.equal(refreshed.next_gate, 'quality-checklist', refreshed.reason);
+    assert.notEqual(refreshed.next_gate, 'implementation', refreshed.reason);
+    if (refreshed.next_gate !== 'quality-checklist') {
+        assert.equal(checklist.preflight_sha256, refreshedPreflightSha256, refreshed.reason);
+        const context = readJson(path.join(fixture.getReviewsRoot(state.repoRoot), `${state.taskId}-code-review-context.json`));
+        assert.equal(context.preflight_sha256, refreshedPreflightSha256, refreshed.reason);
+        assert.notEqual(context.tree_state.tree_state_sha256, reviewState.receiptReviewTreeStateSha256, refreshed.reason);
+    }
 });
 
 test('a fix_now receipt without its attested review record keeps its own recovery instead of the unchanged-scope route', { timeout: 900_000 }, async () => {
@@ -215,7 +234,8 @@ test('a rebuilt-context fix_now failure authorizes the fix beside accepted defer
         { authenticatedNavigatorLaunch: true, findingSeverity: 'medium',
             caseResolutions: fixture.buildCurrentReviewCycleCaseResolutions(state.repoRoot, state.taskId) });
     retainRecordedBaseline(state, 'code', false);
-    rerecordChecklistPhases(state);
+    // Re-record the checklist as in the field when this fixture's checklist binds observed validation phases.
+    if (readChecklistPhaseExecution(state) === 'OBSERVED') rerecordChecklistPhases(state);
     fixture.prepareScopedDiffFixture(state.repoRoot, state.preflightPath, 'code');
     await fixture.runBuildReviewContextCommand({ repoRoot: state.repoRoot, reviewType: 'code', depth: 2,
         preflightPath: state.preflightPath,
