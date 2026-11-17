@@ -130,7 +130,9 @@ function assertFixFirst(result: ReturnType<typeof resolveNextStep>): void {
 }
 
 function changeReviewedCode(state: AuthenticatedHistoryFixture): void {
-    fs.writeFileSync(path.join(state.repoRoot, state.files[1]), 'assert.equal(actual, 404);\n');
+    // A runnable test: lines that run the changed tests during restart must still pass.
+    fs.writeFileSync(path.join(state.repoRoot, state.files[1]),
+        "const assert = require('node:assert/strict');\nassert.equal(404, 404);\n");
 }
 
 test('a fix_now failure that makes the checklist phases stale routes to remediation before the checklist', { timeout: 900_000 }, async () => {
