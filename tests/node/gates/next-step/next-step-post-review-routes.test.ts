@@ -5,10 +5,12 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import {
+    resolveGroupedFollowUpMaterializationRoute,
     resolveGroupedReviewFollowUpRoute,
     resolvePostReviewLifecycleDecisionRoute,
     resolvePostReviewLifecycleDecisionRouteFromState
 } from '../../../../src/gates/next-step/next-step-post-review-routes';
+import type { ReviewArtifactState } from '../../../../src/gates/next-step/next-step-review-artifact-readers';
 import {
     resolveReviewFindingsTaskQueueRows
 } from '../../../../src/gates/review/review-findings-disposition-evidence';
@@ -126,6 +128,50 @@ describe('next-step post-review routes', () => {
         assert.equal(blocked, null);
         assert.equal(ready?.nextGate, 'materialize-review-follow-up-tasks');
         assert.equal(ready?.commands[0], updateCommand);
+    });
+
+    it('blocks grouped batch routing when a pending lane uses non-standard evidence paths', () => {
+        withTaskQueueFixture((repoRoot) => {
+            const reviewsRoot = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'reviews');
+            const pendingState = (reviewType: string, overrides: Record<string, unknown> = {}) => ({
+                reviewType,
+                reviewFollowUpMaterializationMode: 'grouped_by_parent',
+                ready: true,
+                reviewFindingsDisposition: { counts_by_action: { fix_now: 0, create_follow_up: 1, ignore: 0 } },
+                reviewFindingsFollowUpSatisfied: false,
+                reviewFindingsDispositionArtifactPath: path.join(reviewsRoot, `T-PATHS-${reviewType}-findings-disposition.json`),
+                reviewFindingsFollowUpArtifactPath: path.join(reviewsRoot, `T-PATHS-${reviewType}-findings-follow-ups.json`),
+                receiptPath: path.join(reviewsRoot, `T-PATHS-${reviewType}-receipt.json`),
+                ...overrides
+            }) as unknown as ReviewArtifactState;
+            const options = { repoRoot, reviewsRoot, taskId: 'T-PATHS', cliPrefix: 'node bin/garda.js' };
+
+            const standard = resolveGroupedFollowUpMaterializationRoute({
+                ...options, reviewStates: [pendingState('code'), pendingState('api')]
+            }, true);
+            assert.equal(standard?.nextGate, 'materialize-review-follow-up-tasks');
+            assert.match(standard?.commands[0]?.command || '', /--review-types "api,code"/u);
+
+            for (const override of [
+                { receiptPath: path.join(reviewsRoot, 'custom', 'T-PATHS-api-receipt.json') },
+                { reviewFindingsDispositionArtifactPath: path.join(reviewsRoot, 'custom-api-findings-disposition.json') }
+            ]) {
+                const blocked = resolveGroupedFollowUpMaterializationRoute({
+                    ...options, reviewStates: [pendingState('code'), pendingState('api', override)]
+                }, true);
+                assert.equal(blocked?.status, 'BLOCKED');
+                assert.equal(blocked?.nextGate, 'operator-maintenance');
+                assert.deepEqual(blocked?.commands, []);
+                assert.match(blocked?.reason || '', /standard disposition, receipt and follow-up artifact paths/u);
+            }
+
+            const single = resolveGroupedFollowUpMaterializationRoute({
+                ...options,
+                reviewStates: [pendingState('api', { receiptPath: path.join(reviewsRoot, 'custom', 'T-PATHS-api-receipt.json') })]
+            }, true);
+            assert.equal(single?.nextGate, 'materialize-review-follow-up-tasks');
+            assert.match(single?.commands[0]?.command || '', /--review-type "api"/u);
+        });
     });
 
     it('missing grouped follow-up prerequisites fail closed without a route', () => {

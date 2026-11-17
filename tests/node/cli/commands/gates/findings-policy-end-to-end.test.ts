@@ -172,6 +172,95 @@ describe('findings policy end-to-end lifecycle', () => {
         }
     });
 
+    it('passes required reviews and completion with a recorded grouped follow-up lane recovery event', async () => {
+        const repoRoot = createTempRepo();
+        const taskId = 'T-979-45-recovery-e2e';
+        try {
+            const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
+            const orchestratorRoot = getOrchestratorRoot(repoRoot);
+            appendTaskEvent(orchestratorRoot, taskId, 'IMPLEMENTATION_STARTED', 'INFO', 'E2E fixture implementation started.', {});
+            writeCompilePassEvidence(repoRoot, taskId, fixture.preflightPath);
+            appendTaskEvent(orchestratorRoot, taskId, 'REVIEW_PHASE_STARTED', 'INFO', 'E2E fixture review started.', {
+                review_type: 'code'
+            });
+            appendTaskEvent(orchestratorRoot, taskId, 'SKILL_SELECTED', 'INFO', 'E2E fixture selected review skill.', {
+                skill_id: 'code-review'
+            });
+            appendTaskEvent(orchestratorRoot, taskId, 'SKILL_REFERENCE_LOADED', 'INFO', 'E2E fixture loaded review skill.', {
+                reference_path: '/live/skills/code-review/SKILL.md'
+            });
+            appendTaskEvent(orchestratorRoot, taskId, 'REVIEWER_DELEGATION_ROUTED', 'INFO', 'E2E fixture routed reviewer.', {
+                review_type: 'code',
+                reviewer_execution_mode: 'delegated_subagent',
+                reviewer_session_id: fixture.reviewerIdentity,
+                reviewer_fallback_reason: null,
+                delegation_used: true
+            });
+            attestReviewerInvocationForTest({
+                repoRoot,
+                taskId,
+                reviewType: 'code',
+                reviewContextPath: fixture.reviewContextPath,
+                reviewerIdentity: fixture.reviewerIdentity
+            });
+            const outputPath = reviewOutputPath(repoRoot, taskId);
+            fs.writeFileSync(
+                outputPath,
+                `${JSON.stringify(buildNoFindingsJsonReviewReport(fixture.reviewContextPath, taskId), null, 2)}\n`,
+                'utf8'
+            );
+            const recorded = await runCliWithCapturedOutput([
+                'gate', 'record-review-result',
+                '--task-id', taskId,
+                '--review-type', 'code',
+                '--preflight-path', fixture.preflightPath,
+                '--review-output-path', outputPath,
+                '--repo-root', repoRoot,
+                '--reviewer-execution-mode', 'delegated_subagent',
+                '--reviewer-identity', fixture.reviewerIdentity
+            ], { cwd: repoRoot });
+            assert.equal(recorded.exitCode, 0, recorded.errors.join('\n'));
+            // The operator-confirmed grouped follow-up recovery event must not disturb closeout gates.
+            appendTaskEvent(orchestratorRoot, taskId, 'REVIEW_FOLLOW_UP_LANES_RECOVERED', 'PASS',
+                'Operator-confirmed never-materialized review lanes were bound to the current grouped follow-up task.', {
+                    task_id: taskId, child_task_id: `${taskId}-F1`, recovered_review_types: ['api'],
+                    batch_review_types: ['api', 'code'], operator_confirmed_at_utc: new Date().toISOString()
+                });
+
+            const reviewGate = runRequiredReviewsCheckCommand({
+                repoRoot,
+                taskId,
+                preflightPath: fixture.preflightPath,
+                codeReviewVerdict: 'REVIEW PASSED',
+                reviewAuthorshipAttestationJson: '{"code":true}',
+                outputFiltersPath: writeBudgetOutputFilters(repoRoot),
+                emitMetrics: false
+            });
+            assert.equal(reviewGate.exitCode, 0, reviewGate.outputLines.join('\n'));
+            const docImpact = runDocImpactGateCommand({
+                repoRoot,
+                taskId,
+                preflightPath: fixture.preflightPath,
+                decision: 'NO_DOC_UPDATES',
+                behaviorChanged: false,
+                changelogUpdated: false,
+                rationale: 'Findings-only end-to-end regression adds no documentation behavior.',
+                emitMetrics: false
+            });
+            assert.equal(docImpact.exitCode, 0, docImpact.outputLines.join('\n'));
+            const completion = await runCliWithCapturedOutput([
+                'gate', 'completion-gate',
+                '--task-id', taskId,
+                '--preflight-path', fixture.preflightPath,
+                '--repo-root', repoRoot
+            ], { cwd: repoRoot });
+            assert.equal(completion.exitCode, 0, [...completion.errors, ...completion.logs].join('\n'));
+
+        } finally {
+            fs.rmSync(repoRoot, { recursive: true, force: true });
+        }
+    });
+
     it('audits evidence-only F-000 without materializing follow-up work', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-979-44-evidence-only-e2e';

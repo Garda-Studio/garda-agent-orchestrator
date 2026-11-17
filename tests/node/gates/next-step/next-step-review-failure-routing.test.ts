@@ -26,6 +26,7 @@ import {
     seedAuthenticatedReviewerLaunchFixture
 } from './next-step-reviewer-launch-fixtures';
 import { runIntermediateCommandCommand } from '../../../../src/cli/commands/gates';
+import { runMaterializeReviewFollowUpTasksCommand } from '../../../../src/cli/commands/gate-flows/review/review-follow-up-task-flow';
 import { bindFixtureEffectiveReviewSnapshot } from '../../cli/commands/gate-test-helpers';
 import { resolveReviewContextLaneBinding } from '../../../../src/gates/review-context/review-context-lane';
 import { resolveCatalogReviewSkillBinding } from '../../../../src/gates/review-context/review-context-skill-binding';
@@ -2288,6 +2289,63 @@ describe('gates/next-step', { concurrency: 2 }, () => {
             `${afterFinalLane.next_gate}: ${afterFinalLane.title} :: ${afterFinalLane.reason}`
         );
         assert.match(afterFinalLane.reason, /All currently required review lanes are complete/);
+    });
+
+    it('prescribes one grouped follow-up materialization for every lane with deferred items', () => {
+        const repoRoot = makeTempRepo({ currentSkillBinding: true, currentSkillIds: ['code-review', 'security-review'] });
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, security: true }, {
+            reviewFindingPolicy: {
+                schema_version: 1,
+                policy_id: 'balanced',
+                findings: {
+                    critical: 'fix_now',
+                    high: 'fix_now',
+                    medium: 'create_follow_up',
+                    low: 'create_follow_up'
+                },
+                residual_risk: 'create_follow_up'
+            },
+            reviewFollowUpPolicy: {
+                schema_version: 1,
+                materialization_mode: 'grouped_by_parent'
+            }
+        });
+        seedCompilePass(repoRoot, TASK_ID);
+        writeAcceptedFindingsDispositionReviewEvidence(repoRoot, TASK_ID, 'code', { currentSkillBinding: true });
+        writeAcceptedFindingsDispositionReviewEvidence(repoRoot, TASK_ID, 'security', {
+            currentSkillBinding: true, followUpFindingCount: 2
+        });
+
+        const beforeMaterialization = resolveNextStep({ taskId: TASK_ID, repoRoot });
+
+        assert.equal(
+            beforeMaterialization.next_gate,
+            'materialize-review-follow-up-tasks',
+            `${beforeMaterialization.next_gate}: ${beforeMaterialization.title} :: ${beforeMaterialization.reason}`
+        );
+        assert.equal(beforeMaterialization.commands.length, 1);
+        const command = beforeMaterialization.commands[0].command;
+        assert.match(command, /--review-types "code,security"/u);
+        assert.doesNotMatch(command, /--review-type "/u);
+        assert.match(beforeMaterialization.reason, /Add 3 deferred item\(s\) from 'code', 'security'/u);
+
+        const materialized = runMaterializeReviewFollowUpTasksCommand({
+            taskId: TASK_ID, reviewTypes: 'code,security', repoRoot
+        });
+        assert.equal(materialized.exitCode, 0, materialized.outputLines.join('\n'));
+        const taskQueue = fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8');
+        assert.equal((taskQueue.match(new RegExp(`\\| ${TASK_ID}-F[0-9]+ \\|`, 'gu')) || []).length, 1, taskQueue);
+        assert.match(taskQueue, /review_follow_up_lane_binding=code:1:/u);
+        assert.match(taskQueue, /review_follow_up_lane_binding=security:2:/u);
+
+        const afterMaterialization = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.notEqual(
+            afterMaterialization.next_gate,
+            'materialize-review-follow-up-tasks',
+            `${afterMaterialization.next_gate}: ${afterMaterialization.title} :: ${afterMaterialization.reason}`
+        );
+        assert.notEqual(afterMaterialization.status, 'FAILED', afterMaterialization.reason);
     });
 
     it('continues to downstream reviews after valid materialized follow-up tasks satisfy accepted dispositions', () => {

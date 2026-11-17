@@ -354,4 +354,47 @@ describe('materialize-review-follow-up-tasks CLI gate surface', () => {
         assert.match(result.output, /REVIEW_FINDINGS_FOLLOW_UP_TASKS_BLOCKED/u);
         assert.equal(activeRows(repoRoot).some((row) => row.taskId === `${TASK_ID}-F1`), false);
     });
+
+    it('accepts a comma-separated batch lane list and rejects mixing it with single-lane options', async () => {
+        const help = stripAnsi(buildGateHelpText('materialize-review-follow-up-tasks', process.cwd()));
+        assert.match(help, /--review-types "<review-type>,<review-type>"/u);
+
+        const repoRoot = makeRepo();
+        const queue = fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8');
+        const blocked = await captureHandleGate([
+            'materialize-review-follow-up-tasks',
+            '--task-id', TASK_ID,
+            '--review-types', 'code,security',
+            '--repo-root', repoRoot
+        ]);
+        assert.notEqual(blocked.exitCode, 0);
+        assert.match(blocked.output, /REVIEW_FINDINGS_FOLLOW_UP_TASKS_BLOCKED/u);
+        assert.match(blocked.output, /ReviewTypes: code, security/u);
+        assert.match(blocked.output, /\[code\] /u);
+        assert.match(blocked.output, /\[security\] /u);
+        assert.equal(fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8'), queue);
+
+        assert.throws(() => runMaterializeReviewFollowUpTasksCommand({
+            repoRoot, taskId: TASK_ID, reviewTypes: 'code,security', reviewType: REVIEW_TYPE
+        }), /do not combine it with --review-type/u);
+        assert.throws(() => runMaterializeReviewFollowUpTasksCommand({
+            repoRoot, taskId: TASK_ID, reviewTypes: 'code', artifactPath: 'x-findings-follow-ups.json'
+        }), /do not combine it with/u);
+        assert.throws(() => runMaterializeReviewFollowUpTasksCommand({
+            repoRoot, taskId: TASK_ID, reviewType: REVIEW_TYPE, operatorConfirmedUnmaterializedLanes: REVIEW_TYPE,
+            operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString()
+        }), /apply only to the --review-types batch form/u);
+        assert.match(help, /--operator-confirmed-unmaterialized-lanes "<review-type>,<review-type>"/u);
+
+        const reviewsRoot = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'reviews');
+        const reviewsBefore = fs.existsSync(reviewsRoot) ? fs.readdirSync(reviewsRoot).sort() : [];
+        for (const reviewTypes of [' , ', 'code,recorded-out-of-scope']) {
+            const rejected = runMaterializeReviewFollowUpTasksCommand({ repoRoot, taskId: TASK_ID, reviewTypes });
+            assert.notEqual(rejected.exitCode, 0);
+            assert.match(rejected.outputLines.join('\n'), /REVIEW_FINDINGS_FOLLOW_UP_TASKS_BLOCKED/u);
+            assert.doesNotMatch(rejected.outputLines.join('\n'), /unknown-review/u);
+        }
+        assert.deepEqual(fs.existsSync(reviewsRoot) ? fs.readdirSync(reviewsRoot).sort() : [], reviewsBefore);
+        assert.equal(fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8'), queue);
+    });
 });

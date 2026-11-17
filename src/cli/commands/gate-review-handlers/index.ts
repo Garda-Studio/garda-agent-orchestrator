@@ -232,6 +232,10 @@ export async function handleMaterializeReviewFollowUpTasks(gateArgv: string[]): 
     const { options } = parseOptions(gateArgv, {
         '--task-id': { key: 'taskId', type: 'string' },
         '--review-type': { key: 'reviewType', type: 'string' },
+        '--review-types': { key: 'reviewTypes', type: 'string' },
+        '--operator-confirmed-unmaterialized-lanes': { key: 'operatorConfirmedUnmaterializedLanes', type: 'string' },
+        '--operator-confirmed': { key: 'operatorConfirmed', type: 'string' },
+        '--operator-confirmed-at-utc': { key: 'operatorConfirmedAtUtc', type: 'string' },
         '--disposition-artifact-path': { key: 'dispositionArtifactPath', type: 'string' },
         '--receipt-path': { key: 'receiptPath', type: 'string' },
         '--artifact-path': { key: 'artifactPath', type: 'string' },

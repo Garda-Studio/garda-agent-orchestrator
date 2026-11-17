@@ -291,7 +291,7 @@ export interface CurrentReviewFollowUpMaterializationBinding {
     compileTimestamp: string;
 }
 
-function resolveCurrentReviewFollowUpMaterializationBinding(
+export function resolveCurrentReviewFollowUpMaterializationBinding(
     repoRoot: string,
     reviewsRoot: string,
     parentTaskId: string
@@ -891,6 +891,9 @@ export function discoverGroupedFollowUpArtifactPaths(options: {
     snapshotHash: string;
     allowUnmaterializedReviewType?: string;
     allowUnmaterializedFreshLanes?: boolean;
+    // Lanes an operator confirmed as never materialized. They are admitted only
+    // while no entry with the lane's follow-up artifact name exists at all.
+    allowConfirmedUnmaterializedReviewTypes?: readonly string[];
 }): { paths: string[]; diagnostics: string[] } {
     let entries: fs.Dirent[];
     try {
@@ -987,7 +990,10 @@ export function discoverGroupedFollowUpArtifactPaths(options: {
             const freshPendingLane = (options.allowUnmaterializedReviewType === reviewType
                 || options.allowUnmaterializedFreshLanes === true)
                 && !normalizeReviewReceiptEvidenceFields(receiptEvidence.receipt).reusedExistingReview;
-            if (!nativeNames.has(candidateName) && (deferredCount === 0 || freshPendingLane)) continue;
+            const confirmedUnmaterializedLane = deferredCount > 0
+                && (options.allowConfirmedUnmaterializedReviewTypes || []).includes(reviewType);
+            if (!nativeNames.has(candidateName)
+                && (deferredCount === 0 || freshPendingLane || confirmedUnmaterializedLane)) continue;
             diagnostics.push(`Native grouped ${reviewType} follow-up artifact is missing, unsafe, or unreadable despite authenticated lane obligations.`);
             continue;
         }

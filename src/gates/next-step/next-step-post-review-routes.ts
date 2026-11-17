@@ -50,6 +50,12 @@ import type {
 } from './next-step-decision-route-groups';
 import { finalizeReviewEvidenceOnlyRestartRoute } from './next-step-review-evidence-only-restart';
 import { resolveCompiledReviewDependencyGraphFromPreflight } from '../../core/review-dependency-graph';
+import { joinOrchestratorPath } from '../shared/helpers';
+import {
+    findUnmaterializedLaneRecoveryCandidates,
+    hasCurrentGroupedFollowUpChild,
+    readMatchingReviewFollowUpBlockedAttempt
+} from '../review/review-follow-up-attempt-binding';
 
 type PostReviewRoute = NextStepDecisionRoutePayload;
 type PostReviewRouteResolver = () => PostReviewRoute | null;
@@ -371,17 +377,182 @@ function resolveGroupedFollowUpDecisionRoute(
             commands: [buildCommand('Materialize recorded failure follow-up',
                 `${options.cliPrefix} gate materialize-review-follow-up-tasks --task-id "${options.taskId}" --review-type recorded-out-of-scope --repo-root "."`)] };
     }
-    const state = allRequiredReviewLanesSatisfied
-        ? options.reviewStates.find((candidate) => (
+    return resolveGroupedFollowUpMaterializationRoute(options, allRequiredReviewLanesSatisfied);
+}
+
+function groupedFollowUpLanePathsAreStandard(
+    options: Pick<PostReviewLifecycleStateOptions, 'reviewsRoot' | 'taskId'>,
+    state: ReviewArtifactState
+): boolean {
+    const standardDispositionPath = path.join(
+        options.reviewsRoot, `${options.taskId}-${state.reviewType}-findings-disposition.json`
+    );
+    const standardReceiptPath = path.join(options.reviewsRoot, `${options.taskId}-${state.reviewType}-receipt.json`);
+    const dispositionArtifactPath = state.reviewFindingsDispositionArtifactPath || standardDispositionPath;
+    const followUpArtifactPath = state.reviewFindingsFollowUpArtifactPath
+        || dispositionArtifactPath.replace(/-findings-disposition\.json$/u, '-findings-follow-ups.json');
+    return path.resolve(dispositionArtifactPath) === path.resolve(standardDispositionPath)
+        && path.resolve(followUpArtifactPath)
+            === path.resolve(standardDispositionPath.replace(/-findings-disposition\.json$/u, '-findings-follow-ups.json'))
+        && path.resolve(state.receiptPath || standardReceiptPath) === path.resolve(standardReceiptPath);
+}
+
+function formatReviewTypeList(reviewTypes: readonly string[]): string {
+    return reviewTypes.map((reviewType) => `'${reviewType}'`).join(', ');
+}
+
+function buildReviewsRootOption(options: Pick<PostReviewLifecycleStateOptions, 'repoRoot' | 'reviewsRoot'>): string {
+    return path.resolve(options.reviewsRoot) === path.resolve(
+        joinOrchestratorPath(options.repoRoot, path.join('runtime', 'reviews'))
+    ) ? '' : `--reviews-root "${toRepoDisplayPath(options.repoRoot, options.reviewsRoot)}" `;
+}
+
+function resolveRepeatedGroupedFollowUpFailureRoute(
+    options: Pick<PostReviewLifecycleStateOptions, 'repoRoot' | 'reviewsRoot' | 'taskId' | 'cliPrefix'>,
+    reviewTypes: readonly string[]
+): PostReviewRoute | null {
+    const attemptInput = {
+        repoRoot: options.repoRoot,
+        reviewsRoot: options.reviewsRoot,
+        taskId: options.taskId,
+        reviewTypes
+    };
+    const recorded = readMatchingReviewFollowUpBlockedAttempt(attemptInput);
+    if (!recorded) {
+        return null;
+    }
+    const cause = recorded.violations.slice(0, 3).join(' ') || 'The recorded attempt reported no details.';
+    // Recovery is offered only after a registry refusal (or a refused confirmed
+    // run), and only when it covers every pending lane that has no artifact and
+    // every pending lane the current child does not bind. The exact recovery that
+    // was already refused for these inputs is never offered again.
+    const candidates = recorded.refusalCode === 'current_registry'
+        || (recorded.refusalCode === 'confirmed_lane' && recorded.confirmedReviewTypes.length > 0)
+        ? findUnmaterializedLaneRecoveryCandidates(attemptInput)
+        : null;
+    const sameLanes = (left: readonly string[], right: readonly string[]): boolean => (
+        JSON.stringify([...left].sort()) === JSON.stringify([...right].sort())
+    );
+    const recovery = candidates
+        && sameLanes(candidates.reviewTypes, candidates.lanesWithoutArtifact)
+        && sameLanes(candidates.reviewTypes, candidates.unboundPendingLanes)
+        && !sameLanes(candidates.reviewTypes, recorded.confirmedReviewTypes)
+        ? candidates
+        : null;
+    if (recovery) {
+        return {
+            status: 'BLOCKED',
+            nextGate: 'operator-maintenance',
+            title: 'Grouped review follow-up lanes need operator-confirmed recovery.',
+            reason:
+                `The materialization command for ${formatReviewTypeList(reviewTypes)} was already blocked against the ` +
+                `same inputs. Cause: ${cause} Lanes ${formatReviewTypeList(recovery.reviewTypes)} have pending deferred ` +
+                `items but no follow-up artifact and no binding in '${recovery.childTaskId}', and Garda cannot tell a ` +
+                'lane that was never materialized from one whose artifact was erased. Ask the operator to confirm ' +
+                'that these lanes were never materialized in this review cycle. Run the command only after genuine ' +
+                'operator approval, replacing both placeholders with the exact value yes and the ISO-8601 timestamp ' +
+                'of that approval; never fill them in without it. Do not edit evidence or TASK.md registries.',
+            commands: [buildCommand(
+                'Recover never-materialized grouped follow-up lanes after operator confirmation',
+                `${options.cliPrefix} gate materialize-review-follow-up-tasks ` +
+                    `--task-id "${options.taskId}" ` +
+                    `--review-types "${[...reviewTypes].sort().join(',')}" ` +
+                    `--operator-confirmed-unmaterialized-lanes "${recovery.reviewTypes.join(',')}" ` +
+                    '--operator-confirmed "<yes, only after genuine operator approval>" ' +
+                    '--operator-confirmed-at-utc "<ISO-8601 timestamp of the operator approval>" ' +
+                    buildReviewsRootOption(options) +
+                    '--repo-root "."'
+            )]
+        };
+    }
+    return {
+        status: 'BLOCKED',
+        nextGate: 'operator-maintenance',
+        title: 'Grouped review follow-up materialization already failed for the current inputs.',
+        reason:
+            `The materialization command for ${formatReviewTypeList(reviewTypes)} was already blocked against the ` +
+            'same review cycle, receipts, follow-up artifacts and TASK.md follow-up rows, so repeating it cannot ' +
+            `succeed. Cause: ${cause} Operator recovery required; do not edit evidence or TASK.md registries.`,
+        commands: []
+    };
+}
+
+/**
+ * Grouped follow-up materialization happens once, after every required lane is
+ * complete. When several lanes still hold unmaterialized deferred items, one
+ * command binds all of them to the same grouped child, so a cycle that mixes
+ * fresh and reused lanes cannot dead-end between lane-by-lane updates. A command
+ * that already failed against unchanged inputs is not prescribed again.
+ */
+export function resolveGroupedFollowUpMaterializationRoute(
+    options: Pick<PostReviewLifecycleStateOptions, 'repoRoot' | 'reviewsRoot' | 'taskId' | 'cliPrefix' | 'reviewStates'>,
+    allRequiredReviewLanesSatisfied: boolean
+): PostReviewRoute | null {
+    const pendingStates = allRequiredReviewLanesSatisfied
+        ? options.reviewStates.filter((candidate) => (
             candidate.reviewFollowUpMaterializationMode === 'grouped_by_parent'
             && candidate.ready
             && candidate.reviewFindingsDisposition
             && candidate.reviewFindingsDisposition.counts_by_action.create_follow_up > 0
             && !candidate.reviewFindingsFollowUpSatisfied
         ))
-        : null;
+        : [];
+    const [state] = pendingStates;
     if (!state) {
         return null;
+    }
+    const reviewTypes = [...new Set(pendingStates.map((candidate) => candidate.reviewType))].sort();
+    const standardLanePaths = pendingStates.every((candidate) => groupedFollowUpLanePathsAreStandard(options, candidate));
+    // Several lanes always use the batch form. A single lane uses it too when a
+    // current-group child already exists, so that refusals of extending it can be
+    // recorded and recovered; first publication keeps the plain single-lane form.
+    const batchForm = pendingStates.length > 1 || (standardLanePaths && hasCurrentGroupedFollowUpChild({
+        repoRoot: options.repoRoot, reviewsRoot: options.reviewsRoot, taskId: options.taskId
+    }));
+    // Only the standard batch command is ever recorded as refused, so only the
+    // batch prescription can be stopped by a recorded refusal.
+    const repeatedFailureRoute = batchForm && standardLanePaths
+        ? resolveRepeatedGroupedFollowUpFailureRoute(options, reviewTypes)
+        : null;
+    if (repeatedFailureRoute) {
+        return repeatedFailureRoute;
+    }
+    if (batchForm) {
+        if (!standardLanePaths) {
+            return {
+                status: 'BLOCKED',
+                nextGate: 'operator-maintenance',
+                title: 'Grouped review follow-up lanes use non-standard evidence paths.',
+                reason:
+                    `Deferred items from ${formatReviewTypeList(reviewTypes)} must be added to one grouped follow-up ` +
+                    'task in one step, and that step reads each lane\'s standard disposition, receipt and follow-up ' +
+                    'artifact paths. At least one pending lane is bound to other paths. Operator recovery required; ' +
+                    'do not edit evidence or TASK.md registries.',
+                commands: []
+            };
+        }
+        const followUpCount = pendingStates.reduce((total, candidate) => (
+            total + (candidate.reviewFindingsDisposition?.counts_by_action.create_follow_up || 0)
+        ), 0);
+        return {
+            status: 'BLOCKED',
+            nextGate: 'materialize-review-follow-up-tasks',
+            title: reviewTypes.length === 1
+                ? `Add '${reviewTypes[0]}' deferred items to the grouped follow-up task.`
+                : `Add deferred items from ${reviewTypes.length} review lanes to one grouped follow-up task.`,
+            reason:
+                `All currently required review lanes are complete. Add ${followUpCount} deferred item(s) from ` +
+                `${formatReviewTypeList(reviewTypes)} to the snapshot-bound grouped ` +
+                'child in one step before required-review closeout.',
+            commands: [buildCommand(
+                'Update grouped review follow-up task for all pending lanes',
+                `${options.cliPrefix} gate materialize-review-follow-up-tasks ` +
+                    `--task-id "${options.taskId}" ` +
+                    `--review-types "${reviewTypes.join(',')}" ` +
+                    buildReviewsRootOption(options) +
+                    '--repo-root "."'
+            )]
+        };
     }
     const disposition = state.reviewFindingsDisposition;
     if (!disposition) {
