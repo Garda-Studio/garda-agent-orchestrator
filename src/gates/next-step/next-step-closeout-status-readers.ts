@@ -1,3 +1,4 @@
+import { type readGroupedCloseoutReport, readCommittedGroupedCloseoutReport } from '../task-audit/grouped-closeout-report';
 import { readNavigationAuditCycle } from '../task-audit/task-audit-summary-navigation';
 import { readMaterializedTerminalProjection } from '../task-audit/task-audit-materialized-terminal';
 import { readInvocationTextFile } from '../../core/invocation-file-observation';
@@ -181,13 +182,15 @@ function finalCloseoutMatchesMaterializedLedger(
     taskId: string,
     closeout: Record<string, unknown>,
     closeoutJsonPath: string,
-    closeoutMarkdownPath: string
+    closeoutMarkdownPath: string,
+    groupedBinding?: ReturnType<typeof readGroupedCloseoutReport>['binding']
 ): boolean {
     const ledgerPath = path.join(path.dirname(reviewsRoot), 'task-ledger', `${taskId}.json`);
     const ledger = safeReadJson(ledgerPath);
     if (!isPlainRecord(ledger) || String(ledger.task_id || '').trim() !== taskId) {
         return false;
     }
+    const lifecycle = isPlainRecord(ledger.lifecycle) ? ledger.lifecycle : null;
     const verification = isPlainRecord(ledger.verification) ? ledger.verification : null;
     const artifactRefs = isPlainRecord(ledger.artifact_refs) ? ledger.artifact_refs : null;
     const jsonRef = isPlainRecord(artifactRefs?.final_closeout_json) ? artifactRefs.final_closeout_json : null;
@@ -199,6 +202,9 @@ function finalCloseoutMatchesMaterializedLedger(
         || String(verification?.status || '').trim().toUpperCase() !== 'VERIFIED'
         || !/^[0-9a-f]{64}$/u.test(expectedJsonSha256)
         || !/^[0-9a-f]{64}$/u.test(expectedMarkdownSha256)
+        || (groupedBinding && (ledger.schema_version !== 1 || ledger.event_source !== 'task-history-ledger'
+            || lifecycle?.queue_status !== 'DONE' || expectedJsonSha256 !== groupedBinding.closeout_sha256
+            || expectedMarkdownSha256 !== groupedBinding.markdown_sha256))
     ) {
         return false;
     }
@@ -228,7 +234,8 @@ export function readReadyFinalReportSummary(
     reviewsRoot: string,
     taskId: string,
     summary: TaskAuditSummaryResult,
-    eventsRoot = joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events'))
+    eventsRoot = joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events')),
+    groupedCompletionEventSha256?: string
 ): NextStepFinalReportSummary | null {
     const closeoutJsonPath = path.join(reviewsRoot, `${taskId}-final-closeout.json`);
     const closeoutMarkdownPath = path.join(reviewsRoot, `${taskId}-final-closeout.md`);
@@ -237,7 +244,16 @@ export function readReadyFinalReportSummary(
         return null;
     }
 
-    const materialized = readMaterializedTerminalProjection(repoRoot, closeoutJsonPath, taskId);
+    let groupedBinding: ReturnType<typeof readGroupedCloseoutReport>['binding'] | undefined;
+    if (groupedCompletionEventSha256) {
+        try {
+            groupedBinding = readCommittedGroupedCloseoutReport(
+                reviewsRoot, path.join(eventsRoot, taskId + '.jsonl'), taskId, groupedCompletionEventSha256).binding;
+        } catch {
+            return null;
+        }
+    }
+    const materialized = groupedBinding ? null : readMaterializedTerminalProjection(repoRoot, closeoutJsonPath, taskId);
     const expectedCycle = readNavigationAuditCycle(summary);
     if (materialized && finalCloseoutMatchesCurrentCycle(expectedCycle,
         { cycle_binding: materialized.projection.cycle_binding }, repoRoot, reviewsRoot, taskId, eventsRoot)) {
@@ -269,7 +285,8 @@ export function readReadyFinalReportSummary(
     // Old materialized closeouts remain on their existing authenticated ledger path.
     // This path parses/checks stored report bytes but never rebuilds review history.
     const materializedLedgerMatch = finalCloseoutMatchesMaterializedLedger(
-        reviewsRoot, taskId, closeout, closeoutJsonPath, closeoutMarkdownPath);
+        reviewsRoot, taskId, closeout, closeoutJsonPath, closeoutMarkdownPath, groupedBinding);
+    if (groupedBinding && !materializedLedgerMatch) return null;
     let canonicalCloseout: TaskAuditSummaryResult['final_closeout'];
     if (materializedLedgerMatch) {
         canonicalCloseout = closeout as unknown as TaskAuditSummaryResult['final_closeout'];
@@ -289,7 +306,9 @@ export function readReadyFinalReportSummary(
     }
     const expectedFinalUserReport = `${formatFinalUserReport(canonicalCloseout)}\n`;
     const actualFinalUserReport = readInvocationTextFile(finalUserReportPath);
-    if (actualFinalUserReport !== expectedFinalUserReport) {
+    const finalUserReportSha256 = sha256Text(actualFinalUserReport);
+    if (actualFinalUserReport !== expectedFinalUserReport
+        || (groupedBinding && groupedBinding.user_report_sha256 !== finalUserReportSha256)) {
         return null;
     }
 
@@ -298,7 +317,7 @@ export function readReadyFinalReportSummary(
         closeout_markdown_path: toRepoDisplayPath(repoRoot, closeoutMarkdownPath),
         final_user_report_path: toRepoDisplayPath(repoRoot, finalUserReportPath),
         final_user_report_body: actualFinalUserReport,
-        final_user_report_sha256: sha256Text(actualFinalUserReport),
+        final_user_report_sha256: finalUserReportSha256,
         required_order: buildFinalReportOrder(summary),
         commit_command_suggestion: summary.final_report_contract.commit_command_suggestion,
         commit_question: summary.final_report_contract.commit_question

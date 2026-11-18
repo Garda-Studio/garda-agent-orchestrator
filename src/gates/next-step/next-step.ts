@@ -1,5 +1,7 @@
+import { resolveTerminalGroupedFollowUpRoute } from './next-step-closeout-routing';
 import { clearWorkspacePlannedFiles } from '../../core/workspace-planned-files';
 import { getTaskModeEvidence } from '../task-mode/task-mode-evidence';
+import { readGroupedCompletionMarker } from '../review/review-follow-up-lineage';
 import { readInvocationTextFile } from '../../core/invocation-file-observation';
 import { readPreflightRecordedFailureRecheck } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
@@ -328,6 +330,7 @@ import {
 } from './next-step-review-evidence';
 import {
     resolveDownstreamDependencyRebindDecisionRoute,
+    resolveGroupedFollowUpMaterializationRoute,
     resolvePostReviewLifecycleDecisionRouteFromState
 } from './next-step-post-review-routes';
 import {
@@ -3948,21 +3951,52 @@ export function resolveNextStepDecisionRoute(
                 workspaceSnapshotRequest
             )
             : { blocked: false, reason: 'No materialized final closeout artifact exists yet.' };
-        const finalReport = readReadyFinalReportSummary(repoRoot, reviewsRoot, taskId, summary, eventsRoot);
-        completedCloseoutDecisionRoute = resolveCompletedCloseoutDecisionRoute({
-            completionGatePassed: true,
-            latestCompletionCurrent: true,
-            postDoneDriftBlocked: postDoneDrift.blocked,
-            postDoneDriftReason: postDoneDrift.reason,
-            finalReportContractReady: summary.final_report_contract.status === 'READY',
-            finalReportContractBlocker: summary.final_report_contract.blocker || '',
-            finalReport,
-            taskAuditCommand: `${cliPrefix} gate task-audit-summary --task-id "${taskId}" --repo-root "."`,
-            missingArtifacts: buildFinalCloseoutMissingArtifacts(repoRoot, reviewsRoot, taskId, {
-                finalCloseoutJsonPath: readinessArtifacts.paths.finalCloseoutJsonPath,
-                finalCloseoutMarkdownPath: readinessArtifacts.paths.finalCloseoutMarkdownPath
-            })
-        });
+        const queueDone = isTaskQueueDoneStatus(taskEntry?.status ?? null);
+        const publicationPending = !postDoneDrift.blocked && summary.blockers.length === 1
+            && summary.blockers[0].gate === 'materialize-review-follow-up-tasks';
+        const groupedCompletion = readGroupedCompletionMarker(eventsRoot, taskId);
+        completedCloseoutDecisionRoute = groupedCompletion && !groupedCompletion.authorized ? {
+            status: 'BLOCKED', nextGate: 'completion-gate', title: 'Resume grouped completion validation.',
+            reason: 'The grouped completion PASS was recorded before its prepublication audit finished.',
+            commands: [buildCommand('Resume grouped completion',
+                `${cliPrefix} gate completion-gate --task-id "${taskId}" --preflight-path "${toRepoDisplayPath(repoRoot, groupedCompletion.preflightPath)}" --repo-root "."`)]
+        } : resolveTerminalGroupedFollowUpRoute(publicationPending, () =>
+            resolveGroupedFollowUpMaterializationRoute({ repoRoot, reviewsRoot, taskId, cliPrefix,
+                reviewStates: reviewStates.map(state => summary.review_coverage_summary?.pending_grouped_follow_up_lanes?.includes(state.reviewType)
+                    ? { ...state, reviewFindingsFollowUpSatisfied: false } : state) }, true)
+        );
+        if (!completedCloseoutDecisionRoute) {
+            const groupedCloseoutPending = !queueDone && (publicationPending || groupedCompletion);
+            const repairInterruptedGroupedCloseout = queueDone && groupedCompletion?.authorized && !postDoneDrift.blocked
+                && summary.status === 'INCOMPLETE' && summary.point_in_time_snapshot.owner_alive === false
+                && summary.point_in_time_snapshot.stale_reason === 'owner_dead';
+            const taskAuditCommand = `${cliPrefix} gate task-audit-summary --task-id "${taskId}" --repo-root "."`;
+            const finalReport = groupedCloseoutPending || repairInterruptedGroupedCloseout ? null
+                : readReadyFinalReportSummary(repoRoot, reviewsRoot, taskId, summary, eventsRoot, groupedCompletion?.eventSha256);
+            completedCloseoutDecisionRoute = groupedCloseoutPending && summary.status !== 'PASS' ? {
+                status: 'BLOCKED', nextGate: 'task-audit-summary', title: 'Resolve the final grouped follow-up audit.',
+                reason: (summary.final_report_contract.blocker || 'Final audit is blocked.') +
+                    ' Preserve the accepted completion and grouped child while repairing the reported closeout evidence.',
+                commands: []
+            } : repairInterruptedGroupedCloseout ? {
+                status: 'READY', nextGate: 'task-audit-summary', title: 'Resume the interrupted grouped final audit.',
+                reason: 'The grouped final audit was interrupted. Rerun task-audit-summary to verify the committed report and reconcile the task ledger.',
+                commands: [buildCommand('Resume grouped final audit', taskAuditCommand)]
+            } : resolveCompletedCloseoutDecisionRoute({
+                completionGatePassed: true,
+                latestCompletionCurrent: true,
+                postDoneDriftBlocked: postDoneDrift.blocked,
+                postDoneDriftReason: postDoneDrift.reason,
+                finalReportContractReady: summary.final_report_contract.status === 'READY',
+                finalReportContractBlocker: summary.final_report_contract.blocker || '',
+                finalReport,
+                taskAuditCommand,
+                missingArtifacts: buildFinalCloseoutMissingArtifacts(repoRoot, reviewsRoot, taskId, {
+                    finalCloseoutJsonPath: readinessArtifacts.paths.finalCloseoutJsonPath,
+                    finalCloseoutMarkdownPath: readinessArtifacts.paths.finalCloseoutMarkdownPath
+                })
+            });
+        }
     }
     const completedCloseoutDecision = selectProjectedDecisionRoute(
         'completed-closeout',

@@ -22,6 +22,7 @@ export const TASK_LIFECYCLE_PREDICATE_IDS = Object.freeze([
     'full_suite_before_completion',
     'project_memory_impact_required',
     'completion_passed',
+    'grouped_follow_up_pending',
     'committable_changes_exist'
 ] as const);
 
@@ -375,7 +376,7 @@ export const TASK_LIFECYCLE_PHASE_MANIFEST = validateTaskLifecyclePhaseManifest(
         {
             id: 'terminal',
             condition: ALWAYS,
-            mandatory_gates: [gate('completion-gate')]
+            mandatory_gates: [gate('completion-gate'), gate('materialize-review-follow-up-tasks', when('grouped_follow_up_pending'))]
         }
     ],
     recommended_post_closeout_commands: [

@@ -213,19 +213,19 @@ Create or update plans only for tasks that have never started; retained start ev
    - Task test validation emits `FULL_SUITE_VALIDATION_PASSED`, `FULL_SUITE_VALIDATION_WARNED`, `FULL_SUITE_VALIDATION_FAILED`, or `FULL_SUITE_VALIDATION_SKIPPED`.
    - When enabled, completion-gate requires `PASSED` or `WARNED` status; `FAILED` and `SKIPPED` block completion.
    - When disabled (default), the gate emits `SKIPPED` and completion-gate does not require the artifact.
-22. Run completion gate when `next-step` requests it and treat result as final readiness gate before `DONE`.
+22. Update required docs and changelog when behavior changed.
+   - Internal orchestration artifacts (`TASK.md`, `garda-agent-orchestrator/runtime/**`, `garda-agent-orchestrator/live/docs/changes/CHANGELOG.md`) may remain gitignored in deployed workspaces; update them on disk but do not `git add -f` them in an installed project, even with operator approval.
+23. Record artifacts, evidence, and any non-status task notes in `TASK.md`.
+   - If an orchestrator defect was encountered or fixed, emit `ORCHESTRATOR_DEFECT_ACKNOWLEDGED` through `gate log-task-event` with `defect_id`, `summary`, `resolution`, `problem_record_id`, and `follow_up_task_id` in `--details-json`.
+   - Verify that the follow-up task row exists and that the canonical `TASK.md` orchestrator-problems section links the problem record to that follow-up. An in-place fix never replaces this durable capture.
+24. Run completion gate when `next-step` requests it and treat result as final readiness gate before `DONE`.
    - Node: `node garda-agent-orchestrator/bin/garda.js gate completion-gate --preflight-path "garda-agent-orchestrator/runtime/reviews/<task-id>-preflight.json" --task-id "<task-id>"`
    - Completion gate writes task-scoped event `COMPLETION_GATE_PASSED` or `COMPLETION_GATE_FAILED` automatically.
    - Completion gate fails if task-mode entry evidence is missing.
    - Completion gate fails if post-preflight rule-pack evidence is missing.
    - Completion gate fails if a PASS review artifact still contains active findings or residual risks, or if any deferred entry omits `Justification:`.
    - Completion gate validates task test validation cycle binding when enabled.
-23. Update required docs and changelog when behavior changed.
-   - Internal orchestration artifacts (`TASK.md`, `garda-agent-orchestrator/runtime/**`, `garda-agent-orchestrator/live/docs/changes/CHANGELOG.md`) may remain gitignored in deployed workspaces; update them on disk but do not `git add -f` them in an installed project, even with operator approval.
-24. Record artifacts, evidence, and any non-status task notes in `TASK.md`.
-   - If an orchestrator defect was encountered or fixed, emit `ORCHESTRATOR_DEFECT_ACKNOWLEDGED` through `gate log-task-event` with `defect_id`, `summary`, `resolution`, `problem_record_id`, and `follow_up_task_id` in `--details-json`.
-   - Verify that the follow-up task row exists and that the canonical `TASK.md` orchestrator-problems section links the problem record to that follow-up. An in-place fix never replaces this durable capture.
-25. After `COMPLETION_GATE_PASSED`, run `node garda-agent-orchestrator/bin/garda.js gate task-audit-summary --task-id "<task-id>" --as-json`; this materializes `runtime/reviews/<task-id>-final-closeout.json` and `runtime/reviews/<task-id>-final-closeout.md`. Use the canonical final-closeout artifact instead of reconstructing the report structure manually.
+25. After `COMPLETION_GATE_PASSED`, run the single grouped review follow-up batch prescribed by `next-step`. Once all deferred obligations are bound, run `node garda-agent-orchestrator/bin/garda.js gate task-audit-summary --task-id "<task-id>" --as-json`; this materializes `runtime/reviews/<task-id>-final-closeout.json` and `runtime/reviews/<task-id>-final-closeout.md`. Use the canonical final-closeout artifact instead of reconstructing the report structure manually.
 26. Terminal status contract:
     - `DONE` only when compile gate, required review gate, doc impact gate, and completion gate passed; successful completion finalization reconciles `TASK.md` to `DONE`.
     - `BLOCKED` when any mandatory gate failed or cannot run; keep the blocked reason explicit, stop the pipeline, and do not hand-edit the active `TASK.md` status cell to `BLOCKED` as a gate substitute.
@@ -289,7 +289,7 @@ Create or update plans only for tasks that have never started; retained start ev
       - Do not introduce a lighter validation branch for stdin. Verdict, routing, receipt, and telemetry checks must be identical to file-based ingest.
       - After receipt persistence succeeds, close or release the reviewer sub-agent session; do not keep a reviewer session alive for another mandatory review.
    4. Validate the persisted findings report and materialize its locked disposition evidence.
-   5. If any item is `fix_now`, remediate it and follow the selective recovery route; create required follow-up tasks before allowing completion.
+   5. If any item is `fix_now`, remediate it and follow the selective recovery route; record deferred obligations from accepted dispositions. Publish grouped follow-ups after completion passes and before final audit.
 - Reviewer mapping contract:
   - `required_reviews.code=true` => skill `garda-agent-orchestrator/live/skills/code-review/SKILL.md` => pass token `REVIEW PASSED` => gate parameter `-CodeReviewVerdict`
   - `required_reviews.db=true` => skill `garda-agent-orchestrator/live/skills/db-review/SKILL.md` => pass token `DB REVIEW PASSED` => gate parameter `-DbReviewVerdict`

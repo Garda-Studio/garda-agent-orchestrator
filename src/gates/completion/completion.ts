@@ -540,7 +540,7 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
     const scopeCategory = typeof preflight.scope_category === 'string' ? preflight.scope_category : null;
 
     const {
-        reviewArtifacts,
+        reviewArtifacts, groupedFollowUpRequired,
         receiptReviewTrustSummary,
         reviewGateTrustSummary
     } = collectRequiredReviewEvidence({
@@ -736,6 +736,7 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
         doc_impact_path: normalizePath(docImpactPath),
         timeline_path: normalizePath(timelinePath),
         review_artifacts: reviewArtifacts,
+        grouped_follow_up_required: groupedFollowUpRequired,
         scope_category: scopeCategory,
         stage_sequence_evidence: stageSequence,
         reviewer_routing_enforcement: reviewerRoutingEnforcement,

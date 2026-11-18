@@ -1,3 +1,4 @@
+import { readTaskQueueEntries } from '../../core/task-queue-read';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { getValidationTerminalViolations } from '../review/validation-terminal';
@@ -129,10 +130,12 @@ export function collectRequiredReviewEvidence(input: {
     orderedEvents: readonly TimelineEventEntry[];
     errors: string[];
 }): {
+    groupedFollowUpRequired: boolean;
     reviewArtifacts: Record<string, CompletionReviewArtifactEvidence>;
     receiptReviewTrustSummary: ReturnType<typeof readReviewTrustSummary>;
     reviewGateTrustSummary: ReturnType<typeof readReviewTrustSummaryFromReviewGate>;
 } {
+    const repoRoot = path.resolve(input.reviewsRoot, '..', '..', '..');
     const reviewArtifacts: Record<string, CompletionReviewArtifactEvidence> = {};
     const dispositionEvidence: Record<string, ReturnType<typeof validateReviewFindingsDispositionEvidence> | null> = {};
     const {
@@ -140,7 +143,6 @@ export function collectRequiredReviewEvidence(input: {
         reviewGateTrustSummary
     } = withReviewArtifactReadBarrier(input.reviewsRoot, () => {
         const requiredReviewBooleans = toRequiredReviewBooleanRecord(input.requiredReviews);
-        const repoRoot = path.resolve(input.reviewsRoot, '..', '..', '..');
         const reviewEvidence = readJsonArtifact(input.reviewEvidencePath, 'Review gate', input.errors);
         ensurePassedArtifactStatus(reviewEvidence, 'Review gate', input.errors);
         let reviewContracts: ReturnType<typeof resolveCompletionReviewContracts> = [];
@@ -325,6 +327,7 @@ export function collectRequiredReviewEvidence(input: {
                             validationArtifactPath: validationArtifact.reference.artifact_path,
                             validationArtifactSha256: validationArtifact.artifact_sha256,
                             policyResolution,
+                            deferGroupedPublication: true,
                             authenticatedPreflight: input.preflight,
                             expectedReceiptPath: reusedExistingReview
                                 ? getReceiptString(receipt, 'reused_from_receipt_path')
@@ -381,7 +384,13 @@ export function collectRequiredReviewEvidence(input: {
         };
     });
 
+    const snapshot = isPlainRecord(input.preflight.profile_policy_snapshot) ? input.preflight.profile_policy_snapshot : {};
+    const policy = isPlainRecord(snapshot.review_follow_up_policy) ? snapshot.review_follow_up_policy : {};
     return {
+        groupedFollowUpRequired: policy.schema_version === 1 && policy.materialization_mode === 'grouped_by_parent'
+            && (Object.values(dispositionEvidence).some(lane => lane?.valid && lane.artifact?.summary.follow_up_pending_count)
+                || [...readTaskQueueEntries(repoRoot).values()].some(row => row.taskId.startsWith(input.taskId + '-F')
+                    && row.notes?.includes('review_follow_up_lane_binding='))),
         reviewArtifacts,
         receiptReviewTrustSummary,
         reviewGateTrustSummary

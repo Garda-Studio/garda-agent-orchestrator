@@ -1,3 +1,9 @@
+import { readGroupedCompletionForCloseout } from '../../../../gates/review/review-follow-up-lineage';
+import {
+    GROUPED_COMPLETION_QUEUE_STATUS, GROUPED_PUBLICATION_AUTHORIZED_EVENT,
+    readFreshGroupedCompletion, type GroupedCompletionEvidence
+} from '../../../../gates/completion/grouped-completion-evidence';
+import { appendMandatoryTaskEvent, appendMandatoryTaskEventAsync } from '../../../../gate-runtime/task-events';
 import { TASK_QUEUE_FILENAME } from '../../../../core/orchestration-constants';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -43,13 +49,16 @@ import {
     buildTaskAuditSummary,
     synchronizeFinalCloseoutArtifacts
 } from '../../../../gates/task-audit/task-audit-summary';
-import { runFinalCloseoutMaintenance } from '../../../../gates/task-audit/task-audit-summary-closeout-sync';
+import { runFinalCloseoutMaintenance, synchronizeFinalCloseoutLedger } from '../../../../gates/task-audit/task-audit-summary-closeout-sync';
+import { readCommittedGroupedCloseoutReport, readGroupedCloseoutReport } from '../../../../gates/task-audit/grouped-closeout-report';
 import { withFilesystemLock } from '../../../../gate-runtime/task-events-locking';
 import { reconcileTimelineSummaryForTask } from '../../../../gate-runtime/timeline-summary';
 import {
     getTaskQueueStatusSyncError,
     readTaskQueueStatus,
+    restoreTaskQueueStatusAfterFailedCloseout,
     syncTaskQueueStatusDetailed,
+    withTaskQueueStatusSyncLock,
     type TaskQueueStatusSyncResult
 } from '../task/task-queue-sync';
 import type { TimelineEventEntry } from '../../../../gates/completion/completion-evidence';
@@ -61,6 +70,7 @@ interface CompletionEventDetails {
     preflight_path: unknown;
     timeline_path: unknown;
     violations: unknown;
+    grouped_completion_evidence?: GroupedCompletionEvidence;
 }
 
 type CompletionFinalizationStep =
@@ -126,6 +136,7 @@ export interface ReconcileSuccessfulCompletionFinalizationOptions {
     preflightPath: string;
     completionEventDetails: CompletionEventDetails;
     previousStatusHint?: string;
+    groupedCompletionEventSha256?: string;
     assertRecoveryBindings?: (expectedEvents: readonly CloseoutRecoveryEventSignature[]) => void;
 }
 
@@ -137,6 +148,10 @@ function buildCompletionGateRerunCommand(repoRoot: string, taskId: string, prefl
     const cliPrefix = isOrchestratorSourceCheckout(repoRoot)
         ? getSourceCliCommand()
         : getBundleCliCommand(resolveBundleName());
+    const eventsRoot = joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events'));
+    if (readGroupedCompletionForCloseout(eventsRoot, taskId)) {
+        return `${cliPrefix} gate task-audit-summary --task-id ${quotePowerShellCliValue(taskId)} --repo-root ${quotePowerShellCliValue(path.resolve(repoRoot))}`;
+    }
     return [
         `${cliPrefix} gate completion-gate`,
         `--repo-root ${quotePowerShellCliValue(path.resolve(repoRoot))}`,
@@ -818,7 +833,8 @@ function materializeFinalCloseoutArtifactsForCompletionGate(options: {
     eventsRoot: string;
     reviewsRoot: string;
     assertRecoveryBindings?: () => void;
-}): void {
+    deferHistoryLedger?: boolean;
+}) {
     const summary = buildTaskAuditSummary({
         taskId: options.taskId,
         repoRoot: options.repoRoot,
@@ -827,7 +843,7 @@ function materializeFinalCloseoutArtifactsForCompletionGate(options: {
         ignoreActiveCompletionFinalizationLock: true
     });
     options.assertRecoveryBindings?.();
-    synchronizeFinalCloseoutArtifacts(summary, { deferTerminalCleanup: true });
+    synchronizeFinalCloseoutArtifacts(summary, { deferTerminalCleanup: true, deferHistoryLedger: options.deferHistoryLedger });
     const finalCloseout = summary.final_closeout;
     const requiredArtifactPaths = [
         finalCloseout.artifact_paths.json,
@@ -851,6 +867,7 @@ function materializeFinalCloseoutArtifactsForCompletionGate(options: {
             summary
         );
     }
+    return finalCloseout;
 }
 
 function formatRollbackEventSignature(signature: RollbackEventSignature): string {
@@ -957,6 +974,72 @@ function buildFinalizationRepairMessage(
     ].join(' ');
 }
 
+/** Restore only the matching append, preserving concurrent aggregate events from other tasks. */
+export function prepareTaskEventAppendRollback(eventsRoot: string, taskId: string, eventType: string, details: Record<string, unknown>) {
+    const timelineSnapshot = captureFileSnapshot(path.join(eventsRoot, taskId + '.jsonl'));
+    const aggregateSnapshot = captureFileSnapshot(path.join(eventsRoot, 'all-tasks.jsonl'));
+    const signature = buildRollbackEventSignature(eventType, details);
+    return {
+        signature,
+        restore() {
+            if (readCurrentSnapshotContent(timelineSnapshot) === (timelineSnapshot.content || '')) return;
+            const result = rollbackTaskEventArtifacts({ taskEventsRoot: eventsRoot, taskId, timelineSnapshot, aggregateSnapshot,
+                expectedRollbackEventSequences: [[signature]] });
+            if (result.errors.length) throw new Error(result.errors.join(' '));
+        }
+    };
+}
+
+/** Called under the completion-finalization lock for the first check and for resumed validation. */
+export async function authorizeGroupedFollowUpPublication(
+    repoRoot: string, taskId: string, verifyRecovery?: () => void
+): Promise<void> {
+    const candidate = readFreshGroupedCompletion(repoRoot, taskId, { allowPendingAuthorization: true });
+    if (!candidate) throw new Error('Grouped completion evidence changed before the PASS could be authenticated.');
+    if (candidate.authorized) return;
+    if (candidate.recoveryVerificationRequired && !verifyRecovery) {
+        throw new Error('Interrupted grouped completion requires its original closeout recovery verification. Restart the coherent task cycle.');
+    }
+    const checkCurrent = () => {
+        if (readFreshGroupedCompletion(repoRoot, taskId, { allowPendingAuthorization: true })?.eventSha256 !== candidate.eventSha256
+            || readTaskQueueStatus(repoRoot, taskId) !== GROUPED_COMPLETION_QUEUE_STATUS) {
+            throw new Error('Grouped completion evidence or its IN_REVIEW queue state changed before publication authorization.');
+        }
+    };
+    checkCurrent();
+    const eventsRoot = joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events'));
+    const summary = buildTaskAuditSummary({ repoRoot, taskId, eventsRoot,
+        reviewsRoot: joinOrchestratorPath(repoRoot, path.join('runtime', 'reviews')), ignoreActiveCompletionFinalizationLock: true });
+    verifyRecovery?.();
+    if (summary.status !== 'PASS' && !(summary.blockers.length === 1
+        && summary.blockers[0].gate === 'materialize-review-follow-up-tasks')) {
+        throw buildCloseoutFailure('Completion audit failed before grouped publication: ' + summary.final_report_contract.blocker, summary);
+    }
+    await appendMandatoryTaskEventAsync(joinOrchestratorPath(repoRoot, ''), taskId, GROUPED_PUBLICATION_AUTHORIZED_EVENT, 'PASS',
+        'Canonical prepublication audit passed for grouped review follow-up.', {
+            task_id: taskId, completion_event_sha256: candidate.eventSha256,
+            queue_status_before: GROUPED_COMPLETION_QUEUE_STATUS
+        }, { actor: 'gate', validateBeforeCanonicalAppend: checkCurrent });
+}
+
+/** Record a provisional PASS for the audit, then authorize publication after all checks pass. */
+export async function recordCompletionBeforeGroupedPublication(options: ReconcileSuccessfulCompletionFinalizationOptions): Promise<void> {
+    const { repoRoot, taskId, completionEventDetails } = options;
+    const eventsRoot = joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events'));
+    const details = { ...completionEventDetails, grouped_follow_up_closeout: true,
+        grouped_recovery_verification_required: Boolean(options.assertRecoveryBindings) };
+    const append = prepareTaskEventAppendRollback(eventsRoot, taskId, 'COMPLETION_GATE_PASSED', details);
+    try {
+        await emitMandatoryCompletionGateEventAsync(joinOrchestratorPath(repoRoot, ''), taskId, true, details);
+        await authorizeGroupedFollowUpPublication(repoRoot, taskId,
+            options.assertRecoveryBindings ? () => options.assertRecoveryBindings?.([append.signature]) : undefined);
+    } catch (error) {
+        if (readFreshGroupedCompletion(repoRoot, taskId)) return;
+        append.restore();
+        throw error;
+    }
+}
+
 export async function reconcileSuccessfulCompletionFinalizationAsync(
     options: ReconcileSuccessfulCompletionFinalizationOptions
 ): Promise<CompletionFinalizationResult> {
@@ -986,11 +1069,46 @@ export async function reconcileSuccessfulCompletionFinalizationAsync(
         options.previousStatusHint
     );
 
-    const syncResult = syncTaskQueueStatusDetailed(repoRoot, taskId, 'DONE');
+    const assertGroupedCompletionCurrent = () => {
+        if (options.groupedCompletionEventSha256
+            && readFreshGroupedCompletion(repoRoot, taskId)?.eventSha256 !== options.groupedCompletionEventSha256) {
+            throw new Error('Grouped completion evidence changed before finalizing DONE.');
+        }
+    };
+    const groupedCompletion = options.groupedCompletionEventSha256;
+    let groupedReport: ReturnType<typeof readGroupedCloseoutReport> | undefined;
+    const syncResult = groupedCompletion
+        ? withTaskQueueStatusSyncLock<TaskQueueStatusSyncResult>(taskPath, message => { throw new Error(message); }, () => {
+            assertGroupedCompletionCurrent();
+            const lockedQueueStatus = readTaskQueueStatus(repoRoot, taskId);
+            if (lockedQueueStatus !== GROUPED_COMPLETION_QUEUE_STATUS
+                && !(lockedQueueStatus === 'DONE' && queueStatusBefore === 'DONE')) {
+                throw new Error('Grouped closeout could not advance the current queue status: ' + (lockedQueueStatus || 'missing'));
+            }
+            try {
+                if (statusDoneRecorded) {
+                    groupedReport = readCommittedGroupedCloseoutReport(reviewsRoot, timelinePath, taskId, groupedCompletion);
+                } else {
+                    const canonicalReport = materializeFinalCloseoutArtifactsForCompletionGate({
+                        repoRoot, taskId, eventsRoot: taskEventsRoot, reviewsRoot,
+                        assertRecoveryBindings: assertGroupedCompletionCurrent, deferHistoryLedger: true
+                    });
+                    groupedReport = readGroupedCloseoutReport(reviewsRoot, taskId, groupedCompletion, canonicalReport);
+                }
+                return syncTaskQueueStatusDetailed(repoRoot, taskId, 'DONE');
+            } catch (error) {
+                const rollbackErrors = restoreSnapshots(snapshots.slice(3));
+                if (!statusDoneRecorded && queueStatusBefore === 'DONE') {
+                    rollbackErrors.push(...restoreTaskQueueStatusAfterFailedCloseout(repoRoot, taskId, GROUPED_COMPLETION_QUEUE_STATUS));
+                }
+                if (rollbackErrors.length) throw new AggregateError([error, ...rollbackErrors], 'Grouped report preparation and rollback failed.');
+                throw error;
+            }
+        })
+        : syncTaskQueueStatusDetailed(repoRoot, taskId, 'DONE');
     if (!isSuccessfulTaskQueueSync(syncResult)) {
-        const rollbackErrors = syncResult.outcome === 'write_failed'
-            ? restoreSnapshots([snapshots[0]])
-            : [];
+        const rollbackErrors = groupedCompletion ? restoreSnapshots(snapshots.slice(3))
+            : syncResult.outcome === 'write_failed' ? restoreSnapshots([snapshots[0]]) : [];
         const restoredEvents = collectOrderedTimelineEvents(timelinePath, []);
         const restoredLatestStatusTransition = getLatestStatusTransition(restoredEvents);
         const restoredLatestCurrentCycleStatusTransition = getLatestCurrentCycleStatusTransition(restoredEvents);
@@ -1027,7 +1145,28 @@ export async function reconcileSuccessfulCompletionFinalizationAsync(
     try {
         if (!statusDoneRecorded) {
             pendingFinalizationStep = 'STATUS_CHANGED';
-            await emitMandatoryStatusChangedEventAsync(orchestratorRoot, taskId, previousStatusForDoneTransition, 'DONE');
+            if (groupedReport && groupedCompletion) {
+                const binding = groupedReport.binding;
+                appendMandatoryTaskEvent(orchestratorRoot, taskId, 'STATUS_CHANGED', 'INFO',
+                    'Task status changed: IN_REVIEW → DONE.', {
+                        previous_status: GROUPED_COMPLETION_QUEUE_STATUS, new_status: 'DONE', grouped_closeout: binding
+                    }, {
+                        actor: 'orchestrator',
+                        withCanonicalAppend: append => withTaskQueueStatusSyncLock(taskPath, message => { throw new Error(message); }, append),
+                        validateBeforeCanonicalAppend() {
+                            assertGroupedCompletionCurrent();
+                            if (readTaskQueueStatus(repoRoot, taskId) !== 'DONE') {
+                                throw new Error('Grouped task queue status changed before recording DONE.');
+                            }
+                            const current = readGroupedCloseoutReport(reviewsRoot, taskId, groupedCompletion);
+                            if (JSON.stringify(current.binding) !== JSON.stringify(binding)) {
+                                throw new Error('Grouped closeout report changed before recording DONE.');
+                            }
+                        }
+                    });
+            } else {
+                await emitMandatoryStatusChangedEventAsync(orchestratorRoot, taskId, previousStatusForDoneTransition, 'DONE');
+            }
             statusEventRecorded = true;
         }
         if (!completionPassRecorded) {
@@ -1041,16 +1180,22 @@ export async function reconcileSuccessfulCompletionFinalizationAsync(
             await cleanupCompactAtTaskBoundary(repoRoot, taskId, { validationOutput: false });
         }
         pendingFinalizationStep = 'FINAL_CLOSEOUT';
-        materializeFinalCloseoutArtifactsForCompletionGate({
-            repoRoot,
-            taskId,
-            eventsRoot: taskEventsRoot,
-            reviewsRoot,
-            assertRecoveryBindings: options.assertRecoveryBindings ? () => options.assertRecoveryBindings?.(
-                resolveAllowedRollbackEventSequences('FINAL_CLOSEOUT', statusDoneRecorded, completionPassRecorded,
-                    statusEventRecorded, completionEventRecorded, previousStatusForDoneTransition, options.completionEventDetails)[0]
-            ) : undefined
-        });
+        if (groupedReport && groupedCompletion) {
+            assertGroupedCompletionCurrent();
+            const summary = buildTaskAuditSummary({ repoRoot, taskId, eventsRoot: taskEventsRoot, reviewsRoot,
+                ignoreActiveCompletionFinalizationLock: true });
+            if (summary.status !== 'PASS') throw buildCloseoutFailure('Grouped terminal audit failed after report preparation.', summary);
+            const committed = readCommittedGroupedCloseoutReport(reviewsRoot, timelinePath, taskId, groupedCompletion);
+            synchronizeFinalCloseoutLedger({ ...summary, final_closeout: committed.artifact });
+        } else {
+            materializeFinalCloseoutArtifactsForCompletionGate({
+                repoRoot, taskId, eventsRoot: taskEventsRoot, reviewsRoot,
+                assertRecoveryBindings: options.assertRecoveryBindings ? () => options.assertRecoveryBindings?.(
+                    resolveAllowedRollbackEventSequences('FINAL_CLOSEOUT', statusDoneRecorded, completionPassRecorded,
+                        statusEventRecorded, completionEventRecorded, previousStatusForDoneTransition, options.completionEventDetails)[0]
+                ) : undefined
+            });
+        }
         // Ephemeral output is not gate evidence. Delete before parent auto-close,
         // whose transaction owns its own rollback and must remain the last step.
         if (!options.assertRecoveryBindings) {
@@ -1065,6 +1210,18 @@ export async function reconcileSuccessfulCompletionFinalizationAsync(
         });
         pendingFinalizationStep = null;
     } catch (error: unknown) {
+        let committedGroupedReport = false;
+        if (groupedCompletion) {
+            try {
+                readCommittedGroupedCloseoutReport(reviewsRoot, timelinePath, taskId, groupedCompletion);
+                committedGroupedReport = true;
+            } catch { /* An uncommitted report still follows ordinary rollback. */ }
+        }
+        if (committedGroupedReport) {
+            const reason = error instanceof Error ? error.message : String(error);
+            throw new Error('Grouped report and DONE are committed. Retry task-audit-summary to reconcile the ledger and maintenance. ' + reason,
+                { cause: error });
+        }
         const taskEventRollbackResult = rollbackTaskEventArtifacts({
             taskEventsRoot,
             taskId,
@@ -1076,14 +1233,22 @@ export async function reconcileSuccessfulCompletionFinalizationAsync(
                 completionPassRecorded,
                 statusEventRecorded,
                 completionEventRecorded,
-                previousStatusForDoneTransition,
+                groupedCompletion ? GROUPED_COMPLETION_QUEUE_STATUS : previousStatusForDoneTransition,
                 options.completionEventDetails
             )
         });
+        const groupedRollbackStatus = options.groupedCompletionEventSha256
+            ? syncResult.outcome === 'updated' ? syncResult.previous_status
+                : !statusDoneRecorded && syncResult.previous_status === 'DONE' ? GROUPED_COMPLETION_QUEUE_STATUS : null
+            : null;
         const queueRollbackErrors = taskEventRollbackResult.timeline_restored
-            ? restoreSnapshots([snapshots[0]])
+            ? options.groupedCompletionEventSha256
+                ? groupedRollbackStatus ? restoreTaskQueueStatusAfterFailedCloseout(repoRoot, taskId, groupedRollbackStatus) : []
+                : restoreSnapshots([snapshots[0]])
             : [];
-        const finalCloseoutRollbackErrors = restoreSnapshots(snapshots.slice(3));
+        const finalCloseoutRollbackErrors = !groupedCompletion
+            || (taskEventRollbackResult.timeline_restored && queueRollbackErrors.length === 0)
+            ? restoreSnapshots(snapshots.slice(3)) : [];
         const rollbackErrors = [
             ...taskEventRollbackResult.errors,
             ...queueRollbackErrors,

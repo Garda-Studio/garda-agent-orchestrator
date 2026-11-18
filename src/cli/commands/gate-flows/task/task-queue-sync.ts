@@ -126,6 +126,28 @@ export function withTaskQueueStatusSyncLock<T>(
     return withTaskQueueTransaction(taskPath, onLockFailure, operation);
 }
 
+/** Restore only the status changed by the failed closeout, under the same queue lock. */
+export function restoreTaskQueueStatusAfterFailedCloseout(
+    repoRoot: string, taskId: string, previousStatus: string
+): string[] {
+    const taskPath = path.join(repoRoot, TASK_QUEUE_FILENAME);
+    return withTaskQueueStatusSyncLock(taskPath, message => [message], () => {
+        const originalContent = fs.readFileSync(taskPath, 'utf8');
+        const targetRows = readTaskQueueStatusRows(originalContent).filter(row => row.taskId === taskId);
+        if (targetRows.length !== 1 || readTaskQueueStatusToken(targetRows[0].status) !== 'DONE') {
+            return ['TASK.md target status changed during finalization; preserve the current queue.'];
+        }
+        const row = targetRows[0];
+        const changedLine = replaceTaskMdTableCell(row.rawLine, 1, formatTaskQueueStatusCell(row.cells[1].raw, previousStatus));
+        if (!changedLine) return ['Could not restore the target TASK.md status.'];
+        const newline = originalContent.includes('\r\n') ? '\r\n' : '\n';
+        const lines = originalContent.split(/\r?\n/u);
+        lines[row.lineIndex] = changedLine;
+        writeTaskQueueFile(taskPath, lines.join(newline));
+        return [];
+    });
+}
+
 export function syncTaskQueueStatusDetailed(repoRoot: string, taskId: string, nextStatus: string): TaskQueueStatusSyncResult {
     const taskPath = path.join(repoRoot, TASK_QUEUE_FILENAME);
     const statusContract = buildTaskQueueStatusContract(taskId);

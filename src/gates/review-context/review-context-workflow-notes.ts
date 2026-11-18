@@ -4,7 +4,7 @@ import { isPlainRecord } from '../../core/records';
 import { inspectTaskEventFile } from '../../gate-runtime/timeline/task-events-integrity';
 import * as repairSchemas from '../full-suite/full-suite-repair-contracts';
 import { normalizeReviewReceiptEvidenceFields } from '../review/review-evidence-contract';
-import { followUpArtifactMatchesCurrentTaskQueue } from '../review/review-follow-up-queue';
+import { publishedFollowUpArtifactMatchesCurrentTaskQueue } from '../review/review-follow-up-queue';
 import { validateHistoricalReviewRecordedTelemetryEventMatch } from '../review-reuse/review-reuse-telemetry';
 import { pathsEqual } from '../review-reuse/review-reuse-telemetry-normalization';
 import { isPathRealpathInsideRoot, joinOrchestratorPath, resolvePathInsideRepo } from '../shared/path-utils';
@@ -123,7 +123,7 @@ function isMaterializedNote(repoRoot: string, taskId: string, childIds: string[]
             verifyReceiptSnapshot: true
         });
         if (!telemetry.matched) continue;
-        if (followUpArtifactMatchesCurrentTaskQueue({
+        if (publishedFollowUpArtifactMatchesCurrentTaskQueue({
             artifact, dispositionArtifact: disposition, dispositionArtifactSha256: dispositionHash,
             repoRoot, taskId, reviewType, expectedFollowUpCount: count, materializationMode: mode,
             followUpArtifactPath: path.resolve(repoRoot, artifactPath)

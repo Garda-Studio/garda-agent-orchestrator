@@ -53,7 +53,6 @@ import { resolveCompiledReviewDependencyGraphFromPreflight } from '../../core/re
 import { joinOrchestratorPath } from '../shared/helpers';
 import {
     findUnmaterializedLaneRecoveryCandidates,
-    hasCurrentGroupedFollowUpChild,
     readMatchingReviewFollowUpBlockedAttempt
 } from '../review/review-follow-up-attempt-binding';
 
@@ -364,7 +363,7 @@ function buildReviewAuthorshipAttestationDefaults(
     }));
 }
 
-function resolveGroupedFollowUpDecisionRoute(
+function resolveRecordedOutOfScopeFollowUpRoute(
     options: PostReviewLifecycleStateOptions,
     authorshipDefaults: Record<string, boolean>
 ): PostReviewRoute | null {
@@ -377,7 +376,7 @@ function resolveGroupedFollowUpDecisionRoute(
             commands: [buildCommand('Materialize recorded failure follow-up',
                 `${options.cliPrefix} gate materialize-review-follow-up-tasks --task-id "${options.taskId}" --review-type recorded-out-of-scope --repo-root "."`)] };
     }
-    return resolveGroupedFollowUpMaterializationRoute(options, allRequiredReviewLanesSatisfied);
+    return null;
 }
 
 function groupedFollowUpLanePathsAreStandard(
@@ -478,8 +477,7 @@ function resolveRepeatedGroupedFollowUpFailureRoute(
 }
 
 /**
- * Grouped follow-up materialization happens once, after every required lane is
- * complete. When several lanes still hold unmaterialized deferred items, one
+ * After completion passes, grouped follow-up materialization publishes once. When several lanes still hold unmaterialized deferred items, one
  * command binds all of them to the same grouped child, so a cycle that mixes
  * fresh and reused lanes cannot dead-end between lane-by-lane updates. A command
  * that already failed against unchanged inputs is not prescribed again.
@@ -493,7 +491,7 @@ export function resolveGroupedFollowUpMaterializationRoute(
             candidate.reviewFollowUpMaterializationMode === 'grouped_by_parent'
             && candidate.ready
             && candidate.reviewFindingsDisposition
-            && candidate.reviewFindingsDisposition.counts_by_action.create_follow_up > 0
+            && (candidate.reviewFindingsDisposition.counts_by_action.create_follow_up > 0 || candidate.previouslyBoundGroupedLane)
             && !candidate.reviewFindingsFollowUpSatisfied
         ))
         : [];
@@ -503,12 +501,7 @@ export function resolveGroupedFollowUpMaterializationRoute(
     }
     const reviewTypes = [...new Set(pendingStates.map((candidate) => candidate.reviewType))].sort();
     const standardLanePaths = pendingStates.every((candidate) => groupedFollowUpLanePathsAreStandard(options, candidate));
-    // Several lanes always use the batch form. A single lane uses it too when a
-    // current-group child already exists, so that refusals of extending it can be
-    // recorded and recovered; first publication keeps the plain single-lane form.
-    const batchForm = pendingStates.length > 1 || (standardLanePaths && hasCurrentGroupedFollowUpChild({
-        repoRoot: options.repoRoot, reviewsRoot: options.reviewsRoot, taskId: options.taskId
-    }));
+    const batchForm = standardLanePaths || pendingStates.length > 1;
     // Only the standard batch command is ever recorded as refused, so only the
     // batch prescription can be stopped by a recorded refusal.
     const repeatedFailureRoute = batchForm && standardLanePaths
@@ -543,7 +536,7 @@ export function resolveGroupedFollowUpMaterializationRoute(
             reason:
                 `All currently required review lanes are complete. Add ${followUpCount} deferred item(s) from ` +
                 `${formatReviewTypeList(reviewTypes)} to the snapshot-bound grouped ` +
-                'child in one step before required-review closeout.',
+                'child in one step before publishing the final report.',
             commands: [buildCommand(
                 'Update grouped review follow-up task for all pending lanes',
                 `${options.cliPrefix} gate materialize-review-follow-up-tasks ` +
@@ -619,7 +612,7 @@ export function resolvePostReviewLifecycleDecisionRouteFromState(
         resolveDownstreamDependencyRebindRoute: () => resolveDownstreamDependencyRebindDecisionRoute(options),
         resolveStaleUpstreamRecoveryRoute: () => resolveStaleUpstreamRecoveryDecisionRoute(options),
         resolveStaleContextRecoveryRoute: () => resolveStaleContextRecoveryDecisionRoute(options),
-        resolveGroupedFollowUpRoute: () => resolveGroupedFollowUpDecisionRoute(options, getAuthorshipDefaults()),
+        resolveGroupedFollowUpRoute: () => resolveRecordedOutOfScopeFollowUpRoute(options, getAuthorshipDefaults()),
         resolveCloseoutRoute: () => resolveCloseoutDecisionRoute(options, getAuthorshipDefaults())
     });
     if (!route) {
@@ -654,7 +647,7 @@ export function resolveGroupedReviewFollowUpRoute(options: {
         title: `Add '${options.reviewType}' deferred items to the grouped follow-up task.`,
         reason:
             `All currently required review lanes are complete. Add ${options.followUpCount} ` +
-            `'${options.reviewType}' deferred item(s) to the snapshot-bound grouped child before required-review closeout.`,
+            `'${options.reviewType}' deferred item(s) to the snapshot-bound grouped child before publishing the final report.`,
         commands: [options.updateCommand]
     };
 }

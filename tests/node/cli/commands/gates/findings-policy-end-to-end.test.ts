@@ -1,14 +1,20 @@
+import { resolveNextStep } from '../../../gates/next-step/next-step-test-support';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { writeBudgetOutputFilters } from '../gate-test-helpers';
+import { runGit, writeBalancedProfilesConfig, writeBudgetOutputFilters } from '../gate-test-helpers';
 import { describe, it } from 'node:test';
 
 import { runDocImpactGateCommand, runRequiredReviewsCheckCommand } from '../../../../../src/cli/commands/gates';
-import { syncTaskQueueStatusDetailed } from '../../../../../src/cli/commands/gate-flows/task/task-queue-sync';
+import { readTaskQueueStatus, syncTaskQueueStatusDetailed } from '../../../../../src/cli/commands/gate-flows/task/task-queue-sync';
 import { runTaskAuditSummaryCommand } from '../../../../../src/cli/commands/gate-flows/task/task-summary-flow';
+import { resolveTaskQueueTransactionLockPath } from '../../../../../src/core/task-queue/task-queue-repository';
+import { formatActiveTaskQueueTable } from '../../../../../src/core/task-md-table';
+import { buildReviewContext } from '../../../../../src/gates/review-context/build-review-context';
 import { buildTaskAuditSummary } from '../../../../../src/gates/task-audit/task-audit-summary';
+import { resolveTaskHistoryLedgerPath } from '../../../../../src/gate-runtime/task-history-ledger';
 import { materializeReviewFindingsFollowUpTasks } from '../../../../../src/gates/review/review-findings-follow-up-tasks';
 import { classifyReviewRemediationDelta } from '../../../../../src/gates/review-remediation/review-remediation-delta';
 import {
@@ -39,12 +45,15 @@ import {
     seedPromptBoundReviewFixture
 } from './review-launch/gates-command-review-launch-fixtures';
 
-async function launchAuthenticatedReviewer(fixture: Awaited<ReturnType<typeof seedPromptBoundReviewFixture>>): Promise<void> {
+async function launchAuthenticatedReviewer(
+    fixture: Awaited<ReturnType<typeof seedPromptBoundReviewFixture>>, finishReviewWork?: () => void
+): Promise<void> {
     const providerInvocationId = `e2e-${fixture.reviewerIdentity.replace(/[^a-z0-9]+/giu, '-')}`;
     await prepareReviewerLaunchForTest({
         repoRoot: path.resolve(fixture.reviewsRoot, '..', '..', '..'),
         taskId: path.basename(fixture.preflightPath, '-preflight.json'),
         reviewerIdentity: fixture.reviewerIdentity,
+        reviewType: fixture.reviewType,
         launchArtifactPath: fixture.launchArtifactPath
     });
     const repoRoot = path.resolve(fixture.reviewsRoot, '..', '..', '..');
@@ -53,14 +62,16 @@ async function launchAuthenticatedReviewer(fixture: Awaited<ReturnType<typeof se
         repoRoot,
         taskId,
         reviewerIdentity: fixture.reviewerIdentity,
+        reviewType: fixture.reviewType,
         launchArtifactPath: fixture.launchArtifactPath,
         providerInvocationId,
         attestationSource: 'multi_agent_v1.spawn_agent'
     });
+    finishReviewWork?.();
     const completed = await runCliWithCapturedOutput([
         'gate', 'complete-reviewer-launch',
         '--task-id', taskId,
-        '--review-type', 'code',
+        '--review-type', fixture.reviewType,
         '--repo-root', repoRoot,
         '--reviewer-execution-mode', 'delegated_subagent',
         '--reviewer-identity', fixture.reviewerIdentity,
@@ -74,20 +85,44 @@ async function launchAuthenticatedReviewer(fixture: Awaited<ReturnType<typeof se
     assert.equal(completed.exitCode, 0, completed.errors.join('\n'));
 }
 
-function reviewOutputPath(repoRoot: string, taskId: string): string {
+function reviewOutputPath(repoRoot: string, taskId: string, reviewType = 'code'): string {
     const outputPath = path.join(
-        repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp', 'reviews', taskId, 'code', 'review-output.json'
+        repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp', 'reviews', taskId, reviewType, 'review-output.json'
     );
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
     return outputPath;
 }
 
 describe('findings policy end-to-end lifecycle', () => {
-    it('completes authenticated empty-findings ingestion through final audit', async () => {
+    for (const [scenario, title] of [
+        ['clean', 'completes authenticated empty-findings ingestion through final audit'],
+        ['deferred', 'publishes grouped deferred findings only after completion and lists the child in the final report'],
+        ['ledger-failure', 'keeps committed DONE and report on a ledger write failure and preserves them through native human-commit'],
+        ['alternate-completion', 'refuses a grouped completion with alternate compile evidence without writing lifecycle state']
+    ]) it(title, async (context) => {
+        const deferred = scenario !== 'clean';
         const repoRoot = createTempRepo();
         const taskId = 'T-979-44-clean-e2e';
         try {
-            const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
+            if (deferred) fs.appendFileSync(path.join(repoRoot, '.gitignore'), '\nTASK.md\ngarda-agent-orchestrator/runtime/\n');
+            const multiLane = scenario === 'deferred';
+            if (multiLane) {
+                const profilesPath = writeBalancedProfilesConfig(repoRoot);
+                const profiles = JSON.parse(fs.readFileSync(profilesPath, 'utf8')) as {
+                    built_in_profiles: { balanced: { review_policy: Record<string, boolean | string> } };
+                };
+                profiles.built_in_profiles.balanced.review_policy.refactor = true;
+                fs.writeFileSync(profilesPath, JSON.stringify(profiles, null, 2) + '\n');
+                const skillPath = path.join(getOrchestratorRoot(repoRoot), 'live', 'skills', 'refactor-review', 'SKILL.md');
+                fs.mkdirSync(path.dirname(skillPath), { recursive: true });
+                fs.writeFileSync(skillPath, '# Refactor review\n\nFixture review skill entrypoint.\n');
+                fs.appendFileSync(path.join(repoRoot, '.gitignore'), 'garda-agent-orchestrator/live/skills/refactor-review/\n');
+            }
+            const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId, requireRefactorReview: multiLane });
+            if (multiLane) {
+                const preflight = JSON.parse(fs.readFileSync(fixture.preflightPath, 'utf8')) as { required_reviews: Record<string, boolean> };
+                assert.equal(preflight.required_reviews.refactor, true, JSON.stringify(preflight.required_reviews));
+            }
             const orchestratorRoot = getOrchestratorRoot(repoRoot);
             appendTaskEvent(orchestratorRoot, taskId, 'IMPLEMENTATION_STARTED', 'INFO', 'E2E fixture implementation started.', {});
             writeCompilePassEvidence(repoRoot, taskId, fixture.preflightPath);
@@ -107,7 +142,14 @@ describe('findings policy end-to-end lifecycle', () => {
                 reviewer_fallback_reason: null,
                 delegation_used: true
             });
-            attestReviewerInvocationForTest({
+            if (deferred) {
+                context.mock.timers.enable({ apis: ['Date'], now: Date.now() - 12_000 });
+                try {
+                    await launchAuthenticatedReviewer(fixture, () => context.mock.timers.tick(12_000));
+                } finally {
+                    context.mock.timers.reset();
+                }
+            } else attestReviewerInvocationForTest({
                 repoRoot,
                 taskId,
                 reviewType: 'code',
@@ -115,11 +157,14 @@ describe('findings policy end-to-end lifecycle', () => {
                 reviewerIdentity: fixture.reviewerIdentity
             });
             const outputPath = reviewOutputPath(repoRoot, taskId);
-            fs.writeFileSync(
-                outputPath,
-                `${JSON.stringify(buildNoFindingsJsonReviewReport(fixture.reviewContextPath, taskId), null, 2)}\n`,
-                'utf8'
-            );
+            const report = deferred ? buildFailedJsonReviewReport(fixture.reviewContextPath, taskId)
+                : buildNoFindingsJsonReviewReport(fixture.reviewContextPath, taskId);
+            if (deferred) {
+                const findings = report.findings as Record<string, unknown[]>;
+                findings.low = findings.high;
+                findings.high = [];
+            }
+            fs.writeFileSync(outputPath, JSON.stringify(report, null, 2) + '\n');
             const recorded = await runCliWithCapturedOutput([
                 'gate', 'record-review-result',
                 '--task-id', taskId,
@@ -132,12 +177,55 @@ describe('findings policy end-to-end lifecycle', () => {
             ], { cwd: repoRoot });
             assert.equal(recorded.exitCode, 0, recorded.errors.join('\n'));
 
+            if (multiLane) {
+                const reviewType = 'refactor';
+                const reviewerIdentity = 'agent:' + taskId + '-refactor';
+                const reviewContextPath = path.join(fixture.reviewsRoot, taskId + '-refactor-review-context.json');
+                appendTaskEvent(orchestratorRoot, taskId, 'REVIEW_PHASE_STARTED', 'INFO', 'E2E fixture started refactor review.', {
+                    review_type: reviewType
+                });
+                appendTaskEvent(orchestratorRoot, taskId, 'SKILL_SELECTED', 'INFO', 'E2E fixture selected refactor review skill.', {
+                    skill_id: 'refactor-review'
+                });
+                appendTaskEvent(orchestratorRoot, taskId, 'SKILL_REFERENCE_LOADED', 'INFO', 'E2E fixture loaded refactor review skill.', {
+                    reference_path: '/live/skills/refactor-review/SKILL.md'
+                });
+                buildReviewContext({ repoRoot, reviewType, depth: 2, preflightPath: fixture.preflightPath,
+                    tokenEconomyConfigPath: path.join(orchestratorRoot, 'live', 'config', 'token-economy.json'),
+                    outputPath: reviewContextPath, scopedDiffMetadataPath: path.join(fixture.reviewsRoot, taskId + '-refactor-scoped.json') });
+                const routing = await runCliWithCapturedOutput(['gate', 'record-review-routing', '--task-id', taskId,
+                    '--review-type', reviewType, '--repo-root', repoRoot,
+                    '--reviewer-execution-mode', 'delegated_subagent', '--reviewer-identity', reviewerIdentity], { cwd: repoRoot });
+                assert.equal(routing.exitCode, 0, routing.errors.join('\n'));
+                const refactorOutput = reviewOutputPath(repoRoot, taskId, reviewType);
+                context.mock.timers.enable({ apis: ['Date'], now: Date.now() - 12_000 });
+                try {
+                    await launchAuthenticatedReviewer({
+                        ...fixture, reviewType, reviewerIdentity, reviewContextPath,
+                        launchArtifactPath: path.join(path.dirname(refactorOutput), 'reviewer-launch.json')
+                    }, () => context.mock.timers.tick(12_000));
+                } finally {
+                    context.mock.timers.reset();
+                }
+                const refactorReport = buildFailedJsonReviewReport(reviewContextPath, taskId, reviewType);
+                const findings = refactorReport.findings as Record<string, unknown[]>;
+                findings.low = findings.high;
+                findings.high = [];
+                fs.writeFileSync(refactorOutput, JSON.stringify(refactorReport, null, 2) + '\n');
+                const recordedRefactor = await runCliWithCapturedOutput(['gate', 'record-review-result',
+                    '--task-id', taskId, '--review-type', reviewType, '--preflight-path', fixture.preflightPath,
+                    '--review-output-path', refactorOutput, '--repo-root', repoRoot, '--reviewer-execution-mode',
+                    'delegated_subagent', '--reviewer-identity', reviewerIdentity], { cwd: repoRoot });
+                assert.equal(recordedRefactor.exitCode, 0, [...recordedRefactor.errors, ...recordedRefactor.logs].join('\n'));
+            }
+
             const reviewGate = runRequiredReviewsCheckCommand({
                 repoRoot,
                 taskId,
                 preflightPath: fixture.preflightPath,
                 codeReviewVerdict: 'REVIEW PASSED',
-                reviewAuthorshipAttestationJson: '{"code":true}',
+                ...(multiLane ? { refactorReviewVerdict: 'REFACTOR REVIEW PASSED' } : {}),
+                reviewAuthorshipAttestationJson: multiLane ? '{"code":true,"refactor":true}' : '{"code":true}',
                 outputFiltersPath: writeBudgetOutputFilters(repoRoot),
                 emitMetrics: false
             });
@@ -153,20 +241,516 @@ describe('findings policy end-to-end lifecycle', () => {
                 emitMetrics: false
             });
             assert.equal(docImpact.exitCode, 0, docImpact.outputLines.join('\n'));
-            const completion = await runCliWithCapturedOutput([
+            if (deferred) {
+                const premature = materializeReviewFindingsFollowUpTasks({ repoRoot, taskId, reviewType: 'code' });
+                assert.equal(premature.status, 'BLOCKED', premature.output_lines.join('\n'));
+                assert.ok(!fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8').includes(taskId + '-F1'));
+            }
+            const timelinePath = path.join(orchestratorRoot, 'runtime', 'task-events', taskId + '.jsonl');
+            const timelineBeforeCompletion = fs.readFileSync(timelinePath);
+            const completionArgs = [
                 'gate', 'completion-gate',
                 '--task-id', taskId,
                 '--preflight-path', fixture.preflightPath,
+                ...(scenario === 'alternate-completion' ? ['--compile-evidence-path', fixture.preflightPath] : []),
                 '--repo-root', repoRoot
-            ], { cwd: repoRoot });
+            ];
+            if (multiLane) {
+                const crash = spawnSync(process.execPath, ['-e', [
+                    'const [auditModule, cliModule, timelinePath, ...args] = process.argv.slice(1);',
+                    'const fs = require("node:fs");',
+                    'const audit = require(auditModule);',
+                    'const originalAudit = audit.buildTaskAuditSummary;',
+                    'audit.buildTaskAuditSummary = function(options) {',
+                    '    const timeline = fs.readFileSync(timelinePath, "utf8");',
+                    '    const pass = JSON.stringify({ event_type: "COMPLETION_GATE_PASSED" }).slice(1, -1);',
+                    '    if (timeline.includes(pass)) process.exit(44);',
+                    '    return originalAudit(options);',
+                    '};',
+                    'void require(cliModule).runCliMainWithHandling(args);'
+                ].join('\n'), require.resolve('../../../../../src/gates/task-audit/task-audit-summary'),
+                    require.resolve('../../../../../src/cli/main'), timelinePath, ...completionArgs],
+                { cwd: repoRoot, encoding: 'utf8', timeout: 60_000 });
+                assert.equal(crash.status, 44, crash.error?.message || crash.stderr);
+                const pendingTimeline = fs.readFileSync(timelinePath, 'utf8');
+                assert.match(pendingTimeline, /"event_type":"COMPLETION_GATE_PASSED"/u);
+                assert.doesNotMatch(pendingTimeline, /"event_type":"REVIEW_FOLLOW_UP_PUBLICATION_AUTHORIZED"/u);
+                const refusedPublication = await runCliWithCapturedOutput(['gate', 'materialize-review-follow-up-tasks',
+                    '--task-id', taskId, '--review-types', 'code,refactor', '--repo-root', repoRoot], { cwd: repoRoot });
+                assert.notEqual(refusedPublication.exitCode, 0);
+                assert.doesNotMatch(fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8'), new RegExp(taskId + '-F1', 'u'));
+                assert.equal(resolveNextStep({ repoRoot, taskId }).next_gate, 'completion-gate');
+            }
+            const completion = await runCliWithCapturedOutput(completionArgs, { cwd: repoRoot });
+            if (scenario === 'alternate-completion') {
+                assert.notEqual(completion.exitCode, 0);
+                assert.match([...completion.logs, ...completion.errors].join(' '), /Grouped completion requires canonical task evidence paths/u);
+                assert.deepEqual(fs.readFileSync(timelinePath), timelineBeforeCompletion);
+                assert.ok(!fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8').includes(taskId + '-F1'));
+                assert.notEqual(resolveNextStep({ repoRoot, taskId }).next_gate, 'materialize-review-follow-up-tasks');
+                return;
+            }
             assert.equal(completion.exitCode, 0, [...completion.errors, ...completion.logs].join('\n'));
 
+            if (scenario === 'ledger-failure') {
+                assert.equal(resolveNextStep({ repoRoot, taskId }).next_gate, 'materialize-review-follow-up-tasks');
+                const published = await runCliWithCapturedOutput(['gate', 'materialize-review-follow-up-tasks',
+                    '--task-id', taskId, '--review-types', 'code', '--repo-root', repoRoot], { cwd: repoRoot });
+                assert.equal(published.exitCode, 0, [...published.errors, ...published.logs].join('\n'));
+                const closeout = require('../../../../../src/gates/task-audit/task-audit-summary-closeout-sync') as typeof import('../../../../../src/gates/task-audit/task-audit-summary-closeout-sync');
+                const failedLedger = context.mock.method(closeout, 'synchronizeFinalCloseoutLedger', () => {
+                    throw new Error('Injected first terminal ledger write failure.');
+                });
+                const args = ['gate', 'task-audit-summary', '--task-id', taskId, '--repo-root', repoRoot];
+                const failed = await runCliWithCapturedOutput(args, { cwd: repoRoot });
+                failedLedger.mock.restore();
+                assert.notEqual(failed.exitCode, 0);
+                assert.match([...failed.errors, ...failed.logs].join('\n'), /Grouped report and DONE are committed/u);
+                assert.match([...failed.errors, ...failed.logs].join('\n'), /Injected first terminal ledger write failure/u);
+                assert.equal(readTaskQueueStatus(repoRoot, taskId), 'DONE');
+                const terminalTimeline = fs.readFileSync(timelinePath);
+                assert.match(terminalTimeline.toString('utf8'), /"new_status":"DONE","grouped_closeout":/u);
+                const artifacts = ['-final-closeout.json', '-final-closeout.md', '-final-user-report.md']
+                    .map(suffix => path.join(fixture.reviewsRoot, taskId + suffix));
+                const committedReport = artifacts.map(file => fs.readFileSync(file));
+                assert.ok(!fs.existsSync(resolveTaskHistoryLedgerPath(orchestratorRoot, taskId)));
+                const ledgerRecovery = resolveNextStep({ repoRoot, taskId });
+                assert.equal(ledgerRecovery.next_gate, 'task-audit-summary', ledgerRecovery.reason);
+                assert.match(ledgerRecovery.commands[0]?.command || '', /gate task-audit-summary/u);
+                const retried = await runCliWithCapturedOutput(args, { cwd: repoRoot });
+                assert.equal(retried.exitCode, 0, [...retried.errors, ...retried.logs].join('\n'));
+                assert.deepEqual(fs.readFileSync(timelinePath), terminalTimeline);
+                assert.deepEqual(artifacts.map(file => fs.readFileSync(file)), committedReport);
+                const ledgerPath = resolveTaskHistoryLedgerPath(orchestratorRoot, taskId);
+                assert.equal(resolveNextStep({ repoRoot, taskId }).status, 'DONE');
+                const committedLedger = fs.readFileSync(ledgerPath);
+                const staleLedger = JSON.parse(committedLedger.toString('utf8')) as { lifecycle: { queue_status: string } };
+                staleLedger.lifecycle.queue_status = 'IN_REVIEW';
+                fs.writeFileSync(ledgerPath, JSON.stringify(staleLedger, null, 2) + '\n');
+                const staleLedgerRecovery = resolveNextStep({ repoRoot, taskId });
+                assert.equal(staleLedgerRecovery.next_gate, 'task-audit-summary', staleLedgerRecovery.reason);
+                fs.writeFileSync(ledgerPath, committedLedger);
+                runGit(repoRoot, ['add', '--', 'src/app.ts']);
+                const headBefore = runGit(repoRoot, ['rev-parse', 'HEAD']).stdout.trim();
+                const humanCommit = await runCliWithCapturedOutput(['gate', 'human-commit', '--task-id', taskId,
+                    '--operator-confirmed', 'yes', '--operator-confirmed-at-utc', new Date().toISOString(),
+                    '--message', 'test: grouped report preservation'], { cwd: repoRoot });
+                assert.equal(humanCommit.exitCode, 0, [...humanCommit.errors, ...humanCommit.logs].join('\n'));
+                assert.notEqual(runGit(repoRoot, ['rev-parse', 'HEAD']).stdout.trim(), headBefore);
+                assert.deepEqual(artifacts.map(file => fs.readFileSync(file)), committedReport);
+                assert.match(fs.readFileSync(timelinePath, 'utf8'), /"event_type":"TASK_SOURCE_COMMIT_ACCEPTED"/u);
+                assert.equal(resolveNextStep({ repoRoot, taskId }).status, 'DONE');
+                return;
+            }
+
+            if (deferred) {
+                const route = resolveNextStep({ repoRoot, taskId });
+                assert.equal(route.next_gate, 'materialize-review-follow-up-tasks', route.reason);
+                assert.match(route.commands[0].command, /--review-types "code,refactor"/u);
+                assert.ok(!fs.existsSync(path.join(fixture.reviewsRoot, taskId + '-final-user-report.md')));
+                const queuePath = path.join(repoRoot, 'TASK.md');
+                const queueBefore = fs.readFileSync(queuePath);
+                const protectedPath = path.join(repoRoot, 'AGENTS.md');
+                const originalProtected = fs.existsSync(protectedPath) ? fs.readFileSync(protectedPath) : null;
+                const driftProtected = () => fs.appendFileSync(protectedPath, '\nchanged after completion\n');
+                const restoreProtected = () => originalProtected === null
+                    ? fs.unlinkSync(protectedPath) : fs.writeFileSync(protectedPath, originalProtected);
+                const receiptPath = path.join(fixture.reviewsRoot, taskId + '-code-receipt.json');
+                const alternateReceipt = path.join(fixture.reviewsRoot, taskId + '-alternate-receipt.json');
+                fs.writeFileSync(alternateReceipt, fs.readFileSync(receiptPath, 'utf8') + '\n');
+                const commonArgs = ['gate', route.next_gate, '--task-id', taskId, '--repo-root', repoRoot];
+                const preflightBytes = fs.readFileSync(fixture.preflightPath);
+                const changedMode = JSON.parse(preflightBytes.toString('utf8')) as {
+                    profile_policy_snapshot: { review_follow_up_policy: { materialization_mode: string } };
+                };
+                changedMode.profile_policy_snapshot.review_follow_up_policy.materialization_mode = 'per_finding';
+                fs.writeFileSync(fixture.preflightPath, JSON.stringify(changedMode, null, 2) + '\n');
+                try {
+                    const modeDrift = await runCliWithCapturedOutput([...commonArgs, '--review-type', 'code'], { cwd: repoRoot });
+                    assert.notEqual(modeDrift.exitCode, 0);
+                    assert.match([...modeDrift.errors, ...modeDrift.logs].join('\n'), /follow-up mode differs from the authenticated grouped completion/u);
+                    assert.deepEqual(fs.readFileSync(queuePath), queueBefore);
+                } finally {
+                    fs.writeFileSync(fixture.preflightPath, preflightBytes);
+                }
+                const alternate = await runCliWithCapturedOutput([...commonArgs, '--review-type', 'code',
+                    '--receipt-path', alternateReceipt], { cwd: repoRoot });
+                assert.notEqual(alternate.exitCode, 0);
+                assert.match([...alternate.errors, ...alternate.logs].join('\n'), /canonical recorded receipt/u);
+                assert.deepEqual(fs.readFileSync(queuePath), queueBefore);
+                const omitted = await runCliWithCapturedOutput([...commonArgs, '--review-types', 'code'], { cwd: repoRoot });
+                assert.notEqual(omitted.exitCode, 0);
+                assert.match([...omitted.errors, ...omitted.logs].join('\n'), /requires every deferred review lane/u);
+                assert.deepEqual(fs.readFileSync(queuePath), queueBefore);
+                const materializationArgs = [...commonArgs, '--review-types', 'code,refactor'];
+                driftProtected();
+                const stale = await runCliWithCapturedOutput(materializationArgs, { cwd: repoRoot });
+                restoreProtected();
+                assert.notEqual(stale.exitCode, 0);
+                assert.match([...stale.errors, ...stale.logs].join('\n'), /unchanged canonical completion evidence/u);
+                assert.deepEqual(fs.readFileSync(queuePath), queueBefore);
+
+                const queue = require('../../../../../src/cli/commands/gate-flows/task/task-queue-sync') as typeof import('../../../../../src/cli/commands/gate-flows/task/task-queue-sync');
+                const withLock = queue.withTaskQueueStatusSyncLock;
+                const receiptBytes = fs.readFileSync(receiptPath);
+                const replacedReceipt = context.mock.method(queue, 'withTaskQueueStatusSyncLock', (...args: Parameters<typeof withLock>) => {
+                    fs.appendFileSync(receiptPath, '\n');
+                    return withLock(...args);
+                });
+                try {
+                    const replaced = await runCliWithCapturedOutput(materializationArgs, { cwd: repoRoot });
+                    assert.notEqual(replaced.exitCode, 0);
+                    assert.deepEqual(fs.readFileSync(queuePath), queueBefore);
+                } finally {
+                    replacedReceipt.mock.restore();
+                    fs.writeFileSync(receiptPath, receiptBytes);
+                }
+
+                const dispositionPath = path.join(fixture.reviewsRoot, taskId + '-code-findings-disposition.json');
+                const dispositionBytes = fs.readFileSync(dispositionPath);
+                const disposition = JSON.parse(dispositionBytes.toString('utf8')) as { source_validation: { artifact_path: string } };
+                const validationPath = path.resolve(repoRoot, disposition.source_validation.artifact_path);
+                assert.equal(syncTaskQueueStatusDetailed(repoRoot, taskId, 'BLOCKED').outcome, 'updated');
+                const blockedQueue = fs.readFileSync(queuePath);
+                const blockedParent = await runCliWithCapturedOutput(materializationArgs, { cwd: repoRoot });
+                assert.notEqual(blockedParent.exitCode, 0);
+                assert.match([...blockedParent.errors, ...blockedParent.logs].join('\n'), /requires a unique canonical parent in IN_REVIEW/u);
+                assert.deepEqual(fs.readFileSync(queuePath), blockedQueue);
+                assert.equal(syncTaskQueueStatusDetailed(repoRoot, taskId, 'IN_REVIEW').outcome, 'updated');
+                assert.deepEqual(fs.readFileSync(queuePath), queueBefore);
+
+                const { RecoverableFileTransaction } = require('../../../../../src/core/recoverable-file-transaction') as
+                    typeof import('../../../../../src/core/recoverable-file-transaction');
+                const writeTransactionFile = RecoverableFileTransaction.prototype.write;
+                const sourceRace = context.mock.method(RecoverableFileTransaction.prototype, 'write', function(
+                    this: InstanceType<typeof RecoverableFileTransaction>, ...args: Parameters<typeof writeTransactionFile>
+                ) {
+                    writeTransactionFile.call(this, ...args);
+                    if (args[0].endsWith('-code-findings-follow-ups.json')) fs.appendFileSync(dispositionPath, '\n');
+                });
+                try {
+                    const changed = await runCliWithCapturedOutput(materializationArgs, { cwd: repoRoot });
+                    assert.notEqual(changed.exitCode, 0);
+                    assert.match([...changed.errors, ...changed.logs].join('\n'), /disposition changed before publication/u);
+                    assert.deepEqual(fs.readFileSync(queuePath), queueBefore);
+                    assert.ok(!fs.existsSync(path.join(fixture.reviewsRoot, taskId + '-code-findings-follow-ups.json')));
+                } finally {
+                    sourceRace.mock.restore();
+                    fs.writeFileSync(dispositionPath, dispositionBytes);
+                }
+
+                const crashAfterWrite = (suffix: string, exitCode: number) => spawnSync(process.execPath, ['-e', [
+                    'const [journalModule, gateModule, repoRoot, taskId, suffix, exitCode] = process.argv.slice(1);',
+                    'const { RecoverableFileTransaction } = require(journalModule);',
+                    'const { materializeReviewFindingsFollowUpTaskBatch } = require(gateModule);',
+                    'const originalWrite = RecoverableFileTransaction.prototype.write;',
+                    'RecoverableFileTransaction.prototype.write = function(file, bytes) {',
+                    '    originalWrite.call(this, file, bytes);',
+                    '    if (file.endsWith(suffix)) process.exit(Number(exitCode));',
+                    '};',
+                    'materializeReviewFindingsFollowUpTaskBatch({ repoRoot, taskId, reviewTypes: ["code", "refactor"] });'
+                ].join('\n'), require.resolve('../../../../../src/core/recoverable-file-transaction'),
+                    require.resolve('../../../../../src/gates/review/review-findings-follow-up-tasks'), repoRoot, taskId, suffix, String(exitCode)],
+                { cwd: repoRoot, encoding: 'utf8', timeout: 25_000 });
+                const journalPath = path.join(fixture.reviewsRoot, taskId + '-grouped-publication-journal.json');
+                const afterLane = crashAfterWrite('-findings-follow-ups.json', 42);
+                assert.equal(afterLane.status, 42, afterLane.error?.message || afterLane.stderr);
+                assert.deepEqual(fs.readFileSync(queuePath), queueBefore);
+                assert.ok(fs.existsSync(journalPath));
+
+                const afterQueue = crashAfterWrite('TASK.md', 43);
+                assert.equal(afterQueue.status, 43, afterQueue.error?.message || afterQueue.stderr);
+                assert.ok(fs.existsSync(journalPath));
+                assert.match(fs.readFileSync(queuePath, 'utf8'), /review_follow_up_group_fingerprint=/u);
+                const unrelatedTaskId = 'T-979-99';
+                const previousQueueText = fs.readFileSync(queuePath, 'utf8');
+                const unrelatedRow = '| ' + unrelatedTaskId + ' | TODO | P2 | test | Unrelated work | unassigned | 2026-03-28 | balanced | fixture |';
+                fs.writeFileSync(queuePath, formatActiveTaskQueueTable(previousQueueText.trimEnd() + '\n' + unrelatedRow));
+
+                const events = require('../../../../../src/gate-runtime/timeline/task-events-io') as typeof import('../../../../../src/gate-runtime/timeline/task-events-io');
+                const originalAppend = events.appendMandatoryTaskEvent;
+                const queueLockPath = resolveTaskQueueTransactionLockPath(queuePath);
+                const eventLockPath = path.join(path.dirname(timelinePath), '.' + taskId + '.lock');
+                const appendFailure = context.mock.method(events, 'appendMandatoryTaskEvent',
+                    (...args: Parameters<typeof originalAppend>) => {
+                        if (args[2] === 'REVIEW_FOLLOW_UP_CHILD_PUBLISHED') {
+                            assert.ok(!fs.existsSync(queueLockPath), 'F1 must not hold the queue when requesting the event lock');
+                            throw new Error('Interrupted publication lineage.');
+                        }
+                        return originalAppend(...args);
+                    });
+                const interrupted = await runCliWithCapturedOutput(materializationArgs, { cwd: repoRoot });
+                appendFailure.mock.restore();
+                assert.notEqual(interrupted.exitCode, 0);
+                assert.match([...interrupted.errors, ...interrupted.logs].join('\n'), /Interrupted publication lineage/u);
+                assert.ok(!fs.existsSync(journalPath));
+                assert.equal(resolveNextStep({ repoRoot, taskId }).next_gate, 'materialize-review-follow-up-tasks');
+                const queueAfter = fs.readFileSync(queuePath);
+                assert.equal(readTaskQueueStatus(repoRoot, unrelatedTaskId), 'TODO');
+                const lanePaths = ['code', 'refactor'].map(type => path.join(fixture.reviewsRoot, taskId + '-' + type + '-findings-follow-ups.json'));
+                const laneBytes = lanePaths.map(file => fs.readFileSync(file));
+                const beforeTampering = fs.readFileSync(timelinePath);
+                for (const change of ['remediation', 'timestamp']) {
+                    const altered = JSON.parse(laneBytes[0].toString('utf8')) as {
+                        created_at_utc: string; items: Array<{ remediation: string }>;
+                    };
+                    if (change === 'timestamp') {
+                        altered.created_at_utc = new Date(Date.parse(altered.created_at_utc) + 1_000).toISOString();
+                    } else altered.items[0].remediation = 'Different remediation after the accepted review.';
+                    fs.writeFileSync(lanePaths[0], JSON.stringify(altered, null, 2) + '\n');
+                    try {
+                        const tampered = await runCliWithCapturedOutput(materializationArgs, { cwd: repoRoot });
+                        assert.notEqual(tampered.exitCode, 0, change);
+                        assert.match([...tampered.errors, ...tampered.logs].join('\n'), /differs from the canonical first publication/u);
+                        assert.deepEqual(fs.readFileSync(timelinePath), beforeTampering);
+                        assert.deepEqual(fs.readFileSync(queuePath), queueAfter);
+                    } finally {
+                        fs.writeFileSync(lanePaths[0], laneBytes[0]);
+                    }
+                }
+                const guardedInputs = [
+                    ['receipt', receiptPath], ['disposition', dispositionPath], ['validation', validationPath]
+                ] as const;
+                for (const [kind, sourcePath] of guardedInputs) {
+                    const sourceBytes = fs.readFileSync(sourcePath);
+                    const race = context.mock.method(events, 'appendMandatoryTaskEvent',
+                        (...args: Parameters<typeof originalAppend>) => {
+                            if (args[2] === 'REVIEW_FOLLOW_UP_CHILD_PUBLISHED') fs.appendFileSync(sourcePath, '\n');
+                            return originalAppend(...args);
+                        });
+                    try {
+                        const changed = await runCliWithCapturedOutput(materializationArgs, { cwd: repoRoot });
+                        assert.notEqual(changed.exitCode, 0);
+                        assert.match([...changed.errors, ...changed.logs].join('\n'), new RegExp(kind + ' changed before publication', 'u'));
+                        assert.deepEqual(fs.readFileSync(timelinePath), beforeTampering);
+                        assert.deepEqual(fs.readFileSync(queuePath), queueAfter);
+                        assert.deepEqual(lanePaths.map(file => fs.readFileSync(file)), laneBytes);
+                    } finally {
+                        race.mock.restore();
+                        fs.writeFileSync(sourcePath, sourceBytes);
+                    }
+                }
+                const parentStatusRace = context.mock.method(events, 'appendMandatoryTaskEvent',
+                    (...args: Parameters<typeof originalAppend>) => {
+                        if (args[2] === 'REVIEW_FOLLOW_UP_CHILD_PUBLISHED') {
+                            assert.equal(syncTaskQueueStatusDetailed(repoRoot, taskId, 'BLOCKED').outcome, 'updated');
+                        }
+                        return originalAppend(...args);
+                    });
+                try {
+                    const changed = await runCliWithCapturedOutput(materializationArgs, { cwd: repoRoot });
+                    assert.notEqual(changed.exitCode, 0);
+                    assert.match([...changed.errors, ...changed.logs].join('\n'), /requires a unique canonical parent in IN_REVIEW/u);
+                    assert.equal(readTaskQueueStatus(repoRoot, taskId), 'BLOCKED');
+                    assert.deepEqual(fs.readFileSync(timelinePath), beforeTampering);
+                    assert.deepEqual(lanePaths.map(file => fs.readFileSync(file)), laneBytes);
+                } finally {
+                    parentStatusRace.mock.restore();
+                    assert.equal(syncTaskQueueStatusDetailed(repoRoot, taskId, 'IN_REVIEW').outcome, 'updated');
+                }
+                assert.deepEqual(fs.readFileSync(queuePath), queueAfter);
+                const stagedChildId = taskId + '-F1';
+                const stagedChild = queueAfter.toString('utf8').split('\n').find(line => line.startsWith(`| ${stagedChildId} `));
+                assert.ok(stagedChild);
+                const competingQueues = [
+                    stagedChild, stagedChild.replace(stagedChildId, taskId + '-f1'),
+                    stagedChild.replace(stagedChildId, taskId + '-F2'), `| ${taskId}-F2 | TODO |`
+                ].map(row => formatActiveTaskQueueTable(queueAfter.toString('utf8').trimEnd() + '\n' + row));
+                for (const competingQueue of competingQueues) {
+                    const competingChild = context.mock.method(events, 'appendMandatoryTaskEvent',
+                        (...args: Parameters<typeof originalAppend>) => {
+                            if (args[2] === 'REVIEW_FOLLOW_UP_CHILD_PUBLISHED') {
+                                assert.ok(!fs.existsSync(queueLockPath));
+                                withLock(queuePath, message => assert.fail(message), () => fs.writeFileSync(queuePath, competingQueue));
+                            }
+                            return originalAppend(...args);
+                        });
+                    try {
+                        const rejected = await runCliWithCapturedOutput(materializationArgs, { cwd: repoRoot });
+                        assert.notEqual(rejected.exitCode, 0);
+                        assert.match([...rejected.errors, ...rejected.logs].join('\n'), /queue bindings changed before recording publication/u);
+                        assert.equal(fs.readFileSync(queuePath, 'utf8'), competingQueue);
+                        assert.deepEqual(fs.readFileSync(timelinePath), beforeTampering);
+                        assert.deepEqual(lanePaths.map(file => fs.readFileSync(file)), laneBytes);
+                    } finally {
+                        competingChild.mock.restore();
+                        fs.writeFileSync(queuePath, queueAfter);
+                    }
+                }
+                const publicationLockOrder = context.mock.method(events, 'appendMandatoryTaskEvent',
+                    (...args: Parameters<typeof originalAppend>) => {
+                        if (args[2] !== 'REVIEW_FOLLOW_UP_CHILD_PUBLISHED') return originalAppend(...args);
+                        assert.ok(!fs.existsSync(queueLockPath));
+                        const guard = args[6]?.withCanonicalAppend;
+                        assert.ok(guard);
+                        args[6] = { ...args[6], withCanonicalAppend: append => guard(() => {
+                            assert.ok(fs.existsSync(eventLockPath));
+                            assert.ok(fs.existsSync(queueLockPath));
+                            append();
+                        }) };
+                        return originalAppend(...args);
+                    });
+                const materialized = await runCliWithCapturedOutput(materializationArgs, { cwd: repoRoot });
+                publicationLockOrder.mock.restore();
+                assert.equal(materialized.exitCode, 0, [...materialized.errors, ...materialized.logs].join('\n'));
+                const retry = await runCliWithCapturedOutput(materializationArgs, { cwd: repoRoot });
+                assert.equal(retry.exitCode, 0, [...retry.errors, ...retry.logs].join('\n'));
+                assert.deepEqual(fs.readFileSync(queuePath), queueAfter);
+                assert.deepEqual(lanePaths.map(file => fs.readFileSync(file)), laneBytes);
+                assert.equal(fs.readFileSync(timelinePath, 'utf8').match(/"event_type":"REVIEW_FOLLOW_UP_CHILD_PUBLISHED"/gu)?.length, 1);
+                assert.equal(resolveNextStep({ repoRoot, taskId }).next_gate, 'task-audit-summary');
+                for (const competingQueue of competingQueues) {
+                    fs.writeFileSync(queuePath, competingQueue);
+                    try {
+                        const blockedAudit = buildTaskAuditSummary({ taskId, repoRoot, reviewsRoot: fixture.reviewsRoot });
+                        assert.notEqual(blockedAudit.status, 'PASS');
+                    } finally {
+                        fs.writeFileSync(queuePath, queueAfter);
+                    }
+                }
+                const closeout = require('../../../../../src/gates/task-audit/task-audit-summary-closeout-sync') as typeof import('../../../../../src/gates/task-audit/task-audit-summary-closeout-sync');
+                const closeoutArgs = ['gate', 'task-audit-summary', '--task-id', taskId, '--repo-root', repoRoot];
+                let changedQueue = false;
+                const queueRace = context.mock.method(queue, 'withTaskQueueStatusSyncLock',
+                    (...[taskPath, onLockFailure, operation]: Parameters<typeof withLock>) => withLock(taskPath, onLockFailure, () => {
+                        if (!changedQueue) {
+                            changedQueue = true;
+                            assert.equal(syncTaskQueueStatusDetailed(repoRoot, taskId, 'BLOCKED').outcome, 'updated');
+                        }
+                        return operation();
+                    }));
+                const raced = await runCliWithCapturedOutput(closeoutArgs, { cwd: repoRoot });
+                queueRace.mock.restore();
+                assert.notEqual(raced.exitCode, 0);
+                assert.match([...raced.errors, ...raced.logs].join('\n'), /could not advance the current queue status: BLOCKED/u);
+                assert.equal(readTaskQueueStatus(repoRoot, taskId), 'BLOCKED');
+                assert.equal(syncTaskQueueStatusDetailed(repoRoot, taskId, 'IN_REVIEW').outcome, 'updated');
+                const canonicalWriter = closeout.synchronizeFinalCloseoutArtifacts;
+                const tamperReport = context.mock.method(closeout, 'synchronizeFinalCloseoutArtifacts',
+                    (...args: Parameters<typeof canonicalWriter>) => {
+                        const written = canonicalWriter(...args);
+                        fs.appendFileSync(written.final_closeout.artifact_paths.final_user_report!, '\nModified before DONE.\n');
+                        return written;
+                    });
+                const changedReport = await runCliWithCapturedOutput(closeoutArgs, { cwd: repoRoot });
+                tamperReport.mock.restore();
+                assert.notEqual(changedReport.exitCode, 0);
+                assert.match([...changedReport.errors, ...changedReport.logs].join('\n'), /differ from the canonical rendered report/u);
+                assert.equal(readTaskQueueStatus(repoRoot, taskId), 'IN_REVIEW');
+                assert.doesNotMatch(fs.readFileSync(timelinePath, 'utf8'), /"new_status":"DONE"/u);
+                const failure = context.mock.method(closeout, 'synchronizeFinalCloseoutArtifacts', () => {
+                    const other = syncTaskQueueStatusDetailed(repoRoot, unrelatedTaskId, 'BLOCKED');
+                    assert.equal(other.outcome, 'updated');
+                    throw new Error('Injected final report publication failure.');
+                });
+                driftProtected();
+                const staleAudit = await runCliWithCapturedOutput(closeoutArgs, { cwd: repoRoot });
+                restoreProtected();
+                assert.notEqual(staleAudit.exitCode, 0);
+                assert.match([...staleAudit.errors, ...staleAudit.logs].join('\n'), /completion evidence changed before final audit/u);
+                assert.deepEqual(fs.readFileSync(queuePath), queueAfter);
+                const failed = await runCliWithCapturedOutput(closeoutArgs, { cwd: repoRoot });
+                failure.mock.restore();
+                assert.notEqual(failed.exitCode, 0);
+                assert.match([...failed.errors, ...failed.logs].join(' '), /Injected final report publication failure/u);
+                assert.equal(resolveNextStep({ repoRoot, taskId }).next_gate, 'task-audit-summary');
+                assert.ok(fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8').includes(taskId + '-F1'));
+                assert.equal(readTaskQueueStatus(repoRoot, unrelatedTaskId), 'BLOCKED');
+                const interruptedDone = syncTaskQueueStatusDetailed(repoRoot, taskId, 'DONE');
+                assert.equal(interruptedDone.outcome, 'updated');
+                const resumedFailure = context.mock.method(closeout, 'synchronizeFinalCloseoutArtifacts', () => {
+                    throw new Error('Injected report failure while resuming queue-only DONE.');
+                });
+                const failedResume = await runCliWithCapturedOutput(closeoutArgs, { cwd: repoRoot });
+                resumedFailure.mock.restore();
+                assert.notEqual(failedResume.exitCode, 0);
+                assert.match([...failedResume.errors, ...failedResume.logs].join(' '), /resuming queue-only DONE/u);
+                assert.equal(readTaskQueueStatus(repoRoot, taskId), 'IN_REVIEW');
+                assert.equal(readTaskQueueStatus(repoRoot, unrelatedTaskId), 'BLOCKED');
+                assert.doesNotMatch(fs.readFileSync(timelinePath, 'utf8'), /"new_status":"DONE"/u);
+
+                const afterStatus = spawnSync(process.execPath, ['-e', [
+                    'const [eventModule, cliModule, queueLockPath, eventLockPath, ...args] = process.argv.slice(1);',
+                    'const fs = require("node:fs");',
+                    'const events = require(eventModule);',
+                    'const append = events.appendMandatoryTaskEvent;',
+                    'events.appendMandatoryTaskEvent = function(...eventArgs) {',
+                    '    if (eventArgs[2] !== "STATUS_CHANGED" || !eventArgs[5]?.grouped_closeout) return append(...eventArgs);',
+                    '    if (fs.existsSync(queueLockPath)) process.exit(46);',
+                    '    const guard = eventArgs[6]?.withCanonicalAppend;',
+                    '    if (!guard) process.exit(47);',
+                    '    eventArgs[6].withCanonicalAppend = write => guard(() => {',
+                    '        if (!fs.existsSync(eventLockPath) || !fs.existsSync(queueLockPath)) process.exit(48);',
+                    '        write();',
+                    '    });',
+                    '    append(...eventArgs);',
+                    '    process.exit(45);',
+                    '};',
+                    'void require(cliModule).runCliMainWithHandling(args);'
+                ].join('\n'), require.resolve('../../../../../src/gate-runtime/timeline/task-events-io'),
+                    require.resolve('../../../../../src/cli/main'), queueLockPath, eventLockPath, ...closeoutArgs],
+                { cwd: repoRoot, encoding: 'utf8', timeout: 60_000 });
+                assert.equal(afterStatus.status, 45, afterStatus.error?.message || afterStatus.stderr);
+                assert.equal(readTaskQueueStatus(repoRoot, taskId), 'DONE');
+                const terminalTimeline = fs.readFileSync(timelinePath);
+                assert.match(terminalTimeline.toString('utf8'), /"new_status":"DONE","grouped_closeout":/u);
+                const reportPath = path.join(fixture.reviewsRoot, taskId + '-final-user-report.md');
+                const committedReport = fs.readFileSync(reportPath);
+                assert.match(committedReport.toString('utf8'), /passed with follow-up/u);
+                assert.ok(!fs.existsSync(resolveTaskHistoryLedgerPath(orchestratorRoot, taskId)));
+                const ledgerRecoveryRoute = resolveNextStep({ repoRoot, taskId });
+                assert.equal(ledgerRecoveryRoute.next_gate, 'task-audit-summary', ledgerRecoveryRoute.reason);
+                assert.match(ledgerRecoveryRoute.commands[0]?.command || '', /gate task-audit-summary/u);
+                const writeReport = context.mock.method(closeout, 'synchronizeFinalCloseoutArtifacts', () => {
+                    throw new Error('An interrupted terminal audit must reuse its already committed report.');
+                });
+                const published = await runCliWithCapturedOutput(closeoutArgs, { cwd: repoRoot });
+                assert.equal(writeReport.mock.callCount(), 0);
+                writeReport.mock.restore();
+                assert.equal(published.exitCode, 0, [...published.logs, ...published.errors].join('\n'));
+                assert.deepEqual(fs.readFileSync(reportPath), committedReport);
+                assert.deepEqual(fs.readFileSync(timelinePath), terminalTimeline);
+                const ledger = JSON.parse(fs.readFileSync(resolveTaskHistoryLedgerPath(orchestratorRoot, taskId), 'utf8')) as {
+                    lifecycle: { queue_status: string };
+                    artifact_refs: { task_events: { sha256: string } };
+                };
+                assert.equal(ledger.lifecycle.queue_status, 'DONE');
+                assert.equal(ledger.artifact_refs.task_events.sha256, createHash('sha256').update(terminalTimeline).digest('hex'));
+            }
             const finalAudit = runTaskAuditSummaryCommand({ taskId, repoRoot, reviewsRoot: fixture.reviewsRoot });
             assert.match(finalAudit.rendered, /Review findings audit: status=CLEAR/u);
             assert.match(finalAudit.rendered, /\[\+\] completion-gate/u);
             const audit = buildTaskAuditSummary({ taskId, repoRoot, reviewsRoot: fixture.reviewsRoot });
             assert.equal(audit.review_findings_audit?.status, 'CLEAR');
-            assert.equal(audit.review_findings_audit?.finding_count, 0);
+            if (deferred) {
+                assert.equal(audit.review_findings_audit?.finding_count, 2);
+                const reportBody = fs.readFileSync(path.join(fixture.reviewsRoot, taskId + '-final-user-report.md'), 'utf8');
+                assert.match(reportBody, /passed with follow-up/u);
+                assert.equal(reportBody.split('\n').filter(line => line.trim() === taskId + '-F1').length, 1);
+                const taskRows = fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8').split('\n');
+                assert.equal(taskRows.filter(line => new RegExp('^\\| ' + taskId + '-F[0-9]+ ').test(line)).length, 1);
+                for (const laneType of ['code', 'refactor']) {
+                    const artifact = JSON.parse(fs.readFileSync(path.join(fixture.reviewsRoot,
+                        taskId + '-' + laneType + '-findings-follow-ups.json'), 'utf8'));
+                    assert.equal(artifact.items.filter((item: { task_id: string }) => item.task_id === taskId + '-F1').length, 1);
+                }
+                assert.equal(resolveNextStep({ repoRoot, taskId }).status, 'DONE');
+
+                const closeoutPaths = audit.final_closeout.artifact_paths;
+                const canonicalFiles = [closeoutPaths.json, closeoutPaths.markdown, closeoutPaths.final_user_report!,
+                    resolveTaskHistoryLedgerPath(orchestratorRoot, taskId), path.join(repoRoot, 'TASK.md'),
+                    path.join(orchestratorRoot, 'runtime', 'task-events', taskId + '.jsonl')];
+                const canonicalBytes = canonicalFiles.map(file => fs.readFileSync(file));
+                const alternateEventsRoot = path.join(repoRoot, 'alternate-events');
+                fs.mkdirSync(alternateEventsRoot);
+                const alternateAudit = await runCliWithCapturedOutput(['gate', 'task-audit-summary', '--task-id', taskId,
+                    '--repo-root', repoRoot, '--events-root', alternateEventsRoot, '--as-json'], { cwd: repoRoot });
+                assert.notEqual(alternateAudit.exitCode, 0);
+                assert.doesNotThrow(() => JSON.parse(alternateAudit.logs.join('\n')));
+                assert.deepEqual(canonicalFiles.map(file => fs.readFileSync(file)), canonicalBytes);
+            } else {
+                assert.equal(audit.review_findings_audit?.finding_count, 0);
+            }
         } finally {
             fs.rmSync(repoRoot, { recursive: true, force: true });
         }

@@ -13,6 +13,10 @@ export interface FileTransactionOptions {
     journalPath: string;
     lockPath: string;
     files: Readonly<Record<string, string>>;
+    recoverCommitPoint?: {
+        id: string;
+        matchesPublishedBytes: (before: Buffer | null, current: Buffer | null, expectedSha256: string) => boolean;
+    };
 }
 
 const ownedTransactions = new Set<string>();
@@ -90,13 +94,27 @@ export class RecoverableFileTransaction {
         this.assertOwned();
         const journal = readFileTransactionJournal(this.options.root, this.options.journalPath, Object.keys(this.options.files));
         if (!journal) return;
-        // Validate every participant before restoring any, including already restored files.
-        for (const entry of journal.entries) this.validateRecoveryTarget(entry, journal.phase);
-        if (journal.phase === 'prepared') {
-            for (const entry of [...journal.entries].reverse()) this.restore(entry);
+        if (!this.hasPublishedCommitPoint(journal)) {
+            // Validate every participant before restoring any, including already restored files.
+            for (const entry of journal.entries) this.validateRecoveryTarget(entry, journal.phase);
+            if (journal.phase === 'prepared') {
+                for (const entry of [...journal.entries].reverse()) this.restore(entry);
+            }
         }
         fs.unlinkSync(this.options.journalPath);
         fsyncDirectoryBestEffort(path.dirname(this.options.journalPath));
+    }
+
+    private hasPublishedCommitPoint(journal: FileTransactionJournal): boolean {
+        const commitPoint = this.options.recoverCommitPoint;
+        const last = journal.entries.at(-1);
+        if (!commitPoint || !last || last.id !== commitPoint.id) return false;
+        return journal.entries.every(entry => {
+            const bytes = readTransactionBytes(this.options.root, this.options.files[entry.id]);
+            const expected = entry.published_sha256.at(-1)!;
+            return hashTransactionBytes(bytes) === expected || (entry === last
+                && commitPoint.matchesPublishedBytes(entry.before === null ? null : Buffer.from(entry.before, 'base64'), bytes, expected));
+        });
     }
 
     private validateRecoveryTarget(entry: FileTransactionEntry, phase: FileTransactionJournal['phase']): void {
@@ -137,7 +155,8 @@ function normalizeTransactionOptions(options: FileTransactionOptions): FileTrans
     const resolve = (value: string) => path.resolve(root, path.relative(path.resolve(options.root), path.resolve(value)));
     const normalized = {
         root, journalPath: resolve(options.journalPath), lockPath: resolve(options.lockPath),
-        files: Object.fromEntries(Object.entries(options.files).map(([id, file]) => [id, resolve(file)]))
+        files: Object.fromEntries(Object.entries(options.files).map(([id, file]) => [id, resolve(file)])),
+        recoverCommitPoint: options.recoverCommitPoint
     };
     assertTransactionPath(root, normalized.journalPath);
     for (const file of Object.values(normalized.files)) assertTransactionPath(root, file);

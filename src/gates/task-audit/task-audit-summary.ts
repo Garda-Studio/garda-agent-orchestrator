@@ -769,6 +769,7 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
             preflight
         ));
         const reviewCoverageSummary = buildReviewCoverageAuditSummary({
+            completionPassed: hasCompletionPass,
             reviewsRoot,
             taskId: safeTaskId,
             requiredReviews,
@@ -1022,6 +1023,12 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
     ];
     if (projectMemoryImpactArtifact.required) {
         implementationSummaryRequirements.push('project memory status');
+    }
+    const pendingGroupedLanes = reviewSnapshot.reviewCoverageSummary.pending_grouped_follow_up_lanes || [];
+    if (status === 'PASS' && pendingGroupedLanes.length) {
+        status = 'BLOCKED';
+        blockers.push({ gate: 'materialize-review-follow-up-tasks',
+            reason: 'Completion passed. Bind the deferred obligations for ' + pendingGroupedLanes.join(', ') + ' before publishing the final report.' });
     }
     const finalReportContract: FinalReportContract = {
         status: status === 'PASS' ? 'READY' : 'NOT_READY',

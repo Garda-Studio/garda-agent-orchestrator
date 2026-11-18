@@ -183,6 +183,28 @@ function handleTaskEventWriteFailure(
     return passThru ? result : null;
 }
 
+function runGuardedCanonicalAppend(
+    guard: NonNullable<AppendTaskEventOptions['withCanonicalAppend']>, append: () => void
+): void {
+    let active = true;
+    let invoked = false;
+    try {
+        const result: unknown = guard(() => {
+            if (!active || invoked) throw new Error('Canonical append must run exactly once inside its synchronous guard.');
+            invoked = true;
+            append();
+        });
+        if (result != null && (typeof result === 'object' || typeof result === 'function')
+            && typeof (result as { then?: unknown }).then === 'function') {
+            void Promise.resolve(result).catch(() => undefined);
+            throw new Error('The canonical append guard must complete synchronously.');
+        }
+        if (!invoked) throw new Error('The synchronous guard did not run the canonical append.');
+    } finally {
+        active = false;
+    }
+}
+
 export function appendTaskEvent(
     repoRoot: string,
     taskId: string,
@@ -217,19 +239,21 @@ export function appendTaskEvent(
             ? beginRuntimeMutationGeneration(mutationRoot, 'task-event-append')
             : null;
 
-        const taskLockResult = withFilesystemLock(paths.taskLockPath, lockOptions, function (): void {
-            line = appendTaskEventLineSync(paths.taskFilePath, safeTaskId, event, emitOnce, () => {
-                taskEventPersisted = true;
-            }, options.expectedPreviousState, continuationAppendValidator(repoRoot, paths, event, options.validateBeforeCanonicalAppend));
-            if (line == null) {
-                if (mutationTicket) {
-                    abortRuntimeMutationGeneration(mutationTicket);
+        const taskLockResult = withFilesystemLock(paths.taskLockPath, lockOptions, () => {
+            const append = () => {
+                line = appendTaskEventLineSync(paths.taskFilePath, safeTaskId, event, emitOnce, () => {
+                    taskEventPersisted = true;
+                }, options.expectedPreviousState, continuationAppendValidator(repoRoot, paths, event, options.validateBeforeCanonicalAppend));
+                if (line == null) {
+                    if (mutationTicket) abortRuntimeMutationGeneration(mutationTicket);
+                    mutationTicket = null;
+                    markTaskEventSkippedDuplicate(result);
+                    return;
                 }
-                mutationTicket = null;
-                markTaskEventSkippedDuplicate(result);
-                return;
-            }
-            markTaskEventCommitted(result, event);
+                markTaskEventCommitted(result, event);
+            };
+            if (options.withCanonicalAppend) runGuardedCanonicalAppend(options.withCanonicalAppend, append);
+            else append();
         });
         applyTaskLockTelemetry(result, taskLockResult.telemetry);
     } catch (error: unknown) {
@@ -288,6 +312,7 @@ export async function appendTaskEventAsync(
     details: unknown,
     options: AppendTaskEventOptions = {}
 ): Promise<AppendTaskEventResult | null> {
+    if (options.withCanonicalAppend) throw new Error('Canonical append guards require the synchronous event writer.');
     const actor = options.actor || 'gate';
     const passThru = options.passThru || false;
     const emitOnce = shouldEmitOnce(options.emitOnce);

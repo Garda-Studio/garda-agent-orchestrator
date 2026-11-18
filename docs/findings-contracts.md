@@ -350,8 +350,8 @@ Built-in finding actions are:
 
 `fix_now` items keep the lane findings-unsatisfied. `create_follow_up` items are
 materialized only from accepted validation/disposition evidence. With
-`grouped_by_parent`, Garda waits for all required lanes and creates one pending
-F-task for the parent; with `per_finding`, it creates one F-task per item.
+`grouped_by_parent`, Garda validates every required disposition, passes completion, then creates one pending
+F-task for the parent before final report publication; with `per_finding`, it creates one F-task per item.
 Repeated materialization is idempotent, and warning text never creates work.
 
 Use the path and command printed by `next-step`. A representative explicit

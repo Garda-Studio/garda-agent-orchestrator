@@ -1,3 +1,5 @@
+import { checkGroupedPublicationRegistry, latestPublishedLanes, type PublishedLane } from './review-follow-up-lineage';
+import { resolveRetainedGroupedObligations, retainedItemMatches } from '../next-step/next-step-review-artifact-readers';
 import { hasAuthenticatedIntermediateGroupedReceiptSource } from './review-grouped-receipt-source';
 import { TASK_QUEUE_FILENAME } from '../../core/orchestration-constants';
 import { createHash } from 'node:crypto';
@@ -73,6 +75,8 @@ export interface ReviewFindingsDispositionEvidenceCheckOptions {
      * An existing artifact is still verified; closeout, completion and audit never set this.
      */
     allowPendingGroupedFollowUp?: boolean;
+    /** Validate the authenticated disposition now and enforce grouped publication at final closeout. */
+    deferGroupedPublication?: boolean;
     /** The current preflight payload already authenticated by the calling gate or reuse flow. */
     authenticatedPreflight?: Record<string, unknown>;
     taskQueueRows?: readonly {
@@ -258,11 +262,21 @@ function validateFollowUpSatisfaction(options: {
     authenticatedPreflight?: Record<string, unknown>;
 }): { artifactPath: string | null; violations: string[] } {
     const followUpCount = options.dispositionArtifact.summary.follow_up_pending_count;
-    if (followUpCount === 0) {
+    const artifactPath = getReviewFindingsFollowUpTasksArtifactPath(options.dispositionArtifactPath);
+    let published: PublishedLane | undefined;
+    if (readFollowUpMaterializationMode(options.authenticatedPreflight) === 'grouped_by_parent') {
+        const registry = checkGroupedPublicationRegistry(options.repoRoot, options.taskId, resolveReviewFindingsTaskQueueRows(options));
+        if (!registry) return { artifactPath, violations: ['Grouped follow-up registry or artifact does not match its publication lineage.'] };
+        const byPath = latestPublishedLanes(registry);
+        published = byPath.get(normalizePath(path.relative(options.repoRoot, artifactPath)));
+        if (published ? published.review_type !== options.reviewType : [...byPath.values()].some(lane => lane.review_type === options.reviewType)) {
+            return { artifactPath, violations: ['Grouped follow-up lane path does not match its publication lineage.'] };
+        }
+    }
+    if (!published && followUpCount === 0) {
         return { artifactPath: null, violations: [] };
     }
     const violations: string[] = [];
-    const artifactPath = getReviewFindingsFollowUpTasksArtifactPath(options.dispositionArtifactPath);
     if (!isPathRealpathInsideRoot(artifactPath, options.repoRoot, { allowMissing: true })) {
         violations.push(
             `Review findings follow-up artifact path must resolve inside repo root without symlink or junction escape: ` +
@@ -270,7 +284,7 @@ function validateFollowUpSatisfaction(options: {
         );
         return { artifactPath, violations };
     }
-    if (options.allowPendingGroupedFollowUp
+    if (!published && options.allowPendingGroupedFollowUp
         && readFollowUpMaterializationMode(options.authenticatedPreflight) === 'grouped_by_parent'
         && !fs.lstatSync(artifactPath, { throwIfNoEntry: false })) {
         return { artifactPath: null, violations: [] };
@@ -278,6 +292,9 @@ function validateFollowUpSatisfaction(options: {
     const artifact = readJsonRecord(artifactPath, 'Review findings follow-up artifact', violations);
     if (!artifact) {
         return { artifactPath, violations };
+    }
+    if (published && sha256JsonPayload(artifact) !== published.artifact_sha256) {
+        return { artifactPath, violations: ['Grouped follow-up artifact does not match its publication lineage.'] };
     }
     assertEqual(violations, 'Review findings follow-up artifact schema_version', artifact.schema_version, REVIEW_FINDINGS_FOLLOW_UP_TASKS_ARTIFACT_SCHEMA_VERSION);
     assertEqual(violations, 'Review findings follow-up artifact artifact_type', artifact.artifact_type, REVIEW_FINDINGS_FOLLOW_UP_TASKS_ARTIFACT_TYPE);
@@ -312,6 +329,9 @@ function validateFollowUpSatisfaction(options: {
     const materializationMode = materializationPolicy?.mode;
     const expectedMaterializationMode = readFollowUpMaterializationMode(options.authenticatedPreflight);
     assertEqual(violations, 'Review findings follow-up materialization mode', materializationMode, expectedMaterializationMode);
+    if (artifact.retained_reviews !== undefined && !published) {
+        violations.push('Grouped follow-up lane has no authenticated publication lineage.');
+    }
     const authenticatedGroupedMode = expectedMaterializationMode === 'grouped_by_parent'
         && materializationMode === expectedMaterializationMode;
     const currentReusedReceiptMatches = authenticatedGroupedMode
@@ -332,8 +352,9 @@ function validateFollowUpSatisfaction(options: {
         assertEqual(violations, 'Review findings follow-up source receipt path', receiptPathKey(sourceReceipt?.receipt_path), expectedReceiptPath);
         assertEqual(violations, 'Review findings follow-up source receipt sha256', normalizeHash(sourceReceipt?.receipt_sha256), expectedReceiptSha256);
     }
+    const retained = resolveRetainedGroupedObligations({ ...options, followUpArtifactPath: artifactPath, artifact });
+    if (!retained) return { artifactPath, violations: [...violations, 'Grouped follow-up historical receipt evidence is invalid.'] };
     const summary = toPlainRecord(artifact.summary);
-    assertEqual(violations, 'Review findings follow-up obligation count', normalizeNonNegativeInteger(summary?.follow_up_obligation_count), followUpCount);
     assertEqual(violations, 'Review findings follow-up blocked task count', normalizeNonNegativeInteger(summary?.blocked_task_count), 0);
     const items = Array.isArray(artifact.items) ? artifact.items.map((item) => toPlainRecord(item)).filter(Boolean) : [];
     const materializedItems = items.filter((item) => (
@@ -342,7 +363,6 @@ function validateFollowUpSatisfaction(options: {
         && typeof item.task_id === 'string'
         && item.task_id.trim().length > 0
     ));
-    assertEqual(violations, 'Review findings follow-up materialized item count', materializedItems.length, followUpCount);
     const materializedByFingerprint = new Map<string, Record<string, unknown>[]>();
     for (const item of materializedItems) {
         const fingerprint = normalizeHash(item?.fingerprint);
@@ -384,6 +404,16 @@ function validateFollowUpSatisfaction(options: {
         assertEqual(violations, 'Review findings follow-up source item policy', materializedItem.source_policy, expectedItem.policy_source);
         assertEqual(violations, 'Review findings follow-up source item blocking', materializedItem.blocking, expectedItem.blocking);
     }
+    for (const fingerprint of expectedFingerprints) retained.obligations.delete(fingerprint);
+    for (const [fingerprint, obligation] of retained.obligations) {
+        const matches = materializedByFingerprint.get(fingerprint);
+        if (matches?.length !== 1 || !retainedItemMatches(matches[0], obligation)) {
+            violations.push(`Retained follow-up obligation '${fingerprint}' does not match its recorded review.`);
+        }
+        expectedFingerprints.push(fingerprint);
+    }
+    assertEqual(violations, 'Review findings follow-up obligation count', normalizeNonNegativeInteger(summary?.follow_up_obligation_count), expectedFingerprints.length);
+    assertEqual(violations, 'Review findings follow-up materialized item count', materializedItems.length, expectedFingerprints.length);
     const taskRows = resolveReviewFindingsTaskQueueRows(options);
     const taskRowsById = new Map(taskRows.map((row) => [row.taskId, row]));
     const groupFingerprint = normalizeHash(materializationPolicy?.group_fingerprint);
@@ -569,7 +599,10 @@ function validateReviewFindingsDispositionEvidenceUnlocked(
             'finding(s) or residual risk(s).'
         );
     }
-    const followUp = validateFollowUpSatisfaction({
+    const followUp = options.deferGroupedPublication
+        && readFollowUpMaterializationMode(options.authenticatedPreflight) === 'grouped_by_parent'
+        ? { artifactPath: null, violations: [] }
+        : validateFollowUpSatisfaction({
         repoRoot: options.repoRoot,
         receiptPath: options.receiptPath,
         receipt: options.receipt,

@@ -1,3 +1,5 @@
+import { checkGroupedPublicationRegistry, latestPublishedLanes, readGroupedPublications } from '../review/review-follow-up-lineage';
+import { buildObligations } from '../review/review-findings-follow-up-tasks';
 import { countNextStepWork, countNextStepArrayCopy, measureNextStepPhase } from '../../core/next-step-measurement';
 import type { ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
 import { hasAuthenticatedIntermediateGroupedReceiptSource } from '../review/review-grouped-receipt-source';
@@ -50,6 +52,7 @@ import {
 } from '../review/review-findings-artifact-verdict';
 import {
     getReviewFindingsValidationArtifactPath,
+    getReviewFindingsValidationArtifactSnapshotPath,
     validateReviewFindingsValidationArtifact,
     validateReviewFindingsValidationArtifactForReceipt,
     type ReviewFindingsValidationArtifact
@@ -123,13 +126,13 @@ import {
     buildTaskQueueFollowUpFingerprintIndex,
     extractGroupedReviewFollowUpCycleId,
     extractGroupedReviewFollowUpSnapshotHash,
-    followUpArtifactMatchesCurrentTaskQueue,
+    publishedFollowUpArtifactMatchesCurrentTaskQueue,
     normalizeSha256,
     readTaskQueueFollowUpFingerprintIndex,
     sha256JsonPayload,
     type TaskQueueFollowUpFingerprintIndex
 } from '../review/review-follow-up-queue';
-export { buildTaskQueueFollowUpFingerprintIndex, followUpArtifactMatchesCurrentTaskQueue } from '../review/review-follow-up-queue';
+export { buildTaskQueueFollowUpFingerprintIndex, followUpArtifactMatchesCurrentTaskQueue, publishedFollowUpArtifactMatchesCurrentTaskQueue } from '../review/review-follow-up-queue';
 export type { TaskQueueFollowUpFingerprintIndex } from '../review/review-follow-up-queue';
 
 const REVIEW_FINDING_SEVERITIES = ['critical', 'high', 'medium', 'low'] as const;
@@ -186,6 +189,7 @@ export interface ReviewArtifactState {
     reviewFindingsDispositionArtifactSha256: string | null;
     reviewFindingsFollowUpArtifactPath: string | null;
     reviewFindingsFollowUpSatisfied: boolean;
+    previouslyBoundGroupedLane?: boolean;
     reviewFollowUpMaterializationMode?: ReviewFollowUpMaterializationMode;
     domainScopeCurrent: boolean;
     ready: boolean;
@@ -508,6 +512,40 @@ function reviewInvocationMatchesReceiptProvenance(options: {
     });
 }
 
+function validateGroupedReceiptReuse(options: {
+    repoRoot: string; taskId: string; reviewType: string; events: readonly ReviewReuseTelemetryEventLike[];
+    receiptPath: string; receiptSha256: string; reviewArtifactSha256: string;
+    fields: ReturnType<typeof normalizeReviewReceiptEvidenceFields>; boundary: SuccessfulCompileBoundary | null;
+}) {
+    return validateStrictReusedReviewEvidence({
+        repoRoot: options.repoRoot,
+        taskId: options.taskId,
+        reviewType: options.reviewType,
+        events: options.events,
+        receiptPath: options.receiptPath,
+        receiptSha256: options.receiptSha256,
+        reviewContextSha256: options.fields.reviewContextSha256,
+        reviewContextReuseSha256: options.fields.reviewContextReuseSha256,
+        reviewTreeStateSha256: options.fields.reviewTreeStateSha256,
+        reviewScopeSha256: options.fields.reviewScopeSha256,
+        codeScopeSha256: options.fields.codeScopeSha256,
+        reviewArtifactSha256: options.reviewArtifactSha256,
+        reusedFromReceiptPath: options.fields.reusedFromReceiptPath,
+        reusedFromReceiptSha256: options.fields.reusedFromReceiptSha256,
+        reusedFromReviewContextSha256: options.fields.reusedFromReviewContextSha256,
+        reusedFromReviewContextReuseSha256:
+            options.fields.reusedFromReviewContextReuseSha256,
+        reusedFromReviewTreeStateSha256: options.fields.reusedFromReviewTreeStateSha256,
+        reusedFromReviewScopeSha256: options.fields.reusedFromReviewScopeSha256,
+        reusedFromCodeScopeSha256: options.fields.reusedFromCodeScopeSha256,
+        reviewerExecutionMode: options.fields.reviewerExecutionMode,
+        reviewerIdentity: options.fields.reviewerIdentity,
+        reviewerProvenance: options.fields.reviewerProvenance as unknown as Record<string, unknown> | null,
+        latestCompileTaskSequence: options.boundary?.taskSequence ?? null,
+        latestCompileEventSequence: options.boundary?.eventSequence ?? null
+    });
+}
+
 export function resolveAuthenticatedReviewReceiptSnapshot(options: {
     repoRoot: string;
     taskId: string;
@@ -741,32 +779,10 @@ export function resolveAuthenticatedReviewReceiptSnapshot(options: {
                 continue;
             }
             if (receiptContract.fields.reusedExistingReview === true) {
-                const strictReuseValidation = validateStrictReusedReviewEvidence({
-                    repoRoot: options.repoRoot,
-                    taskId: options.taskId,
-                    reviewType: options.reviewType,
-                    events: window.events,
-                    receiptPath: canonicalReceiptPath,
-                    receiptSha256,
-                    reviewContextSha256: receiptContract.fields.reviewContextSha256,
-                    reviewContextReuseSha256: receiptContract.fields.reviewContextReuseSha256,
-                    reviewTreeStateSha256: receiptContract.fields.reviewTreeStateSha256,
-                    reviewScopeSha256: receiptContract.fields.reviewScopeSha256,
-                    codeScopeSha256: receiptContract.fields.codeScopeSha256,
-                    reviewArtifactSha256: reviewArtifactSnapshotSha256,
-                    reusedFromReceiptPath: receiptContract.fields.reusedFromReceiptPath,
-                    reusedFromReceiptSha256: receiptContract.fields.reusedFromReceiptSha256,
-                    reusedFromReviewContextSha256: receiptContract.fields.reusedFromReviewContextSha256,
-                    reusedFromReviewContextReuseSha256:
-                        receiptContract.fields.reusedFromReviewContextReuseSha256,
-                    reusedFromReviewTreeStateSha256: receiptContract.fields.reusedFromReviewTreeStateSha256,
-                    reusedFromReviewScopeSha256: receiptContract.fields.reusedFromReviewScopeSha256,
-                    reusedFromCodeScopeSha256: receiptContract.fields.reusedFromCodeScopeSha256,
-                    reviewerExecutionMode: receiptContract.fields.reviewerExecutionMode,
-                    reviewerIdentity: receiptContract.fields.reviewerIdentity,
-                    reviewerProvenance: reviewerProvenance as unknown as Record<string, unknown> | null,
-                    latestCompileTaskSequence: currentCompileBoundary?.taskSequence ?? null,
-                    latestCompileEventSequence: currentCompileBoundary?.eventSequence ?? null
+                const strictReuseValidation = validateGroupedReceiptReuse({
+                    ...options, events: window.events, receiptPath: canonicalReceiptPath, receiptSha256,
+                    fields: receiptContract.fields, reviewArtifactSha256: reviewArtifactSnapshotSha256,
+                    boundary: currentCompileBoundary
                 });
                 if (!strictReuseValidation.valid) {
                     diagnostics.push(
@@ -883,12 +899,51 @@ export function extractParentFollowUpArtifactPaths(notes: string, childTaskId: s
     return [...artifactPaths].sort();
 }
 
+// A missing fresh lane is a first publication only if the verified prior
+// compile window could not have published it. A truncated window fails closed.
+function priorLaneWasUnpublished(repoRoot: string, events: readonly ReviewReuseTelemetryEventLike[], timestamp: string, reviewType: string): boolean {
+    const start = events.findIndex(event => event.event_type === 'COMPILE_GATE_PASSED' && event.outcome === 'PASS'
+        && (event as Record<string, unknown>).timestamp_utc === timestamp);
+    if (start < 0) return false;
+    for (const event of events.slice(start + 1)) {
+        if (event.event_type === 'COMPILE_GATE_PASSED' && event.outcome === 'PASS') return true;
+        if (event.event_type !== 'REVIEW_RECORDED' || event.outcome !== 'PASS'
+            || !isPlainRecord(event.details) || event.details.review_type !== reviewType) continue;
+        const snapshot = resolveFollowUpArtifactPath(repoRoot, event.details.receipt_snapshot_path);
+        if (!snapshot || !normalizeSha256(event.details.receipt_sha256)
+            || event.details.receipt_snapshot_sha256 !== event.details.receipt_sha256
+            || readReviewArtifactFileSha256(snapshot) !== event.details.receipt_sha256) return false;
+        const disposition = readReviewArtifactJsonRecord(snapshot)?.review_findings_disposition_artifact;
+        if (!isPlainRecord(disposition) || (disposition.follow_up_pending_count !== 0
+            && !(Number(disposition.fix_now_count) > 0))) return false;
+    }
+    return false;
+}
+export function retainedItemMatches(item: Record<string, unknown>, obligation: ReturnType<typeof buildObligations>['obligations'][number]): boolean {
+    const source = obligation.disposition_item;
+    return item.fingerprint === obligation.fingerprint
+        && item.source_item_id === source.id && item.source_item_kind === source.kind && item.action === source.action
+        && item.severity === source.severity && item.source_rule === source.source_rule && item.source_policy === source.policy_source
+        && item.blocking === source.blocking && item.title === obligation.title && item.description === obligation.description
+        && item.remediation === obligation.remediation
+        && JSON.stringify(item.evidence_locations) === JSON.stringify(obligation.evidence_locations);
+}
+
+export interface PriorGroupedPublication {
+    cycleId: string;
+    groupFingerprint: string;
+    compileTimestamp: string;
+    batchLanes: readonly string[];
+    historicalLanes: Map<string, { reference: RetainedReviewReference; obligations: ReturnType<typeof buildObligations>['obligations'] }>;
+}
+
 export function discoverGroupedFollowUpArtifactPaths(options: {
     repoRoot: string;
     reviewsRoot: string;
     parentTaskId: string;
     childTaskId: string;
     snapshotHash: string;
+    priorPublication?: PriorGroupedPublication;
     allowUnmaterializedReviewType?: string;
     allowUnmaterializedFreshLanes?: boolean;
     // Lanes an operator confirmed as never materialized. They are admitted only
@@ -967,9 +1022,12 @@ export function discoverGroupedFollowUpArtifactPaths(options: {
         }
         // Reconstruct missing-file obligations from authenticated receipt sources,
         // never from mutable artifact summaries or an empty directory listing.
-        const sources = resolveAuthenticatedReviewFollowUpSources({
+        const prior = options.priorPublication;
+        const priorLane = prior && prior.batchLanes.includes(reviewType)
+            && !normalizeReviewReceiptEvidenceFields(receiptEvidence.receipt).reusedExistingReview;
+        let sources = resolveAuthenticatedReviewFollowUpSources({
             repoRoot: options.repoRoot, parentTaskId: options.parentTaskId, reviewType,
-            followUpArtifact: artifact || {
+            followUpArtifact: (!priorLane && artifact) || {
                 source_validation: {
                     ...(isPlainRecord(receiptEvidence.receipt.review_findings_validation)
                         ? receiptEvidence.receipt.review_findings_validation : {}),
@@ -985,15 +1043,16 @@ export function discoverGroupedFollowUpArtifactPaths(options: {
             diagnostics.push(...sources.diagnostics);
             continue;
         }
-        const deferredCount = sources.dispositionArtifact.summary.follow_up_pending_count;
+        let deferredCount = sources.dispositionArtifact.summary.follow_up_pending_count;
         if (!artifactPath || !artifact) {
             const freshPendingLane = (options.allowUnmaterializedReviewType === reviewType
                 || options.allowUnmaterializedFreshLanes === true)
                 && !normalizeReviewReceiptEvidenceFields(receiptEvidence.receipt).reusedExistingReview;
             const confirmedUnmaterializedLane = deferredCount > 0
                 && (options.allowConfirmedUnmaterializedReviewTypes || []).includes(reviewType);
-            if (!nativeNames.has(candidateName)
-                && (deferredCount === 0 || freshPendingLane || confirmedUnmaterializedLane)) continue;
+            const firstPublication = prior && priorLaneWasUnpublished(options.repoRoot, window.events, prior.compileTimestamp, reviewType);
+            if (!nativeNames.has(candidateName) && (prior ? firstPublication && (deferredCount === 0 || prior.batchLanes.includes(reviewType))
+                : deferredCount === 0 || freshPendingLane || confirmedUnmaterializedLane)) continue;
             diagnostics.push(`Native grouped ${reviewType} follow-up artifact is missing, unsafe, or unreadable despite authenticated lane obligations.`);
             continue;
         }
@@ -1001,11 +1060,60 @@ export function discoverGroupedFollowUpArtifactPaths(options: {
         const sourceReceipt = isPlainRecord(artifact.source_receipt) ? artifact.source_receipt : null;
         const sourceReceiptPath = resolveFollowUpArtifactPath(options.repoRoot, sourceReceipt?.receipt_path);
         const sourceReceiptSha256 = normalizeSha256(sourceReceipt?.receipt_sha256);
+        if (priorLane) {
+            const historical = sourceReceiptSha256 && readHistoricalGroupedObligations({
+                repoRoot: options.repoRoot, taskId: options.parentTaskId, reviewType, reviewsRoot: options.reviewsRoot,
+                reference: { cycle_id: prior.cycleId, receipt_sha256: sourceReceiptSha256 },
+                beforeCompileTimestamp: currentBinding.compileTimestamp, snapshotHash: currentBinding.snapshotHash
+            });
+            const validation = isPlainRecord(artifact.source_validation) ? artifact.source_validation : null;
+            const disposition = isPlainRecord(artifact.source_disposition) ? artifact.source_disposition : null;
+            const earlierValidation = historical && historical.receipt.review_findings_validation;
+            const earlierDisposition = historical && historical.receipt.review_findings_disposition_artifact;
+            const itemsByFingerprint = new Map((Array.isArray(artifact.items) ? artifact.items : [])
+                .filter(isPlainRecord).map(item => [item.fingerprint, item]));
+            if (artifact.schema_version !== 1 || artifact.artifact_type !== 'review_findings_follow_up_tasks'
+                || !['MATERIALIZED', 'ALREADY_MATERIALIZED'].includes(String(artifact.status))
+                || !Array.isArray(artifact.violations) || artifact.violations.length
+                || !historical || !historical.dispositionArtifact || !isPlainRecord(earlierValidation)
+                || !isPlainRecord(earlierDisposition) || !validation || !disposition
+                || materializationPolicy?.group_fingerprint !== prior.groupFingerprint
+                || materializationPolicy.cycle_id !== prior.cycleId
+                || materializationPolicy.compile_gate_timestamp !== prior.compileTimestamp
+                || validation.status !== 'accepted' || validation.accepted !== true
+                || ['artifact_path', 'artifact_sha256', 'validation_result_sha256'].some(key => validation[key] !== earlierValidation[key])
+                || ['artifact_path', 'artifact_sha256', 'disposition_result_sha256'].some(key => disposition[key] !== earlierDisposition[key])
+                || !historical.obligations.every(obligation => retainedItemMatches(itemsByFingerprint.get(obligation.fingerprint) || {}, obligation))) {
+                diagnostics.push(`Historical grouped ${reviewType} obligations are not authenticated for this child and cycle.`);
+                continue;
+            }
+            prior.historicalLanes.set(reviewType, {
+                reference: { cycle_id: prior.cycleId, receipt_sha256: sourceReceiptSha256 as string },
+                obligations: historical.obligations
+            });
+            sources = historical;
+            deferredCount = historical.dispositionArtifact.summary.follow_up_pending_count;
+        }
+        if (prior && !priorLane) {
+            // Strict reuse proves the current and previous receipts refer to the same disposition.
+            // Also verify the human-readable obligations before retaining the previous child.
+            const built = sources.validationArtifact && sources.dispositionArtifact && sources.dispositionArtifactSha256
+                ? buildObligations({ taskId: options.parentTaskId, reviewType, validation: sources.validationArtifact,
+                    disposition: sources.dispositionArtifact, dispositionArtifactSha256: sources.dispositionArtifactSha256 }) : null;
+            const items = new Map((Array.isArray(artifact.items) ? artifact.items : []).filter(isPlainRecord)
+                .map(item => [item.fingerprint, item]));
+            if (materializationPolicy?.group_fingerprint !== prior.groupFingerprint
+                || materializationPolicy.cycle_id !== prior.cycleId || !built || built.violations.length
+                || !built.obligations.every(item => retainedItemMatches(items.get(item.fingerprint) || {}, item))) {
+                diagnostics.push('Reused grouped lane does not preserve its authenticated publication.');
+                continue;
+            }
+        }
         if (artifact.task_id !== options.parentTaskId || artifact.review_type !== reviewType
             || materializationPolicy?.mode !== 'grouped_by_parent'
             || normalizeSha256(materializationPolicy.snapshot_hash) !== options.snapshotHash
             || !sourceReceiptPath || path.resolve(sourceReceiptPath) !== path.resolve(receiptPath)
-            || (sourceReceiptSha256 !== receiptEvidence.receiptSha256
+            || (!priorLane && sourceReceiptSha256 !== receiptEvidence.receiptSha256
                 && sourceReceiptSha256 !== normalizeReviewReceiptEvidenceFields(receiptEvidence.receipt).reusedFromReceiptSha256
                 && !hasAuthenticatedIntermediateGroupedReceiptSource({
                     repoRoot: options.repoRoot, taskId: options.parentTaskId, reviewType,
@@ -1021,10 +1129,11 @@ export function discoverGroupedFollowUpArtifactPaths(options: {
         const [boundChildId] = [...childIds];
         const queueGroup = queueIndex.groupedFingerprintByTask.get(boundChildId);
         const artifactGroup = normalizeSha256(materializationPolicy.group_fingerprint);
-        if ((queueGroup && queueGroup !== artifactGroup && queueGroup !== currentBinding.groupFingerprint)
-            || !followUpArtifactMatchesCurrentTaskQueue({
+        if ((priorLane && boundChildId !== options.childTaskId)
+            || (queueGroup && queueGroup !== artifactGroup && queueGroup !== currentBinding.groupFingerprint)
+            || !publishedFollowUpArtifactMatchesCurrentTaskQueue({
                 artifact, dispositionArtifact: sources.dispositionArtifact as unknown as Record<string, unknown>,
-                dispositionArtifactSha256: sources.dispositionArtifactSha256,
+                dispositionArtifactSha256: sources.dispositionArtifactSha256 as string,
                 repoRoot: options.repoRoot, taskId: options.parentTaskId, reviewType,
                 expectedFollowUpCount: deferredCount, materializationMode: 'grouped_by_parent',
                 followUpArtifactPath: artifactPath, taskQueueFollowUpFingerprintIndex: queueIndex,
@@ -1052,9 +1161,6 @@ export function resolveAuthenticatedReviewFollowUpSources(options: {
     dispositionArtifactSha256: string | null;
     diagnostics: string[];
 } {
-    const rejected = (diagnostics: string[]) => ({
-        validationArtifact: null, dispositionArtifact: null, dispositionArtifactSha256: null, diagnostics
-    });
     const receiptEvidence = options.receiptEvidence;
     const fields = normalizeReviewReceiptEvidenceFields(receiptEvidence.receipt);
     const validation = validateReviewFindingsValidationArtifactForReceipt({
@@ -1074,6 +1180,17 @@ export function resolveAuthenticatedReviewFollowUpSources(options: {
         expectedReviewContext: receiptEvidence.reviewContext,
         requireAccepted: true,
         preferSnapshot: true
+    });
+    return authenticateFollowUpDisposition(options, receiptEvidence, validation);
+}
+
+function authenticateFollowUpDisposition(
+    options: { repoRoot: string; parentTaskId: string; reviewType: string; followUpArtifact: Record<string, unknown> },
+    receiptEvidence: Pick<AuthenticatedReviewReceiptSnapshot, 'receipt' | 'reviewArtifactPath'>,
+    validation: ReturnType<typeof validateReviewFindingsValidationArtifactForReceipt>
+) {
+    const rejected = (diagnostics: string[]) => ({
+        validationArtifact: null, dispositionArtifact: null, dispositionArtifactSha256: null, diagnostics
     });
     if (!validation.valid || !validation.artifact || !validation.reference || !validation.artifact_sha256) {
         return rejected(validation.violations);
@@ -1128,6 +1245,137 @@ export function resolveAuthenticatedReviewFollowUpSources(options: {
         validationArtifact: validation.artifact, dispositionArtifact: disposition,
         dispositionArtifactSha256: dispositionSha256, diagnostics: []
     };
+}
+
+export interface RetainedReviewReference {
+    receipt_sha256: string;
+    cycle_id: string;
+}
+
+// This proof recovers obligations only. Current review authority always comes
+// from resolveAuthenticatedReviewReceiptSnapshot against the latest compile.
+export function readHistoricalGroupedObligations(options: {
+    repoRoot: string; taskId: string; reviewType: string; reviewsRoot: string;
+    reference: RetainedReviewReference; beforeCompileTimestamp: string; snapshotHash: string;
+}) {
+    const { repoRoot, taskId, reviewType, reference } = options;
+    const receiptPath = path.join(options.reviewsRoot, `${taskId}-${reviewType}-receipt.json`);
+    const eventsRoot = joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events'));
+    return withNextStepReviewEvidenceSnapshot(eventsRoot, taskId, () => {
+        const events: Readonly<Record<string, unknown>>[] = [];
+        const inspection = inspectTaskEventFile(path.join(eventsRoot, `${taskId}.jsonl`), taskId, {
+            onIntegrityEvent: event => events.push(event)
+        });
+        if (inspection.violations.length || !['PASS', 'PASS_WITH_LEGACY_PREFIX'].includes(inspection.status)) return null;
+        const cutoff = events.findIndex(event => event.event_type === 'COMPILE_GATE_PASSED'
+            && event.outcome === 'PASS' && event.timestamp_utc === options.beforeCompileTimestamp);
+        const recorded = events.slice(0, Math.max(0, cutoff)).reverse().find(event => event.event_type === 'REVIEW_RECORDED'
+            && event.actor === 'gate' && event.outcome === 'PASS' && isPlainRecord(event.details)
+            && event.details.receipt_sha256 === reference.receipt_sha256 && event.details.review_type === reviewType);
+        const details = isPlainRecord(recorded?.details) ? recorded.details : null;
+        if (!details || !recorded || !isPlainRecord(recorded.integrity)) return null;
+        // A different receipt recorded before the next compile superseded this one.
+        for (const later of events.slice(events.indexOf(recorded) + 1, cutoff)) {
+            if (later.event_type === 'COMPILE_GATE_PASSED' && later.outcome === 'PASS') break;
+            if (later.event_type === 'REVIEW_RECORDED' && isPlainRecord(later.details)
+                && later.details.review_type === reviewType && later.details.receipt_sha256 !== reference.receipt_sha256) return null;
+        }
+        const snapshot = resolveFollowUpArtifactPath(repoRoot, details.receipt_snapshot_path);
+        const receipt = snapshot ? readReviewArtifactJsonRecord(snapshot) : null;
+        const boundary = latestSuccessfulCompileBefore(events, Number(recorded.integrity.task_sequence));
+        if (!receipt || receipt.task_id !== taskId || receipt.review_type !== reviewType || !boundary
+            || !normalizeSha256(receipt.preflight_sha256)
+            || sha256JsonPayload({ schema_version: 1, preflight_sha256: receipt.preflight_sha256,
+                compile_gate_timestamp: boundary.timestamp }) !== reference.cycle_id) return null;
+        const compile = events.find(event => isPlainRecord(event.integrity) && event.integrity.task_sequence === boundary.taskSequence);
+        const detailsAtCompile = isPlainRecord(compile?.details) ? compile.details : null;
+        const mode = isPlainRecord(detailsAtCompile?.task_mode) ? detailsAtCompile.task_mode : null;
+        if (detailsAtCompile?.preflight_hash_sha256 !== receipt.preflight_sha256
+            || mode?.profile_policy_snapshot_hash !== options.snapshotHash) return null;
+        const fields = normalizeReviewReceiptEvidenceFields(receipt);
+        const match = validateHistoricalReviewRecordedTelemetryEventMatch({
+            event: recorded, repoRoot, taskId, reviewType, receiptPath, receiptSha256: reference.receipt_sha256,
+            reviewArtifactSha256: fields.reviewArtifactSha256, reviewContextSha256: fields.reviewContextSha256,
+            reviewerExecutionMode: fields.reviewerExecutionMode, reviewerIdentity: fields.reviewerIdentity,
+            reviewerProvenance: fields.reviewerProvenance as unknown as Record<string, unknown> | null,
+            verifyReceiptSnapshot: true
+        });
+        if (!fields.reviewerProvenance || !fields.reviewArtifactSha256 || !match.matched) return null;
+        if (fields.reusedExistingReview) {
+            if (!validateGroupedReceiptReuse({
+                ...options, events: events.slice(0, events.indexOf(recorded) + 1),
+                receiptPath, receiptSha256: reference.receipt_sha256, reviewArtifactSha256: fields.reviewArtifactSha256,
+                fields, boundary
+            }).valid) return null;
+        } else if (latestSuccessfulCompileBefore(events, fields.reviewerProvenance.task_sequence)?.taskSequence !== boundary.taskSequence) {
+            return null;
+        }
+        if (!reviewInvocationMatchesReceiptProvenance({
+            events, taskId, reviewType, reviewRecordedTaskSequence: match.taskSequence, fields
+        })) return null;
+        const reviewArtifactPath = path.join(options.reviewsRoot, `${taskId}-${reviewType}.md`);
+        const val = isPlainRecord(receipt.review_findings_validation) ? receipt.review_findings_validation : null;
+        const validationHash = normalizeSha256(val?.artifact_sha256);
+        const validationPath = getReviewFindingsValidationArtifactPath(reviewArtifactPath);
+        const validationSnapshot = resolveFollowUpArtifactPath(repoRoot, val?.snapshot_path);
+        if (!val || !validationHash || !validationSnapshot || val.snapshot_sha256 !== validationHash
+            || normalizePath(validationSnapshot) !== normalizePath(getReviewFindingsValidationArtifactSnapshotPath(
+                validationPath, validationHash
+            ))) return null;
+        const validation = validateReviewFindingsValidationArtifactForReceipt({
+            receipt, reviewArtifactPath, expectedTaskId: taskId, expectedReviewType: reviewType,
+            expectedReviewArtifactSha256: fields.reviewArtifactSha256,
+            expectedReviewOutputSha256: recordString(receipt, 'review_output_sha256'),
+            expectedReviewContextSha256: fields.reusedExistingReview ? fields.reusedFromReviewContextSha256 : fields.reviewContextSha256,
+            expectedPreflightSha256: fields.reusedExistingReview ? null : String(receipt.preflight_sha256),
+            expectedReviewTreeStateSha256: fields.reusedExistingReview ? fields.reusedFromReviewTreeStateSha256 : fields.reviewTreeStateSha256,
+            preferSnapshot: true, requireAccepted: true
+        });
+        const sources = authenticateFollowUpDisposition({
+            repoRoot, parentTaskId: taskId, reviewType, followUpArtifact: {
+                source_validation: val, source_disposition: receipt.review_findings_disposition_artifact
+            }
+        }, { receipt, reviewArtifactPath }, validation);
+        if (!sources.dispositionArtifact || !sources.dispositionArtifactSha256 || !sources.validationArtifact) return null;
+        const built = buildObligations({
+            taskId, reviewType, disposition: sources.dispositionArtifact,
+            dispositionArtifactSha256: sources.dispositionArtifactSha256, validation: sources.validationArtifact
+        });
+        return built.violations.length ? null : { ...sources, obligations: built.obligations, receipt };
+    });
+}
+
+export function resolveRetainedGroupedObligations(options: {
+    repoRoot: string; taskId: string; reviewType: string; followUpArtifactPath: string; artifact: Record<string, unknown>;
+}) {
+    const refs = options.artifact.retained_reviews;
+    const obligations = new Map<string, ReturnType<typeof buildObligations>['obligations'][number]>();
+    const references: RetainedReviewReference[] = [];
+    const policy = isPlainRecord(options.artifact.materialization_policy) ? options.artifact.materialization_policy : null;
+    if (policy?.mode === 'grouped_by_parent') {
+        const publications = readGroupedPublications(options.repoRoot, options.taskId);
+        if (!publications) return null;
+        const artifactPath = normalizePath(path.relative(options.repoRoot, options.followUpArtifactPath));
+        const lane = latestPublishedLanes(publications).get(artifactPath);
+        if (lane && lane.review_type !== options.reviewType) return null;
+        if (JSON.stringify(refs ?? []) !== JSON.stringify(lane?.retained_reviews || [])) return null;
+    }
+    if (refs === undefined) return { references, obligations };
+    if (!Array.isArray(refs) || !refs.length || policy?.mode !== 'grouped_by_parent'
+        || typeof policy.compile_gate_timestamp !== 'string' || !normalizeSha256(policy.snapshot_hash)) return null;
+    for (const ref of refs) {
+        if (!isPlainRecord(ref) || !normalizeSha256(ref.cycle_id) || !normalizeSha256(ref.receipt_sha256)) return null;
+        const reference = { cycle_id: String(ref.cycle_id), receipt_sha256: String(ref.receipt_sha256) };
+        if (references.some(previous => previous.receipt_sha256 === reference.receipt_sha256)) return null;
+        const historical = readHistoricalGroupedObligations({
+            ...options, reviewsRoot: path.dirname(options.followUpArtifactPath),
+            reference, beforeCompileTimestamp: policy.compile_gate_timestamp, snapshotHash: String(policy.snapshot_hash)
+        });
+        if (!historical) return null;
+        references.push(reference);
+        for (const item of historical.obligations) obligations.set(item.fingerprint, item);
+    }
+    return { references, obligations };
 }
 
 function resolveAuthenticatedReviewFollowUpArtifactScope(options: {
@@ -1210,7 +1458,7 @@ function resolveAuthenticatedReviewFollowUpArtifactScope(options: {
         || path.resolve(dispositionEvidence.follow_up_artifact_path) !== path.resolve(options.followUpArtifactPath)) {
         return { files: [], diagnostics: dispositionEvidence.violations };
     }
-    if (!followUpArtifactMatchesCurrentTaskQueue({
+    if (!publishedFollowUpArtifactMatchesCurrentTaskQueue({
         artifact: followUpArtifact,
         dispositionArtifact: sources.dispositionArtifact as unknown as Record<string, unknown>,
         dispositionArtifactSha256: sources.dispositionArtifactSha256,
@@ -1241,7 +1489,13 @@ function resolveAuthenticatedReviewFollowUpArtifactScope(options: {
             diagnostics: [`${modeLabel} ${options.reviewType} follow-up artifact does not bind the current child task.`]
         };
     }
-    const evidence = collectValidatedFollowUpEvidenceLocations(sources.validationArtifact, followUpItems);
+    const retained = resolveRetainedGroupedObligations({
+        ...options, taskId: options.parentTaskId, artifact: followUpArtifact
+    });
+    if (!retained) return { files: [], diagnostics: ['Retained grouped review evidence is invalid.'] };
+    const currentItems = followUpItems.filter(item => !retained.obligations.has(String(item.fingerprint)));
+    const evidence = collectValidatedFollowUpEvidenceLocations(sources.validationArtifact, currentItems);
+    for (const item of retained.obligations.values()) evidence.locations.push(...item.evidence_locations);
     if (evidence.missingItemKeys.length > 0) {
         return {
             files: [],
@@ -1293,6 +1547,9 @@ function resolveAuthenticatedGroupedReviewFollowUpScopeUnlocked(
         && !childClaimsReviewFollowUp
         && parentLinkedArtifactPaths.length === 0
     ) {
+        if (!checkGroupedPublicationRegistry(repoRoot, parentTaskId, [...taskQueueEntries.values()])) {
+            return { status: 'invalid', files: [], diagnostics: ['Grouped child registry is missing or inconsistent with its publication lineage.'] };
+        }
         return { status: 'not_applicable', files: [], diagnostics: [] };
     }
     if (perFindingFingerprint && (groupedFingerprint || (laneBindings && laneBindings.size > 0))) {
@@ -1304,6 +1561,9 @@ function resolveAuthenticatedGroupedReviewFollowUpScopeUnlocked(
     }
 
     if (perFindingFingerprint) {
+        if (!checkGroupedPublicationRegistry(repoRoot, parentTaskId, [...taskQueueEntries.values()])) {
+            return { status: 'invalid', files: [], diagnostics: ['Invalid grouped follow-up publication lineage.'] };
+        }
         const artifactPaths = parentLinkedArtifactPaths;
         if (artifactPaths.length !== 1) {
             return {
@@ -1611,6 +1871,7 @@ export function readReviewArtifactState(
     let reviewFindingsDispositionArtifactSha256: string | null = null;
     let reviewFindingsFollowUpArtifactPath: string | null = null;
     let reviewFindingsFollowUpSatisfied = false;
+    let previouslyBoundGroupedLane = false;
     const reviewFollowUpMaterializationMode = resolveReviewFollowUpMaterializationMode(preflightPayload);
     let domainScopeCurrent = false;
     let reviewResultRecordedAtUtc: string | null = null;
@@ -1999,8 +2260,13 @@ export function readReviewArtifactState(
                         validationArtifact.artifact,
                         policyResolution
                     );
+                    if (repoRoot && reviewFollowUpMaterializationMode === 'grouped_by_parent'
+                        && reviewFindingsDisposition.counts_by_action.create_follow_up === 0) {
+                        const index = taskQueueFollowUpFingerprintIndex ?? readTaskQueueFollowUpFingerprintIndex(repoRoot, taskId);
+                        previouslyBoundGroupedLane = !!index && [...index.groupedByTask.values()].some(lanes => lanes.has(reviewType));
+                    }
                     if (
-                        reviewFindingsDisposition.counts_by_action.create_follow_up > 0
+                        (reviewFindingsDisposition.counts_by_action.create_follow_up > 0 || previouslyBoundGroupedLane)
                         && reviewFindingsFollowUpArtifactPath
                         && reviewFindingsDispositionArtifactSha256
                         && fileExists(reviewFindingsFollowUpArtifactPath)
@@ -2040,7 +2306,7 @@ export function readReviewArtifactState(
                             && sourceDispositionSha256 === reviewFindingsDispositionArtifactSha256
                             && isPlainRecord(followUpArtifact)
                             && isPlainRecord(dispositionArtifactPayload)
-                            && followUpArtifactMatchesCurrentTaskQueue({
+                            && publishedFollowUpArtifactMatchesCurrentTaskQueue({
                                 artifact: followUpArtifact,
                                 dispositionArtifact: dispositionArtifactPayload,
                                 dispositionArtifactSha256: reviewFindingsDispositionArtifactSha256,
@@ -2399,6 +2665,7 @@ export function readReviewArtifactState(
         reviewFindingsDispositionArtifactSha256,
         reviewFindingsFollowUpArtifactPath,
         reviewFindingsFollowUpSatisfied,
+        previouslyBoundGroupedLane,
         reviewFollowUpMaterializationMode,
         domainScopeCurrent,
         ready: effectiveViolations.length === 0,

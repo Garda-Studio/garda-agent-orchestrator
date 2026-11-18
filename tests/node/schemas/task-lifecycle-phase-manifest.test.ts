@@ -100,7 +100,8 @@ test('canonical lifecycle manifest declares every phase and mandatory gate predi
             id: 'terminal',
             condition: { kind: 'always' },
             mandatory_gates: [
-                { gate_id: 'completion-gate', condition: { kind: 'always' } }
+                { gate_id: 'completion-gate', condition: { kind: 'always' } },
+                { gate_id: 'materialize-review-follow-up-tasks', condition: { kind: 'predicate', predicate_id: 'grouped_follow_up_pending' } }
             ]
         }
     ]);

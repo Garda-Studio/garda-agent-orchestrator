@@ -301,6 +301,15 @@ export function resolveCompletedCloseoutRouteFromState(
     });
 }
 
+export function resolveTerminalGroupedFollowUpRoute<T>(publicationPending: boolean, resolvePending: () => T | null): T | null {
+    return resolveFirstActiveTaskLifecycleGate(getActiveTaskLifecycleGateIds('terminal', {
+        grouped_follow_up_pending: publicationPending
+    }), {
+        'completion-gate': () => null,
+        'materialize-review-follow-up-tasks': resolvePending
+    });
+}
+
 export function resolveCompletedCloseoutRoute(
     options: CompletedCloseoutRoutingOptions
 ): CloseoutRoutingRoute {

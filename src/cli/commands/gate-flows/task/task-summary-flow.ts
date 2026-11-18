@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { readGroupedCompletionForCloseout } from '../../../../gates/review/review-follow-up-lineage';
 import * as gateHelpers from '../../../../gates/shared/helpers';
 import {
     buildCompactLatestCycleTaskEventsSummary,
@@ -36,6 +37,7 @@ export interface TaskEventsSummaryCommandResult {
 
 export interface TaskAuditSummaryCommandOptions {
     taskId?: unknown;
+    preflightPath?: unknown;
     repoRoot?: unknown;
     eventsRoot?: unknown;
     reviewsRoot?: unknown;
@@ -88,18 +90,37 @@ export function runTaskEventsSummaryCommand(
     return { rendered };
 }
 
+export function usesCanonicalTaskAuditEvidence(
+    repoRoot: string, taskId: string, options: TaskAuditSummaryCommandOptions
+): boolean {
+    const matches = (value: unknown, expected: string) =>
+        !value || path.resolve(repoRoot, String(value)) === path.resolve(expected);
+    const eventsRoot = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events'));
+    const reviewsRoot = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'reviews'));
+    return matches(options.eventsRoot, eventsRoot)
+        && matches(options.reviewsRoot, reviewsRoot)
+        && matches(options.preflightPath, path.join(reviewsRoot, `${taskId}-preflight.json`));
+}
+
 export function runTaskAuditSummaryCommand(
-    options: TaskAuditSummaryCommandOptions
+    options: TaskAuditSummaryCommandOptions, closeoutAlreadyPublished = false
 ): TaskAuditSummaryCommandResult {
     const repoRoot = normalizePathValue(options.repoRoot || '.');
     ensureDirectoryExists(repoRoot, 'Repo root');
+    const taskId = parseRequiredText(options.taskId, 'TaskId');
+    const canonical = usesCanonicalTaskAuditEvidence(repoRoot, taskId, options);
+    if (!canonical && options.outputPath) {
+        throw new Error('An audit using alternate evidence is read-only. Omit --output-path to inspect it.');
+    }
     const auditSummary = buildTaskAuditSummary({
-        taskId: parseRequiredText(options.taskId, 'TaskId'),
+        taskId,
         repoRoot,
         eventsRoot: options.eventsRoot ? String(options.eventsRoot) : null,
         reviewsRoot: options.reviewsRoot ? String(options.reviewsRoot) : null
     });
-    synchronizeFinalCloseoutArtifacts(auditSummary);
+    const canonicalEventsRoot = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events'));
+    const groupedCloseout = canonical && readGroupedCompletionForCloseout(canonicalEventsRoot, taskId);
+    if (canonical && !closeoutAlreadyPublished && !groupedCloseout) synchronizeFinalCloseoutArtifacts(auditSummary);
     const rendered = options.asJson === true
         ? `${JSON.stringify(auditSummary, null, 2)}\n`
         : `${formatTaskAuditSummaryText(auditSummary)}\n`;

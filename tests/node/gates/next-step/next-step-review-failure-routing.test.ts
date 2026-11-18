@@ -1,3 +1,5 @@
+import { captureGroupedCompletionEvidence, groupedCompletionPaths, GROUPED_PUBLICATION_AUTHORIZED_EVENT } from '../../../../src/gates/completion/grouped-completion-evidence';
+import { resolveGroupedFollowUpMaterializationRoute } from '../../../../src/gates/next-step/next-step-post-review-routes';
 import { describe, it, before, after } from 'node:test';
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import assert from 'node:assert/strict';
@@ -2285,10 +2287,10 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.equal(afterFinalLane.status, 'BLOCKED');
         assert.equal(
             afterFinalLane.next_gate,
-            'materialize-review-follow-up-tasks',
+            'required-reviews-check',
             `${afterFinalLane.next_gate}: ${afterFinalLane.title} :: ${afterFinalLane.reason}`
         );
-        assert.match(afterFinalLane.reason, /All currently required review lanes are complete/);
+        assert.match(afterFinalLane.reason, /review gate has not validated/);
     });
 
     it('prescribes one grouped follow-up materialization for every lane with deferred items', () => {
@@ -2317,13 +2319,52 @@ describe('gates/next-step', { concurrency: 2 }, () => {
             currentSkillBinding: true, followUpFindingCount: 2
         });
 
-        const beforeMaterialization = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(resolveNextStep({ taskId: TASK_ID, repoRoot }).next_gate, 'required-reviews-check');
+        assert.doesNotMatch(fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8'), /review_follow_up_group_fingerprint=/u);
+        appendEvent(repoRoot, TASK_ID, 'COMPLETION_GATE_FAILED', 'FAIL');
+        const refused = runMaterializeReviewFollowUpTasksCommand({ taskId: TASK_ID, reviewTypes: 'code,security', repoRoot });
+        assert.notEqual(refused.exitCode, 0);
+        assert.doesNotMatch(fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8'), /review_follow_up_group_fingerprint=/u);
 
-        assert.equal(
-            beforeMaterialization.next_gate,
-            'materialize-review-follow-up-tasks',
-            `${beforeMaterialization.next_gate}: ${beforeMaterialization.title} :: ${beforeMaterialization.reason}`
-        );
+        appendEvent(repoRoot, TASK_ID, 'COMPLETION_GATE_PASSED', 'PASS');
+        const unbound = runMaterializeReviewFollowUpTasksCommand({ taskId: TASK_ID, reviewTypes: 'code,security', repoRoot });
+        assert.notEqual(unbound.exitCode, 0);
+        assert.match(unbound.outputLines.join('\n'), /requires a current passing completion/u);
+        // Authenticate the two fixture receipts for the post-completion routing test.
+        for (const lane of ['code', 'security']) {
+            const receiptPath = path.join(reviewsRoot(repoRoot), TASK_ID + '-' + lane + '-receipt.json');
+            const artifactPath = path.join(reviewsRoot(repoRoot), TASK_ID + '-' + lane + '.md');
+            const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8')) as Record<string, unknown>;
+            const receiptHash = fileSha256(receiptPath);
+            const artifactHash = fileSha256(artifactPath);
+            const receiptSnapshot = receiptPath.replace(/\.json$/u, '-' + receiptHash + '.json');
+            const artifactSnapshot = artifactPath.replace(/\.md$/u, '-artifact-' + artifactHash + '.md');
+            fs.copyFileSync(receiptPath, receiptSnapshot);
+            fs.copyFileSync(artifactPath, artifactSnapshot);
+            appendEvent(repoRoot, TASK_ID, 'REVIEW_RECORDED', 'PASS', {
+                ...receipt, receipt_path: receiptPath, receipt_sha256: receiptHash,
+                receipt_snapshot_path: receiptSnapshot, receipt_snapshot_sha256: receiptHash,
+                review_artifact_path: artifactPath, review_artifact_sha256: artifactHash,
+                review_artifact_snapshot_path: artifactSnapshot, review_artifact_snapshot_sha256: artifactHash
+            });
+        }
+        const { preflightPath, timelinePath } = groupedCompletionPaths(repoRoot, TASK_ID);
+        const groupedEvidence = captureGroupedCompletionEvidence(repoRoot, TASK_ID);
+        assert.ok(groupedEvidence);
+        const completion = appendEvent(repoRoot, TASK_ID, 'COMPLETION_GATE_PASSED', 'PASS', {
+            preflight_path: preflightPath, timeline_path: timelinePath,
+            grouped_follow_up_closeout: true, grouped_completion_evidence: groupedEvidence
+        });
+        appendEvent(repoRoot, TASK_ID, GROUPED_PUBLICATION_AUTHORIZED_EVENT, 'PASS', {
+            task_id: TASK_ID, completion_event_sha256: completion.event_sha256, queue_status_before: 'IN_REVIEW'
+        });
+        const preflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>;
+        const beforeMaterialization = resolveGroupedFollowUpMaterializationRoute({
+            repoRoot, reviewsRoot: reviewsRoot(repoRoot), taskId: TASK_ID, cliPrefix: 'garda',
+            reviewStates: ['code', 'security'].map(lane => readReviewArtifactState(reviewsRoot(repoRoot), TASK_ID,
+                lane, preflightPath, fileSha256(preflightPath), preflight, repoRoot))
+        }, true)!;
+        assert.equal(beforeMaterialization.nextGate, 'materialize-review-follow-up-tasks', beforeMaterialization.reason);
         assert.equal(beforeMaterialization.commands.length, 1);
         const command = beforeMaterialization.commands[0].command;
         assert.match(command, /--review-types "code,security"/u);

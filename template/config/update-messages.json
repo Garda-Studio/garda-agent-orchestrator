@@ -32,7 +32,7 @@
       "title": "Review finding actions, F-task policies, and faster navigation",
       "body": [
         "Profiles can now decide by finding severity and residual risk whether review feedback uses fix_now, create_follow_up, or ignore; critical findings always remain fix_now.",
-        "F-task materialization is now policy-driven: grouped_by_parent creates one pending F-task after all required review lanes finish, while per_finding creates one F-task for each deferred item.",
+        "F-task materialization is now policy-driven: grouped_by_parent creates one pending F-task after all required review lanes finish and completion passes, while per_finding creates one F-task for each deferred item.",
         "After updating, open garda ui --actions to review each profile's Review Finding Disposition settings; garda profile current also shows the active ReviewFollowUpPolicy, and profile changes apply only to future tasks.",
         "next-step now batches and reuses Git and workspace reads, reducing repeated navigation work on large repositories.",
         "Garda now uses a workspace-local SQLite projection for large task-activity and project-memory searches, with automatic canonical-file fallback when SQLite or FTS5 is unavailable."

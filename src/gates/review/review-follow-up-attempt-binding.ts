@@ -25,7 +25,7 @@ export interface ReviewFollowUpAttemptBindingInput {
 
 // Bumped whenever grouped admission logic changes in a way that could admit a
 // previously refused batch, in addition to the running Garda version.
-const ATTEMPT_ADMISSION_LOGIC_MARKER = 'grouped-follow-up-admission-2';
+const ATTEMPT_ADMISSION_LOGIC_MARKER = 'grouped-follow-up-admission-3';
 let cachedRuntimeVersion: string | null = null;
 
 export function resolveGardaRuntimeVersion(): string {
@@ -172,25 +172,6 @@ export function buildReviewFollowUpBlockedAttemptRecord(params: {
         created_at_utc: new Date().toISOString(),
         violations: params.violations.slice(0, RECORDED_VIOLATION_LIMIT).map((violation) => String(violation))
     };
-}
-
-/**
- * True when a grouped child of the parent already carries the current group
- * fingerprint. Navigation then extends it through the batch form, whose refusals
- * can be recorded, even for a single pending lane.
- */
-export function hasCurrentGroupedFollowUpChild(input: Omit<ReviewFollowUpAttemptBindingInput, 'reviewTypes'>): boolean {
-    const binding = resolveCurrentReviewFollowUpMaterializationBinding(input.repoRoot, input.reviewsRoot, input.taskId);
-    if (!binding || binding.mode !== 'grouped_by_parent' || !binding.groupFingerprint) return false;
-    try {
-        return [...readTaskQueueEntries(input.repoRoot).values()].some((entry) => (
-            entry.taskId !== input.taskId && isGroupedChildOrParent(input.taskId, entry.taskId)
-            && String(entry.notes || '').match(/review_follow_up_group_fingerprint=([0-9a-f]{64})/iu)?.[1]
-                ?.toLowerCase() === binding.groupFingerprint
-        ));
-    } catch {
-        return false;
-    }
 }
 
 export interface UnmaterializedLaneRecoveryCandidates {

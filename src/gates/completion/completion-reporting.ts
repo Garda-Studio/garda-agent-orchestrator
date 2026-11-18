@@ -122,10 +122,13 @@ export function buildReviewCycleRestartCommand(
     return parts.join(' ');
 }
 
-export function buildCompletionGateSuccessAfterCommand(repoRoot: string, taskId: string): string {
+export function buildCompletionGateSuccessAfterCommand(repoRoot: string, taskId: string, groupedFollowUp = false): string {
     const cliPrefix = isOrchestratorSourceCheckout(repoRoot)
         ? getSourceCliCommand()
         : getBundleCliCommand(resolveBundleName());
+    if (groupedFollowUp) {
+        return `AfterCommand: run ${cliPrefix} next-step "${taskId}" --repo-root "." for grouped follow-up publication and final audit.`;
+    }
     return `AfterCommand: rerun ${cliPrefix} next-step "${taskId}" --repo-root "."; `
         + 'deliver the mandatory final report that next-step prints before asking for commit permission.';
 }
@@ -199,7 +202,7 @@ export function formatCompletionGateResult(result: Record<string, unknown>): str
             ? result.repo_root
             : process.cwd();
         if (taskId) {
-            lines.push(buildCompletionGateSuccessAfterCommand(repoRoot, taskId));
+            lines.push(buildCompletionGateSuccessAfterCommand(repoRoot, taskId, result.grouped_follow_up_required === true));
         }
     }
 

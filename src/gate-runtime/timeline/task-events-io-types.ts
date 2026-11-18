@@ -25,6 +25,8 @@ export interface AppendTaskEventOptions {
     expectedPreviousState?: TaskEventAppendState;
     /** Must complete synchronously; throwing or returning a promise prevents canonical append. */
     validateBeforeCanonicalAppend?: () => void;
+    /** Synchronous append only. Runs inside the task-event lock and must call append exactly once. */
+    withCanonicalAppend?: (append: () => void) => void;
 }
 
 export interface TaskEventIntegrity {

@@ -15,7 +15,8 @@ import {
     readMatchingReviewFollowUpBlockedAttempt,
     resolveGardaRuntimeVersion
 } from '../../../../src/gates/review/review-follow-up-attempt-binding';
-import { resolvePostReviewLifecycleDecisionRouteFromState } from '../../../../src/gates/next-step/next-step-post-review-routes';
+import { resolveCompletedCloseoutRouteFromState } from '../../../../src/gates/next-step/next-step-closeout-routing';
+import { resolveGroupedFollowUpMaterializationRoute } from '../../../../src/gates/next-step/next-step-post-review-routes';
 import { runMaterializeReviewFollowUpTasksCommand } from '../../../../src/cli/commands/gate-flows/review/review-follow-up-task-flow';
 import {
     followUpArtifactMatchesCurrentTaskQueue,
@@ -136,6 +137,8 @@ function seedReviewArtifacts(repoRoot: string, options: {
     includeFullSuiteValidation?: boolean;
     includeReuseScopeBindings?: boolean;
     emptyFindings?: boolean;
+    evidenceLocations?: string[];
+    secondDeferredFinding?: boolean;
 } = {}): SeededReviewArtifacts {
     const taskId = options.taskId || TASK_ID;
     const reviewType = options.reviewType || REVIEW_TYPE;
@@ -216,8 +219,11 @@ function seedReviewArtifacts(repoRoot: string, options: {
         severity: followUpSeverity,
         title: options.title || 'Persist follow-up evidence',
         description: options.description || 'The review found a deferred workflow issue that needs a backlog task.',
-        evidence_locations: ['src/gates/review/example.ts:10', 'tests/node/gates/review/example.test.ts:20'],
+        evidence_locations: options.evidenceLocations || ['src/gates/review/example.ts:10', 'tests/node/gates/review/example.test.ts:20'],
         coverage_obligation_ids: ['C-001']
+    });
+    if (options.secondDeferredFinding) findingsBySeverity[followUpSeverity].push({
+        ...findingsBySeverity[followUpSeverity][0], id: 'F-002', title: 'Second deferred test finding'
     });
     if (options.includeFixNowFinding) {
         findingsBySeverity.high.push({
@@ -258,9 +264,9 @@ function seedReviewArtifacts(repoRoot: string, options: {
             validation_note_evidence_locations: [],
             coverage_evidence_locations: [],
             finding_evidence_locations: options.emptyFindings ? []
-                : ['src/gates/review/example.ts:10', 'tests/node/gates/review/example.test.ts:20'],
+                : options.evidenceLocations || ['src/gates/review/example.ts:10', 'tests/node/gates/review/example.test.ts:20'],
             residual_risk_evidence_locations: [],
-            total_evidence_locations: options.emptyFindings ? 0 : 2
+            total_evidence_locations: options.emptyFindings ? 0 : options.evidenceLocations?.length ?? 2
         },
         bindings: {
             input: {
@@ -352,7 +358,7 @@ function seedReviewArtifacts(repoRoot: string, options: {
             review_follow_up_task_closure_policy_source: 'preflight_profile_policy_snapshot'
         });
     }
-    const dispositionArtifact = options.emptyFindings ? buildReviewFindingsDispositionArtifact({
+    const dispositionArtifact = options.emptyFindings || options.secondDeferredFinding ? buildReviewFindingsDispositionArtifact({
         taskId, reviewType, validationArtifact: validationArtifact as unknown as ReviewFindingsValidationArtifact,
         validationArtifactPath, validationArtifactSha256,
         policyResolution: resolveLockedReviewFindingPolicyFromReceiptDispositionEvidence({
@@ -563,6 +569,7 @@ function seedReviewArtifacts(repoRoot: string, options: {
         });
     }
 
+    if (includeAuthenticatedSnapshot) appendEvent(repoRoot, taskId, 'COMPLETION_GATE_PASSED');
     return {
         reviewArtifactPath,
         validationArtifactPath,
@@ -645,17 +652,18 @@ function persistFollowUpReceiptEvent(
         review_artifact_snapshot_sha256: reviewArtifactSha256,
         review_context_path: path.join(path.dirname(artifacts.receiptPath), `${TASK_ID}-${receipt.review_type}-review-context.json`)
     });
+    appendEvent(repoRoot, TASK_ID, 'COMPLETION_GATE_PASSED');
 }
 
 function restartGroupedCycleWithAcceptedReuse(
     repoRoot: string, artifactsInput: SeededReviewArtifacts | SeededReviewArtifacts[],
-    currentTreeStateSha256?: string
+    currentTreeStateSha256?: string,
+    currentTimestamp = '2026-07-17T14:30:00.000Z'
 ): number {
     const sourceArtifacts = Array.isArray(artifactsInput) ? artifactsInput : [artifactsInput];
     const reviewsRoot = path.dirname(sourceArtifacts[0].receiptPath);
     const preflightPath = path.join(reviewsRoot, `${TASK_ID}-preflight.json`);
     const compilePath = path.join(reviewsRoot, `${TASK_ID}-compile-gate.json`);
-    const currentTimestamp = '2026-07-17T14:30:00.000Z';
     const preflight = readJson(preflightPath);
     preflight.timestamp_utc = currentTimestamp;
     writeJson(preflightPath, preflight);
@@ -664,10 +672,14 @@ function restartGroupedCycleWithAcceptedReuse(
     compileGate.timestamp_utc = currentTimestamp;
     compileGate.preflight_hash_sha256 = preflightSha256;
     writeJson(compilePath, compileGate);
-    const compileIntegrity = appendEvent(repoRoot, TASK_ID, 'COMPILE_GATE_PASSED', 'PASS', {}, currentTimestamp);
+    const compileIntegrity = appendEvent(repoRoot, TASK_ID, 'COMPILE_GATE_PASSED', 'PASS', {
+        preflight_hash_sha256: preflightSha256,
+        task_mode: { profile_policy_snapshot_hash: (preflight.profile_policy_snapshot as Record<string, unknown>).snapshot_hash }
+    }, currentTimestamp);
     for (const artifacts of sourceArtifacts) {
         acceptGroupedReuseInCurrentCycle(repoRoot, artifacts, compileIntegrity.task_sequence, currentTreeStateSha256);
     }
+    appendEvent(repoRoot, TASK_ID, 'COMPLETION_GATE_PASSED');
     return compileIntegrity.task_sequence;
 }
 
@@ -2982,9 +2994,10 @@ describe('review findings follow-up task materialization', () => {
             reviewType: REVIEW_TYPE,
             dispositionArtifactPath: nextCycleArtifacts.dispositionArtifactPath
         });
-        assert.equal(nextCycle.status, 'MATERIALIZED', nextCycle.output_lines.join('\n'));
-        assert.deepEqual(nextCycle.created_task_ids, [`${TASK_ID}-F2`]);
-        assert.equal(taskRows(repoRoot).filter((row) => row.taskId.startsWith(`${TASK_ID}-F`)).length, 2);
+        assert.equal(nextCycle.status, 'BLOCKED', nextCycle.output_lines.join('\n'));
+        assert.deepEqual(nextCycle.created_task_ids, []);
+        assert.equal(fs.readFileSync(taskPath, 'utf8'), twoLaneTaskText);
+        assert.equal(taskRows(repoRoot).filter((row) => row.taskId.startsWith(`${TASK_ID}-F`)).length, 1);
     });
 
     it('materializes inherited, fixed, and safe fallback child profiles', () => {
@@ -4537,7 +4550,7 @@ describe('review findings follow-up task materialization', () => {
     });
 });
 
-function seedMixedReuseGroupedCycleWithoutChild(repoRoot: string): {
+function seedMixedReuseGroupedCycleWithoutChild(repoRoot: string, refactorEvidence?: string[]): {
     lanes: string[];
     artifacts: Record<string, SeededReviewArtifacts>;
 } {
@@ -4575,7 +4588,8 @@ function seedMixedReuseGroupedCycleWithoutChild(repoRoot: string): {
     restartGroupedCycleWithAcceptedReuse(repoRoot, reusedLanes.map(([lane]) => artifacts[lane]));
     for (const [lane, deferred] of freshLanes) {
         artifacts[lane] = seedReviewArtifacts(repoRoot, {
-            reviewType: lane, includeReuseScopeBindings: true, emptyFindings: !deferred
+            reviewType: lane, includeReuseScopeBindings: true, emptyFindings: !deferred,
+            evidenceLocations: lane === 'refactor' ? refactorEvidence : undefined
         });
         persistFollowUpReceiptEvent(repoRoot, artifacts[lane], readJson(artifacts[lane].receiptPath));
     }
@@ -4590,50 +4604,14 @@ function seedMixedReuseGroupedCycleWithoutChild(repoRoot: string): {
 
 function resolveGroupedFollowUpNavigatorRoute(repoRoot: string, lanes: readonly string[]) {
     const reviewsRoot = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'reviews');
-    const preflightPath = path.join(reviewsRoot, `${TASK_ID}-preflight.json`);
-    return resolvePostReviewLifecycleDecisionRouteFromState({
-        repoRoot,
-        eventsRoot: path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'task-events'),
-        reviewsRoot,
-        taskId: TASK_ID,
-        cliPrefix: 'node bin/garda.js',
-        preflight: readJson(preflightPath),
-        preflightPath,
-        preflightCommandPath: `garda-agent-orchestrator/runtime/reviews/${TASK_ID}-preflight.json`,
-        preflightSha256: fileSha256(preflightPath),
-        taskMode: null,
-        taskModePath: null,
-        reviewGateAlreadyPassed: false,
-        // The fixture cannot attest reviewer launches; lane completion is covered by
-        // next-step routing tests, so this route sees an empty required-lane set.
-        requiredReviewTypes: [],
-        requiredReviews: {},
-        reviewPolicyMode: 'strict_sequential',
-        reviewStates: lanes.map((lane) => readGroupedFollowUpState(repoRoot, lane)),
-        closeoutState: {
-            requiredReviewsGatePassed: false,
-            zeroDiffNoReviewCloseout: false,
-            docImpactGatePassed: false,
-            docImpactCompatibilityHint: 'compatibility',
-            docImpactCommand: 'doc-impact',
-            fullSuiteEnabled: false,
-            fullSuiteGatePassed: false,
-            fullSuiteNotRequiredForDocsOnly: false,
-            fullSuitePlacement: 'after_compile_before_reviews',
-            fullSuiteConfigPath: 'workflow-config.json',
-            fullSuiteCommandText: 'npm test',
-            fullSuiteTimeoutForecastLine: null,
-            fullSuiteCommand: 'full-suite',
-            projectMemoryRequired: false,
-            projectMemoryEvidenceCurrent: false,
-            projectMemoryVisibleSummaryLine: 'disabled',
-            projectMemoryAffectedMemoryFiles: [],
-            projectMemoryViolations: [],
-            projectMemoryCommand: 'project-memory',
-            completionGatePassed: false,
-            completionCommand: 'completion'
-        }
-    });
+    const reviewStates = lanes.map(lane => readGroupedFollowUpState(repoRoot, lane));
+    return resolveGroupedFollowUpMaterializationRoute({ repoRoot, reviewsRoot, taskId: TASK_ID,
+        cliPrefix: 'node bin/garda.js', reviewStates }, true)
+        ?? resolveCompletedCloseoutRouteFromState({
+            postDoneDriftBlocked: false, postDoneDriftReason: '', finalReportContractReady: true,
+            finalReportContractBlocker: '', finalReport: null,
+            taskAuditCommand: 'node bin/garda.js gate task-audit-summary --task-id ' + TASK_ID
+        });
 }
 
 function runPrescribedMaterializationCommand(repoRoot: string, command: string) {
@@ -4751,6 +4729,24 @@ describe('grouped review follow-up batch materialization', () => {
         assert.equal(taskRows(repoRoot).filter((row) => row.taskId.startsWith(`${TASK_ID}-F`)).length, 1);
         assert.equal(resolveAuthenticatedGroupedReviewFollowUpScope(repoRoot, rowFor(repoRoot, `${TASK_ID}-F1`)).status, 'valid');
         assert.notEqual(resolveGroupedFollowUpNavigatorRoute(repoRoot, lanes).nextGate, 'materialize-review-follow-up-tasks');
+    });
+
+    it('refuses a fresh single-lane publication when a prior grouped child already exists', () => {
+        const repoRoot = makeRepo();
+        const previous = seedPendingGroupedFollowUpForReuse(repoRoot);
+        restartGroupedCycleWithAcceptedReuse(repoRoot, previous);
+        const fresh = seedReviewArtifacts(repoRoot, { reviewType: 'refactor', includeReuseScopeBindings: true });
+        persistFollowUpReceiptEvent(repoRoot, fresh, readJson(fresh.receiptPath));
+        const taskPath = path.join(repoRoot, 'TASK.md');
+        const queue = fs.readFileSync(taskPath);
+        const oldArtifact = fs.readFileSync(followUpArtifactPathFor(previous));
+        const result = materializeReviewFindingsFollowUpTasks({
+            repoRoot, taskId: TASK_ID, reviewType: 'refactor'
+        });
+        assert.equal(result.status, 'BLOCKED');
+        assert.deepEqual(fs.readFileSync(taskPath), queue);
+        assert.deepEqual(fs.readFileSync(followUpArtifactPathFor(previous)), oldArtifact);
+        assert.ok(!fs.existsSync(followUpArtifactPathFor(fresh)));
     });
 
     it('recovers the field stuck state through an operator-confirmed batch command', () => {

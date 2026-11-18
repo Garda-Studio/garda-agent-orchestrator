@@ -575,6 +575,7 @@ async function seedPromptBoundReviewFixture(options: {
     taskId: string;
     provider?: string;
     reviewerIdentity?: string;
+    requireRefactorReview?: boolean;
 }) {
     const provider = options.provider || 'Codex';
     const reviewerIdentity = options.reviewerIdentity || `agent:${options.taskId}-reviewer`;
@@ -597,7 +598,7 @@ async function seedPromptBoundReviewFixture(options: {
             code: true,
             db: false,
             security: false,
-            refactor: false,
+            refactor: options.requireRefactorReview === true,
             api: false,
             test: false,
             performance: false,
@@ -658,6 +659,7 @@ async function seedPromptBoundReviewFixture(options: {
 async function prepareReviewerLaunchForTest(options: {
     repoRoot: string;
     taskId: string;
+    reviewType?: string;
     reviewerIdentity: string;
     launchArtifactPath: string;
 }): Promise<void> {
@@ -665,7 +667,7 @@ async function prepareReviewerLaunchForTest(options: {
         'gate',
         'prepare-reviewer-launch',
         '--task-id', options.taskId,
-        '--review-type', 'code',
+        '--review-type', options.reviewType || 'code',
         '--repo-root', options.repoRoot,
         '--reviewer-execution-mode', 'delegated_subagent',
         '--reviewer-identity', options.reviewerIdentity,
@@ -677,6 +679,7 @@ async function prepareReviewerLaunchForTest(options: {
 async function recordReviewerDelegationStartedForTest(options: {
     repoRoot: string;
     taskId: string;
+    reviewType?: string;
     reviewerIdentity: string;
     launchArtifactPath: string;
     providerInvocationId?: string;
@@ -692,7 +695,7 @@ async function recordReviewerDelegationStartedForTest(options: {
         'gate',
         'record-reviewer-delegation-started',
         '--task-id', options.taskId,
-        '--review-type', 'code',
+        '--review-type', options.reviewType || 'code',
         '--repo-root', options.repoRoot,
         '--reviewer-execution-mode', 'delegated_subagent',
         '--reviewer-identity', options.reviewerIdentity,

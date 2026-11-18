@@ -48,7 +48,7 @@ test('generic caller rejects the entire lifecycle vocabulary and control namespa
     try {
         const reserved = [...Object.values(LIFECYCLE_EVENT_TYPES), 'SPLIT_REQUIRED_LATCHED',
             'TASK_DONE', 'TASK_BLOCKED', 'CONTINUATION_APPROVED', 'WORKFLOW_CONFIG_FUTURE_GRANT',
-            'QUALITY_CHECKLIST_FUTURE_RESULT', 'PROJECT_MEMORY_IMPACT_FUTURE_RESULT',
+            'REVIEW_FOLLOW_UP_CHILD_PUBLISHED', 'REVIEW_FOLLOW_UP_PUBLICATION_AUTHORIZED', 'QUALITY_CHECKLIST_FUTURE_RESULT', 'PROJECT_MEMORY_IMPACT_FUTURE_RESULT',
             'INTERMEDIATE_COMMAND_FUTURE_RESULT', 'TEST_FIRST_FUTURE_RESULT', 'SKILL_FUTURE_GRANT'];
         for (const eventType of reserved) {
             for (const name of [eventType, ` \t${eventType.toLowerCase()}\n`]) {
