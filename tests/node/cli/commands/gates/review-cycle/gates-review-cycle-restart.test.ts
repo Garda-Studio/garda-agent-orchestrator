@@ -53,7 +53,7 @@ import {
     writeWorkflowConfig
 } from './gates-review-cycle-fixtures';
 import { writeBudgetOutputFilters } from '../../gate-test-helpers';
-import { TEST_COMPILE_GATE_COMMAND, writeTestCompileFixture } from '../../gate-test-repo-bootstrap';
+import { TEST_COMPILE_FIXTURE_PATH, TEST_COMPILE_GATE_COMMAND, writeTestCompileFixture } from '../../gate-test-repo-bootstrap';
 import { OPERATOR_CONFIRMATION_MAX_AGE_MS } from '../../../../../../src/core/operator-confirmation';
 import {
     handleCompleteReviewerLaunch,
@@ -63,7 +63,11 @@ import {
     handleRecordReviewRouting
 } from '../../../../../../src/cli/commands/gate-review-handlers';
 import { buildEventIntegrityHash } from '../../../../../../src/gate-runtime/task-events-helpers';
-import { runFullSuiteValidationCommand } from '../../../../../../src/cli/commands/gates';
+import { runFullSuiteValidationCommand, runIntermediateCommandCommand } from '../../../../../../src/cli/commands/gates';
+import { readTaskOwnedFocusedIntermediateEvidence } from '../../../../../../src/gates/review/focused-intermediate-evidence';
+import { readNativeCaseObligations } from '../../../../../../src/gates/review/native-case-semantics';
+import { readInterruptedCompileRecovery } from '../../../../../../src/cli/commands/gate-flows/recovery/recovery-flow-interrupted-coherent-cycle';
+import { getTaskModeEvidence } from '../../../../../../src/gates/task-mode/task-mode';
 import { buildTaskProfilePolicySnapshot } from '../../../../../../src/policy/task-profile-policy-snapshot';
 import { resolveNextStep } from '../../../../gates/next-step/next-step-test-support';
 
@@ -1036,27 +1040,48 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
-    it('finalizes an interrupted shell-smoke restart without replaying task mode or compile', async () => {
-        const repoRoot = createTempRepo();
-        const taskId = 'T-903a-resume-interrupted-shell-smoke';
+    for (const interruption of ['shell-smoke', 'compile']) it(
+        'finalizes an interrupted ' + interruption + ' restart without replaying task mode, compile, or focused tests', async t => {
+        const repoRoot = createTempRepo(t);
+        const taskId = 'T-903a-resume-interrupted-restart';
+        const source = 'src/app.ts';
+        const externalInput = path.join(repoRoot, 'src', 'shared-build-input.ts');
+        const selectors = ['recovered-first', 'recovered-second'];
+        const focusedTests = selectors.map(selector => 'tests/' + selector + '.test.cjs');
+        const changedFiles = [source, ...focusedTests];
+        const runtime = path.join(getOrchestratorRoot(repoRoot), 'runtime');
+        const failFlag = path.join(runtime, 'fail-compile');
+        const compileRuns = path.join(runtime, 'compile-runs');
+        const focusedRuns = path.join(runtime, 'focused-runs');
         seedRemediationRepoBase(repoRoot);
         markAsSourceCheckout(repoRoot);
         fs.mkdirSync(path.join(repoRoot, 'src'), { recursive: true });
         fs.writeFileSync(path.join(repoRoot, 'src', 'app.ts'), 'export const value = 1;\n', 'utf8');
+        fs.writeFileSync(externalInput, 'export const version = 1;\n');
+        const { commandsPath, outputFiltersPath } = writeSimpleCompileCommandsFile(repoRoot, taskId + '-compile');
         initializeGitRepo(repoRoot);
-        fs.writeFileSync(path.join(repoRoot, 'src', 'app.ts'), 'export const value = 2;\n', 'utf8');
         seedTaskQueue(repoRoot, taskId);
         seedInitAnswers(repoRoot);
-        const { commandsPath, outputFiltersPath } = writeSimpleCompileCommandsFile(
-            repoRoot,
-            `${taskId}-compile`
-        );
-
+        fs.writeFileSync(path.join(repoRoot, TEST_COMPILE_FIXTURE_PATH), [
+            "const fs = require('node:fs');",
+            "const path = require('node:path');",
+            "fs.appendFileSync(path.join(__dirname, 'compile-runs'), 'run\\n');",
+            "if (fs.existsSync(path.join(__dirname, 'fail-compile'))) process.exitCode = 1;"
+        ].join('\n'));
+        for (let index = 0; index < selectors.length; index++) {
+            const name = JSON.stringify(selectors[index]);
+            fs.writeFileSync(path.join(repoRoot, focusedTests[index]), [
+                "const {test} = require('node:test');",
+                "const fs = require('node:fs');",
+                "test(" + name + ", () => fs.appendFileSync('garda-agent-orchestrator/runtime/focused-runs', " + name + " + '\\n'));"
+            ].join('\n'));
+        }
+        fs.writeFileSync(path.join(repoRoot, 'src', 'app.ts'), 'export const value = 2;\n', 'utf8');
         const enterInitial = runEnterTaskMode({
             repoRoot,
             taskId,
             taskSummary: 'Seed lifecycle boundary before interrupted coherent restart',
-            plannedChangedFiles: ['src/app.ts']
+            plannedChangedFiles: changedFiles
         });
         assert.equal(enterInitial.exitCode, 0, enterInitial.outputLines.join('\n'));
         loadTaskEntryRulePack(repoRoot, taskId);
@@ -1066,7 +1091,7 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
             repoRoot,
             taskId,
             'Seed lifecycle boundary before interrupted coherent restart',
-            ['src/app.ts']
+            changedFiles
         );
         loadPostPreflightRulePack(repoRoot, taskId, initialPreflightPath);
         const initialCompile = await runCompileGateCommand({
@@ -1083,38 +1108,104 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
             repoRoot,
             taskId,
             taskSummary: 'Resume interrupted coherent restart',
-            plannedChangedFiles: ['src/app.ts']
+            plannedChangedFiles: changedFiles
         });
         assert.equal(enterRestart.exitCode, 0, enterRestart.outputLines.join('\n'));
         loadTaskEntryRulePack(repoRoot, taskId);
         runHandshakeForTask(repoRoot, taskId);
-        appendTaskEvent(
-            getOrchestratorRoot(repoRoot),
-            taskId,
-            'SHELL_SMOKE_PREFLIGHT_RECORDED',
-            'FAIL',
-            'Shell smoke failed during coherent-cycle restart.',
-            { passed: false },
-            { actor: 'gate' }
-        );
+        if (interruption === 'shell-smoke') {
+            appendTaskEvent(
+                getOrchestratorRoot(repoRoot),
+                taskId,
+                'SHELL_SMOKE_PREFLIGHT_RECORDED',
+                'FAIL',
+                'Shell smoke failed during coherent-cycle restart.',
+                { passed: false },
+                { actor: 'gate' }
+            );
+        }
         runShellSmokeForTask(repoRoot, taskId);
         const recoveredPreflightPath = runExplicitPreflight(
             repoRoot,
             taskId,
             'Resume interrupted coherent restart',
-            ['src/app.ts']
+            changedFiles
         );
         loadPostPreflightRulePack(repoRoot, taskId, recoveredPreflightPath);
-        const recoveredCompile = await runCompileGateCommand({
-            repoRoot,
-            taskId,
-            preflightPath: recoveredPreflightPath,
-            commandsPath,
-            outputFiltersPath,
-            emitMetrics: false
-        });
+        const compileOptions = { repoRoot, taskId, preflightPath: recoveredPreflightPath, commandsPath,
+            outputFiltersPath, emitMetrics: false };
+        if (interruption === 'compile') {
+            fs.writeFileSync(failFlag, '');
+            const failed = await runCompileGateCommand(compileOptions);
+            assert.equal(failed.exitCode, EXIT_GATE_FAILURE, failed.outputLines.join('\n'));
+            fs.unlinkSync(failFlag);
+        }
+        const nodeTestContext = process.env.NODE_TEST_CONTEXT;
+        try {
+            delete process.env.NODE_TEST_CONTEXT;
+            for (let index = 0; index < selectors.length; index++) {
+                const selector = selectors[index];
+                const focusedTest = focusedTests[index];
+                const result = await runIntermediateCommandCommand({
+                    repoRoot, taskId, preflightPath: recoveredPreflightPath, commandSource: 'targeted-test',
+                    command: 'node --test --test-name-pattern=' + selector + ' ' + focusedTest,
+                    selectedCases: [{ source: focusedTest, case_id: selector, selector }]
+                });
+                assert.equal(result.exitCode, 0, result.outputLines.join('\n'));
+            }
+        } finally {
+            if (nodeTestContext === undefined) delete process.env.NODE_TEST_CONTEXT;
+            else process.env.NODE_TEST_CONTEXT = nodeTestContext;
+        }
+        const recoveredCompile = await runCompileGateCommand(compileOptions);
         assert.equal(recoveredCompile.exitCode, 0, recoveredCompile.outputLines.join('\n'));
 
+        const reviewsRoot = getReviewsRoot(repoRoot);
+        const preflightHash = fileSha256(recoveredPreflightPath);
+        assert.ok(preflightHash);
+        if (interruption === 'compile') {
+            const compileEvidencePath = path.join(reviewsRoot, taskId + '-compile-gate.json');
+            const taskModePath = path.join(reviewsRoot, taskId + '-task-mode.json');
+            const timelinePath = path.join(runtime, 'task-events', taskId + '.jsonl');
+            const input = { repoRoot, taskId, taskModePath, taskMode: getTaskModeEvidence(repoRoot, taskId),
+                preflightPath: recoveredPreflightPath, timelinePath, compileEvidencePath, outputFiltersPath };
+            assert.ok(readInterruptedCompileRecovery(input));
+            const compileArtifact = fs.readFileSync(compileEvidencePath);
+            const sourcePath = path.join(repoRoot, source);
+            const previousSource = fs.readFileSync(sourcePath);
+            const previousInput = fs.readFileSync(externalInput);
+            try {
+                fs.writeFileSync(externalInput, 'export const version = 2;\n');
+                assert.equal(readInterruptedCompileRecovery(input), null, 'tracked build input outside explicit scope requires another compile');
+            } finally {
+                fs.writeFileSync(externalInput, previousInput);
+            }
+            const editedSource = 'export const value = 3;\n';
+            try {
+                fs.writeFileSync(sourcePath, editedSource);
+                assert.equal(readInterruptedCompileRecovery(input), null, 'changed source requires another compile');
+            } finally {
+                fs.writeFileSync(sourcePath, previousSource);
+            }
+            try {
+                const evidence = JSON.parse(compileArtifact.toString('utf8'));
+                fs.writeFileSync(compileEvidencePath, JSON.stringify({ ...evidence, duration_ms: 999999 }));
+                assert.equal(readInterruptedCompileRecovery(input), null, 'unbound compile artifact cannot finalize a restart');
+                fs.writeFileSync(compileEvidencePath, JSON.stringify({ ...evidence, timestamp_utc: '2000-01-01T00:00:00.000Z' }));
+                assert.equal(readInterruptedCompileRecovery(input), null, 'backdated compile artifact cannot finalize a restart');
+            } finally {
+                fs.writeFileSync(compileEvidencePath, compileArtifact);
+            }
+        }
+        const focusedEvidence = () => readTaskOwnedFocusedIntermediateEvidence({
+            repoRoot, taskId, reviewsRoot, eventsRoot: path.join(runtime, 'task-events'),
+            changedFiles, additionalTargetPaths: focusedTests,
+            expectedPreflightPath: recoveredPreflightPath, expectedPreflightSha256: fileSha256(recoveredPreflightPath)
+        });
+        const focusedBefore = focusedEvidence();
+        assert.equal(focusedBefore.entries.length, 2, focusedBefore.warnings.join('\n'));
+        const compileRunLog = fs.readFileSync(compileRuns, 'utf8');
+        assert.equal(compileRunLog.trim().split('\n').length, interruption === 'compile' ? 3 : 2);
         const beforeFinalize = readTaskTimelineEvents(repoRoot, taskId);
         const taskModeCount = beforeFinalize.filter((event) => event.event_type === 'TASK_MODE_ENTERED').length;
         const compileCount = beforeFinalize.filter((event) => event.event_type === 'COMPILE_GATE_PASSED').length;
@@ -1123,6 +1214,8 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
             repoRoot,
             taskId,
             preflightPath: recoveredPreflightPath,
+            changedFiles,
+            taskIntent: 'Resume interrupted coherent restart',
             commandsPath,
             outputFiltersPath,
             emitMetrics: false
@@ -1149,10 +1242,36 @@ describe('cli/commands/gates – review-cycle restart suite', () => {
         assert.equal(restartDetails.resumed_interrupted_restart, true);
         assert.equal(
             restartDetails.restart_reason,
-            'coherent_cycle_restart_resumed_after_interrupted_shell_smoke'
+            interruption === 'compile'
+                ? 'coherent_cycle_restart_resumed_after_interrupted_compile'
+                : 'coherent_cycle_restart_resumed_after_interrupted_shell_smoke'
         );
 
-        fs.rmSync(repoRoot, { recursive: true, force: true });
+        assert.equal(fileSha256(recoveredPreflightPath), preflightHash);
+        assert.equal(fs.readFileSync(compileRuns, 'utf8'), compileRunLog);
+        assert.equal(fs.readFileSync(focusedRuns, 'utf8'), 'recovered-first\nrecovered-second\n');
+        const focusedAfter = focusedEvidence();
+        assert.deepEqual(focusedAfter.entries, focusedBefore.entries, focusedAfter.warnings.join('\n'));
+        const sources = focusedAfter.entries.map(entry => {
+            const selected = entry.selected_case_binding?.before;
+            assert.ok(selected);
+            assert.equal(selected.cases.length, 1);
+            const claim = selected.cases[0];
+            const sourceIdentity = selected.sources.find(identity => identity.path === claim.source);
+            assert.ok(sourceIdentity);
+            return { source_identity: sourceIdentity, case_id: claim.case_id, selector: claim.selector,
+                syntax_status: 'UNRESOLVED' as const };
+        });
+        const scopeContentSha256 = focusedAfter.entries[0].scope_content_sha256;
+        assert.ok(scopeContentSha256);
+        const obligations = readNativeCaseObligations({ repoRoot, taskId, preflightPath: recoveredPreflightPath,
+            preflightSha256: preflightHash, scopeContentSha256, sources });
+        assert.deepEqual(obligations.map(obligation => obligation.target_id).sort(), selectors);
+        assert.ok(obligations.every(obligation => obligation.execution === 'OBSERVED'));
+        const next = resolveNextStep({ repoRoot, taskId });
+        assert.ok(!next.commands.some(entry => /\brestart-coherent-cycle\b/u.test(entry.command)),
+            JSON.stringify(next.commands));
+
     });
 
     it('restarts an ordinary cycle when compile regenerates only the source-checkout publish manifest', async () => {

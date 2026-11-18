@@ -4,6 +4,9 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { appendTaskEvent } from '../../../../../../src/gate-runtime/task-events';
+import { runCompletionGate } from '../../../../../../src/gates/completion';
+import { writeProtectedControlPlaneManifest } from '../../../../../../src/gates/shared/helpers';
 import { EXIT_GATE_FAILURE } from '../../../../../../src/cli/exit-codes';
 import { runClassifyChangeCommand } from '../../../../../../src/cli/commands/gates';
 import {
@@ -101,6 +104,52 @@ function nextStep(repoRoot: string): Decision {
     assert.equal(next.code, 0, next.output);
     return JSON.parse(next.output) as Decision;
 }
+
+test('a stale protected snapshot after review routes coherent restart before and after a refused handshake', () => {
+    const repoRoot = fixture();
+    try {
+        runShellSmokeForTask(repoRoot, TASK_ID);
+        fs.appendFileSync(path.join(repoRoot, 'src/app.ts'), '\nexport const changed = true;\n');
+        const preflight = path.join(getReviewsRoot(repoRoot), `${TASK_ID}-preflight.json`);
+        const taskIntent = 'Keep the classified application scope';
+        runClassifyChangeCommand({ repoRoot, taskId: TASK_ID, taskIntent,
+            changedFiles: ['src/app.ts'], outputPath: preflight, emitMetrics: false });
+        const originalPreflight = fs.readFileSync(preflight);
+        const bundle = path.join(repoRoot, 'garda-agent-orchestrator');
+        appendTaskEvent(bundle, TASK_ID, 'REVIEW_PHASE_STARTED', 'INFO', 'Review started.', { review_type: 'code' });
+        fs.appendFileSync(path.join(repoRoot, '.git/info/exclude'), '/garda-agent-orchestrator/dist/\n');
+        fs.mkdirSync(path.join(bundle, 'dist'), { recursive: true });
+        fs.writeFileSync(path.join(bundle, 'dist/updated.js'), 'module.exports = 2;\n');
+        writeProtectedControlPlaneManifest(repoRoot);
+        assert.equal(loadTaskEntryRulePack(repoRoot, TASK_ID).exitCode, 0);
+        appendTaskEvent(bundle, TASK_ID, 'REVIEW_GATE_PASSED', 'PASS', 'Required reviews passed.', {});
+        const completion = runCompletionGate({ repoRoot, taskId: TASK_ID, preflightPath: preflight });
+        assert.match(completion.violations.join('\n'), /preflight protected snapshot digest changed/u);
+        appendTaskEvent(bundle, TASK_ID, 'COMPLETION_GATE_FAILED', 'FAIL', 'Completion failed.', {
+            preflight_path: preflight, violations: completion.violations
+        });
+
+        const before = nextStep(repoRoot);
+        const refused = runCli(repoRoot, ['handshake-diagnostics', '--task-id', TASK_ID]);
+        assert.equal(refused.code, EXIT_GATE_FAILURE, refused.output);
+        assert.match(refused.output, /already has valid SHELL_SMOKE_PREFLIGHT_RECORDED evidence/u);
+        const after = nextStep(repoRoot);
+        for (const route of [before, after]) {
+            assert.equal(route.next_gate, 'restart-coherent-cycle', route.reason);
+            assert.equal(route.commands.length, 1);
+            const command = route.commands[0].command;
+            assert.match(command, /gate restart-coherent-cycle/u);
+            assert.ok(command.includes(`--task-intent '${taskIntent}'`), command);
+            assert.deepEqual([...command.matchAll(/--changed-file '([^']+)'/gu)].map(match => match[1]), ['src/app.ts']);
+            assert.doesNotMatch(command, /--operator-confirmed|--orchestrator-work/u);
+        }
+        assert.deepEqual(fs.readFileSync(preflight), originalPreflight);
+
+        // TASK_ENTRY after the review gate really does supersede the earlier diagnostics.
+        assert.equal(loadTaskEntryRulePack(repoRoot, TASK_ID).exitCode, 0);
+        assert.equal(nextStep(repoRoot).next_gate, 'handshake-diagnostics');
+    } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+});
 
 function damageHandshake(handshake: string, content: string | null): void {
     if (content === null) fs.rmSync(handshake);

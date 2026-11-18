@@ -26,6 +26,7 @@ import { isSafeOrdinaryDocumentationPath } from '../preflight/classify-change-do
 import { isOrchestratorSourceCheckout } from '../shared/helpers';
 import { resolveRemediationTaskRoleConfig, reviewRemediationDeltaInternals, type ReviewRemediationDeltaClassification, type ReviewRemediationFileDelta } from './review-remediation-delta';
 import { collectReviewRemediationChangedLineEvidence } from './review-remediation-readable-diff';
+import { collectReviewRemediationDeltaBoundarySignals } from './review-remediation-scope-boundary';
 
 const TRIGGERED_REVIEW_TYPES = ['db', 'security', 'refactor', 'api', 'performance', 'infra', 'dependency', 'test'];
 
@@ -169,8 +170,6 @@ export function getReviewRemediationScopeReviewTypesViolations(options: {
             changedLineEvidence.lines,
             rawConfig.security_trigger_name_tokens ?? []
         );
-        const signals = collectReviewRemediationProtectedBoundarySignals({ changedFiles: files, preflight: { triggers } });
-        if (changedLineEvidence.redactedChangedLine) signals.push('secret');
         const structuralPatterns = reviewRemediationDeltaInternals.compilePatterns(
             config.test_refactor_structural_trigger_regexes, 'structural test paths');
         const fileDeltas = delta.documents_only ? [] : delta.file_deltas.map((entry) => ({
@@ -189,6 +188,14 @@ export function getReviewRemediationScopeReviewTypesViolations(options: {
         }
         const newTestsOnly = fileDeltas.length && fileDeltas.every((entry) =>
             entry.operation === 'added' && entry.category === 'leaf_test');
+        const signalInputs = { changedFiles: files, preflight: { triggers }, fileDeltas };
+        const signals = collectReviewRemediationDeltaBoundarySignals(signalInputs);
+        // Previously recorded conservative assessments remain valid with their original API owner.
+        if (delta.mode_policy_assessment?.protected_boundary_signals?.includes('api_contract') && !signals.includes('api_contract')
+            && collectReviewRemediationProtectedBoundarySignals(signalInputs).includes('api_contract')) {
+            signals.push('api_contract');
+        }
+        if (changedLineEvidence.redactedChangedLine) signals.push('secret');
         const owners = [...new Set(newTestsOnly ? [] : signals.flatMap((signal) => PROTECTED_BOUNDARY_SIGNAL_OWNERS[signal] ?? []))].sort();
         const expected = [...new Set([...owners, ...collectReviewRemediationScopeReviewTypes({
             repoRoot: options.repoRoot, triggers, fileDeltas, securityWord, scopeCategory: classification?.scope_category

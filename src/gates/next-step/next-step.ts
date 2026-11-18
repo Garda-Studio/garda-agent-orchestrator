@@ -3541,8 +3541,9 @@ export function resolveNextStepDecisionRoute(
     };
     const handshakeDiagnosticsCommand = `${cliPrefix} gate handshake-diagnostics --task-id "${taskId}" --repo-root "."`;
     const shellSmokePreflightCommand = `${cliPrefix} gate shell-smoke-preflight --task-id "${taskId}" --repo-root "."`;
-    const startupEvidenceRestartCommand = (): string => buildCoherentCycleRestartCommand(
+    const startupEvidenceRestartCommand = (requiresReviewRestartApproval = false): string => buildCoherentCycleRestartCommand(
         repoRoot, taskId, preflightCommandPath, taskModePath, null, null, {
+            requiresReviewRestartApproval,
             requiresOperatorConfirmation: taskMode?.orchestrator_work === true || taskMode?.workflow_config_work === true,
             taskIntent: restartTaskIntent
         });
@@ -4148,6 +4149,7 @@ export function resolveNextStepDecisionRoute(
         title: 'Refresh TASK_ENTRY rules before the implementation diagnostic prefix.',
         reason: pendingPreflightRefresh.reason
     } : readStartupCycleReadiness(repoRoot, eventsRoot, taskId, taskModePath, {
+        staleClassifiedPreflight: !!preflight && !lostPreflight && !preflightCycleReadiness.ready,
         enforceLateRulePackAfterReviewPhase:
             !lostPreflight && (!preflight || !preflightCycleReadiness.ready || !effectivePreflightWorkspaceReadiness.ready)
     });
@@ -4171,7 +4173,7 @@ export function resolveNextStepDecisionRoute(
         handshakeDiagnosticsCommand,
         shellSmokePreflightPassed: isGatePassed(summary, 'shell-smoke-preflight'),
         shellSmokePreflightCommand,
-        coherentCycleRestartCommand: startupEvidenceRestartCommand,
+        coherentCycleRestartCommand: () => startupEvidenceRestartCommand(reviewGateAlreadyPassed && !preflightWorkspaceReadiness.ready),
         pendingPolicyReview: () => {
             if (!preflight || lostPreflight || !preflightCycleReadiness.ready || !effectiveStrictPreGuardWorkspaceReadiness.ready
                 || reviewGateAlreadyPassed || !isTaskQueueActiveStatus(taskEntry?.status ?? null)

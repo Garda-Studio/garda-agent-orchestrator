@@ -14,7 +14,6 @@ import {
     resolveReviewRemediationRerunPolicyFromSnapshot
 } from '../../policy/review-remediation-rerun-policy';
 import {
-    collectReviewRemediationProtectedBoundarySignals,
     evaluateReviewRemediationMode,
     getReviewRemediationModeAssessmentViolations,
     resolveReviewRemediationModePolicyFromSnapshot,
@@ -22,6 +21,7 @@ import {
     type ReviewRemediationProtectedBoundarySignal
 } from '../../policy/review-remediation-mode-policy';
 import type { ReviewRemediationDeltaClassification } from './review-remediation-delta';
+import { collectReviewRemediationDeltaBoundarySignals } from './review-remediation-scope-boundary';
 import {
     buildReviewRemediationValidationRequirement,
     getReviewRemediationDeltaClassificationViolations,
@@ -603,10 +603,10 @@ export function resolveAuthoritativeReviewRemediationDecision(
                     assessment: delta.mode_policy_assessment,
                     policy: modePolicyResolution.policy,
                     legacyFallback: modePolicyResolution.legacy_fallback,
-                    expectedProtectedBoundarySignals: collectReviewRemediationProtectedBoundarySignals({
+                    expectedProtectedBoundarySignals: collectReviewRemediationDeltaBoundarySignals({
                         changedFiles: delta.documents_only || delta.file_deltas.every((entry) =>
                             entry.operation === 'added' && entry.category === 'leaf_test') ? [] : delta.changed_files,
-                        preflight: {}
+                        fileDeltas: delta.file_deltas
                     }),
                     reviewType: delta.review_type,
                     category: delta.category,

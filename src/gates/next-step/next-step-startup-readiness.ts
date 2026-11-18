@@ -1,7 +1,9 @@
 import { collectImmutableTimelineEvents as collectOrderedTimelineEvents } from './next-step-timeline-readers';
 import * as path from 'node:path';
+import { readTaskTimelineJsonlEntries } from '../../gate-runtime/task-events';
 
 import { buildTaskPlanDiagnostics } from '../diagnostics/task-plan-diagnostics';
+import { getLatestPrePreflightCycleAnchor, isTaskEntryRulePackLoadedEvent } from '../preflight/pre-preflight-cycle-anchor';
 import { readStartupEvidenceRecovery } from '../diagnostics/startup-evidence-recovery';
 import type { TaskModeArtifact } from '../task-mode/task-mode-contracts';
 import {
@@ -26,6 +28,7 @@ export interface StartupCycleReadiness {
 
 export interface StartupCycleReadinessOptions {
     enforceLateRulePackAfterReviewPhase?: boolean;
+    staleClassifiedPreflight?: boolean;
 }
 
 export function readAttachedTaskPlanIntegrityFailure(
@@ -48,6 +51,31 @@ export function readAttachedTaskPlanIntegrityFailure(
 
 function isPassedStartupDiagnostic(entry: TimelineEventEntry): boolean {
     return entry.outcome === 'PASS' || entry.details?.passed === true;
+}
+
+function hasClassifiedStartupBeforeLateRules(
+    timelinePath: string, events: readonly TimelineEventEntry[], rulePack: TimelineEventEntry
+): boolean {
+    // Use the handshake gate's cycle boundary. A review gate that closed after these rules keeps the
+    // earlier shell smoke current. A later refused handshake cannot undo its acceptance before classification.
+    if (!isTaskEntryRulePackLoadedEvent(rulePack)) return false;
+    const anchor = getLatestPrePreflightCycleAnchor(events);
+    const smoke = findLatestTimelineEvent(events, 'SHELL_SMOKE_PREFLIGHT_RECORDED');
+    const preflight = findLatestTimelineEvent(events, 'PREFLIGHT_CLASSIFIED');
+    if (!anchor || !smoke || !preflight?.integrity || smoke.outcome !== 'PASS' || !smoke.integrity
+        || smoke.sequence <= anchor.sequence || smoke.sequence >= preflight.sequence || preflight.sequence >= rulePack.sequence) {
+        return false;
+    }
+    const handshake = findLatestTimelineEvent(
+        events,
+        entry => entry.event_type === 'HANDSHAKE_DIAGNOSTICS_RECORDED' && entry.sequence < rulePack.sequence,
+        'HANDSHAKE_DIAGNOSTICS_RECORDED'
+    );
+    if (!handshake?.integrity || handshake.outcome !== 'PASS' || handshake.sequence <= anchor.sequence
+        || handshake.sequence >= smoke.sequence) return false;
+    // The indexed ordering view omits actors. Read them at the same positions in the canonical timeline.
+    const records = readTaskTimelineJsonlEntries(timelinePath);
+    return [handshake, smoke, preflight].every(event => records[event.sequence]?.record?.actor === 'gate');
 }
 
 export function readStartupCycleReadiness(
@@ -201,6 +229,17 @@ export function readStartupCycleReadiness(
         (entry) => entry.event_type === 'HANDSHAKE_DIAGNOSTICS_RECORDED' && entry.sequence > latestRulePack.sequence,
         'HANDSHAKE_DIAGNOSTICS_RECORDED'
     );
+    if (options.staleClassifiedPreflight && (!latestHandshake || !isPassedStartupDiagnostic(latestHandshake))
+        && hasClassifiedStartupBeforeLateRules(timelinePath, events, latestRulePack)) {
+        return {
+            ready: false,
+            nextGate: 'restart-coherent-cycle',
+            title: 'Restart the reviewed cycle to refresh its stale preflight.',
+            reason: 'The current task cycle passed handshake and shell smoke before classification. '
+                + 'The later TASK_ENTRY rules did not open a new cycle before reviews closed. '
+                + 'Run restart-coherent-cycle to rebuild startup and preflight in order.'
+        };
+    }
     if (!latestHandshake) {
         return {
             ready: false,

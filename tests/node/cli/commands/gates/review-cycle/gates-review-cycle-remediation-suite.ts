@@ -3280,12 +3280,13 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
-    it('restart-review-cycle invalidates test-scoped refactor when existing test remediation exceeds the configured churn threshold', { concurrency: false }, async () => {
+    it('restart-review-cycle reuses accepted API review after Java API-package and structural test edits', { concurrency: false }, async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-910-large-test-remediation-refactor';
-        const sourceFile = 'src/app.ts';
-        const testFile = 'tests/app.test.ts';
-        const changedFiles = [sourceFile, testFile];
+        const sourceFile = 'src/api/PublicationEndpoint.ts';
+        const apiTestFile = 'catalog/src/test/java/catalog/api/CatalogRevisionApiTest.java';
+        const testFile = 'catalog/src/test/java/catalog/ProductPublicationPostgresIntegrationTest.java';
+        const changedFiles = [sourceFile, apiTestFile, testFile];
         seedRemediationRepoBase(repoRoot);
         writeCurrentReviewCycleValidationSource(repoRoot);
         writeReviewCapabilitiesConfig(repoRoot);
@@ -3305,9 +3306,11 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
         runHandshakeForTask(repoRoot, taskId);
         runShellSmokeForTask(repoRoot, taskId);
 
+        fs.mkdirSync(path.dirname(path.join(repoRoot, sourceFile)), { recursive: true });
         fs.writeFileSync(path.join(repoRoot, sourceFile), 'export const value = 1;\n', 'utf8');
-        fs.mkdirSync(path.dirname(path.join(repoRoot, testFile)), { recursive: true });
-        fs.writeFileSync(path.join(repoRoot, testFile), 'it("works", () => {});\n', 'utf8');
+        fs.mkdirSync(path.dirname(path.join(repoRoot, apiTestFile)), { recursive: true });
+        fs.writeFileSync(path.join(repoRoot, apiTestFile), 'class CatalogRevisionApiTest {}\n', 'utf8');
+        fs.writeFileSync(path.join(repoRoot, testFile), 'class ProductPublicationPostgresIntegrationTest {}\n', 'utf8');
         const preflightPath = runExplicitPreflight(
             repoRoot,
             taskId,
@@ -3327,6 +3330,7 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
         assert.equal(compileResult.exitCode, 0);
 
         for (const [reviewType, verdict] of [
+            ['api', 'API REVIEW PASSED'],
             ['code', 'REVIEW PASSED'],
             ['refactor', 'REFACTOR REVIEW PASSED'],
             ['security', 'SECURITY REVIEW PASSED']
@@ -3345,11 +3349,13 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
 
         await recordFailedTestRemediationFixture(repoRoot, taskId, preflightPath, testFile);
 
-        fs.writeFileSync(
-            path.join(repoRoot, testFile),
-            Array.from({ length: 60 }, (_, index) => `it("covers path ${index}", () => { assert.equal(${index}, ${index}); });`).join('\n') + '\n',
-            'utf8'
-        );
+        fs.writeFileSync(path.join(repoRoot, apiTestFile),
+            'class CatalogRevisionApiTest { void readsRevision() { assert 1 == 1; } }\n', 'utf8');
+        fs.writeFileSync(path.join(repoRoot, testFile), [
+            'class ProductPublicationPostgresIntegrationTest {',
+            ...Array.from({ length: 60 }, (_, index) => `    void coversPath${index}() { assert ${index} == ${index}; }`),
+            '}\n'
+        ].join('\n'), 'utf8');
 
         const restartResult = await runRestartReviewCycleCommand({
             repoRoot,
@@ -3361,8 +3367,8 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
             changedFiles,
             impactAnalysis: [
                 `Reviewer finding: test reviewer reported broad missing assertion coverage in ${testFile}.`,
-                `Intended fix: edit ${testFile} only to add the missing assertions for the failed test review.`,
-                `Affected files/contracts: ${testFile} is the only affected file; ${sourceFile} remains unchanged.`,
+                `Intended fix: edit ${testFile} and ${apiTestFile} to add the missing assertions for the failed test review.`,
+                `Affected files/contracts: ${testFile} and ${apiTestFile}; ${sourceFile} remains unchanged.`,
                 'API/runtime/artifact/test impact: no API or runtime behavior change; only test coverage changes.',
                 'Possible side effects: large test-domain churn should receive test-scoped refactor review without relaunching unchanged source lanes.',
                 'Required targeted checks: focused review-cycle classification and reuse assertions cover threshold-triggered test refactor.',
@@ -3376,7 +3382,7 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
             repoRoot,
             taskId,
             preflightPath,
-            ['code', 'security', 'refactor'],
+            ['code', 'security', 'refactor', 'api'],
             true
         );
 
@@ -3384,20 +3390,30 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
             path.join(getReviewsRoot(repoRoot), `${taskId}-review-remediation-cycle.json`),
             'utf8'
         )) as Record<string, unknown>;
+        const decision = remediationArtifact.authoritative_review_decision as {
+            classification_source: string;
+            lane_decisions: Array<{ review_type: string; invalidated: boolean; reuse_eligible: boolean }>;
+        };
+        assert.equal(decision.classification_source, 'delta');
+        const apiLane = decision.lane_decisions.find((lane) => lane.review_type === 'api');
+        assert.ok(apiLane);
+        assert.equal(apiLane.invalidated, false);
+        assert.equal(apiLane.reuse_eligible, true);
         const classification = remediationArtifact.remediation_fix_classification as Record<string, unknown>;
         const evidence = classification.evidence as Record<string, unknown>;
         assert.equal(classification.category, 'test_coverage_only');
         assert.deepEqual(classification.invalidated_review_types, ['refactor', 'test']);
         assert.deepEqual(
             [...((classification.preserved_review_types as string[]) || [])].sort(),
-            ['code', 'security']
+            ['api', 'code', 'security']
         );
         assert.equal(evidence.test_refactor_trigger_reason, 'test_domain_changed_lines_threshold');
         assert.equal(evidence.test_refactor_changed_lines_threshold, 50);
         assert.ok(Number(evidence.test_refactor_changed_lines_total) > 50);
         assert.deepEqual(
             [...resumedReuse.reusedReviewTypes].sort(),
-            ['code']
+            ['api', 'code'],
+            resumedReuse.reuseDiagnostics?.join('\n')
         );
         assert.deepEqual(
             [...resumedReuse.launchRequiredReviewTypes].sort(),

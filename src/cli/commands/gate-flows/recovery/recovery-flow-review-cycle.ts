@@ -14,7 +14,6 @@ import { resolveCompiledReviewDependencyGraphFromPreflight } from '../../../../c
 import { type TokenEconomyConfig } from '../../../../gates/review-context/review-context-token-economy';
 import { resolveTaskProfileReviewTriggerPolicy } from '../../../../policy/task-profile-policy-snapshot';
 import {
-    collectReviewRemediationProtectedBoundarySignals,
     hasReviewRemediationPolicySourceChange,
     resolveReviewRemediationModePolicyFromSnapshot,
     resolveReviewRemediationScopeReviewTypes,
@@ -35,6 +34,7 @@ import {
     resolveRemediationTaskRoleConfig,
     type ReviewRemediationFileDelta
 } from '../../../../gates/review-remediation/review-remediation-delta';
+import { collectReviewRemediationDeltaBoundarySignals } from '../../../../gates/review-remediation/review-remediation-scope-boundary';
 import { collectReviewRemediationScopeReviewTypes, mentionsReviewSecurityWord as mentionsSecurityWord,
     readAuthenticatedRemediationLaneReceipt, collectRemediationLaneHistory, laneRecordCoversTree } from '../../../../gates/review-remediation/review-remediation-scope-review-types';
 import {
@@ -231,9 +231,10 @@ export function resolveRuntimeReviewRemediationModeGuards(options: {
     /** The failed review's context recorded a criteria binding, which already compared the task intent. */
     taskCriteriaBindingRecorded?: boolean;
 }): RuntimeReviewRemediationModeGuards {
-    const protectedBoundarySignals = collectReviewRemediationProtectedBoundarySignals({
+    const protectedBoundarySignals = collectReviewRemediationDeltaBoundarySignals({
         changedFiles: options.remediationDeltaFiles,
-        preflight: options.remediationDeltaTriggers
+        preflight: options.remediationDeltaTriggers,
+        fileDeltas: options.remediationDeltaClassified === true ? options.remediationFileDeltas ?? [] : []
     });
     if (options.remediationDeltaSecretChanged && !protectedBoundarySignals.includes('secret')) {
         protectedBoundarySignals.push('secret');

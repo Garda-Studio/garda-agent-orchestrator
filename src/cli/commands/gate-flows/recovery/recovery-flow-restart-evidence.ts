@@ -2,10 +2,14 @@ import { captureClosedReviewGate } from '../../../../gates/review-attempts/revie
 import { publishClosedReviewAfterGate } from '../../../../gates/review-attempts/review-closed-cycle-gate-hooks';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { withFilesystemLock } from '../../../../gate-runtime/task-events-locking';
+import type { InterruptedCompileRecovery } from './recovery-flow-interrupted-coherent-cycle';
 import { isPlainRecord } from '../../../../core/records';
 import { writeReviewClassificationSnapshot } from '../../../../gates/review-remediation/review-remediation-classification-evidence';
 import {
-    appendMandatoryTaskEvent
+    appendMandatoryTaskEvent,
+    readTaskEventAppendState
 } from '../../../../gate-runtime/task-events';
 import { getPreflightContext } from '../../../../gates/compile/compile-gate';
 import {
@@ -93,59 +97,71 @@ export function appendRestartCompletedEvidence(input: {
     restartReason: string;
     nextStepSummary: string;
     extraDetails?: Record<string, unknown>;
+    recoveredCompile?: InterruptedCompileRecovery;
 }): string {
     const artifactPath = resolveDefaultReviewsPath(input.repoRoot, `${input.taskId}${input.artifactSuffix}`);
-    const extraDetails = { ...input.extraDetails };
-    const classification = extraDetails.authoritative_review_classification;
-    if (isPlainRecord(classification) && classification.source === 'delta') {
-        extraDetails.authoritative_review_classification_reference = writeReviewClassificationSnapshot({
-            reviewsRoot: path.dirname(artifactPath), taskId: input.taskId, classification
+    const { recoveredCompile } = input;
+    const orchestratorRoot = resolveOrchestratorRoot(input.repoRoot);
+    return withFilesystemLock(path.join(path.dirname(artifactPath), input.taskId + '-restart-finalization.lock'), {}, () => {
+        if (recoveredCompile) {
+            const timelinePath = path.join(orchestratorRoot, 'runtime', 'task-events', input.taskId + '.jsonl');
+            if (!isDeepStrictEqual(readTaskEventAppendState(timelinePath, input.taskId), recoveredCompile.expectedPreviousState)) {
+                throw new Error('Task timeline changed before coherent-cycle finalization.');
+            }
+        }
+        const extraDetails = { ...input.extraDetails };
+        const classification = extraDetails.authoritative_review_classification;
+        if (isPlainRecord(classification) && classification.source === 'delta') {
+            extraDetails.authoritative_review_classification_reference = writeReviewClassificationSnapshot({
+                reviewsRoot: path.dirname(artifactPath), taskId: input.taskId, classification
+            });
+            delete extraDetails.authoritative_review_classification;
+        }
+        const baseDetails = {
+            restart_event_schema_version: 1,
+            task_id: input.taskId,
+            event_type: input.eventType,
+            status: 'PASSED',
+            task_mode_path: gateHelpers.normalizePath(input.taskModePath),
+            task_mode_sha256: recoveredCompile?.taskModeSha256 ?? requireRestartArtifactSha256(input.taskModePath, 'task-mode'),
+            preflight_path: gateHelpers.normalizePath(input.preflightPath),
+            preflight_sha256: recoveredCompile?.preflightSha256 ?? requireRestartArtifactSha256(input.preflightPath, 'preflight'),
+            compile_evidence_path: gateHelpers.normalizePath(input.compileEvidencePath),
+            compile_evidence_sha256: recoveredCompile?.compileEvidenceSha256 ?? requireRestartArtifactSha256(input.compileEvidencePath, 'compile-gate'),
+            detection_source: input.detectionSource,
+            planned_changed_files_count: input.plannedChangedFilesCount,
+            detected_changed_files_count: input.detectedChangedFilesCount,
+            elapsed_ms: Math.max(0, Math.floor(input.elapsedMs)),
+            restart_reason: input.restartReason,
+            next_step_summary: input.nextStepSummary,
+            ...extraDetails
+        };
+        writeJsonArtifact(artifactPath, {
+            schema_version: 1,
+            event_source: input.eventType === 'COHERENT_CYCLE_RESTARTED'
+                ? 'restart-coherent-cycle'
+                : 'restart-review-cycle',
+            recorded_at_utc: new Date().toISOString(),
+            ...baseDetails
         });
-        delete extraDetails.authoritative_review_classification;
-    }
-    const baseDetails = {
-        restart_event_schema_version: 1,
-        task_id: input.taskId,
-        event_type: input.eventType,
-        status: 'PASSED',
-        task_mode_path: gateHelpers.normalizePath(input.taskModePath),
-        task_mode_sha256: requireRestartArtifactSha256(input.taskModePath, 'task-mode'),
-        preflight_path: gateHelpers.normalizePath(input.preflightPath),
-        preflight_sha256: requireRestartArtifactSha256(input.preflightPath, 'preflight'),
-        compile_evidence_path: gateHelpers.normalizePath(input.compileEvidencePath),
-        compile_evidence_sha256: requireRestartArtifactSha256(input.compileEvidencePath, 'compile-gate'),
-        detection_source: input.detectionSource,
-        planned_changed_files_count: input.plannedChangedFilesCount,
-        detected_changed_files_count: input.detectedChangedFilesCount,
-        elapsed_ms: Math.max(0, Math.floor(input.elapsedMs)),
-        restart_reason: input.restartReason,
-        next_step_summary: input.nextStepSummary,
-        ...extraDetails
-    };
-    writeJsonArtifact(artifactPath, {
-        schema_version: 1,
-        event_source: input.eventType === 'COHERENT_CYCLE_RESTARTED'
-            ? 'restart-coherent-cycle'
-            : 'restart-review-cycle',
-        recorded_at_utc: new Date().toISOString(),
-        ...baseDetails
-    });
-    const restartArtifactSha256 = requireRestartArtifactSha256(artifactPath, 'restart-cycle');
-    const admittedRestart = appendMandatoryTaskEvent(
-        resolveOrchestratorRoot(input.repoRoot),
-        input.taskId,
-        input.eventType,
-        'PASS',
-        input.message,
-        {
-            ...baseDetails,
-            restart_artifact_path: gateHelpers.normalizePath(artifactPath),
-            restart_artifact_sha256: restartArtifactSha256
-        },
-        { actor: 'orchestrator' }
-    );
-    publishClosedReviewAfterGate(captureClosedReviewGate, { repoRoot: input.repoRoot, taskId: input.taskId, kind: 'restart' }, admittedRestart);
-    return artifactPath;
+        const restartArtifactSha256 = requireRestartArtifactSha256(artifactPath, 'restart-cycle');
+        const admittedRestart = appendMandatoryTaskEvent(
+            orchestratorRoot,
+            input.taskId,
+            input.eventType,
+            'PASS',
+            input.message,
+            {
+                ...baseDetails,
+                restart_artifact_path: gateHelpers.normalizePath(artifactPath),
+                restart_artifact_sha256: restartArtifactSha256
+            },
+            { actor: 'orchestrator', expectedPreviousState: recoveredCompile?.expectedPreviousState,
+                validateBeforeCanonicalAppend: recoveredCompile?.validateBeforeCanonicalAppend }
+        );
+        publishClosedReviewAfterGate(captureClosedReviewGate, { repoRoot: input.repoRoot, taskId: input.taskId, kind: 'restart' }, admittedRestart);
+        return artifactPath;
+    }).result;
 }
 
 function toPlainRecord(value: unknown): Record<string, unknown> | null {

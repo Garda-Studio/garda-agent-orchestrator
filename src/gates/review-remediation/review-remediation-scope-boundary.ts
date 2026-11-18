@@ -1,11 +1,30 @@
 import { normalizePath } from '../shared/helpers';
 import { declaredFileRole, isTestScopePath, type FileRoleBindings } from '../../core/file-role-bindings';
-import { DEFAULT_DEPENDENCY_TRIGGER_REGEXES } from '../../policy/default-path-regexes';
+import { CODE_EXTENSION_GROUP, DEFAULT_DEPENDENCY_TRIGGER_REGEXES } from '../../policy/default-path-regexes';
+import { collectReviewRemediationProtectedBoundarySignals } from '../../policy/review-remediation-mode-policy';
+import type { ReviewRemediationFileDelta } from './review-remediation-delta';
 
 const FIXTURE_DATA_PATTERN = /(?:^|\/)(?:__fixtures__|fixtures?|testdata)\/|(?:^|\/)tests?\/(?:[^/]+\/)*?(?:data|resources)\//iu;
 const DEPENDENCY_MANIFEST_PATTERNS = DEFAULT_DEPENDENCY_TRIGGER_REGEXES.map((pattern) => new RegExp(pattern, 'iu'));
 const SOURCE_E2E_FOLDER = /(?:^|\/)(?:src|lib|app|internal|pkg|cmd|Sources|scripts|bin)\/(?:[^/]+\/)*e2e\//iu;
 const DEFAULT_E2E_ROOT_PATTERN = '(^|/)e2e/';
+const TEST_CODE_EXTENSION_PATTERN = new RegExp(`\\.${CODE_EXTENSION_GROUP}$`, 'iu');
+
+/** A package name such as src/test/.../api is insufficient to treat test source edits as contract edits. */
+export function collectReviewRemediationDeltaBoundarySignals(options: {
+    changedFiles: readonly string[];
+    preflight?: unknown;
+    fileDeltas: readonly ReviewRemediationFileDelta[];
+}) {
+    const { changedFiles, fileDeltas, preflight } = options;
+    const ignoreApiPackagePathSignal = changedFiles.length > 0 && fileDeltas.length === changedFiles.length
+        && fileDeltas.every((entry) => changedFiles.includes(entry.path)
+            && (entry.category === 'leaf_test' || entry.category === 'structural_test')
+            && entry.operation === 'modified' && entry.baseline_status === 'text' && entry.current_status === 'text'
+            && entry.baseline_mode === entry.current_mode && TEST_CODE_EXTENSION_PATTERN.test(entry.path)
+            && !isReviewRemediationFixtureDataPath(entry.path));
+    return collectReviewRemediationProtectedBoundarySignals({ changedFiles, preflight, ignoreApiPackagePathSignal });
+}
 
 export function isReviewRemediationFixtureDataPath(filePath: string): boolean {
     return FIXTURE_DATA_PATTERN.test(normalizePath(filePath));

@@ -9,7 +9,9 @@ import {
 } from '../compile/compile-flow';
 import { buildNextStepRecoveryCommand } from '../compile/compile-flow-shared-evidence';
 import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { resolveDefaultReviewsPath } from '../../../gate-cli/gates-artifacts';
+import { parseBooleanOption } from '../../../gate-cli/gates-parser';
 import { collectLostRecordedReviewEvidenceTypes } from '../../../../gates/review-remediation/review-evidence-only-restart-scope';
 import { resolveOrchestratorRoot } from '../compile/gate-flow-helpers';
 import {
@@ -42,7 +44,7 @@ import {
     toNonNegativeRestartCount
 } from './recovery-flow-restart-evidence';
 import { runRecoveryFlowPreflightPipeline } from './recovery-flow-preflight-pipeline';
-import { readInterruptedCoherentCycleReadiness } from './recovery-flow-interrupted-coherent-cycle';
+import { readInterruptedCoherentCycleReadiness, readInterruptedCompileRecovery } from './recovery-flow-interrupted-coherent-cycle';
 import { resolveReviewRestartApproval } from './recovery-flow-review-restart-approval';
 import { readUnrequiredCoherentRestart } from './recovery-flow-restart-requirement';
 import { readRestartPreflightIntentViolation } from './recovery-flow-restart-intent-binding';
@@ -54,6 +56,7 @@ export async function runRestartCoherentCycleCommand(
     const {
         repoRoot,
         resolvedTaskId,
+        timelinePath,
         previousTaskMode,
         resolvedTaskModePath,
         resolvedPreflightPath,
@@ -132,61 +135,86 @@ export async function runRestartCoherentCycleCommand(
         : [];
 
     const compileEvidencePath = resolveDefaultReviewsPath(repoRoot, `${resolvedTaskId}-compile-gate.json`);
-    const interruptedCycle = readInterruptedCoherentCycleReadiness({
-        repoRoot,
-        taskId: resolvedTaskId,
-        taskModePath: resolvedTaskModePath,
-        preflightPath: resolvedPreflightPath,
-        compileEvidencePath
-    });
-    if (interruptedCycle.ready && !operatorIntentUpdate) {
-        const refreshedRequiredReviews = previousPreflight.preflight.required_reviews as Record<string, boolean>;
-        const nextStepSummary = 'continue from current compile evidence after finalizing the interrupted coherent-cycle restart.';
-        const restartArtifactPath = appendRestartCompletedEvidence({
+    const preservesScope = (options.changedFiles === undefined || (
+        previousPreflight.detection_source === 'explicit_changed_files'
+        && isDeepStrictEqual(replayScope.changedFiles, previousPreflight.authorized_files)
+    )) && (options.useStaged !== true || replayScope.detectionSource === previousPreflight.detection_source)
+        && (options.includeUntracked == null || parseBooleanOption(options.includeUntracked, previousPreflight.include_untracked)
+            === previousPreflight.include_untracked);
+    const recoveredCompile = preservesScope && !operatorIntentUpdate && taskSummary === previousTaskIntent
+        && previousTaskMode.orchestrator_work !== true && previousTaskMode.workflow_config_work !== true
+        && (!options.preflightOutputPath || path.resolve(repoRoot, options.preflightOutputPath) === path.resolve(resolvedPreflightPath))
+        && !parseBooleanOption(options.allowPlanDrift, false)
+        ? readInterruptedCompileRecovery({
             repoRoot,
             taskId: resolvedTaskId,
-            eventType: 'COHERENT_CYCLE_RESTARTED',
-            artifactSuffix: '-coherent-cycle-restart.json',
-            message: 'Interrupted coherent task cycle finalized from current verified compile evidence.',
+            timelinePath,
+            taskMode: previousTaskMode,
             taskModePath: resolvedTaskModePath,
             preflightPath: resolvedPreflightPath,
             compileEvidencePath,
-            detectionSource: replayScope.detectionSource,
-            plannedChangedFilesCount: replayScope.plannedChangedFiles.length,
-            detectedChangedFilesCount: toNonNegativeRestartCount(
-                previousPreflight.changed_files_count,
-                previousPreflight.changed_files.length
-            ),
-            elapsedMs: Date.now() - startedAt,
-            restartReason: 'coherent_cycle_restart_resumed_after_interrupted_shell_smoke',
-            nextStepSummary,
-            extraDetails: {
-                resumed_interrupted_restart: true,
-                failed_shell_smoke_sequence: interruptedCycle.failedShellSmokeSequence,
-                passed_shell_smoke_sequence: interruptedCycle.passedShellSmokeSequence,
-                compile_sequence: interruptedCycle.compileSequence
-            }
-        });
-        return {
-            outputLines: buildCoherentCycleRestartedOutput({
+            outputFiltersPath: options.outputFiltersPath
+        }) : null;
+    const interruptedShellSmoke = !recoveredCompile && !operatorIntentUpdate
+        ? readInterruptedCoherentCycleReadiness({ repoRoot, taskId: resolvedTaskId, taskModePath: resolvedTaskModePath,
+            preflightPath: resolvedPreflightPath, compileEvidencePath })
+        : null;
+    try {
+        if (recoveredCompile || interruptedShellSmoke?.ready) {
+            const detectionSource = recoveredCompile ? previousPreflight.detection_source : replayScope.detectionSource;
+            const refreshedRequiredReviews = previousPreflight.preflight.required_reviews as Record<string, boolean>;
+            const nextStepSummary = 'continue from current compile evidence after finalizing the interrupted coherent-cycle restart.';
+            const restartArtifactPath = appendRestartCompletedEvidence({
+                repoRoot,
                 taskId: resolvedTaskId,
-                navigatorCommand: buildNextStepRecoveryCommand(repoRoot, resolvedTaskId),
+                eventType: 'COHERENT_CYCLE_RESTARTED',
+                artifactSuffix: '-coherent-cycle-restart.json',
+                message: 'Interrupted coherent task cycle finalized from current verified compile evidence.',
                 taskModePath: resolvedTaskModePath,
                 preflightPath: resolvedPreflightPath,
-                restartArtifactPath,
-                detectionSource: replayScope.detectionSource,
+                compileEvidencePath,
+                detectionSource,
                 plannedChangedFilesCount: replayScope.plannedChangedFiles.length,
-                changedFilesCount: previousPreflight.changed_files_count,
-                preflightMode: previousPreflight.preflight.mode,
-                preflightScopeCategory: previousPreflight.preflight.scope_category,
-                preflightChangedFilesCount: previousPreflight.changed_files_count,
-                preflightRequiredReviewTypes: collectRequiredRestartReviewTypes(refreshedRequiredReviews)
-            }),
-            exitCode: 0
-        };
-    }
+                detectedChangedFilesCount: toNonNegativeRestartCount(
+                    previousPreflight.changed_files_count,
+                    previousPreflight.changed_files.length
+                ),
+                elapsedMs: Date.now() - startedAt,
+                restartReason: recoveredCompile
+                    ? 'coherent_cycle_restart_resumed_after_interrupted_compile'
+                    : 'coherent_cycle_restart_resumed_after_interrupted_shell_smoke',
+                recoveredCompile: recoveredCompile ?? undefined,
+                nextStepSummary,
+                extraDetails: {
+                    resumed_interrupted_restart: true,
+                    ...(recoveredCompile ? {
+                        failed_compile_sequence: recoveredCompile.failedCompileSequence,
+                        ...reviewRestartApprovalDetails,
+                        ...(lostReviewEvidenceTypes.length ? { lost_review_evidence_types: lostReviewEvidenceTypes } : {})
+                    } : { failed_shell_smoke_sequence: interruptedShellSmoke?.failedShellSmokeSequence }),
+                    passed_shell_smoke_sequence: recoveredCompile?.passedShellSmokeSequence ?? interruptedShellSmoke?.passedShellSmokeSequence,
+                    compile_sequence: recoveredCompile?.compileSequence ?? interruptedShellSmoke?.compileSequence
+                }
+            });
+            return {
+                outputLines: buildCoherentCycleRestartedOutput({
+                    taskId: resolvedTaskId,
+                    navigatorCommand: buildNextStepRecoveryCommand(repoRoot, resolvedTaskId),
+                    taskModePath: resolvedTaskModePath,
+                    preflightPath: resolvedPreflightPath,
+                    restartArtifactPath,
+                    detectionSource,
+                    plannedChangedFilesCount: replayScope.plannedChangedFiles.length,
+                    changedFilesCount: previousPreflight.changed_files_count,
+                    preflightMode: previousPreflight.preflight.mode,
+                    preflightScopeCategory: previousPreflight.preflight.scope_category,
+                    preflightChangedFilesCount: previousPreflight.changed_files_count,
+                    preflightRequiredReviewTypes: collectRequiredRestartReviewTypes(refreshedRequiredReviews)
+                }),
+                exitCode: 0
+            };
+        }
 
-    try {
         const orchestratorRoot = resolveOrchestratorRoot(repoRoot);
         const optionalSkillActivationSnapshot = readRestartOptionalSkillActivationSnapshot(
             orchestratorRoot,
