@@ -429,7 +429,14 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // only brand checked reads; migration warnings keep report/backup writes in rule-refresh-report-store;
 // both update callers add a read-only manual-selector preflight. Review, update-apply, rollback and report
 // writers retain their existing journal owners. All changed files and owner paths were reviewed.
-const BOUNDED_MUTATION_SURFACE_SHA256 = 'ae6edc1bc3ffe1dc34eb89b0fc2707235bb9859e5ffd40f90729d0da4619ed69';
+// 1.4.4 audit from 96111910 to ef836f3a: 119 bounded files and 28 journal edges. Only task-events-io.ts
+// changed in the seal. The optional synchronous guard checks the queue while the task-event lease is held.
+// The task-event writer still begins its generation before the lease, aborts unwritten or duplicate appends,
+// and settles persisted writes after releasing the task-event lease. Aggregate publication follows that lease.
+// Outside this source seal, grouped lane and queue recovery uses the queue and recoverable-file transaction locks,
+// and report staging and restoration use completion finalization. Grouped lineage and DONE still delegate to
+// the existing task-event journal owner.
+const BOUNDED_MUTATION_SURFACE_SHA256 = '82b2a0d304ac4945aa3be203f67906ca85ff5374c9c8eacf4c9f8463f3ba5bac';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',
