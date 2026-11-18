@@ -28,6 +28,7 @@ import {
     seedAuthenticatedReviewerLaunchFixture
 } from './next-step-reviewer-launch-fixtures';
 import { runIntermediateCommandCommand } from '../../../../src/cli/commands/gates';
+import { syncTaskQueueStatusDetailed } from '../../../../src/cli/commands/gate-flows/task/task-queue-sync';
 import { runMaterializeReviewFollowUpTasksCommand } from '../../../../src/cli/commands/gate-flows/review/review-follow-up-task-flow';
 import { bindFixtureEffectiveReviewSnapshot } from '../../cli/commands/gate-test-helpers';
 import { resolveReviewContextLaneBinding } from '../../../../src/gates/review-context/review-context-lane';
@@ -2348,6 +2349,8 @@ describe('gates/next-step', { concurrency: 2 }, () => {
                 review_artifact_snapshot_path: artifactSnapshot, review_artifact_snapshot_sha256: artifactHash
             });
         }
+        // Model the queue state normally written by required-reviews-check before completion.
+        assert.equal(syncTaskQueueStatusDetailed(repoRoot, TASK_ID, 'IN_REVIEW').outcome, 'updated');
         const { preflightPath, timelinePath } = groupedCompletionPaths(repoRoot, TASK_ID);
         const groupedEvidence = captureGroupedCompletionEvidence(repoRoot, TASK_ID);
         assert.ok(groupedEvidence);

@@ -1,5 +1,8 @@
 import * as assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import {
     buildBaselineOnlyPreImplementationRoute
@@ -98,11 +101,13 @@ describe('next-step baseline-only pre-implementation routing', () => {
         assert.match(result?.reason || '', /task has implementation intent/u);
     });
 
-    it('does not treat an ordinary decomposed F child as a review follow-up', () => {
+    it('does not treat an ordinary decomposed F child as a review follow-up', (context) => {
+        const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-ordinary-f-child-'));
+        context.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
         const taskId = 'T-ORDINARY-F1';
         const taskSummary = 'Implement the first ordinary decomposed work package';
-        const result = buildBaselineOnlyPreImplementationRoute({
-            repoRoot: process.cwd(),
+        const route = () => buildBaselineOnlyPreImplementationRoute({
+            repoRoot,
             cliPrefix: 'node bin/garda.js',
             taskEntry: {
                 taskId,
@@ -120,7 +125,20 @@ describe('next-step baseline-only pre-implementation routing', () => {
             auditedNoOpPassed: false
         });
 
-        assert.equal(result?.nextGate, 'implementation');
+        assert.equal(route()?.nextGate, 'implementation');
+
+        const runtime = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime');
+        const reviewsRoot = path.join(runtime, 'reviews');
+        fs.mkdirSync(reviewsRoot, { recursive: true });
+        const survivingArtifact = path.join(reviewsRoot, 'T-ORDINARY-code-findings-follow-ups.json');
+        fs.writeFileSync(survivingArtifact, '{}\n');
+        assert.equal(route()?.nextGate, 'follow-up-scope-evidence', 'a surviving publication requires its parent history');
+        fs.unlinkSync(survivingArtifact);
+
+        const eventsRoot = path.join(runtime, 'task-events');
+        fs.mkdirSync(eventsRoot);
+        fs.writeFileSync(path.join(eventsRoot, 'T-ORDINARY.jsonl'), '{invalid\n');
+        assert.equal(route()?.nextGate, 'follow-up-scope-evidence', 'an invalid timeline is not absent history');
     });
 
     it('preserves explicit audit-only metadata as a no-op candidate', () => {

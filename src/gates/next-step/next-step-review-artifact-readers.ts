@@ -1518,6 +1518,20 @@ function resolveAuthenticatedReviewFollowUpArtifactScope(options: {
     return { files: [...new Set(files)].sort(), diagnostics };
 }
 
+function hasNoNativeFollowUpPublicationArtifacts(repoRoot: string, parentTaskId: string): boolean {
+    const reviewsRoot = joinOrchestratorPath(repoRoot, path.join('runtime', 'reviews'));
+    const prefix = `${parentTaskId}-`;
+    try {
+        return !fs.readdirSync(reviewsRoot).some(name => name.startsWith(prefix) && (
+            /^[a-z][a-z0-9_-]*-findings-follow-ups\.json$/u.test(name.slice(prefix.length))
+            || name === `${prefix}grouped-publication-journal.json`
+            || name === `${prefix}grouped-publication.lock`
+        ));
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code === 'ENOENT';
+    }
+}
+
 function resolveAuthenticatedGroupedReviewFollowUpScopeUnlocked(
     repoRoot: string,
     taskEntry: TaskQueueEntry | null
@@ -1539,7 +1553,8 @@ function resolveAuthenticatedGroupedReviewFollowUpScopeUnlocked(
         taskQueueEntries.get(parentTaskId)?.notes || '',
         taskId
     );
-    const childClaimsReviewFollowUp = /(?:^|\s)review_follow_up_/iu.test(taskEntry?.notes || '');
+    const childClaimsReviewFollowUp = [taskEntry?.notes, taskQueueEntries.get(taskId)?.notes]
+        .some(notes => /(?:^|\s)review_follow_up_/iu.test(notes || ''));
     if (
         !perFindingFingerprint
         && !groupedFingerprint
@@ -1548,7 +1563,11 @@ function resolveAuthenticatedGroupedReviewFollowUpScopeUnlocked(
         && parentLinkedArtifactPaths.length === 0
     ) {
         if (!checkGroupedPublicationRegistry(repoRoot, parentTaskId, [...taskQueueEntries.values()])) {
-            return { status: 'invalid', files: [], diagnostics: ['Grouped child registry is missing or inconsistent with its publication lineage.'] };
+            const parentTimeline = joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${parentTaskId}.jsonl`));
+            if (inspectTaskEventFile(parentTimeline, parentTaskId).status !== 'MISSING'
+                || !hasNoNativeFollowUpPublicationArtifacts(repoRoot, parentTaskId)) {
+                return { status: 'invalid', files: [], diagnostics: ['Grouped child registry is missing or inconsistent with its publication lineage.'] };
+            }
         }
         return { status: 'not_applicable', files: [], diagnostics: [] };
     }
