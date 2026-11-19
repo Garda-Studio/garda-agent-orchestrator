@@ -3,9 +3,19 @@ import type { TrustBoundarySourceEvidence } from './trust-boundary-analysis';
 
 export const MAX_BOUNDARY_SOURCE_REFERENCES = 128;
 export const MAX_BOUNDARY_SOURCE_BYTES = 8 * 1024 * 1024;
-const IDENTIFIER_CHARACTERS = String.raw`[\p{L}\p{N}\p{M}_$]`;
-const ENDS_IN_IDENTIFIER = new RegExp(`${IDENTIFIER_CHARACTERS}$`, 'u');
-const STARTS_WITH_IDENTIFIER = new RegExp(`^${IDENTIFIER_CHARACTERS}`, 'u');
+// Tested against exactly one code point, never anchored: V8 in Node 26 fails `[\p{L}]$` for astral letters.
+const IDENTIFIER_CODE_POINT = /[\p{L}\p{N}\p{M}_$]/u;
+
+function isIdentifierCodePoint(codePoint: number | undefined): boolean {
+    return codePoint !== undefined && IDENTIFIER_CODE_POINT.test(String.fromCodePoint(codePoint));
+}
+
+function codePointBefore(text: string, index: number): number | undefined {
+    if (index <= 0) return undefined;
+    const last = text.charCodeAt(index - 1);
+    const high = index >= 2 ? text.charCodeAt(index - 2) : 0;
+    return last >= 0xdc00 && last <= 0xdfff && high >= 0xd800 && high <= 0xdbff ? text.codePointAt(index - 2) : last;
+}
 
 export function decodeBoundarySource(bytes: Buffer): string {
     const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
@@ -29,9 +39,7 @@ export function containsCaseIdentifier(text: string, caseId: string): boolean {
     if (!isValidBoundaryCaseId(caseId)) return false;
     for (let index = text.indexOf(caseId); index !== -1; index = text.indexOf(caseId, index + 1)) {
         const end = index + caseId.length;
-        // One Unicode code point can occupy two UTF-16 code units.
-        if (!ENDS_IN_IDENTIFIER.test(text.slice(Math.max(0, index - 2), index))
-            && !STARTS_WITH_IDENTIFIER.test(text.slice(end, end + 2))) return true;
+        if (!isIdentifierCodePoint(codePointBefore(text, index)) && !isIdentifierCodePoint(text.codePointAt(end))) return true;
     }
     return false;
 }
