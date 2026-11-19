@@ -76,6 +76,17 @@ function canonicalTarget(value: string): string {
     return normalized;
 }
 
+// Changed paths come from the authenticated preflight, not from selection input. They name real files,
+// so literal brackets such as a Next.js `[...nextauth]` route are allowed; glob checks apply to selected targets only.
+function changedPath(value: string): string {
+    const normalized = normalizePath(value);
+    if (!normalized || path.posix.isAbsolute(normalized) || path.win32.isAbsolute(normalized)
+        || normalized.split('/').some(part => part === '..' || part === '.') || /[\u0000-\u001f]/u.test(normalized)) {
+        fail(`changed path '${value}' must be repository-relative without traversal.`);
+    }
+    return normalized;
+}
+
 function readTarget(root: string, target: string): { path: string; sha256: string } {
     // The contained-file reader already enforces links, identity and content, with
     // dependency revalidation at invocation exit. Reuse those observations.
@@ -359,7 +370,7 @@ export function resolveTaskTestSelectionAuthority(
     validateRelevance(taskId, reason, targets, [...new Set([...bound.plannedFiles, ...preflight.changedFiles, ...(recheck?.targets ?? [])])], declaration);
     const supportPaths = (declaration.support ?? []).map(item => canonicalTarget(item.path));
     const isTaskTest = createTaskTestScopeMatcher(classification.test_trigger_regexes, classification.file_roles, targets, supportPaths);
-    const changedTests = preflight.changedFiles.map(canonicalTarget)
+    const changedTests = preflight.changedFiles.map(changedPath)
         .filter(target => isTaskTest(target)
             && fs.existsSync(path.join(root, target))).sort();
     // A repeated selection cannot erase regression coverage while a run is failing.
@@ -615,7 +626,7 @@ function readLegacyAuditSelection(roots: WorkflowCommandRoots, taskId: string, e
         command: configRecord.full_suite_validation.command,
         preflight_sha256: preflightFile.identity.sha256,
         preflight_scope: { scope_sha256: preflightDetails.scope_sha256, scope_content_sha256: preflightDetails.scope_content_sha256 },
-        changed_tests: preflight.changed_files.map(canonicalTarget).filter(isTest).sort()
+        changed_tests: preflight.changed_files.map(changedPath).filter(isTest).sort()
     } as TaskTestSelectionAuthority };
 }
 
@@ -750,7 +761,7 @@ function readTaskTestSelectionUncached(roots: WorkflowCommandRoots, taskId: stri
             const boundTargets = new Set(authority.targets.map(item => item.path));
             const isTaskTest = createTaskTestScopeMatcher(classification.test_trigger_regexes, classification.file_roles,
                 [...boundTargets], authority.validation_plan?.support.map(item => item.path));
-            const changedTests = preflight.changedFiles.map(canonicalTarget)
+            const changedTests = preflight.changedFiles.map(changedPath)
                 .filter(target => isTaskTest(target)
                     && (() => {
                         const absolute = path.join(roots.targetRoot, target);

@@ -284,6 +284,26 @@ test('without planned files a current changed test is selected and native valida
     } finally { f.cleanup(); }
 });
 
+test('a changed production path with literal route brackets does not block selecting an ordinary test (OP-051)', async () => {
+    const f = fixture({ noPlanned: true });
+    try {
+        const route = 'src/app/api/auth/[...nextauth]/route.js';
+        fs.mkdirSync(path.join(f.root, path.dirname(route)), { recursive: true });
+        fs.writeFileSync(path.join(f.root, route), 'export const handler = 1;\n');
+        let preflightPath = prepareChangedTestPreflight(f);
+        const before = JSON.parse(fs.readFileSync(preflightPath, 'utf8'));
+        assert.deepEqual([...before.changed_files].sort(), [route, TARGET].sort());
+        const result = select(f.root, { reason: `${TASK_ID} ${TARGET} covers ${route} behavior` });
+        assert.ok(result && result.action === 'set' && result.audit_path);
+        preflightPath = classifyCurrent(f);
+        assert.equal(capture(() => loadPostPreflightRulePack(f.root, TASK_ID, preflightPath)).exitCode, 0);
+        const compile = await runCompileGateCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath, emitMetrics: false });
+        assert.equal(compile.exitCode, 0, compile.outputLines.join('\n'));
+        const suite = await runFullSuiteValidationCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
+        assert.equal(suite.exitCode, 0, suite.outputText);
+    } finally { f.cleanup(); }
+});
+
 test('a module command is task-scoped, runs in the gate, and expires when changed tests differ',
     { skip: process.platform !== 'win32' }, async () => {
         const f = fixture({ noPlanned: true, disableQuality: true });
