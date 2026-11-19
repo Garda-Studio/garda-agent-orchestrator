@@ -6,6 +6,10 @@ import type { ValidationFileIdentity, ValidationTarget } from './project-validat
 import {
     MAX_BOUNDARY_SOURCE_REFERENCES as MAX_DECLARED_BOUNDARY_REFERENCES,
     MAX_BOUNDARY_SOURCE_BYTES as MAX_DECLARED_BOUNDARY_SOURCE_BYTES,
+    caseSourceCorrection,
+    containsCaseIdentifier,
+    decodeBoundarySource,
+    isValidBoundaryCaseId,
     readBoundarySourceEvidence
 } from './trust-boundary-source-evidence';
 
@@ -665,6 +669,12 @@ function normalizeNegativePath(
         const parsed = parseTestEvidenceReference(evidenceReference);
         if (!parsed) {
             violations.push(`${evidenceLabel} must use path#exact test name.`);
+            if (evidenceReference.endsWith('#') && evidenceReference.length > 1)
+                violations.push(caseSourceCorrection(evidenceReference.slice(0, -1), ''));
+            continue;
+        }
+        if (!structuralOnly && !isValidBoundaryCaseId(parsed.testName)) {
+            violations.push(caseSourceCorrection(parsed.evidenceFile, parsed.testName));
             continue;
         }
         if (!structuralOnly && parsed.testName !== scenario) {
@@ -782,7 +792,7 @@ function validateTrustBoundaryEvidenceFiles(
                         violations.push(`${label} must reference an existing test file.`);
                         continue;
                     }
-                    const source = fs.readFileSync(evidenceRealPath, 'utf8');
+                    const source = decodeBoundarySource(fs.readFileSync(evidenceRealPath));
                     if (!declaresAssertiveNamedTestCase(source, testName, evidenceFile)) {
                         violations.push(
                             `${label} must reference an exact declared it/test case name with a direct assertion statement outside conditional control flow or a nested callback.`
@@ -799,8 +809,9 @@ function validateTrustBoundaryEvidenceFiles(
 function readDeclaredBoundarySources(matrix: readonly TrustBoundaryMatrixEntry[],
     options: TrustBoundaryMatrixAssessmentOptions, violations: string[], syntaxViolations: string[]): TrustBoundarySourceEvidence[] {
     const facts: TrustBoundarySourceEvidence[] = [];
-    if (!options.repoRoot || !Array.isArray(options.recipeTargets) || !Array.isArray(options.sourceIdentities)
-        || options.recipeTargets.length > MAX_DECLARED_BOUNDARY_REFERENCES
+    const declaredTargets = options.recipeTargets;
+    if (!options.repoRoot || !Array.isArray(declaredTargets) || !Array.isArray(options.sourceIdentities)
+        || declaredTargets.length > MAX_DECLARED_BOUNDARY_REFERENCES
         || options.sourceIdentities.length > MAX_DECLARED_BOUNDARY_REFERENCES) {
         violations.push('Declared boundary evidence requires a repository root and bounded target/source identities.');
         return facts;
@@ -815,7 +826,12 @@ function readDeclaredBoundarySources(matrix: readonly TrustBoundaryMatrixEntry[]
         try {
             const parsed = parseTestEvidenceReference(reference);
             if (!parsed) throw new Error('Declared evidence requires source#opaque-case-id');
-            const targets = options.recipeTargets.filter(target => target.source === parsed.evidenceFile && target.id === parsed.testName);
+            const targets = declaredTargets.filter(target => target.source === parsed.evidenceFile && target.id === parsed.testName);
+            if (!isValidBoundaryCaseId(parsed.testName)) {
+                violations.push(caseSourceCorrection(parsed.evidenceFile, parsed.testName,
+                    targets.length === 1 ? targets[0].selector : undefined));
+                continue;
+            }
             const identities = options.sourceIdentities.filter(identity => identity.path === parsed.evidenceFile);
             if (targets.length !== 1 || identities.length !== 1 || !normalizeText(targets[0].selector))
                 throw new Error('Declared evidence requires one exact target and bound source identity');
@@ -825,8 +841,13 @@ function readDeclaredBoundarySources(matrix: readonly TrustBoundaryMatrixEntry[]
             remainingBytes -= file.identity.size;
             if (expected.sha256 !== file.identity.sha256 || expected.size !== file.identity.size || expected.identity !== file.identity.identity)
                 throw new Error('Declared boundary source identity changed');
+            const sourceText = decodeBoundarySource(file.bytes);
+            if (!containsCaseIdentifier(sourceText, parsed.testName)) {
+                violations.push(caseSourceCorrection(parsed.evidenceFile, parsed.testName, targets[0].selector));
+                continue;
+            }
             const syntaxStatus = options.syntaxAdapter === 'javascript-test'
-                ? (declaresAssertiveNamedTestCase(file.bytes.toString('utf8'), targets[0].selector, parsed.evidenceFile)
+                ? (declaresAssertiveNamedTestCase(sourceText, targets[0].selector, parsed.evidenceFile)
                     ? 'ASSERTIVE_DECLARATION' : 'REJECTED') : 'UNRESOLVED';
             facts.push({ source_identity: file.identity, case_id: parsed.testName, selector: targets[0].selector,
                 syntax_status: syntaxStatus });
@@ -887,16 +908,26 @@ export function assessTrustBoundaryMatrix(
     };
 }
 
-export function assessBoundTrustBoundaryMatrix(value: unknown, options: {
-    repoRoot: string; expectedSources?: readonly ValidationFileIdentity[];
-}): TrustBoundaryMatrixAssessment & { source_bindings_sha256: string } {
+/** Normalize references before any source binding can be assessed. */
+export function prepareBoundTrustBoundaryMatrix(value: unknown) {
     const assessment = normalizeTrustBoundaryMatrix(value, true);
     const references = [...new Set(assessment.matrix.flatMap(entry => entry.negative_paths
         .flatMap(negative => negative.evidence_files)))].flatMap(reference => {
         const parsed = parseTestEvidenceReference(reference);
         return parsed ? [{ filePath: parsed.evidenceFile, caseId: parsed.testName }] : [];
     });
-    const { sourceEvidence, violations } = readBoundarySourceEvidence({ ...options, references });
+    return { assessment, references };
+}
+
+export function assessBoundTrustBoundaryMatrix(value: unknown, options: {
+    repoRoot: string; expectedSources?: readonly ValidationFileIdentity[];
+    selectorForRefusal?: (source: string, caseId: string) => string | undefined;
+}): TrustBoundaryMatrixAssessment & { source_bindings_sha256: string } {
+    const { assessment, references } = prepareBoundTrustBoundaryMatrix(value);
+    const { sourceEvidence, violations } = readBoundarySourceEvidence({
+        repoRoot: options.repoRoot, expectedSources: options.expectedSources,
+        selectorForRefusal: options.selectorForRefusal, references
+    });
     const allViolations = [...new Set([...assessment.violations, ...violations])];
     return {
         ...assessment, violations: allViolations,

@@ -82,7 +82,8 @@ function declaredReviewFixture(scope = 'security', options: { declared?: boolean
         fs.copyFileSync(path.resolve('template/config', name), path.join(path.dirname(configPath), name));
     fs.mkdirSync(path.dirname(path.join(repoRoot, source)), { recursive: true });
     fs.writeFileSync(path.join(repoRoot, source), 'export const evidence = 1;\n');
-    fs.writeFileSync(path.join(repoRoot, 'RootSuite'), 'unknown project syntax');
+    // Both IDs occur in the source so the matrix-only test still exercises the recipe-target check.
+    fs.writeFileSync(path.join(repoRoot, 'RootSuite'), 'unknown project syntax: opaque-1 matrix-only-2\n');
     fs.writeFileSync(path.join(repoRoot, 'driver'), `process.stdout.write(${JSON.stringify(options.passing
         ? 'TAP version 13\n1..1\nok 1 - declared case\n' : 'opaque observed output')});`);
     const extraTest = 'tests/delta.test.ts';

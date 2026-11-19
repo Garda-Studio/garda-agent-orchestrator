@@ -2,6 +2,21 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { TaskValidationDeclaration } from '../../../../src/core/task-validation-plan';
+import { TRUST_BOUNDARY_ANALYSIS_RULE_ID } from '../../../../src/core/trust-boundary-analysis';
+
+export function fillQualityAnswers(answersPath: string, changedFiles: readonly string[], fixture = NODE_WALK_FIXTURE): void {
+    const template = JSON.parse(fs.readFileSync(answersPath, 'utf8')) as { answers: Array<Record<string, unknown>> };
+    template.answers = template.answers.map(answer => ({
+        ...answer,
+        status: 'PASS',
+        answer: `The synthetic change stays small, so ${String(answer.rule_id)} adds no risk beyond the focused edit.`,
+        evidence_files: [...changedFiles],
+        actions_taken: [],
+        actions_required: [],
+        ...(answer.rule_id === TRUST_BOUNDARY_ANALYSIS_RULE_ID ? { trust_boundary_matrix: fixture.trustBoundaryMatrix } : {})
+    }));
+    fs.writeFileSync(answersPath, `${JSON.stringify(template, null, 2)}\n`, 'utf8');
+}
 
 /** Project facts belong to the fixture, never to the native navigator or gate implementations. */
 export interface WalkFixtureDescriptor {

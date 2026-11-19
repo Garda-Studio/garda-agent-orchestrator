@@ -120,6 +120,8 @@ export function blockingStackObservations(observations: string[]): string[] {
 
 export function stackFixture(manifest: StackManifest, mode: StackMode, invocations = stackInvocations(manifest, 8)): WalkFixtureDescriptor {
     const files = filesBelow(path.join(STACK_FIXTURE_ROOT, manifest.id, 'project'));
+    // The simulated toolchains share the manifest's case ID while retaining their own runner selectors.
+    for (const suite of manifest.suites) files[suite.target] += `\n${suite.comment} Case ${suite.case}\n`;
     files['.stand-fixture.json'] = JSON.stringify(manifest, null, 2) + '\n';
     files['.stand/runner.cjs'] = fs.readFileSync(path.join(STACK_FIXTURE_ROOT, 'runner.cjs'), 'utf8');
     files['.gitignore'] = '\n.stand-output/\n**/target/\n**/build/\nout/\n';

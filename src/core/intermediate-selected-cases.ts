@@ -4,6 +4,7 @@ import type { ValidationFileIdentity } from './project-validation-contract';
 import { readValidationFile, validationDigest } from './project-validation-identity';
 import { isPlainRecord } from './records';
 import { inspectValidationCommand, literalValidationValues, type ValidationCommandDescriptor } from './validation-command-contract';
+import { caseSourceCorrection, containsCaseIdentifier, decodeBoundarySource, isValidBoundaryCaseId } from './trust-boundary-source-evidence';
 
 const MAX_SOURCES = 128, MAX_SOURCE_BYTES = 8 * 1024 * 1024;
 export interface SelectedCaseClaim { source: string; case_id: string; selector: string }
@@ -57,20 +58,50 @@ export function captureIntermediateSelection(root: string, descriptor: Validatio
     const cases: SelectedCaseClaim[] = (Array.isArray(input) ? input : []).map((item: unknown) => {
         const claim: unknown = typeof item === 'string' ? JSON.parse(item) : item;
         if (!isPlainRecord(claim) || Object.keys(claim).some(key => !['source', 'case_id', 'selector'].includes(key))
-            || !boundedText(claim.source) || !boundedText(claim.case_id) || !boundedText(claim.selector))
+            || !boundedText(claim.source) || typeof claim.case_id !== 'string' || !boundedText(claim.selector))
             throw new Error('Selected case requires a bounded source, case_id and literal selector.');
+        if (!boundedText(claim.case_id) || !isValidBoundaryCaseId(claim.case_id))
+            throw new Error(caseSourceCorrection(claim.source, claim.case_id, claim.selector));
         if (!values.includes(claim.selector)) throw new Error(describeAbsentSelector(claim.selector, values));
-        return { source: relativeSource(root, claim.source), case_id: claim.case_id, selector: claim.selector };
+        try {
+            return { source: relativeSource(root, claim.source), case_id: claim.case_id, selector: claim.selector };
+        } catch (error) {
+            throw new Error(`${caseSourceCorrection(claim.source, claim.case_id, claim.selector)} ${String(error)}`);
+        }
     });
     const sources = new Map<string, ValidationFileIdentity>();
     const scopes = new Set<string>();
     const unobserved: string[] = [];
     const add = (relative: string): void => {
-        if (sources.has(intermediateSourcePathKey(relative))) return;
+        if (sources.has(relative)) return;
         if (sources.size >= MAX_SOURCES) throw new Error('Selected source inputs exceed their bound.');
-        sources.set(intermediateSourcePathKey(relative), readValidationFile(root, relative, MAX_SOURCE_BYTES).identity);
+        sources.set(relative, readValidationFile(root, relative, MAX_SOURCE_BYTES).identity);
     };
-    for (const claim of cases) add(claim.source);
+    const claimsBySource = new Map<string, SelectedCaseClaim[]>();
+    for (const claim of cases) {
+        const group = claimsBySource.get(claim.source);
+        if (group) group.push(claim);
+        else claimsBySource.set(claim.source, [claim]);
+    }
+    const claimedCases = new Set<string>();
+    for (const [file, claims] of claimsBySource) {
+        const first = claims[0];
+        let captured: ReturnType<typeof readValidationFile>, text: string;
+        try {
+            captured = readValidationFile(root, file, MAX_SOURCE_BYTES);
+            text = decodeBoundarySource(captured.bytes);
+        } catch (error) {
+            throw new Error(`${caseSourceCorrection(first.source, first.case_id, first.selector)} ${String(error)}`);
+        }
+        sources.set(file, captured.identity);
+        for (const { source, case_id, selector } of claims) {
+            const key = JSON.stringify([captured.identity.identity, case_id]);
+            if (claimedCases.has(key)) throw new Error('Selected case source identities are ambiguous.');
+            claimedCases.add(key);
+            if (!containsCaseIdentifier(text, case_id))
+                throw new Error(caseSourceCorrection(source, case_id, selector));
+        }
+    }
     for (const value of values) {
         if (!value || value.startsWith('-')) continue;
         let relative: string;
@@ -93,8 +124,6 @@ export function captureIntermediateSelection(root: string, descriptor: Validatio
             if (unobserved.length < MAX_SOURCES) unobserved.push(relative);
         }
     }
-    if (new Set(cases.map(item => validationDigest([intermediateSourcePathKey(item.source), item.case_id]))).size !== cases.length)
-        throw new Error('Selected case source identities are ambiguous.');
     return { schema_version: 1, sources: [...sources.values()], cases, scope_operands: [...scopes],
         ...(unobserved.length ? { unobserved_operands: unobserved } : {}) };
 }

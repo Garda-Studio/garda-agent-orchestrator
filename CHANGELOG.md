@@ -27,6 +27,8 @@
 
 - Navigation offers a native checklist refresh when valid answers resolve only some required actions. The remaining actions continue to block the task after publication; unchanged or invalid answers do not trigger a refresh.
 
+- A quality-checklist case reference or `--selected-case` claim is accepted only when the cited file contains the case identifier, on every stack. Previously a passing run with the right selector could bind and observe a case cited from the wrong file, even a production file. The refusal names the pair and asks for the declaring file, with the case identifier as written there; the selector may stay the full runner ID. A pending checklist recorded before the update with such a pair asks for corrected answers through `quality-checklist`. Operator-approved recipe targets keep their declared binding.
+
 - Init, reinit and update refresh Garda-owned rules from the current templates. Mixed command, structure and operating rules retain project sections and command bytes; uncertain legacy structures remain intact with update-report and doctor warnings. Replaced live copies are saved beside update reports, and rollback restores the prior rules.
 
 - Completed closeout navigation clears obsolete review-launch suggestions from text and JSON while retaining accepted review evidence.

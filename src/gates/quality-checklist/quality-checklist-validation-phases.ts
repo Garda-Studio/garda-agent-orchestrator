@@ -1,18 +1,21 @@
 import type { FrozenValidationRecipe, ValidationFileIdentity } from '../../core/project-validation-contract';
 import { validationDigest } from '../../core/project-validation-identity';
-import { assessBoundTrustBoundaryMatrix, assessTrustBoundaryMatrix } from '../../core/trust-boundary-analysis';
+import { assessBoundTrustBoundaryMatrix, assessTrustBoundaryMatrix,
+    prepareBoundTrustBoundaryMatrix } from '../../core/trust-boundary-analysis';
+import { MAX_BOUNDARY_SOURCE_REFERENCES, readBoundarySourceIdentities } from '../../core/trust-boundary-source-evidence';
 import { currentProjectValidationAuthority } from '../project-validation/authority';
 import { readLatestValidationRecipeAttempt, readValidationEvents, readValidationRecipeSnapshot, withValidationEvidenceBatch,
     type ValidationEvidenceBatch, type ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
 import { readValidationResult } from '../project-validation/evidence';
 import type { NativeCaseExecution } from '../review/native-case-semantics';
 import { NativeCaseExecutionUnavailableError, readNativeCaseObligations } from '../review/native-case-semantics';
-import { readCurrentValidationSnapshot } from '../project-validation/attempt-evidence';
+import { readCurrentValidationSnapshot, readImmutableValidationEventSnapshot } from '../project-validation/attempt-evidence';
 import { readValidationFile } from '../../core/project-validation-identity';
 import * as path from 'node:path';
 import { createInvocationReadMemoKey, isInvocationReadObservationActive } from '../../core/invocation-read-observation';
 import { countNextStepWork, describeProcessInputs } from '../../core/next-step-measurement';
 import { readReviewValidationNode } from '../review-context/review-validation-invocation';
+import { isIntermediateSelection, type SelectedCaseClaim } from '../../core/intermediate-selected-cases';
 
 type ExecutionObservation = 'PENDING' | 'OBSERVED' | 'REJECTED';
 export interface QualityValidationObligation {
@@ -38,6 +41,34 @@ interface QualityValidationPhaseInspectionOptions {
     preflightSha256: string | null; matrixRequired: boolean; matrix: unknown; inspection?: ValidationEvidenceInspection;
 }
 
+function nativeRefusalSelector(options: QualityValidationPhaseInspectionOptions) {
+    let claimsByCase: Map<string, SelectedCaseClaim[]> | undefined;
+    return (source: string, caseId: string): string | undefined => {
+        if (!claimsByCase) {
+            claimsByCase = new Map();
+            try {
+                const { events, preflight_sequence } = readImmutableValidationEventSnapshot(options.repoRoot, options.taskId, options.inspection);
+                for (const event of events) {
+                    if (event.event_type !== 'INTERMEDIATE_COMMAND_STARTED'
+                        || !(Number(event.integrity?.task_sequence) > preflight_sequence)
+                        || event.details?.preflight_sha256 !== options.preflightSha256) continue;
+                    const selection = event.details?.selected_case_selection;
+                    if (!isIntermediateSelection(selection)) continue;
+                    for (const claim of selection.cases) {
+                        const claims = claimsByCase.get(claim.case_id);
+                        if (claims) claims.push(claim);
+                        else claimsByCase.set(claim.case_id, [claim]);
+                    }
+                }
+            } catch { /* The source refusal still applies when a prior selector is unavailable. */ }
+        }
+        const claims = claimsByCase.get(caseId) ?? [];
+        const exact = claims.filter(claim => claim.source === source);
+        const selectors = new Set((exact.length ? exact : claims).map(claim => claim.selector));
+        return selectors.size === 1 ? selectors.values().next().value : undefined;
+    };
+}
+
 function inspectNativePhases(options: QualityValidationPhaseInspectionOptions) {
     const native = readCurrentValidationSnapshot(options.repoRoot, options.taskId, options.inspection);
     const relative = path.relative(path.resolve(options.repoRoot), native.preflight_path).replace(/\\/gu, '/');
@@ -45,7 +76,9 @@ function inspectNativePhases(options: QualityValidationPhaseInspectionOptions) {
     if (native.preflight_sha256 !== options.preflightSha256
         || validationDigest(JSON.parse(retained.bytes.toString('utf8'))) !== validationDigest(options.preflight))
         throw new Error('Native quality phases differ from the current canonical preflight.');
-    const matrixAssessment = assessBoundTrustBoundaryMatrix(options.matrix, { repoRoot: options.repoRoot });
+    const matrixAssessment = assessBoundTrustBoundaryMatrix(options.matrix, {
+        repoRoot: options.repoRoot, selectorForRefusal: nativeRefusalSelector(options)
+    });
     const sources = matrixAssessment.source_evidence ?? [];
     let obligations: QualityValidationObligation[] = sources.map(source => {
         const binding = { task_id: options.taskId, preflight_sha256: native.preflight_sha256,
@@ -151,14 +184,34 @@ function inspectDeclaredPhases(options: QualityValidationPhaseInspectionOptions,
         if (diagnostic) diagnostics.push(diagnostic);
         obligations.push(...deriveRecipeObligations(snapshot, observation, caseExecution));
     }
-    const sources = [...new Map(obligations.map(obligation => [JSON.stringify(obligation.source_identity), obligation.source_identity])).values()];
-    const referencedPaths = new Set(assessTrustBoundaryMatrix(options.matrix).matrix.flatMap(boundary =>
-        boundary.negative_paths.flatMap(negative => negative.evidence_files
-            .map(reference => reference.slice(0, reference.indexOf('#'))))));
-    const matrixAssessment = options.matrixRequired ? assessBoundTrustBoundaryMatrix(options.matrix, {
-        repoRoot, expectedSources: sources.filter(source => referencedPaths.has(source.path))
-    }) : null;
+    const matrixAssessment = options.matrixRequired ? assessRecipeBoundaryMatrix(options, obligations) : null;
     return deriveDeclaredPhases(options, authority.sha256, obligations, executions, diagnostics, matrixAssessment);
+}
+
+/** Only obligations built from verified snapshots in inspectDeclaredPhases enter this path. */
+function assessRecipeBoundaryMatrix(options: QualityValidationPhaseInspectionOptions,
+    obligations: readonly QualityValidationObligation[]): ReturnType<typeof assessBoundTrustBoundaryMatrix> {
+    const { assessment, references } = prepareBoundTrustBoundaryMatrix(options.matrix);
+    const referencedPaths = new Set(references.map(reference => reference.filePath));
+    const expectedSources = [...new Map(obligations.map(({ source_identity }) =>
+        [JSON.stringify(source_identity), source_identity])).values()].filter(source => referencedPaths.has(source.path));
+    const { sources, violations } = readBoundarySourceIdentities({ repoRoot: options.repoRoot, references, expectedSources });
+    const sourceEvidence = (references.length <= MAX_BOUNDARY_SOURCE_REFERENCES ? references : []).flatMap(({ filePath, caseId }) => {
+        const target = obligations.find(item => item.source_identity.path === filePath && item.target_id === caseId);
+        if (!target) {
+            // Approved recipe targets are operator-declared: the native source correction does not apply here.
+            violations.push(`Matrix-selected case ${filePath}#${caseId} has no declared validation target.`);
+            return [];
+        }
+        const source = sources.get(filePath);
+        return source ? [{ source_identity: source.identity, case_id: caseId, selector: caseId, syntax_status: 'UNRESOLVED' as const }] : [];
+    });
+    const allViolations = [...new Set([...assessment.violations, ...violations])];
+    return {
+        ...assessment, violations: allViolations, structural_status: allViolations.length ? 'INVALID' : 'BOUND',
+        semantic_status: 'PENDING_INDEPENDENT_REVIEW', source_evidence: sourceEvidence,
+        source_bindings_sha256: validationDigest({ matrix_sha256: assessment.matrix_sha256, source_evidence: sourceEvidence })
+    };
 }
 
 function deriveRecipeObligations(snapshot: FrozenValidationRecipe,
@@ -177,14 +230,6 @@ function deriveRecipeObligations(snapshot: FrozenValidationRecipe,
 function deriveDeclaredPhases(options: QualityValidationPhaseInspectionOptions, authoritySha256: string,
     obligations: QualityValidationObligation[], executions: QualityRecipeExecution[], diagnostics: string[],
     matrixAssessment: ReturnType<typeof assessBoundTrustBoundaryMatrix> | null) {
-    if (matrixAssessment) {
-        for (const source of matrixAssessment.source_evidence ?? []) {
-            if (!obligations.some(target => target.source_identity.path === source.source_identity.path
-                && target.target_id === source.case_id))
-                matrixAssessment.violations.push(`Matrix-selected case ${source.source_identity.path}#${source.case_id} has no declared validation target.`);
-        }
-        if (matrixAssessment.violations.length) matrixAssessment.structural_status = 'INVALID';
-    }
     const execution: ExecutionObservation = executions.some(recipe => recipe.execution === 'REJECTED') ? 'REJECTED'
         : executions.every(recipe => recipe.execution === 'OBSERVED') ? 'OBSERVED' : 'PENDING';
     const payload = { schema_version: 1 as const, task_id: options.taskId, preflight_sha256: options.preflightSha256!,

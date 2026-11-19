@@ -11,7 +11,7 @@ import { createTempRepo, initializeGitRepo, loadTaskEntryRulePack, runEnterTaskM
     runShellSmokeForTask, seedInitAnswers, seedTaskQueue } from '../../../cli/commands/gates/preflight/gates-preflight-fixtures';
 import { removeTempRepoWithRetry } from '../../../cli/commands/gate-test-repo-bootstrap';
 
-export function activationFixture(layout: { prefix: string; packageCwd: boolean }, resultFormat: 'tap' | 'opaque' = 'tap', recipeCount = 1) {
+export function activationFixture(layout: { prefix: string; packageCwd: boolean }, resultFormat: 'tap' | 'opaque' = 'tap', recipeCount = 1, targetId = 'proof') {
     const repoRoot = createTempRepo(), taskId = 'T-qualification';
     const bundle = path.join(repoRoot, 'garda-agent-orchestrator');
     const configPath = path.join(bundle, 'live/config/workflow-config.json');
@@ -35,10 +35,10 @@ export function activationFixture(layout: { prefix: string; packageCwd: boolean 
         'process.exitCode = actual === expected ? 0 : 1;'
     ].join('\n'));
     const declaration = { schema_version: 1, recipes: [{ id: 'declared', purpose: 'test', executable: process.execPath,
-        argv: [layout.packageCwd ? 'validation-tool' : driver, { target: 'proof' }],
+        argv: [layout.packageCwd ? 'validation-tool' : driver, { target: targetId }],
         cwd: layout.packageCwd ? layout.prefix : '.', environment: {},
         inputs: [{ path: source, role: 'source' }, { path: target, role: 'test' }, { path: driver, role: 'helper' }],
-        targets: [{ id: 'proof', source: target, selector }], required_capabilities: [], result_format: resultFormat,
+        targets: [{ id: targetId, source: target, selector }], required_capabilities: [], result_format: resultFormat,
         timeout_ms: 5000, max_attempts: 1, max_output_bytes: 2048, max_input_bytes: 65536 }] };
     declaration.recipes = Array.from({ length: recipeCount }, (_, index) => ({
         ...declaration.recipes[0], id: index === 0 ? 'declared' : `extra-${index}`

@@ -1,14 +1,17 @@
 import * as path from 'node:path';
+import { countNextStepWork } from '../../core/next-step-measurement';
+import { projectExpectedRedExecutions, type ExpectedRedEvidenceOptions } from '../test-first/expected-red-native-projection';
 import type { TrustBoundarySourceEvidence } from '../../core/trust-boundary-analysis';
-import { MAX_BOUNDARY_SOURCE_REFERENCES, readBoundarySourceEvidence } from '../../core/trust-boundary-source-evidence';
+import { caseSourceCorrection, containsCaseIdentifier, MAX_BOUNDARY_SOURCE_REFERENCES, readBoundarySources } from '../../core/trust-boundary-source-evidence';
 import { readValidationFile, validationDigest } from '../../core/project-validation-identity';
 import { MAX_RETAINED_VALIDATION_OUTPUT_BYTES, readRetainedValidationReports } from '../../core/validation-report-evidence';
 import type { ValidationReportEvidenceBinding } from '../../core/validation-report-contract';
 import { isPlainRecord } from '../../core/records';
-import { assertCurrentIntermediateSelection, intermediateInvocationIdentity, intermediateSourcePathKey, latestMatchingIntermediateAttempt, selectionMatchesCase } from '../../core/intermediate-selected-cases';
+import { assertCurrentIntermediateSelection, intermediateInvocationIdentity, intermediateSourcePathKey, latestMatchingIntermediateAttempt,
+    selectionMatchesCase, type IntermediateSelection } from '../../core/intermediate-selected-cases';
 import type { QualityValidationObligation } from '../quality-checklist/quality-checklist-validation-phases';
 import { validationPaths } from '../project-validation/authority';
-import type { ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
+import { readValidationEventSnapshot, type ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
 import { readTaskOwnedIntermediateExecutionEvidence } from './focused-intermediate-evidence';
 import { iterateRemediationOriginCandidates } from '../review-remediation/review-remediation-origin';
 import { collectRemediationLaneHistory } from '../review-remediation/review-remediation-scope-review-types';
@@ -84,13 +87,55 @@ function readReviewedSemanticBindings(repoRoot: string, taskId: string, reviewTy
     return [];
 }
 
-export function readNativeCaseObligations(options: {
+interface NativeCaseObligationOptions {
     repoRoot: string; taskId: string; preflightPath: string; preflightSha256: string;
     scopeContentSha256: string; sources: readonly TrustBoundarySourceEvidence[];
     inspection?: ValidationEvidenceInspection;
     preserveSemanticBinding?: boolean;
     requiredCommandByCase?: ReadonlyMap<string, string>;
-}): QualityValidationObligation[] {
+}
+
+export function readNativeCaseObligations(options: NativeCaseObligationOptions): QualityValidationObligation[] {
+    return projectNativeCaseObligations(options);
+}
+
+/** Derive both sides of the expected-RED review from the task's verified history. */
+export function readExpectedRedNativeCaseObligations(options: ExpectedRedEvidenceOptions): QualityValidationObligation[] | null {
+    const projection = projectExpectedRedExecutions(options, false);
+    if (!projection) return null;
+    const red = projection.evidence;
+    const native = readValidationEventSnapshot(options.repoRoot, options.taskId, options.inspection);
+    if (native.timeline_sha256 !== projection.timelineSha256)
+        throw new Error('Expected-RED/GREEN timeline changed during review projection.');
+    const requiredCommandByCase = new Map(red.obligations.flatMap(item => {
+        const event = native.events.find(event => event.integrity?.task_sequence === item.case_execution!.event_task_sequence);
+        const identity = intermediateInvocationIdentity(event?.details?.command);
+        return identity ? [[JSON.stringify([item.source_identity.path, item.target_id]), identity] as const] : [];
+    }));
+    const green = projectNativeCaseObligations({ ...options, preflightSha256: native.preflight_sha256,
+        requiredCommandByCase,
+        preserveSemanticBinding: true,
+        scopeContentSha256: native.scope_content_sha256, sources: red.obligations.map(item => (countNextStepWork('visit:expected_red_obligation'), ({
+            source_identity: item.source_identity, case_id: item.target_id, selector: item.selector, syntax_status: 'UNRESOLVED' }))) }, projection.fileOnlyCases);
+    for (const failed of red.obligations) {
+        countNextStepWork('visit:expected_red_obligation');
+        const passed = green.find(item => (countNextStepWork('visit:expected_red_obligation'), item.target_id === failed.target_id
+            && validationDigest(item.source_identity) === validationDigest(failed.source_identity)));
+        if (!passed?.case_execution || passed.case_execution.event_task_sequence <= failed.case_execution!.event_task_sequence)
+            throw new Error('Expected-RED requires a later current GREEN for every unchanged selected case.');
+        const redEvent = native.events.find(event => event.integrity?.task_sequence === failed.case_execution!.event_task_sequence);
+        const greenEvent = native.events.find(event => event.integrity?.task_sequence === passed.case_execution!.event_task_sequence);
+        const redCommand = intermediateInvocationIdentity(redEvent?.details?.command);
+        if (!redCommand || intermediateInvocationIdentity(greenEvent?.details?.command) !== redCommand)
+            throw new Error('Expected-RED requires the same declared command for current GREEN on the unchanged targets.');
+    }
+    if (readValidationEventSnapshot(options.repoRoot, options.taskId, options.inspection).timeline_sha256 !== native.timeline_sha256)
+        throw new Error('Expected-RED/GREEN timeline changed during review projection.');
+    return [...red.obligations, ...green];
+}
+
+function projectNativeCaseObligations(options: NativeCaseObligationOptions,
+    expectedRedFileOnlyCases?: ReadonlySet<string>): QualityValidationObligation[] {
     if (!options.sources.length) return [];
     const timelinePath = validationPaths(options.repoRoot, options.taskId).timeline;
     const timeline = readValidationFile(options.repoRoot, timelinePath, MAX_CONTROL_BYTES);
@@ -123,13 +168,26 @@ export function readNativeCaseObligations(options: {
         && event.task_id === options.taskId && event.details?.command_source !== 'typecheck'
         && (proof.carried_task_mode_sequence !== undefined || event.details?.preflight_sha256 === options.preflightSha256)
         && event.integrity?.task_sequence > (proof.carried_task_mode_sequence ?? proof.latest_task_mode_sequence ?? Infinity));
-    const sources = readBoundarySourceEvidence({ repoRoot: options.repoRoot,
+    const { sources, violations } = readBoundarySources({ repoRoot: options.repoRoot,
         references: options.sources.map(source => ({ filePath: source.source_identity.path, caseId: source.case_id })),
         expectedSources: [...new Map(options.sources.map(source => [source.source_identity.path, source.source_identity])).values()] });
-    if (sources.violations.length) throw new Error(sources.violations.join(' '));
+    if (violations.length) throw new Error(violations.join(' '));
     let reviewedBindings: QualityValidationObligation[] | undefined;
-    const obligations = sources.sourceEvidence.map(source => {
-        const requiredCommand = options.requiredCommandByCase?.get(JSON.stringify([source.source_identity.path, source.case_id]));
+    const obligations = options.sources.map(reference => {
+        const file = reference.source_identity.path;
+        const { identity, text } = sources.get(file)!;
+        const source = { ...reference, source_identity: identity };
+        const tokenMatches = containsCaseIdentifier(text, source.case_id);
+        const caseKey = JSON.stringify([file, source.case_id]);
+        const validateCaseIdentifier = (selection?: IntermediateSelection) => {
+            // File-only RED/GREEN uses a synthesized label. Each execution must prove its own selection mode.
+            if (tokenMatches || (expectedRedFileOnlyCases?.has(caseKey) && source.case_id === file
+                && selection?.cases.length === 0
+                && selection.sources.some(identity => validationDigest(identity) === validationDigest(source.source_identity)))) return;
+            const claim = selection?.cases.find(item => item.source === file && item.case_id === source.case_id);
+            throw new NativeCaseExecutionUnavailableError([caseSourceCorrection(file, source.case_id, claim?.selector)]);
+        };
+        const requiredCommand = options.requiredCommandByCase?.get(caseKey);
         const matchingAttempts = requiredCommand ? attempts.filter(event =>
             intermediateInvocationIdentity(event.details?.command) === requiredCommand) : attempts;
         const latestRun = latestMatchingIntermediateAttempt(matchingAttempts, source.source_identity.path, source.case_id);
@@ -138,7 +196,10 @@ export function readNativeCaseObligations(options: {
         if (!latest) throw new NativeCaseExecutionUnavailableError([
             `The latest matching command for ${source.source_identity.path} / ${source.case_id} is not an authenticated successful execution.`]);
         const validateSelection = (entry: typeof latest) => {
-            if (!entry.selected_case_binding) return;
+            if (!entry.selected_case_binding) {
+                validateCaseIdentifier();
+                return;
+            }
             assertCurrentIntermediateSelection(options.repoRoot, entry.selected_case_binding, [source.source_identity.path]);
             const start = attempts.find(event => event.event_type === 'INTERMEDIATE_COMMAND_STARTED'
                 && event.details.execution_id === entry.execution_id
@@ -151,6 +212,7 @@ export function readNativeCaseObligations(options: {
                 || !selectionMatchesCase(entry.selected_case_binding.before, source.source_identity.path, source.case_id)
                 || !entry.selected_case_binding.before.sources.some(identity => validationDigest(identity) === validationDigest(source.source_identity)))
                 throw new NativeCaseExecutionUnavailableError(['Selected execution source/start binding is missing or foreign.']);
+            validateCaseIdentifier(entry.selected_case_binding.before);
         };
         validateSelection(latest);
         if (options.preserveSemanticBinding && reviewedBindings === undefined) {
@@ -179,6 +241,9 @@ export function readNativeCaseObligations(options: {
                 const outputs = new Set(execution.report_evidence?.declarations.map(report => intermediateSourcePathKey(report.path)) ?? []);
                 assertCurrentIntermediateSelection(options.repoRoot, record.selected_case_binding,
                     record.selected_case_binding.before.sources.filter(input => !outputs.has(intermediateSourcePathKey(input.path))).map(input => input.path));
+                validateCaseIdentifier(record.selected_case_binding.before);
+            } else {
+                validateCaseIdentifier();
             }
             return structuredClone(reviewed);
         }

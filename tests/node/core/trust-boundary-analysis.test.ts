@@ -8,6 +8,7 @@ import { readValidationFile } from '../../../src/core/project-validation-identit
 
 import {
     assessTrustBoundaryAnalysisApplicability,
+    assessBoundTrustBoundaryMatrix,
     assessTrustBoundaryMatrix,
     TRUST_BOUNDARY_NEGATIVE_PATH_KINDS
 } from '../../../src/core/trust-boundary-analysis';
@@ -62,8 +63,9 @@ describe('trust-boundary analysis contract', () => {
                 ['cases.rs', '#[test] fn opaque_case() {}'], ['case.unknown', 'unknown grammar']
             ];
             const facts = cases.map(([file, source], index) => {
-                fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), source);
                 const matrix = buildMatrix('replaced'), caseId = `opaque-${index}`;
+                fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+                fs.writeFileSync(path.join(root, file), source + '\n' + caseId);
                 matrix[0].negative_paths[0].scenario = 'Source-bound obligation';
                 matrix[0].negative_paths[0].expected_behavior = 'Explicit intended behavior';
                 matrix[0].negative_paths[0].evidence_files = [`${file}#${caseId}`];
@@ -82,10 +84,40 @@ describe('trust-boundary analysis contract', () => {
         } finally { fs.rmSync(root, { recursive: true, force: true }); }
     });
 
+    it('requires the exact source identifier in both assessors when target metadata lacks operator approval', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-agent-boundary-'));
+        try {
+            const source = 'Check.any', id = 'opaque-case', selector = 'opaque runner selection';
+            const matrix = buildMatrix('replaced');
+            matrix[0].negative_paths[0].evidence_files = [`${source}#${id}`];
+            for (const [contents, status] of [['opaque source', 'INVALID'], ['case opaque-case', 'BOUND']]) {
+                fs.writeFileSync(path.join(root, source), contents);
+                const identity = readValidationFile(root, source).identity;
+                const declared = assessTrustBoundaryMatrix(matrix, {
+                    repoRoot: root, recipeTargets: [{ source, id, selector }], sourceIdentities: [identity]
+                });
+                const native = assessBoundTrustBoundaryMatrix(matrix, { repoRoot: root, expectedSources: [identity] });
+                assert.deepEqual([declared.structural_status, native.structural_status], [status, status]);
+                if (status === 'INVALID') {
+                    assert.deepEqual(declared.source_evidence, []);
+                    assert.deepEqual(native.source_evidence, []);
+                    assert.match(declared.violations.join(' '), /selector "opaque runner selection"/u);
+                    assert.match(native.violations.join(' '), /selector unknown/u);
+                    const targets = [{ source, id, selector }];
+                    // Simulate a JS caller passing the former option at runtime.
+                    const forged = { repoRoot: root, recipeTargets: targets, approvedRecipeTargets: targets,
+                        sourceIdentities: [identity], expectedSources: [identity] };
+                    assert.equal(assessBoundTrustBoundaryMatrix(matrix, forged).structural_status, 'INVALID');
+                    assert.equal(assessTrustBoundaryMatrix(matrix, forged).structural_status, 'INVALID');
+                }
+            }
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+
     it('rejects missing foreign substituted and changed declared source identities', () => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-neutral-source-'));
         try {
-            const file = 'case.unknown'; fs.writeFileSync(path.join(root, file), 'original source');
+            const file = 'case.unknown'; fs.writeFileSync(path.join(root, file), 'original source for case-1');
             const identity = readValidationFile(root, file).identity, matrix = buildMatrix('replaced');
             matrix[0].negative_paths[0].evidence_files = [`${file}#case-1`];
             const options = { repoRoot: root, recipeTargets: [{ id: 'case-1', source: file, selector: 'opaque selector' }],
@@ -94,9 +126,9 @@ describe('trust-boundary analysis contract', () => {
             const missingBinding = assessTrustBoundaryMatrix(matrix, missingOptions);
             const foreignOptions = { ...options, recipeTargets: [{ id: 'foreign', source: file, selector: 'opaque selector' }] };
             const foreignTarget = assessTrustBoundaryMatrix(matrix, foreignOptions);
-            fs.writeFileSync(path.join(root, file), 'changed source');
+            fs.writeFileSync(path.join(root, file), 'changed source for case-1');
             const changed = assessTrustBoundaryMatrix(matrix, options);
-            fs.unlinkSync(path.join(root, file)); fs.writeFileSync(path.join(root, file), 'original source');
+            fs.unlinkSync(path.join(root, file)); fs.writeFileSync(path.join(root, file), 'original source for case-1');
             const substituted = assessTrustBoundaryMatrix(matrix, options);
             fs.unlinkSync(path.join(root, file)); const missingFile = assessTrustBoundaryMatrix(matrix, options);
             assert.deepEqual([missingBinding, foreignTarget, changed, substituted, missingFile].map(f => f.violations.length > 0),
@@ -113,7 +145,7 @@ describe('trust-boundary analysis contract', () => {
                 "test('declared case', () => {});", "const fake = `test('declared case', () => { assert.ok(true); });`;",
                 "test('declared case', () => { assert.ok(true); });"];
             const facts = sources.map(source => {
-                fs.writeFileSync(path.join(root, file), source);
+                fs.writeFileSync(path.join(root, file), '// opaque-case\n' + source);
                 const options = { repoRoot: root, recipeTargets: [{ id: 'opaque-case', source: file, selector: name }],
                     sourceIdentities: [readValidationFile(root, file).identity], syntaxAdapter: 'javascript-test' as const };
                 return assessTrustBoundaryMatrix(matrix, options) as ReturnType<typeof assessTrustBoundaryMatrix> & {

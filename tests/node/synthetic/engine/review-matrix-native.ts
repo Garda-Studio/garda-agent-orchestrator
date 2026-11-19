@@ -170,7 +170,7 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
             : [{ path: step.kind === 'test' ? suite.target : step.kind === 'document' ? 'docs/matrix-guide.md'
                 : step.kind === 'new-test' ? newTest : step.kind === 'helper' ? helper : newSource,
             append: step.kind === 'document' ? 'Clarified task behavior.\n'
-                : (comment + (step.kind === 'new-test' ? ' STAND_CASE_A3' : ' fixed') + '\n').repeat(step.lines) }] }));
+                : (comment + (step.kind === 'new-test' ? ' STAND_CASE_A3 ' + suite.case : ' fixed') + '\n').repeat(step.lines) }] }));
     const initial = ['code', 'refactor', 'api', 'test'];
     const graph = entry.graph ? { preparation_order: [...MATRIX_LANES], dependencies: Object.fromEntries(MATRIX_LANES.map(lane => {
         const at = initial.indexOf(lane);

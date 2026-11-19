@@ -60,8 +60,10 @@ function fixture(testFirst = false, targets = TARGETS, adapter = false, baseline
     loadTaskEntryRulePack(repoRoot, TASK); runHandshakeForTask(repoRoot, TASK); runShellSmokeForTask(repoRoot, TASK);
     for (const target of targets) {
         fs.mkdirSync(path.dirname(path.join(repoRoot, target)), { recursive: true });
+        // These opaque fixtures use the target path itself as the checklist case ID.
         fs.writeFileSync(path.join(repoRoot, target), adapter
-            ? "require('node:test')('isolates payment', () => require('node:assert/strict').equal(2, 2));\n" : 'isolates payment\n');
+            ? `require('node:test')('isolates payment', () => require('node:assert/strict').equal(2, 2));\n// case ${target}\n`
+            : `isolates payment\ncase ${target}\n`);
     }
     const runner = 'orbital-engine';
     // This is an invented runner protocol, with no test reporter or known extension.
@@ -157,7 +159,8 @@ test('a failed opaque focused attempt declares both targets without granting a p
 
 test('a review may require an unchanged related target with an unfamiliar extension', async t => {
     const regression = 'archives/related.nebula';
-    const f = fixture(false, TARGETS, false, { [regression]: 'related baseline regression\n' });
+    // The unchanged opaque target contains the case ID used by the explicit claim below.
+    const f = fixture(false, TARGETS, false, { [regression]: 'related regression\n' });
     t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
     fs.writeFileSync(path.join(f.repoRoot, 'engine-ready'), 'ready');
     const reviewArtifactPath = path.join(f.reviewsRoot, 'regression.md');

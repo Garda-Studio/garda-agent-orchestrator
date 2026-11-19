@@ -3,6 +3,7 @@ import { readTaskTimelineCadenceWindow } from '../../gate-runtime/timeline/task-
 import { verifiedIndexForEvents, selectVerifiedEvents, verifiedEventPosition } from '../../gate-runtime/timeline/task-verified-event-index';
 import { selectReviewCadence } from '../review-attempts/review-cadence-window';
 import { countNextStepWork } from '../../core/next-step-measurement';
+import { CASE_SOURCE_CORRECTION_PREFIX } from '../../core/trust-boundary-source-evidence';
 import { resolveValidationSemanticReviewLanes, type EffectiveReviewSnapshot } from '../../policy/effective-review-snapshot';
 import type { ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
 import * as fs from 'node:fs';
@@ -721,6 +722,7 @@ export function readQualityChecklistReadiness(options: {
             validationPhases: analysis.validation_phases, effect: 'validation_pending',
             reason: 'Current declared validation phases retain pending independent semantic obligations.' };
         let rejection: string | undefined;
+        let caseSourceViolations: string[] | undefined;
         try {
             const answer = Array.isArray(readinessOptions.artifact?.answers)
                 ? readinessOptions.artifact.answers.find(entry => (countNextStepWork('visit:next-step-quality-checklist-readiness:698'), isPlainRecord(entry)
@@ -731,7 +733,19 @@ export function readQualityChecklistReadiness(options: {
                 matrix: answer?.trust_boundary_matrix });
             if (current && (current.phases.structural !== 'BOUND' || current.phases.execution === 'REJECTED'))
                 rejection = current.phases.execution_diagnostics.join(' ') || 'Declared structural evidence is invalid.';
+            if (readiness.status === 'PENDING_VALIDATION' && current?.phases.structural === 'INVALID'
+                && 'execution_kind' in current.phases && current.phases.execution_kind === 'task-command') {
+                const violations = current.matrixAssessment?.violations;
+                if (violations?.length && violations.every(violation => violation.startsWith(CASE_SOURCE_CORRECTION_PREFIX)))
+                    caseSourceViolations = violations;
+            }
         } catch (error) { rejection = String(error); }
+        if (caseSourceViolations?.length) {
+            const template = materializePendingQualityChecklistAnswers(effectOptions);
+            return { ...requiredReadiness, ready: false, evidenceStatus: 'invalid', effect: 'invalid',
+                reason: `${caseSourceViolations.join(' ')} Edit the checklist answers and resubmit through quality-checklist.`,
+                answersTemplatePath: template.answersPath ?? readiness.answersTemplatePath };
+        }
         const template = rejection ? null : materializePendingQualityChecklistAnswers(effectOptions);
         return { ...requiredReadiness, ready: false, evidenceStatus: rejection ? 'invalid' : 'stale',
             effect: rejection ? 'invalid' : 'stale', reason: analysis.violations.join(' '),

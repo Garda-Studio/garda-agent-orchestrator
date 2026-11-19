@@ -30,7 +30,8 @@ async function symbolicFixture(options: { bare?: boolean; bareExecutable?: strin
     loadTaskEntryRulePack(repoRoot, TASK_ID); runHandshakeForTask(repoRoot, TASK_ID); runShellSmokeForTask(repoRoot, TASK_ID);
     const source = 'checks/Возврат.case', selector = 'refund-empty';
     fs.mkdirSync(path.join(repoRoot, 'checks'));
-    fs.writeFileSync(path.join(repoRoot, source), "require('node:assert/strict').throws(() => { throw Error('refund empty'); }, /refund empty/);\n");
+    // Use the case ID in the assertion so the source remains a valid control for helper evidence checks.
+    fs.writeFileSync(path.join(repoRoot, source), "require('node:assert/strict').throws(() => { throw Error('refund-empty'); }, /refund-empty/);\n");
     fs.writeFileSync(path.join(repoRoot, 'checks/driver'), "require('./Возврат.case'); console.log('<case id=refund-empty>passed</case>'); if (process.argv.includes('--fail')) process.exitCode = 7;\n");
     const tools = path.join(repoRoot, 'tools');
     if (bare) {

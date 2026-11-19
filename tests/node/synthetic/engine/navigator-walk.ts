@@ -13,7 +13,7 @@ import { resolveWalkReviewFix, walkRemediationEdits, type WalkRemediationStep } 
 import { isPlainRecord } from '../../../../src/core/records';
 import { observeStandOracle } from './stand-check-observation';
 import './walk-route-observer';
-import { NODE_WALK_FIXTURE, seedWalkFixture, COMPILE_FAILURE_FLAG, FULL_SUITE_FAILURE_FLAG, type WalkFixtureDescriptor } from './walk-fixture';
+import { NODE_WALK_FIXTURE, seedWalkFixture, fillQualityAnswers, COMPILE_FAILURE_FLAG, FULL_SUITE_FAILURE_FLAG, type WalkFixtureDescriptor } from './walk-fixture';
 import { STACK_COUNTER_STATE_IDS } from './walk-stack-fixtures';
 import { NextStepEffectPlanStaleError } from '../../../../src/gates/next-step/next-step-effects';
 import { createHash, randomUUID } from 'node:crypto';
@@ -41,7 +41,6 @@ import { inspectValidationCommand } from '../../../../src/core/validation-comman
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import { executeNextStepEffects, resolveNextStep } from '../../../../src/gates/next-step';
 import { buildNextStepInstruction } from '../../../../src/gates/next-step/next-step-command-formatters';
-import { TRUST_BOUNDARY_ANALYSIS_RULE_ID } from '../../../../src/core/trust-boundary-analysis';
 import { runAgentInit } from '../../../../src/lifecycle/agent-init';
 import { UPDATE_CHECK_OPT_OUT_ENV } from '../../../../src/lifecycle/update-availability/update-availability-types';
 import { REVIEW_LANES, type StandFinding } from '../../../../scripts/node-foundation/synthetic/model';
@@ -151,7 +150,8 @@ export interface WalkScenario {
     prepare?: (repoRoot: string, steps: readonly WalkStep[], run: (argv: string[]) => Promise<void>) => Promise<void>;
     /** Inspect a linked child after native parent preparation; commands retain their printed task identity. */
     inspectTask?: (steps: readonly WalkStep[]) => string;
-    act?: (repoRoot: string, gate: string | null, steps: readonly WalkStep[], run: (argv: string[]) => Promise<void>) => Promise<boolean>;
+    act?: (repoRoot: string, gate: string | null, steps: readonly WalkStep[],
+        run: (argv: string[], expectedExitCode?: number) => Promise<void>) => Promise<boolean>;
     /** The scenario executes one RED gate per declared invocation instead of the suggested single-command placeholder. */
     agentExecutesRed?: boolean;
     /** Run a printed command in an externally controlled native owner instead of awaiting it in-process. */
@@ -491,20 +491,6 @@ function navigate(repoRoot: string, scenarioId: string, taskId = WALK_TASK_ID, p
             return { result: observed, measurement: measured };
         }, prior);
     return { result, ms: elapsed, measurement };
-}
-
-function fillQualityAnswers(answersPath: string, changedFiles: readonly string[], fixture = NODE_WALK_FIXTURE): void {
-    const template = JSON.parse(fs.readFileSync(answersPath, 'utf8')) as { answers: Array<Record<string, unknown>> };
-    template.answers = template.answers.map((answer) => ({
-        ...answer,
-        status: 'PASS',
-        answer: `The synthetic change stays small, so ${String(answer.rule_id)} adds no risk beyond the focused edit.`,
-        evidence_files: [...changedFiles],
-        actions_taken: [],
-        actions_required: [],
-        ...(answer.rule_id === TRUST_BOUNDARY_ANALYSIS_RULE_ID ? { trust_boundary_matrix: fixture.trustBoundaryMatrix } : {})
-    }));
-    fs.writeFileSync(answersPath, `${JSON.stringify(template, null, 2)}\n`, 'utf8');
 }
 
 function argumentValue(command: string, name: string): string {
@@ -897,10 +883,11 @@ async function continueReviewer(context: WalkContext, command: string, lane: str
 /** Does what a real agent does for a step without a gate command; false when it has nothing left to do. */
 async function actWithoutGate(context: WalkContext, result: ReturnType<typeof resolveNextStep>): Promise<boolean> {
     const taskId = result.task_id || WALK_TASK_ID;
-    if (await context.scenario.act?.(context.repoRoot, result.next_gate, context.steps, async argv => {
+    if (await context.scenario.act?.(context.repoRoot, result.next_gate, context.steps, async (argv, expectedExitCode = 0) => {
         const response = await runGate(argv);
         (context.steps.at(-1)!.preparation ??= []).push({ command: argv.join(' '), output: response.output });
-        if (response.exitCode) throw new Error('Agent action refused: ' + argv.join(' ') + '\n' + response.output);
+        if (response.exitCode !== expectedExitCode) throw new Error(
+            'Agent action returned ' + response.exitCode + ', expected ' + expectedExitCode + ': ' + argv.join(' ') + '\n' + response.output);
     })) return true;
     if (!context.implemented && ['implementation', 'materialize-planned-scope'].includes(String(result.next_gate))) {
         if (!context.preservedImplementation) applyEdits(context.repoRoot, context.scenario.edits);

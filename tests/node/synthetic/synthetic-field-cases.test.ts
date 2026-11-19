@@ -94,7 +94,7 @@ test('field OP-036: a generated coherent restart retains unchanged declared test
     });
 
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
-    assert.equal(FIELD_CASE_SCENARIOS.length, 7 + R144_FIELD_CASE_IDS.length);
+    assert.equal(FIELD_CASE_SCENARIOS.length, 8 + R144_FIELD_CASE_IDS.length);
     assert.ok(!new Set<string>(FIELD_CASE_IDS).has('field-onlinesample-t006-6'));
     assert.match(FIELD_LEGACY_GARDA_COMMIT, /^[a-f0-9]{40}$/u);
     assert.match(FIELD_LEGACY_GARDA_TREE, /^[a-f0-9]{40}$/u);
@@ -115,6 +115,12 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
         if (scenario.id === 'field-onlinesample-t022-1-closeout') {
             assert.ok(scenario.inspectResult && scenario.enforceReviewExpectations);
             assert.deepEqual(scenario.expectedModes.slice(-3), ['security:FULL', 'refactor:DELTA', 'test:DELTA']);
+            continue;
+        }
+        if (scenario.id === 'field-onlinesample-op050-case-source') {
+            assert.match(scenario.disturbanceReason ?? '', /OP-050.*T-007-3-F1/u);
+            assert.ok(scenario.inspectNavigation && scenario.inspectResult && scenario.enforceReviewExpectations);
+            assert.deepEqual(scenario.expectedModes, ['code:FULL', 'security:FULL', 'test:FULL']);
             continue;
         }
         if (scenario.id === 'field-onlinesample-t006-7-1-audit-only') {

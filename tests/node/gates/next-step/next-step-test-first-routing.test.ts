@@ -195,7 +195,8 @@ function buildRecipeFixture(mode = 'failed', testPath = 'specifications/case', o
     fs.writeFileSync(path.join(bundle, 'live/config/paths.json'), JSON.stringify({ triggers: { test: [withRecipe ? '(^|/)specifications/' : `(^|/)${path.dirname(testPath).replace(/\\/g, '/')}/`] },
         ...(options.productionOperand ? { file_roles: { 'src/app.ts': 'source' } } : {}) }));
     fs.mkdirSync(path.dirname(path.join(repoRoot, testPath)), {recursive: true});
-    fs.writeFileSync(path.join(repoRoot, testPath), 'declared test');
+    // The explicit native RED claims use this case ID; the fixture still starts in the failing state.
+    fs.writeFileSync(path.join(repoRoot, testPath), 'declared test case source readiness');
     if (options.extraTestPath) {
         fs.mkdirSync(path.dirname(path.join(repoRoot, options.extraTestPath)), { recursive: true });
         fs.writeFileSync(path.join(repoRoot, options.extraTestPath), 'another declared test');
@@ -278,6 +279,59 @@ afterEach(() => {
     for (const repoRoot of tempRoots.splice(0)) {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     }
+});
+
+it('refuses an explicit retained GREEN claim after file-only RED, including after policy adoption', async t => {
+    const testPath = 'modules/safety/checkcase.custom';
+    const fixture = buildRecipeFixture('failed', testPath, { withRecipe: false, opaqueAssertion: true, productionReadiness: true });
+    const runOptions = { repoRoot: fixture.repoRoot, taskId: TASK_ID, commandSource: 'targeted-test',
+        command: `"${process.execPath}" opaque-checker "${testPath}"`, preflightPath: fixture.preflightPath };
+    const red = await runIntermediateCommandCommand({ ...runOptions, expectFailure: true });
+    assert.equal(red.exitCode, 0, red.outputLines.join('\n'));
+    fs.writeFileSync(path.join(fixture.repoRoot, 'src/app.ts'), 'ready');
+    const classify = () => runClassifyChangeCommand({ ...fixture, taskId: TASK_ID, taskIntent: 'Expected-red declared recipe',
+        outputPath: fixture.preflightPath, changedFiles: [testPath, 'src/app.ts'], emitMetrics: false });
+    const read = () => {
+        const current = readImmutableValidationEventSnapshot(fixture.repoRoot, TASK_ID);
+        return readExpectedRedReviewObligations({ ...fixture, taskId: TASK_ID, preflightSha256: current.preflight_sha256 });
+    };
+    classify();
+    const implicitGreen = await runIntermediateCommandCommand(runOptions);
+    assert.equal(implicitGreen.exitCode, 0, implicitGreen.outputLines.join('\n'));
+    assert.equal(read().length, 2);
+
+    const matcher = require('../../../../src/core/trust-boundary-source-evidence') as typeof import('../../../../src/core/trust-boundary-source-evidence');
+    // Let the real recorder produce the authenticated proof an older release would have accepted.
+    const legacyMatcher = t.mock.method(matcher, 'containsCaseIdentifier', () => true);
+    try {
+        const explicitGreen = await runIntermediateCommandCommand({ ...runOptions,
+            selectedCases: [{ source: testPath, case_id: testPath, selector: testPath }] });
+        assert.equal(explicitGreen.exitCode, 0, explicitGreen.outputLines.join('\n'));
+    } finally { legacyMatcher.mock.restore(); }
+    const correction = (error: Error) => {
+        assert.ok(error.message.includes(`source "${testPath}", case "${testPath}", selector "${testPath}"`), error.message);
+        assert.match(error.message, /identifier as written in that file as case_id/u);
+        assert.match(error.message, /selector may stay the full runner ID/u);
+        return true;
+    };
+    assert.throws(read, correction);
+
+    const bundle = getOrchestratorRoot(fixture.repoRoot);
+    const mode = JSON.parse(fs.readFileSync(path.join(bundle, `runtime/reviews/${TASK_ID}-task-mode.json`), 'utf8'));
+    const file = path.join(bundle, 'live/config/profiles.json');
+    const profiles = JSON.parse(fs.readFileSync(file, 'utf8'));
+    profiles.built_in_profiles[mode.profile_policy_snapshot.source.effective_profile].review_policy.code = 'auto';
+    fs.writeFileSync(file, JSON.stringify(profiles, null, 2));
+    const adoption = readReviewPolicyAdoption(bundle, mode.profile_policy_snapshot);
+    assert.ok(adoption.digest); assert.deepEqual(adoption.unadoptableChanges, []);
+    const entered = runEnterTaskMode({ repoRoot: fixture.repoRoot, taskId: TASK_ID,
+        entryMode: 'EXPLICIT_TASK_EXECUTION', requestedDepth: 2, taskSummary: 'Expected-red declared recipe',
+        provider: 'Codex', plannedChangedFiles: [testPath, 'src/app.ts'], adoptChangedReviewPolicy: adoption.digest,
+        operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() });
+    assert.equal(entered.exitCode, 0, entered.outputLines.join('\n'));
+    loadTaskEntryRulePack(fixture.repoRoot, TASK_ID); runHandshakeForTask(fixture.repoRoot, TASK_ID); runShellSmokeForTask(fixture.repoRoot, TASK_ID);
+    classify();
+    assert.throws(read, correction);
 });
 
 it('retains native test-first RED and GREEN across approved lane adoption and coherent re-entry', async () => {

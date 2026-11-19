@@ -63,10 +63,11 @@ function fixture(options: { rename?: boolean; maven?: boolean; polyglot?: boolea
     const testCommandPrefix = options.rename ? alias : `node ${runner}`;
     const write = (file: string, content: string) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), content); };
     write(source, 'before\n');
+    // Keep both fixture case IDs in the sources used by the gate tour before and after repair.
     for (const target of targets) write(target, target.endsWith('.java')
-        ? `package example; class ${path.basename(target, '.java')} { @org.junit.jupiter.api.Test void behavior() throws Exception { assert java.nio.file.Files.readString(java.nio.file.Path.of("${source}")).trim().equals("after"); } }\n`
-        : target.endsWith('.ts') ? `import assert from 'node:assert/strict'; import { readFileSync } from 'node:fs'; assert.equal(readFileSync('${source}', 'utf8').trim(), 'after');\n`
-        : `assert task behavior in ${target}\n`);
+        ? `package example; class ${path.basename(target, '.java')} { @org.junit.jupiter.api.Test void behavior() throws Exception { assert java.nio.file.Files.readString(java.nio.file.Path.of("${source}")).trim().equals("after"); } }\n// case focused-boundary\n`
+        : target.endsWith('.ts') ? `import assert from 'node:assert/strict'; import { readFileSync } from 'node:fs'; assert.equal(readFileSync('${source}', 'utf8').trim(), 'after');\n// cases behavior focused-boundary\n`
+        : `assert task behavior in ${target}\ncase focused-boundary\n`);
     write('qa/support.blob', 'helper and fixture input\n');
     write('qa/helper.blob', 'helper implementation\n');
     write('qa/current-plan.json', JSON.stringify({ targets: targets.map(path => ({ path, entrypoint: runner,

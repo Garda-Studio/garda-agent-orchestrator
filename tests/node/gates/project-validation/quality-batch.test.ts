@@ -16,8 +16,8 @@ import { activationFixture } from './fixtures/activation-fixture';
 const git = require('../../../../src/core/git-helpers') as typeof import('../../../../src/core/git-helpers');
 const identity = require('../../../../src/core/project-validation-identity') as typeof import('../../../../src/core/project-validation-identity');
 
-async function executedFixture() {
-    const fixture = activationFixture({ prefix: '', packageCwd: false }, 'tap', 4);
+async function executedFixture(targetId?: string) {
+    const fixture = activationFixture({ prefix: '', packageCwd: false }, 'tap', 4, targetId);
     try {
         execFileSync('git', ['add', '--', fixture.source], { cwd: fixture.repoRoot, stdio: 'pipe' });
         runClassifyChangeCommand({ repoRoot: fixture.repoRoot, taskId: fixture.taskId,
@@ -56,6 +56,26 @@ test('four recipe inspection shares native staged-scope reads while retaining fo
         assertObserved(fixture.inspect());
         assert.equal(stagedReads, 2, 'Inspect the native staged scope once at opening and once at closing.');
     } finally { hook.mock.restore(); fixture.cleanup(); }
+});
+
+for (const targetId of ['proof', 'approved-\ud800']) test(`an approved checklist target ${JSON.stringify(targetId)} retains recipe-wide observation`, async () => {
+    const fixture = await executedFixture(targetId);
+    try {
+        const bytes = fs.readFileSync(fixture.preflightPath);
+        const result = inspectQualityValidationPhases({ repoRoot: fixture.repoRoot, taskId: fixture.taskId,
+            preflight: JSON.parse(bytes.toString('utf8')), preflightSha256: createHash('sha256').update(bytes).digest('hex'),
+            matrixRequired: true, matrix: [{ boundary_id: 'B-1', boundary: 'Input to authority', authority_source: 'Product',
+                mutable_inputs: ['input'], integrity_evidence: ['expected value'], canonical_reconstruction: 'Read the value.',
+                toctou_replay: 'Repeat with stale input.', negative_paths: [{ kind: 'other', scenario: 'wrong input',
+                    expected_behavior: 'Reject the input.', evidence_files: [fixture.target + '#' + targetId] }] }] });
+        assert.equal(fs.readFileSync(path.join(fixture.repoRoot, fixture.target), 'utf8').includes(targetId), false);
+        assert.equal(result?.phases.structural, 'BOUND');
+        assert.equal(result?.phases.execution, 'OBSERVED');
+        assert.ok(result.phases.obligations.every(target => target.execution === 'OBSERVED'));
+        assert.ok(result.phases.executions.every(recipe => recipe.execution === 'OBSERVED'));
+        assert.deepEqual(result.phases.execution_diagnostics, []);
+        assert.ok(result.phases.obligations.every(target => target.target_id === targetId));
+    } finally { fixture.cleanup(); }
 });
 
 test('recipe inspection rejects source drift during retained reads and accepts restored current source', async () => {

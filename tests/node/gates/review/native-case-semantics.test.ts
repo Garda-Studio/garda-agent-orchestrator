@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { runClassifyChangeCommand, runIntermediateCommandCommand } from '../../../../src/cli/commands/gates';
 import { readValidationFile, validationDigest } from '../../../../src/core/project-validation-identity';
-import { readNativeCaseObligations, getNativeCaseResolutionViolations } from '../../../../src/gates/review/native-case-semantics';
+import { readNativeCaseObligations, readExpectedRedNativeCaseObligations, getNativeCaseResolutionViolations } from '../../../../src/gates/review/native-case-semantics';
 import { buildNativeCaseReviewCoverageContract } from '../../../../src/gates/review-context/review-context-coverage';
 import { classifyReviewOutputCorrectionDiagnostics } from '../../../../src/gates/review/review-output-correction';
 import { validateReviewFindingsContract } from '../../../../src/gates/review/review-findings-artifact-verdict';
@@ -61,7 +61,8 @@ async function fixture(missingCase = false, withSecondCase = false, symbolic = f
         ] : []),
         "function pay(value) { if (!value) throw new Error('empty payment'); return value; }",
         "function rejectsEmptyPayment() { assert.throws(() => pay(''), /empty payment/); }",
-        ...(missingCase ? ["console.log('runner ready');"] : [
+        // The source declares a case label even when the retained output only reports readiness.
+        ...(missingCase ? [`// case ${CASE}`, "console.log('runner ready');"] : [
             `assert.equal(process.argv.at(-1), ${JSON.stringify(CASE)});`,
             'rejectsEmptyPayment();', `console.log(process.argv.includes('--file-only') ? 'runner ready' : ${JSON.stringify(XML)});`
         ]), ''
@@ -97,6 +98,18 @@ async function fixture(missingCase = false, withSecondCase = false, symbolic = f
     return { repoRoot, obligations, preflightPath, preflight, preflightSha256: validationDigest(preflightFile), sources,
         command, selectedCases };
 }
+
+test('a direct caller cannot use a file-only execution to observe an absent case ID', async t => {
+    const f = await fixture();
+    t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
+    assert.equal(f.obligations[0].execution, 'OBSERVED');
+    assert.equal(fs.readFileSync(path.join(f.repoRoot, SOURCE), 'utf8').includes(SOURCE), false);
+    const forged = { repoRoot: f.repoRoot, taskId: TASK, preflightPath: f.preflightPath,
+        preflightSha256: f.preflightSha256, scopeContentSha256: f.preflight.metrics.scope_content_sha256,
+        sources: [{ ...f.sources[0], case_id: SOURCE, selector: SOURCE }], allowImplicitFileSelection: true };
+    assert.throws(() => readNativeCaseObligations(forged), /Cannot bind source.+custom/u);
+    assert.equal(readExpectedRedNativeCaseObligations(forged), null);
+});
 
 function rebindCycle(f: Awaited<ReturnType<typeof fixture>>, adopt: boolean, retainCarry = true) {
     const snapshot = readImmutableValidationEventSnapshot(f.repoRoot, TASK);
@@ -438,7 +451,9 @@ test('binds a symbolic selector without runner, option or source-extension gramm
 
 test('selected-source metadata rejects foreign, duplicate, oversized and linked inputs before any execution claim', t => {
     const repoRoot = createTempRepo(); t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
-    fs.mkdirSync(path.join(repoRoot, 'custom')); fs.writeFileSync(path.join(repoRoot, SOURCE), 'source bytes\n');
+    fs.mkdirSync(path.join(repoRoot, 'custom'));
+    // Keep the valid control claim bound while testing the unrelated admission and freshness checks.
+    fs.writeFileSync(path.join(repoRoot, SOURCE), CASE + '\n');
     const descriptor = inspectValidationCommand(`widget-check --чужая-опция=${CASE}`, 'test').descriptor!;
     const claim = { source: SOURCE, case_id: CASE, selector: CASE };
     const capture = (input: unknown) => captureIntermediateSelection(repoRoot, descriptor, input);

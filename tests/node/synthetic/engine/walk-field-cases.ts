@@ -15,6 +15,7 @@ import { atomicWalkJson } from './walk-run-store';
 import { FIELD_CASE_IDS, R144_FIELD_CASE_IDS } from './walk-field-case-ids';
 import { onlineSampleCloseoutScenario } from './walk-onlinesample-closeout-scenarios';
 import { r144FieldCase } from './walk-field-r144-scenarios';
+import { fillQualityAnswers, NODE_WALK_FIXTURE } from './walk-fixture';
 export { FIELD_CASE_IDS, R144_FIELD_CASE_IDS } from './walk-field-case-ids';
 
 /** Pin the producer before the Maven attribution fix; never forge legacy references. */
@@ -43,6 +44,7 @@ export function fieldSpringScenario(id: string, modules: 1 | 2 = 2): WalkScenari
 }
 
 export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2): WalkScenario {
+    if (id === 'field-onlinesample-op050-case-source') return onlineSampleCaseSourceScenario();
     if ((R144_FIELD_CASE_IDS as readonly string[]).includes(id)) return r144FieldCase(id as typeof R144_FIELD_CASE_IDS[number]);
     if (id === 'field-onlinesample-t022-1-closeout') return onlineSampleCloseoutScenario();
     if (id === 'field-onlinesample-t006-7-1-audit-only') return recordedFailureRecheckScenario();
@@ -152,6 +154,129 @@ export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2)
                 'CALL must not add an expansion pass or double the quoted caret');
         },
         cleanup: async () => { if (oldRoot) fs.rmSync(oldRoot, { recursive: true, force: true }); }
+    };
+}
+
+function onlineSampleCaseSourceScenario(): WalkScenario {
+    const id = 'field-onlinesample-op050-case-source';
+    const source = 'backend/application/src/test/java/example/CatalogPermissionIntegrationTest.java';
+    const wrongTest = 'backend/application/src/test/java/example/ProductPublicationPostgresIntegrationTest.java';
+    const method = 'everyRouteDeniesLegacyRolesWithoutStoredGrants';
+    const selector = 'CatalogPermissionIntegrationTest#' + method;
+    const xml = '<testcase classname="example.CatalogPermissionIntegrationTest" name="' + method + '"/>';
+    const wrapper = process.platform === 'win32' ? 'backend/mvnw.cmd' : 'backend/mvnw';
+    const caseCommand = wrapper + ' -f backend/pom.xml -pl application -am test -Dtest=' + selector
+        + ' -Dsurefire.failIfNoSpecifiedTests=false';
+    const runtime = 'garda-agent-orchestrator/runtime';
+    const preflight = runtime + '/reviews/T-WALK-preflight.json';
+    const answersPath = runtime + '/tmp/T-WALK-quality-checklist-answers.json';
+    const artifactPath = runtime + '/reviews/T-WALK-quality-checklist.json';
+    const edits = [{ path: 'src/auth/session.ts', append: 'export const session = "s";\n' },
+        { path: 'tests/app.test.ts', append: '// Verify the changed session.\n' }];
+    const fixture = { ...NODE_WALK_FIXTURE, id, caseCommand,
+        cases: [{ source, case_id: method, selector }],
+        passedCaseQuote: (_root: string, _source: string, _selector: string, output: string) => output.includes(xml) ? xml : undefined,
+        caseReasoning: 'The retained output names the selected class and method.',
+        trustBoundaryMatrix: [{
+            boundary_id: 'TB-050', boundary: 'Stored grant to route authority',
+            authority_source: 'Stored catalog grants', mutable_inputs: ['request roles'],
+            integrity_evidence: ['grant identity'], canonical_reconstruction: 'Load the grant from storage.',
+            toctou_replay: 'Retry using legacy roles.', negative_paths: [{ kind: 'other', scenario: method,
+                expected_behavior: 'Reject legacy roles without stored grants.', evidence_files: [wrongTest + '#' + method] }]
+        }],
+        executableFiles: process.platform === 'win32' ? [] : [wrapper],
+        files: { ...NODE_WALK_FIXTURE.files,
+            [source]: 'package example;\nclass CatalogPermissionIntegrationTest { @org.junit.jupiter.api.Test void ' + method + '() {} }\n',
+            [wrongTest]: 'package example;\nclass ProductPublicationPostgresIntegrationTest {}\n',
+            'backend/pom.xml': '<project><modules><module>application</module></modules></project>\n',
+            'backend/application/pom.xml': '<project/>\n',
+            [wrapper]: process.platform === 'win32' ? '@echo off\nnode backend/runner.cjs %*\n'
+                : '#!/bin/sh\nexec node backend/runner.cjs "$@"\n',
+            'backend/runner.cjs': [
+                'if (!process.argv.includes(' + JSON.stringify('-Dtest=' + selector) + ')) process.exit(2);',
+                'console.log(' + JSON.stringify(xml) + ');'
+            ].join('\n')
+        }
+    };
+    let stage = 0;
+    function correctReference(root: string) {
+        const file = path.join(root, answersPath);
+        const template = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const answer = template.answers.find((entry: { trust_boundary_matrix?: unknown }) => entry.trust_boundary_matrix);
+        const negative = answer.trust_boundary_matrix[0].negative_paths[0];
+        assert.deepEqual(negative.evidence_files, [wrongTest + '#' + method]);
+        negative.evidence_files = [source + '#' + method];
+        answer.answer = 'Verified the stored-grant refusal in the corrected source.';
+        fs.writeFileSync(file, JSON.stringify(template, null, 2) + '\n');
+    }
+    return {
+        id, fixture,
+        disturbanceReason: 'OP-050, OnlineSample T-007-3-F1. The checklist cites the wrong class for a reactor test and is corrected after the gate refuses it.',
+        edits,
+        requiredLanes: ['security'],
+        expectedReviews: { code: 1, security: 1, test: 1 }, expectedModes: ['code:FULL', 'security:FULL', 'test:FULL'],
+        enforceReviewExpectations: true,
+        expectedGates: ['quality-checklist', 'run-intermediate-command', 'build-review-context'],
+        expectedFailingGates: ['quality-checklist'],
+        configure: () => { stage = 0; },
+        act: async (root, gate, steps, run) => {
+            if (gate !== 'quality-checklist') return false;
+            if (stage === 0) {
+                const file = path.join(root, answersPath);
+                if (!fs.existsSync(file)) return false;
+                fillQualityAnswers(file, edits.map(edit => edit.path), fixture);
+                // Submit directly to exercise the gate's refusal and subsequent recovery of the same template.
+                await run(['quality-checklist', '--task-id', 'T-WALK', '--preflight-path', preflight,
+                    '--answers-path', answersPath, '--repo-root', '.'], 3);
+                const artifact = JSON.parse(fs.readFileSync(path.join(root, artifactPath), 'utf8'));
+                assert.equal(artifact.status, 'CONFIG_ERROR');
+                assert.equal(artifact.validation_phases.structural, 'INVALID');
+                const violations = artifact.violations.join('\n');
+                assert.ok(violations.includes(wrongTest) && violations.includes(method), violations);
+                assert.match(violations, /Cite the file that declares this case/u);
+                assert.match(violations, /identifier as written in that file as case_id/u);
+                assert.match(violations, /selector may stay the full runner ID/u);
+                steps.at(-1)!.exitCode = 3;
+                stage = 1;
+                return true;
+            }
+            if (stage !== 2) return false;
+            correctReference(root);
+            stage = 3;
+            return true;
+        },
+        inspectNavigation: (result, steps) => {
+            const previous = steps.at(-1);
+            if (stage === 0 && previous?.gate === 'quality-checklist' && previous.exitCode !== null) {
+                assert.equal(previous.exitCode, 3, 'The quality-checklist gate must refuse the wrong source.\n' + previous.output);
+            }
+            if (stage === 1) {
+                assert.equal(result.next_gate, 'quality-checklist', result.reason);
+                assert.equal(result.quality_checklist?.status, 'CONFIG_ERROR');
+                assert.equal(result.commands.length, 0);
+                stage = 2;
+            } else if (stage === 3) {
+                assert.equal(result.next_gate, 'quality-checklist', result.reason);
+                assert.match(result.commands[0]?.command ?? '', /--answers-path/u);
+                assert.match(result.reason, /updated after CONFIG_ERROR remediation/u);
+                stage = 4;
+            } else if (stage === 4) {
+                assert.equal(previous?.exitCode, 0, previous?.output);
+                assert.equal(result.next_gate, 'run-intermediate-command', result.reason);
+                stage = 5;
+            }
+        },
+        inspectResult: (root, result) => {
+            assert.equal(result.outcome, 'done', result.detail);
+            assert.equal(stage, 5);
+            assert.deepEqual(result.steps.filter(step => step.gate === 'quality-checklist' && step.exitCode)
+                .map(step => step.exitCode), [3]);
+            const artifact = JSON.parse(fs.readFileSync(path.join(root, artifactPath), 'utf8'));
+            assert.equal(artifact.validation_phases.structural, 'BOUND');
+            assert.equal(artifact.validation_phases.execution, 'OBSERVED');
+            assert.deepEqual(artifact.validation_phases.obligations.map((item: { source_identity: { path: string }; target_id: string }) =>
+                [item.source_identity.path, item.target_id]), [[source, method]]);
+        }
     };
 }
 
