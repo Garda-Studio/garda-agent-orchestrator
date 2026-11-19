@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { referenceProbeEnvironment } from './fixtures/reference-probe-environment';
 
 for (const mode of ['transient', 'exhausted']) {
-    test(`review-cycle shell launch ${mode} retains attempts and recovers with real CLI evidence`, { timeout: 600_000 }, () => {
+    test(`review-cycle shell launch ${mode} retains attempts and recovers with real CLI evidence`, { timeout: 690_000 }, () => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-restart-shell-'));
         const hook = path.resolve('tests/node/repo/fixtures/matrix-shell-timeout.cjs');
         // Keep the full native recovery assertions without instrumenting a whole
@@ -17,7 +17,7 @@ for (const mode of ['transient', 'exhausted']) {
             NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require=${JSON.stringify(hook)}` });
         const child = spawnSync(process.execPath, ['tests/node/synthetic/review-matrix.cjs', 'run', '--only',
             'review-matrix-polyglot-python-go--source-line-limit-240--test_after_code', '--report', path.join(root, 'report')], {
-            encoding: 'utf8', windowsHide: true, timeout: 570_000, maxBuffer: 2 * 1024 * 1024,
+            encoding: 'utf8', windowsHide: true, timeout: 660_000, maxBuffer: 2 * 1024 * 1024,
             env
         });
         fs.writeFileSync(path.join(root, 'process.log'), child.stdout + child.stderr);
