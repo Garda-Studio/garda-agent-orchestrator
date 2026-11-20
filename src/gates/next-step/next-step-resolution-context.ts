@@ -1,10 +1,7 @@
 import { measureNextStepPhase } from '../../core/next-step-measurement';
-import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import {
-    resolveBundleNameForTarget
-} from '../../core/constants';
+import { getNodeCliCommandForTarget } from '../../materialization/command-constants';
 import {
     assertValidTaskId
 } from '../../gate-runtime/task-events';
@@ -53,9 +50,7 @@ export interface NextStepResolutionContext {
 }
 
 export function buildCliPrefix(repoRoot: string): string {
-    return fs.existsSync(path.join(path.resolve(repoRoot), 'bin', 'garda.js'))
-        ? 'node bin/garda.js'
-        : `node ${resolveBundleNameForTarget(repoRoot)}/bin/garda.js`;
+    return getNodeCliCommandForTarget(repoRoot);
 }
 
 function assertRuntimeRootInsideRepo(repoRoot: string, runtimeRoot: string, label: string): void {

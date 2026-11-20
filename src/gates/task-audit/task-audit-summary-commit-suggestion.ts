@@ -1,6 +1,7 @@
 import { countNextStepWork, countNextStepArrayCopy } from '../../core/next-step-measurement';
 import { getNodeGateCommandPrefix } from '../../materialization/command-constants';
 import { toPosix } from '../shared/helpers';
+import { quoteCommandValue } from '../../core/command-quoting';
 import type { TaskQueueMetadata } from './task-audit-summary-collectors';
 
 const MATERIALIZED_REVIEW_FOLLOW_UP_PROVENANCE_PATTERN =
@@ -123,15 +124,26 @@ function inferCommitSubject(taskMetadata: TaskQueueMetadata | null, scope: strin
     return '<summary>';
 }
 
+/**
+ * The staging step a worktree-scope commit needs: exactly the task's own committable files. The commit gate
+ * accepts only staged files inside the authenticated task scope, so nothing else is named here.
+ */
+export function buildCommitStagingCommand(files: readonly string[]): string | null {
+    const unique = [...new Set(files.map((file) => toPosix(String(file || '').trim())).filter(Boolean))]
+        .sort((left, right) => left.localeCompare(right));
+    return unique.length > 0 ? `git add -- ${unique.map((file) => quoteCommandValue(file)).join(' ')}` : null;
+}
+
 export function buildCommitCommandSuggestion(
     changedFiles: string[],
     taskMetadata: TaskQueueMetadata | null,
     commitGuardEnabled: boolean,
-    localCommit?: { taskId: string; requireOperatorConfirmation?: boolean }
+    localCommit?: { taskId: string; requireOperatorConfirmation?: boolean },
+    gatePrefix: string = getNodeGateCommandPrefix()
 ): { template: string; suggestion: string } {
     const nativePrefix = localCommit
-        ? `${getNodeGateCommandPrefix()} human-commit --task-id "${localCommit.taskId}"`
-        : `${getNodeGateCommandPrefix()} human-commit --operator-confirmed yes`;
+        ? `${gatePrefix} human-commit --task-id "${localCommit.taskId}"`
+        : `${gatePrefix} human-commit --operator-confirmed yes`;
     const permissionPrefix = localCommit?.requireOperatorConfirmation
         ? nativePrefix + ' --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp of the answer>"'
         : nativePrefix;

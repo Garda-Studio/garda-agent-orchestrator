@@ -65,7 +65,8 @@ import {
     resolveReviewsRoot,
     safeReadJson
 } from './task-audit-summary-collectors';
-import { buildCommitCommandSuggestion } from './task-audit-summary-commit-suggestion';
+import { buildCommitCommandSuggestion, buildCommitStagingCommand } from './task-audit-summary-commit-suggestion';
+import { getNodeCliCommandForTarget } from '../../materialization/command-constants';
 import { resolveLocalCommitAvailability } from '../../core/auth/local-commit-availability';
 import {
     buildCompletionReviewOrderBlocker,
@@ -968,7 +969,8 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
             : filterCommitCandidatesToTaskOwnedPreflightScope(repoRoot, preflight, changedFiles),
         taskMetadata,
         commitGuardEnabled,
-        { taskId: safeTaskId, requireOperatorConfirmation: !localCommitEnabled }
+        { taskId: safeTaskId, requireOperatorConfirmation: !localCommitEnabled },
+        `${getNodeCliCommandForTarget(repoRoot)} gate`
     );
     const commitRequired = commitCandidateChangedFiles.length > 0;
     const commitCommandTemplate = commitRequired
@@ -980,8 +982,16 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
     const commitQuestionText = commitRequired
         ? localCommitEnabled ? '' : 'Do you want me to commit now? (yes/no)'
         : NO_COMMIT_CONFIRMATION_MESSAGE;
+    // A worktree-scope commit stages exactly the task's committable, audited files first; a staged-scope
+    // task already committed its index. Bundle, runtime and unrelated dirty files are never named.
+    const stagedScope = ['git_staged_only', 'git_staged_plus_untracked'].includes(String(preflight?.detection_source || ''));
+    const acceptedChangedFiles = new Set(changedFiles.map((changedFile) => toPosix(changedFile)));
+    const commitStagingCommand = commitRequired && !stagedScope
+        ? buildCommitStagingCommand(commitCandidateChangedFiles.filter((changedFile) => (
+            acceptedChangedFiles.has(toPosix(changedFile)) && !isLocalControlPlaneCommitPath(changedFile))))
+        : null;
     
-        return { commitCommandTemplate, commitCommandSuggestion, commitQuestionText };
+        return { commitCommandTemplate, commitCommandSuggestion, commitQuestionText, commitStagingCommand };
     });
     const {
         reviewVerdicts,
@@ -1046,6 +1056,7 @@ function buildTaskAuditSummaryFromSnapshot(options: TaskAuditSummaryOptions, ins
         get required_order() { return [
             'short agent-authored summary of what changed',
             'verbatim Garda final user report',
+            ...(getCommitPresentation().commitStagingCommand ? [getCommitPresentation().commitStagingCommand as string] : []),
             ...(getCommitPresentation().commitQuestionText === 'Do you want me to commit now? (yes/no)'
                 ? ['Do you want me to commit now? (yes/no)'] : [])
         ]; },

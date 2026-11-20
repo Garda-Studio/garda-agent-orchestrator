@@ -1,7 +1,15 @@
-import { resolveBundleName } from '../core/constants';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { resolveBundleName, resolveBundleNameForTarget } from '../core/constants';
 
 export function getNodeBundleCliCommand(): string {
     return `node ${resolveBundleName()}/bin/garda.js`;
+}
+/** The CLI a task in this checkout runs: the source checkout's own entry, else the installed bundle's. */
+export function getNodeCliCommandForTarget(repoRoot: string): string {
+    return fs.existsSync(path.join(path.resolve(repoRoot), 'bin', 'garda.js'))
+        ? 'node bin/garda.js'
+        : `node ${resolveBundleNameForTarget(repoRoot)}/bin/garda.js`;
 }
 export function getNodeGateCommandPrefix(): string {
     return `${getNodeBundleCliCommand()} gate`;

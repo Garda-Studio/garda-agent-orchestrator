@@ -559,6 +559,7 @@ describe('gates/task-audit-summary', () => {
             assert.deepEqual(result.final_report_contract.required_order, [
                 'short agent-authored summary of what changed',
                 'verbatim Garda final user report',
+                'git add -- "src/gates/task-audit-summary.ts"',
                 'Do you want me to commit now? (yes/no)'
             ]);
         });

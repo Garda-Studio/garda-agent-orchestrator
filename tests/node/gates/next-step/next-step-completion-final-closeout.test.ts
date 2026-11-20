@@ -301,7 +301,8 @@ describe('gates/next-step', () => {
 
         assert.equal(result.task_queue_status_contract.agent_may_edit_non_status_task_content, true);
 
-        assert.equal(result.final_report?.required_order.length, 4);
+        assert.equal(result.final_report?.required_order.length, 5);
+        assert.match(result.final_report?.required_order[2] || '', /^git add -- "/u);
 
         assert.ok(result.final_report?.final_user_report_path.endsWith(`${TASK_ID}-final-user-report.md`));
 
@@ -326,7 +327,7 @@ describe('gates/next-step', () => {
 
         assert.equal(text.includes('```'), false);
 
-        assert.ok(text.includes('FinalUserReportInstruction: write a short summary of what you did, then paste the compact CopyPasteFinalUserReport exactly as printed; do not expand referenced audit artifacts into chat; after that, present only the commit command and commit permission question listed in FinalReportOrder.'));
+        assert.ok(text.includes('FinalUserReportInstruction: write a short summary of what you did, then paste the compact CopyPasteFinalUserReport exactly as printed; do not expand referenced audit artifacts into chat; after that, present only the staging step, commit command and commit permission question listed in FinalReportOrder.'));
 
         assert.ok(text.includes('FinalReportOrder:'));
 
@@ -334,9 +335,11 @@ describe('gates/next-step', () => {
 
         assert.ok(text.includes('2. verbatim Garda final user report'));
 
-        assert.ok(text.includes(`3. ${result.final_report?.commit_command_suggestion}`));
+        assert.ok(text.includes(`3. ${result.final_report?.required_order[2]}`));
+        assert.match(result.final_report?.required_order[2] || '', /^git add -- "/u);
+        assert.ok(text.includes(`4. ${result.final_report?.commit_command_suggestion}`));
 
-        assert.ok(text.includes(`4. ${protectedLocalCommitQuestion}`));
+        assert.ok(text.includes(`5. ${protectedLocalCommitQuestion}`));
 
         assert.ok(text.includes('Commands:'));
 
@@ -1097,9 +1100,11 @@ describe('gates/next-step', () => {
 
         assert.equal(result.final_report?.required_order[1], 'verbatim Garda final user report');
 
-        assert.equal(result.final_report?.required_order[2], result.final_report?.commit_command_suggestion);
+        assert.equal(result.final_report?.required_order[2], 'git add -- "src/app.ts"');
 
-        assert.equal(result.final_report?.required_order[3], protectedLocalCommitQuestion);
+        assert.equal(result.final_report?.required_order[3], result.final_report?.commit_command_suggestion);
+
+        assert.equal(result.final_report?.required_order[4], protectedLocalCommitQuestion);
 
         assert.match(result.final_report?.commit_command_suggestion || '', /^node .+ gate human-commit /u);
 
@@ -1119,9 +1124,11 @@ describe('gates/next-step', () => {
 
         assert.ok(text.includes('2. verbatim Garda final user report'));
 
-        assert.ok(text.includes(`3. ${result.final_report?.commit_command_suggestion}`));
+        assert.ok(text.includes(`3. ${result.final_report?.required_order[2]}`));
+        assert.match(result.final_report?.required_order[2] || '', /^git add -- "/u);
+        assert.ok(text.includes(`4. ${result.final_report?.commit_command_suggestion}`));
 
-        assert.ok(text.includes(`4. ${protectedLocalCommitQuestion}`));
+        assert.ok(text.includes(`5. ${protectedLocalCommitQuestion}`));
 
         assert.ok(text.includes('Commands:'));
 

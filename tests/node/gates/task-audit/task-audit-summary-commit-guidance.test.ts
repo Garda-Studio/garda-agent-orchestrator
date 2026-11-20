@@ -57,6 +57,35 @@ describe('gates/task-audit-summary', () => {
             assert.deepEqual(buildFinalReportOrder(result), [
                 'short agent-authored summary of what changed',
                 'verbatim Garda final user report',
+                'git add -- "src/feature.ts"',
+                result.final_report_contract.commit_command_suggestion
+            ]);
+        });
+
+        it('names the exact task-file staging step and the checkout CLI before the local commit command', () => {
+            const source = path.join(tmpDir, 'src', 'feature.ts');
+            fs.mkdirSync(path.dirname(source), { recursive: true });
+            fs.writeFileSync(source, 'export const feature = 1;\n');
+            fs.writeFileSync(path.join(tmpDir, 'README.md'), 'readme\n');
+            fs.mkdirSync(path.join(tmpDir, 'bin'), { recursive: true });
+            fs.writeFileSync(path.join(tmpDir, 'bin', 'garda.js'), '#!/usr/bin/env node\n');
+            initGitRepo(tmpDir);
+            fs.writeFileSync(source, 'export const feature = 2;\n');
+            // An unrelated user edit and runtime output are never part of the task's staging step.
+            fs.writeFileSync(path.join(tmpDir, 'README.md'), 'readme edited by the operator\n');
+            fs.writeFileSync(path.join(reviewsDir, `${TASK_ID}-note.json`), '{}\n');
+            handleSet({ targetRoot: tmpDir, localCommitEnabled: 'true', json: true,
+                operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() });
+            writePreflight(reviewsDir, TASK_ID, { changed_files: ['src/feature.ts'],
+                metrics: { changed_lines_total: 2 }, required_reviews: {} });
+            const result = buildTaskAuditSummary({ taskId: TASK_ID, repoRoot: tmpDir, eventsRoot: eventsDir, reviewsRoot: reviewsDir });
+
+            assert.match(result.final_report_contract.commit_command_suggestion,
+                /^node bin\/garda\.js gate human-commit --task-id "T-AUDIT-1"/u);
+            assert.deepEqual(buildFinalReportOrder(result), [
+                'short agent-authored summary of what changed',
+                'verbatim Garda final user report',
+                'git add -- "src/feature.ts"',
                 result.final_report_contract.commit_command_suggestion
             ]);
         });
@@ -99,6 +128,7 @@ describe('gates/task-audit-summary', () => {
             assert.deepEqual(result.final_report_contract.required_order, [
                 'short agent-authored summary of what changed',
                 'verbatim Garda final user report',
+                'git add -- "src/gates/task-audit-summary.ts" "template/docs/agent-rules/80-task-workflow.md"',
                 'Do you want me to commit now? (yes/no)'
             ]);
         });
@@ -284,6 +314,7 @@ describe('gates/task-audit-summary', () => {
             assert.deepEqual(result.final_report_contract.required_order, [
                 'short agent-authored summary of what changed',
                 'verbatim Garda final user report',
+                'git add -- "src/gates/task-audit-summary.ts"',
                 'Do you want me to commit now? (yes/no)'
             ]);
         });
@@ -320,6 +351,7 @@ describe('gates/task-audit-summary', () => {
             assert.deepEqual(result.final_report_contract.required_order, [
                 'short agent-authored summary of what changed',
                 'verbatim Garda final user report',
+                'git add -- "tests/node/gates/new-task.test.ts"',
                 'Do you want me to commit now? (yes/no)'
             ]);
         });
