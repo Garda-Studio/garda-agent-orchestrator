@@ -8,6 +8,13 @@ import { isCanonicalTaskId } from './task-ids';
 export const VALIDATION_TASK_ID_ENV = 'GARDA_VALIDATION_TASK_ID';
 export const VALIDATION_REPO_ROOT_ENV = 'GARDA_VALIDATION_REPO_ROOT';
 const RUN_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** A cleaned run keeps its manifest and reports this long after finalization, then the whole run is removed. */
+export const CLEANED_RUN_RETENTION_MS = 7 * DAY_MS;
+/** A failed run outside task mode keeps its diagnostic scratch this long before cleanup is authorized. */
+export const UNBOUND_FAILED_RUN_RETENTION_MS = 7 * DAY_MS;
+/** A running run whose producer and children all died this long ago is finalized as abandoned. */
+export const ABANDONED_RUNNING_RUN_AGE_MS = DAY_MS;
 
 type ValidationOutputKind = 'coverage' | 'node-tests';
 interface ValidationOutputManifest {
@@ -23,6 +30,10 @@ interface ValidationOutputManifest {
     exit_code: number | null;
     reports_sha256: string | null;
     cleanup_authorized?: boolean;
+    /** Finalization time; absent in manifests written before it was recorded. */
+    finished_at_utc?: string;
+    /** Finalized by housekeeping after its producer and children died while it was RUNNING. */
+    abandoned?: boolean;
 }
 
 export interface ValidationOutputRun {
@@ -197,6 +208,7 @@ export function beginValidationOutputRun(repoRoot: string, kind: ValidationOutpu
             manifest.reports_sha256 = reportsDigest(repoRoot, reportsDir);
             manifest.exit_code = exitCode;
             manifest.state = 'FINISHED';
+            manifest.finished_at_utc = new Date().toISOString();
             writeManifest(repoRoot, runDir, manifest);
             // Failed attempts retain diagnostic scratch until their task closes. Unbound failures stay inspectable.
             if (exitCode === 0) cleanupRun(repoRoot, runDir, manifest);
@@ -223,12 +235,17 @@ export function publishValidationCoverageReports(repoRoot: string, reportsDir: s
     }
 }
 
-function readManifest(repoRoot: string, runDir: string, runId: string): ValidationOutputManifest {
+/** Null for a manifest that names another path of the repository (another mount or checkout path): not ours. */
+function readManifest(repoRoot: string, runDir: string, runId: string): ValidationOutputManifest | null {
     const file = path.join(runDir, 'manifest.json');
     assertSafePath(repoRoot, file);
     assertRegularFile(file);
     if (fs.statSync(file).size > 64 * 1024) throw new Error('Validation output manifest is too large.');
     const value = JSON.parse(fs.readFileSync(file, 'utf8')) as ValidationOutputManifest;
+    if (value !== null && typeof value === 'object' && typeof value.repo_root === 'string' && value.repo_root
+        && value.repo_root !== canonicalRepoRoot(repoRoot)) {
+        return null;
+    }
     if (value.schema_version !== 1 || value.run_id !== runId || value.repo_root !== canonicalRepoRoot(repoRoot)
         || !['coverage', 'node-tests'].includes(value.kind) || typeof value.host !== 'string'
         || (value.task_id !== null && !isCanonicalTaskId(value.task_id))
@@ -237,6 +254,9 @@ function readManifest(repoRoot: string, runDir: string, runId: string): Validati
         || !Array.isArray(value.child_pids)
         || value.child_pids.some(pid => !Number.isSafeInteger(pid) || pid <= 0)
         || (value.cleanup_authorized !== undefined && typeof value.cleanup_authorized !== 'boolean')
+        || (value.abandoned !== undefined && typeof value.abandoned !== 'boolean')
+        || (value.finished_at_utc !== undefined && (typeof value.finished_at_utc !== 'string'
+            || !Number.isFinite(Date.parse(value.finished_at_utc))))
         || (value.state === 'RUNNING' ? value.exit_code !== null || value.reports_sha256 !== null
             : !Number.isSafeInteger(value.exit_code) || typeof value.reports_sha256 !== 'string'
                 || !/^[a-f0-9]{64}$/u.test(value.reports_sha256))) {
@@ -255,10 +275,53 @@ export function cleanupAuthorizedValidationOutput(repoRoot: string): string[] {
     return cleanupValidationOutput(repoRoot);
 }
 
+/** Age from the recorded finalization time, else from the run directory's last change. */
+function runAgeMs(runDir: string, manifest: ValidationOutputManifest, now: number): number {
+    const finishedAt = manifest.finished_at_utc === undefined ? Number.NaN : Date.parse(manifest.finished_at_utc);
+    return now - (Number.isFinite(finishedAt) ? finishedAt : fs.statSync(runDir).mtimeMs);
+}
+
+function authorizeCleanup(repoRoot: string, runDir: string, manifest: ValidationOutputManifest): void {
+    if (manifest.cleanup_authorized === true) return;
+    if (reportsDigest(repoRoot, path.join(runDir, 'reports')) !== manifest.reports_sha256) {
+        throw new Error('Validation reports changed after finalization.');
+    }
+    manifest.cleanup_authorized = true;
+    writeManifest(repoRoot, runDir, manifest);
+}
+
+/** A RUNNING run on this host whose producer and children are all gone is finalized as failed; reports stay. */
+function finalizeAbandonedRun(repoRoot: string, runDir: string, manifest: ValidationOutputManifest, now: number): boolean {
+    const lastActivity = fs.statSync(runDir).mtimeMs;
+    if (now - lastActivity < ABANDONED_RUNNING_RUN_AGE_MS
+        || [manifest.owner_pid, ...manifest.child_pids].some(isProcessAlive)) return false;
+    manifest.reports_sha256 = reportsDigest(repoRoot, path.join(runDir, 'reports'));
+    manifest.exit_code = 1;
+    manifest.state = 'FINISHED';
+    manifest.abandoned = true;
+    manifest.finished_at_utc = new Date(lastActivity).toISOString();
+    writeManifest(repoRoot, runDir, manifest);
+    return true;
+}
+
+/** Remove a whole CLEANED run after its retention, never one whose reports no longer match their digest. */
+function removeExpiredCleanedRun(repoRoot: string, runDir: string, manifest: ValidationOutputManifest, now: number): void {
+    if (manifest.state !== 'CLEANED' || runAgeMs(runDir, manifest, now) < CLEANED_RUN_RETENTION_MS) return;
+    if (reportsDigest(repoRoot, path.join(runDir, 'reports')) !== manifest.reports_sha256) {
+        throw new Error('Validation reports changed after finalization.');
+    }
+    assertScratchHasNoLinks(repoRoot, runDir);
+    removeScratchTree(repoRoot, runDir);
+    if (fs.existsSync(runDir)) throw new Error('Validation output run was not removed.');
+}
+
 function cleanupValidationOutput(repoRoot: string, completedTaskIds?: ReadonlySet<string>): string[] {
     const notes: string[] = [];
     const root = validationOutputRoot(repoRoot);
     if (!fs.existsSync(root) || completedTaskIds?.size === 0) return notes;
+    const now = Date.now();
+    // Age-based retention runs in housekeeping; completion cleans only the attempts of its own tasks.
+    const housekeeping = completedTaskIds === undefined;
     try {
         assertSafePath(repoRoot, root);
         for (const runId of fs.readdirSync(root).sort()) {
@@ -266,18 +329,25 @@ function cleanupValidationOutput(repoRoot: string, completedTaskIds?: ReadonlySe
             try {
                 const runDir = path.join(root, runId);
                 const manifest = readManifest(repoRoot, runDir, runId);
-                if (manifest.state !== 'FINISHED' || manifest.host !== os.hostname()) continue;
-                if (completedTaskIds !== undefined) {
-                    if (manifest.task_id === null || !completedTaskIds.has(manifest.task_id)) continue;
-                    if (manifest.cleanup_authorized !== true) {
-                        if (reportsDigest(repoRoot, path.join(runDir, 'reports')) !== manifest.reports_sha256) {
-                            throw new Error('Validation reports changed after finalization.');
-                        }
-                        manifest.cleanup_authorized = true;
-                        writeManifest(repoRoot, runDir, manifest);
-                    }
+                if (!manifest || manifest.host !== os.hostname()) continue;
+                if (housekeeping && manifest.state === 'RUNNING' && !finalizeAbandonedRun(repoRoot, runDir, manifest, now)) continue;
+                if (housekeeping && manifest.state === 'CLEANED') {
+                    removeExpiredCleanedRun(repoRoot, runDir, manifest, now);
+                    continue;
                 }
-                if (manifest.exit_code === 0 || manifest.cleanup_authorized === true) cleanupRun(repoRoot, runDir, manifest);
+                if (manifest.state !== 'FINISHED') continue;
+                if (!housekeeping) {
+                    if (manifest.task_id === null || !completedTaskIds.has(manifest.task_id)) continue;
+                    authorizeCleanup(repoRoot, runDir, manifest);
+                } else if (manifest.task_id === null && manifest.exit_code !== 0
+                    && runAgeMs(runDir, manifest, now) >= UNBOUND_FAILED_RUN_RETENTION_MS) {
+                    // A failed run outside task mode has no task whose completion would release it.
+                    authorizeCleanup(repoRoot, runDir, manifest);
+                }
+                if ((manifest.exit_code === 0 || manifest.cleanup_authorized === true)
+                    && cleanupRun(repoRoot, runDir, manifest) && housekeeping) {
+                    removeExpiredCleanedRun(repoRoot, runDir, { ...manifest, state: 'CLEANED' }, now);
+                }
             } catch (error) {
                 notes.push(`Validation output cleanup pending for ${runId}: ${error instanceof Error ? error.message.slice(0, 200) : 'invalid ownership'}`);
             }

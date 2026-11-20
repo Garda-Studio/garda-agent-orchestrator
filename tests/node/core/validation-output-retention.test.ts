@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import {
     beginValidationOutputRun,
+    cleanupAuthorizedValidationOutput,
     cleanupTaskValidationOutput,
     readValidationTaskId,
     validationOutputRoot,
@@ -59,6 +60,23 @@ function readManifest(root: string, runId: string): Record<string, unknown> {
 function changeManifest(root: string, runId: string, changes: Record<string, unknown>): void {
     const file = path.join(validationOutputRoot(root), runId, 'manifest.json');
     fs.writeFileSync(file, JSON.stringify({ ...readManifest(root, runId), ...changes }));
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Date a run: its finalization time (when given) and the run directory's last change. */
+function ageRun(root: string, runId: string, ageMs: number, finishedAgeMs?: number): void {
+    if (finishedAgeMs !== undefined) {
+        changeManifest(root, runId, { finished_at_utc: new Date(Date.now() - finishedAgeMs).toISOString() });
+    }
+    const when = new Date(Date.now() - ageMs);
+    fs.utimesSync(path.join(validationOutputRoot(root), runId), when, when);
+}
+
+async function deadPid(): Promise<number> {
+    const child = childProcess.spawn(process.execPath, ['-e', ''], { stdio: 'ignore', windowsHide: true });
+    await once(child, 'close');
+    return child.pid!;
 }
 
 test('successful runs remove scratch after final reporting and preserve durable report hashes', t => {
@@ -253,8 +271,13 @@ test('foreign manifests and damaged ownership records are retained without follo
     changeManifest(root, run.runId, { host: 'foreign-host' });
     assert.deepEqual(cleanupTaskValidationOutput(root, new Set(['T-FOREIGN'])), []);
     assert.equal(fs.existsSync(run.scratchDir), true);
-    changeManifest(root, run.runId, { repo_root: path.dirname(root), scratch_dir: path.dirname(root) });
+    changeManifest(root, run.runId, { host: os.hostname(), run_id: 'forged' });
     assert.match(cleanupTaskValidationOutput(root, new Set(['T-FOREIGN'])).join('\n'), /ownership manifest/);
+    assert.equal(fs.existsSync(run.scratchDir), true);
+    // A manifest naming another path of the repository (another mount) belongs to that path: kept, no warning.
+    changeManifest(root, run.runId, { run_id: run.runId, repo_root: path.dirname(root), scratch_dir: path.dirname(root) });
+    assert.deepEqual(cleanupTaskValidationOutput(root, new Set(['T-FOREIGN'])), []);
+    assert.deepEqual(cleanupAuthorizedValidationOutput(root), []);
     assert.equal(fs.existsSync(run.scratchDir), true);
 });
 
@@ -347,3 +370,97 @@ for (const interruption of ['timeout', 'cancel'] as const) {
         assert.equal(fs.existsSync(scratch), false);
     });
 }
+
+test('cleaned runs are removed whole after seven days; tampered reports are kept with a note', t => {
+    const root = fixture(t);
+    const fresh = beginValidationOutputRun(root, 'node-tests');
+    fresh.finish(0);
+    const expired = beginValidationOutputRun(root, 'node-tests');
+    expired.finish(0);
+    const legacy = beginValidationOutputRun(root, 'node-tests');
+    legacy.finish(0);
+    const tampered = beginValidationOutputRun(root, 'node-tests');
+    tampered.finish(0);
+    ageRun(root, fresh.runId, 6 * DAY_MS, 6 * DAY_MS);
+    ageRun(root, expired.runId, 8 * DAY_MS, 8 * DAY_MS);
+    changeManifest(root, legacy.runId, { finished_at_utc: undefined });
+    ageRun(root, legacy.runId, 8 * DAY_MS);
+    fs.appendFileSync(path.join(tampered.reportsDir, 'result.json'), 'tampered');
+    ageRun(root, tampered.runId, 8 * DAY_MS, 8 * DAY_MS);
+    const runDir = (run: { runId: string }): string => path.join(validationOutputRoot(root), run.runId);
+
+    const notes = cleanupAuthorizedValidationOutput(root);
+    assert.equal(fs.existsSync(runDir(fresh)), true);
+    assert.equal(readManifest(root, fresh.runId).state, 'CLEANED');
+    assert.equal(fs.existsSync(runDir(expired)), false);
+    assert.equal(fs.existsSync(runDir(legacy)), false, 'without a recorded finalization time the folder age counts');
+    assert.equal(fs.existsSync(path.join(tampered.reportsDir, 'result.json')), true);
+    assert.equal(notes.length, 1);
+    assert.match(notes[0], new RegExp(`${tampered.runId}: Validation reports changed after finalization`, 'u'));
+});
+
+test('failed runs outside task mode are released after seven days; task-bound failures wait for their task', t => {
+    const root = fixture(t);
+    const recent = beginValidationOutputRun(root, 'node-tests');
+    fs.writeFileSync(path.join(recent.scratchDir, 'shard.log'), 'recent');
+    recent.finish(1);
+    const old = beginValidationOutputRun(root, 'node-tests');
+    fs.writeFileSync(path.join(old.scratchDir, 'shard.log'), 'old');
+    old.finish(1);
+    const oldLegacy = beginValidationOutputRun(root, 'node-tests');
+    oldLegacy.finish(1);
+    taskContext(t, root, 'T-STILL-ACTIVE');
+    const taskBound = beginValidationOutputRun(root, 'node-tests');
+    taskBound.finish(1);
+    ageRun(root, recent.runId, 6 * DAY_MS, 6 * DAY_MS);
+    ageRun(root, old.runId, 8 * DAY_MS, 8 * DAY_MS);
+    changeManifest(root, oldLegacy.runId, { finished_at_utc: undefined });
+    ageRun(root, oldLegacy.runId, 8 * DAY_MS);
+    ageRun(root, taskBound.runId, 30 * DAY_MS, 30 * DAY_MS);
+
+    assert.deepEqual(cleanupAuthorizedValidationOutput(root), []);
+    assert.equal(fs.existsSync(recent.scratchDir), true);
+    assert.equal(readManifest(root, recent.runId).state, 'FINISHED');
+    assert.equal(fs.existsSync(path.join(validationOutputRoot(root), old.runId)), false,
+        'released and past the cleaned-run retention: removed in the same pass');
+    assert.equal(fs.existsSync(oldLegacy.scratchDir), false);
+    assert.equal(readManifest(root, oldLegacy.runId).state, 'CLEANED');
+    assert.equal(readManifest(root, oldLegacy.runId).cleanup_authorized, true);
+    assert.equal(fs.existsSync(taskBound.scratchDir), true);
+    assert.equal(readManifest(root, taskBound.runId).cleanup_authorized, false);
+});
+
+test('a run left RUNNING by a dead producer is finalized after a day; a live pid is never touched', async t => {
+    const root = fixture(t);
+    const abandoned = beginValidationOutputRun(root, 'node-tests');
+    fs.writeFileSync(path.join(abandoned.reportsDir, 'partial.txt'), 'partial report');
+    fs.writeFileSync(path.join(abandoned.scratchDir, 'shard.log'), 'interrupted');
+    const recent = beginValidationOutputRun(root, 'node-tests');
+    const live = beginValidationOutputRun(root, 'node-tests');
+    const liveChild = beginValidationOutputRun(root, 'node-tests');
+    const dead = await deadPid();
+    changeManifest(root, abandoned.runId, { owner_pid: dead });
+    changeManifest(root, recent.runId, { owner_pid: dead });
+    changeManifest(root, liveChild.runId, { owner_pid: dead, child_pids: [process.pid] });
+    ageRun(root, abandoned.runId, 2 * DAY_MS);
+    ageRun(root, recent.runId, DAY_MS / 2);
+    ageRun(root, live.runId, 30 * DAY_MS);
+    ageRun(root, liveChild.runId, 30 * DAY_MS);
+    const partial = hash(path.join(abandoned.reportsDir, 'partial.txt'));
+
+    assert.deepEqual(cleanupAuthorizedValidationOutput(root), []);
+    const finalized = readManifest(root, abandoned.runId);
+    assert.equal(finalized.state, 'FINISHED');
+    assert.equal(finalized.abandoned, true);
+    assert.equal(finalized.exit_code, 1);
+    assert.equal(hash(path.join(abandoned.reportsDir, 'partial.txt')), partial);
+    assert.equal(fs.existsSync(abandoned.scratchDir), true, 'abandoned output is released by the failed-run retention');
+    for (const run of [recent, live, liveChild]) {
+        assert.equal(readManifest(root, run.runId).state, 'RUNNING');
+        assert.equal(fs.existsSync(run.scratchDir), true);
+    }
+    // Its last activity was two days ago; after seven, the failed-run retention releases it.
+    ageRun(root, abandoned.runId, 8 * DAY_MS, 8 * DAY_MS);
+    assert.deepEqual(cleanupAuthorizedValidationOutput(root), []);
+    assert.equal(fs.existsSync(path.join(validationOutputRoot(root), abandoned.runId)), false);
+});
