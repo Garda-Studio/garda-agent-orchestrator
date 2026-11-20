@@ -66,6 +66,7 @@ import { getClassificationConfig } from '../../../../../../src/gates/preflight/c
 import {
     bindAuthoritativeRemediationDecisionToPreflight,
     buildAuthenticatedRemediationReviewExecution,
+    readPersistedRemediationReviewContextRefusal,
     resolvePersistedRemediationReusePolicy
 } from '../../../../../../src/cli/commands/gate-flows/review-context/review-context-flow';
 import { sha256RedactedJsonPayload } from '../../../../../../src/core/redaction';
@@ -93,6 +94,9 @@ import {
 import {
     resolveAuthoritativeReviewRemediationDecision
 } from '../../../../../../src/gates/review-remediation/review-remediation-recovery-routing';
+import {
+    getReviewRemediationReviewContractViolations
+} from '../../../../../../src/gates/review-remediation/review-remediation-review-contract';
 import {
     buildDefaultReviewRemediationRerunPolicy
 } from '../../../../../../src/policy/review-remediation-rerun-policy';
@@ -607,6 +611,9 @@ describe('cli/commands/gates – authenticated remediation execution persistence
             assert.match(persisted.blockedReason, /bounded DELTA review is required/iu);
             assert.equal(persisted.reviewExecutionContract?.mode, 'DELTA');
             assert.equal(persisted.reviewExecutionContract?.source, 'remediation_delta');
+            assert.equal(readPersistedRemediationReviewContextRefusal({ repoRoot, taskId, reviewType, preflightPath,
+                preflightPayload, timelinePath,
+                reviewContextPath: path.join(reviewsRoot, `${taskId}-${reviewType}-review-context.json`) }), null);
             assert.equal(
                 persisted.reviewExecutionValidationAuthority?.authoritativeDecisionSha256,
                 decision.decision_sha256
@@ -671,6 +678,61 @@ describe('cli/commands/gates – authenticated remediation execution persistence
             });
             assert.equal(forged.failClosed, true);
             assert.match(forged.blockedReason, /persisted authoritative remediation decision failed validation/iu);
+            // The navigator predicts the same refusal, so it never offers build-review-context for this state.
+            const refusalOptions = { repoRoot, taskId, reviewType, preflightPath, preflightPayload, timelinePath,
+                reviewContextPath: path.join(reviewsRoot, `${taskId}-${reviewType}-review-context.json`) };
+            assert.match(readPersistedRemediationReviewContextRefusal(refusalOptions) ?? '',
+                /persisted authoritative remediation decision failed validation/iu);
+        } finally {
+            fs.rmSync(repoRoot, { recursive: true, force: true });
+        }
+    });
+
+    it('authenticates a lane moved to FULL against its own preflight scope, not the failed lane DELTA union', () => {
+        const repoRoot = createTempRepo();
+        const reviewsRoot = getReviewsRoot(repoRoot);
+        const taskId = 'T-992-3-2-full-own-scope';
+        const changedFile = 'tests/node/example.test.ts';
+        const preflightPath = path.join(reviewsRoot, `${taskId}-preflight.json`);
+        // The current preflight names more files than the failed test lane's DELTA union.
+        const currentScope = ['src/app.ts', changedFile];
+        fs.mkdirSync(reviewsRoot, { recursive: true });
+        fs.writeFileSync(preflightPath, `${JSON.stringify({ changed_files: currentScope })}\n`, 'utf8');
+        const preflightSha256 = fileSha256(preflightPath)!;
+        const profilePolicySnapshot = {
+            review_remediation_rerun_policy: buildDefaultReviewRemediationRerunPolicy(),
+            review_remediation_rerun_policy_diagnostics: ['FULL own-scope fixture policy']
+        };
+        const classification = {
+            source: 'delta' as const,
+            delta: buildLeafTestDeltaClassification({
+                repoRoot, taskId, reviewType: 'test', changedFile, preflightPath, preflightSha256, profilePolicySnapshot
+            }),
+            profilePolicySnapshot,
+            baselineProfilePolicySnapshotSha256: sha256RedactedJsonPayload(profilePolicySnapshot)
+        };
+        assert.deepEqual(classification.delta.scope.full_review_scope, [changedFile]);
+        const decision = bindAuthoritativeRemediationDecisionToPreflight(
+            resolveAuthoritativeReviewRemediationDecision({
+                taskId, currentReviewType: 'test', classification,
+                requiredReviews: { code: true, test: true }, reviewExecutionPolicyMode: 'strict_sequential'
+            }),
+            preflightSha256
+        );
+        try {
+            for (const reviewType of ['code', 'test']) {
+                const execution = buildAuthenticatedRemediationReviewExecution({
+                    taskId, reviewType, preflightSha256, fullReviewScope: currentScope,
+                    authoritativeDecision: decision, authoritativeClassification: classification
+                });
+                assert.equal(execution.contract.mode, 'FULL');
+                assert.deepEqual(execution.contract.full_review_scope, currentScope);
+                // A FULL contract that narrows its scope to the DELTA union is still refused.
+                const narrowed = { ...execution.contract, full_review_scope: [changedFile],
+                    full_review_scope_sha256: sha256RedactedJsonPayload({ forged: reviewType }) };
+                assert.match(getReviewRemediationReviewContractViolations(narrowed, execution.validationAuthority).join(' '),
+                    /does not match the authoritative current preflight scope/u);
+            }
         } finally {
             fs.rmSync(repoRoot, { recursive: true, force: true });
         }
@@ -4066,6 +4128,54 @@ describe('cli/commands/gates – review-cycle remediation scope expansion', {
             (remediationArtifact.remediation_scope as Record<string, unknown>).expanded_non_test_files,
             []
         );
+
+        fs.rmSync(repoRoot, { recursive: true, force: true });
+    });
+
+    it('restart-review-cycle does not count planned but unmodified files as added remediation scope', { concurrency: false }, async () => {
+        const repoRoot = createTempRepo();
+        const taskId = 'T-903b-restart-review-cycle-planned-unmodified';
+        const taskSummary = 'Restart review cycle keeps planned but unmodified files out of the remediation scope';
+        seedRemediationRepoBase(repoRoot);
+        writeReviewCapabilitiesConfig(repoRoot);
+        const { commandsPath, outputFiltersPath } = writeSimpleCompileCommandsFile(repoRoot, 'restart-review-cycle-planned-unmodified');
+        writeRepoFile(repoRoot, 'src/planned.ts', 'export const planned = 0;\n');
+        initializeGitRepo(repoRoot);
+        seedTaskQueue(repoRoot, taskId);
+        seedInitAnswers(repoRoot, 'Codex');
+
+        runEnterTaskMode({ repoRoot, taskId, taskSummary, plannedChangedFiles: ['src/app.ts', 'src/planned.ts'] });
+        loadTaskEntryRulePack(repoRoot, taskId);
+        runHandshakeForTask(repoRoot, taskId);
+        runShellSmokeForTask(repoRoot, taskId);
+
+        fs.writeFileSync(path.join(repoRoot, 'src', 'app.ts'), 'export const value = 1;\n', 'utf8');
+        const preflightPath = runExplicitPreflight(repoRoot, taskId, taskSummary, ['src/app.ts', 'src/planned.ts']);
+        assert.deepEqual((JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>).changed_files, ['src/app.ts']);
+        loadPostPreflightRulePack(repoRoot, taskId, preflightPath);
+        const compileResult = await seedBaselineCompileGatePass({
+            repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath, emitMetrics: false
+        });
+        assert.equal(compileResult.exitCode, 0);
+
+        // next-step names every planned file; only files changed against HEAD may count as remediation scope.
+        const restartResult = await runRestartReviewCycleCommand({
+            repoRoot, taskId, preflightPath, commandsPath, outputFiltersPath,
+            changedFiles: ['src/app.ts', 'src/planned.ts'], emitMetrics: false
+        });
+        assert.equal(restartResult.exitCode, 0, restartResult.outputLines.join('\n'));
+
+        const remediationArtifact = JSON.parse(fs.readFileSync(
+            path.join(getReviewsRoot(repoRoot), `${taskId}-review-remediation-cycle.json`),
+            'utf8'
+        )) as Record<string, unknown>;
+        const remediationScope = remediationArtifact.remediation_scope as Record<string, unknown>;
+        assert.notEqual(remediationScope.status, 'BLOCKED');
+        assert.deepEqual(remediationScope.current_changed_files, ['src/app.ts']);
+        assert.deepEqual(remediationScope.expanded_non_test_files, []);
+        assert.notEqual((remediationArtifact.remediation_fix_classification as Record<string, unknown>).scope_category,
+            'expanded_non_test_blocked');
+        assert.deepEqual((JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>).changed_files, ['src/app.ts']);
 
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });

@@ -609,7 +609,10 @@ export function getRemediationContractClassificationBindingViolations(
             && Array.isArray(delta.scope.optional_context_files)
             ? delta.scope
             : null;
-        if (deltaScope) {
+        // A DELTA review reads targets inside the classification's scope, so its contract carries that scope.
+        // A lane in FULL reviews its own current preflight scope, which the caller checks against the
+        // authenticated preflight; the origin lane's DELTA union (the baseline files too) does not bound it.
+        if (contract.mode === 'DELTA' && deltaScope) {
             const expectedFullScope = normalizeCanonicalPaths(deltaScope.full_review_scope);
             if (JSON.stringify(contract.full_review_scope) !== JSON.stringify(expectedFullScope)) {
                 violations.push(

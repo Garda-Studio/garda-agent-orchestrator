@@ -510,6 +510,7 @@ import {
     readFailedGateRecovery,
     readPostPreflightRulePackReadiness
 } from './next-step-preflight-recovery';
+import { readPersistedRemediationReviewContextRefusal } from '../../cli/commands/gate-flows/review-context/review-context-flow';
 import {
     readCurrentProtectedScopeBeforePreflight
 } from './next-step-protected-scope';
@@ -6029,7 +6030,7 @@ export function resolveNextStepDecisionRoute(
                     buildReviewContext: buildContextCommand
                 }
             });
-            return resolveContextPreparationLifecycleRoute({
+            const contextRoute = resolveContextPreparationLifecycleRoute({
                 contextReady: Boolean(state?.contextExists && state.contextCurrent && !restartAlreadyInvalidatedLane
                     && !(pinnedContextChanged && !state.receiptExists)),
                 reviewType,
@@ -6038,6 +6039,29 @@ export function resolveNextStepDecisionRoute(
                 preparationRoute,
                 buildReviewContextCommand: buildContextCommand
             });
+            if (contextRoute?.nextGate !== 'build-review-context' || !preflight) {
+                return contextRoute;
+            }
+            // Never offer a context build that its persisted remediation authority refuses: for the same state
+            // it fails again. A fresh coherent cycle rebuilds the classification and contexts instead.
+            const remediationAuthorityRefusal = readPersistedRemediationReviewContextRefusal({
+                repoRoot, taskId, reviewType, preflightPath, preflightPayload: preflight,
+                reviewContextPath: state?.contextPath || path.join(reviewsRoot, `${taskId}-${reviewType}-review-context.json`),
+                timelinePath: taskEventsPath
+            });
+            if (!remediationAuthorityRefusal) {
+                return contextRoute;
+            }
+            return {
+                status: 'BLOCKED',
+                nextGate: 'restart-coherent-cycle',
+                title: `Restart the coherent cycle: the '${reviewType}' review context cannot be built for this state.`,
+                reason: `build-review-context refuses the '${reviewType}' lane: ${remediationAuthorityRefusal} `
+                    + 'Running it again fails the same way until the authenticated remediation state changes. '
+                    + 'Restart the coherent cycle to rebuild classification and review contexts from the current workspace; '
+                    + 'if that is not wanted, report this refusal to the operator.',
+                commands: [buildCommand('Restart coherent cycle', startupEvidenceRestartCommand(reviewGateAlreadyPassed))]
+            };
         };
         const resolveDelegatedReadinessDecisionRoute = (): NextStepDecisionRoutePayload | null => {
             if (!state || !state.contextExists || !state.contextCurrent) {
