@@ -29,6 +29,7 @@
 
 - A quality-checklist case reference or `--selected-case` claim is accepted only when the cited file contains the case identifier, on every stack. Previously a passing run with the right selector could bind and observe a case cited from the wrong file, even a production file. The refusal names the pair and asks for the declaring file, with the case identifier as written there; the selector may stay the full runner ID. A pending checklist recorded before the update with such a pair asks for corrected answers through `quality-checklist`. Operator-approved recipe targets keep their declared binding.
 - Task-test selection no longer refuses a task whose changed files include literal brackets, such as a Next.js `[...nextauth]` route. The glob check now applies only to the selected test targets.
+- An operator-approved extra review cycle (`allow_one_more_cycle`) now survives the rework it was approved for. The preflight refresh and the first review-cycle restart after the approval belong to that cycle; a second restart, a failed non-test review, or task completion still ends it. Previously the required preflight or restart ended the approval before any reviewer could launch.
 
 - Init, reinit and update refresh Garda-owned rules from the current templates. Mixed command, structure and operating rules retain project sections and command bytes; uncertain legacy structures remain intact with update-report and doctor warnings. Replaced live copies are saved beside update reports, and rollback restores the prior rules.
 

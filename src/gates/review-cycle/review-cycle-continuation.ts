@@ -71,16 +71,34 @@ export interface ReviewCycleContinuationReviewPhase {
     pending_required_review_types: string[];
 }
 
-const EXPIRING_EVENT_TYPES = new Set([
+const TERMINAL_EVENT_TYPES = new Set([
     'TASK_DONE',
     'TASK_BLOCKED',
     'TASK_RESET',
     'TASK_DISCARDED',
-    'COHERENT_CYCLE_RESTARTED',
-    'REVIEW_CYCLE_RESTARTED',
-    'PREFLIGHT_CLASSIFIED',
     'COMPLETION_GATE_PASSED'
 ]);
+const CYCLE_RESTART_EVENT_TYPES = new Set(['COHERENT_CYCLE_RESTARTED', 'REVIEW_CYCLE_RESTARTED']);
+
+// The approval covers the rework it was given for and the one review cycle that rework opens. Preflight
+// refreshes and the first cycle restart after the approval are part of that cycle; a second restart starts
+// another cycle. Failed reviews and review counts expire the approval separately.
+function findExpiringEvent<T extends { sequence: number; event_type: string }>(timeline: T[], approvalSequence: number): T | undefined {
+    let restarts = 0;
+    return timeline.find((event) => {
+        if (event.sequence <= approvalSequence) {
+            return false;
+        }
+        if (TERMINAL_EVENT_TYPES.has(event.event_type)) {
+            return true;
+        }
+        if (CYCLE_RESTART_EVENT_TYPES.has(event.event_type)) {
+            restarts += 1;
+            return restarts > 1;
+        }
+        return false;
+    });
+}
 
 function asNonNegativeInteger(value: unknown): number | null {
     return typeof value === 'number' && Number.isInteger(value) && value >= 0
@@ -357,7 +375,7 @@ export function assessReviewCycleContinuationEvidence(params: {
         );
     }
 
-    const expiringEvent = timeline.find((event) => event.sequence > approvalEvent.sequence && EXPIRING_EVENT_TYPES.has(event.event_type));
+    const expiringEvent = findExpiringEvent(timeline, approvalEvent.sequence);
     if (expiringEvent) {
         return {
             status: 'EXPIRED',
