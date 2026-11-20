@@ -50,6 +50,7 @@ export interface ProjectMemoryCloseoutOptions {
     affectedMemoryFiles: readonly string[];
     violations: readonly string[];
     command: CloseoutRoutingCommand;
+    reviewHint?: () => string;
 }
 
 export interface CompletionCloseoutOptions {
@@ -89,6 +90,8 @@ export interface PostReviewCloseoutRouteState {
     projectMemoryAffectedMemoryFiles: readonly string[];
     projectMemoryViolations: readonly string[];
     projectMemoryCommand: string;
+    /** Review guidance that matches the suggested command; evaluated only on the project-memory route. */
+    projectMemoryReviewHint?: () => string;
     completionGatePassed: boolean;
     completionCommand: string;
 }
@@ -101,6 +104,7 @@ function buildProjectMemoryImpactRoute(options: PostReviewCloseoutRoutingOptions
     const staleDetails = options.projectMemory.violations.length > 0
         ? ` Violations: ${options.projectMemory.violations.join('; ')}`
         : '';
+    const reviewHint = options.projectMemory.reviewHint?.() ?? '';
     const affectedFiles = options.projectMemory.affectedMemoryFiles.length > 0
         ? ` Affected memory files: ${options.projectMemory.affectedMemoryFiles.join(', ')}.`
         : '';
@@ -110,7 +114,8 @@ function buildProjectMemoryImpactRoute(options: PostReviewCloseoutRoutingOptions
         title: 'Record project memory impact.',
         reason:
             `Project memory maintenance is enabled before final closeout (${options.projectMemory.visibleSummaryLine}). ` +
-            `Record current project-memory impact evidence after upstream validation and before completion.${affectedFiles}${staleDetails}`,
+            `Record current project-memory impact evidence after upstream validation and before completion.${affectedFiles}${staleDetails}`
+            + (reviewHint ? ` ${reviewHint}` : ''),
         commands: [options.projectMemory.command]
     };
 }
@@ -151,7 +156,8 @@ export function resolvePostReviewCloseoutRouteFromState(
             visibleSummaryLine: state.projectMemoryVisibleSummaryLine,
             affectedMemoryFiles: state.projectMemoryAffectedMemoryFiles,
             violations: state.projectMemoryViolations,
-            command: closeoutCommand('Run project memory impact gate', state.projectMemoryCommand)
+            command: closeoutCommand('Run project memory impact gate', state.projectMemoryCommand),
+            ...(state.projectMemoryReviewHint ? { reviewHint: state.projectMemoryReviewHint } : {})
         },
         completion: {
             completionGatePassed: state.completionGatePassed,

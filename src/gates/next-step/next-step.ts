@@ -511,6 +511,7 @@ import {
     readPostPreflightRulePackReadiness
 } from './next-step-preflight-recovery';
 import { readTimedOutIntermediateAttempt, resolveTimedOutIntermediateRoute } from './next-step-intermediate-timeout';
+import { buildProjectMemoryReviewHint } from '../project-memory-impact/project-memory-review-hint';
 import { readPersistedRemediationReviewContextRefusal } from '../../cli/commands/gate-flows/review-context/review-context-flow';
 import {
     readCurrentProtectedScopeBeforePreflight
@@ -6493,6 +6494,18 @@ export function resolveNextStepDecisionRoute(
             projectMemoryAffectedMemoryFiles: closeoutProjectMemoryEvidence.affected_memory_files,
             projectMemoryViolations: closeoutProjectMemoryEvidence.violations,
             projectMemoryCommand: buildProjectMemoryImpactCommand(cliPrefix, taskId, preflightCommandPath, readProjectMemorySummary()),
+            projectMemoryReviewHint: () => {
+                const projectMemory = readProjectMemorySummary();
+                // Only the suggested --confirm-updated command needs review guidance.
+                if (projectMemory.update_needed !== true || projectMemory.affected_memory_files.length === 0
+                    || projectMemory.command_update_inference_error) return '';
+                return buildProjectMemoryReviewHint({
+                    repoRoot,
+                    affectedMemoryFiles: projectMemory.affected_memory_files,
+                    updatedMemoryFiles: projectMemory.command_updated_memory_files,
+                    changedFiles: Array.isArray(preflight?.changed_files) ? preflight.changed_files.map(String) : []
+                });
+            },
             completionGatePassed: isGatePassed(summary, 'completion-gate'),
             completionCommand: buildCompletionGateCommand(repoRoot, cliPrefix, taskId, preflightCommandPath, taskModePath)
         }
