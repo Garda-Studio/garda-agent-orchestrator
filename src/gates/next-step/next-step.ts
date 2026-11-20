@@ -510,6 +510,7 @@ import {
     readFailedGateRecovery,
     readPostPreflightRulePackReadiness
 } from './next-step-preflight-recovery';
+import { readTimedOutIntermediateAttempt, resolveTimedOutIntermediateRoute } from './next-step-intermediate-timeout';
 import { readPersistedRemediationReviewContextRefusal } from '../../cli/commands/gate-flows/review-context/review-context-flow';
 import {
     readCurrentProtectedScopeBeforePreflight
@@ -5347,7 +5348,10 @@ export function resolveNextStepDecisionRoute(
         validationDecisionRoute
     );
     if (validationDecision) {
-        return buildDecisionRouteResult(validationDecision);
+        const withTimedOutAttempt = (route: NextStepDecisionRoutePayload): NextStepDecisionRoutePayload => resolveTimedOutIntermediateRoute({
+            route, readAttempt: () => readTimedOutIntermediateAttempt(repoRoot, taskId), cliPrefix, taskId, preflightCommandPath
+        });
+        return buildDecisionRouteResult(withTimedOutAttempt(validationDecision));
     }
 
     const reviewBoundaryDecisionRoute = resolveFirstActiveTaskLifecycleGate(
