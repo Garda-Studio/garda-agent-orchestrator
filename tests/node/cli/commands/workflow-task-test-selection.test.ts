@@ -331,7 +331,7 @@ test('a module command is task-scoped, runs in the gate, and expires when change
             assert.equal(selectionRoute.next_gate, 'task-test-selection', JSON.stringify(selectionRoute));
             assert.match(selectionRoute.commands[0].command, /workflow set.*--task-id.*--focused-required-test-path/u);
             assert.ok(!selectionRoute.commands[0].command.includes(f.config.full_suite_validation.command));
-            assert.ok(selectionRoute.reason.includes(f.config.full_suite_validation.command));
+            assert.ok(!selectionRoute.reason.includes(f.config.full_suite_validation.command), "the shared command is not this task's selection");
             assert.ok(selectionRoute.commands[0].command.includes(target));
             const command = 'backend/mvnw.cmd -f backend/pom.xml -pl application -am -Dtest=PartnerIsolationPostgresIntegrationTest verify';
             const reason = `${TASK_ID} verifies partner isolation behavior`;

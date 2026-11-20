@@ -3193,17 +3193,21 @@ export function resolveNextStepDecisionRoute(
         : fullSuiteNotRequiredForZeroDiffNoReviewableScope
             ? true
             : fullSuiteLifecyclePassArtifactAccepted || fullSuiteWarningOnlyContinuationAccepted;
+    // The shared workflow-config command can be another active task's selection: until this task has a current
+    // selection, the navigator names no command to run and routes to the task test selection instead.
+    const taskTestSelectionCurrent = taskFullSuite.selection.status === 'current';
     const fullSuiteSummary: NextStepFullSuiteSummary = {
         enabled: fullSuiteConfig.enabled,
-        command: fullSuiteConfig.command,
+        command: taskTestSelectionCurrent ? fullSuiteConfig.command : '',
         placement: fullSuiteConfig.placement,
         config_path: toRepoDisplayPath(repoRoot, resolveWorkflowConfigPath(repoRoot)),
-        config_source: taskFullSuite.selection.status === 'current' ? 'task_test_selection' : 'project_command_reference',
-        recommended_timeout_seconds: fullSuiteTimeoutForecast?.recommended_timeout_seconds ?? null,
-        timeout_forecast_note: fullSuiteTimeoutForecastLine,
-        performance_guidance_note: formatFullSuitePerformanceGuidance(fullSuiteConfig.command),
-        note: (taskFullSuite.selection.status !== 'current'
-            ? 'Project command reference only; this is not the agent\'s task test selection. ' : '')
+        config_source: taskTestSelectionCurrent ? 'task_test_selection' : 'project_command_reference',
+        recommended_timeout_seconds: taskTestSelectionCurrent ? fullSuiteTimeoutForecast?.recommended_timeout_seconds ?? null : null,
+        timeout_forecast_note: taskTestSelectionCurrent ? fullSuiteTimeoutForecastLine : null,
+        performance_guidance_note: taskTestSelectionCurrent ? formatFullSuitePerformanceGuidance(fullSuiteConfig.command) : null,
+        note: (!taskTestSelectionCurrent
+            ? 'No task test selection is current for this task; select this task\'s tests through the task-test-selection route. '
+                + 'The shared workflow-config command is not shown: it may belong to another task. ' : '')
             + (fullSuiteConfig.enabled && fullSuiteNotRequiredForDocsOnly
             ? 'Task test validation is enabled, but this docs-only scope only requires a NOT_REQUIRED artifact.'
             : fullSuiteConfig.enabled && fullSuiteNotRequiredForZeroDiffNoReviewableScope
@@ -5084,6 +5088,7 @@ export function resolveNextStepDecisionRoute(
     const recordedFailureRecheck = preflight && classifiedPreflightSha256 === preflightSha256
         && isPlainRecord(preflight.triggers) && preflight.triggers.recorded_failure_recheck === true
         ? readPreflightRecordedFailureRecheck(preflight) : null;
+    const configuredTaskTestCommand = loadFullSuiteValidationConfig(repoRoot).command;
     const selectionRouteOptions = {
         testSelectionViolations: taskFullSuite.selection.status === 'stale'
             ? [taskFullSuite.selection.reason || STALE_TASK_TEST_SELECTION] : taskFullSuite.selection.status === 'missing'
@@ -5091,11 +5096,12 @@ export function resolveNextStepDecisionRoute(
         testSelectionCommand: buildTaskTestSelectionCommand(cliPrefix, taskId,
             [...new Set([...changedTests, ...taskFullSuite.selection.targets, ...(recordedFailureRecheck?.targets ?? [])])],
             requireSelectionConfirmation, recordedFailureRecheck?.command),
-        testSelectionReferenceCommand: loadFullSuiteValidationConfig(repoRoot).command,
+        // Printed as a reference only while this task's own selection is current; otherwise it may be another task's.
+        ...(taskTestSelectionCurrent ? { testSelectionReferenceCommand: configuredTaskTestCommand } : {}),
         testSelectionRequiresConfirmation: requireSelectionConfirmation
     };
-    const selectedProjectCommand = taskFullSuite.selection.status === 'current' && changedTests.length > 0
-        && taskFullSuite.selection.command === selectionRouteOptions.testSelectionReferenceCommand;
+    const selectedProjectCommand = taskTestSelectionCurrent && changedTests.length > 0
+        && taskFullSuite.selection.command === configuredTaskTestCommand;
     const fullSuiteRepairTaskCommand =
         `${cliPrefix} gate materialize-full-suite-repair-task --task-id "${taskId}" --preflight-path "${preflightCommandPath}" --full-suite-artifact-path "${toRepoDisplayPath(repoRoot, readinessArtifacts.paths.fullSuiteValidationPath)}" --repo-root "."`;
     const failureArtifact = readinessArtifacts.fullSuiteValidation;
@@ -5115,7 +5121,7 @@ export function resolveNextStepDecisionRoute(
     // a task selection. Once narrowed, a failure of the selected task tests needs normal repair.
     const broadFailure = failureArtifact?.status === 'FAILED' && fullSuiteCurrentArtifactMatchesCycleAndConfig
         && !fullSuiteTimeoutRepairTaskMaterialized
-        && (failureArtifact.command === selectionRouteOptions.testSelectionReferenceCommand
+        && (failureArtifact.command === configuredTaskTestCommand
             || (!recordedFailures.length && (isBlockingOutOfScopeFullSuiteFailure(failureArtifact)
                 || failureArtifact.out_of_scope_failure_detected === true)));
     const outOfScopeFailure = pendingFailureFollowUp || broadFailure
@@ -5128,7 +5134,7 @@ export function resolveNextStepDecisionRoute(
                 [...new Set([...changedTests, ...taskFullSuite.selection.targets])],
                 requireSelectionConfirmation) } : {}),
             followUpCommand,
-            referenceCommand: selectionRouteOptions.testSelectionReferenceCommand,
+            referenceCommand: configuredTaskTestCommand,
             failedCommand: typeof failureArtifact?.command === 'string' ? failureArtifact.command : undefined,
             ...(restoredOutOfScopeRepair ? { restoredRepairValidationCommand: fullSuiteCommand } : {}),
             widenScopeCommand: buildEnterTaskModeCommand(repoRoot, cliPrefix, taskId, taskEntry,

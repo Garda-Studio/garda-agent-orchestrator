@@ -899,7 +899,8 @@ describe('gates/next-step quality checklist routing', () => {
         assert.equal(result.status, 'BLOCKED');
         assert.equal(result.next_gate, 'next-step-effect', result.reason);
         assert.equal(result.full_suite_validation.config_source, 'project_command_reference');
-        assert.match(result.full_suite_validation.note, /reference only.*not the agent's task test selection/iu);
+        assert.match(result.full_suite_validation.note, /No task test selection is current for this task.*not shown/iu);
+        assert.equal(result.full_suite_validation.command, '');
         assert.ok(result.commands.every(command => command.command !== result.full_suite_validation.command));
         const configs = ['profiles.json', 'paths.json', 'isolation-mode.json', 'package.json', 'review-capabilities.json', 'workflow-config.json'];
         for (const name of configs) {

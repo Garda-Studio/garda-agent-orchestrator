@@ -106,7 +106,10 @@ describe('cli/commands/gates next-step', () => {
             assert.equal(payload.next_gate, 'enter-task-mode');
             const fullSuite = payload.full_suite_validation as Record<string, unknown>;
             assert.equal(fullSuite.enabled, true);
-            assert.equal(fullSuite.command, 'npm test');
+            // Before this task selects its tests, the shared command may belong to another task and is not shown.
+            assert.equal(fullSuite.command, '');
+            assert.equal(fullSuite.config_source, 'project_command_reference');
+            assert.ok(!result.stdout.includes('npm test'));
         } finally {
             fs.rmSync(repoRoot, { recursive: true, force: true });
         }

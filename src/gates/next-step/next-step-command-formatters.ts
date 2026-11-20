@@ -305,7 +305,9 @@ export function formatNextStepText(result: NextStepResult): string {
     if (result.full_suite_validation.config_source === 'unavailable_workflow_config') {
         lines.push(`TaskTestValidation: unavailable; ${result.full_suite_validation.note}`);
     } else {
-        lines.push(`TaskTestValidation: enabled=${result.full_suite_validation.enabled}; placement=${result.full_suite_validation.placement}; command="${result.full_suite_validation.command}"; config=${result.full_suite_validation.config_path}`);
+        const taskTestCommand = result.full_suite_validation.config_source === 'project_command_reference'
+            ? 'not selected for this task (select task tests first)' : `"${result.full_suite_validation.command}"`;
+        lines.push(`TaskTestValidation: enabled=${result.full_suite_validation.enabled}; placement=${result.full_suite_validation.placement}; command=${taskTestCommand}; config=${result.full_suite_validation.config_path}`);
     }
     if (result.full_suite_validation.performance_guidance_note) {
         lines.push(`TaskTestPerformance: ${result.full_suite_validation.performance_guidance_note}`);

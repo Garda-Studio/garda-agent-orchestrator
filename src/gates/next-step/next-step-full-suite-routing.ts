@@ -85,8 +85,9 @@ export interface NextStepFullSuiteValidationRoutingOptions {
 export const TASK_TEST_SELECTION_GUIDANCE =
     'Choose the tests that verify this task\'s changes and acceptance criteria; the selection applies to this task only. '
     + 'Supply a command that runs only this task\'s tests and relevant regressions. Every changed test and every target carried from a failed selection must run. '
-    + 'For opaque entrypoints declare target and helper/data mappings with --task-test-plan (JSON or @file). Several literal commands may be joined by &&; each needs bound targets. '
-    + 'Use the configured project command only as a reference to narrow from. ';
+    + 'For opaque entrypoints declare target and helper/data mappings with --task-test-plan (JSON or @file). Several literal commands may be joined by &&; each needs bound targets. ';
+
+const REFERENCE_COMMAND_GUIDANCE = 'Use the configured project command only as a reference to narrow from. ';
 
 export function resolveNextStepFullSuiteValidationRoute(
     options: NextStepFullSuiteValidationRoutingOptions
@@ -167,7 +168,7 @@ export function resolveOutOfScopeFullSuiteRoute(
         reason: `Failed command: ${redactSecretText(failure.failedCommand || 'see the task test artifact')}. Attributed tests (optional): ${failure.refs.join(', ') || 'not attributed'}. `
             + (failure.referenceCommand ? `Configured project command (reference to narrow from): ${redactSecretText(failure.referenceCommand)}. ` : '')
             + 'Narrow your selection to your task’s tests and relevant regressions. The entire failed run is recorded in the grouped follow-up task with its command and authenticated task test artifact; no per-test attribution or rerun of the broad command is required. Carried regression targets and current changed tests must remain selected. '
-            + TASK_TEST_SELECTION_GUIDANCE
+            + TASK_TEST_SELECTION_GUIDANCE + (failure.referenceCommand ? REFERENCE_COMMAND_GUIDANCE : '')
             + 'After the narrowed selection is accepted, materialize the recorded failure follow-up. '
             + 'For an alternative repair handoff: Declare one meaningful linked repair task in TASK.md for the task-owned failure, with independent Repair scope paths; '
             + 'declare more only when the repairs are independent. Garda-instructed repair rows are approved work: create them without asking the operator. '
@@ -194,7 +195,7 @@ export function resolveTestSelectionRoute(options: Pick<NextStepFullSuiteValidat
             + (options.testSelectionReferenceCommand ? `Configured project command (reference to narrow from): ${redactSecretText(options.testSelectionReferenceCommand)}. ` : '')
             + (options.testSelectionRequiresConfirmation
                 ? 'Obtain genuine operator confirmation and use its fresh timestamp before running the command. ' : '')
-            + TASK_TEST_SELECTION_GUIDANCE,
+            + TASK_TEST_SELECTION_GUIDANCE + (options.testSelectionReferenceCommand ? REFERENCE_COMMAND_GUIDANCE : ''),
         commands: [buildCommand('Select current task tests', options.testSelectionCommand)] };
 }
 

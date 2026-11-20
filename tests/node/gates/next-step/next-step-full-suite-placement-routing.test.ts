@@ -1912,6 +1912,30 @@ describe('gates/next-step', () => {
 
 
 
+    it('does not print the shared test command left by another task before this task selects its tests', () => {
+        const repoRoot = makeTempRepo();
+        const otherTaskCommand = 'node scripts/run-tests.cjs tests/other-task-only.test.ts';
+        writeAfterCompileFullSuiteWorkflowConfig(repoRoot, otherTaskCommand);
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS, code: true, test: true }, { reviewPolicyMode: 'parallel_all' });
+        seedCompilePassEvidence(repoRoot, TASK_ID, undefined, { testSelection: false });
+
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        const text = formatNextStepText(result);
+
+        assert.equal(result.next_gate, 'task-test-selection', result.reason);
+        assert.equal(result.commands.length, 1);
+        assert.ok(result.commands[0].command.includes('workflow set --task-test-command'));
+        assert.equal(result.full_suite_validation.config_source, 'project_command_reference');
+        assert.equal(result.full_suite_validation.command, '');
+        assert.equal(result.full_suite_validation.performance_guidance_note, null);
+        assert.equal(result.full_suite_validation.timeout_forecast_note, null);
+        assert.ok(text.includes('command=not selected for this task (select task tests first)'), text);
+        assert.ok(!text.includes(otherTaskCommand), text);
+        assert.ok(!JSON.stringify(result).includes(otherTaskCommand));
+        assert.ok(!result.reason.includes('reference to narrow from'), result.reason);
+    });
+
     it('surfaces recent full-suite duration timeout guidance before running the suite', () => {
 
         const repoRoot = makeTempRepo();
