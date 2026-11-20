@@ -69,6 +69,8 @@ export interface NextStepFullSuiteValidationRoutingOptions {
     testSelectionCommand: string;
     testSelectionRequiresConfirmation: boolean;
     testSelectionReferenceCommand?: string;
+    /** The selection command re-confirms this task's previous selection, which still covers every changed test. */
+    testSelectionReconfirmsPrevious?: boolean;
     /** Offer a fresh selection for a project-wide command or after a failed opaque selection. */
     testSelectionReselectCommand?: string;
     outOfScopeFailure?: { refs: readonly string[]; repairCommand: string; narrowCommand?: string; widenScopeCommand: string; restoredRepairValidationCommand?: string; followUpCommand?: string; referenceCommand?: string; failedCommand?: string } | null;
@@ -184,14 +186,18 @@ export function resolveOutOfScopeFullSuiteRoute(
 }
 
 export function resolveTestSelectionRoute(options: Pick<NextStepFullSuiteValidationRoutingOptions,
-    'testSelectionViolations' | 'testSelectionCommand' | 'testSelectionRequiresConfirmation' | 'testSelectionReferenceCommand'>):
+    'testSelectionViolations' | 'testSelectionCommand' | 'testSelectionRequiresConfirmation' | 'testSelectionReferenceCommand'
+    | 'testSelectionReconfirmsPrevious'>):
     (NextStepFullSuiteValidationRoute & { status: 'BLOCKED'; nextGate: 'task-test-selection' }) | null {
     if (!options.testSelectionViolations?.length) return null;
     return { status: 'BLOCKED', nextGate: 'task-test-selection',
         title: 'Select tests for the implemented task before running validation.',
         reason: options.testSelectionViolations.join(' ') + ' Select your own task\'s tests with this command; '
             + 'do not manually change the project-wide test command. The selection is bound to this task and its current evidence. '
-            + 'Changed test files and carried regression targets are prefilled. Replace the command placeholder with your task-only test command and supply the reason. '
+            + (options.testSelectionReconfirmsPrevious
+                ? 'This task\'s previous selection still covers every changed test: the command re-confirms its test command, targets and reason '
+                    + 'for the current preflight as a new audited selection. Change them first if the task\'s tests changed. '
+                : 'Changed test files and carried regression targets are prefilled. Replace the command placeholder with your task-only test command and supply the reason. ')
             + (options.testSelectionReferenceCommand ? `Configured project command (reference to narrow from): ${redactSecretText(options.testSelectionReferenceCommand)}. ` : '')
             + (options.testSelectionRequiresConfirmation
                 ? 'Obtain genuine operator confirmation and use its fresh timestamp before running the command. ' : '')
@@ -201,14 +207,15 @@ export function resolveTestSelectionRoute(options: Pick<NextStepFullSuiteValidat
 
 export function buildTaskTestSelectionCommand(
     cliPrefix: string, taskId: string, changedTests: readonly string[], requireConfirmation: boolean,
-    recordedCommand?: string
+    recordedCommand?: string, previousSelection?: { command: string; reason: string }
 ): string {
+    const command = recordedCommand ?? previousSelection?.command;
     const parts = [
         `${cliPrefix} workflow set`,
-        `--task-test-command ${quoteCommandValue(recordedCommand ?? '<command that runs only this task\'s tests and required regressions>')}`,
+        `--task-test-command ${quoteCommandValue(command ?? '<command that runs only this task\'s tests and required regressions>')}`,
         `--task-id ${quoteCommandValue(taskId)}`,
         `--reason ${quoteCommandValue(recordedCommand ? `${taskId} verifies the authenticated original failing test command.`
-            : `${taskId} verifies <task behavior and regression relationships>`)}`,
+            : previousSelection?.reason ?? `${taskId} verifies <task behavior and regression relationships>`)}`,
         ...changedTests.map(file => `--focused-required-test-path ${quoteCommandValue(file)}`)
     ];
     if (requireConfirmation) parts.push('--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp of operator approval>"');

@@ -179,6 +179,36 @@ test('a cold selection reader hydrates native planned visibility before retainin
     } finally { f.cleanup(); }
 });
 
+test('an expired selection that still covers the changed tests is offered for one-step re-confirmation', async () => {
+    const f = fixture({ disableQuality: true, afterCompile: true });
+    try {
+        const reason = `${TASK_ID} ${TARGET} covers ${SOURCE} behavior`;
+        select(f.root, { reason });
+        // A remediation edit after review changes the selected target; the refreshed preflight expires the selection.
+        fs.appendFileSync(path.join(f.root, TARGET), '// remediation edit after review\n');
+        const preflightPath = classifyCurrent(f);
+        const expired = loadTaskFullSuiteConfig(f.root, TASK_ID).selection;
+        assert.equal(expired.status, 'stale');
+        assert.equal(expired.command, null, 'an expired selection is never reused silently');
+        assert.equal(expired.previousSelectionReason, reason);
+        assert.equal(capture(() => loadPostPreflightRulePack(f.root, TASK_ID, preflightPath)).exitCode, 0);
+        const compile = await runCompileGateCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath,
+            compileNotApplicableReason: 'The JavaScript fixture has no separate compile phase.', emitMetrics: false });
+        assert.equal(compile.exitCode, 0, compile.outputLines.join('\n'));
+
+        const route = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
+        assert.equal(route.next_gate, 'task-test-selection', JSON.stringify(route));
+        assert.ok(route.commands[0].command.includes(`--task-test-command "node --test ${TARGET}"`), route.commands[0].command);
+        assert.ok(route.commands[0].command.includes(`--reason "${reason}"`), route.commands[0].command);
+        assert.ok(route.commands[0].command.includes(`--focused-required-test-path "${TARGET}"`));
+        assert.match(route.reason, /previous selection still covers every changed test/u);
+
+        // Running the offered values records a new audited selection for the current preflight.
+        assert.ok(select(f.root, { reason })?.action === 'set');
+        assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current');
+    } finally { f.cleanup(); }
+});
+
 test('product targets are refused as tests while unknown-stack test targets remain selectable', () => {
     const f = fixture();
     try {

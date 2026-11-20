@@ -528,6 +528,8 @@ export interface CurrentTaskTestSelection {
     reason?: string;
     /** Authenticated decision for recording an already-finished review of this exact preflight. */
     reviewedPreflight?: { sha256: string; command: string; targets: string[]; plan?: TaskValidationPlan; legacyPlan?: TaskValidationPlan };
+    /** The authenticated reason of that earlier selection, offered for an explicit re-confirmation only. */
+    previousSelectionReason?: string;
 }
 
 function projectLegacyPlan(authority: TaskTestSelectionAuthority): TaskValidationPlan {
@@ -722,6 +724,7 @@ function captureTaskTestSelectionAuthority(roots: WorkflowCommandRoots, taskId: 
             // completed reviewer saw. Keep its signed preflight pin without additional filesystem reads.
             stale.reviewedPreflight = { sha256: authority.preflight_sha256, command: authority.command, targets: [...stale.targets],
                 ...(authority.validation_plan ? { plan: authority.validation_plan } : { legacyPlan: projectLegacyPlan(authority) }) };
+            if (typeof authority.reason === 'string' && authority.reason.trim()) stale.previousSelectionReason = authority.reason;
             return { selection: stale, authority };
         });
     } catch (error) { return { selection: { status: 'stale', command: null, targets: staleTargets,

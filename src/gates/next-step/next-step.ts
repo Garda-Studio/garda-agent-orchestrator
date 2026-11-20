@@ -5092,13 +5092,21 @@ export function resolveNextStepDecisionRoute(
         && isPlainRecord(preflight.triggers) && preflight.triggers.recorded_failure_recheck === true
         ? readPreflightRecordedFailureRecheck(preflight) : null;
     const configuredTaskTestCommand = loadFullSuiteValidationConfig(repoRoot).command;
+    // The selection is bound to its preflight and target bytes, so a restart's refresh expires it. When this task's
+    // earlier authenticated selection still covers every changed test, offer it for an explicit re-confirmation.
+    const previousSelection = taskFullSuite.selection.status === 'stale' && !recordedFailureRecheck
+        ? taskFullSuite.selection.reviewedPreflight ?? null : null;
+    const reconfirmedSelection = previousSelection && taskFullSuite.selection.previousSelectionReason
+        && changedTests.every((changedTest) => previousSelection.targets.includes(changedTest))
+        ? { command: previousSelection.command, reason: taskFullSuite.selection.previousSelectionReason } : null;
     const selectionRouteOptions = {
         testSelectionViolations: taskFullSuite.selection.status === 'stale'
             ? [taskFullSuite.selection.reason || STALE_TASK_TEST_SELECTION] : taskFullSuite.selection.status === 'missing'
                 ? [MISSING_TASK_TEST_SELECTION] : formatFullSuiteTestSelectionViolations(excludedTests),
         testSelectionCommand: buildTaskTestSelectionCommand(cliPrefix, taskId,
             [...new Set([...changedTests, ...taskFullSuite.selection.targets, ...(recordedFailureRecheck?.targets ?? [])])],
-            requireSelectionConfirmation, recordedFailureRecheck?.command),
+            requireSelectionConfirmation, recordedFailureRecheck?.command, reconfirmedSelection ?? undefined),
+        ...(reconfirmedSelection ? { testSelectionReconfirmsPrevious: true } : {}),
         // Printed as a reference only while this task's own selection is current; otherwise it may be another task's.
         ...(taskTestSelectionCurrent ? { testSelectionReferenceCommand: configuredTaskTestCommand } : {}),
         testSelectionRequiresConfirmation: requireSelectionConfirmation
