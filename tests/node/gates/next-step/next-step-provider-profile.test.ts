@@ -484,6 +484,34 @@ describe('gates/next-step provider and profile output', () => {
         assert.ok(!result.commands[0].command.includes('<'));
     });
 
+    it('detects Claude Code despite a global CODEX_HOME config variable', () => {
+        const repoRoot = makeTempRepo();
+        const result = withProviderEnv({ CLAUDECODE: '1', CODEX_HOME: 'C:\Users\operator\.codex' }, () => (
+            resolveNextStep({ taskId: TASK_ID, repoRoot })
+        ));
+
+        assert.equal(result.next_gate, 'enter-task-mode');
+        assert.ok(result.commands[0].command.includes('--provider "Claude"'), result.commands[0].command);
+        assert.ok(!result.commands[0].command.includes('--provider "Codex"'));
+    });
+
+    it('asks the agent to name its provider when session markers of several providers are present', () => {
+        const repoRoot = makeTempRepo();
+        const result = withProviderEnv({ CLAUDECODE: '1', CODEX_THREAD_ID: 'thread-1' }, () => (
+            resolveNextStep({ taskId: TASK_ID, repoRoot })
+        ));
+        const expectedProviderReference = usesPowerShellEnvironmentSyntax()
+            ? '--provider "$env:GARDA_EXECUTION_PROVIDER"'
+            : '--provider "$GARDA_EXECUTION_PROVIDER"';
+
+        assert.equal(result.next_gate, 'enter-task-mode');
+        assert.ok(result.commands[0].command.includes(expectedProviderReference), result.commands[0].command);
+        assert.ok(result.reason.includes('several providers are present (Claude, Codex)'), result.reason);
+        assert.ok(result.reason.includes('Pass your own execution provider at entry'), result.reason);
+        assert.ok(!result.commands[0].command.includes('--provider "Claude"'));
+        assert.ok(!result.commands[0].command.includes('--provider "Codex"'));
+    });
+
     it('prints provider environment syntax for the shell that will run the command', () => {
         assert.equal(usesPowerShellEnvironmentSyntax({}, 'win32'), true);
         assert.equal(usesPowerShellEnvironmentSyntax({ MSYSTEM: 'MINGW64' }, 'win32'), false);

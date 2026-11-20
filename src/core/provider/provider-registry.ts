@@ -18,10 +18,13 @@ export interface ReviewOutputCorrectionProviderCapabilities {
 }
 
 export interface ProviderEnvironmentDetection {
-    /** Environment variables that identify this runtime provider when set. */
+    /** Session markers: variables the provider sets in the shells its agent runs. Only these identify the runtime. */
     readonly markers: readonly string[];
-    /** Lower numbers are checked first when several provider markers are present. */
-    readonly priority: number;
+    /**
+     * Host markers: config-path or IDE variables that can be set globally or in any terminal (for example
+     * `CODEX_HOME`). They never identify the runtime provider; they still mark a possible agent shell.
+     */
+    readonly hostMarkers?: readonly string[];
 }
 
 export interface ProviderEntry {
@@ -116,7 +119,10 @@ function validateProviderEntries(entries: readonly ProviderEntry[]): void {
             aliasOwners.set(normalizedAlias, entry.id);
         }
 
-        for (const marker of entry.environmentDetection?.markers || []) {
+        for (const marker of [
+            ...entry.environmentDetection?.markers || [],
+            ...entry.environmentDetection?.hostMarkers || []
+        ]) {
             const normalizedMarker = String(marker || '').trim().toUpperCase();
             if (!normalizedMarker) {
                 throw new Error(`Provider '${entry.id}' has an empty environment detection marker.`);
@@ -188,9 +194,10 @@ const PROVIDER_ENTRIES: readonly ProviderEntry[] = deepFreeze([
         delegatedReviewerLaunchInstruction: 'launch clean-context reviewers via Agent tool (`fork_context=false`).',
         bridge: null,
         environmentDetection: {
-            // CLAUDECODE=1 is set in every Claude Code agent shell; the SSE port exists only with an attached IDE.
-            markers: ['CLAUDECODE', 'CLAUDE_CODE_SSE_PORT'],
-            priority: 40
+            // CLAUDECODE=1 is set in every Claude Code agent shell. The IDE extension exports the SSE port to
+            // every integrated terminal, so it does not identify a Claude Code session.
+            markers: ['CLAUDECODE'],
+            hostMarkers: ['CLAUDE_CODE_SSE_PORT']
         },
         aliases: ['claude', 'claude.md']
     },
@@ -207,8 +214,9 @@ const PROVIDER_ENTRIES: readonly ProviderEntry[] = deepFreeze([
         },
         bridge: null,
         environmentDetection: {
-            markers: ['CODEX_THREAD_ID', 'CODEX_HOME'],
-            priority: 30
+            // CODEX_HOME only points at the Codex config directory and is often a global user variable.
+            markers: ['CODEX_THREAD_ID'],
+            hostMarkers: ['CODEX_HOME']
         },
         aliases: ['codex', 'agents', 'agents.md']
     },
@@ -221,8 +229,7 @@ const PROVIDER_ENTRIES: readonly ProviderEntry[] = deepFreeze([
         delegatedReviewerLaunchInstruction: 'launch clean-context reviewers via delegated reviewer sub-agents with isolated context.',
         bridge: null,
         environmentDetection: {
-            markers: ['CURSOR_TRACE_ID', 'CURSOR_AGENT'],
-            priority: 50
+            markers: ['CURSOR_TRACE_ID', 'CURSOR_AGENT']
         },
         aliases: ['cursor']
     },
@@ -258,8 +265,7 @@ const PROVIDER_ENTRIES: readonly ProviderEntry[] = deepFreeze([
         bridge: null,
         environmentDetection: {
             // Gemini CLI sets GEMINI_CLI=1 in the shells it runs.
-            markers: ['GEMINI_CLI'],
-            priority: 45
+            markers: ['GEMINI_CLI']
         },
         aliases: ['gemini', 'gemini.md']
     },
@@ -272,8 +278,7 @@ const PROVIDER_ENTRIES: readonly ProviderEntry[] = deepFreeze([
         delegatedReviewerLaunchInstruction: 'launch clean-context reviewers via delegated reviewer sub-agents with isolated context.',
         bridge: null,
         environmentDetection: {
-            markers: ['QWEN_CODE'],
-            priority: 20
+            markers: ['QWEN_CODE']
         },
         aliases: ['qwen', 'qwen.md']
     },
@@ -294,8 +299,7 @@ const PROVIDER_ENTRIES: readonly ProviderEntry[] = deepFreeze([
             selfReferenceRequirement: 'none'
         },
         environmentDetection: {
-            markers: COPILOT_PROVIDER_ENV_KEYS,
-            priority: 10
+            markers: COPILOT_PROVIDER_ENV_KEYS
         },
         aliases: [
             'githubcopilot',
@@ -452,10 +456,14 @@ export function formatProviderIdList(separator = ', '): string {
     return getProviderIds().join(separator);
 }
 
+/** Every provider environment marker, session and host markers alike (agent-shell guards use the full list). */
 export function getProviderEnvironmentDetectionMarkers(): readonly string[] {
     const markers = new Set<string>();
     for (const entry of PROVIDER_ENTRIES) {
-        for (const marker of entry.environmentDetection?.markers || []) {
+        for (const marker of [
+            ...entry.environmentDetection?.markers || [],
+            ...entry.environmentDetection?.hostMarkers || []
+        ]) {
             markers.add(marker);
         }
     }
@@ -466,26 +474,42 @@ export function getProviderRuntimeEnvironmentKeys(): readonly string[] {
     return Object.freeze(['GARDA_EXECUTION_PROVIDER', ...getProviderEnvironmentDetectionMarkers()]);
 }
 
+export type ProviderEnvironmentDetectionSource = 'explicit' | 'session_marker' | 'ambiguous' | 'none';
+
+export interface ProviderEnvironmentDetectionResult {
+    /** Detected provider id, or null when nothing or more than one provider was detected. */
+    readonly provider: string | null;
+    readonly source: ProviderEnvironmentDetectionSource;
+    /** Providers whose session markers are present (several when ambiguous). */
+    readonly candidates: readonly string[];
+}
+
+/**
+ * Detects the runtime provider without guessing: `GARDA_EXECUTION_PROVIDER` is the explicit override;
+ * otherwise exactly one provider's session markers must be present. Host markers never count, and markers
+ * of several providers leave the provider undetected so the agent names its own provider at entry.
+ */
+export function detectProviderFromEnvironment(
+    env: NodeJS.ProcessEnv = process.env
+): ProviderEnvironmentDetectionResult {
+    const explicitProvider = normalizeProviderId(env.GARDA_EXECUTION_PROVIDER);
+    if (explicitProvider) {
+        return Object.freeze({ provider: explicitProvider, source: 'explicit', candidates: Object.freeze([explicitProvider]) });
+    }
+
+    const candidates = Object.freeze(PROVIDER_ENTRIES
+        .filter((entry) => entry.environmentDetection?.markers.some((key) => env[key]))
+        .map((entry) => entry.id));
+    if (candidates.length === 1) {
+        return Object.freeze({ provider: candidates[0], source: 'session_marker', candidates });
+    }
+    return Object.freeze({ provider: null, source: candidates.length > 1 ? 'ambiguous' : 'none', candidates });
+}
+
 export function resolveProviderFromEnvironment(
     env: NodeJS.ProcessEnv = process.env
 ): string | null {
-    const explicitProvider = normalizeProviderId(env.GARDA_EXECUTION_PROVIDER);
-    if (explicitProvider) {
-        return explicitProvider;
-    }
-
-    const candidates = PROVIDER_ENTRIES
-        .filter((entry) => entry.environmentDetection)
-        .sort((left, right) => (
-            left.environmentDetection!.priority - right.environmentDetection!.priority
-        ));
-
-    for (const entry of candidates) {
-        if (entry.environmentDetection!.markers.some((key) => env[key])) {
-            return entry.id;
-        }
-    }
-    return null;
+    return detectProviderFromEnvironment(env).provider;
 }
 
 /** Map: provider id → entrypoint file. */

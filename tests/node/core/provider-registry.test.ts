@@ -24,6 +24,8 @@ import {
     getRequiredReviewSkillBridgeHostEntry,
     normalizeProviderId,
     resolveProviderFromEnvironment,
+    detectProviderFromEnvironment,
+    getProviderEnvironmentDetectionMarkers,
     getReviewSkillBridgeHostEntry,
     getReviewerCapabilityTier,
     formatProviderIdList
@@ -188,6 +190,30 @@ describe('provider-registry: internal consistency', () => {
         );
         assert.strictEqual(resolveProviderFromEnvironment({ CURSOR_AGENT: '1' }), 'Cursor');
         assert.strictEqual(resolveProviderFromEnvironment({}), null);
+    });
+
+    it('ignores config-path host markers such as a global CODEX_HOME when detecting the runtime provider', () => {
+        const globalCodexHome = 'C:\Users\operator\.codex';
+        assert.strictEqual(resolveProviderFromEnvironment({ CLAUDECODE: '1', CODEX_HOME: globalCodexHome }), 'Claude');
+        assert.strictEqual(resolveProviderFromEnvironment({ CODEX_HOME: globalCodexHome }), null);
+        assert.strictEqual(resolveProviderFromEnvironment({ CLAUDE_CODE_SSE_PORT: '1' }), null);
+        assert.strictEqual(resolveProviderFromEnvironment({ CODEX_THREAD_ID: 't-1', CLAUDE_CODE_SSE_PORT: '1' }), 'Codex');
+        // Agent-shell guards keep host markers: they still mark a possible agent shell.
+        for (const marker of ['CODEX_HOME', 'CLAUDE_CODE_SSE_PORT', 'CODEX_THREAD_ID', 'CLAUDECODE']) {
+            assert.ok(getProviderEnvironmentDetectionMarkers().includes(marker), marker);
+        }
+    });
+
+    it('does not guess when session markers of several providers are present', () => {
+        assert.deepStrictEqual(detectProviderFromEnvironment({ CLAUDECODE: '1', CODEX_THREAD_ID: 't-1' }), {
+            provider: null, source: 'ambiguous', candidates: ['Claude', 'Codex']
+        });
+        assert.strictEqual(resolveProviderFromEnvironment({ GITHUB_COPILOT_CLI: '1', QWEN_CODE: '1' }), null);
+        assert.deepStrictEqual(detectProviderFromEnvironment({}), { provider: null, source: 'none', candidates: [] });
+        assert.deepStrictEqual(
+            detectProviderFromEnvironment({ GARDA_EXECUTION_PROVIDER: 'claude', CODEX_THREAD_ID: 't-1', QWEN_CODE: '1' }),
+            { provider: 'Claude', source: 'explicit', candidates: ['Claude'] }
+        );
     });
 
     it('formats provider id lists from the registry', () => {

@@ -230,7 +230,8 @@ import {
     resolveIgnoredRemediationCommandChangedFiles
 } from '../review-remediation/ignored-remediation-targets';
 import {
-    resolveProviderFromEnvironment as resolveProviderFromRegistryEnvironment
+    detectProviderFromEnvironment,
+    type ProviderEnvironmentDetectionResult
 } from '../../core/provider-registry';
 import {
     evaluateScopeBudgetGuard,
@@ -1678,8 +1679,8 @@ function buildNextStepProfileSummary(
     return summary;
 }
 
-function resolveProviderFromEnvironment(): string | null {
-    return resolveProviderFromRegistryEnvironment(process.env);
+function resolveProviderFromEnvironment(): ProviderEnvironmentDetectionResult {
+    return detectProviderFromEnvironment(process.env);
 }
 
 function isGardaSelfGuardDenyAgentEntry(repoRoot: string): boolean {
@@ -2955,7 +2956,8 @@ export function resolveNextStepDecisionRoute(
             taskRequiredReviewSelectionStale = error instanceof TaskRequiredReviewSelectionError;
         }
     }
-    const defaultExecutionProvider = resolveProviderFromEnvironment();
+    const executionProviderDetection = resolveProviderFromEnvironment();
+    const defaultExecutionProvider = executionProviderDetection.provider;
     const profileSummary = buildNextStepProfileSummary(repoRoot, taskEntry, taskMode, preflight);
     const findingPolicyResolution = resolveLockedReviewFindingPolicyFromPreflight(
         preflight || {
@@ -4161,6 +4163,9 @@ export function resolveNextStepDecisionRoute(
         failedPublicationRecovery: readFailedTaskModePublicationRecoveryRoute(repoRoot, eventsRoot, taskId, cliPrefix, reviewsRoot, taskModePath),
         lostTaskModePolicyRecovery: () => readLostTaskModePolicyRecoveryRoute(repoRoot, eventsRoot, taskId, cliPrefix, reviewsRoot, taskModePath),
         defaultExecutionProvider,
+        ambiguousExecutionProviders: executionProviderDetection.source === 'ambiguous'
+            ? executionProviderDetection.candidates
+            : [],
         enterTaskModeCommand: buildEnterTaskModeCommand(
             repoRoot, cliPrefix, taskId, taskEntry, defaultExecutionProvider, taskMode, unapprovedActiveTaskOwners
         ),

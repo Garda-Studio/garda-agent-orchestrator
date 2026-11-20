@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { resolveBundleRootForTarget } from '../../core/constants';
 import { isPlainRecord } from '../../core/records';
+import { formatProviderIdList } from '../../core/provider-registry';
 import { inspectTaskEventFile, readTaskTimelineJsonlEntries } from '../../gate-runtime/task-events';
 import { evaluateProtectedControlPlaneManifest, normalizePath } from '../shared/helpers';
 import { getTaskModeEvidence, getTaskModeEvidenceViolations } from '../task-mode/task-mode-evidence';
@@ -302,6 +303,8 @@ export interface NextStepStartupRouteOptions {
     enterTaskModePassed: boolean;
     unapprovedActiveTaskOwners?: string[];
     defaultExecutionProvider: string | null;
+    /** Providers whose session markers are all present; the runtime provider is then left undetected. */
+    ambiguousExecutionProviders?: readonly string[];
     enterTaskModeCommand: string;
     startupCycleReadiness: NextStepStartupCycleReadiness;
     loadRulePackPassed: boolean;
@@ -327,6 +330,13 @@ export interface NextStepStartupRouteOptions {
     taskResetPreviewCommand?: string;
     /** Finish only an already-started review on the frozen policy before considering adoption. */
     pendingPolicyReview?: () => NextStepStartupRoute | null;
+}
+
+function describeUndetectedExecutionProvider(options: NextStepStartupRouteOptions): string {
+    const candidates = options.ambiguousExecutionProviders || [];
+    return candidates.length > 1
+        ? `session markers of several providers are present (${candidates.join(', ')}), so the runtime provider is not guessed.`
+        : 'the runtime provider could not be detected from GARDA_EXECUTION_PROVIDER or a provider session marker.';
 }
 
 function commandForStartupCycleGate(
@@ -400,7 +410,10 @@ export function resolveNextStepStartupRoute(
             title: 'Enter task mode first.',
             reason: options.defaultExecutionProvider
                 ? 'No TASK_MODE_ENTERED event exists for this task.'
-                : 'No TASK_MODE_ENTERED event exists for this task, and runtime provider could not be detected from GARDA_EXECUTION_PROVIDER or known provider environment markers. Set GARDA_EXECUTION_PROVIDER to the current execution provider before running the command; do not use SourceOfTruth as a runtime-provider fallback.',
+                : `No TASK_MODE_ENTERED event exists for this task, and ${describeUndetectedExecutionProvider(options)} `
+                    + 'Pass your own execution provider at entry: replace the --provider placeholder with the provider you '
+                    + `run in (${formatProviderIdList()}), or set GARDA_EXECUTION_PROVIDER to it before running the command; `
+                    + 'do not use SourceOfTruth as a runtime-provider fallback.',
             commands: [
                 buildCommand('Enter task mode', options.enterTaskModeCommand)
             ]
