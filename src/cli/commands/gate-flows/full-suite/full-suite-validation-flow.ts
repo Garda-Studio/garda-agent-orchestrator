@@ -59,6 +59,7 @@ import {
 import { getFullSuiteTestSelectionViolations } from '../../../../gates/full-suite/full-suite-test-selection';
 import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_SELECTION } from '../../../../gates/full-suite/task-full-suite-config';
 import { startTaskTestExecutionProof, completeTaskTestExecutionProof, taskTestProcessEvidenceViolations } from '../../../../gates/full-suite/task-test-execution-proof';
+import { readReusableIntermediateTaskTestRun } from '../../../../gates/full-suite/task-test-intermediate-reuse';
 import { validateFullSuiteCommandContract } from './full-suite-command-contract';
 import { buildWorkflowConfigWorkBlockedResult } from './full-suite-validation-workflow-config';
 import {
@@ -472,6 +473,12 @@ export async function runFullSuiteValidationCommand(
     const adapterFindings: string[] = [];
     let taskProof: ReturnType<typeof completeTaskTestExecutionProof> = { reports: [], violations: [] };
     let processEvidence: TaskValidationProcess[] = [];
+    // A passing intermediate run of exactly this selection is its execution; any mismatch runs the command.
+    const reusedRun = taskConfig.selection.status === 'current' && !config.report_files?.length
+        ? readReusableIntermediateTaskTestRun({ repoRoot, taskId, reviewsRoot, eventsRoot, command: config.command,
+            plan: taskConfig.selection.plan, preflightPath: cycleBinding.preflight_path,
+            preflightSha256: cycleBinding.preflight_sha256, compileGateTimestamp: cycleBinding.compile_gate_timestamp })
+        : null;
     // Failed admission must never enter another run's terminal cleanup.
     const runMarkerOwner = writeFullSuiteValidationRunMarker({
         repoRoot,
@@ -482,7 +489,13 @@ export async function runFullSuiteValidationCommand(
         cycleBinding
     });
     try {
-        for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        if (reusedRun) {
+            const scope = validationDigest([cycleBinding.scope_binding, executionPlan]);
+            processEvidence = [{ ...reusedRun.process, scope_before: scope, scope_after: scope }];
+            commandExitCode = 0;
+            outputLines = [...reusedRun.outputLines];
+            timeoutAttempts.push({ attempt: 1, exit_code: 0, timed_out: false, cancelled: false });
+        } else for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
             let reportStart: Awaited<ReturnType<typeof startFullSuiteReports>> = null;
             try {
                 const proofStart = startTaskTestExecutionProof(repoRoot, config.command, taskConfig.selection.targets);
@@ -607,6 +620,7 @@ export async function runFullSuiteValidationCommand(
         if (executionPlan) result.task_test_validation_plan = executionPlan;
         if (executionPlan) result.task_test_process_evidence = { schema_version: 1,
             selection_sha256: validationDigest(executionPlan), invocations: processEvidence };
+        if (reusedRun) result.reused_intermediate_execution = reusedRun.reuse;
         if (taskProof.reports.length) result.task_test_execution_proof = taskProof.reports;
         if (taskProof.violations.length) {
             result.warnings.push(...taskProof.violations);
@@ -752,7 +766,8 @@ export async function runFullSuiteValidationCommand(
                 exitCode: EXIT_GATE_FAILURE
             };
         }
-        if (result.status !== 'SKIPPED') {
+        // A reused run did not execute here; its gate time must not shorten the duration forecast.
+        if (result.status !== 'SKIPPED' && !reusedRun) {
             result.duration_history_comparison = buildFullSuiteDurationHistoryComparison(repoRoot, config, durationMs);
             recordFullSuiteValidationDuration(repoRoot, config, {
                 timestamp_utc: new Date().toISOString(),
@@ -795,11 +810,14 @@ export async function runFullSuiteValidationCommand(
             output_telemetry: result.output_telemetry,
             output_retention: result.output_retention,
             timeout_policy: result.timeout_policy,
-            failure_evidence: result.failure_evidence
+            failure_evidence: result.failure_evidence,
+            ...(result.reused_intermediate_execution ? { reused_intermediate_execution: result.reused_intermediate_execution } : {})
         });
 
         return {
-            outputText: `${formatFullSuiteValidationResult(result)}\n`,
+            outputText: `${formatFullSuiteValidationResult(result)}\n`
+                + (reusedRun ? `Reused the passing intermediate run ${reusedRun.reuse.artifact_path} `
+                    + `(sha256 ${reusedRun.reuse.artifact_sha256}) of the selected command instead of executing it again.\n` : ''),
             exitCode: result.status === 'FAILED' ? EXIT_GATE_FAILURE : 0
         };
     } finally {

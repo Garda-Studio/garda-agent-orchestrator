@@ -4,6 +4,7 @@ import { fileSha256, isOrchestratorSourceCheckout } from '../shared/helpers';
 import { isSourceCheckoutGeneratedRuntimeArtifactPath, splitGeneratedRuntimeControlPlaneArtifacts } from '../shared/generated-runtime-artifacts';
 import { normalizeDirtyWorkspaceBaseline } from '../workspace/dirty-worktree-protection';
 import { filterUntrackedBuildOutputPaths } from '../../core/build-output-paths';
+import { plannedFilesNeedOrchestratorWork } from './next-step-protected-entry-hint';
 import * as childProcess from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as fs from 'node:fs';
@@ -337,7 +338,8 @@ export function buildEnterTaskModeCommand(
         }
         if (taskMode) {
             parts.push('--upgrade-existing-task-mode');
-            if (taskMode.orchestrator_work === true) parts.push('--orchestrator-work');
+            // Entry refuses protected planned files without the flag; the operator confirmation stays required.
+            if (taskMode.orchestrator_work === true || plannedFilesNeedOrchestratorWork(repoRoot, plannedFiles)) parts.push('--orchestrator-work');
             if (taskMode.workflow_config_work === true) parts.push('--workflow-config-work');
         }
         parts.push(...buildProtectedOperatorConfirmationCommandParts());

@@ -62,6 +62,7 @@
 - `update`, `check-update` and `rollback` have their own `--help`. `workflow set --help` shows `--local-commit` and `--full-suite-timeout-ms`, and `gate run-intermediate-command --help` shows `--timeout-ms`. A mistyped option suggests the closest one, and read-only `garda ui` explains how to enable actions.
 - Prepare and inspect task plans before starting work. Ready plans attach automatically; invalid dependencies are reported.
 - `next-step` gives clearer recovery instructions for blocked steps, missing tools and incomplete validation. Printed decision commands run as shown, and a rejected test-case selector names the exact token to use.
+- A suggested `enter-task-mode` scope upgrade whose planned files include protected orchestrator files now declares `--orchestrator-work`, so entry no longer refuses it first; the operator still confirms. Before a fresh entry, `next-step` names the existing protected paths and explains that planning them needs `--orchestrator-work` with the operator's confirmation.
 - Settings include task-scoped test selection. Backup management adds selection, deletion previews and explicit confirmation when recovery points would be lost.
 
 ### Faster everyday work
@@ -81,6 +82,7 @@
 - Read-only next-step navigation shares checked scope bytes, path observations, Git results and per-object Windows ACL evidence within each invocation. A final dependency check rejects changed inputs before returning the decision; action execution retains its existing live checks.
 
 - Opt-in next-step diagnostics count direct synchronous Node processes without invoking caller getters, proxy traps or serialization hooks. Timestamp sorting in the shared timeline index retains its comparison counts.
+- `task-test-validation` no longer runs the selected task tests again when `gate run-intermediate-command` already passed with exactly that command after the selection and the latest compile pass, for the current preflight and unchanged selected files. The validation artifact and event name the reused run's artifact and SHA-256. A failed, timed-out or later attempt, a different command, a tampered artifact or changed files run the tests as before.
 
 - Remediation authority reuses the invocation's verified timeline and complete contract derivation. The final dependency check rejects mid-call changes; standalone observers and append preconditions retain their live checks. Each new invocation verifies the full timeline.
 

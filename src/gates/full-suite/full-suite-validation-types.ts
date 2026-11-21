@@ -184,6 +184,7 @@ export interface FullSuiteValidationResult {
     task_test_execution_proof?: import('../../core/validation-report-contract').ValidationReportCapture[];
     task_test_process_evidence?: import('../../core/task-validation-plan').TaskValidationProcessEvidence;
     task_test_validation_plan?: import('../../core/task-validation-plan').TaskValidationPlan;
+    reused_intermediate_execution?: import('./task-test-intermediate-reuse').ReusedIntermediateTaskTestExecution;
 }
 
 export interface FullSuiteFailureEvidenceCopiedLog {
