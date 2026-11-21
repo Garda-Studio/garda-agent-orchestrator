@@ -4667,6 +4667,10 @@ export function resolveNextStepDecisionRoute(
                     repoRoot, taskId, preflightCommandPath, taskModePath, null, null,
                     {
                         operatorStatedTaskIntentChange: true,
+                        // Protected re-entry needs the same fresh operator confirmation the intent change carries.
+                        requiresOperatorConfirmation: Boolean(
+                            taskMode?.orchestrator_work === true || taskMode?.workflow_config_work === true
+                        ),
                         requiresReviewRestartApproval: reviewGateAlreadyPassed && !preGuardWorkspaceReadiness.ready,
                         changedFiles: getPreflightRefreshCommandChangedFiles({
                             repoRoot, preflight, taskMode, workspaceSnapshotRequest,
