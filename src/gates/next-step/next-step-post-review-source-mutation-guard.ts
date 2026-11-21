@@ -1,6 +1,9 @@
 import { isPlainRecord } from '../../core/records';
 import { readReviewArtifactFileSha256 } from '../../gate-runtime/review/review-artifacts';
-import { hasRecordedFixNowFailureOnReviewedTree } from '../review-remediation/review-remediation-origin';
+import {
+    hasOpenFixNowRemediationOnCurrentPreflight,
+    hasRecordedFixNowFailureOnReviewedTree
+} from '../review-remediation/review-remediation-origin';
 import {
     normalizeDomainScopeFingerprints,
     type DomainScopeFingerprintEntry,
@@ -132,6 +135,33 @@ export function resolveRebuiltContextFixNowRemediationState(
     return findRecordedFixNowFailureState(options, (state) => (
         !state.ready && !state.failed && state.reviewFindingsValidationAccepted === true
     ));
+}
+
+/**
+ * A fix_now failure recorded on an earlier preflight of the same task cycle whose remediation is still open:
+ * restart-review-cycle refreshed the preflight for that failed lane and the fix continued before the lane was
+ * reviewed again. Its findings validation is bound to the earlier preflight, so neither current view above sees it;
+ * the receipt in place and the hash-chained task timeline authenticate it instead
+ * (see hasOpenFixNowRemediationOnCurrentPreflight). The caller supplies the stale-workspace proof.
+ */
+export function resolveOpenRemediationFixNowState(
+    options: RecordedFixNowFailureOptions
+): ReviewArtifactState | null {
+    const candidates = options.reviewStates.filter((state) => state.receiptExists && !state.ready);
+    const ordered = [
+        ...candidates.filter((state) => state.reviewType === options.preferredReviewType),
+        ...candidates.filter((state) => state.reviewType !== options.preferredReviewType)
+    ];
+    return ordered.find((state) => {
+        const currentReceiptSha256 = readReviewArtifactFileSha256(state.receiptPath);
+        return Boolean(currentReceiptSha256) && hasOpenFixNowRemediationOnCurrentPreflight({
+            repoRoot: options.repoRoot,
+            taskId: options.taskId,
+            reviewType: state.reviewType,
+            preflightSha256: options.preflightSha256,
+            currentReceiptSha256: currentReceiptSha256!
+        });
+    }) ?? null;
 }
 
 function hasAcceptedDeferredOrIgnoredDisposition(state: ReviewArtifactState): boolean {

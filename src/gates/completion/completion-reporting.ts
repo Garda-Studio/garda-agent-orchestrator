@@ -27,6 +27,11 @@ export function buildCoherentCycleRestartCommand(
         changedFiles?: readonly string[];
         /** The classified intent to keep; omitted when the command carries the protected re-entry confirmation. */
         taskIntent?: string | null;
+        /**
+         * An operator-confirmed criteria change: the operator states the new task intent and the time of the
+         * approval, and every mandatory review repeats in FULL.
+         */
+        operatorStatedTaskIntentChange?: boolean;
     } = {}
 ): string {
     const cliPrefix = isOrchestratorSourceCheckout(repoRoot)
@@ -40,7 +45,9 @@ export function buildCoherentCycleRestartCommand(
     ];
     // With --operator-confirmed, --task-intent states an operator-confirmed criteria change. That confirmation is here
     // only for protected re-entry, so the intent is left to the restart, which keeps the classified wording itself.
-    const taskIntent = options.requiresOperatorConfirmation === true ? '' : String(options.taskIntent || '').trim();
+    const operatorIntentChange = options.operatorStatedTaskIntentChange === true;
+    const taskIntent = operatorIntentChange ? '<operator-stated task intent>'
+        : options.requiresOperatorConfirmation === true ? '' : String(options.taskIntent || '').trim();
     if (taskIntent) {
         parts.push(`--task-intent ${quotePowerShellCliValue(taskIntent)}`);
     }
@@ -67,7 +74,7 @@ export function buildCoherentCycleRestartCommand(
             parts.push(`--changed-file ${quotePowerShellCliValue(changedFile)}`);
         }
     }
-    if (options.requiresOperatorConfirmation === true) {
+    if (options.requiresOperatorConfirmation === true || operatorIntentChange) {
         parts.push('--operator-confirmed yes');
         parts.push(`--operator-confirmed-at-utc ${quotePowerShellCliValue('<ISO-8601 timestamp>')}`);
     }

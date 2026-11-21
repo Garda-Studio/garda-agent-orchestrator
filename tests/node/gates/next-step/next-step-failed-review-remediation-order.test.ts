@@ -9,6 +9,7 @@ import { createAuthenticatedNextStepHistoryFixture, type AuthenticatedHistoryFix
 import * as fixture from '../../cli/commands/gates/review-cycle/gates-review-cycle-fixtures';
 import { runIntermediateCommandCommand } from '../../../../src/cli/commands/gate-flows/command-run/command-run-flow';
 import { buildReviewRemediationBaselineArtifact } from '../../../../src/gates/review-remediation/review-remediation-baseline';
+import { hasOpenFixNowRemediationOnCurrentPreflight } from '../../../../src/gates/review-remediation/review-remediation-origin';
 import { buildReviewRemediationDeltaBase } from '../../../../src/gates/review-remediation/review-remediation-delta-contract';
 import { resolveDefaultQualityChecklistArtifactPath, QUALITY_CHECKLIST_ID } from '../../../../src/gates/quality-checklist';
 import { inspectQualityValidationPhases } from '../../../../src/gates/quality-checklist/quality-checklist-validation-phases';
@@ -248,4 +249,64 @@ test('a rebuilt-context fix_now failure authorizes the fix beside accepted defer
     assert.doesNotMatch(fixed.reason, /Post-review source mutation is not authorized|frozen as non-remediation dispositions/u);
     assert.equal(fixed.next_gate, 'restart-review-cycle', fixed.reason);
     assert.match(fixed.title, /Restart failed 'code' review remediation cycle/u);
+});
+
+// OnlineSample T-014-1-2: an API review passed with a deferred finding, the code review failed with a fix_now
+// finding, and restart-review-cycle refreshed the preflight for the fix. The fix then continued before the code
+// lane was reviewed again. The failed review is bound to the earlier preflight, so the navigator found no current
+// failure and the post-review guard stopped with `commands: []`. The open remediation must keep its restart route.
+test('a fix that continues after the remediation restart keeps the failed-lane restart route', { timeout: 900_000 }, async () => {
+    const state = await createAuthenticatedNextStepHistoryFixture(1, 3);
+    const deferredLane = state.lanes.find(lane => lane !== 'code')!;
+    fixture.writeReceiptBackedReviewArtifact(state.repoRoot, state.taskId, deferredLane,
+        `${deferredLane.toUpperCase()} REVIEW PASSED`, undefined, { authenticatedNavigatorLaunch: true, findingSeverity: 'low',
+            caseResolutions: fixture.buildCurrentReviewCycleCaseResolutions(state.repoRoot, state.taskId) });
+    retainRecordedBaseline(state, deferredLane, true);
+    fixture.writeReceiptBackedReviewArtifact(state.repoRoot, state.taskId, 'code', 'REVIEW FAILED', undefined,
+        { authenticatedNavigatorLaunch: true, findingSeverity: 'medium',
+            caseResolutions: fixture.buildCurrentReviewCycleCaseResolutions(state.repoRoot, state.taskId) });
+    retainRecordedBaseline(state, 'code', false);
+    const failedPreflightSha256 = fixture.fileSha256(state.preflightPath);
+
+    changeReviewedCode(state);
+    const fixed = resolveNextStep(state);
+    assert.equal(fixed.next_gate, 'restart-review-cycle', fixed.reason);
+    const { commandsPath, outputFiltersPath } = fixture.writeSimpleCompileCommandsFile(state.repoRoot, 'fix');
+    const restarted = await fixture.runRestartReviewCycleCommand({ repoRoot: state.repoRoot, taskId: state.taskId,
+        preflightPath: state.preflightPath, commandsPath, outputFiltersPath, changedFiles: state.files, reviewType: 'code',
+        emitMetrics: false });
+    assert.equal(restarted.exitCode, 0, restarted.outputLines.join('\n'));
+    const restartedPreflightSha256 = fixture.fileSha256(state.preflightPath)!;
+    assert.notEqual(restartedPreflightSha256, failedPreflightSha256, 'The restart refreshes the preflight.');
+
+    // The fix goes on after the restart, before the code lane is reviewed again.
+    fs.writeFileSync(path.join(state.repoRoot, state.files[1]),
+        "const assert = require('node:assert/strict');\nassert.equal(405, 405);\n");
+    const receiptSha256 = fixture.fileSha256(path.join(fixture.getReviewsRoot(state.repoRoot), `${state.taskId}-code-receipt.json`))!;
+    const openRemediation = { repoRoot: state.repoRoot, taskId: state.taskId, reviewType: 'code',
+        preflightSha256: restartedPreflightSha256, currentReceiptSha256: receiptSha256 };
+    assert.equal(hasOpenFixNowRemediationOnCurrentPreflight(openRemediation), true);
+    assert.equal(hasOpenFixNowRemediationOnCurrentPreflight({ ...openRemediation, currentReceiptSha256: '0'.repeat(64) }), false,
+        'Another receipt in place is not the recorded failure.');
+    assert.equal(hasOpenFixNowRemediationOnCurrentPreflight({ ...openRemediation, preflightSha256: failedPreflightSha256! }), false,
+        'The failure is open only on the preflight its remediation restart refreshed.');
+    assert.equal(hasOpenFixNowRemediationOnCurrentPreflight({ ...openRemediation, reviewType: deferredLane }), false,
+        'A passed lane with a deferred finding never authorizes a fix.');
+
+    const continued = resolveNextStep(state);
+    assert.equal(continued.status, 'BLOCKED');
+    assert.notEqual(continued.next_gate, 'post-review-source-mutation-guard', continued.reason);
+    assert.equal(continued.next_gate, 'restart-review-cycle', continued.reason);
+    assert.match(continued.title, /Restart failed 'code' review remediation cycle/u);
+    assert.equal(continued.commands.length, 1);
+    assert.match(continued.commands[0].command, /gate restart-review-cycle /u);
+    assert.match(continued.commands[0].command, /--review-type "code"/u);
+    for (const changedFile of state.files) {
+        assert.ok(continued.commands[0].command.includes(`--changed-file "${changedFile}"`), continued.commands[0].command);
+    }
+
+    // A later boundary ends the open remediation: a new review phase of the cycle the restart opened.
+    fixture.appendTaskEvent(fixture.getOrchestratorRoot(state.repoRoot), state.taskId, 'REVIEW_PHASE_STARTED', 'INFO',
+        'Review phase started.', { review_type: 'code' }, { actor: 'gate' });
+    assert.equal(hasOpenFixNowRemediationOnCurrentPreflight(openRemediation), false);
 });

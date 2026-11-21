@@ -362,6 +362,7 @@ import {
     evaluatePostReviewSourceMutationGuard,
     hasAuthenticatedFixNowDisposition,
     resolveAuthenticatedFixNowRemediationState,
+    resolveOpenRemediationFixNowState,
     resolveRebuiltContextFixNowRemediationState,
     resolveUnchangedScopeFixNowRemediationState
 } from './next-step-post-review-source-mutation-guard';
@@ -4097,7 +4098,17 @@ export function resolveNextStepDecisionRoute(
             repoRoot, taskId, preflightSha256, reviewStates, preferredReviewType: reviewLaunchPlan.next_review_type
         }) ?? undefined
         : undefined;
-    const failedCurrentReviewStateForPreflight = currentFailedReviewStateForPreflight ?? rebuiltContextFixNowState;
+    // A fix that continues after restart-review-cycle refreshed the preflight for its failed lane, before that lane
+    // was reviewed again, is still that failure's remediation (see resolveOpenRemediationFixNowState). Only a stale
+    // workspace asks for it: with the fix unchanged since the restart, the ordinary re-review route stays.
+    const openRemediationFixNowState = !currentFailedReviewStateForPreflight && !rebuiltContextFixNowState
+        && preflight && preflightSha256 && !strictPreGuardWorkspaceReadiness.ready
+        ? resolveOpenRemediationFixNowState({
+            repoRoot, taskId, preflightSha256, reviewStates, preferredReviewType: reviewLaunchPlan.next_review_type
+        }) ?? undefined
+        : undefined;
+    const failedCurrentReviewStateForPreflight = currentFailedReviewStateForPreflight ?? rebuiltContextFixNowState
+        ?? openRemediationFixNowState;
     const failedReviewWorkspacePolicy = {
         failedReviewType: failedCurrentReviewStateForPreflight?.reviewType,
         failedReviewVerdict: failedCurrentReviewStateForPreflight?.verdictToken || failedCurrentReviewStateForPreflight?.failToken
@@ -4503,6 +4514,7 @@ export function resolveNextStepDecisionRoute(
             (failedCurrentReviewStateForPreflight
                 && hasAuthenticatedFixNowDisposition(failedCurrentReviewStateForPreflight))
             || rebuiltContextFixNowState
+            || openRemediationFixNowState
         )
     });
 
@@ -4646,7 +4658,26 @@ export function resolveNextStepDecisionRoute(
             maintenanceInspectionCommand: `${cliPrefix} doctor --target-root "."`,
             orchestratorWorkRestartCommand: buildOrchestratorWorkRestartCommand(repoRoot, cliPrefix, taskId, taskMode)
         },
-        postReviewSourceMutationGuard,
+        postReviewSourceMutationGuard: postReviewSourceMutationGuard.blocked
+            ? {
+                ...postReviewSourceMutationGuard,
+                // The operator routes the guard names: an operator-confirmed criteria change that repeats every
+                // review in FULL, or the restored frozen state (the change goes to the follow-up task).
+                operatorIntentChangeCommand: buildCoherentCycleRestartCommand(
+                    repoRoot, taskId, preflightCommandPath, taskModePath, null, null,
+                    {
+                        operatorStatedTaskIntentChange: true,
+                        requiresReviewRestartApproval: reviewGateAlreadyPassed && !preGuardWorkspaceReadiness.ready,
+                        changedFiles: getPreflightRefreshCommandChangedFiles({
+                            repoRoot, preflight, taskMode, workspaceSnapshotRequest,
+                            fallbackChangedFiles: preGuardWorkspaceReadiness.currentChangedFiles
+                                ?? getPreflightRefreshChangedFiles(repoRoot, taskMode, preflight)
+                        })
+                    }
+                ),
+                navigatorCommand
+            }
+            : postReviewSourceMutationGuard,
         workspaceReadiness: preGuardWorkspaceReadiness,
         get workspaceRefreshCommand() { return buildWorkspaceRefreshCommand(); },
         // Only a write without an authenticated remediation transition. Lost evidence with an unchanged

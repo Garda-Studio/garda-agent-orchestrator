@@ -71,6 +71,10 @@ export interface NextStepPreGuardRoutingOptions {
     postReviewSourceMutationGuard?: {
         blocked: boolean;
         reason: string;
+        /** restart-coherent-cycle with an operator-stated task intent and the operator confirmation placeholders. */
+        operatorIntentChangeCommand?: string;
+        /** The navigator to rerun once source, test and config are restored to the frozen preflight state. */
+        navigatorCommand?: string;
     } | null;
     workspaceReadiness: NextStepWorkspaceReadinessState;
     workspaceRefreshCommand: string;
@@ -101,17 +105,42 @@ export interface NextStepPreGuardRoutingOptions {
     optionalSkillActivation?: NextStepOptionalSkillActivationRoutingOptions | null;
 }
 
+/**
+ * A blocked guard always names its routes: an operator-confirmed task intent change that repeats every review in
+ * FULL, or the restored frozen preflight state (the change moves to the follow-up task), then the navigator again.
+ */
+export function buildPostReviewSourceMutationGuardRoute(
+    guard: NonNullable<NextStepPreGuardRoutingOptions['postReviewSourceMutationGuard']>,
+    fallbackNavigatorCommand: string
+): NextStepPreReviewRoute {
+    const commands: NextStepCommand[] = [];
+    if (guard.operatorIntentChangeCommand) {
+        commands.push(buildCommand(
+            'Only after the operator approves a changed task intent that includes this change (every required review '
+                + 'repeats in FULL): replace <operator-stated task intent> with the intent the operator states and fill in '
+                + 'the approval time; do not approve it yourself',
+            guard.operatorIntentChangeCommand
+        ));
+    }
+    commands.push(buildCommand(
+        'Otherwise restore source, test and config to the frozen preflight state (keep the change for the follow-up task), '
+            + 'then rerun the navigator',
+        guard.navigatorCommand || fallbackNavigatorCommand
+    ));
+    return {
+        status: 'BLOCKED',
+        nextGate: 'post-review-source-mutation-guard',
+        title: 'Stop unauthorized post-review source mutation.',
+        reason: `${guard.reason} Ask the operator which route to take: tell the user and wait for the decision.`,
+        commands
+    };
+}
+
 export function resolveNextStepPreGuardRoute(
     options: NextStepPreGuardRoutingOptions
 ): NextStepPreReviewRoute | null {
     if (options.postReviewSourceMutationGuard?.blocked) {
-        return {
-            status: 'BLOCKED',
-            nextGate: 'post-review-source-mutation-guard',
-            title: 'Stop unauthorized post-review source mutation.',
-            reason: options.postReviewSourceMutationGuard.reason,
-            commands: []
-        };
+        return buildPostReviewSourceMutationGuardRoute(options.postReviewSourceMutationGuard, options.navigatorCommand);
     }
 
     if (!options.preflightCycleReadiness.ready) {

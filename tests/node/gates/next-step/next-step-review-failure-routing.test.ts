@@ -2246,7 +2246,15 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.match(result.title, /Stop unauthorized post-review source mutation/);
         assert.match(result.reason, /domain\(s\) implementation/);
         assert.match(result.reason, /Do not normalize these changes through classify-change/);
-        assert.deepEqual(result.commands, []);
+        // Never a dead end: the operator-confirmed intent change (every review repeats in FULL) or the restore route.
+        assert.equal(result.commands.length, 2);
+        assert.match(result.commands[0].command, /gate restart-coherent-cycle /u);
+        assert.match(result.commands[0].command, /--task-intent ["']<operator-stated task intent>["']/u);
+        assert.match(result.commands[0].command, /--operator-confirmed yes --operator-confirmed-at-utc ["']<ISO-8601 timestamp>["']/u);
+        assert.match(result.commands[0].command, /--changed-file ["']src\/app\.ts["']/u);
+        assert.match(result.commands[0].label, /Only after the operator approves/u);
+        assert.ok(result.commands.every((entry) => !entry.command.includes(' gate classify-change ')));
+        assert.match(result.commands[1].command, /next-step/u);
     });
 
     it('defers grouped follow-up materialization until every required review lane is satisfied', () => {

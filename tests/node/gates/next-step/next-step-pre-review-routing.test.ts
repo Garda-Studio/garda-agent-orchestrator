@@ -92,8 +92,41 @@ test('resolveNextStepPreGuardRoute blocks frozen deferred findings before ordina
     assert.ok(route);
     assert.equal(route.nextGate, 'post-review-source-mutation-guard');
     assert.equal(route.title, 'Stop unauthorized post-review source mutation.');
-    assert.equal(route.commands.length, 0);
+    // Without an operator intent-change command the guard still names the restore route.
+    assert.equal(route.commands.length, 1);
+    assert.equal(route.commands[0].command, 'node bin/garda.js next-step "T-1" --repo-root "."');
+    assert.match(route.commands[0].label, /restore source, test and config to the frozen preflight state/u);
     assert.match(route.reason, /freezes parent source remediation/);
+});
+
+test('a blocked post-review source mutation guard always names a route (meta-check)', () => {
+    const operatorCommand = 'node bin/garda.js gate restart-coherent-cycle --task-id "T-1" --task-intent "<operator-stated task intent>" '
+        + '--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"';
+    const variants: NonNullable<NextStepPreGuardRoutingOptions['postReviewSourceMutationGuard']>[] = [
+        { blocked: true, reason: 'frozen deferred finding' },
+        { blocked: true, reason: 'frozen deferred finding', navigatorCommand: 'node bin/garda.js next-step "T-1"' },
+        { blocked: true, reason: 'frozen deferred finding', operatorIntentChangeCommand: operatorCommand },
+        { blocked: true, reason: 'frozen deferred finding', operatorIntentChangeCommand: operatorCommand,
+            navigatorCommand: 'node bin/garda.js next-step "T-1"' }
+    ];
+    for (const guard of variants) {
+        for (const workspaceReady of [true, false]) {
+            const route = resolveNextStepPreGuardRoute(basePreGuardOptions({
+                postReviewSourceMutationGuard: guard,
+                workspaceReadiness: { ready: workspaceReady, reason: 'workspace source hash changed' }
+            }));
+            assert.ok(route);
+            assert.equal(route.status, 'BLOCKED');
+            assert.equal(route.nextGate, 'post-review-source-mutation-guard');
+            assert.ok(route.commands.length > 0, 'A blocked guard must never return commands: [].');
+            assert.ok(route.commands.every((entry) => entry.command.trim().length > 0));
+            if (guard.operatorIntentChangeCommand) {
+                assert.equal(route.commands[0].command, operatorCommand);
+                assert.match(route.commands[0].label, /Only after the operator approves/u);
+            }
+            assert.match(route.commands.at(-1)!.command, /next-step/u);
+        }
+    }
 });
 
 test('resolveNextStepPreGuardRoute keeps authenticated failed-review remediation ahead of ordinary workspace refresh', () => {

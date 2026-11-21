@@ -1,6 +1,8 @@
 import * as path from 'node:path';
 
 import { isPathRealpathInsideRoot, joinOrchestratorPath } from '../../core/orchestrator-paths';
+import { isPlainRecord } from '../../core/records';
+import { inspectTaskEventFile } from '../../gate-runtime/task-events';
 import { validateReviewRemediationBaselineArtifact } from './review-remediation-baseline';
 import { readReviewValidationBytes } from '../review-context/review-validation-invocation';
 import { collectRemediationLaneHistory, readAuthenticatedRemediationLaneReceipt } from './review-remediation-scope-review-types';
@@ -123,6 +125,80 @@ export function hasRecordedFixNowFailureOnReviewedTree(options: {
         || normalized(details.receipt_sha256) !== normalized(options.currentReceiptSha256)
         || normalized(details.review_tree_state_sha256) !== normalized(options.reviewTreeStateSha256)
         || normalized(lane.reviewedTree) !== normalized(options.reviewTreeStateSha256)) return false;
+    const authenticated = authenticateLaneRecord({ ...options, history, lane,
+        reviewsRoot: joinOrchestratorPath(options.repoRoot, 'runtime/reviews') });
+    return Boolean(authenticated && !authenticated.receiptPassed && authenticated.fixNowItemCount > 0);
+}
+
+/** Events after which a failed review no longer owns the remediation of its task cycle. */
+const OPEN_REMEDIATION_TERMINAL_EVENT_TYPES: ReadonlySet<string> = new Set([
+    'TASK_MODE_ENTERED', 'TASK_RESET', 'TASK_DISCARDED', 'PREFLIGHT_FAILED', 'COHERENT_CYCLE_RESTARTED',
+    'REVIEW_GATE_PASSED', 'REVIEW_GATE_PASSED_WITH_OVERRIDE', 'COMPLETION_GATE_FAILED', 'COMPLETION_GATE_PASSED'
+]);
+
+/**
+ * The latest recorded review of `reviewType` is an authenticated fix_now failure (receipt in place, delegated
+ * invocation attestation and trusted timing, remediation baseline bound to the reviewed tree) whose remediation is
+ * still open on the current preflight: every later preflight was refreshed by restart-review-cycle for this failed
+ * lane (a completed REVIEW_CYCLE_RESTARTED bound to that preflight, or a classification that names this lane as its
+ * review restart origin), and no later task, coherent-cycle, review-phase or review-gate boundary exists. A fix that
+ * continues after such a restart is still the fix of this failure, not a new change after accepted reviews.
+ */
+export function hasOpenFixNowRemediationOnCurrentPreflight(options: {
+    repoRoot: string;
+    taskId: string;
+    reviewType: string;
+    preflightSha256: string;
+    currentReceiptSha256: string;
+}): boolean {
+    const history = collectRemediationLaneHistory({ repoRoot: options.repoRoot, taskId: options.taskId });
+    if (history.integrity.status !== 'PASS') return false;
+    const lane = history.lanes.get(options.reviewType);
+    const details = lane?.details;
+    const normalized = (value: unknown): string => String(value || '').trim().toLowerCase();
+    const currentPreflightSha256 = normalized(options.preflightSha256);
+    if (!lane || !details || lane.sequence <= 0 || !/^[0-9a-f]{64}$/u.test(currentPreflightSha256)
+        || normalized(details.receipt_sha256) !== normalized(options.currentReceiptSha256)) return false;
+
+    let open = true;
+    let refreshed = false;
+    let latestPreflightSha256 = normalized(details.preflight_sha256);
+    let latestPreflightOwned = true;
+    const timelinePath = joinOrchestratorPath(options.repoRoot, 'runtime/task-events/' + options.taskId + '.jsonl');
+    const integrity = inspectTaskEventFile(timelinePath, options.taskId, {
+        onIntegrityEvent: (event) => {
+            const sequence = Number(isPlainRecord(event.integrity) ? event.integrity.task_sequence : 0) || 0;
+            if (!open || sequence <= lane.sequence) return;
+            const eventType = String(event.event_type || '');
+            const eventDetails = isPlainRecord(event.details) ? event.details : {};
+            if (OPEN_REMEDIATION_TERMINAL_EVENT_TYPES.has(eventType)
+                || (refreshed && (eventType === 'REVIEW_PHASE_STARTED' || eventType === 'REVIEW_RECORDED'))) {
+                open = false;
+            } else if (eventType === 'PREFLIGHT_STARTED') {
+                refreshed = true;
+                latestPreflightOwned = false;
+                latestPreflightSha256 = '';
+            } else if (eventType === 'PREFLIGHT_CLASSIFIED') {
+                refreshed = true;
+                const origin = isPlainRecord(eventDetails.review_restart_origin) ? eventDetails.review_restart_origin : null;
+                latestPreflightSha256 = event.actor === 'gate' ? normalized(eventDetails.output_sha256) : '';
+                latestPreflightOwned = Boolean(latestPreflightSha256) && normalized(origin?.review_type) === options.reviewType;
+            } else if (eventType === 'REVIEW_CYCLE_RESTARTED') {
+                const decision = isPlainRecord(eventDetails.authoritative_review_decision)
+                    ? eventDetails.authoritative_review_decision : {};
+                // Only a completed remediation restart of this failed lane, bound to the preflight it refreshed.
+                open = event.outcome === 'PASS' && eventDetails.status === 'PASSED'
+                    && eventDetails.restart_reason === 'failed_review_remediation_cycle'
+                    && normalized(decision.current_review_type) === options.reviewType
+                    && Boolean(latestPreflightSha256)
+                    && normalized(eventDetails.preflight_sha256) === latestPreflightSha256;
+                refreshed = true;
+                latestPreflightOwned = open;
+            }
+        }
+    });
+    if (integrity.status !== 'PASS' || !open || !refreshed || !latestPreflightOwned
+        || latestPreflightSha256 !== currentPreflightSha256) return false;
     const authenticated = authenticateLaneRecord({ ...options, history, lane,
         reviewsRoot: joinOrchestratorPath(options.repoRoot, 'runtime/reviews') });
     return Boolean(authenticated && !authenticated.receiptPassed && authenticated.fixNowItemCount > 0);
