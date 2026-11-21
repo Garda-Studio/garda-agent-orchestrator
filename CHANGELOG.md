@@ -69,6 +69,7 @@
 - Read-only next-step navigation shares checked scope bytes, path observations, Git results and per-object Windows ACL evidence within each invocation. A final dependency check rejects changed inputs before returning the decision; action execution retains its existing live checks.
 
 - Opt-in next-step diagnostics count direct synchronous Node processes without invoking caller getters, proxy traps or serialization hooks. Timestamp sorting in the shared timeline index retains its comparison counts.
+- `task-test-validation` no longer runs the selected task tests again when `gate run-intermediate-command` already passed with exactly that command after the selection and the latest compile pass, for the current preflight and unchanged selected files. The validation artifact and event name the reused run's artifact and SHA-256. A failed, timed-out or later attempt, a different command, a tampered artifact or changed files run the tests as before.
 
 - Remediation authority reuses the invocation's verified timeline and complete contract derivation. The final dependency check rejects mid-call changes; standalone observers and append preconditions retain their live checks. Each new invocation verifies the full timeline.
 
