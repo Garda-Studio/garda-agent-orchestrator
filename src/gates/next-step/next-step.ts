@@ -531,6 +531,7 @@ import {
 import { findRestorableReviewContexts, findReviewContextRecoveryCandidates, restoreReviewContextCopy } from '../review/review-artifact-recovery';
 import { collectLostRecordedReviewEvidenceTypes, collectUnpassedRestartInvalidatedReviewTypes } from '../review-remediation/review-evidence-only-restart-scope';
 import { hasAuthenticatedPassedReceiptForLostContext } from '../review-remediation/reviewed-tree-upstream-reviews';
+import { withProtectedEntryScopeHint } from './next-step-protected-entry-hint';
 
 export type NextStepStatus = 'BLOCKED' | 'READY' | 'DONE' | 'DECOMPOSED' | 'SPLIT_REQUIRED';
 
@@ -4212,6 +4213,10 @@ export function resolveNextStepDecisionRoute(
                 commands: []
             };
         }
+    }
+    // Fresh entry names no planned files here, so the protected-scope requirement is stated before the call.
+    if (startupRoute?.nextGate === 'enter-task-mode' && !taskMode && !isGardaSelfGuardDenyAgentEntry(repoRoot)) {
+        startupRoute = withProtectedEntryScopeHint(repoRoot, startupRoute);
     }
     const startupDecision = selectProjectedDecisionRoute('startup', 'normal', startupRoute);
     if (startupDecision) {

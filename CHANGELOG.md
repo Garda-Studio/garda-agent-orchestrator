@@ -50,6 +50,7 @@
 - `update`, `check-update` and `rollback` have their own `--help`. `workflow set --help` shows `--local-commit` and `--full-suite-timeout-ms`, and `gate run-intermediate-command --help` shows `--timeout-ms`. A mistyped option suggests the closest one, and read-only `garda ui` explains how to enable actions.
 - Prepare and inspect task plans before starting work. Ready plans attach automatically; invalid dependencies are reported.
 - `next-step` gives clearer recovery instructions for blocked steps, missing tools and incomplete validation. Printed decision commands run as shown, and a rejected test-case selector names the exact token to use.
+- A suggested `enter-task-mode` scope upgrade whose planned files include protected orchestrator files now declares `--orchestrator-work`, so entry no longer refuses it first; the operator still confirms. Before a fresh entry, `next-step` names the existing protected paths and explains that planning them needs `--orchestrator-work` with the operator's confirmation.
 - Settings include task-scoped test selection. Backup management adds selection, deletion previews and explicit confirmation when recovery points would be lost.
 
 ### Faster everyday work
