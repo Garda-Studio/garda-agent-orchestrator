@@ -141,7 +141,8 @@ const OPEN_REMEDIATION_TERMINAL_EVENT_TYPES: ReadonlySet<string> = new Set([
  * invocation attestation and trusted timing, remediation baseline bound to the reviewed tree) whose remediation is
  * still open on the current preflight: every later preflight was refreshed by restart-review-cycle for this failed
  * lane (a completed REVIEW_CYCLE_RESTARTED bound to that preflight, or a classification that names this lane as its
- * review restart origin), and no later task, coherent-cycle, review-phase or review-gate boundary exists. A fix that
+ * review restart origin), and no later task, coherent-cycle or review-gate boundary, reviewer launch, recorded review
+ * or review phase of another lane exists (the failed lane's own re-review phase may have opened). A fix that
  * continues after such a restart is still the fix of this failure, not a new change after accepted reviews.
  */
 export function hasOpenFixNowRemediationOnCurrentPreflight(options: {
@@ -171,8 +172,11 @@ export function hasOpenFixNowRemediationOnCurrentPreflight(options: {
             if (!open || sequence <= lane.sequence) return;
             const eventType = String(event.event_type || '');
             const eventDetails = isPlainRecord(event.details) ? event.details : {};
-            if (OPEN_REMEDIATION_TERMINAL_EVENT_TYPES.has(eventType)
-                || (refreshed && (eventType === 'REVIEW_PHASE_STARTED' || eventType === 'REVIEW_RECORDED'))) {
+            // After the restart, the re-review of the failed lane may open its phase; any reviewer launch, recorded
+            // review or other lane's phase belongs to the new cycle, and a change then follows the review rules.
+            const laterReview = eventType === 'REVIEW_RECORDED' || eventType.startsWith('REVIEWER_')
+                || (eventType === 'REVIEW_PHASE_STARTED' && normalized(eventDetails.review_type) !== options.reviewType);
+            if (OPEN_REMEDIATION_TERMINAL_EVENT_TYPES.has(eventType) || (refreshed && laterReview)) {
                 open = false;
             } else if (eventType === 'PREFLIGHT_STARTED') {
                 refreshed = true;

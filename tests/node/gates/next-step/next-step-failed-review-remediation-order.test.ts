@@ -305,8 +305,8 @@ test('a fix that continues after the remediation restart keeps the failed-lane r
         assert.ok(continued.commands[0].command.includes(`--changed-file "${changedFile}"`), continued.commands[0].command);
     }
 
-    // A later boundary ends the open remediation: a new review phase of the cycle the restart opened.
-    fixture.appendTaskEvent(fixture.getOrchestratorRoot(state.repoRoot), state.taskId, 'REVIEW_PHASE_STARTED', 'INFO',
-        'Review phase started.', { review_type: 'code' }, { actor: 'gate' });
+    // A reviewer launch of the cycle the restart opened ends the open remediation: a change then follows the review rules.
+    fixture.appendTaskEvent(fixture.getOrchestratorRoot(state.repoRoot), state.taskId, 'REVIEWER_LAUNCH_PREPARED', 'INFO',
+        'Reviewer launch prepared.', { review_type: 'code' }, { actor: 'gate' });
     assert.equal(hasOpenFixNowRemediationOnCurrentPreflight(openRemediation), false);
 });
