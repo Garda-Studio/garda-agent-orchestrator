@@ -1,4 +1,4 @@
-import { readPreflightRecordedFailureRecheck } from '../../../gates/full-suite/recorded-out-of-scope-follow-ups';
+import { matchesRecordedFailureRecheck, readPreflightRecordedFailureRecheck } from '../../../gates/full-suite/recorded-out-of-scope-follow-ups';
 import { readRecordedOutOfScopeFailures, type RecordedOutOfScopeFailure } from '../../../gates/full-suite/recorded-out-of-scope-failures';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -339,9 +339,15 @@ export function resolveTaskTestSelectionAuthority(
         try {
             let text = options.taskTestPlan;
             if (text.startsWith('@')) {
-                const relative = canonicalTarget(text.slice(1));
-                const file = readValidationFile(root, relative, 1024 * 1024);
-                declarationInput = { path: relative, sha256: file.identity.sha256 };
+                const absolute = path.resolve(root, text.slice(1));
+                const relative = normalizePath(path.relative(root, absolute));
+                const external = relative === '..' || relative.startsWith('../') || path.isAbsolute(relative);
+                const file = external
+                    ? readValidationFile(path.dirname(absolute), path.basename(absolute), 1024 * 1024)
+                    : readValidationFile(root, canonicalTarget(relative), 1024 * 1024);
+                // An external file supplies declaration text, like inline JSON. Its validated mappings
+                // and the repository inputs they name are retained in the signed selection.
+                if (!external) declarationInput = { path: relative, sha256: file.identity.sha256 };
                 text = file.bytes.toString('utf8');
             }
             declaration = parseTaskValidationDeclaration(JSON.parse(text));
@@ -466,6 +472,8 @@ export function resolveTaskTestSelectionAuthority(
     if (declarationInput) commandInputs.set(declarationInput.path, declarationInput.sha256);
     if (!allTargets.length) fail('declare at least one --focused-required-test-path or a target in --task-test-plan for this task.');
     const validationPlan = validateTargets(command, [...new Set([...allTargets, ...supportPaths])], root, declaration);
+    if (recheck && !matchesRecordedFailureRecheck(validationPlan, recheck))
+        fail('keep the authenticated target and support mappings of the recorded failure command.');
     // Capture command files once, including opaque wrappers and configuration operands.
     // Re-reading a stored selection compares these bytes and never walks a manifest.
     for (const token of parseCommandChain(command).flat()) {
@@ -529,7 +537,8 @@ export interface CurrentTaskTestSelection {
     /** Authenticated decision for recording an already-finished review of this exact preflight. */
     reviewedPreflight?: { sha256: string; command: string; targets: string[]; plan?: TaskValidationPlan; legacyPlan?: TaskValidationPlan };
     /** The authenticated reason of that earlier selection, offered for an explicit re-confirmation only. */
-    previousSelectionReason?: string;
+    /** Authenticated earlier declaration, for guidance only; grants no execution or review authority. */
+    previousSelection?: { command: string; reason: string; targets: string[]; plan?: TaskValidationPlan };
 }
 
 function projectLegacyPlan(authority: TaskTestSelectionAuthority): TaskValidationPlan {
@@ -710,21 +719,28 @@ function captureTaskTestSelectionAuthority(roots: WorkflowCommandRoots, taskId: 
                 // Explicit reset/discard ends the declaration; no execution evidence is projected here.
                 return { selection: stale, authority };
             }
-            // Admission already validated task-mode semantics. Bind its exact authenticated bytes
-            // through the invocation's contained-file observation instead of opening another ACL snapshot.
             const modeEntry = latestEntry(entries, item => item.record?.event_type === 'TASK_MODE_ENTERED');
-            const entryHash = modeEntry ? stringSha256(modeEntry.rawLine.trim()) : null;
-            if (entryHash !== authority.task_mode_entry_sha256) return { selection: missing };
-            const modePath = normalizePath(path.relative(roots.targetRoot,
-                path.join(roots.bundleRoot, 'runtime/reviews', `${taskId}-task-mode.json`)));
-            if (modeEntry?.record?.outcome !== 'PASS'
-                || readTarget(roots.targetRoot, modePath).sha256 !== authority.task_mode_artifact_sha256
-                || readHeadSha(roots.targetRoot) !== authority.head_sha) return { selection: stale };
+            if (modeEntry?.record?.outcome !== 'PASS' || modeEntry.record.actor !== 'gate') return { selection: stale };
+            const entryHash = stringSha256(modeEntry.rawLine.trim());
+            const sameEntry = entryHash === authority.task_mode_entry_sha256;
+            if (sameEntry) {
+                // Admission already validated task-mode semantics. Recheck the authenticated bytes with the contained-file reader.
+                const modePath = normalizePath(path.relative(roots.targetRoot,
+                    path.join(roots.bundleRoot, 'runtime/reviews', `${taskId}-task-mode.json`)));
+                if (readTarget(roots.targetRoot, modePath).sha256 !== authority.task_mode_artifact_sha256) return { selection: stale };
+            } else if (getTaskModeEvidence(roots.targetRoot, taskId).evidence_status !== 'PASS') {
+                return { selection: stale };
+            }
+            if (readHeadSha(roots.targetRoot) !== authority.head_sha) return { selection: stale };
+            if (typeof authority.reason === 'string' && authority.reason.trim()) {
+                stale.previousSelection = { command: authority.command, reason: authority.reason,
+                    targets: [...stale.targets], plan: authority.validation_plan };
+            }
+            if (!sameEntry) return { selection: stale };
             // A later edit expires execution authority, but does not erase the decision on the tree a
             // completed reviewer saw. Keep its signed preflight pin without additional filesystem reads.
             stale.reviewedPreflight = { sha256: authority.preflight_sha256, command: authority.command, targets: [...stale.targets],
                 ...(authority.validation_plan ? { plan: authority.validation_plan } : { legacyPlan: projectLegacyPlan(authority) }) };
-            if (typeof authority.reason === 'string' && authority.reason.trim()) stale.previousSelectionReason = authority.reason;
             return { selection: stale, authority };
         });
     } catch (error) { return { selection: { status: 'stale', command: null, targets: staleTargets,
@@ -756,7 +772,8 @@ function readTaskTestSelectionUncached(roots: WorkflowCommandRoots, taskId: stri
             if (preflight.recordedFailureRecheck) {
                 const recheck = preflight.recordedFailureRecheck;
                 if (authority.command !== recheck.command
-                    || recheck.targets.some(target => !authority.targets.some(item => item.path === target))) {
+                    || recheck.targets.some(target => !authority.targets.some(item => item.path === target))
+                    || !matchesRecordedFailureRecheck(authority.validation_plan, recheck)) {
                     return { ...stale, reason: 'The recorded failure command or target binding is no longer current.' };
                 }
             }

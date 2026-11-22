@@ -39,8 +39,7 @@ export function readClosedReviewBytes(root: string, file: string, limit: number)
     return bytes;
 }
 
-/** Same worktree-local key ownership checks as parent-audit; never creates from a reader. */
-export function resolveClosedReviewAuthentication(repoRoot: string, create: boolean): ClosedReviewAuthentication {
+export function resolveClosedReviewWorkspace(repoRoot: string): Pick<ClosedReviewAuthentication, 'repoRealpath' | 'gitDirectoryRealpath'> {
     const repoRealpath = readNativeRealpath(repoRoot);
     const git = path.join(repoRealpath, '.git');
     readInvocationPathObservation(repoRoot);
@@ -52,6 +51,12 @@ export function resolveClosedReviewAuthentication(repoRoot: string, create: bool
     const directory = stat.isDirectory() ? git : pointer ? path.resolve(repoRealpath, pointer[1]) : '';
     if (!directory) throw new Error('Review history requires a native Git workspace.');
     const gitDirectoryRealpath = readNativeRealpath(directory);
+    return { repoRealpath, gitDirectoryRealpath };
+}
+
+/** Same worktree-local key ownership checks as parent-audit; never creates from a reader. */
+export function resolveClosedReviewAuthentication(repoRoot: string, create: boolean): ClosedReviewAuthentication {
+    const { repoRealpath, gitDirectoryRealpath } = resolveClosedReviewWorkspace(repoRoot);
     const keyPath = path.join(gitDirectoryRealpath, 'garda-private/review-history-key');
     bindContainedDestination(gitDirectoryRealpath, keyPath);
     if (create && !fs.existsSync(keyPath)) {
@@ -80,7 +85,7 @@ export function resolveClosedReviewAuthentication(repoRoot: string, create: bool
     return { repoRealpath, gitDirectoryRealpath, workspaceSha256, key: Buffer.from(keyText, 'hex') };
 }
 
-interface Envelope { schema_version: 1; kind: 'state' | 'navigation' | 'cadence'; workspace_sha256: string; payload: string; hmac_sha256: string; }
+interface Envelope { schema_version: 1; kind: 'state' | 'navigation' | 'cadence' | 'coherent-scope'; workspace_sha256: string; payload: string; hmac_sha256: string; }
 function mac(auth: ClosedReviewAuthentication, kind: Envelope['kind'], payload: string): string {
     return createHmac('sha256', auth.key).update(JSON.stringify(['garda.closed-review-history.v1', kind, auth.workspaceSha256, payload])).digest('hex');
 }

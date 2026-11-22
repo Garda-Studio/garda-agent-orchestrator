@@ -172,12 +172,14 @@ export async function handleBindRulePackToPreflight(gateArgv: string[]): Promise
 
 export async function handleRestartCoherentCycle(gateArgv: string[]): Promise<void> {
     const defs = {
+        '--resume-pending-scope': { key: 'resumePendingScope', type: 'string' },
         '--task-id': { key: 'taskId', type: 'string' },
         '--task-mode-path': { key: 'taskModePath', type: 'string' },
         '--preflight-path': { key: 'preflightPath', type: 'string' },
         '--preflight-output-path': { key: 'preflightOutputPath', type: 'string' },
         '--changed-file': { key: 'changedFiles', type: 'string[]' },
         '--changed-files': { key: 'changedFiles', type: 'string[]' },
+        '--planned-changed-file': { key: 'plannedChangedFiles', type: 'string[]' },
         '--use-staged': { key: 'useStaged', type: 'boolean' },
         '--include-untracked': { key: 'includeUntracked', type: 'boolean' },
         '--task-intent': { key: 'taskIntent', type: 'string' },
@@ -194,7 +196,7 @@ export async function handleRestartCoherentCycle(gateArgv: string[]): Promise<vo
         '--repo-root': { key: 'repoRoot', type: 'string' }
     };
     return runGateCliHandler(gateArgv, defs, runRestartCoherentCycleCommand, {
-        parseConfig: { defaultPreflightForTask: true }
+        parseConfig: { defaultPreflightForTask: !gateArgv.some(arg => arg === '--resume-pending-scope' || arg.startsWith('--resume-pending-scope=')) }
     });
 }
 

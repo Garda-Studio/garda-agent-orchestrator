@@ -207,7 +207,9 @@ Notes:
 
 ### `garda next-step`
 
-Deterministic task navigator. Use this as the default task loop: run it before the first gate, after every suggested command, and after any gate failure.
+The task navigator resolves the current gate. Run it before the first gate and whenever the preceding output gives no current next action.
+
+When a reviewer delegation start or completion was written but its timeline event was interrupted, run the gate command printed by `next-step` with `--recover-publication-sha256`. The gate verifies the exact persisted publication under the lane lock. If it refuses, run `next-step` again for the current route.
 
 ```text
 garda next-step T-137
@@ -718,7 +720,9 @@ Use canonical `--operator-confirmed yes` in commands. The confirmation parser tr
 
 Where fresh approval is required, pass the actual approval time in `--operator-confirmed-at-utc` as an ISO-8601 timestamp. The shared validator rejects invalid timestamps, approvals older than ten minutes, and timestamps more than one minute in the future. Do not replay a stored approval or manufacture one in unattended automation.
 
-For `restart-coherent-cycle`, confirmation is conditional on re-entry into the prior protected task mode. Ordinary unprotected restarts do not require it; follow the command printed by `next-step`. Recovery preserves the previous protected-work intent and does not use optional-looking help flags to bypass entry policy.
+For `restart-coherent-cycle`, widening planned scope requires one fresh operator approval for the exact added files and the restart. Pass one `--planned-changed-file` per approved addition with `--operator-confirmed yes` and the confirmation timestamp. If interrupted after admission, use the digest-pinned `--resume-pending-scope` command printed by `next-step`. A new request needs fresh approval.
+
+For other coherent restarts, confirmation is conditional on re-entry into the prior protected task mode. Ordinary unprotected restarts do not require it; follow the command printed by `next-step`. Recovery preserves the previous protected-work intent and does not use optional-looking help flags to bypass entry policy.
 
 A file changed after the required reviews passed (`REVIEW_GATE_PASSED`) does not start a new review cycle by itself. `next-step` stops, names the files, and asks the agent to revert the change and continue closing: a new cycle repeats reviews again. If the change is truly necessary, the agent tells the user. Only after the user approves does it run the printed restart command with `--review-restart-approved yes --review-restart-approved-at-utc "<ISO-8601 timestamp>"`, the time of that approval. When a passed review recorded an authenticated remediation baseline, that command is `restart-review-cycle` and the approved cycle follows the same rules as a change before the review gate: a review the change does not reach keeps its result, a small fix inside a review's scope repeats it delta-only, a large one in full, and documents repeat nothing. Otherwise it is `restart-coherent-cycle`, which repeats every required review. Review-restart approval must be no older than ten minutes and no more than one minute in the future. Without the approval, either restart refuses before changing any state. The approval is recorded in the `REVIEW_CYCLE_RESTARTED` or `COHERENT_CYCLE_RESTARTED` event and is never forwarded to task-mode entry, so it neither replaces nor reuses `--operator-confirmed`. A restart that recovers lost or corrupt evidence with an unchanged workspace needs no approval.
 
@@ -1122,7 +1126,7 @@ Support roles are `helper`, `fixture`, `runner` and `config`. Support sources ar
 targets. They need not be runnable themselves. Declare configuration inputs that are implicit in the runner.
 Literal command-file operands and wrapper scripts are captured automatically at selection time.
 
-For large selections, pass `--task-test-plan @qa/current-plan.json`. The contained JSON file uses the same format;
+For large selections, pass `--task-test-plan @qa/current-plan.json` or use an absolute path after `@` for a bounded declaration file outside the worktree. The JSON file uses the same format;
 its `targets` also declare test paths, so repeated path flags are unnecessary. The file is hash-bound at selection,
 and later readers compare that stored binding without reparsing a manifest or walking directories. Keep each
 declaration within 1 MiB; symbolic entrypoints avoid expanding thousands of target paths into process argv.

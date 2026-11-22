@@ -11,11 +11,12 @@ function isExistingDirectory(repoRoot: string, value: string): boolean {
     try { return fs.statSync(path.resolve(repoRoot, value)).isDirectory(); } catch { return false; }
 }
 
-export function getChangedTestPaths(repoRoot: string, changedFiles: readonly string[], declaredTests: readonly string[] = []): readonly string[] {
+export function getChangedTestPaths(repoRoot: string, changedFiles: readonly string[], declaredTests: readonly string[] = [],
+    supportPaths: readonly string[] = []): readonly string[] {
     const files = changedFiles.map(file => file.replace(/\\/gu, '/'));
-    return memoizeInvocationRead(CHANGED_TEST_PATHS, JSON.stringify([path.resolve(repoRoot), files, declaredTests]), () => {
+    return memoizeInvocationRead(CHANGED_TEST_PATHS, JSON.stringify([path.resolve(repoRoot), files, declaredTests, supportPaths]), () => {
         const classification = getClassificationConfig(repoRoot);
-        const isTaskTest = createTaskTestScopeMatcher(classification.test_trigger_regexes, classification.file_roles, declaredTests);
+        const isTaskTest = createTaskTestScopeMatcher(classification.test_trigger_regexes, classification.file_roles, declaredTests, supportPaths);
         return Object.freeze(files.filter(file => isTaskTest(file)
             && fs.existsSync(path.resolve(repoRoot, file))));
     }).value;

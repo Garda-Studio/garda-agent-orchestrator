@@ -1,6 +1,7 @@
 import { prepareCadenceAppend, commitCadenceAppend } from './task-cadence-runtime';
 import * as path from 'node:path';
 
+import { settleProtectedCoherentScopeAppend } from '../../core/auth/protected-coherent-scope';
 import { assertCanonicalTaskId } from '../../core/task-ids';
 import {
     assertTaskTimelineJsonlAppendWithinLimits,
@@ -10,10 +11,12 @@ import {
 import { readTaskEventAppendReadiness, refreshTaskEventAppendIndexAfterAppend } from './task-events-io-index';
 import {
     appendTaskTimelineLineSync,
+    assertTaskTimelineAppendAuthorityCurrent,
     assertTaskTimelinePathMatchesTaskId,
     captureTaskTimelineAppendAuthority,
     isTaskTimelineReadSnapshotActive,
-    withTaskTimelineReadSnapshot
+    withTaskTimelineReadSnapshot,
+    type TaskTimelineAppendAuthority
 } from './task-timeline-read-snapshot';
 import type { TaskEvent, TaskEventAppendState } from './task-events-io-types';
 
@@ -68,6 +71,30 @@ function validateCanonicalAppendSynchronously(validate?: () => void): void {
         void Promise.resolve(result).catch(() => undefined);
         throw new Error('Canonical append validator must complete synchronously; promise-returning validators are unsupported.');
     }
+}
+
+function publishCanonicalAppend(input: {
+    taskFilePath: string; event: TaskEvent; serializedLine: string; authority: TaskTimelineAppendAuthority;
+    validate?: () => void; onAppend?: () => void;
+}): void {
+    const { taskFilePath, event, serializedLine, authority, validate, onAppend } = input;
+    let cadencePublication: ReturnType<typeof prepareCadenceAppend>;
+    try {
+        validateCanonicalAppendSynchronously(validate);
+        cadencePublication = prepareCadenceAppend(taskFilePath, event.task_id, { ...event });
+        appendTaskTimelineLineSync(taskFilePath, serializedLine, authority);
+    } catch (error) {
+        try {
+            // If any canonical bytes may have landed, retain the receipt and fail closed.
+            settleProtectedCoherentScopeAppend(event, () => assertTaskTimelineAppendAuthorityCurrent(taskFilePath, authority));
+        } catch (rollbackError) {
+            throw new AggregateError([error, rollbackError], 'Canonical append and coherent scope rollback failed.', { cause: error });
+        }
+        throw error;
+    }
+    settleProtectedCoherentScopeAppend(event);
+    onAppend?.();
+    commitCadenceAppend(cadencePublication);
 }
 
 function assertExpectedPreviousState(
@@ -135,11 +162,8 @@ export function appendTaskEventLineSync(
 
     const serializedLine = JSON.stringify(event);
     assertTaskTimelineJsonlAppendWithinLimits(taskFilePath, serializedLine);
-    validateCanonicalAppendSynchronously(validateBeforeCanonicalAppend);
-    const cadencePublication = prepareCadenceAppend(taskFilePath, safeTaskId, { ...event });
-    appendTaskTimelineLineSync(taskFilePath, serializedLine, appendAuthority);
-    onCanonicalAppend?.();
-    commitCadenceAppend(cadencePublication);
+    publishCanonicalAppend({ taskFilePath, event, serializedLine, authority: appendAuthority,
+        validate: validateBeforeCanonicalAppend, onAppend: onCanonicalAppend });
     refreshTaskEventAppendIndexAfterAppend(taskFilePath, safeTaskId, event);
     return serializedLine;
 }
@@ -190,11 +214,8 @@ export async function appendTaskEventLineAsync(
     if (preWriteDelayMs > 0) {
         await sleepMsAsync(preWriteDelayMs);
     }
-    validateCanonicalAppendSynchronously(validateBeforeCanonicalAppend);
-    const cadencePublication = prepareCadenceAppend(taskFilePath, safeTaskId, { ...event });
-    appendTaskTimelineLineSync(taskFilePath, serializedLine, appendAuthority);
-    onCanonicalAppend?.();
-    commitCadenceAppend(cadencePublication);
+    publishCanonicalAppend({ taskFilePath, event, serializedLine, authority: appendAuthority,
+        validate: validateBeforeCanonicalAppend, onAppend: onCanonicalAppend });
     refreshTaskEventAppendIndexAfterAppend(taskFilePath, safeTaskId, event);
     return serializedLine;
 }

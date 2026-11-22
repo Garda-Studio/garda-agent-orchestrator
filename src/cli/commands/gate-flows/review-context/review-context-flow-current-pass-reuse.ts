@@ -8,6 +8,7 @@ import {
     normalizeReviewerExecutionMode,
     type ReviewReceipt
 } from '../../../../gate-runtime/review-context';
+import { readReviewArtifactJsonFile } from '../../../../gate-runtime/review-artifacts';
 import {
     type ReviewDependencyTimelineEvent
 } from '../../../../gates/review/review-dependencies';
@@ -125,7 +126,7 @@ export function readCompileEvidenceSummary(repoRoot: string, taskId: string): Co
         };
     }
     try {
-        const parsed = JSON.parse(fs.readFileSync(compileEvidencePath, 'utf8')) as Record<string, unknown>;
+        const parsed = readReviewArtifactJsonFile(compileEvidencePath) as Record<string, unknown>;
         return {
             status: String(parsed.status || '').trim() || null,
             preflightPath: gateHelpers.normalizePath(parsed.preflight_path),

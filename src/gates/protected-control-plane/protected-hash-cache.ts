@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { createHash } from 'node:crypto';
 import { writeFileAtomically } from '../../core/filesystem';
 import { normalizePath, joinOrchestratorPath } from '../shared/path-utils';
 import { fileSha256, stringSha256 } from '../shared/hashing-metrics';
@@ -11,6 +12,8 @@ export interface ProtectedHashScanOptions {
     readOnly?: boolean;
     /** Bypass cache hits and hash from the current filesystem state. */
     noCache?: boolean;
+    /** Verify the full tree from native bytes and report inaccessible paths. */
+    strict?: boolean;
 }
 
 /**
@@ -113,7 +116,7 @@ export function getCachedHashIfCurrent(
     }
 }
 
-function buildSymlinkHashPayload(fullPath: string, repoRoot: string | undefined): {
+function buildSymlinkHashPayload(fullPath: string, repoRoot: string | undefined, strict = false): {
     hash: string;
     entry: Omit<ProtectedHashCacheEntry, 'sha256'>;
 } {
@@ -159,7 +162,7 @@ function buildSymlinkHashPayload(fullPath: string, repoRoot: string | undefined)
         entry.target_path = targetPath || null;
         payload.target_path = entry.target_path;
         if (targetStat.isFile()) {
-            const targetHash = fileSha256(targetRealPath);
+            const targetHash = strict ? hashNativeFile(targetRealPath) : fileSha256(targetRealPath);
             entry.target_status = 'file';
             entry.target_size = targetStat.size;
             entry.target_mtime_ms = targetStat.mtimeMs;
@@ -172,7 +175,8 @@ function buildSymlinkHashPayload(fullPath: string, repoRoot: string | undefined)
             entry.target_status = 'special';
             payload.target_status = entry.target_status;
         }
-    } catch {
+    } catch (error) {
+        if (strict) throw error;
         entry.target_status = 'broken';
         payload.target_status = entry.target_status;
     }
@@ -181,6 +185,72 @@ function buildSymlinkHashPayload(fullPath: string, repoRoot: string | undefined)
         hash: stringSha256(JSON.stringify(payload)) || '<error>',
         entry
     };
+}
+
+function hashNativeFile(file: string): string {
+    return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+export class ProtectedTraversalError extends Error {
+    readonly code: string;
+
+    constructor(readonly path: string, cause: unknown, code = 'PROTECTED_TRAVERSAL_FAILED') {
+        super(cause instanceof Error ? cause.message : String(cause), { cause });
+        const nativeCode = (cause as NodeJS.ErrnoException | null)?.code;
+        this.code = typeof nativeCode === 'string' ? nativeCode : code;
+    }
+}
+
+function scanExactProtectedPath(root: string, relative: string, snapshot: Record<string, string>, optional: boolean): void {
+    try {
+        if (normalizePath(relative) !== relative) {
+            throw new ProtectedTraversalError(relative, `Unverifiable protected path name: ${relative}`, 'INVALID_PROTECTED_PATH');
+        }
+        const target = path.join(root, relative);
+        const stat = fs.lstatSync(target, { throwIfNoEntry: !optional });
+        if (!stat) return;
+        if (stat.isDirectory()) {
+            for (const name of fs.readdirSync(target)) scanExactProtectedPath(root, `${relative}/${name}`, snapshot, false);
+        } else if (stat.isFile()) {
+            snapshot[relative] = hashNativeFile(target);
+        } else if (stat.isSymbolicLink()) {
+            const link = buildSymlinkHashPayload(target, root, true);
+            if (link.entry.target_status !== 'file') {
+                throw new ProtectedTraversalError(relative, `Unverifiable protected link: ${relative}`, 'UNVERIFIABLE_PROTECTED_LINK');
+            }
+            snapshot[relative] = link.hash;
+        } else {
+            throw new ProtectedTraversalError(relative, `Unsupported protected path: ${relative}`, 'UNSUPPORTED_PROTECTED_PATH');
+        }
+    } catch (error) {
+        throw error instanceof ProtectedTraversalError ? error : new ProtectedTraversalError(relative, error);
+    }
+}
+
+function scanExactProtectedRoots(repoRoot: string, protectedRoots: string[]): Record<string, string> {
+    const snapshot: Record<string, string> = Object.create(null);
+    for (const root of protectedRoots) {
+        const relative = root.replace(/\/$/u, '');
+        const parts = relative.split('/');
+        let parent = repoRoot;
+        let missing = false;
+        for (const part of parts.slice(0, -1)) {
+            parent = path.join(parent, part);
+            const parentPath = normalizePath(path.relative(repoRoot, parent));
+            let stat: fs.Stats | undefined;
+            try {
+                stat = fs.lstatSync(parent, { throwIfNoEntry: false });
+            } catch (error) {
+                throw new ProtectedTraversalError(parentPath, error);
+            }
+            if (!stat) { missing = true; break; }
+            if (!stat.isDirectory() || stat.isSymbolicLink()) {
+                throw new ProtectedTraversalError(parentPath, `Unverifiable protected root: ${root}`, 'UNVERIFIABLE_PROTECTED_ROOT');
+            }
+        }
+        if (!missing) scanExactProtectedPath(repoRoot, relative, snapshot, true);
+    }
+    return snapshot;
 }
 
 /**
@@ -263,6 +333,7 @@ export function scanProtectedPathHashesIncremental(
     readOnlyOrOptions: boolean | ProtectedHashScanOptions = false
 ): Record<string, string> {
     const options = coerceScanOptions(readOnlyOrOptions);
+    if (options.strict) return scanExactProtectedRoots(repoRoot, protectedRoots);
     const cachePath = resolveProtectedHashCachePath(repoRoot);
     const cache = readProtectedHashCache(cachePath) || { cache_version: CACHE_VERSION, entries: {} };
     const results: Record<string, string> = {};

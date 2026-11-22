@@ -419,6 +419,7 @@ export function getCurrentPreparedReviewerLaunchMismatches(options: {
 
 export function assertPreparedReviewerLaunchArtifact(options: {
     artifactPath: string;
+    recoveryArtifact?: Record<string, unknown>;
     taskId: string;
     reviewType: string;
     reviewerExecutionMode: 'delegated_subagent';
@@ -440,7 +441,7 @@ export function assertPreparedReviewerLaunchArtifact(options: {
     resolvedReviewerIdentity?: string | null;
     timelineEvents: readonly ReviewDependencyTimelineEvent[];
 }): void {
-    const artifact = readJsonFile(options.artifactPath, 'Prepared reviewer launch artifact');
+    const artifact = options.recoveryArtifact ?? readJsonFile(options.artifactPath, 'Prepared reviewer launch artifact');
     const artifactReviewerIdentity = getStringField(
         artifact,
         'reviewer_identity',

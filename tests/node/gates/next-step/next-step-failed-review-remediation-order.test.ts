@@ -279,7 +279,11 @@ test('a fix that continues after the remediation restart keeps the failed-lane r
     const restartedPreflightSha256 = fixture.fileSha256(state.preflightPath)!;
     assert.notEqual(restartedPreflightSha256, failedPreflightSha256, 'The restart refreshes the preflight.');
 
-    // The fix goes on after the restart, before the code lane is reviewed again.
+    fixture.appendTaskEvent(fixture.getOrchestratorRoot(state.repoRoot), state.taskId, 'REVIEW_PHASE_STARTED', 'INFO',
+        'The failed code lane opens its re-review phase.', {
+            review_type: 'code', preflight_path: state.preflightPath, preflight_sha256: restartedPreflightSha256
+        }, { actor: 'gate' });
+    // The fix goes on after its own re-review phase opens, before a new reviewer is prepared.
     fs.writeFileSync(path.join(state.repoRoot, state.files[1]),
         "const assert = require('node:assert/strict');\nassert.equal(405, 405);\n");
     const receiptSha256 = fixture.fileSha256(path.join(fixture.getReviewsRoot(state.repoRoot), `${state.taskId}-code-receipt.json`))!;
@@ -309,4 +313,9 @@ test('a fix that continues after the remediation restart keeps the failed-lane r
     fixture.appendTaskEvent(fixture.getOrchestratorRoot(state.repoRoot), state.taskId, 'REVIEWER_LAUNCH_PREPARED', 'INFO',
         'Reviewer launch prepared.', { review_type: 'code' }, { actor: 'gate' });
     assert.equal(hasOpenFixNowRemediationOnCurrentPreflight(openRemediation), false);
+    fs.appendFileSync(path.join(state.repoRoot, state.files[1]), '// Edit after preparation closed the prior authority.\n');
+    const expired = resolveNextStep(state);
+    assert.doesNotMatch(expired.title, /Restart failed 'code' review remediation cycle/u);
+    assert.ok(expired.commands.every(item => !/gate restart-review-cycle .*--review-type "code"/u.test(item.command)
+        || /--review-restart-approved|--operator-confirmed/u.test(item.command)), expired.reason);
 });

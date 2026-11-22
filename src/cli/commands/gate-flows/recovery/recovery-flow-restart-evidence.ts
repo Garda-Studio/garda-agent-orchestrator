@@ -98,6 +98,8 @@ export function appendRestartCompletedEvidence(input: {
     nextStepSummary: string;
     extraDetails?: Record<string, unknown>;
     recoveredCompile?: InterruptedCompileRecovery;
+    scopePublication?: Pick<import('../../../../gate-runtime/timeline/task-events-io-types').AppendTaskEventOptions,
+        'expectedPreviousState' | 'validateBeforeCanonicalAppend'>;
 }): string {
     const artifactPath = resolveDefaultReviewsPath(input.repoRoot, `${input.taskId}${input.artifactSuffix}`);
     const { recoveredCompile } = input;
@@ -157,7 +159,7 @@ export function appendRestartCompletedEvidence(input: {
                 restart_artifact_sha256: restartArtifactSha256
             },
             { actor: 'orchestrator', expectedPreviousState: recoveredCompile?.expectedPreviousState,
-                validateBeforeCanonicalAppend: recoveredCompile?.validateBeforeCanonicalAppend }
+                validateBeforeCanonicalAppend: recoveredCompile?.validateBeforeCanonicalAppend, ...input.scopePublication }
         );
         publishClosedReviewAfterGate(captureClosedReviewGate, { repoRoot: input.repoRoot, taskId: input.taskId, kind: 'restart' }, admittedRestart);
         return artifactPath;

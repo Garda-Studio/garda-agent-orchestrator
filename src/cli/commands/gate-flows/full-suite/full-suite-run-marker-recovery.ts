@@ -69,6 +69,7 @@ type RecoveryStatus =
     | 'STALE_DESCENDANTS'
     | 'STALE_MARKER'
     | 'DEAD_MARKER'
+    | 'ANCESTRY_CONFIRMATION_REQUIRED'
     | 'CLEARED_DEAD_MARKER'
     | 'CLEARED_STALE_MARKER'
     | 'UNKNOWN_STATE'
@@ -169,6 +170,10 @@ export async function runFullSuiteRunMarkerRecoveryCommand(
                 ? 'Refused to clear the marker while child/descendant process state is live or unknown.'
                 : 'Child or descendant process evidence is live or unknown. Terminate only task-owned processes confirmed by marker, command line, or working-directory evidence before clearing the marker.';
             exitCode = requestedClear ? EXIT_GATE_FAILURE : 0;
+        } else if (summary.windowsAncestryUnverified && !(requestedClear && operatorConfirmed)) {
+            status = 'ANCESTRY_CONFIRMATION_REQUIRED';
+            action = 'Windows parent PIDs cannot prove that all descendants exited. Preserve the marker until the operator verifies that no task-owned process survives and confirms cleanup.';
+            exitCode = requestedClear ? EXIT_GATE_FAILURE : 0;
         } else if (requestedClear) {
             if (!operatorConfirmed) {
                 status = inspection.state === 'STALE' ? 'STALE_MARKER' : 'DEAD_MARKER';
@@ -178,7 +183,9 @@ export async function runFullSuiteRunMarkerRecoveryCommand(
                 status = inspection.state === 'STALE' ? 'CLEARED_STALE_MARKER' : 'CLEARED_DEAD_MARKER';
                 action = inspection.state === 'STALE'
                     ? 'Stale full-suite run marker was cleared after writing recovery evidence; no current-cycle terminal evidence was synthesized.'
-                    : 'Dead full-suite run marker was cleared after writing recovery evidence.';
+                    : summary.windowsAncestryUnverified
+                        ? 'The interrupted full-suite run marker was cleared with operator verification of Windows process ownership.'
+                        : 'Dead full-suite run marker was cleared after writing recovery evidence.';
             }
         } else {
             status = inspection.state === 'STALE' ? 'STALE_MARKER' : 'DEAD_MARKER';
@@ -193,7 +200,7 @@ export async function runFullSuiteRunMarkerRecoveryCommand(
         `--task-id "${taskId}"`,
         `--preflight-path "${gateHelpers.normalizePath(path.relative(repoRoot, preflightPath))}"`,
         '--clear-dead-marker',
-        '--operator-confirmed yes',
+        summary?.windowsAncestryUnverified ? '--operator-confirmed "<operator-confirmed yes>"' : '--operator-confirmed yes',
         '--repo-root "."'
     ].join(' ');
     const nextRecoveryCommand = buildNextStepCommand(repoRoot, taskId);
@@ -307,7 +314,7 @@ export async function runFullSuiteRunMarkerRecoveryCommand(
     if (summary) {
         outputLines.push(...formatSummaryLines(summary));
     }
-    if ((status === 'DEAD_MARKER' || status === 'STALE_MARKER') && !requestedClear) {
+    if (['DEAD_MARKER', 'STALE_MARKER', 'ANCESTRY_CONFIRMATION_REQUIRED'].includes(status) && !requestedClear) {
         outputLines.push(`CleanupCommand: ${cleanupCommand}`);
     }
     return { outputLines, exitCode };
@@ -414,6 +421,7 @@ function assertCleanupInspectionUnchangedAndSafe(
         || summary.descendantProcessCandidates.length > 0
         || !!summary.processScanWarning
         || !!summary.processCheckWarning
+        || summary.windowsAncestryUnverified !== original.summary?.windowsAncestryUnverified
     ) {
         throw new Error(
             'Full-suite run marker process ownership became live or unverifiable during cleanup; cleanup was blocked and the marker was preserved.'
@@ -491,6 +499,7 @@ function buildRecoveryArtifact(options: {
                 process_scan_warning: options.summary.processScanWarning
                     ? redactSecretText(options.summary.processScanWarning)
                     : null,
+                windows_ancestry_unverified: options.summary.windowsAncestryUnverified === true,
                 process_check_warning: options.summary.processCheckWarning
                     ? redactSecretText(options.summary.processCheckWarning)
                     : null

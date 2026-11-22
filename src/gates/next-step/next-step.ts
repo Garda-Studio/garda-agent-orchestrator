@@ -4,6 +4,7 @@ import { getTaskModeEvidence } from '../task-mode/task-mode-evidence';
 import { readGroupedCompletionMarker } from '../review/review-follow-up-lineage';
 import { readInvocationTextFile } from '../../core/invocation-file-observation';
 import { readPreflightRecordedFailureRecheck } from '../full-suite/recorded-out-of-scope-follow-ups';
+import { resolvePendingCoherentScopeRoute } from './next-step-pending-coherent-scope';
 import { readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
 import { recordedOutOfScopeFollowUpViolations } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { getChangedTestPaths, getExcludedTestPaths, formatFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
@@ -12,7 +13,7 @@ import { taskTestProcessEvidenceViolations } from '../full-suite/task-test-execu
 import { navigationQueryForEvents, navigationLatestEvent } from '../../gate-runtime/timeline/task-navigation-query';
 import { readInvocationVerifiedEventIndex } from '../../gate-runtime/timeline/task-events-integrity';
 import { selectVerifiedEvents, verifiedEventPosition } from '../../gate-runtime/timeline/task-verified-event-index';
-import { buildTaskTestSelectionCommand, resolveTestSelectionRoute, resolveOutOfScopeFullSuiteRoute, resolveTaskTestFailureRoute } from './next-step-full-suite-routing';
+import { buildInterruptedRunRecoveryRoute, buildTaskTestSelectionCommand, buildTaskTestSelectionPrefill, resolveTestSelectionRoute, resolveOutOfScopeFullSuiteRoute, resolveTaskTestFailureRoute } from './next-step-full-suite-routing';
 import { GitCommandError } from '../../core/git-helpers';
 import { InvocationGitObservationError, withInvocationGitReadObservation } from '../../core/invocation-git-observation';
 import { withInvocationReadObservation } from '../../core/invocation-read-observation';
@@ -27,7 +28,7 @@ import { resolveValidationSemanticReviewLanes } from '../../policy/effective-rev
 import * as fs from 'node:fs';
 import { resolveReviewReuseClassificationConfig } from '../review-reuse/review-reuse';
 import { createTaskTestScopeMatcher, normalizeFileRoleBindings } from '../../core/file-role-bindings';
-import { taskValidationRequiresSemanticReview } from '../../core/task-validation-plan';
+import { taskValidationRequiresSemanticReview, type TaskValidationDeclaration } from '../../core/task-validation-plan';
 import { hasReviewerOutputCopy } from '../review/review-output-copy';
 import { readCloseoutLinkageRecovery } from '../completion/completion-linkage-recovery';
 import { isValidatedCompletionFinalizationFailure } from '../completion/completion-finalization-retry';
@@ -80,6 +81,7 @@ import {
 } from '../../gate-runtime/review-context';
 import {
     readReviewArtifactFileSha256,
+    readReviewArtifactJsonFile,
     withReviewArtifactReadBarrier
 } from '../../gate-runtime/review-artifacts';
 import { withTaskIndexReadSnapshot } from '../../gate-runtime/reviews-index';
@@ -543,6 +545,7 @@ import { findRestorableReviewContexts, findReviewContextRecoveryCandidates, rest
 import { collectLostRecordedReviewEvidenceTypes, collectUnpassedRestartInvalidatedReviewTypes } from '../review-remediation/review-evidence-only-restart-scope';
 import { hasAuthenticatedPassedReceiptForLostContext } from '../review-remediation/reviewed-tree-upstream-reviews';
 import { withProtectedEntryScopeHint } from './next-step-protected-entry-hint';
+import { resolveProtectedManifestEntry } from '../protected-control-plane/protected-manifest-guard';
 
 export type NextStepStatus = 'BLOCKED' | 'READY' | 'DONE' | 'DECOMPOSED' | 'SPLIT_REQUIRED';
 
@@ -553,6 +556,8 @@ interface NextStepPresentationOptions extends NextStepOptions {
 export interface NextStepCommand {
     label: string;
     command: string;
+    test_plan_declaration?: TaskValidationDeclaration;
+    execution_boundary?: 'agent' | 'operator';
 }
 
 export interface NextStepArtifactState {
@@ -791,7 +796,7 @@ function readLastCompilePlanDriftExtraFiles(options: {
 }): string[] {
     let evidence: unknown = null;
     try {
-        evidence = JSON.parse(readInvocationTextFile(path.join(options.reviewsRoot, `${options.taskId}-compile-gate.json`)));
+        evidence = readReviewArtifactJsonFile(path.join(options.reviewsRoot, `${options.taskId}-compile-gate.json`));
     } catch {
         return [];
     }
@@ -3482,6 +3487,16 @@ export function resolveNextStepDecisionRoute(
     if (timelineIntegrityRoute) {
         return buildRouteResult({ ...resultBase, ...timelineIntegrityRoute });
     }
+    if (taskMode) {
+        const modeEntry = readInvocationVerifiedEventIndex(taskEventsPath, taskId)?.byType.TASK_MODE_ENTERED?.at(-1);
+        const pendingScopeDetails = modeEntry?.details;
+        const pendingScopeHint = isPlainRecord(pendingScopeDetails) ? pendingScopeDetails.pending_coherent_scope : null;
+        if (modeEntry) {
+            const pendingScopeRoute = resolvePendingCoherentScopeRoute({ repoRoot, taskId, taskModePath, timelinePath: taskEventsPath,
+                plannedFiles: () => getTaskModePlannedChangedFiles(taskMode), hasPendingHint: isPlainRecord(pendingScopeHint), cliPrefix });
+            if (pendingScopeRoute) return buildRouteResult({ ...resultBase, ...pendingScopeRoute });
+        }
+    }
     const initialEffectRoute = buildPendingNextStepEffectRoute({
         effects,
         repoRoot,
@@ -4175,9 +4190,31 @@ export function resolveNextStepDecisionRoute(
             !lostPreflight && (!preflight || !preflightCycleReadiness.ready || !effectivePreflightWorkspaceReadiness.ready)
     });
     const unapprovedActiveTaskOwners = findUnapprovedActiveImplementationOwners(repoRoot, taskId, taskEntries);
+    let freshEntrySelfGuard: boolean | undefined;
     let startupRoute = resolveStartupDecisionRoute({
         enterTaskModePassed: !!taskMode && isGatePassed(summary, 'enter-task-mode'),
         unapprovedActiveTaskOwners,
+        freshEntryManifest: () => {
+            freshEntrySelfGuard ??= isGardaSelfGuardDenyAgentEntry(repoRoot);
+            const manifest = resolveProtectedManifestEntry({ repoRoot, orchestratorWork: false,
+                selfGuard: freshEntrySelfGuard, verifyTree: false,
+                observedWorkflowConfig: () => {
+                    const file = resolveWorkflowConfigPath(repoRoot);
+                    return { file: normalizePath(path.relative(repoRoot, file)), sha256: workflowConfigRecord ? fileSha256(file) : null };
+                }
+            });
+            if (manifest?.kind !== 'maintenance') return null;
+            const inspect = `${cliPrefix} repair inspect --target-root "."`;
+            const repair = `${cliPrefix} repair protected-manifest --target-root "." --confirm`;
+            return {
+                status: 'BLOCKED', nextGate: 'operator-maintenance',
+                title: 'Inspect protected Garda control-plane evidence before task entry.',
+                reason: (manifest.invalid ? 'The trusted protected control-plane manifest is invalid. '
+                    : `Protected workflow configuration differs from the trusted manifest: ${manifest.changedFiles.join(', ')}. `)
+                    + `After inspection and verification, the operator can run ${repair}. Then rerun ${navigatorCommand}.`,
+                commands: [{ ...buildCommand('Inspect the Garda installation', inspect), execution_boundary: 'operator' }]
+            };
+        },
         protectedManifestRecovery: readTaskModeProtectedManifestRecoveryRoute(repoRoot, eventsRoot, taskId, cliPrefix),
         failedPublicationRecovery: readFailedTaskModePublicationRecoveryRoute(repoRoot, eventsRoot, taskId, cliPrefix, reviewsRoot, taskModePath),
         lostTaskModePolicyRecovery: () => readLostTaskModePolicyRecoveryRoute(repoRoot, eventsRoot, taskId, cliPrefix, reviewsRoot, taskModePath),
@@ -4230,7 +4267,8 @@ export function resolveNextStepDecisionRoute(
                         launchArtifactPath: launch.path, launchInputMode: launch.launchInputMode,
                         launchInputArtifactPath: launch.launchInputArtifactPath, launchInputSha256: launch.launchInputSha256,
                         providerInvocationId: launch.providerInvocationId, controllerInvocationId: launch.controllerInvocationId,
-                        attestationSource: launch.attestationSource, recordInvocation: true
+                        attestationSource: launch.attestationSource, recordInvocation: true,
+                        recoverPublicationSha256: launch.state === 'completion_recovery' ? launch.sha256 : null
                     });
                 } else if (launch.state === 'launched'
                     && !completedLaunchHasRecordedResult({ eventsRoot, taskId, reviewType: state.reviewType, launch })) {
@@ -4254,7 +4292,7 @@ export function resolveNextStepDecisionRoute(
                         contextPath: state.contextPath, gateName: gate,
                         dependencyOptions: { preflightPath, preflightPayload: preflight, taskModePath } })) continue;
                 try {
-                    const reviewContext = JSON.parse(readInvocationTextFile(state.contextPath)) as Record<string, unknown>;
+                    const reviewContext = readReviewArtifactJsonFile(state.contextPath) as Record<string, unknown>;
                     assertReviewTreeStateFresh({ repoRoot, reviewContext, contextPath: state.contextPath, gateName: gate });
                 } catch { continue; }
                 const finish = {
@@ -4290,7 +4328,8 @@ export function resolveNextStepDecisionRoute(
         }
     }
     // Fresh entry names no planned files here, so the protected-scope requirement is stated before the call.
-    if (startupRoute?.nextGate === 'enter-task-mode' && !taskMode && !isGardaSelfGuardDenyAgentEntry(repoRoot)) {
+    if (startupRoute?.nextGate === 'enter-task-mode' && !taskMode
+        && !(freshEntrySelfGuard ?? isGardaSelfGuardDenyAgentEntry(repoRoot))) {
         startupRoute = withProtectedEntryScopeHint(repoRoot, startupRoute);
     }
     const startupDecision = selectProjectedDecisionRoute('startup', 'normal', startupRoute);
@@ -5121,8 +5160,10 @@ export function resolveNextStepDecisionRoute(
     }
     const changedTestsScope = Array.isArray(preflight?.changed_files) ? preflight.changed_files.map(String) : [];
     const fullSuiteSelectionRequired = fullSuiteConfig.enabled && !fullSuiteNotRequiredForCurrentScope;
+    const previousSelection = taskFullSuite.selection.status === 'stale' ? taskFullSuite.selection.previousSelection : undefined;
+    const selectedPlan = taskFullSuite.selection.plan ?? previousSelection?.plan;
     const changedTests = fullSuiteSelectionRequired ? getChangedTestPaths(repoRoot, changedTestsScope,
-        taskFullSuite.selection.plan?.targets.map(target => target.path)) : [];
+        selectedPlan?.targets.map(target => target.path), selectedPlan?.support.map(item => item.path)) : [];
     const excludedTests = fullSuiteSelectionRequired && !taskFullSuite.selection.plan && !taskFullSuite.selection.legacyPlan
         ? getExcludedTestPaths(repoRoot, fullSuiteConfig.command, changedTests) : [];
     const selectionPolicy = isPlainRecord(workflowConfigRecord?.task_test_selection)
@@ -5134,19 +5175,24 @@ export function resolveNextStepDecisionRoute(
     const configuredTaskTestCommand = loadFullSuiteValidationConfig(repoRoot).command;
     // The selection is bound to its preflight and target bytes, so a restart's refresh expires it. When this task's
     // earlier authenticated selection still covers every changed test, offer it for an explicit re-confirmation.
-    const previousSelection = taskFullSuite.selection.status === 'stale' && !recordedFailureRecheck
-        ? taskFullSuite.selection.reviewedPreflight ?? null : null;
-    const reconfirmedSelection = previousSelection && taskFullSuite.selection.previousSelectionReason
-        && changedTests.every((changedTest) => previousSelection.targets.includes(changedTest))
-        ? { command: previousSelection.command, reason: taskFullSuite.selection.previousSelectionReason } : null;
+    const buildSelectionProposal = (narrowFrom?: string) => {
+        const recordedCommand = narrowFrom ? undefined : recordedFailureRecheck?.command;
+        const proposal = buildTaskTestSelectionPrefill({ changedTests, carriedTargets: taskFullSuite.selection.targets,
+            recordedTargets: recordedFailureRecheck?.targets ?? [], selectedPlan, previous: previousSelection, recordedCommand,
+            recordedDeclaration: narrowFrom ? undefined : recordedFailureRecheck?.declaration, narrowFrom });
+        const declaration = proposal.declaration ?? (proposal.mappingRequired.length ? { targets: [] } : undefined);
+        return { ...proposal, declaration, command: buildTaskTestSelectionCommand(cliPrefix, taskId,
+            proposal.focusedTargets, requireSelectionConfirmation, recordedCommand, proposal.previous, declaration) };
+    };
+    const selectionPrefill = buildSelectionProposal();
     const selectionRouteOptions = {
         testSelectionViolations: taskFullSuite.selection.status === 'stale'
             ? [taskFullSuite.selection.reason || STALE_TASK_TEST_SELECTION] : taskFullSuite.selection.status === 'missing'
                 ? [MISSING_TASK_TEST_SELECTION] : formatFullSuiteTestSelectionViolations(excludedTests),
-        testSelectionCommand: buildTaskTestSelectionCommand(cliPrefix, taskId,
-            [...new Set([...changedTests, ...taskFullSuite.selection.targets, ...(recordedFailureRecheck?.targets ?? [])])],
-            requireSelectionConfirmation, recordedFailureRecheck?.command, reconfirmedSelection ?? undefined),
-        ...(reconfirmedSelection ? { testSelectionReconfirmsPrevious: true } : {}),
+        testSelectionCommand: selectionPrefill.command,
+        testSelectionDeclaration: selectionPrefill.declaration,
+        testSelectionMappingRequired: selectionPrefill.mappingRequired,
+        ...(selectionPrefill.previous ? { testSelectionReconfirmsPrevious: true } : {}),
         // Printed as a reference only while this task's own selection is current; otherwise it may be another task's.
         ...(taskTestSelectionCurrent ? { testSelectionReferenceCommand: configuredTaskTestCommand } : {}),
         testSelectionRequiresConfirmation: requireSelectionConfirmation
@@ -5175,27 +5221,43 @@ export function resolveNextStepDecisionRoute(
         && (failureArtifact.command === configuredTaskTestCommand
             || (!recordedFailures.length && (isBlockingOutOfScopeFullSuiteFailure(failureArtifact)
                 || failureArtifact.out_of_scope_failure_detected === true)));
+    const narrowedSelection = broadFailure && !pendingFailureFollowUp
+        ? buildSelectionProposal(typeof failureArtifact?.command === 'string' ? failureArtifact.command : configuredTaskTestCommand) : null;
     const outOfScopeFailure = pendingFailureFollowUp || broadFailure
         ? {
             refs: Array.isArray(failureArtifact?.out_of_scope_failure_refs)
                 ? failureArtifact.out_of_scope_failure_refs.map(String)
                 : [],
             repairCommand: fullSuiteRepairTaskCommand,
-            ...(!pendingFailureFollowUp ? { narrowCommand: buildTaskTestSelectionCommand(cliPrefix, taskId,
-                [...new Set([...changedTests, ...taskFullSuite.selection.targets])],
-                requireSelectionConfirmation) } : {}),
+            ...(narrowedSelection ? { narrowCommand: narrowedSelection.command, narrowDeclaration: narrowedSelection.declaration,
+                narrowMappingRequired: narrowedSelection.mappingRequired } : {}),
             followUpCommand,
             referenceCommand: configuredTaskTestCommand,
             failedCommand: typeof failureArtifact?.command === 'string' ? failureArtifact.command : undefined,
             ...(restoredOutOfScopeRepair ? { restoredRepairValidationCommand: fullSuiteCommand } : {}),
-            widenScopeCommand: buildEnterTaskModeCommand(repoRoot, cliPrefix, taskId, taskEntry,
-                defaultExecutionProvider, taskMode, undefined, [...changedTestsScope, '<operator-approved repair source path>'])
+            widenScopeCommand: buildCoherentCycleRestartCommand(repoRoot, taskId, preflightCommandPath, taskModePath, null, null, {
+                plannedScopeExpansion: ['<operator-approved repair source path>'],
+                operatorStatedTaskIntentChange: true,
+                requiresOperatorConfirmation: taskMode?.orchestrator_work === true || taskMode?.workflow_config_work === true,
+                changedFiles: getPreflightRefreshCommandChangedFiles({
+                    repoRoot, preflight, taskMode, workspaceSnapshotRequest, fallbackChangedFiles: changedTestsScope
+                }),
+                requiresReviewRestartApproval: reviewGateAlreadyPassed && !preGuardWorkspaceReadiness.ready
+            })
         } : null;
-    const resolveFullSuiteLifecycleRoute = () => {
-        const fullSuiteRunMarkerRecoveryCommand =
+    const fullSuiteRunMarkerRecoveryCommand =
             `${cliPrefix} gate full-suite-run-marker-recovery --task-id "${taskId}" --preflight-path "${preflightCommandPath}" --repo-root "."`;
-        const fullSuiteRunMarkerCleanupCommand =
+    const fullSuiteRunMarkerCleanupCommand =
             `${cliPrefix} gate full-suite-run-marker-recovery --task-id "${taskId}" --preflight-path "${preflightCommandPath}" --clear-dead-marker --operator-confirmed yes --repo-root "."`;
+    const fullSuiteMarkerRouting = {
+        runMarkerRecoveryCommand: fullSuiteRunMarkerRecoveryCommand,
+        runMarkerCleanupCommand: fullSuiteRunMarkerCleanupCommand,
+        interruptedRun: interruptedFullSuiteRun,
+        unresolvedRunMarkerPath: unresolvedFullSuiteRunMarkerPath,
+        commandText: fullSuiteConfig.command, command: fullSuiteCommand,
+        timeoutForecastLine: fullSuiteTimeoutForecastLine, navigatorCommand
+    };
+    const resolveFullSuiteLifecycleRoute = () => {
         return resolveFullSuiteDecisionRoute({
             enabled: fullSuiteConfig.enabled,
             placement: fullSuiteConfig.placement,
@@ -5218,19 +5280,12 @@ export function resolveNextStepDecisionRoute(
             targetedDiagnosticRetryAvailable: fullSuiteTargetedDiagnosticEvidence.available,
             targetedDiagnosticRetryReason: fullSuiteTargetedDiagnosticEvidence.reason,
             configPath: fullSuiteSummary.config_path,
-            commandText: fullSuiteConfig.command,
+            ...fullSuiteMarkerRouting,
             ...selectionRouteOptions,
             ...(selectedProjectCommand || fullSuiteCurrentGateStatus === 'FAIL'
                 ? { testSelectionReselectCommand: selectionRouteOptions.testSelectionCommand } : {}),
             outOfScopeFailure,
-            timeoutForecastLine: fullSuiteTimeoutForecastLine,
-            command: fullSuiteCommand,
-            runMarkerRecoveryCommand: fullSuiteRunMarkerRecoveryCommand,
-            runMarkerCleanupCommand: fullSuiteRunMarkerCleanupCommand,
-            navigatorCommand,
-            nextReviewType: reviewLaunchPlan.next_review_type,
-            interruptedRun: interruptedFullSuiteRun,
-            unresolvedRunMarkerPath: unresolvedFullSuiteRunMarkerPath
+            nextReviewType: reviewLaunchPlan.next_review_type
         });
     };
     // An authenticated fix_now failure on the unchanged reviewed tree needs a fix before anything else. Recording
@@ -6207,6 +6262,8 @@ export function resolveNextStepDecisionRoute(
             ? state.violations.join('; ')
             : 'review artifact or receipt is missing';
         const reviewCycleTaskIntent = restartTaskIntent;
+        const recoverPublicationSha256 = launchArtifactEvidence.state === 'delegation_start_recovery'
+            || launchArtifactEvidence.state === 'completion_recovery' ? launchArtifactEvidence.sha256 : null;
         const recoverFailedLaunchCommand = buildCommand(
             'Restart/supersede failed delegated reviewer launch',
             buildRestartReviewCycleCommand(
@@ -6328,7 +6385,8 @@ export function resolveNextStepDecisionRoute(
                             launchInputSha256: launchArtifactEvidence.launchInputSha256,
                             providerInvocationId: launchArtifactEvidence.providerInvocationId,
                             controllerInvocationId: launchArtifactEvidence.controllerInvocationId,
-                            attestationSource: launchArtifactEvidence.attestationSource
+                            attestationSource: launchArtifactEvidence.attestationSource,
+                            recoverPublicationSha256
                         })
                         : navigatorCommand
                 ),
@@ -6347,7 +6405,8 @@ export function resolveNextStepDecisionRoute(
                             providerInvocationId: launchArtifactEvidence.providerInvocationId,
                             controllerInvocationId: launchArtifactEvidence.controllerInvocationId,
                             attestationSource: launchArtifactEvidence.attestationSource,
-                            recordInvocation: true
+                            recordInvocation: true,
+                            recoverPublicationSha256
                         })
                         : navigatorCommand
                 ),
@@ -6522,11 +6581,14 @@ export function resolveNextStepDecisionRoute(
             fullSuitePlacement: fullSuiteConfig.placement,
             fullSuiteConfigPath: fullSuiteSummary.config_path,
             fullSuiteCommandText: fullSuiteConfig.command,
+            fullSuiteInterruptedRunRoute: fullSuiteConfig.placement === 'before_completion' ? buildInterruptedRunRecoveryRoute(fullSuiteMarkerRouting,
+                'Recover interrupted task test validation run before completion.', 'Resume closeout after recovering the run marker.') : null,
             // A scope that needs no task test (docs-only, or an empty diff closed by an audited no-op) has nothing to select.
             fullSuiteTestSelectionRoute: !fullSuiteSelectionRequired ? null
                 : resolveTestSelectionRoute(selectionRouteOptions) ?? resolveOutOfScopeFullSuiteRoute(outOfScopeFailure)
                 ?? (fullSuiteCurrentGateStatus === 'FAIL' ? resolveTaskTestFailureRoute(fullSuiteCommand, fullSuiteRepairTaskCommand,
-                    selectionRouteOptions.testSelectionCommand) : null),
+                    selectionRouteOptions.testSelectionCommand, selectionRouteOptions.testSelectionDeclaration,
+                    selectionRouteOptions.testSelectionMappingRequired) : null),
             fullSuiteTimeoutForecastLine,
             fullSuiteCommand,
             projectMemoryRequired: closeoutProjectMemoryEvidence.required,

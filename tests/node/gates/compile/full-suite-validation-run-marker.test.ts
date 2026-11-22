@@ -769,6 +769,27 @@ describe('full-suite validation run marker', () => {
             fs.rmSync(repoRoot, { recursive: true, force: true });
         }
     });
+
+    it('requires operator verification when Windows ancestry has an exited intermediate', async () => {
+        const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-fsv-marker-ancestry-'));
+        try {
+            const taskId = 'T-MARKER-ANCESTRY';
+            const preflightPath = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews', `${taskId}-preflight.json`);
+            fs.mkdirSync(path.dirname(preflightPath), { recursive: true });
+            fs.writeFileSync(preflightPath, JSON.stringify({ task_id: taskId }));
+            const markerPath = writeCurrentMarker({ repoRoot, taskId, preflightPath,
+                preflightSha256: fileSha256(preflightPath) || '', childPid: 1200 });
+            const result = await runFullSuiteRunMarkerRecoveryCommand({ repoRoot, taskId, preflightPath,
+                inspectionOptions: { isProcessAlive: () => false, processTableSnapshot: {
+                    ancestry: 'windows-parent-pids', warning: null,
+                    entries: [{ pid: 1400, parentPid: 1300, commandLine: 'node.exe worker.js' }]
+                } } });
+            assert.ok(result.outputLines.some(line => line.includes('Status: ANCESTRY_CONFIRMATION_REQUIRED')));
+            assert.ok(fs.existsSync(markerPath));
+        } finally {
+            fs.rmSync(repoRoot, { recursive: true, force: true });
+        }
+    });
 });
 
 it('blocks cleanup for a reparented POSIX process-group member', async () => {

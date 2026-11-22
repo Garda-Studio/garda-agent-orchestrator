@@ -1123,7 +1123,7 @@ describe('cli/commands/gates — workflow-config protected control-plane', () =>
         }
     });
 
-    it('allows legacy protected manifest without digest when workflow-config hash matches', { concurrency: false }, () => {
+    it('blocks legacy protected manifest without digest even when workflow-config hash matches', { concurrency: false }, () => {
         const taskId = 'T-900workflow-config-upgrade-legacy-digestless-manifest';
         const repoRoot = createTempRepo();
 
@@ -1140,12 +1140,11 @@ describe('cli/commands/gates — workflow-config protected control-plane', () =>
             assert.deepEqual(baselineState.compatibility_baseline_files, []);
             assert.deepEqual(baselineState.changed_files, []);
 
-            const result = runEnterTaskMode({
+            assert.throws(() => runEnterTaskMode({
                 repoRoot,
                 taskId,
                 taskSummary: 'Start after legacy digestless manifest'
-            });
-            assert.equal(result.exitCode, 0);
+            }), /protected control-plane manifest is invalid.*guarded repair/iu);
         } finally {
             fs.rmSync(repoRoot, { recursive: true, force: true });
         }

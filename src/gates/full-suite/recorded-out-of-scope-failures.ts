@@ -23,6 +23,15 @@ export function recordedFailureAttributionText(refs: readonly string[]): string 
             ? '; Original diagnostic references are retained in the authenticated failure artifact' : '');
 }
 
+export function recordedFailureTestNames(artifact: Record<string, unknown>, refs: readonly string[]): string[] {
+    if (!Array.isArray(artifact.out_of_scope_failed_tests)) return [];
+    return [...new Set(artifact.out_of_scope_failed_tests.flatMap(test =>
+        isPlainRecord(test) && typeof test.file === 'string' && displayableFailureReferences([test.file])
+        && refs.includes(test.file) && typeof test.name === 'string' && test.name.length > 0 && test.name.length <= 512
+        && !/[\u0000-\u001f\u007f]/u.test(test.name)
+            ? [`${test.file}#${test.name}`] : []))];
+}
+
 export interface RecordedOutOfScopeFailure {
     task_id: string;
     task_mode_entry_sha256: string;

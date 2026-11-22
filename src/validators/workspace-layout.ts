@@ -12,6 +12,7 @@ import {
 } from '../core/constants';
 import { pathExists, readTextFile } from '../core/filesystem';
 import { normalizeProviderId } from '../core/provider-registry';
+import { runGit } from '../core/git-helpers';
 import { hasManagedGitignoreEntry } from '../materialization/content-builders';
 import { isSourceCheckoutRoot } from './workspace-layout/source-runtime';
 
@@ -361,6 +362,23 @@ export function detectSourceBundleParity(targetRoot: string): SourceBundleParity
     }
 
     return result;
+}
+
+export function findMainCheckoutWithGardaWorkspace(targetRoot: string): string | null {
+    const hasWorkspace = (root: string) => pathExists(path.join(root, TASK_QUEUE_FILENAME))
+        && pathExists(path.join(getBundlePath(root), 'live', 'version.json'));
+    try {
+        const root = path.resolve(targetRoot);
+        if (pathExists(path.join(root, TASK_QUEUE_FILENAME)) || pathExists(path.join(getBundlePath(root), 'live', 'version.json'))
+            || !fs.statSync(path.join(root, '.git')).isFile()) return null;
+        // The first porcelain entry is the main worktree. NUL output preserves spaces and non-ASCII paths.
+        const first = runGit(root, ['worktree', 'list', '--porcelain', '-z']).split('\0')[0];
+        if (!first.startsWith('worktree ')) return null;
+        const main = path.resolve(first.slice('worktree '.length));
+        return fs.realpathSync.native(main) !== fs.realpathSync.native(root) && hasWorkspace(main) ? main : null;
+    } catch {
+        return null;
+    }
 }
 
 export function getExpectedBundleInvariantPaths(sourceBundleRoot?: string | null): string[] {

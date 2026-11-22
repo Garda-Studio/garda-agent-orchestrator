@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import assert from 'node:assert/strict';
 import { splitCommandLine } from '../../../../src/core/command-line';
 import { EVIDENCE_EDGE_WALK_SCENARIOS } from './walk-evidence-edge-scenarios';
 import { NativeWalkOwner, waitForOwner, writeOwnerBlocker } from './walk-native-owner';
@@ -7,6 +8,7 @@ import type { WalkScenario } from './navigator-walk';
 import { runGit } from '../../cli/commands/gate-test-helpers';
 import { EXIT_GATE_FAILURE } from '../../../../src/cli/exit-codes';
 import { legacySourceRoute } from './walk-legacy-task-contract';
+import { runOperatorApprovedCommand } from './walk-operator-approval';
 
 const REVIEWS = 'garda-agent-orchestrator/runtime/reviews/';
 // The active and dead owner decisions retain their distinct recovery routes after source lines moved.
@@ -32,6 +34,12 @@ function fullSuiteOwner(crash: boolean): WalkScenario {
             writeOwnerBlocker(root);
         },
         execute: async (root, step) => {
+            if (crash && owner?.closed && step.command?.includes('gate full-suite-run-marker-recovery ')
+                && step.command.includes('--clear-dead-marker')) {
+                await runOperatorApprovedCommand(step, [['<operator-confirmed yes>', 'yes']]);
+                if (step.exitCode === 0) fs.writeFileSync(path.join(root, '.git/walk-owner/release'), 'release fixture test\n');
+                return true;
+            }
             if (!crash && owner && step.routes?.includes(FULL_ACTIVE)) {
                 observed = true;
                 fs.writeFileSync(path.join(root, '.git/walk-owner/release'), 'release fixture test\n');
@@ -61,11 +69,10 @@ function fullSuiteOwner(crash: boolean): WalkScenario {
             return true;
         },
         prepare: async (root, steps) => {
-            if (!owner || observed || !steps.at(-1)?.routes?.includes(crash ? FULL_DEAD : FULL_ACTIVE)) return;
+            if (crash || !owner || observed || !steps.at(-1)?.routes?.includes(FULL_ACTIVE)) return;
             observed = true;
             fs.writeFileSync(path.join(root, '.git/walk-owner/release'), 'release fixture test\n');
-            if (!crash) await owner.finish();
-            // A dead marker is cleaned only by the recovery command printed by the native navigator.
+            await owner.finish();
         },
         act: async (root, gate) => {
             if (crash || gate !== 'full-suite-validation' || !owner || observed) return false;
@@ -138,4 +145,24 @@ function recipeOwner(): WalkScenario {
     };
 }
 
-export const OWNER_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [fullSuiteOwner(false), fullSuiteOwner(true), recipeOwner()];
+function crashedOwnerAtPlacement(placement: 'before_test_review' | 'before_completion'): WalkScenario {
+    const base = fullSuiteOwner(true);
+    return { ...base, id: 'coverage-full-suite-owner-crashed-' + placement.replace(/_/gu, '-'), fullSuitePlacement: placement,
+        disturbanceReason: 'Kill the real full-suite owner tree with placement ' + placement + '; recovery keeps the configured placement.',
+        ...(placement === 'before_completion'
+            ? { expectedBlockedGate: undefined, expectedGates: ['required-reviews-check', 'full-suite-validation', 'completion-gate'],
+                expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL'],
+                inspectResult: (_root, result) => {
+                    const recovered = result.steps.findIndex(step => (step.command ?? '').includes('gate full-suite-run-marker-recovery')
+                        && (step.command ?? '').includes('--clear-dead-marker') && step.exitCode === 0);
+                    const reviews = result.steps.findIndex(step => step.gate === 'required-reviews-check' && step.exitCode === 0);
+                    const passed = result.steps.findIndex((step, index) => index > recovered
+                        && (step.command ?? '').includes('gate task-test-validation') && step.exitCode === 0);
+                    assert.ok(recovered > reviews && reviews >= 0 && passed > recovered, result.detail);
+                    assert.equal(result.outcome, 'done', result.detail);
+                } }
+            : { expectedReviews: { code: 1 }, expectedModes: ['code:FULL'] }) };
+}
+
+export const OWNER_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [fullSuiteOwner(false), fullSuiteOwner(true), recipeOwner(),
+    crashedOwnerAtPlacement('before_test_review'), crashedOwnerAtPlacement('before_completion')];

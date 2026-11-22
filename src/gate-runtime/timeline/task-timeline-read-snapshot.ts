@@ -941,7 +941,7 @@ export function captureTaskTimelineAppendAuthority(filePath: string): TaskTimeli
     }
 }
 
-function assertTaskTimelineAppendAuthorityCurrent(
+export function assertTaskTimelineAppendAuthorityCurrent(
     filePath: string,
     authority: TaskTimelineAppendAuthority
 ): void {

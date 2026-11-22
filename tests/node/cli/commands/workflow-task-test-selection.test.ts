@@ -1,5 +1,5 @@
 import { readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../../../../src/gates/full-suite/recorded-out-of-scope-failures';
-import { materializeRecordedOutOfScopeFollowUps, recordedOutOfScopeFollowUpViolations } from '../../../../src/gates/full-suite/recorded-out-of-scope-follow-ups';
+import { materializeRecordedOutOfScopeFollowUps, readRecordedFailureRecheck, recordedOutOfScopeFollowUpViolations } from '../../../../src/gates/full-suite/recorded-out-of-scope-follow-ups';
 import { formatCompletionGateResult } from '../../../../src/gates/completion/completion-reporting';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -190,7 +190,7 @@ test('an expired selection that still covers the changed tests is offered for on
         const expired = loadTaskFullSuiteConfig(f.root, TASK_ID).selection;
         assert.equal(expired.status, 'stale');
         assert.equal(expired.command, null, 'an expired selection is never reused silently');
-        assert.equal(expired.previousSelectionReason, reason);
+        assert.equal(expired.previousSelection?.reason, reason);
         assert.equal(capture(() => loadPostPreflightRulePack(f.root, TASK_ID, preflightPath)).exitCode, 0);
         const compile = await runCompileGateCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath,
             compileNotApplicableReason: 'The JavaScript fixture has no separate compile phase.', emitMetrics: false });
@@ -802,6 +802,29 @@ test('a narrowed failing run belongs to the task and cannot drop its required ta
         assert.throws(() => select(f.root, { command: `node --test ${HELD_TARGET}`, targets: [HELD_TARGET],
             reason: `${TASK_ID} ${HELD_TARGET} guards ${TARGET}` }), /earlier failed selection.*no exact argv association/u);
         assert.equal(readRecordedOutOfScopeFailures(f.root, TASK_ID).length, 1);
+    } finally { f.cleanup(); }
+});
+
+test('a recorded child receives opaque mappings and support from its authenticated parent run', async () => {
+    const f = fixture({ noPlanned: true, disableQuality: true, unrelatedFailure: true });
+    try {
+        const runner = 'tests/project-tests.cjs';
+        fs.writeFileSync(path.join(f.root, runner), `require('./widget.test.js');\nrequire('./widget-regression.test.js');\n`);
+        assert.equal(runGit(f.root, ['add', runner]).status, 0);
+        assert.equal(runGit(f.root, ['commit', '-qm', 'Track opaque test runner']).status, 0);
+        const preflightPath = prepareChangedTestPreflight(f);
+        const command = `node ${runner}`;
+        const declaration = { targets: [{ path: TARGET, invocation: 0, entrypoint: runner, reason: 'Runner loads the widget test.' }],
+            support: [{ path: runner, role: 'runner', targets: [TARGET] }] };
+        capture(() => handleWorkflow(selector(f.root, { command, targets: [], extra: ['--task-test-plan', JSON.stringify(declaration)] }), PACKAGE_JSON));
+        assert.equal(capture(() => loadPostPreflightRulePack(f.root, TASK_ID, preflightPath)).exitCode, 0);
+        const compile = await runCompileGateCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath, emitMetrics: false });
+        assert.equal(compile.exitCode, 0, compile.outputLines.join('\n'));
+        const suite = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
+        assert.notEqual(suite.exitCode, 0, suite.outputText);
+        select(f.root);
+        assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 0);
+        assert.deepEqual(readRecordedFailureRecheck(f.root, TASK_ID + '-1'), { command, targets: [TARGET], declaration });
     } finally { f.cleanup(); }
 });
 

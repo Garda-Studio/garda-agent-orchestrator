@@ -5,7 +5,7 @@ export function buildInstructionEntries(): ReportInstructionEntry[] {
         {
             id: 'task-execution',
             title: 'Task execution',
-            body: 'Start and resume task work with `garda next-step "<task-id>" --repo-root "."`. Treat the printed command as the current router result, then return to next-step after each gate.'
+            body: 'Start and resume task work with `garda next-step "<task-id>" --repo-root "."`. Follow a current next action from the navigator or gate. Return to next-step when the preceding output gives no action.'
         },
         {
             id: 'task-inspection',

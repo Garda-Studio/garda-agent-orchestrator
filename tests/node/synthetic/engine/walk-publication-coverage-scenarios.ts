@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { splitCommandLine } from '../../../../src/core/command-line';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -45,6 +46,11 @@ function publication(kind: 'delegation-start' | 'launch-complete' | 'correction-
                 (last.preparation ??= []).push({ command: gate, output: 'Native owner interrupted at ' + boundary + '.' });
                 await run(argv);
             } } : {}),
+        ...(correction ? {} : { inspectResult: (_root, result) => {
+            const recovered = result.steps.filter(step => step.gate === gate
+                && step.command?.includes('--recover-publication-sha256') && step.exitCode === 0);
+            assert.equal(recovered.length, 1, result.detail);
+        } }),
         disturbanceReason: 'Interrupt the real native ' + gate + ' at a debugger breakpoint after durable publication and before its next authenticated write.',
         execute: async (root, step) => {
             if (correction || owner || step.gate !== gate) return false;

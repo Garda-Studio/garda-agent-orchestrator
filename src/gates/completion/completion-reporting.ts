@@ -25,6 +25,7 @@ export function buildCoherentCycleRestartCommand(
         /** A write after REVIEW_GATE_PASSED: the new review cycle runs only after the user approves it. */
         requiresReviewRestartApproval?: boolean;
         changedFiles?: readonly string[];
+        plannedScopeExpansion?: readonly string[];
         /** The classified intent to keep; omitted when the command carries the protected re-entry confirmation. */
         taskIntent?: string | null;
         /**
@@ -74,7 +75,10 @@ export function buildCoherentCycleRestartCommand(
             parts.push(`--changed-file ${quotePowerShellCliValue(changedFile)}`);
         }
     }
-    if (options.requiresOperatorConfirmation === true || operatorIntentChange) {
+    for (const file of options.plannedScopeExpansion ?? []) {
+        parts.push(`--planned-changed-file ${quotePowerShellCliValue(file)}`);
+    }
+    if (options.requiresOperatorConfirmation === true || operatorIntentChange || options.plannedScopeExpansion?.length) {
         parts.push('--operator-confirmed yes');
         parts.push(`--operator-confirmed-at-utc ${quotePowerShellCliValue('<ISO-8601 timestamp>')}`);
     }

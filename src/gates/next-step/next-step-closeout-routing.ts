@@ -38,6 +38,7 @@ export interface FullSuiteCloseoutOptions {
     placement: string;
     configPath: string;
     commandText: string;
+    interruptedRunRoute?: CloseoutRoutingRoute | null;
     testSelectionRoute?: CloseoutRoutingRoute | null;
     timeoutForecastLine: string | null;
     command: CloseoutRoutingCommand;
@@ -81,6 +82,7 @@ export interface PostReviewCloseoutRouteState {
     fullSuitePlacement: string;
     fullSuiteConfigPath: string;
     fullSuiteCommandText: string;
+    fullSuiteInterruptedRunRoute?: CloseoutRoutingRoute | null;
     fullSuiteTestSelectionRoute?: CloseoutRoutingRoute | null;
     fullSuiteTimeoutForecastLine: string | null;
     fullSuiteCommand: string;
@@ -143,6 +145,7 @@ export function resolvePostReviewCloseoutRouteFromState(
             placement: state.fullSuitePlacement,
             configPath: state.fullSuiteConfigPath,
             commandText: state.fullSuiteCommandText,
+            interruptedRunRoute: state.fullSuiteInterruptedRunRoute,
             testSelectionRoute: state.fullSuiteTestSelectionRoute,
             timeoutForecastLine: state.fullSuiteTimeoutForecastLine,
             command: closeoutCommand(
@@ -190,6 +193,7 @@ export function resolvePostReviewCloseoutRoute(
                     commands: [options.requiredReviews.command]
                 },
             'full-suite-validation': () => {
+                if (options.fullSuite.interruptedRunRoute) return options.fullSuite.interruptedRunRoute;
                 if (!options.fullSuite.notRequiredForDocsOnly && options.fullSuite.testSelectionRoute) {
                     return options.fullSuite.testSelectionRoute;
                 }

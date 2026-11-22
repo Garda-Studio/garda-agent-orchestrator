@@ -4,11 +4,48 @@ import assert from 'node:assert/strict';
 import {
     resolveNextStepFullSuiteValidationRoute,
     buildTaskTestSelectionCommand,
+    buildTaskTestSelectionPrefill,
     resolveTestSelectionRoute,
     resolveOutOfScopeFullSuiteRoute,
     resolveTaskTestFailureRoute
 } from '../../../../src/gates/next-step/next-step-full-suite-routing';
 import { resolvePostReviewCloseoutRoute } from '../../../../src/gates/next-step/next-step-closeout-routing';
+import { buildTaskValidationPlan, taskValidationSemanticReviewViolations } from '../../../../src/core/task-validation-plan';
+
+it('preserves mandatory test review when a printed symbolic proposal is submitted', () => {
+    const path = 'tests/current.test.ts';
+    const sources = [{ path, sha256: 'a'.repeat(64) }];
+    const command = 'node opaque-runner.cjs current';
+    const reason = 'The runner maps current to this test.';
+    const plan = buildTaskValidationPlan(command, sources, { targets: [{ path, invocation: 0, entrypoint: 'current', reason }] });
+    const proposal = buildTaskTestSelectionPrefill({ changedTests: [], carriedTargets: [path], recordedTargets: [],
+        previous: { command, reason, targets: [path], plan } });
+    const submitted = buildTaskValidationPlan(command, sources, proposal.declaration);
+    assert.deepEqual(submitted.targets, plan.targets);
+    assert.equal(submitted.requires_semantic_review, true);
+    assert.equal(taskValidationSemanticReviewViolations(submitted, [], [], { test: false }).length, 1);
+    assert.deepEqual(taskValidationSemanticReviewViolations(submitted, [], [], { test: true }), []);
+});
+
+it('retains exact mappings for an opaque recheck and requests revised mappings when narrowing', () => {
+    const path = 'tests/current.test.ts';
+    const helper = 'tests/fixture.ts';
+    const sources = [path, helper].map(path => ({ path, sha256: 'a'.repeat(64) }));
+    const command = 'node opaque-runner.cjs current';
+    const reason = 'The runner maps current to this test.';
+    const declaration = { targets: [{ path, entrypoint: 'current', reason }],
+        support: [{ path: helper, role: 'fixture' as const, targets: [path] }] };
+    const plan = buildTaskValidationPlan(command, sources, declaration);
+    const input = { changedTests: [path, helper], carriedTargets: [path], recordedTargets: [path],
+        selectedPlan: plan, previous: { command, reason, targets: [path], plan } };
+    const recheck = buildTaskTestSelectionPrefill({ ...input, recordedCommand: command });
+    assert.deepEqual(recheck.focusedTargets, []);
+    assert.deepEqual(buildTaskValidationPlan(command, sources, recheck.declaration), plan);
+    const narrowed = buildTaskTestSelectionPrefill({ ...input, narrowFrom: command, recordedTargets: [] });
+    assert.deepEqual(narrowed.focusedTargets, [path]);
+    assert.deepEqual(narrowed.declaration, { support: declaration.support });
+    assert.deepEqual(narrowed.mappingRequired, [path]);
+});
 
 const BASE_OPTIONS = Object.freeze({
     enabled: true,

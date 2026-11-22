@@ -26,7 +26,7 @@ import { resolveNextStepFromCliOptions } from '../../../../src/gates/next-step/n
 import { readFailedTaskModePublicationRecoveryRoute } from '../../../../src/gates/next-step/next-step-startup-routing';
 
 const TASK_ID = 'T-NEXT-1';
-const EXPECTED_LOOP_LINE = 'Loop: run the Navigator first, rerun it after every suggested command, and follow only the single Commands entry it prints.';
+const EXPECTED_LOOP_LINE = 'Loop: run the Navigator first and whenever the preceding output gives no current next action. Choose one command when the output offers alternatives.';
 
 const ALL_REVIEW_FLAGS = Object.freeze({
     code: false,
@@ -664,7 +664,7 @@ describe('gates/next-step startup routing', () => {
         assert.ok(result.commands[0].command.includes('--provider "Codex"'));
         const text = formatNextStepText(result);
         assert.ok(text.includes(EXPECTED_LOOP_LINE));
-        assert.ok(text.includes('AfterCommand: rerun'));
+        assert.ok(text.includes('AfterCommand: follow a current next action'));
     });
 
     it('blocks malformed task required-review metadata before printing classify-change', () => {

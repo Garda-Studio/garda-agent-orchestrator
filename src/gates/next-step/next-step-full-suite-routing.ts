@@ -1,3 +1,6 @@
+import type { TaskValidationDeclaration, TaskValidationPlan } from '../../core/task-validation-plan';
+import { inspectValidationCommand } from '../../core/validation-command-contract';
+import { isDeepStrictEqual } from 'node:util';
 import {
     type FullSuiteValidationPlacement
 } from '../../core/workflow-config';
@@ -40,6 +43,7 @@ export interface InterruptedFullSuiteValidationRunRouteInput {
         commandLine: string;
     }>;
     processScanWarning?: string | null;
+    windowsAncestryUnverified?: boolean;
     processCheckWarning?: string | null;
     markerState?: 'CURRENT' | 'STALE';
     markerStateReason?: string;
@@ -73,7 +77,10 @@ export interface NextStepFullSuiteValidationRoutingOptions {
     testSelectionReconfirmsPrevious?: boolean;
     /** Offer a fresh selection for a project-wide command or after a failed opaque selection. */
     testSelectionReselectCommand?: string;
-    outOfScopeFailure?: { refs: readonly string[]; repairCommand: string; narrowCommand?: string; widenScopeCommand: string; restoredRepairValidationCommand?: string; followUpCommand?: string; referenceCommand?: string; failedCommand?: string } | null;
+    testSelectionDeclaration?: TaskValidationDeclaration;
+    testSelectionMappingRequired?: readonly string[];
+    outOfScopeFailure?: { refs: readonly string[]; repairCommand: string; narrowCommand?: string; narrowDeclaration?: TaskValidationDeclaration;
+        narrowMappingRequired?: readonly string[]; widenScopeCommand: string; restoredRepairValidationCommand?: string; followUpCommand?: string; referenceCommand?: string; failedCommand?: string } | null;
     timeoutForecastLine: string | null;
     command: string;
     runMarkerRecoveryCommand: string;
@@ -139,8 +146,10 @@ function withTaskTestReselection(
         ...route,
         reason: route.reason + ' The current task selection is the configured project-wide command. If this task has its own '
             + 'tests, first select only them with the second command (replace its command placeholder), then run task test '
-            + 'validation; keep the project command only when it is exactly this task\'s own test command.',
-        commands: [...route.commands, buildCommand('Select only this task\'s tests', options.testSelectionReselectCommand)]
+            + 'validation; keep the project command only when it is exactly this task\'s own test command. '
+            + formatRequiredMappings(options.testSelectionMappingRequired),
+        commands: [...route.commands, buildSelectionAction('Select only this task\'s tests', options.testSelectionReselectCommand,
+            options.testSelectionDeclaration)]
     };
 }
 
@@ -170,24 +179,37 @@ export function resolveOutOfScopeFullSuiteRoute(
         reason: `Failed command: ${redactSecretText(failure.failedCommand || 'see the task test artifact')}. Attributed tests (optional): ${failure.refs.join(', ') || 'not attributed'}. `
             + (failure.referenceCommand ? `Configured project command (reference to narrow from): ${redactSecretText(failure.referenceCommand)}. ` : '')
             + 'Narrow your selection to your task’s tests and relevant regressions. The entire failed run is recorded in the grouped follow-up task with its command and authenticated task test artifact; no per-test attribution or rerun of the broad command is required. Carried regression targets and current changed tests must remain selected. '
-            + TASK_TEST_SELECTION_GUIDANCE + (failure.referenceCommand ? REFERENCE_COMMAND_GUIDANCE : '')
+            + TASK_TEST_SELECTION_GUIDANCE + formatRequiredMappings(failure.narrowMappingRequired)
+            + (failure.referenceCommand ? REFERENCE_COMMAND_GUIDANCE : '')
             + 'After the narrowed selection is accepted, materialize the recorded failure follow-up. '
             + 'For an alternative repair handoff: Declare one meaningful linked repair task in TASK.md for the task-owned failure, with independent Repair scope paths; '
             + 'declare more only when the repairs are independent. Garda-instructed repair rows are approved work: create them without asking the operator. '
             + 'Then run the printed materialization command to preserve parent WIP and execute the repair task(s). '
             + 'Alternatively, obtain explicit operator approval to widen this task\'s scope and update its acceptance criteria/plan, '
-            + 'then run the scope-upgrade command with the approved repair paths. Refresh preflight, compile, select tests and validate again. '
+            + 'then run the coherent restart command with the approved repair paths and intent. One confirmation covers this scope decision and its restart. '
             + `Operator-approved scope-upgrade command: ${failure.widenScopeCommand}`,
-        commands: [...(failure.narrowCommand ? [buildCommand('Narrow this task’s test selection and record outside failures', failure.narrowCommand)] : []),
+        commands: [...(failure.narrowCommand ? [buildSelectionAction('Narrow this task’s test selection and record outside failures',
+            failure.narrowCommand, failure.narrowDeclaration)] : []),
             ...(failure.followUpCommand ? [buildCommand('Materialize recorded failure follow-up after selection', failure.followUpCommand)] : []),
             buildCommand('Materialize the linked out-of-scope task test repair', failure.repairCommand),
             buildCommand('Widen scope after explicit operator approval', failure.widenScopeCommand)]
     };
 }
 
+function formatRequiredMappings(paths?: readonly string[]): string {
+    return paths?.length ? `Supply an exact argv association or revise the opaque entrypoint mapping for: ${paths.join(', ')}. ` : '';
+}
+
+function buildSelectionAction(label: string, command: string, declaration?: TaskValidationDeclaration): NextStepCommand {
+    return {
+        ...buildCommand(label, command),
+        ...(declaration ? { test_plan_declaration: declaration } : {})
+    };
+}
+
 export function resolveTestSelectionRoute(options: Pick<NextStepFullSuiteValidationRoutingOptions,
     'testSelectionViolations' | 'testSelectionCommand' | 'testSelectionRequiresConfirmation' | 'testSelectionReferenceCommand'
-    | 'testSelectionReconfirmsPrevious'>):
+    | 'testSelectionReconfirmsPrevious' | 'testSelectionDeclaration' | 'testSelectionMappingRequired'>):
     (NextStepFullSuiteValidationRoute & { status: 'BLOCKED'; nextGate: 'task-test-selection' }) | null {
     if (!options.testSelectionViolations?.length) return null;
     return { status: 'BLOCKED', nextGate: 'task-test-selection',
@@ -201,13 +223,15 @@ export function resolveTestSelectionRoute(options: Pick<NextStepFullSuiteValidat
             + (options.testSelectionReferenceCommand ? `Configured project command (reference to narrow from): ${redactSecretText(options.testSelectionReferenceCommand)}. ` : '')
             + (options.testSelectionRequiresConfirmation
                 ? 'Obtain genuine operator confirmation and use its fresh timestamp before running the command. ' : '')
-            + TASK_TEST_SELECTION_GUIDANCE + (options.testSelectionReferenceCommand ? REFERENCE_COMMAND_GUIDANCE : ''),
-        commands: [buildCommand('Select current task tests', options.testSelectionCommand)] };
+            + TASK_TEST_SELECTION_GUIDANCE + formatRequiredMappings(options.testSelectionMappingRequired)
+            + (options.testSelectionReferenceCommand ? REFERENCE_COMMAND_GUIDANCE : ''),
+        commands: [buildSelectionAction('Select current task tests', options.testSelectionCommand, options.testSelectionDeclaration)] };
 }
 
 export function buildTaskTestSelectionCommand(
     cliPrefix: string, taskId: string, changedTests: readonly string[], requireConfirmation: boolean,
-    recordedCommand?: string, previousSelection?: { command: string; reason: string }
+    recordedCommand?: string, previousSelection?: { command: string; reason: string },
+    declaration?: TaskValidationDeclaration
 ): string {
     const command = recordedCommand ?? previousSelection?.command;
     const parts = [
@@ -218,17 +242,66 @@ export function buildTaskTestSelectionCommand(
             : previousSelection?.reason ?? `${taskId} verifies <task behavior and regression relationships>`)}`,
         ...changedTests.map(file => `--focused-required-test-path ${quoteCommandValue(file)}`)
     ];
+    if (declaration) parts.push('--task-test-plan "@<path to task test plan JSON>"');
     if (requireConfirmation) parts.push('--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp of operator approval>"');
     parts.push('--target-root "."');
     return parts.join(' ');
 }
 
-export function resolveTaskTestFailureRoute(command: string, repairCommand: string, selectionCommand?: string): NextStepFullSuiteValidationRoute & { status: 'BLOCKED'; nextGate: 'implementation' } {
+export function buildTaskTestSelectionPrefill(input: {
+    changedTests: readonly string[];
+    carriedTargets: readonly string[];
+    recordedTargets: readonly string[];
+    selectedPlan?: TaskValidationPlan;
+    previous?: { command: string; reason: string; targets: string[]; plan?: TaskValidationPlan };
+    recordedCommand?: string;
+    recordedDeclaration?: TaskValidationDeclaration;
+    narrowFrom?: string;
+}) {
+    // An e2e directory under scripts can contain harness code. Only a conventionally named
+    // test or a target already declared by this task should be passed as a focused test here.
+    const prior = input.previous;
+    const plan = input.selectedPlan ?? prior?.plan;
+    const carriedSupport = input.recordedDeclaration?.support ?? plan?.support;
+    const knownSupport = new Set(carriedSupport?.map(item => item.path));
+    const supportCandidates = input.changedTests.filter(file => !knownSupport.has(file) && /(?:^|\/)scripts\//u.test(file)
+        && !/\.(?:test|spec)\.[^./]+$|(?:^|\/)(?:(?:tests|__tests__)\/|test_[^/]+\.py$)/iu.test(file)
+        && !input.carriedTargets.includes(file) && !input.recordedTargets.includes(file));
+    const targets = [...new Set([...input.changedTests.filter(file => !supportCandidates.includes(file) && !knownSupport.has(file)),
+        ...input.carriedTargets, ...input.recordedTargets])];
+    const previous = !input.recordedCommand && prior && prior.command !== input.narrowFrom
+        && targets.every(file => prior.targets.includes(file)) ? prior : undefined;
+    const command = input.recordedCommand ?? previous?.command;
+    const descriptor = command ? inspectValidationCommand(command, 'test', { allowConjunction: true }).descriptor : null;
+    const selectedTargets = plan?.targets.filter(target => targets.includes(target.path)) ?? [];
+    const explicitlyMapped = new Set(selectedTargets.filter(target => target.association === 'symbolic' || target.reason)
+        .map(target => target.path));
+    const exactMappings = input.recordedDeclaration?.targets ?? (descriptor && isDeepStrictEqual(descriptor, plan?.descriptor)
+        ? selectedTargets.filter(target => explicitlyMapped.has(target.path)).map(target => ({
+            path: target.path, invocation: target.invocation, reason: target.reason,
+            ...(target.association === 'symbolic' ? { entrypoint: target.selector } : { selector: target.selector })
+        })) : []);
+    const support: NonNullable<TaskValidationDeclaration['support']> = [
+        ...(carriedSupport?.filter(item => !targets.includes(item.path) && item.targets.every(target => targets.includes(target)))
+            .map(({ path, role, targets }) => ({ path, role, targets })) ?? []),
+        ...supportCandidates.filter(() => targets.length > 0).map(file => ({ path: file, role: 'helper' as const, targets }))
+    ];
+    const declaration: TaskValidationDeclaration | undefined = exactMappings.length || support.length
+        ? { ...(exactMappings.length ? { targets: exactMappings } : {}), ...(support.length ? { support } : {}) } : undefined;
+    const focusedTargets = targets.filter(file => !exactMappings.some(target => target.path === file));
+    const mappingRequired = [...new Set(selectedTargets.filter(target => target.association === 'symbolic'
+        && focusedTargets.includes(target.path)).map(target => target.path))];
+    return { targets, focusedTargets, previous, declaration, mappingRequired };
+}
+
+export function resolveTaskTestFailureRoute(command: string, repairCommand: string, selectionCommand?: string,
+    declaration?: TaskValidationDeclaration, mappingRequired?: readonly string[]): NextStepFullSuiteValidationRoute & { status: 'BLOCKED'; nextGate: 'implementation' } {
     return { status: 'BLOCKED', nextGate: 'implementation',
         title: 'Fix the selected task tests before completion.',
-        reason: 'The selected task tests failed. Fix this task, refresh preflight and compile when implementation changes, then rerun its selected command. Required changed tests and carried regression targets cannot be dropped. A bounded repair handoff may use one meaningful linked child with declared Repair scope paths.',
+        reason: 'The selected task tests failed. Fix this task, refresh preflight and compile when implementation changes, then rerun its selected command. Required changed tests and carried regression targets cannot be dropped. A bounded repair handoff may use one meaningful linked child with declared Repair scope paths. '
+            + formatRequiredMappings(mappingRequired),
         commands: [buildCommand('Validate selected tests after fixing this task', command),
-            ...(selectionCommand ? [buildCommand('Reselect task tests retaining all required targets', selectionCommand)] : []),
+            ...(selectionCommand ? [buildSelectionAction('Reselect task tests retaining all required targets', selectionCommand, declaration)] : []),
             buildCommand('Materialize a declared task repair child', repairCommand)] };
 }
 
@@ -295,13 +368,15 @@ function resolveAfterCompileBeforeReviewsRoute(
                 `Task test validation is configured for placement '${options.placement}' and already failed for the current compiled scope. ` +
                 `Do not launch independent reviewers until the selected task test command passes; ` +
                 `fix the failures in the selected task tests, rerun compile-gate if implementation changed, then execute the printed task-test-validation command. `
-                + 'A bounded repair handoff may use one meaningful linked child with declared Repair scope paths.',
+                + 'A bounded repair handoff may use one meaningful linked child with declared Repair scope paths. '
+                + formatRequiredMappings(options.testSelectionMappingRequired),
             commands: [
                 buildCommand(
                     'Rerun task test validation after fixing implementation',
                     options.command
                 ),
-                ...(options.testSelectionReselectCommand ? [buildCommand('Reselect task tests retaining all required targets', options.testSelectionReselectCommand)] : []),
+                ...(options.testSelectionReselectCommand ? [buildSelectionAction('Reselect task tests retaining all required targets',
+                    options.testSelectionReselectCommand, options.testSelectionDeclaration)] : []),
                 ...(options.taskRepairCommand ? [buildCommand('Materialize a declared task repair child', options.taskRepairCommand)] : [])
             ]
         };
@@ -379,13 +454,15 @@ function resolveBeforeTestReviewRoute(
                 `Task test validation is enabled and already failed for the current compiled scope. ` +
                 `Do not launch the mandatory test reviewer until the selected task test command passes; ` +
                 `fix the failures in the selected task tests, rerun compile-gate if implementation changed, then execute the printed task-test-validation command. `
-                + 'A bounded repair handoff may use one meaningful linked child with declared Repair scope paths.',
+                + 'A bounded repair handoff may use one meaningful linked child with declared Repair scope paths. '
+                + formatRequiredMappings(options.testSelectionMappingRequired),
             commands: [
                 buildCommand(
                     'Rerun task test validation after fixing implementation',
                     options.command
                 ),
-                ...(options.testSelectionReselectCommand ? [buildCommand('Reselect task tests retaining all required targets', options.testSelectionReselectCommand)] : []),
+                ...(options.testSelectionReselectCommand ? [buildSelectionAction('Reselect task tests retaining all required targets',
+                    options.testSelectionReselectCommand, options.testSelectionDeclaration)] : []),
                 ...(options.taskRepairCommand ? [buildCommand('Materialize a declared task repair child', options.taskRepairCommand)] : [])
             ]
         };
@@ -421,11 +498,12 @@ function resolveBeforeTestReviewRoute(
     return null;
 }
 
-function buildInterruptedRunRecoveryRoute(
-    options: NextStepFullSuiteValidationRoutingOptions,
+export function buildInterruptedRunRecoveryRoute(
+    options: Pick<NextStepFullSuiteValidationRoutingOptions, 'interruptedRun' | 'unresolvedRunMarkerPath'
+        | 'commandText' | 'timeoutForecastLine' | 'runMarkerRecoveryCommand' | 'runMarkerCleanupCommand' | 'navigatorCommand' | 'command'>,
     title: string,
     retryInstruction: string
-): NextStepFullSuiteValidationRoute | null {
+): (NextStepFullSuiteValidationRoute & { status: 'BLOCKED' }) | null {
     const interruptedRun = options.interruptedRun;
     if (!interruptedRun) {
         if (options.unresolvedRunMarkerPath) {
@@ -495,13 +573,19 @@ function buildInterruptedRunRecoveryRoute(
         ? ` Live descendant candidates from the recorded child process: ${formatProcessCandidates(descendantCandidates)}.`
         : interruptedRun.processScanWarning || interruptedRun.processCheckWarning
             ? ` No descendant process candidates were listed because process verification failed: ${redactDiagnosticText(interruptedRun.processScanWarning || interruptedRun.processCheckWarning || '')}.`
-            : ' No live descendant process candidates were discovered from the recorded child pid; do not kill generic node.exe or IDE/Codex Node processes without separate task-owned command-line or working-directory evidence.';
+            : interruptedRun.windowsAncestryUnverified
+                ? ' Windows parent PIDs cannot prove that all descendants exited. Ask the operator to verify that no task-owned processes survive and confirm marker cleanup.'
+                : ' No live descendant process candidates were discovered from the recorded child pid; do not kill generic node.exe or IDE/Codex Node processes without separate task-owned command-line or working-directory evidence.';
     const actionCommand = hasLiveChildTree
         ? options.runMarkerRecoveryCommand
-        : options.runMarkerCleanupCommand;
+        : interruptedRun.windowsAncestryUnverified
+            ? options.runMarkerCleanupCommand.replace('--operator-confirmed yes', '--operator-confirmed "<operator-confirmed yes>"')
+            : options.runMarkerCleanupCommand;
     const actionLabel = hasLiveChildTree
         ? 'Inspect interrupted task test run marker'
-        : 'Clear dead task test run marker after preserving recovery evidence';
+        : interruptedRun.windowsAncestryUnverified
+            ? 'Clear interrupted task test run marker after operator confirmation'
+            : 'Clear dead task test run marker after preserving recovery evidence';
 
     return {
         status: 'BLOCKED',
@@ -513,10 +597,8 @@ function buildInterruptedRunRecoveryRoute(
             `Inspect and terminate only task-owned processes confirmed by the marker, descendant scan, command line, or working-directory evidence, then rerun task-test-validation. ${retryInstruction} ` +
             `Interrupted command: ${redactDiagnosticText(interruptedRun.command)}. Retry command: ${redactDiagnosticText(options.commandText)}. Timeout configured for the interrupted run: ${interruptedRun.timeoutMs} ms. ${options.timeoutForecastLine || ''}`.trim(),
         commands: [
-            buildCommand(
-                actionLabel,
-                actionCommand
-            )
+            { ...buildCommand(actionLabel, actionCommand),
+                execution_boundary: !hasLiveChildTree && interruptedRun.windowsAncestryUnverified ? 'operator' : 'agent' }
         ]
     };
 }

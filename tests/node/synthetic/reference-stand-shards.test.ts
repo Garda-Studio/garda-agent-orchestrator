@@ -12,6 +12,7 @@ import { walkHash, atomicWalkJson, atomicWalkText, readWalkResultIndex, walkResu
 import { judgeWalk } from './engine/walk-verdict';
 import { platformCounterBaseline } from './engine/walk-platform-baselines';
 import { buildStandSummary, type SummaryInput } from './engine/stand-summary';
+import { standCheckPlan } from './engine/stand-check-plan';
 import { propertyTrace, readStandProperties } from './engine/stand-properties';
 import type { WalkResult } from './engine/navigator-walk';
 import type { StandFinding } from '../../../scripts/node-foundation/synthetic/model';
@@ -23,8 +24,9 @@ const MAX_STRING_LENGTH = bufferConstants.MAX_STRING_LENGTH;
 const ids = ['clean-pass', 'document-only', 'security-refactor-pass'];
 const source = { unit: 'immutable-source', platform: process.platform };
 const identity: ShardIdentity = { source, seed: '1785881697', level: 'full', provider: 'Codex', reviewStacks: '3', only: ids.join(','), ci: true };
-const checks: SummaryInput['checks'] = ['stand-unit', 'shard-unit', 'stand-meta', 'field-unit', 'field-lifecycle', 'validation-plan-unit', 'stack-review-unit',
-    'contract', 'contract-selection', 'contract-tour', 'contract-rename', 'fixture-contract', 'economy', 'policy-reuse', 'walk']
+const contractSource = fs.readFileSync('tests/node/policy/stack-universal-gates-contract.test.ts', 'utf8');
+const checks: SummaryInput['checks'] = ['contract', ...standCheckPlan(identity.level, contractSource)
+    .filter(check => check.phase !== 'timing').map(check => check.id)]
     .map(id => ({ id, log: id + '.log', status: 'PASS', executed_tests: ['unit witness'], oracles_executed: ['route-coverage', 'work-budgets'] }));
 for (const check of checks) {
     const declared = readStandProperties(path.resolve('.')).checks.filter(item => item.run === check.id);

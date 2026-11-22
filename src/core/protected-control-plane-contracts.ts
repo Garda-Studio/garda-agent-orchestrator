@@ -20,6 +20,8 @@ export interface ProtectedControlPlaneManifestEvidence {
     manifest_path: string;
     changed_files: string[];
     manifest: ProtectedControlPlaneManifest | null;
+    observed_snapshot_sha256?: string;
+    traversal_error?: { path: string; code: string };
 }
 
 /**

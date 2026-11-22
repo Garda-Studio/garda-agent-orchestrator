@@ -5,6 +5,7 @@ import { validateFreshOperatorConfirmation, parseOperatorConfirmationYes } from 
 import { appendMandatoryTaskEvent, assertValidTaskId, inspectTaskEventFile } from '../../../../gate-runtime/task-events';
 import { fileSha256, getProtectedControlPlaneRoots, normalizePath, testPathPrefix } from '../../../../gates/shared/helpers';
 import { computeProtectedSnapshotDigest, evaluateProtectedControlPlaneManifest, scanProtectedPathHashes } from '../../../../gates/protected-control-plane/protected-control-plane';
+import { ProtectedTraversalError } from '../../../../gates/protected-control-plane/protected-hash-cache';
 import { runRepairProtectedManifest } from '../../repair-command';
 import { resolveOrchestratorRoot } from '../compile/gate-flow-helpers';
 import { writeJsonArtifact } from '../../../gate-cli/gates-artifacts';
@@ -55,6 +56,8 @@ function assertTrustedFailureArtifact(repoRoot: string, taskId: string, failureP
         && String(details.attempt_id || '') === String(failure.attempt_id || '')
         && String(details.timestamp_utc || '') === String(failure.timestamp_utc || '')
         && String(details.manifest_status || '') === String(failure.manifest_status || '')
+        && details.requires_orchestrator_approval === failure.requires_orchestrator_approval
+        && JSON.stringify(details.traversal_error) === JSON.stringify(failure.traversal_error)
         && normalizePath(String(details.manifest_path || '')) === normalizePath(String(failure.manifest_path || ''))
         && String(details.observed_protected_snapshot_sha256 || '') === String(failure.observed_protected_snapshot_sha256 || '')
         && JSON.stringify(details.requested_entry) === JSON.stringify(failure.requested_entry);
@@ -86,6 +89,7 @@ function buildFreshEntryCommand(repoRoot: string, input: Record<string, unknown>
         const value = String(input[key] || '').trim();
         if (value) parts.push(`${flag} ${quotePowerShellCliValue(value)}`);
     }
+    if (input.upgradeExistingTaskMode === true) parts.push('--upgrade-existing-task-mode');
     if (input.orchestratorWork === true) parts.push('--orchestrator-work');
     if (input.workflowConfigWork === true) parts.push('--workflow-config-work');
     if (input.orchestratorWork === true || input.workflowConfigWork === true) {
@@ -109,16 +113,21 @@ export function recordTaskModeProtectedManifestFailure(
     const taskId = assertValidTaskId(String(options.taskId || '').trim());
     if (!(error instanceof TaskModeProtectedManifestEntryError)) return false;
     const reason = error.message;
-    const evidence = evaluateProtectedControlPlaneManifest(repoRoot, null, true);
+    const evidence = error.evidence ?? evaluateProtectedControlPlaneManifest(repoRoot, null, { readOnly: true, strict: true });
     if (evidence.status === 'MATCH') return false;
     const artifactPath = reviewsPath(repoRoot, taskId, FAILURE_SUFFIX);
-    const observedProtectedSnapshotSha256 = computeProtectedSnapshotDigest(
-        scanProtectedPathHashes(repoRoot, getProtectedControlPlaneRoots(repoRoot), true)
-    );
+    let observedProtectedSnapshotSha256: string | null = evidence.observed_snapshot_sha256 ?? null;
+    let traversalError = evidence.traversal_error;
+    if (!observedProtectedSnapshotSha256 && !evidence.manifest) {
+        try { observedProtectedSnapshotSha256 = readExactProtectedSnapshotSha256(repoRoot); }
+        catch (error) {
+            if (error instanceof ProtectedTraversalError) traversalError = { path: error.path, code: error.code };
+        }
+    }
     const attemptId = randomUUID();
     const attemptArtifactPath = reviewsPath(repoRoot, taskId, `-task-mode-entry-failure-${attemptId}.json`);
     const plannedChangedFiles = stringList(options.plannedChangedFiles);
-    const affectedProtectedPaths = evidence.changed_files.length > 0
+    const affectedProtectedPaths = traversalError ? [traversalError.path] : evidence.changed_files.length > 0
         ? evidence.changed_files.map(normalizePath).sort()
         : plannedChangedFiles.filter((entry) => testPathPrefix(entry, getProtectedControlPlaneRoots(repoRoot))).sort();
     const requestedEntry = {
@@ -131,6 +140,7 @@ export function recordTaskModeProtectedManifestFailure(
         plannedChangedFiles,
         orchestratorWork: options.orchestratorWork === true,
         workflowConfigWork: options.workflowConfigWork === true,
+        upgradeExistingTaskMode: options.upgradeExistingTaskMode === true,
         provider: options.provider,
         routedTo: options.routedTo,
         actor: options.actor,
@@ -146,6 +156,8 @@ export function recordTaskModeProtectedManifestFailure(
         task_id: taskId,
         status: 'BLOCKED',
         manifest_status: evidence.status,
+        ...(error.requiresOrchestratorApproval ? { requires_orchestrator_approval: true } : {}),
+        ...(traversalError ? { traversal_error: traversalError } : {}),
         manifest_path: normalizePath(evidence.manifest_path),
         observed_protected_snapshot_sha256: observedProtectedSnapshotSha256,
         affected_protected_paths: affectedProtectedPaths,
@@ -157,10 +169,12 @@ export function recordTaskModeProtectedManifestFailure(
     writeJsonArtifact(artifactPath, artifact);
     const artifactSha256 = fileSha256(artifactPath);
     appendMandatoryTaskEvent(resolveOrchestratorRoot(repoRoot), taskId, 'TASK_MODE_ENTRY_FAILED', 'FAIL',
-        'Task-mode entry blocked by untrusted protected-manifest state.', {
+        'Task-mode entry blocked by protected control-plane state.', {
             artifact_path: normalizePath(attemptArtifactPath), artifact_sha256: fileSha256(attemptArtifactPath),
             current_artifact_path: normalizePath(artifactPath), current_artifact_sha256: artifactSha256,
             attempt_id: attemptId, timestamp_utc: artifact.timestamp_utc, manifest_status: evidence.status,
+            ...(error.requiresOrchestratorApproval ? { requires_orchestrator_approval: true } : {}),
+            ...(traversalError ? { traversal_error: traversalError } : {}),
             manifest_path: artifact.manifest_path, affected_protected_paths: artifact.affected_protected_paths,
             observed_protected_snapshot_sha256: observedProtectedSnapshotSha256,
             requested_entry: requestedEntry, reason, inspection_command: artifact.inspection_command
@@ -176,6 +190,10 @@ export interface RecoverTaskModeProtectedManifestOptions {
     inspectedProtectedSnapshotSha256?: unknown;
 }
 
+function readExactProtectedSnapshotSha256(repoRoot: string): string {
+    return computeProtectedSnapshotDigest(scanProtectedPathHashes(repoRoot, getProtectedControlPlaneRoots(repoRoot), { strict: true }));
+}
+
 export function runRecoverTaskModeProtectedManifestCommand(options: RecoverTaskModeProtectedManifestOptions): { outputLines: string[]; exitCode: number } {
     const repoRoot = path.resolve(String(options.repoRoot || '.'));
     const taskId = assertValidTaskId(String(options.taskId || '').trim());
@@ -183,6 +201,9 @@ export function runRecoverTaskModeProtectedManifestCommand(options: RecoverTaskM
     if (!fs.existsSync(failurePath)) throw new Error(`Task-mode protected-manifest failure artifact is missing: ${normalizePath(failurePath)}.`);
     const failure = JSON.parse(fs.readFileSync(failurePath, 'utf8')) as Record<string, unknown>;
     assertTrustedFailureArtifact(repoRoot, taskId, failurePath, failure);
+    if (failure.requires_orchestrator_approval === true) {
+        throw new Error('This task-mode refusal requires operator-approved orchestrator entry. Run next-step for the entry command.');
+    }
     const confirmationTimestamp = String(options.operatorConfirmedAtUtc || '');
     const inspectedSnapshotSha256 = String(options.inspectedProtectedSnapshotSha256 || '').trim().toLowerCase();
     validateFreshOperatorConfirmation({
@@ -199,16 +220,15 @@ export function runRecoverTaskModeProtectedManifestCommand(options: RecoverTaskM
     if (!/^[0-9a-f]{64}$/u.test(inspectedSnapshotSha256) || inspectedSnapshotSha256 !== expectedSnapshotSha256) {
         throw new Error('Inspected protected snapshot SHA-256 must exactly match the persisted task-mode failure.');
     }
-    const currentSnapshotSha256 = computeProtectedSnapshotDigest(
-        scanProtectedPathHashes(repoRoot, getProtectedControlPlaneRoots(repoRoot), true)
-    );
+    const currentSnapshotSha256 = readExactProtectedSnapshotSha256(repoRoot);
     if (currentSnapshotSha256 !== expectedSnapshotSha256) {
         throw new Error('Protected control-plane state changed after inspection; inspect again and create a fresh operator confirmation.');
     }
-    const before = evaluateProtectedControlPlaneManifest(repoRoot, null, true);
-    const repair = runRepairProtectedManifest(repoRoot, true);
-    const after = evaluateProtectedControlPlaneManifest(repoRoot, null, true);
-    if (after.status !== 'MATCH') throw new Error(`Protected-manifest recovery did not produce MATCH state (status=${after.status}).`);
+    const before = evaluateProtectedControlPlaneManifest(repoRoot, null, { strict: true });
+    const repair = runRepairProtectedManifest(repoRoot, true, inspectedSnapshotSha256);
+    const after = evaluateProtectedControlPlaneManifest(repoRoot, null, { strict: true });
+    if (after.status !== 'MATCH' || after.observed_snapshot_sha256 !== inspectedSnapshotSha256)
+        throw new Error('Protected-manifest recovery requires the exact protected state the operator inspected.');
     const freshEntryCommand = buildFreshEntryCommand(repoRoot, failure.requested_entry as Record<string, unknown>);
     const artifactPath = reviewsPath(repoRoot, taskId, RECOVERY_SUFFIX);
     const artifact = {

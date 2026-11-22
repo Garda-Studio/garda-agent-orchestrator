@@ -18,7 +18,7 @@ export function buildActiveProfileGuidance(activeProfile?: string | null, cliCom
 }
 
 export function buildNextStepNavigatorGuidance(cliCommand = 'node bin/garda.js'): string {
-    return `Run \`${cliCommand} next-step "<task-id>" --repo-root "."\` before the first gate, after every suggested command, and after any gate failure. Follow only the single command it prints.`;
+    return `Run \`${cliCommand} next-step "<task-id>" --repo-root "."\` before the first gate and whenever the preceding output gives no current next action. Choose one when it offers alternatives.`;
 }
 
 export function buildFullSuiteDisabledGuidance(cliCommand = 'node bin/garda.js'): string {

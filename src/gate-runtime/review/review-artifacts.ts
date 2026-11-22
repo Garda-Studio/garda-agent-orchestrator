@@ -1809,17 +1809,28 @@ export function writeReviewArtifactJson(
     payload: unknown,
     options: ReviewArtifactLockOptions & { compact?: boolean } = {}
 ): ReviewArtifactWriteResult {
-    const { result } = withReviewArtifactTransactionLock(path.dirname(artifactPath), () => (
-        writeReviewArtifactTextUnlocked(
-            artifactPath,
-            serializeRedactedJson(payload, options.compact ? 0 : 2),
-            options,
-            true,
-            true,
-            true
-        )
-    ), options);
+    const { result } = withReviewArtifactTransactionLock(path.dirname(artifactPath),
+        () => writeReviewArtifactJsonUnlocked(artifactPath, payload, options), options);
     return result;
+}
+
+function writeReviewArtifactJsonUnlocked(artifactPath: string, payload: unknown,
+    options: ReviewArtifactLockOptions & { compact?: boolean }): ReviewArtifactWriteResult {
+    return writeReviewArtifactTextUnlocked(artifactPath, serializeRedactedJson(payload, options.compact ? 0 : 2),
+        options, true, true, true);
+}
+
+export function withReviewArtifactJsonWriter<T>(artifactPath: string,
+    use: (write: (payload: unknown, compact?: boolean) => ReviewArtifactWriteResult) => T): T {
+    return withReviewArtifactTransactionLock(path.dirname(artifactPath), () => {
+        let active = true;
+        try {
+            return use((payload, compact) => {
+                if (!active) throw new Error('Review artifact writer requires its active transaction lock.');
+                return writeReviewArtifactJsonUnlocked(artifactPath, payload, { compact });
+            });
+        } finally { active = false; }
+    }).result;
 }
 
 export type ReviewArtifactTransactionalWrite =

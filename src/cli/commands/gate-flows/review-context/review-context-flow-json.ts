@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { readReviewArtifactJsonFile } from '../../../../gate-runtime/review-artifacts';
 
 import * as gateHelpers from '../../../../gates/shared/helpers';
 import {
@@ -27,7 +28,7 @@ export function readJsonRecord(pathToRead: string): Record<string, unknown> | nu
         return null;
     }
     try {
-        const parsed = JSON.parse(fs.readFileSync(pathToRead, 'utf8')) as unknown;
+        const parsed = readReviewArtifactJsonFile(pathToRead);
         return isRecord(parsed) ? parsed : null;
     } catch {
         return null;

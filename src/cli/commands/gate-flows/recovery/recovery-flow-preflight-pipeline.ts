@@ -33,14 +33,14 @@ interface RecoveryFlowParsedPreflight {
     readonly timelinePath: string;
 }
 
-interface RecoveryFlowLoadedPreflight {
-    readonly resolvedTaskModePath: string;
-    readonly resolvedPreflightPath: string;
+export interface RecoveryFlowPreflightPipelineOutput
+    extends RecoveryFlowTaskModePipelineOutput {
     readonly previousPreflight: PreflightContext;
 }
 
-export interface RecoveryFlowPreflightPipelineOutput
-    extends RecoveryFlowParsedPreflight, RecoveryFlowLoadedPreflight {
+interface RecoveryFlowTaskModePipelineOutput extends RecoveryFlowParsedPreflight {
+    readonly resolvedTaskModePath: string;
+    readonly resolvedPreflightPath: string;
     readonly previousTaskMode: TaskModeEvidence;
     readonly timelineReadiness: TimelineReadiness;
 }
@@ -48,6 +48,17 @@ export interface RecoveryFlowPreflightPipelineOutput
 export function runRecoveryFlowPreflightPipeline(
     input: RecoveryFlowPreflightPipelineInput
 ): RecoveryFlowPreflightPipelineOutput {
+    return runRecoveryFlowPipeline(input, getPreflightContext);
+}
+
+export function runRecoveryFlowTaskModePipeline(input: RecoveryFlowPreflightPipelineInput): RecoveryFlowTaskModePipelineOutput {
+    return runRecoveryFlowPipeline(input, () => null);
+}
+
+function runRecoveryFlowPipeline<T>(
+    input: RecoveryFlowPreflightPipelineInput,
+    readPreflight: (preflightPath: string, taskId: string) => T
+): RecoveryFlowTaskModePipelineOutput & { previousPreflight: T } {
     return runGateFlowPreflightPipelineSync(input, {
         parse(currentInput) {
             const repoRoot = path.resolve(String(currentInput.repoRoot || '.'));
@@ -83,10 +94,7 @@ export function runRecoveryFlowPreflightPipeline(
             return {
                 resolvedTaskModePath,
                 resolvedPreflightPath,
-                previousPreflight: getPreflightContext(
-                    resolvedPreflightPath,
-                    parsed.resolvedTaskId
-                )
+                previousPreflight: readPreflight(resolvedPreflightPath, parsed.resolvedTaskId)
             };
         },
         evaluateTimelineReadiness({ parsed }) {

@@ -30,7 +30,7 @@ import {
 } from './next-step-reviewer-launch-fixtures';
 
 export const TASK_ID = 'T-NEXT-1';
-export const EXPECTED_LOOP_LINE = 'Loop: run the Navigator first, rerun it after every suggested command, and follow only the single Commands entry it prints.';
+export const EXPECTED_LOOP_LINE = 'Loop: run the Navigator first and whenever the preceding output gives no current next action. Choose one command when the output offers alternatives.';
 export const requireFromTest = createRequire(__filename);
 export const NEXT_STEP_FULL_SUITE_TEST_CONFIG: FullSuiteValidationConfig = Object.freeze({
     enabled: true,

@@ -97,6 +97,7 @@ export function validateReviewerLaunchArtifact(options: {
     timelineEvents: readonly ReviewDependencyTimelineEvent[];
     artifactPathValue: unknown;
     allowMissingCompletedEventForRecovery?: boolean;
+    recoveryArtifact?: { artifact: Record<string, unknown>; sha256: string };
 }): ReviewerLaunchArtifactValidationResult {
     const rawArtifactPath = String(options.artifactPathValue || '').trim();
     if (!rawArtifactPath) {
@@ -113,8 +114,8 @@ export function validateReviewerLaunchArtifact(options: {
         );
     }
 
-    const artifact = readJsonFile(artifactPath, 'ReviewerLaunchArtifactPath');
-    const reviewerLaunchArtifactSha256 = fileSha256(artifactPath) || '';
+    const artifact = options.recoveryArtifact?.artifact ?? readJsonFile(artifactPath, 'ReviewerLaunchArtifactPath');
+    const reviewerLaunchArtifactSha256 = options.recoveryArtifact?.sha256 ?? (fileSha256(artifactPath) || '');
     const schemaVersion = Number(artifact.schema_version);
     const evidenceType = String(artifact.evidence_type || artifact.artifact_type || '').trim();
     const attestationState = getStringField(artifact, 'attestation_state', 'attestationState');

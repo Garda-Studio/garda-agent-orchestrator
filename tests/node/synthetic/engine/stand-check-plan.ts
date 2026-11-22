@@ -8,6 +8,7 @@ export function standCheckPlan(level: string, contractSource: string): Scheduled
         { id: 'shard-unit', file: 'reference-stand-shards.test.js', phase: 'unit' },
         { id: 'stand-meta', file: 'synthetic-stand-properties.test.js', phase: 'unit' },
         { id: 'field-unit', file: 'synthetic-field-cases.test.js', phase: 'unit' },
+        ...(level === 'short' ? [] : [{ id: 'single-gate-port', file: 'synthetic-single-gate-port.test.js', phase: 'parallel' as const }]),
         { id: 'field-lifecycle', file: 'synthetic-field-lifecycle.test.js', phase: 'parallel' },
         { id: 'validation-plan-unit', file: '../core/task-validation-plan.test.js', phase: 'unit' },
         { id: 'stack-review-unit', file: 'synthetic-stack-review.test.js', phase: 'unit' },

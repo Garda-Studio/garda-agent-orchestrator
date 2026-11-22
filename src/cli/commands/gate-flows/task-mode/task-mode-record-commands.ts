@@ -207,6 +207,7 @@ export function runLoadRulePackCommand(options: LoadRulePackCommandOptions): { o
                 : `Rule pack load failed for ${stage}.`,
             {
                 stage,
+                stage_sha256: gateHelpers.stringSha256(JSON.stringify(stageArtifact)),
                 artifact_path: normalizeOptionalPath(artifactPath),
                 preflight_path: stageArtifact.preflight_path,
                 required_rule_files: stageArtifact.required_rule_files,

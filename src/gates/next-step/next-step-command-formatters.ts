@@ -172,7 +172,7 @@ export function formatNextStepText(result: NextStepResult): string {
         'GARDA_NEXT_STEP',
         `Task: ${result.task_id}`,
         `Navigator: ${result.navigator_command}`,
-        'Loop: run the Navigator first, rerun it after every suggested command, and follow only the single Commands entry it prints.',
+        'Loop: run the Navigator first and whenever the preceding output gives no current next action. Choose one command when the output offers alternatives.',
         `Status: ${result.status}`,
         `NextGate: ${result.next_gate || 'none'}`
     ];
@@ -497,6 +497,18 @@ export function formatNextStepText(result: NextStepResult): string {
             lines.push(`  ${index + 1}. ${entry}`);
         }
     }
+    if (result.commands.some(command => command.execution_boundary === 'operator')) {
+        lines.push(`OperatorRecovery: ${formatInlineText(result.reason)}`);
+    }
+    for (const command of result.commands) {
+        if (command.execution_boundary === 'operator') {
+            lines.push(`OperatorBoundary: ${formatInlineText(command.label)}. Ask the operator before proceeding.`);
+        }
+        if (command.test_plan_declaration) {
+            lines.push(`TestPlan: verify the relationships for "${formatInlineText(command.label)}" and save this JSON to the file named by --task-test-plan.`,
+                JSON.stringify(command.test_plan_declaration));
+        }
+    }
     if (result.commands.length > 0 || result.final_report) {
         lines.push('');
         lines.push('Commands:');
@@ -515,7 +527,7 @@ export function formatNextStepText(result: NextStepResult): string {
             ? `AfterCommand: after the operator-approved command above completes, rerun ${result.navigator_command}; do not run compile, review, or task test gates before the approval evidence exists.`
             : 'AfterCommand: inspect diagnostics only if needed, then wait for operator choice; do not run compile, review, or task test gates.');
     } else if (result.status !== 'DONE') {
-        lines.push(`AfterCommand: rerun ${result.navigator_command} after the command above completes.`);
+        lines.push(`AfterCommand: follow a current next action, or rerun ${result.navigator_command}.`);
     }
     return `${lines.join('\n')}\n`;
 }

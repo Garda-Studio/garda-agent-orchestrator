@@ -1,3 +1,5 @@
+import * as path from 'node:path';
+import { splitCommandLine } from '../../core/command-line';
 import { getAllShimmedGateNames } from '../../compat/shim-registry';
 import { taskValidationGateName } from '../../core/task-validation-names';
 import { EXIT_GATE_FAILURE } from '../exit-codes';
@@ -15,6 +17,36 @@ const IMPLICIT_REVIEW_PREFLIGHT_GATES = new Set([
     'record-review-routing', 'prepare-reviewer-launch', 'record-review-invocation',
     'record-reviewer-delegation-started', 'record-reviewer-launch-failed', 'complete-reviewer-launch'
 ]);
+
+const GATES_WITH_NEXT_ACTION = new Set([
+    'enter-task-mode', 'load-rule-pack', 'handshake-diagnostics', 'shell-smoke-preflight', 'classify-change',
+    'bind-rule-pack-to-preflight', 'record-strict-decomposition-decision', 'quality-checklist', 'compile-gate',
+    'task-test-validation', 'restart-coherent-cycle', 'restart-review-cycle', 'doc-impact-gate', 'project-memory-impact'
+]);
+
+async function printCurrentNextAction(gateName: string, argv: string[]): Promise<void> {
+    const taskId = lastOptionValue(argv, '--task-id');
+    if (!taskId || !GATES_WITH_NEXT_ACTION.has(gateName)
+        || ['--as-json', '--json', '--artifact-path', '--output-path', '--task-mode-path', '--preflight-output-path',
+            '--dry-run'].some(flag => argv.some(arg => arg === flag || arg.startsWith(flag + '=')))) return;
+    try {
+        const { resolveNextStep } = await import('../../gates/next-step');
+        const repoRoot = path.resolve(lastOptionValue(argv, '--repo-root') || '.');
+        if (path.relative(process.cwd(), repoRoot)) return;
+        const route = resolveNextStep({ taskId, repoRoot });
+        if (route.task_id !== taskId || !['BLOCKED', 'READY'].includes(route.status)
+            || !route.next_gate || taskValidationGateName(route.next_gate) === gateName || route.commands.length !== 1) return;
+        const [action] = route.commands;
+        if (action.execution_boundary === 'operator' || /<[^>]+>|--(?:operator-confirmed|confirm|confirm-updated|review-restart-approved)\b/u.test(action.command)) return;
+        const commandArgv = splitCommandLine(action.command);
+        const gateIndex = commandArgv.indexOf('gate');
+        if (gateIndex < 0 || lastOptionValue(commandArgv, '--task-id') !== taskId) return;
+        if (taskValidationGateName(commandArgv[gateIndex + 1]) !== taskValidationGateName(route.next_gate)) return;
+        process.stdout.write(`NextGate: ${route.next_gate}\nNext action: ${action.command}\n`);
+    } catch {
+        // An optional navigation preview cannot change the gate's output status or recovery diagnostics.
+    }
+}
 
 function lastOptionValue(argv: string[], name: string): string {
     let value = '';
@@ -65,6 +97,7 @@ export async function handleGate(commandArgv: string[]): Promise<void> {
             if (invalid) throw invalid;
         }
         await dispatchGate(gateName, gateArgv);
+        await printCurrentNextAction(gateName, gateArgv);
     } catch (error: unknown) {
         if (!(error instanceof MissingPreflightError) && !(error instanceof InvalidPreflightError)) throw error;
         const preflightError = error;

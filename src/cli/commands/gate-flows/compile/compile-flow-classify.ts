@@ -353,6 +353,7 @@ export interface ClassifyChangeCommandOptions {
     remediationRequiredReviewTypes?: readonly string[];
     /** Internal authority from the native review restart, never a classify-change CLI option. */
     reviewRestartOrigin?: { reviewType: string; taskModeSha256: string };
+    validateCoherentScopeClassification?: import('../../../../gate-runtime/timeline/task-events-io-types').AppendTaskEventOptions['validateBeforeCanonicalAppend'];
     outputPath?: string;
     metricsPath?: string;
     emitMetrics?: unknown;
@@ -1436,7 +1437,7 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                     zero_diff_guard: result.zero_diff_guard,
                     budget_forecast: result.budget_forecast || null,
                     depth_escalation: result.depth_escalation || null
-                }
+                }, { validateBeforeCanonicalAppend: options.validateCoherentScopeClassification }
             );
             publishClosedReviewAfterGate(captureClosedReviewGate, { repoRoot, taskId: resolvedTaskId, kind: 'preflight' }, admittedPreflight);
         } catch (error: unknown) {

@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { revokeProtectedTaskContinuationForEvent } from '../../core/auth/protected-task-continuation';
+import { endProtectedCoherentScopeForEvent } from '../../core/auth/protected-coherent-scope';
 
 import {
     appendAggregateEventAsync,
@@ -117,16 +118,17 @@ function shouldEmitOnce(value: unknown): boolean {
 }
 
 function continuationAppendValidator(
-    repoRoot: string, paths: TaskEventPaths, event: TaskEvent, validate?: () => void
+    repoRoot: string, paths: TaskEventPaths, event: TaskEvent, validate?: AppendTaskEventOptions['validateBeforeCanonicalAppend']
 ): () => void {
     return () => {
-        const result: unknown = validate?.();
+        const result: unknown = validate?.(event);
         if (result != null && (typeof result === 'object' || typeof result === 'function')
             && typeof (result as { then?: unknown }).then === 'function') {
             void Promise.resolve(result).catch(() => undefined);
             throw new Error('Canonical append validator must complete synchronously; promise-returning validators are unsupported.');
         }
         revokeProtectedTaskContinuationForEvent(repoRoot, paths.eventsRoot, event.task_id, event.event_type, event.details);
+        endProtectedCoherentScopeForEvent(repoRoot, paths.eventsRoot, event);
     };
 }
 

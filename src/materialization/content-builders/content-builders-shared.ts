@@ -117,7 +117,7 @@ export function buildTaskStartSnippetSection(
         '## Copy-Paste Start Commands',
         INSTALLED_BUNDLE_OWNERSHIP_RULE,
         `- First/resume command: \`${buildNextStepSnippet(cliMode)}\``,
-        '- Use the same `next-step` command before the first gate, after every suggested command, and after any gate failure. Do not start with `compile-gate`, guess flags, or read default config templates when `next-step` can inspect task evidence.',
+        '- Use the same `next-step` command before the first gate and whenever the preceding output gives no current next action. Do not start with `compile-gate`, guess flags, or read default config templates when `next-step` can inspect task evidence.',
         `- Task-mode entry (\`--provider\`): \`${buildEnterTaskModeSnippet(gatePrefix, `--provider "${runtimeProviderLabel}"`)}\``,
         `- Task-mode entry (\`--provider\` + \`--routed-to\`, optional telemetry): \`${buildEnterTaskModeSnippet(gatePrefix, `--provider "${runtimeProviderLabel}" --routed-to "${routeTarget}"`)}\``,
         `- \`TASK_ENTRY\` rules: \`${buildTaskEntryRulePackSnippet(gatePrefix, bundleName)}\``,

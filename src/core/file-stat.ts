@@ -33,7 +33,7 @@ function sameMetadata(left: FileStat, right: FileStat): boolean {
             : left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs);
 }
 
-function sameIdentity(left: FileStat, right: FileStat): boolean {
+export function sameFileIdentity(left: FileStat, right: FileStat): boolean {
     return left.dev === right.dev && sameMetadata(left, right);
 }
 
@@ -43,7 +43,7 @@ function readFileIdentity(filePath: fs.PathLike, followLinks: boolean, bigint: b
         return followLinks ? fs.statSync(filePath) : fs.lstatSync(filePath);
     };
     const before = readPathStat();
-    if (expected && !sameIdentity(expected, before)) {
+    if (expected && !sameFileIdentity(expected, before)) {
         throw new FileIdentityChangedError(filePath);
     }
     if (process.platform !== 'win32' || (before.dev !== 0 && before.dev !== 0n)
@@ -66,8 +66,8 @@ function readFileIdentity(filePath: fs.PathLike, followLinks: boolean, bigint: b
         if (first.isFile() !== before.isFile() || first.isDirectory() !== before.isDirectory()
             || second.isFile() !== before.isFile() || second.isDirectory() !== before.isDirectory()
             || current.isFile() !== before.isFile() || current.isDirectory() !== before.isDirectory()
-            || !sameMetadata(before, first) || !sameIdentity(first, second)
-            || !sameIdentity(first, current) || !sameIdentity(before, after)
+            || !sameMetadata(before, first) || !sameFileIdentity(first, second)
+            || !sameFileIdentity(first, current) || !sameFileIdentity(before, after)
             || fs.realpathSync.native(filePath) !== realPath) {
             throw new FileIdentityChangedError(filePath);
         }

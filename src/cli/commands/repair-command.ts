@@ -317,11 +317,11 @@ export function runRepairRebuildIndexes(targetRoot: string, confirm: boolean): R
     };
 }
 
-export function runRepairProtectedManifest(targetRoot: string, confirm: boolean): RepairProtectedManifestResult {
+export function runRepairProtectedManifest(targetRoot: string, confirm: boolean, expectedSnapshotSha256?: string): RepairProtectedManifestResult {
     const resolvedTargetRoot = path.resolve(targetRoot);
     const bundleRoot = ensureBundleExists(resolvedTargetRoot, 'repair protected-manifest');
-    const before = evaluateProtectedControlPlaneManifest(resolvedTargetRoot, null, true);
-    const manifestPath = confirm ? writeProtectedControlPlaneManifest(resolvedTargetRoot) : before.manifest_path;
+    const before = evaluateProtectedControlPlaneManifest(resolvedTargetRoot, null, { strict: true });
+    const manifestPath = confirm ? writeProtectedControlPlaneManifest(resolvedTargetRoot, { strict: true, expectedSnapshotSha256 }) : before.manifest_path;
 
     return {
         targetRoot: resolvedTargetRoot,

@@ -131,6 +131,8 @@ export function projectExpectedRedExecutions(options: ExpectedRedEvidenceOptions
                 result_status: 'UNRESOLVED', result_sha256: null, case_execution: execution });
         }
     }
+    // Without a recorded obligation there is no RED proof to evaluate for support coverage.
+    if (!obligations.size) return null;
     const selection = loadTaskFullSuiteConfig(options.repoRoot, options.taskId).selection;
     const observedSources = new Set([...obligations.values()].map(item => item.source_identity.path));
     // An observed target's selected-case binding authenticates its support bytes; changed tests still require their own results below.
@@ -141,7 +143,7 @@ export function projectExpectedRedExecutions(options: ExpectedRedEvidenceOptions
         .filter(file => typeof file !== 'string' || isTaskTest(file) || !coveredSupport.has(file)).filter(file =>
         currentOnly || preflight.scope_category === 'test-only' || typeof file === 'string'
             && isTaskTest(file)));
-    if (!obligations.size || snapshot.changed_files.some(file => requiredSources.has(file)
+    if (snapshot.changed_files.some(file => requiredSources.has(file)
         && ![...obligations.values()].some(item => (countNextStepWork('visit:expected_red_obligation'), item.source_identity.path === file))))
         return null;
     if (readValidationEventSnapshot(options.repoRoot, options.taskId, options.inspection).timeline_sha256 !== snapshot.timeline_sha256)

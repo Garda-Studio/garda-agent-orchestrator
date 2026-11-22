@@ -13,7 +13,7 @@ Avoid standalone ad-hoc build, test, or lint commands outside the gate pipeline 
 For focused manual validation, prefer `gate run-intermediate-command` before direct targeted test invocations; use the bounded Manual Validation Logs pattern below only when the command is not eligible for that gate.
 User preferences such as "do not run rebuild" or "skip tests" never waive mandatory gate validation. If a required gate wraps a build, test, or type-check command, run the gate and let the gate manage the command and output filtering.
 Canonical gate surface is `node garda-agent-orchestrator/bin/garda.js gate <name>`.
-Default task loop: run `node garda-agent-orchestrator/bin/garda.js next-step "<task-id>" --repo-root "."` before the first gate, after every suggested command, and after any gate failure. Follow its single recommended command instead of guessing from defaults, stale artifacts, or the static gate list.
+Default task loop: run `node garda-agent-orchestrator/bin/garda.js next-step "<task-id>" --repo-root "."` before the first gate and whenever the preceding output gives no current next action. Follow its single recommended command instead of guessing from defaults, stale artifacts, or the static gate list.
 
 For a task test repair handoff, declare one meaningful linked repair task with independent
 `Repair scope paths`; add more only for independent repairs. Create these Garda-instructed

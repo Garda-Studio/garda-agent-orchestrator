@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import {
     buildDocsOnlyNotRequiredResult,
@@ -23,6 +24,71 @@ import { countTextChars } from '../../../../src/gate-runtime/text-utils';
 
 describe('gates/full-suite-validation', () => {
     describe('detectOutOfScopeFailures', () => {
+        it('blocks mixed TAP failures when the in-scope test has no hyphenated name', () => {
+            const config = { ...loadFullSuiteValidationConfig('/nonexistent'), enabled: true,
+                out_of_scope_failure_policy: 'AUDIT_AND_WARN' as const };
+            const result = buildValidationResult(config, 1, false, [
+                'not ok 1 Some current regression', '  ---', "  location: 'tests/current.test.js:1:1'", '  ...',
+                'not ok 2 - unrelated module', '  ---', "  location: 'tests/module-debt.test.js:4:9'", '  ...'
+            ], null, ['tests/current.test.js']);
+            assert.equal(result.out_of_scope_failure_detected, true);
+            assert.equal(result.status, 'FAILED');
+            const ambiguous = buildValidationResult(config, 1, false, [
+                'TAP version 13', 'not ok 1 Unknown failure', '  ---', '  ...',
+                'not ok 2 - unrelated module', '  ---', "  location: 'tests/module-debt.test.js:4:9'", '  ...'
+            ], null, ['tests/current.test.js']);
+            assert.equal(ambiguous.out_of_scope_failure_detected, true);
+            assert.equal(ambiguous.status, 'FAILED');
+        });
+
+        it('requires attribution of every TAP leaf before warning about outside failures', () => {
+            const config = { ...loadFullSuiteValidationConfig('/nonexistent'), enabled: true,
+                out_of_scope_failure_policy: 'AUDIT_AND_WARN' as const };
+            const outside = ['    not ok 1 - outside', '      ---', "      location: 'tests/module-debt.test.js:4:9'", '      ...'];
+            const aggregate = ['not ok 2 - suite', '  ---', "  failureType: 'subtestsFailed'", "  location: 'tests/current.test.js:1:1'", '  ...'];
+            const build = (lines: string[]) => buildValidationResult(config, 1, false, ['TAP version 13', ...lines],
+                null, ['tests/current.test.js']);
+            assert.equal(build(['not ok 1 bare failure', ...outside, ...aggregate]).status, 'FAILED');
+            assert.equal(build([...outside, ...aggregate]).status, 'WARNED');
+            assert.equal(build([...outside, ...aggregate, 'not ok 3 bare failure']).status, 'FAILED');
+            assert.equal(build([...outside, ...aggregate, 'not ok - unnumbered failure']).status, 'FAILED');
+            assert.equal(build(['not ok 1 - test in tests/module-debt.test.js:4', ...outside]).status, 'FAILED');
+            assert.equal(build([outside[0] + ' in tests/current.test.js:1', ...outside.slice(1)]).status, 'WARNED');
+            assert.equal(build(['not ok 1 bare failure', 'An unrelated error at tests/module-debt.test.js:5']).status, 'FAILED');
+        });
+
+        it('blocks outside TAP tests whose diagnostics reference changed source', () => {
+            const config = { ...loadFullSuiteValidationConfig('/nonexistent'), enabled: true,
+                out_of_scope_failure_policy: 'AUDIT_AND_WARN' as const };
+            const build = (diagnostics: string[], location = true) => buildValidationResult(config, 1, false, [
+                'TAP version 13', 'not ok 1 - unrelated module', '  ---',
+                ...(location ? ["  location: 'tests/unrelated.test.js:1:1'"] : []), ...diagnostics, '  ...'
+            ], null, ['src/app.ts']);
+            assert.equal(build(["  error: 'Unrelated assertion'"]).status, 'WARNED');
+            for (const diagnostic of [
+                "  error: 'TSError: Unable to compile TypeScript: src/app.ts(3,5): error TS2322'",
+                "  error: 'Error in src/app.ts:3'"
+            ]) assert.equal(build([diagnostic]).status, 'FAILED', diagnostic);
+            assert.equal(build(['  stack: |-', '    at Object.run (src/app.ts:3:5)']).status, 'FAILED');
+            assert.equal(build(["  error: 'Error in tests/unrelated.test.js:3'"], false).status, 'FAILED');
+        });
+
+        it('recognizes ESM file URLs in TAP stack frames as diagnostic paths', () => {
+            const config = { ...loadFullSuiteValidationConfig('/nonexistent'), enabled: true,
+                out_of_scope_failure_policy: 'AUDIT_AND_WARN' as const };
+            const repoRoot = path.resolve('esm diagnostic fixture');
+            const changed = 'src/app file.ts';
+            const build = (file: string) => buildValidationResult(config, 1, false, [
+                'TAP version 13', 'not ok 1 - unrelated module', '  ---',
+                "  location: 'tests/unrelated.test.js:1:1'", '  stack: |-',
+                `    at ${pathToFileURL(path.join(repoRoot, file)).href}:3:5`, '  ...'
+            ], null, [changed], undefined, repoRoot);
+            assert.equal(build(changed).status, 'FAILED');
+            const outside = build('src/other.ts');
+            assert.equal(outside.status, 'WARNED');
+            assert.deepEqual(outside.out_of_scope_failure_refs, ['tests/unrelated.test.js']);
+        });
+
         it('attributes a real native TAP failure to its owning test file', context => {
             const scratchRoot = fs.realpathSync.native(os.tmpdir());
             const repoRoot = fs.mkdtempSync(path.join(scratchRoot, 'garda-tap-scope-'));
@@ -221,7 +287,8 @@ describe('gates/full-suite-validation', () => {
                 1,
                 true,
                 [
-                    'not ok 1 - failed at tests/node/cli/commands/gates.test.ts:10',
+                    'not ok 1 - failed harness test', '  ---',
+                    "  location: 'tests/node/cli/commands/gates.test.ts:10:1'", '  ...',
                     'WARNING: task-event append failed: Timed out acquiring file lock: runtime/task-events/.T-001.lock;',
                     'Process timed out after 600000 ms.'
                 ],
@@ -250,7 +317,8 @@ describe('gates/full-suite-validation', () => {
                 1,
                 true,
                 [
-                    'not ok 1 - failed at tests/node/cli/commands/gates.test.ts:10',
+                    'not ok 1 - failed harness test', '  ---',
+                    "  location: 'tests/node/cli/commands/gates.test.ts:10:1'", '  ...',
                     'WARNING: task-event append failed: Timed out acquiring file lock: runtime/task-events/.T-001.lock;',
                     'Process timed out after 600000 ms.'
                 ],
@@ -276,7 +344,8 @@ describe('gates/full-suite-validation', () => {
                 1,
                 true,
                 [
-                    'not ok 1 - failed at tests/node/cli/commands/gates.test.ts:10',
+                    'not ok 1 - failed harness test', '  ---',
+                    "  location: 'tests/node/cli/commands/gates.test.ts:10:1'", '  ...',
                     'Process timed out after 600000 ms.'
                 ],
                 null,

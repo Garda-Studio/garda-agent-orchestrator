@@ -7,6 +7,7 @@ import {
 } from './full-suite-validation-types';
 import { isPlainRecord } from '../../core/records';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { resolveNodeFoundationFailureSource } from '../../core/validation/node-foundation-source-attribution';
 import { MAX_BOUNDARY_SOURCE_REFERENCES } from '../../core/trust-boundary-source-evidence';
 import { runGit } from '../../core/git-helpers';
@@ -470,6 +471,7 @@ export function buildValidationResult(
         out_of_scope_failure_policy: config.out_of_scope_failure_policy,
         out_of_scope_failure_detected: outOfScopeDetected,
         out_of_scope_failure_refs: failureScope.outsideRefs,
+        ...(failureScope.outsideTests.length ? { out_of_scope_failed_tests: failureScope.outsideTests } : {}),
         out_of_scope_audit_verdict: auditVerdict,
         harness_failure_detected: harnessFailure.detected,
         harness_failure_audit_verdict: harnessFailure.detected ? 'WARNED' : 'NOT_APPLICABLE',
@@ -486,29 +488,37 @@ function failurePathKey(file: string): string {
 }
 
 function inspectFailureScope(outputLines: string[], taskChangedFiles: string[], repoRoot?: string) {
-    const result = { outside: false, inside: false, unresolved: false, outsideRefs: [] as string[] };
+    const result = { outside: false, inside: false, unresolved: false, outsideRefs: [] as string[],
+        outsideTests: [] as Array<{ file: string; name: string }> };
     if (!taskChangedFiles.length) return result;
     const changed = new Set(taskChangedFiles.map(failurePathKey));
-    const mavenClasses = collectMavenFailedTestClasses(outputLines);
+    const mavenTests = collectMavenFailedTests(outputLines);
     let references: string[];
-    if (mavenClasses) {
+    const testNames = new Map<string, Set<string>>();
+    const tap = { unresolved: false, diagnosticRefs: new Set<string>() };
+    if (mavenTests) {
         // Maven names failed tests by class. Only classes that each resolve to one repository test file are evidence;
         // otherwise nothing is attributed, so narrowing can never drop an unidentified (possibly in-scope) failure.
-        const resolved = resolveJavaTestClassFiles(mavenClasses, repoRoot);
-        if (!mavenClasses.length || resolved === null) {
+        const classes = [...mavenTests.keys()].sort();
+        const resolved = resolveJavaTestClassFiles(classes, repoRoot);
+        if (!classes.length || resolved === null) {
             result.unresolved = true;
             return result;
         }
         references = resolved;
+        for (const [index, source] of resolved.entries()) testNames.set(source, mavenTests.get(classes[index])!);
     } else {
-        references = collectFailureFileRefs(outputLines);
+        references = collectFailureFileRefs(outputLines, testNames, tap);
+        result.unresolved = tap.unresolved;
     }
-    result.unresolved = references.length > MAX_BOUNDARY_SOURCE_REFERENCES;
+    const attributed = new Set(references);
+    references = [...new Set([...references, ...tap.diagnosticRefs])];
+    result.unresolved ||= references.length > MAX_BOUNDARY_SOURCE_REFERENCES;
     for (const ref of references.slice(0, MAX_BOUNDARY_SOURCE_REFERENCES)) {
         // A bare filename may identify a nested task test or several repository files.
         // Without a path, only an exact task-file match is known; never infer an outside failure.
         if (!ref.includes('/') && !changed.has(failurePathKey(ref))) {
-            result.unresolved = true;
+            if (attributed.has(ref)) result.unresolved = true;
             continue;
         }
         let source = ref;
@@ -521,7 +531,16 @@ function inspectFailureScope(outputLines: string[], taskChangedFiles: string[], 
             }
         }
         if (changed.has(failurePathKey(source))) result.inside = true;
-        else { result.outside = true; result.outsideRefs.push(source); }
+        else if (attributed.has(ref)) {
+            result.outside = true;
+            if (!result.outsideRefs.includes(source)) result.outsideRefs.push(source);
+            for (const name of testNames.get(ref) ?? []) {
+                if (result.outsideTests.length >= MAX_BOUNDARY_SOURCE_REFERENCES) break;
+                if (!result.outsideTests.some(test => test.file === source && test.name === name)) {
+                    result.outsideTests.push({ file: source, name });
+                }
+            }
+        }
     }
     return result;
 }
@@ -531,19 +550,23 @@ export function detectOutOfScopeFailures(outputLines: string[], taskChangedFiles
 }
 
 const MAVEN_OUTPUT = /^\[(?:INFO|ERROR|WARNING)\]\s+(?:Tests run:|T E S T S|BUILD (?:SUCCESS|FAILURE)|Building\s)/u;
-const MAVEN_FAILED_METHOD = /^\[ERROR\]\s+([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+)\.[\w$]+\s+--\s+Time elapsed:.*<<<\s+(?:FAILURE|ERROR)!/u;
+const MAVEN_FAILED_METHOD = /^\[ERROR\]\s+([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+)\.([\w$]+)\s+--\s+Time elapsed:.*<<<\s+(?:FAILURE|ERROR)!/u;
 const MAVEN_FAILED_CLASS = /<<<\s+(?:FAILURE|ERROR)!\s+--\s+in\s+([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+)\s*$/u;
 const SOURCE_EXTENSION = /^[A-Za-z_][\w.-]*\.(?:[cm]?[jt]sx?|py|java|kt|kts|groovy|scala|go|rs|rb|cs|php|swift|c|cc|cpp|h|hpp|vue|svelte)$/iu;
 
 /** Failed surefire/failsafe test classes, or null when the output is not Maven test output. */
-function collectMavenFailedTestClasses(outputLines: string[]): string[] | null {
+function collectMavenFailedTests(outputLines: string[]): Map<string, Set<string>> | null {
     if (!outputLines.some(line => MAVEN_OUTPUT.test(line))) return null;
-    const classes = new Set<string>();
+    const classes = new Map<string, Set<string>>();
     for (const line of outputLines) {
         const match = MAVEN_FAILED_METHOD.exec(line) ?? MAVEN_FAILED_CLASS.exec(line);
-        if (match) classes.add(match[1].replace(/\$.*$/u, ''));
+        if (!match) continue;
+        const className = match[1].replace(/\$.*$/u, '');
+        const names = classes.get(className) ?? new Set<string>();
+        if (match[2]) names.add(`${match[1]}#${match[2]}`);
+        classes.set(className, names);
     }
-    return [...classes].sort();
+    return classes;
 }
 
 /** The single repository file of each fully qualified test class, or null when any class is missing or ambiguous. */
@@ -568,19 +591,93 @@ function isPathLikeFailureRef(value: string): boolean {
     return /[\\/]/u.test(value) || SOURCE_EXTENSION.test(value);
 }
 
-function collectFailureFileRefs(outputLines: string[]): string[] {
+interface TapFailureScopeEvidence {
+    unresolved: boolean;
+    diagnosticRefs: Set<string>;
+}
+
+function recordTapDiagnosticRefs(line: string, tap?: TapFailureScopeEvidence): void {
+    if (!tap || tap.diagnosticRefs.size > MAX_BOUNDARY_SOURCE_REFERENCES) return;
+    const tokens = /(?:^|[\s()[\]'"{,])(?:(file:\/\/[^\s'"]+?)(?=:\d+(?::\d+)?(?:$|[\s()[\]'"{},]))|((?:[a-z]:[\\/])?[^\s:()[\]'"{},]+\.[^\s:()[\]'"{},]+)(?=$|[\s:()[\]'"{},]))/giu;
+    for (const [, fileUrl, token] of line.matchAll(tokens)) {
+        let file = token;
+        if (fileUrl) {
+            try { file = fileURLToPath(fileUrl); }
+            catch { continue; }
+        }
+        if (!isPathLikeFailureRef(file)) continue;
+        tap.diagnosticRefs.add(normalizePath(file));
+        if (tap.diagnosticRefs.size > MAX_BOUNDARY_SOURCE_REFERENCES) {
+            tap.unresolved = true;
+            break;
+        }
+    }
+}
+
+function collectFailureFileRefs(outputLines: string[], testNames = new Map<string, Set<string>>(), tap?: TapFailureScopeEvidence): string[] {
     const failureFileRefs: string[] = [];
-    let failedTapTest = false;
+    let failedTapTest: { name: string | null; diagnosticFiles: string[];
+        diagnostic: boolean; aggregate: boolean; hasFailedChildren: boolean } | null = null;
+    const failedTapDepths = new Set<number>();
+    const finishTapFailure = () => {
+        if (failedTapTest && !(failedTapTest.aggregate && failedTapTest.hasFailedChildren)) {
+            const { diagnosticFiles, name } = failedTapTest;
+            for (const file of diagnosticFiles) record(file, name);
+            if (tap && !diagnosticFiles.length) tap.unresolved = true;
+        }
+        failedTapTest = null;
+    };
+    let specLocation: string | null = null;
+    const record = (file: string, name?: string | null) => {
+        const ref = normalizePath(file);
+        failureFileRefs.push(ref);
+        if (!name || name.length > 512 || /[\u0000-\u001f\u007f]/u.test(name)) return;
+        const names = testNames.get(ref) ?? new Set<string>();
+        if (names.size < MAX_BOUNDARY_SOURCE_REFERENCES) names.add(name);
+        testNames.set(ref, names);
+    };
 
     for (const line of outputLines) {
-        if (/^\s*(?:not )?ok\s+\d+\b/u.test(line)) failedTapTest = /^\s*not ok\b/u.test(line);
-        const tapLocation = failedTapTest ? /^\s*location:\s*['"](.+?):\d+(?::\d+)?['"]\s*$/u.exec(line) : null;
-        if (tapLocation) { failureFileRefs.push(normalizePath(tapLocation[1])); continue; }
-        if (/^\s*\.\.\.\s*$/u.test(line)) failedTapTest = false;
+        if (specLocation) {
+            const name = /^\s*[✖×]\s+(.+?)(?:\s+\([^)]+\))?\s*$/u.exec(line)?.[1];
+            if (name) record(specLocation, name);
+            specLocation = null;
+        }
+        const tapResult = /^([ \t]*)(not ok|ok)(?:[ \t]+\d+\b)?(?:[ \t]|$)/u.exec(line);
+        if (tapResult) {
+            finishTapFailure();
+            const depth = tapResult[1].length;
+            const childDepths = [...failedTapDepths].filter(childDepth => childDepth > depth);
+            for (const childDepth of childDepths) failedTapDepths.delete(childDepth);
+            if (tapResult[2] === 'not ok') {
+                failedTapDepths.add(depth);
+                failedTapTest = { name: /^\s*not ok(?:\s+\d+)?\s*-\s*(.+)$/u.exec(line)?.[1] ?? null,
+                    diagnosticFiles: [], diagnostic: false, aggregate: false, hasFailedChildren: childDepths.length > 0 };
+            }
+            continue;
+        }
+        if (failedTapTest && /^\s*---\s*$/u.test(line)) failedTapTest.diagnostic = true;
+        if (failedTapTest?.diagnostic && /^\s*failureType:\s*['"]?subtestsFailed['"]?\s*$/u.test(line)) failedTapTest.aggregate = true;
+        const tapLocation = failedTapTest?.diagnostic ? /^\s*location:\s*['"](.+?):\d+(?::\d+)?['"]\s*$/u.exec(line) : null;
+        if (failedTapTest && tapLocation) {
+            const file = tapLocation[1];
+            try {
+                failedTapTest.diagnosticFiles.push(file.startsWith('file://') ? fileURLToPath(file) : file);
+            } catch {
+                if (tap) tap.unresolved = true;
+            }
+            continue;
+        }
+        if (/^\s*\.\.\.\s*$/u.test(line)) finishTapFailure();
+        if (failedTapTest?.diagnostic) {
+            // Diagnostic paths can prove the failure touches the task, but only a leaf location can attribute it.
+            recordTapDiagnosticRefs(line, tap);
+            continue;
+        }
         // A launcher reports the failed invocation, not the source owning an assertion.
         if (/\bCommand failed:/iu.test(line)) continue;
         const testLocation = /^\s*test at (.+?):\d+(?::\d+)?\s*$/u.exec(line);
-        if (testLocation) { failureFileRefs.push(normalizePath(testLocation[1])); continue; }
+        if (testLocation) { specLocation = testLocation[1]; record(specLocation); continue; }
         if (!/\bfail(ed|ure|ing)?\b/i.test(line) && !/\berror\b/i.test(line) && !/\bnot ok\b/i.test(line)) {
             continue;
         }
@@ -592,6 +689,7 @@ function collectFailureFileRefs(outputLines: string[]): string[] {
         }
     }
 
+    finishTapFailure();
     return [...new Set(failureFileRefs)];
 }
 

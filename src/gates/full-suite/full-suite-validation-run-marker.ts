@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import * as childProcess from 'node:child_process';
 
 import type { SpawnedProcessInfo } from '../../core/subprocess';
+import { readWindowsProcessTableJson } from '../../core/process/subprocess';
 import type { FullSuiteValidationCycleBinding } from './full-suite-validation';
 import { ensureContainedDirectory } from '../../core/contained-filesystem';
 import { fileSha256, joinOrchestratorPath, normalizePath, stringSha256 } from '../shared/helpers';
@@ -43,6 +44,7 @@ export interface FullSuiteValidationInterruptedRunSummary {
     childCommand: string | null;
     descendantProcessCandidates: FullSuiteValidationProcessCandidate[];
     processScanWarning: string | null;
+    windowsAncestryUnverified?: boolean;
     processCheckWarning?: string | null;
     preflightPath: string;
     preflightSha256: string;
@@ -68,6 +70,7 @@ export interface FullSuiteValidationProcessCandidate {
 export interface FullSuiteValidationProcessTableSnapshot {
     entries: FullSuiteValidationProcessCandidate[];
     warning: string | null;
+    ancestry?: 'windows-parent-pids';
 }
 
 export interface FullSuiteValidationRunMarkerInspectionOptions {
@@ -466,6 +469,7 @@ export function inspectFullSuiteValidationRunMarker(
         childCommand: marker.child_command,
         descendantProcessCandidates: processScan.candidates,
         processScanWarning: processScan.warning,
+        windowsAncestryUnverified: processScan.windowsAncestryUnverified,
         processCheckWarning,
         preflightPath: marker.preflight_path,
         preflightSha256: marker.preflight_sha256,
@@ -537,6 +541,7 @@ function findDescendantProcessCandidates(
 ): {
     candidates: FullSuiteValidationProcessCandidate[];
     warning: string | null;
+    windowsAncestryUnverified?: boolean;
 } {
     if (!Number.isInteger(rootPid) || Number(rootPid) <= 0) {
         return { candidates: [], warning: null };
@@ -578,13 +583,11 @@ function findDescendantProcessCandidates(
             pending.push(child.pid);
         }
     }
-    return { candidates, warning: null };
+    // A live Windows table loses edges when an intermediate exits, even when CIM succeeds.
+    return { candidates, warning: null, windowsAncestryUnverified: table.ancestry === 'windows-parent-pids' };
 }
 
-function readProcessTable(): {
-    entries: FullSuiteValidationProcessCandidate[];
-    warning: string | null;
-} {
+function readProcessTable(): FullSuiteValidationProcessTableSnapshot {
     try {
         return process.platform === 'win32'
             ? readWindowsProcessTable()
@@ -598,23 +601,14 @@ function readProcessTable(): {
     }
 }
 
-function readWindowsProcessTable(): {
-    entries: FullSuiteValidationProcessCandidate[];
-    warning: string | null;
-} {
-    const output = childProcess.execFileSync('powershell.exe', [
-        '-NoProfile',
-        '-Command',
-        'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress'
-    ], {
-        encoding: 'utf8',
-        windowsHide: true,
-        timeout: 5000
-    });
-    const parsed = JSON.parse(output || '[]') as unknown;
+function readWindowsProcessTable(): FullSuiteValidationProcessTableSnapshot {
+    const parsed = JSON.parse(readWindowsProcessTableJson(5000)) as unknown;
+    const entries = parseWindowsProcessRows(parsed);
+    if (!entries.length) throw new Error('Windows did not provide a verifiable process table.');
     return {
-        entries: parseWindowsProcessRows(parsed),
-        warning: null
+        entries,
+        warning: null,
+        ancestry: 'windows-parent-pids'
     };
 }
 

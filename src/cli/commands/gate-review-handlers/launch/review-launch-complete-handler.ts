@@ -30,6 +30,9 @@ import {
 } from './reviewer-launch-lane-transaction';
 import { bindReviewerHandoffInputsOrRecordRejection } from './reviewer-handoff-input-rejection';
 import {
+    assertReviewerLaunchPublicationRecovery,
+    readReviewerLaunchTransitionArtifact,
+    type ReviewerLaunchPublicationDigest,
     findMatchingReviewerLaunchCompletedEvent
 } from './review-launch-artifact-fields';
 import {
@@ -52,6 +55,7 @@ function getErrorMessage(error: unknown): string {
 export async function persistReviewerLaunchCompletionTransition(options: {
     artifactPath: string;
     originalArtifactText: string;
+    recoveryDigest?: ReviewerLaunchPublicationDigest | null;
     completedArtifact: Record<string, unknown>;
     recoveringPersistedCompletion: boolean;
     reviewType: string;
@@ -64,7 +68,8 @@ export async function persistReviewerLaunchCompletionTransition(options: {
     if (!options.recoveringPersistedCompletion) {
         writeReviewArtifactJson(options.artifactPath, options.completedArtifact);
     }
-    const completedArtifactSha256 = fileSha256(options.artifactPath) || '';
+    options.recoveryDigest?.assertCurrent();
+    const completedArtifactSha256 = options.recoveryDigest?.sha256 ?? (fileSha256(options.artifactPath) || '');
     if (!completedArtifactSha256) {
         if (!options.recoveringPersistedCompletion) {
             writeFileAtomically(options.artifactPath, options.originalArtifactText, { encoding: 'utf8' });
@@ -169,6 +174,7 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
         '--reviewer-identity': { key: 'reviewerIdentity', type: 'string' },
         '--reviewer-fallback-reason': { key: 'reviewerFallbackReason', type: 'string' },
         '--reviewer-launch-artifact-path': { key: 'reviewerLaunchArtifactPath', type: 'string' },
+        '--recover-publication-sha256': { key: 'recoverPublicationSha256', type: 'string' },
         '--provider-invocation-id': { key: 'providerInvocationId', type: 'string' },
         '--controller-invocation-id': { key: 'controllerInvocationId', type: 'string' },
         '--launched-at-utc': { key: 'launchedAtUtc', type: 'string' },
@@ -249,12 +255,8 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
         artifactPathValue: options.reviewerLaunchArtifactPath
     });
     const launchInputArtifactPath = resolveReviewerLaunchInputArtifactPath(launchArtifactPath);
-    if (!fs.existsSync(launchArtifactPath) || !fs.statSync(launchArtifactPath).isFile()) {
-        throw new Error(
-            `Reviewer launch artifact not found: ${normalizePath(launchArtifactPath)}. ` +
-            'Run prepare-reviewer-launch first.'
-        );
-    }
+    const { originalArtifactText, artifact: preparedArtifact, recoveryDigest } =
+        readReviewerLaunchTransitionArtifact(launchArtifactPath, options.recoverPublicationSha256);
 
     const contextSha256 = fileSha256(contextPath);
     if (!contextSha256) {
@@ -289,8 +291,6 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
         };
     });
     const reviewTreeStateSha256 = getReviewTreeStateSha256(parsedReviewContext);
-    const originalArtifactText = fs.readFileSync(launchArtifactPath, 'utf8');
-    const preparedArtifact = readJsonFile(launchArtifactPath, 'Reviewer launch artifact');
     const launchInputArtifact = readJsonFile(launchInputArtifactPath, 'Reviewer launch input artifact');
     const laneReservation = readJsonFile(
         getReviewerLaunchLaneReservationPath(canonicalLaunchArtifactPath),
@@ -337,6 +337,11 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
     const recoveringPersistedCompletion =
         artifactEvidenceType === COMPLETED_REVIEWER_LAUNCH_EVIDENCE_TYPE
         && artifactAttestationState === 'launched';
+    if (recoveryDigest) {
+        assertReviewerLaunchPublicationRecovery(
+            'launched', recoveringPersistedCompletion
+        );
+    }
     const reviewerLaunchAttemptId = getStringField(
         preparedArtifact,
         'reviewer_launch_attempt_id',
@@ -398,7 +403,8 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
             routingEventSequence: routingEvent.sequence,
             timelineEvents,
             artifactPathValue: launchArtifactPath,
-            allowMissingCompletedEventForRecovery: true
+            allowMissingCompletedEventForRecovery: true,
+            recoveryArtifact: recoveryDigest ? { artifact: preparedArtifact, sha256: recoveryDigest.sha256 } : undefined
         });
     } else {
         assertPreparedReviewerLaunchArtifact({
@@ -423,7 +429,7 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
             timelineEvents
         });
     }
-    const preparedLaunchArtifactSha256 = fileSha256(launchArtifactPath) || '';
+    const preparedLaunchArtifactSha256 = recoveryDigest?.sha256 ?? (fileSha256(launchArtifactPath) || '');
     const artifactProviderInvocationId = getStringField(preparedArtifact, 'provider_invocation_id', 'providerInvocationId');
     const artifactControllerInvocationId = getStringField(preparedArtifact, 'controller_invocation_id', 'controllerInvocationId');
     if (providerInvocationId && artifactProviderInvocationId && providerInvocationId !== artifactProviderInvocationId) {
@@ -590,6 +596,7 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
         await persistReviewerLaunchCompletionTransition({
             artifactPath: launchArtifactPath,
             originalArtifactText,
+            recoveryDigest,
             completedArtifact,
             recoveringPersistedCompletion,
             reviewType,

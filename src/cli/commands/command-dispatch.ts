@@ -1,8 +1,10 @@
 import { PRIMARY_PACKAGE_NAME } from '../../core/constants';
 import {
     detectSourceBundleParity,
-    detectSourceCheckoutRuntimeStaleness
+    detectSourceCheckoutRuntimeStaleness,
+    findMainCheckoutWithGardaWorkspace
 } from '../../validators/workspace-layout';
+import { quoteCommandValue } from '../../core/command-quoting';
 import { assertOfflinePolicy } from '../../policy/offline-mode';
 import { EXIT_VALIDATION_FAILURE } from '../exit-codes';
 import { isFailedValidationResult } from './shared-command-utils';
@@ -52,6 +54,15 @@ export async function dispatchCliCommand(options: DispatchCliCommandOptions): Pr
     }
 
     const parityPolicy = resolveCommandParityPolicy(commandName, commandArgv);
+    if (!isIntrospection && (isNextStepNavigatorCommand || commandName === 'gate')) {
+        const main = findMainCheckoutWithGardaWorkspace(parityPolicy.root);
+        if (main) {
+            throw new Error('PARITY_BLOCKED\nThis linked Git worktree has no Garda workspace. '
+                + 'The main checkout holds the task queue, rules and deployed bundle. '
+                + 'Run the task from that checkout.\n'
+                + `Change to the checkout that holds the Garda workspace: cd ${quoteCommandValue(main.replace(/\\/gu, '/'))}`);
+        }
+    }
     if (parityPolicy.mode !== 'skip') {
         const parityRoot = parityPolicy.root;
         const parityResult = detectSourceBundleParity(parityRoot);

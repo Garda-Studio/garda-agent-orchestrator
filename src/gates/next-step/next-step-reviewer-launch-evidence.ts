@@ -1,8 +1,11 @@
 import { readTaskTimelineRouteQuery } from '../../gate-runtime/timeline/task-events-integrity';
 import { routeInvocationCandidates, bindRouteEntryView, routeQueryForEntries, routeEventIndexBySha, routePreparedLaunchIndices, routeArtifactBindingIndices, routeLaunchDiscoveryIndices, routeLaunchInputPinIndices, routeLatestLaneEvent } from '../../gate-runtime/timeline/task-route-query';
 import { countNextStepWork } from '../../core/next-step-measurement';
+import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { readReviewArtifactFileSha256 } from '../../gate-runtime/review-artifacts';
+import { readReviewArtifactFileSha256, readReviewArtifactJsonSnapshot } from '../../gate-runtime/review-artifacts';
+import { readInvocationFileContent, readInvocationTextFile } from '../../core/invocation-file-observation';
 import { lstatFileIdentitySync } from '../../core/file-stat';
 import { readAuthenticatedCompileReplay } from '../review/review-artifact-recovery';
 import { hasReviewerOutputCopy } from '../review/review-output-copy';
@@ -76,6 +79,23 @@ function reviewerArtifactSha256(filePath: string): string | null {
         if (!lstatFileIdentitySync(filePath).isFile()) return null;
         return readReviewArtifactFileSha256(filePath);
     } catch { return null; }
+}
+
+function readLaunchArtifact(filePath: string): { artifact: Record<string, unknown>; sha256: string } | null {
+    const snapshot = readReviewArtifactJsonSnapshot(filePath);
+    if (snapshot.active) {
+        return snapshot.valid && snapshot.sha256 && isPlainRecord(snapshot.value)
+            ? { artifact: snapshot.value, sha256: snapshot.sha256 } : null;
+    }
+    const observed = readInvocationFileContent(filePath);
+    if (observed) {
+        const artifact: unknown = JSON.parse(readInvocationTextFile(filePath));
+        return isPlainRecord(artifact) ? { artifact, sha256: observed.sha256 } : null;
+    }
+    if (!fs.statSync(filePath).isFile()) return null;
+    const bytes = fs.readFileSync(filePath);
+    const artifact: unknown = JSON.parse(bytes.toString('utf8'));
+    return isPlainRecord(artifact) ? { artifact, sha256: createHash('sha256').update(bytes).digest('hex') } : null;
 }
 
 export interface CurrentReviewerLaunchArtifactEvidence {
@@ -611,10 +631,11 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
                 reviewContextSha256,
                 routingEventSha256
             });
-            const launchArtifact = safeReadJson(launchArtifactPath);
-            if (!launchArtifact) {
+            const launchPublication = readLaunchArtifact(launchArtifactPath);
+            if (!launchPublication) {
                 continue;
             }
+            const { artifact: launchArtifact, sha256: launchArtifactSha256 } = launchPublication;
             const artifactPlannedReviewerIdentity = getArtifactStringField(
                 launchArtifact,
                 'planned_reviewer_identity',
@@ -723,7 +744,6 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
             )
                 && PROVIDER_FAILED_ATTESTATION_STATES.has(attestationState)
                 && hasDelegationStartedEvidence(launchArtifact);
-            const launchArtifactSha256 = fileSha256(launchArtifactPath);
             let artifactState: DelegatedReviewLaunchArtifactState = 'missing_or_invalid';
             if (evidenceType === PREPARED_REVIEWER_LAUNCH_EVIDENCE_TYPE && attestationState === 'prepared') {
                 artifactState = 'prepared';
@@ -731,6 +751,7 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
                 evidenceType === PREPARED_REVIEWER_LAUNCH_EVIDENCE_TYPE
                 && attestationState === 'delegation_started'
                 && hasDelegationStartedEvidence(launchArtifact)
+                && launchArtifactSha256
             ) {
                 artifactState = 'delegation_started';
             } else if (artifactDeclaresProviderFailure) {
@@ -1154,6 +1175,8 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
                     continue;
                 }
             }
+            const reviewOutputSha256 = getArtifactStringField(launchArtifact, 'review_output_sha256').toLowerCase();
+            const reviewOutputSourceMtimeMs = launchArtifact.review_output_source_mtime_ms;
             return {
                 state: artifactState,
                 path: launchArtifactPath,
@@ -1164,11 +1187,10 @@ function getCurrentReviewerLaunchArtifactEvidenceForInvocationFromSnapshot(
                 launchInputSha256,
                 copyPasteReviewerLaunchPromptSha256: authenticatedCopyPastePromptSha256,
                 reviewOutputPath,
-                reviewOutputSha256: getArtifactStringField(launchArtifact, 'review_output_sha256').toLowerCase() || null,
+                reviewOutputSha256: reviewOutputSha256 || null,
                 reviewOutputSourceMtimeUtc: getArtifactStringField(launchArtifact, 'review_output_source_mtime_utc') || null,
-                reviewOutputSourceMtimeMs: typeof launchArtifact.review_output_source_mtime_ms === 'number'
-                    && Number.isFinite(launchArtifact.review_output_source_mtime_ms)
-                    ? launchArtifact.review_output_source_mtime_ms : null,
+                reviewOutputSourceMtimeMs: typeof reviewOutputSourceMtimeMs === 'number'
+                    && Number.isFinite(reviewOutputSourceMtimeMs) ? reviewOutputSourceMtimeMs : null,
                 reviewerIdentity: artifactReviewerIdentity || null,
                 reviewContextSha256: matchedReviewContextSha256 || null,
                 orphanedReason,

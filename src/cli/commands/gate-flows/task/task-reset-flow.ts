@@ -16,6 +16,7 @@ import {
 } from '../../../../core/task-md-table';
 import { resolveTaskResetAvailability } from '../../../../core/task-reset-availability';
 import { revokeProtectedTaskContinuationForEvent } from '../../../../core/auth/protected-task-continuation';
+import { revokeProtectedCoherentScopeForReset } from '../../../../core/auth/protected-coherent-scope';
 import {
     assertExistingPathIdentity, bindContainedDestination, readBoundedContainedDirectory
 } from '../../../../core/contained-filesystem';
@@ -793,6 +794,7 @@ function runTaskResetWithoutOneAction(options: RunTaskResetOptions, oneActionAut
         };
         fs.mkdirSync(reviewsRoot, { recursive: true });
         writeFileAtomically(resetReportPath, JSON.stringify(resetReport, null, 2) + '\n', { encoding: 'utf8' });
+        revokeProtectedCoherentScopeForReset(repoRoot, taskId);
 
         const removedPendingFollowUpTaskIds = targetStatus === 'TODO'
             ? rollbackPendingReviewFollowUpRows(repoRoot, taskId, scope.pendingFollowUpTaskIds)

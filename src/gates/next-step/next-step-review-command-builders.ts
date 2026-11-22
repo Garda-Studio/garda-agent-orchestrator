@@ -133,6 +133,7 @@ export function buildRecordReviewerDelegationStartedCommand(params: {
     providerInvocationId?: string | null;
     controllerInvocationId?: string | null;
     attestationSource?: string | null;
+    recoverPublicationSha256?: string | null;
 }): string {
     const launchInputSha256 = String(params.launchInputSha256 || '').trim()
         || (
@@ -170,6 +171,8 @@ export function buildRecordReviewerDelegationStartedCommand(params: {
     commandParts.push(
         `--launch-input-sha256 ${quoteCommandValue(launchInputSha256)}`,
         '--fork-context false',
+        ...(params.recoverPublicationSha256
+            ? [`--recover-publication-sha256 ${quoteCommandValue(params.recoverPublicationSha256)}`] : []),
         '--repo-root "."'
     );
     return commandParts.join(' ');
@@ -188,6 +191,7 @@ export function buildCompleteReviewerLaunchCommand(params: {
     controllerInvocationId?: string | null;
     attestationSource?: string | null;
     recordInvocation?: boolean;
+    recoverPublicationSha256?: string | null;
 }): string {
     const launchInputSha256 = String(params.launchInputSha256 || '').trim()
         || (
@@ -225,6 +229,8 @@ export function buildCompleteReviewerLaunchCommand(params: {
     commandParts.push(
         `--launch-input-sha256 ${quoteCommandValue(launchInputSha256)}`,
         '--fork-context false',
+        ...(params.recoverPublicationSha256
+            ? [`--recover-publication-sha256 ${quoteCommandValue(params.recoverPublicationSha256)}`] : []),
         ...(params.recordInvocation ? ['--record-invocation'] : []),
         '--repo-root "."'
     );

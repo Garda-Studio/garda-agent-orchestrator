@@ -1017,28 +1017,27 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
         }
         const { result, ms, measurement, diagnostic } = navigation;
         context.scenario.inspectNavigation?.(result, steps);
-        const launchCommand = result.commands.find((entry) => entry.command.includes('launch_artifact_path'))?.command;
-        let command: string | null = launchCommand ?? result.commands[0]?.command ?? null;
+        let selectedAction = result.commands.find((entry) => entry.command.includes('launch_artifact_path')) ?? result.commands[0];
         if (context.scenario.unreachableReviewer && result.next_gate === 'record-review-result'
             && result.reason.includes('If your reviewer cannot be reached')) {
             const restart = result.commands.find(entry => entry.command.includes('restart-review-cycle'));
-            if (restart) { command = restart.command; result.next_gate = 'restart-review-cycle'; }
+            if (restart) { selectedAction = restart; result.next_gate = 'restart-review-cycle'; }
         }
         if (context.scenario.preferredOutOfScopeRepair && result.next_gate === 'task-test-selection'
             && result.commands.some(entry => entry.command.includes('materialize-full-suite-repair-task'))) {
-            command = result.commands.find(entry => entry.command.includes('materialize-full-suite-repair-task'))?.command ?? command;
+            selectedAction = result.commands.find(entry => entry.command.includes('materialize-full-suite-repair-task')) ?? selectedAction;
             result.next_gate = 'materialize-full-suite-repair-task';
         }
         if (context.scenario.reselectAfterFailure && result.next_gate === 'implementation'
             && context.steps.some(step => step.gate === 'full-suite-validation' && step.exitCode)) {
             const selection = result.commands.find(entry => entry.command.includes('workflow set') && (entry.command.includes('--task-test-command') || entry.command.includes('--full-suite-command')));
-            if (selection) { command = selection.command; result.next_gate = 'task-test-selection'; }
+            if (selection) { selectedAction = selection; result.next_gate = 'task-test-selection'; }
         }
         // Intermediate gates accept one command. Multi-invocation test-first scenarios run
         // their RED cycle and later focused GREEN commands separately, recording every call.
         const separateTestFirstRuns = context.scenario.agentExecutesRed
             && ['test-first-expected-failure', 'run-intermediate-command', 'project-validation-evidence'].includes(String(result.next_gate));
-        if (separateTestFirstRuns) command = null;
+        let command = separateTestFirstRuns ? null : selectedAction?.command ?? null;
         const lane = command ? argumentValue(command, '--review-type') : '';
         if (command) {
             const fixture = context.scenario.fixture ?? NODE_WALK_FIXTURE;
@@ -1064,13 +1063,24 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
                 const fixture = context.scenario.fixture ?? NODE_WALK_FIXTURE;
                 const selected = context.scenario.testSelectionCommand
                     ?? fixture.taskTestCommand;
-                args[args.findIndex(arg => arg === '--task-test-command' || arg === '--full-suite-command') + 1] = selected;
+                const commandValueIndex = args.findIndex(arg => arg === '--task-test-command' || arg === '--full-suite-command') + 1;
+                const sameCommand = args[commandValueIndex] === selected;
+                args[commandValueIndex] = selected;
+                const planIndex = args.indexOf('--task-test-plan');
+                if (planIndex >= 0) args.splice(planIndex, 2);
                 if (context.scenario.selectionTargets) {
                     for (let i = args.length - 2; i >= 0; i--) if (args[i] === '--focused-required-test-path') args.splice(i, 2);
                     args.push(...context.scenario.selectionTargets.flatMap(target => ['--focused-required-test-path', target]));
                 }
-                const targets = args.flatMap((arg, index) => arg === '--focused-required-test-path' ? [args[index + 1]] : []);
-                const declaration = walkTaskSelectionPlan(selected, targets, fixture, taskId);
+                const proposed = selectedAction?.test_plan_declaration;
+                const proposedTargets = proposed?.targets ?? [];
+                const focusedTargets = args.flatMap((arg, index) => arg === '--focused-required-test-path' ? [args[index + 1]] : []);
+                const targets = [...new Set([...focusedTargets, ...proposedTargets.map(target => target.path)])];
+                // Reconfirm exact mappings. A different fixture command still needs the same paths, mapped to its own argv.
+                const exactTargets = sameCommand ? proposedTargets : [];
+                const rebuilt = walkTaskSelectionPlan(selected, targets.filter(target => !exactTargets.some(exact => exact.path === target)), fixture, taskId);
+                const support = sameCommand ? proposed?.support ?? rebuilt.support : rebuilt.support;
+                const declaration = { targets: [...exactTargets, ...rebuilt.targets], ...(support ? { support } : {}) };
                 args.push('--task-test-plan', JSON.stringify(declaration));
                 command = args.map(arg => JSON.stringify(arg)).join(' ');
             }

@@ -1,5 +1,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { buildTaskValidationPlan, parseTaskValidationDeclaration, taskValidationLiteralAssociation,
+    type TaskValidationDeclaration, type TaskValidationPlan } from '../../core/task-validation-plan';
+import { readValidationFile } from '../../core/project-validation-identity';
+import { inspectValidationCommand } from '../../core/validation-command-contract';
 import { allocateNextParentDerivedTaskId } from '../../core/task-id-allocation';
 import { assertCanonicalTaskId, isCanonicalTaskId } from '../../core/task-ids';
 import { formatActiveTaskQueueTable, parseCanonicalActiveTaskQueue } from '../../core/task-md-table';
@@ -8,7 +13,7 @@ import { joinOrchestratorPath, normalizePath } from '../../core/orchestrator-pat
 import { isPlainRecord } from '../../core/records';
 import { readInvocationFileContent } from '../../core/invocation-file-observation';
 import { appendMandatoryTaskEvent, inspectTaskEventFile, readTaskTimelineJsonlEntries, withTaskTimelineReadSnapshot } from '../../gate-runtime/task-events';
-import { readRecordedOutOfScopeFailures, recordedFailureAttributionText, type RecordedOutOfScopeFailure } from './recorded-out-of-scope-failures';
+import { readRecordedOutOfScopeFailures, recordedFailureAttributionText, recordedFailureTestNames, type RecordedOutOfScopeFailure } from './recorded-out-of-scope-failures';
 
 const EVENT = 'OUT_OF_SCOPE_FOLLOW_UP_MATERIALIZED';
 const marker = (taskId: string, failure: RecordedOutOfScopeFailure) =>
@@ -20,7 +25,9 @@ function failureDescription(taskId: string, record: RecordedOutOfScopeFailure, l
     const attribution = legacy
         ? (record.failing_tests.length ? `Failing tests: ${record.failing_tests.join(', ')}` : 'Tests: not attributed')
         : recordedFailureAttributionText(record.failing_tests);
-    return tableText(`${marker(taskId, record)}; Failed command: ${record.command}; Artifact: ${record.artifact_path} (sha256 ${record.artifact_sha256}); ${attribution}`);
+    const tests = recordedFailureTestNames(record.artifact, record.failing_tests);
+    return tableText(`${marker(taskId, record)}; Failed command: ${record.command}; Artifact: ${record.artifact_path} (sha256 ${record.artifact_sha256}); ${attribution}`
+        + (tests.length ? `; Failing tests: ${tests.join(', ')}` : ''));
 }
 
 function isGroupedFollowUp(taskId: string, row: { taskId: string; notes: string | null }): boolean {
@@ -30,8 +37,77 @@ function isGroupedFollowUp(taskId: string, row: { taskId: string; notes: string 
         && /(?:^|[\s;])out_of_scope_follow_up=grouped(?:[\s;.]|$)/u.test(row.notes);
 }
 
-/** Recover the exact test command from the parent's authenticated handoff, never from editable notes. */
-export function readRecordedFailureRecheck(repoRoot: string, taskId: string): { command: string; targets: string[] } | null {
+export interface RecordedFailureRecheck {
+    command: string;
+    targets: string[];
+    declaration?: TaskValidationDeclaration;
+}
+
+export function matchesRecordedFailureRecheck(plan: TaskValidationPlan | undefined, recheck: RecordedFailureRecheck): boolean {
+    const declaration = recheck.declaration;
+    if (!declaration) return true;
+    return !!plan && (declaration.targets ?? []).every(claim => plan.targets.some(target =>
+        target.path === claim.path && target.invocation === claim.invocation && target.reason === claim.reason
+        && target.association === (claim.entrypoint ? 'symbolic' : 'literal') && target.selector === (claim.entrypoint ?? claim.selector)))
+        && (declaration.support ?? []).every(claim => plan.support.some(item => item.path === claim.path
+            && item.role === claim.role && isDeepStrictEqual([...item.targets].sort(), [...claim.targets].sort())));
+}
+
+function recoverRecheckPlan(repoRoot: string, records: RecordedOutOfScopeFailure[]): RecordedFailureRecheck | null {
+    const command = records[0].command;
+    const descriptor = inspectValidationCommand(command, 'test', { allowConjunction: true }).descriptor;
+    if (!descriptor) return null;
+    const targets = new Set<string>();
+    const targetClaims = new Map<string, NonNullable<TaskValidationDeclaration['targets']>[number]>();
+    const support = new Map<string, NonNullable<TaskValidationDeclaration['support']>[number]>();
+    for (const record of records) {
+        const plan = record.artifact.task_test_validation_plan;
+        if (!isPlainRecord(plan) || plan.schema_version !== 1 || !isDeepStrictEqual(plan.descriptor, descriptor)
+            || !Array.isArray(plan.targets) || !Array.isArray(plan.support)) return null;
+        for (const target of plan.targets) {
+            if (!isPlainRecord(target) || typeof target.path !== 'string' || typeof target.selector !== 'string'
+                || typeof target.invocation !== 'number' || !['literal', 'symbolic'].includes(String(target.association))) return null;
+            const claim = { path: target.path, invocation: target.invocation,
+                ...(typeof target.reason === 'string' ? { reason: target.reason } : {}),
+                ...(target.association === 'symbolic' ? { entrypoint: target.selector } : { selector: target.selector }) };
+            const key = JSON.stringify([target.path, target.invocation]);
+            if (targetClaims.has(key) && !isDeepStrictEqual(targetClaims.get(key), claim)) return null;
+            targets.add(target.path);
+            targetClaims.set(key, claim);
+        }
+        for (const item of plan.support) {
+            if (!isPlainRecord(item) || typeof item.path !== 'string' || !Array.isArray(item.targets)) return null;
+            const claim = { path: item.path, role: item.role as NonNullable<TaskValidationDeclaration['support']>[number]['role'],
+                targets: [...item.targets].sort() };
+            if (support.has(item.path) && !isDeepStrictEqual(support.get(item.path), claim)) return null;
+            support.set(item.path, claim);
+        }
+    }
+    try {
+        const declarations = [...targetClaims.values()];
+        const fullDeclaration = { targets: declarations, ...(support.size ? { support: [...support.values()] } : {}) };
+        const sources = [...targets, ...support.keys()].map(file => readValidationFile(repoRoot, file).identity);
+        const rebuilt = buildTaskValidationPlan(command, sources, fullDeclaration);
+        if (rebuilt.targets.length !== targetClaims.size || [...support.keys()].some(file => targets.has(file))) return null;
+        const explicitPaths = new Set([...targets].filter(file => {
+            const retained = declarations.filter(claim => claim.path === file);
+            const inferred = descriptor.invocations.flatMap((invocation, index) => {
+                const selector = taskValidationLiteralAssociation([invocation.executable, ...invocation.argv], file);
+                return selector ? [{ path: file, invocation: index, selector }] : [];
+            });
+            return !isDeepStrictEqual(retained.sort((a, b) => a.invocation! - b.invocation!), inferred);
+        }));
+        const explicitTargets = declarations.filter(claim => explicitPaths.has(claim.path));
+        const declaration = explicitTargets.length || support.size
+            ? { ...(explicitTargets.length ? { targets: explicitTargets } : {}), ...('support' in fullDeclaration ? { support: fullDeclaration.support } : {}) } : undefined;
+        return { command, targets: [...targets], ...(declaration ? { declaration } : {}) };
+    } catch {
+        return null;
+    }
+}
+
+/** Recover the exact test command and associations from the parent's authenticated handoff. */
+export function readRecordedFailureRecheck(repoRoot: string, taskId: string): RecordedFailureRecheck | null {
     const parent = taskId.replace(/-[1-9][0-9]*$/u, '');
     if (parent === taskId || !isCanonicalTaskId(parent)) return null;
     const taskPath = path.join(repoRoot, 'TASK.md');
@@ -54,22 +130,22 @@ export function readRecordedFailureRecheck(repoRoot: string, taskId: string): { 
             hashes.has(record.failure_event_sha256) && row.notes.includes(marker(parent, record))
             && queue.rows.filter(item => item.notes.includes(marker(parent, record))).length === 1);
         if (!records.length || records.length !== hashes.size || new Set(records.map(record => record.command)).size !== 1) return null;
-        const targets = [...new Set(records.flatMap(record => {
-            const plan = record.artifact.task_test_validation_plan;
-            return isPlainRecord(plan) && Array.isArray(plan.targets) ? plan.targets.flatMap(target =>
-                isPlainRecord(target) && typeof target.path === 'string' ? [target.path] : []) : [];
-        }))];
-        return targets.length ? { command: records[0].command, targets } : null;
+        return recoverRecheckPlan(repoRoot, records);
     });
 }
 
 /** Read the binding only after authenticating the preflight that published it. */
-export function readPreflightRecordedFailureRecheck(preflight: Record<string, unknown>): { command: string; targets: string[] } | null {
+export function readPreflightRecordedFailureRecheck(preflight: Record<string, unknown>): RecordedFailureRecheck | null {
     const binding = preflight.recorded_failure_recheck;
     if (!isPlainRecord(binding) || typeof binding.command !== 'string' || !binding.command
         || !Array.isArray(binding.targets) || !binding.targets.length
         || !binding.targets.every(target => typeof target === 'string' && target)) return null;
-    return { command: binding.command, targets: binding.targets as string[] };
+    try {
+        const declaration = binding.declaration === undefined ? undefined : parseTaskValidationDeclaration(binding.declaration);
+        return { command: binding.command, targets: binding.targets as string[], ...(declaration ? { declaration } : {}) };
+    } catch {
+        return null;
+    }
 }
 
 const followUpRoute = (taskId: string) =>

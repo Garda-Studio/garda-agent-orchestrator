@@ -1,4 +1,6 @@
 import * as fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import { sameFileIdentity, statFileIdentitySync } from '../../../../core/file-stat';
 import { reviewArtifactReadRecovery } from '../../../../gates/review/review-artifact-recovery';
 import {
     normalizeCompatibilityReviewerExecutionMode,
@@ -79,6 +81,90 @@ export function isForbiddenReviewerLaunchAttestationSource(value: string): boole
     );
 }
 
+export function assertReviewerLaunchPublicationRecovery(
+    persistedState: 'delegation_started' | 'launched',
+    isPersistedTransition: boolean
+): void {
+    if (!isPersistedTransition) {
+        throw new Error(`Reviewer launch publication recovery requires a persisted '${persistedState}' transition. Run next-step again for the current transition.`);
+    }
+}
+
+function unreadableReviewerLaunchPublication(): Error {
+    return new Error('Reviewer launch publication recovery cannot read and hash the launch artifact. Run next-step again to recover the current evidence.');
+}
+
+function changedReviewerLaunchPublication(): Error {
+    return new Error('Reviewer launch publication recovery refused changed artifact bytes. Run next-step again to obtain the current digest.');
+}
+
+export interface ReviewerLaunchPublicationDigest {
+    readonly sha256: string;
+    readonly assertCurrent: () => void;
+}
+
+function readReviewerLaunchPublication(artifactPath: string, expected: string): {
+    bytes: Buffer;
+    digest: ReviewerLaunchPublicationDigest;
+} {
+    let identity: fs.BigIntStats;
+    let bytes: Buffer;
+    try {
+        identity = statFileIdentitySync(artifactPath, { bigint: true });
+        if (!identity.isFile()) throw unreadableReviewerLaunchPublication();
+        const descriptor = fs.openSync(artifactPath, 'r');
+        try {
+            if (!sameFileIdentity(identity, fs.fstatSync(descriptor, { bigint: true }))) {
+                throw unreadableReviewerLaunchPublication();
+            }
+            bytes = fs.readFileSync(descriptor);
+            if (BigInt(bytes.length) !== identity.size
+                || !sameFileIdentity(identity, fs.fstatSync(descriptor, { bigint: true }))) {
+                throw unreadableReviewerLaunchPublication();
+            }
+        } finally {
+            fs.closeSync(descriptor);
+        }
+    } catch {
+        throw unreadableReviewerLaunchPublication();
+    }
+    const assertCurrent = () => {
+        let current: fs.BigIntStats;
+        try { current = statFileIdentitySync(artifactPath, { bigint: true }); }
+        catch { throw unreadableReviewerLaunchPublication(); }
+        if (!sameFileIdentity(identity, current)) throw changedReviewerLaunchPublication();
+    };
+    assertCurrent();
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    if (sha256 !== expected) throw changedReviewerLaunchPublication();
+    return { bytes, digest: { sha256, assertCurrent } };
+}
+
+export function readReviewerLaunchTransitionArtifact(artifactPath: string, expectedSha256: unknown): {
+    originalArtifactText: string;
+    artifact: Record<string, unknown>;
+    recoveryDigest: ReviewerLaunchPublicationDigest | null;
+} {
+    if (expectedSha256 !== undefined
+        && (typeof expectedSha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(expectedSha256))) {
+        throw new Error('--recover-publication-sha256 requires 64 lowercase hexadecimal characters. Run next-step again for the exact recovery command.');
+    }
+    let originalArtifactText: string;
+    let recoveryDigest: ReviewerLaunchPublicationDigest | null = null;
+    if (expectedSha256 === undefined) {
+        if (!fs.existsSync(artifactPath) || !fs.statSync(artifactPath).isFile()) {
+            throw new Error(`Reviewer launch artifact not found: ${normalizePath(artifactPath)}. Run prepare-reviewer-launch first.`);
+        }
+        originalArtifactText = fs.readFileSync(artifactPath, 'utf8');
+    } else {
+        const { bytes, digest } = readReviewerLaunchPublication(artifactPath, expectedSha256);
+        originalArtifactText = bytes.toString('utf8');
+        recoveryDigest = digest;
+    }
+    const artifact = readJsonFile(artifactPath, 'Reviewer launch artifact', originalArtifactText);
+    return { originalArtifactText, artifact, recoveryDigest };
+}
+
 export function getStringField(record: Record<string, unknown>, ...keys: string[]): string {
     for (const key of keys) {
         const value = record[key];
@@ -93,11 +179,11 @@ export function getStringField(record: Record<string, unknown>, ...keys: string[
     return '';
 }
 
-export function readJsonFile(pathValue: string, label: string): Record<string, unknown> {
+export function readJsonFile(pathValue: string, label: string, text?: string): Record<string, unknown> {
     const recovery = reviewArtifactReadRecovery(label);
     let parsed: unknown;
     try {
-        parsed = JSON.parse(fs.readFileSync(pathValue, 'utf8')) as unknown;
+        parsed = JSON.parse(text ?? fs.readFileSync(pathValue, 'utf8')) as unknown;
     } catch (error: unknown) {
         if (error instanceof SyntaxError) {
             throw new Error(`${label} must contain valid JSON: ${error.message}` + (recovery ? ` Path: ${normalizePath(pathValue)}. ${recovery}` : ''));

@@ -23,6 +23,14 @@
 
 ### Clearer interface and task guidance
 
+- A linked worktree without a Garda workspace points to the main checkout. Task entry verifies protected files from disk, and the navigator gives the operator inspection, approval, and retry routes.
+
+- A scope expansion can pair exact-file approval with coherent restart. An interrupted restart uses the original protected request. Scope-only entry can reuse current static rules while rerunning the live startup probes.
+
+- Test selection carries authenticated mappings into the new cycle and accepts bounded external plan declarations. Failure follow-ups retain attributed test names, and an ambiguous or in-scope TAP failure stays blocking. A path under `scripts/` activates ops checks only when it matches an ops rule.
+
+- Individual gates print a current next action when there is one executable recovery command. Closeout recovers interrupted test owners before retrying validation. Reviewer-launch publication recovery uses a digest-bound command without repeating the delegation.
+
 - Immediately before task tests, navigation asks agents to reconcile the implemented scope with the linked task card and select current tests. Explicit stale selectors that exclude changed tests are rejected by validation and retained-evidence checks. Linked acceptance criteria are included in reviewer handoffs and mandatory coverage ledgers; a generic follow-up title no longer hides the detailed deliverable.
 
 - Navigation offers a native checklist refresh when valid answers resolve only some required actions. The remaining actions continue to block the task after publication; unchanged or invalid answers do not trigger a refresh.

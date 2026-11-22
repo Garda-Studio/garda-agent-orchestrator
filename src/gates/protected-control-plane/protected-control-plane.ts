@@ -2,6 +2,8 @@ import { readInvocationTextFile } from '../../core/invocation-file-observation';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { bindContainedDestination, writeContainedFile } from '../../core/contained-filesystem';
+import { readTransactionBytes } from '../../core/file-transaction-journal';
+import { isPlainRecord } from '../../core/records';
 import {
     computeProtectedSnapshotDigest,
     resolveProtectedControlPlaneManifestPath,
@@ -21,7 +23,7 @@ import {
     getGitHubSkillBridgeProfileDefinitions,
     getProviderOrchestratorProfileDefinitions
 } from '../../materialization/common';
-import { scanProtectedPathHashesIncremental, type ProtectedHashScanOptions } from './protected-hash-cache';
+import { ProtectedTraversalError, scanProtectedPathHashesIncremental, type ProtectedHashScanOptions } from './protected-hash-cache';
 import { normalizePath } from '../shared/path-utils';
 
 export {
@@ -156,11 +158,11 @@ export function scanProtectedPathHashes(
 /**
  * Build the current trusted protected control-plane manifest from the workspace.
  */
-export function buildProtectedControlPlaneManifest(repoRoot: string): ProtectedControlPlaneManifest {
+export function buildProtectedControlPlaneManifest(repoRoot: string, options: ProtectedHashScanOptions = {}): ProtectedControlPlaneManifest {
     const normalizedRepoRoot = path.resolve(repoRoot);
     const protectedRoots = getProtectedControlPlaneRoots(normalizedRepoRoot);
     const manifestPath = resolveProtectedControlPlaneManifestPath(normalizedRepoRoot);
-    const protectedSnapshot = scanProtectedPathHashes(normalizedRepoRoot, protectedRoots);
+    const protectedSnapshot = scanProtectedPathHashes(normalizedRepoRoot, protectedRoots, options);
     return {
         schema_version: 1,
         event_source: 'refresh-protected-control-plane-manifest',
@@ -177,10 +179,13 @@ export function buildProtectedControlPlaneManifest(repoRoot: string): ProtectedC
 /**
  * Persist the trusted protected control-plane manifest after a lifecycle action.
  */
-export function writeProtectedControlPlaneManifest(repoRoot: string): string {
+export function writeProtectedControlPlaneManifest(repoRoot: string,
+    options: ProtectedHashScanOptions & { expectedSnapshotSha256?: string } = {}): string {
     const manifestPath = resolveProtectedControlPlaneManifestPath(repoRoot);
     bindContainedDestination(repoRoot, manifestPath);
-    const manifest = buildProtectedControlPlaneManifest(repoRoot);
+    const manifest = buildProtectedControlPlaneManifest(repoRoot, options);
+    if (options.expectedSnapshotSha256 && manifest.protected_snapshot_sha256 !== options.expectedSnapshotSha256)
+        throw new Error('Protected manifest repair requires the exact inspected snapshot.');
     writeContainedFile(repoRoot, manifestPath, JSON.stringify(manifest, null, 2));
     return manifestPath;
 }
@@ -188,94 +193,74 @@ export function writeProtectedControlPlaneManifest(repoRoot: string): string {
 /**
  * Compare the current protected snapshot with the last trusted lifecycle manifest.
  */
+export function readProtectedControlPlaneManifestEnvelope(repoRoot: string): ProtectedControlPlaneManifestEvidence {
+    const manifestPath = resolveProtectedControlPlaneManifestPath(repoRoot);
+    const result = { manifest_path: normalizePath(manifestPath), changed_files: [], manifest: null };
+    try {
+        const bytes = readTransactionBytes(repoRoot, manifestPath, 16 * 1024 * 1024);
+        if (!bytes) return { ...result, status: 'MISSING' };
+        const manifest: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+        if (!isProtectedManifest(manifest, repoRoot, manifestPath)) return { ...result, status: 'INVALID' };
+        return { ...result, status: 'MATCH', manifest };
+    } catch {
+        return { ...result, status: 'INVALID' };
+    }
+}
+
+function belongsToProtectedRoots(file: string, roots: readonly string[]): boolean {
+    return roots.some(root => root.endsWith('/') ? file.startsWith(root) : file === root);
+}
+
+function isNormalizedProtectedPath(value: unknown, allowDirectory: boolean): value is string {
+    if (typeof value !== 'string' || !value || /[\\:\p{Cc}]/u.test(value) || value !== value.trim()) return false;
+    const file = allowDirectory ? value.replace(/\/$/u, '') : value;
+    return file.split('/').every(part => part && part !== '.' && part !== '..');
+}
+
+function isProtectedManifest(value: unknown, repoRoot: string, manifestPath: string): value is ProtectedControlPlaneManifest {
+    if (!isPlainRecord(value) || value.schema_version !== 1 || value.event_source !== 'refresh-protected-control-plane-manifest'
+        || typeof value.timestamp_utc !== 'string' || !Number.isFinite(Date.parse(value.timestamp_utc))
+        || typeof value.workspace_root !== 'string' || !path.isAbsolute(value.workspace_root)
+        || typeof value.orchestrator_root !== 'string' || !path.isAbsolute(value.orchestrator_root)
+        || path.relative(value.workspace_root, value.orchestrator_root) !== path.relative(repoRoot, path.dirname(path.dirname(manifestPath)))
+        || typeof value.is_source_checkout !== 'boolean') return false;
+    const roots: unknown = value.protected_roots;
+    const snapshot = value.protected_snapshot;
+    const sha256 = /^[a-f0-9]{64}$/u;
+    const pathKey = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value;
+    if (!Array.isArray(roots) || !roots.length || !roots.every(root => isNormalizedProtectedPath(root, true))
+        || new Set(roots.map(pathKey)).size !== roots.length || !isPlainRecord(snapshot)) return false;
+    const snapshotEntries = Object.entries(snapshot);
+    if (new Set(Object.keys(snapshot).map(pathKey)).size !== snapshotEntries.length || !snapshotEntries.every(([file, hash]) => isNormalizedProtectedPath(file, false)
+        && belongsToProtectedRoots(file, roots) && typeof hash === 'string' && sha256.test(hash))) return false;
+    return value.protected_snapshot_sha256 === computeProtectedSnapshotDigest(snapshot as Record<string, string>);
+}
+
 export function evaluateProtectedControlPlaneManifest(
     repoRoot: string,
     currentSnapshot?: Record<string, string> | null,
     readOnlyOrOptions: boolean | ProtectedHashScanOptions = false
 ): ProtectedControlPlaneManifestEvidence {
-    const manifestPath = resolveProtectedControlPlaneManifestPath(repoRoot);
-    const normalizedManifestPath = normalizePath(manifestPath);
-    if (!fs.existsSync(manifestPath) || !fs.statSync(manifestPath).isFile()) {
-        return {
-            status: 'MISSING',
-            manifest_path: normalizedManifestPath,
-            changed_files: [],
-            manifest: null
-        };
-    }
-
-    let manifestObject: ProtectedControlPlaneManifest;
+    const envelope = readProtectedControlPlaneManifestEnvelope(repoRoot);
+    const manifest = envelope.manifest;
+    if (!manifest) return envelope;
+    const strict = typeof readOnlyOrOptions === 'object' && !!readOnlyOrOptions.strict;
+    let snapshot: Record<string, string>;
     try {
-        const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
-        if (
-            !parsed
-            || typeof parsed !== 'object'
-            || Array.isArray(parsed)
-            || !parsed.protected_snapshot
-            || typeof parsed.protected_snapshot !== 'object'
-            || Array.isArray(parsed.protected_snapshot)
-        ) {
-            return {
-                status: 'INVALID',
-                manifest_path: normalizedManifestPath,
-                changed_files: [],
-                manifest: null
-            };
-        }
-        manifestObject = parsed as unknown as ProtectedControlPlaneManifest;
-    } catch {
-        return {
-            status: 'INVALID',
-            manifest_path: normalizedManifestPath,
-            changed_files: [],
-            manifest: null
-        };
+        snapshot = currentSnapshot ?? scanProtectedPathHashes(repoRoot, getProtectedControlPlaneRoots(repoRoot), readOnlyOrOptions);
+    } catch (error) {
+        const traversal = error instanceof ProtectedTraversalError ? { traversal_error: { path: error.path, code: error.code } } : {};
+        return { ...envelope, ...traversal, status: 'INVALID' };
     }
-
-    const snapshot = currentSnapshot || scanProtectedPathHashes(repoRoot, getProtectedControlPlaneRoots(repoRoot), readOnlyOrOptions);
-    const snapshotDigest = computeProtectedSnapshotDigest(snapshot);
-    const manifestSnapshot = manifestObject.protected_snapshot || {};
-    const manifestDigest = typeof manifestObject.protected_snapshot_sha256 === 'string'
-        ? String(manifestObject.protected_snapshot_sha256).trim().toLowerCase()
-        : '';
-    if (manifestDigest && snapshotDigest === manifestDigest) {
-        return {
-            status: 'MATCH',
-            manifest_path: normalizedManifestPath,
-            changed_files: [],
-            manifest: manifestObject
-        };
-    }
-    const manifestRoots = normalizeProtectedControlPlaneRoots(manifestObject.protected_roots || []);
-    const pathBelongsToManifestRoots = (protectedPath: string): boolean => {
-        if (manifestRoots.length === 0) {
-            return true;
-        }
-        const normalizedPath = normalizePath(protectedPath);
-        return manifestRoots.some((root) => (
-            root.endsWith('/')
-                ? normalizedPath.startsWith(root)
-                : normalizedPath === root
-        ));
-    };
-
-    const changedFiles: string[] = [];
+    const observedDigest = computeProtectedSnapshotDigest(snapshot);
+    const evidence = strict ? { ...envelope, observed_snapshot_sha256: observedDigest } : envelope;
+    if (!strict && observedDigest === manifest.protected_snapshot_sha256) return evidence;
     const allProtectedPaths = new Set([
-        ...Object.keys(manifestSnapshot),
-        ...Object.keys(snapshot).filter(pathBelongsToManifestRoots)
+        ...Object.keys(manifest.protected_snapshot),
+        ...Object.keys(snapshot).filter(file => strict || belongsToProtectedRoots(file, manifest.protected_roots))
     ]);
-    for (const protectedPath of allProtectedPaths) {
-        if (manifestSnapshot[protectedPath] !== snapshot[protectedPath]) {
-            changedFiles.push(protectedPath);
-        }
-    }
-
-    return {
-        status: changedFiles.length > 0 ? 'DRIFT' : 'MATCH',
-        manifest_path: normalizedManifestPath,
-        changed_files: changedFiles.sort(),
-        manifest: manifestObject
-    };
+    const changedFiles = [...allProtectedPaths].filter(file => manifest.protected_snapshot[file] !== snapshot[file]).sort();
+    return { ...evidence, status: changedFiles.length ? 'DRIFT' : 'MATCH', changed_files: changedFiles };
 }
 
 /**

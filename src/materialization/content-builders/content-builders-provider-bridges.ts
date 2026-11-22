@@ -222,7 +222,7 @@ Before any code changes:
 ${buildTaskStartSnippetSection(runtimeProviderPlaceholder, routePlaceholder, cliMode)}
 
 Mandatory gate order:
-0. \`next-step "<task-id>"\` before the first gate and after every gate; run only the single recommended command it prints unless the user explicitly asks for diagnostics
+0. \`next-step "<task-id>"\` before the first gate and whenever the preceding output gives no current next action. Choose one when it offers alternatives.
 1. \`gate enter-task-mode\` with explicit runtime identity via \`--provider "<provider>"\`; add \`--routed-to "<provider-bridge-or-entrypoint>"\` only when route telemetry must be pinned, and never rely on canonical SourceOfTruth fallback
 2. \`gate load-rule-pack --stage TASK_ENTRY\`
 3. \`gate handshake-diagnostics\`

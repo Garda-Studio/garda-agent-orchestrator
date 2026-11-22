@@ -1,4 +1,5 @@
 import { buildReviewExecutionPolicySummaryLine } from '../../core/review-execution-policy';
+import type { RecordedFailureRecheck } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { readOperatorTaskIntent } from '../review-context/review-context-task-intent';
 import { declaredFileRole, isTestScopePath } from '../../core/file-role-bindings';
 import { matchAnyRegex } from '../../gate-runtime/text-utils';
@@ -189,7 +190,7 @@ export interface ClassifyChangeTriggers {
 export interface ClassifyChangeResult {
     /** Scope facts for criteria binding; excludes intent wording and review-lane policy. */
     scope_review_requirements?: Record<string, boolean>;
-    recorded_failure_recheck?: { command: string; targets: string[] };
+    recorded_failure_recheck?: RecordedFailureRecheck;
     declared_test_paths?: string[];
     detection_source: string;
     review_coverage_contract_required: true;
