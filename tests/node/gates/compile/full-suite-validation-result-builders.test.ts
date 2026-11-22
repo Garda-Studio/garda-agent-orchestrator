@@ -52,9 +52,23 @@ describe('gates/full-suite-validation', () => {
             assert.equal(build([...outside, ...aggregate]).status, 'WARNED');
             assert.equal(build([...outside, ...aggregate, 'not ok 3 bare failure']).status, 'FAILED');
             assert.equal(build([...outside, ...aggregate, 'not ok - unnumbered failure']).status, 'FAILED');
-            assert.equal(build(['not ok 1 - test in tests/module-debt.test.js:4', ...outside]).status, 'FAILED');
-            assert.equal(build([outside[0] + ' in tests/current.test.js:1', ...outside.slice(1)]).status, 'WARNED');
+            assert.equal(build(['not ok 1 - test in tests/module-debt.test.js', ...outside]).status, 'FAILED');
+            assert.equal(build([outside[0] + ' in tests/current.test.js:1', ...outside.slice(1)]).status, 'FAILED');
             assert.equal(build(['not ok 1 bare failure', 'An unrelated error at tests/module-debt.test.js:5']).status, 'FAILED');
+        });
+
+        it('attributes inline TAP failure locations to the failed leaf', () => {
+            const config = { ...loadFullSuiteValidationConfig('/nonexistent'), enabled: true,
+                out_of_scope_failure_policy: 'AUDIT_AND_WARN' as const };
+            const build = (...lines: string[]) => buildValidationResult(config, 1, false,
+                ['TAP version 13', ...lines], null, ['src/app.ts']);
+            const outside = 'not ok 1 - unrelated at tests/unrelated.test.js:4';
+            const warned = build(outside);
+            assert.equal(warned.status, 'WARNED');
+            assert.deepEqual(warned.out_of_scope_failure_refs, ['tests/unrelated.test.js']);
+            assert.equal(build(outside, '  ---', "  error: 'boom'", '  ...').status, 'WARNED');
+            assert.equal(build('not ok 1 - regression at src/app.ts:4', 'not ok 2 - unrelated at tests/unrelated.test.js:4').status,
+                'FAILED');
         });
 
         it('blocks outside TAP tests whose diagnostics reference changed source', () => {

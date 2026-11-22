@@ -135,7 +135,7 @@ test('field: entry routes protected drift to approval before any startup evidenc
     assert.match(await run(root, ['next-step', TASK_ID]), /NextGate: load-rule-pack/u);
 });
 
-test('field: declining protected drift and restoring the files returns to ordinary entry', async () => {
+test('field: declining protected drift and restoring the files returns to ordinary entry', async t => {
     const root = await clone();
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'garda-agent-orchestrator' }));
     assert.equal(runGit(root, ['add', 'package.json']).status, 0);
@@ -154,9 +154,29 @@ test('field: declining protected drift and restoring the files returns to ordina
     assert.match(afterRestore, /gate enter-task-mode/u);
     assert.doesNotMatch(afterRestore, /--orchestrator-work|--operator-confirmed/u);
 
+    const deniedPath = `${DEFAULT_BUNDLE_NAME}/live/docs/agent-rules`;
+    const read = fs.readdirSync;
+    const denied = t.mock.method(require('node:fs') as typeof fs, 'readdirSync', (...args: unknown[]) => {
+        if (String(args[0]) === path.join(root, deniedPath))
+            throw Object.assign(new Error('Fixture denied protected directory traversal'), { code: 'EACCES' });
+        return Reflect.apply(read, fs, args);
+    });
+    try {
+        const retry = await run(root, ['next-step', TASK_ID]);
+        assert.ok(retry.includes(`${deniedPath} (EACCES)`), retry);
+        assert.ok(retry.includes('repair inspect --target-root "."'), retry);
+        assert.deepEqual(statedCommands(retry), [afterRestore]);
+        assert.equal(resolveNextStep({ repoRoot: root, taskId: TASK_ID }).commands[0].execution_boundary, 'operator');
+    } finally { denied.mock.restore(); }
+
     fs.writeFileSync(protectedFile, originalRules);
+    const restored = await run(root, ['next-step', TASK_ID]);
+    assert.match(restored, /The protected tree matches the trusted baseline again/u);
+    const commands = statedCommands(restored);
+    assert.deepEqual(commands, [afterRestore]);
+    assert.equal(resolveNextStep({ repoRoot: root, taskId: TASK_ID }).commands[0].execution_boundary, 'agent');
     assert.deepEqual(timelineEvents(root), ['TASK_MODE_ENTRY_FAILED:FAIL']);
-    assert.match(await run(root, cliArgs(afterRestore)), /TASK_MODE_ENTERED/u);
+    assert.match(await run(root, cliArgs(commands[0])), /TASK_MODE_ENTERED/u);
     assert.match(await run(root, ['next-step', TASK_ID]), /NextGate: load-rule-pack/u);
 });
 
@@ -560,6 +580,10 @@ test('field: an interrupted widening resumes only the admitted request', async (
             assert.match(refused.text, index === newestEntry ? /protected admission receipt/iu : /protected classification/iu);
         } finally { fs.writeFileSync(competing, pendingHistory); }
     }
+    const metricsRetry = await cli(root, [...args, '--emit-metrics', 'false']);
+    assert.notEqual(metricsRetry.exitCode, 0, metricsRetry.text);
+    assert.match(metricsRetry.text, /compile-gate/iu);
+    assert.doesNotMatch(metricsRetry.text, /cannot resume a changed recovery request/iu);
     fs.unlinkSync(marker);
     assert.match(await run(root, cliArgs(resume)), /COHERENT_CYCLE_RESTARTED/u);
     assert.deepEqual(events(root).filter(event => event.event_type === 'TASK_MODE_ENTERED').at(-1), admitted);

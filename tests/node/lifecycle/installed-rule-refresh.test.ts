@@ -90,6 +90,7 @@ describe('installed rule refresh through real lifecycle entrypoints', () => {
         const refreshed = fs.readFileSync(path.join(w.live, '40-commands.md'), 'utf8');
         assert.ok(refreshed.includes(commandMap));
         assert.ok(refreshed.includes(snapshot));
+        assert.match(refreshed, /Follow the recommended command\. Choose one command when the output offers alternatives\./u);
         assert.match(refreshed, /only after explicit operator approval/u);
         assert.ok(!refreshed.includes('human-commit --operator-confirmed'));
         const stack = fs.readFileSync(path.join(w.live, '60-operating-rules.md'), 'utf8');

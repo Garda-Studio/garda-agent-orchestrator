@@ -616,14 +616,15 @@ function recordTapDiagnosticRefs(line: string, tap?: TapFailureScopeEvidence): v
 
 function collectFailureFileRefs(outputLines: string[], testNames = new Map<string, Set<string>>(), tap?: TapFailureScopeEvidence): string[] {
     const failureFileRefs: string[] = [];
-    let failedTapTest: { name: string | null; diagnosticFiles: string[];
+    let failedTapTest: { name: string | null; inlineFile: string | null; diagnosticFiles: string[];
         diagnostic: boolean; aggregate: boolean; hasFailedChildren: boolean } | null = null;
     const failedTapDepths = new Set<number>();
     const finishTapFailure = () => {
         if (failedTapTest && !(failedTapTest.aggregate && failedTapTest.hasFailedChildren)) {
-            const { diagnosticFiles, name } = failedTapTest;
+            const { inlineFile, diagnosticFiles, name } = failedTapTest;
             for (const file of diagnosticFiles) record(file, name);
-            if (tap && !diagnosticFiles.length) tap.unresolved = true;
+            if (inlineFile) record(inlineFile);
+            if (tap && !diagnosticFiles.length && !inlineFile) tap.unresolved = true;
         }
         failedTapTest = null;
     };
@@ -651,7 +652,9 @@ function collectFailureFileRefs(outputLines: string[], testNames = new Map<strin
             for (const childDepth of childDepths) failedTapDepths.delete(childDepth);
             if (tapResult[2] === 'not ok') {
                 failedTapDepths.add(depth);
+                const inlineLocation = /\b(?:at|in|file)\s+(.+?):\d+(?::\d+)?(?:\s|$)/u.exec(line)?.[1];
                 failedTapTest = { name: /^\s*not ok(?:\s+\d+)?\s*-\s*(.+)$/u.exec(line)?.[1] ?? null,
+                    inlineFile: inlineLocation && isPathLikeFailureRef(inlineLocation) ? inlineLocation : null,
                     diagnosticFiles: [], diagnostic: false, aggregate: false, hasFailedChildren: childDepths.length > 0 };
             }
             continue;

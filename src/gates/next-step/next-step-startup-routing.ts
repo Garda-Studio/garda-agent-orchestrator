@@ -9,7 +9,7 @@ import { isPlainRecord } from '../../core/records';
 import { formatProviderIdList } from '../../core/provider-registry';
 import { inspectTaskEventFile, readTaskTimelineJsonlEntries } from '../../gate-runtime/task-events';
 import { normalizePath } from '../shared/helpers';
-import { readProtectedControlPlaneManifestEnvelope } from '../protected-control-plane/protected-control-plane';
+import { evaluateProtectedControlPlaneManifest, readProtectedControlPlaneManifestEnvelope } from '../protected-control-plane/protected-control-plane';
 import { getTaskModeEvidence, getTaskModeEvidenceViolations } from '../task-mode/task-mode-evidence';
 import type {
     NextStepCommand,
@@ -128,6 +128,7 @@ type ProtectedManifestRecoveryRoute = {
 } & (
     | { kind: 'repair' | 'recovered' | 'retry-entry' }
     | { kind: 'approval'; entryAfterRestore: string }
+    | { kind: 'restored'; boundary: 'agent' | 'operator' }
 );
 
 function protectedTraversalRetry(cliPrefix: string, command: string, diagnostic: unknown): ProtectedManifestRecoveryRoute {
@@ -159,6 +160,15 @@ export function readTaskModeProtectedManifestRecoveryRoute(
     const freshEntryCommand = buildValidatedFreshEntryCommand(cliPrefix, taskId, requestedEntry);
     if (!freshEntryCommand) return null;
     if (failure.requires_orchestrator_approval === true && failure.manifest_status === 'DRIFT') {
+        const current = evaluateProtectedControlPlaneManifest(repoRoot, null, { readOnly: true, strict: true });
+        if (current.status === 'MATCH') {
+            return {
+                kind: 'restored', command: freshEntryCommand,
+                boundary: requestedEntry.orchestratorWork === true || requestedEntry.workflowConfigWork === true ? 'operator' : 'agent',
+                reason: 'The protected tree matches the trusted baseline again.'
+            };
+        }
+        if (current.traversal_error) return protectedTraversalRetry(cliPrefix, freshEntryCommand, current.traversal_error);
         const command = buildValidatedFreshEntryCommand(cliPrefix, taskId, { ...requestedEntry, orchestratorWork: true });
         if (!command) return null;
         return {
@@ -399,7 +409,7 @@ export function resolveNextStepStartupRoute(
     options: NextStepStartupRouteOptions
 ): NextStepStartupRoute | null {
     const recovery = options.protectedManifestRecovery;
-    if (recovery) {
+    if (recovery && recovery.kind !== 'restored') {
         const { kind, reason, command } = recovery;
         const repair = kind === 'repair';
         const title = {
@@ -417,7 +427,8 @@ export function resolveNextStepStartupRoute(
                 repair ? 'Recover protected manifest after operator confirmation'
                     : kind === 'retry-entry' ? 'Operator retry after restoring protected tree access' : 'Enter task mode',
                 command, 'operator'
-            ), ...(kind === 'approval' ? [protectedBoundaryCommand( 'Enter task mode after restoring the protected baseline', recovery.entryAfterRestore, 'operator'
+            ), ...(kind === 'approval' ? [protectedBoundaryCommand(
+                'Enter task mode after restoring the protected baseline', recovery.entryAfterRestore, 'operator'
             )] : [])]
         };
     }
@@ -455,6 +466,15 @@ export function resolveNextStepStartupRoute(
     if (!options.enterTaskModePassed) {
         const manifest = options.freshEntryManifest?.();
         if (manifest) return manifest;
+        if (recovery?.kind === 'restored') {
+            return {
+                status: 'BLOCKED',
+                nextGate: 'enter-task-mode',
+                title: 'Enter task mode first.',
+                reason: `${recovery.reason} The entry gate verifies the protected workspace before publishing task-mode evidence.`,
+                commands: [protectedBoundaryCommand('Enter task mode', recovery.command, recovery.boundary)]
+            };
+        }
         return {
             status: 'BLOCKED',
             nextGate: 'enter-task-mode',

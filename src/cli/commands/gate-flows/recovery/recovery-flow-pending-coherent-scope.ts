@@ -28,16 +28,21 @@ export interface PendingCoherentScope {
     restart_details: Record<string, unknown>;
 }
 
+const REQUEST_FIELDS = ['allowPlanDrift', 'allowPlanDriftReason', 'taskModePath', 'preflightPath',
+    'preflightOutputPath', 'changedFiles', 'includeUntracked', 'useStaged', 'taskIntent',
+    'commandsPath', 'outputFiltersPath', 'failTailLines'] as const;
 const REQUEST_PATH_FIELDS = new Set(['taskModePath', 'preflightPath', 'preflightOutputPath', 'commandsPath', 'outputFiltersPath']);
-const APPROVAL_FIELDS = new Set(['operatorConfirmed', 'operatorConfirmedAtUtc', 'reviewRestartApproved', 'reviewRestartApprovedAtUtc']);
+const APPROVAL_FIELDS = ['operatorConfirmed', 'operatorConfirmedAtUtc', 'reviewRestartApproved', 'reviewRestartApprovedAtUtc'] as const;
 
 export function normalizedCoherentRequest(repoRoot: string, options: RestartCoherentCycleCommandOptions): Record<string, unknown> {
-    const { repoRoot: _repoRoot, taskId: _taskId, resumePendingScope: _resume, ...request } = options;
     const normalized: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(request)) {
+    for (const key of REQUEST_FIELDS) {
+        const value = options[key];
         if (value === undefined) continue;
-        normalized[key] = REQUEST_PATH_FIELDS.has(key) && typeof value === 'string' ? path.resolve(repoRoot, value)
-            : APPROVAL_FIELDS.has(key) ? String(value).trim() : value;
+        normalized[key] = REQUEST_PATH_FIELDS.has(key) && typeof value === 'string' ? path.resolve(repoRoot, value) : value;
+    }
+    for (const key of APPROVAL_FIELDS) {
+        if (options[key] !== undefined) normalized[key] = String(options[key]).trim();
     }
     if (options.changedFiles !== undefined)
         normalized.changedFiles = normalizeChangedFiles(expandValueList(options.changedFiles || [], { splitDelimiters: true }));
@@ -87,8 +92,14 @@ export function readPendingCoherentScope(input: {
         || typeof pending.task_summary !== 'string'
         || !isPlainRecord(pending.replay_scope) || !isDeepStrictEqual(pending.replay_scope.plannedChangedFiles, input.plannedFiles))
         throw new Error('Pending coherent scope expansion does not match the authenticated admitted task mode.');
-    if (input.options && pending.request_sha256 !== coherentScopeRequestSha256(input.repoRoot, input.options))
-        throw new Error('Pending coherent scope expansion cannot resume a changed recovery request.');
+    if (input.options) {
+        const request = normalizedCoherentRequest(input.repoRoot, input.options);
+        // Older receipts used the original option order and could also bind metrics.
+        if (Object.hasOwn(pending.request, 'emitMetrics')) request.emitMetrics = input.options.emitMetrics;
+        const recordedOrder = Object.fromEntries(Object.keys(pending.request).map(key => [key, request[key]]));
+        if (pending.request_sha256 !== validationDigest({ ...recordedOrder, ...request }))
+            throw new Error('Pending coherent scope expansion cannot resume a changed recovery request.');
+    }
     const preflightPath = verifyPendingClassification(authority, currentEvents);
     return { pending: pending as unknown as PendingCoherentScope, approval: approval as unknown as CoherentScopeApproval,
         preflightPath, currentEvents, authority };
