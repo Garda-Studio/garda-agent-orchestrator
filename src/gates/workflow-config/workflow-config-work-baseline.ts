@@ -185,7 +185,7 @@ export function getWorkflowConfigPreTaskBaselineState(
             && currentHash !== null
             && isIgnoredOnlyGitStatus(gitStatusLines)
         ) {
-            if (hasUnsafeIgnoredWorkflowConfigCompatibilityBaseline(repoRoot, relativePath)) {
+            if (hasUnsafeIgnoredWorkflowConfigCompatibilityBaseline(repoRoot, relativePath, currentHash)) {
                 changedFiles.add(relativePath);
                 gitChangedFiles.add(relativePath);
                 continue;

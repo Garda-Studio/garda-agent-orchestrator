@@ -21,6 +21,7 @@ export interface ProtectedControlPlaneManifestEvidence {
     changed_files: string[];
     manifest: ProtectedControlPlaneManifest | null;
     observed_snapshot_sha256?: string;
+    observed_changed_file_hashes?: Record<string, string | null>;
     traversal_error?: { path: string; code: string };
 }
 

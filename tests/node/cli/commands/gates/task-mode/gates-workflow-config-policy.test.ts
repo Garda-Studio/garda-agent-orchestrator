@@ -12,6 +12,10 @@ import {
 } from '../../../../../../src/cli/commands/gates';
 import { WORKFLOW_CONFIG_TASK_OWNERSHIP_PHRASE } from '../../../../../../src/cli/commands/gate-flows/task-mode/task-mode-flow';
 import {
+    assertTaskModeProtectedEntryAllowed,
+    TaskModeProtectedManifestEntryError
+} from '../../../../../../src/cli/commands/gate-flows/task-mode/task-mode-entry-protection';
+import {
     recordTaskModeProtectedManifestFailure,
     runRecoverTaskModeProtectedManifestCommand
 } from '../../../../../../src/cli/commands/gate-flows/task-mode/task-mode-entry-failure';
@@ -19,7 +23,14 @@ import { runCompileGateCommand } from '../../../../../../src/cli/commands/gate-f
 import { runFullSuiteValidationCommand } from '../../../../../../src/cli/commands/gate-flows/full-suite/full-suite-validation-flow';
 import { UNCONFIGURED_COMPILE_GATE_COMMAND } from '../../../../../../src/core/constants';
 import { runCompletionGate } from '../../../../../../src/gates/completion';
-import { isWorkflowConfigControlPlanePath, writeProtectedControlPlaneManifest } from '../../../../../../src/gates/shared/helpers';
+import { resolveNextStep } from '../../../../../../src/gates/next-step/next-step';
+import { resolveProtectedManifestEntry } from '../../../../../../src/gates/protected-control-plane/protected-manifest-guard';
+import {
+    computeProtectedSnapshotDigest,
+    isWorkflowConfigControlPlanePath,
+    writeProtectedControlPlaneManifest,
+    type ProtectedControlPlaneManifest
+} from '../../../../../../src/gates/shared/helpers';
 import { getTaskModeEvidence } from '../../../../../../src/gates/task-mode';
 import {
     getAuditedWorkflowConfigChangeProvenance,
@@ -49,6 +60,7 @@ import {
 import { buildOperatorConfirmationArgs } from '../../operator-confirmation-test-helpers';
 
 const PACKAGE_JSON = { name: 'garda-agent-orchestrator', version: '1.0.0' };
+const LEGACY_CONFIG_FILE = 'garda-agent-orchestrator/live/config/workflow-config.json';
 
 function captureConsole<T>(run: () => T): T {
     const originalConsoleLog = console.log;
@@ -70,6 +82,23 @@ function writeIgnoredRuntimePolicy(repoRoot: string, options: { ignoreBundle?: b
 
 function writeBaselineAgentEntrypoint(repoRoot: string): void {
     fs.writeFileSync(path.join(repoRoot, 'AGENTS.md'), '# baseline\n', 'utf8');
+}
+
+function prepareLegacyWorkflowConfigRepo(repoRoot: string, taskId: string, keepConfigRoot = false) {
+    writeIgnoredRuntimePolicy(repoRoot, { ignoreBundle: true });
+    writeBaselineAgentEntrypoint(repoRoot);
+    seedTaskQueue(repoRoot, taskId);
+    seedInitAnswers(repoRoot);
+    enableProjectMemoryMaintenancePolicy(repoRoot);
+    resetCompileGateCommandToUnconfigured(repoRoot);
+    initializeGitRepo(repoRoot);
+    const manifestPath = writeProtectedControlPlaneManifest(repoRoot);
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as ProtectedControlPlaneManifest;
+    delete manifest.protected_snapshot[LEGACY_CONFIG_FILE];
+    if (!keepConfigRoot) manifest.protected_roots = manifest.protected_roots.filter(root => root !== LEGACY_CONFIG_FILE);
+    manifest.protected_snapshot_sha256 = computeProtectedSnapshotDigest(manifest.protected_snapshot);
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest), 'utf8');
+    return { manifest, manifestPath };
 }
 
 function markAsSourceCheckout(repoRoot: string): void {
@@ -691,6 +720,82 @@ describe('cli/commands/gates — workflow-config protected control-plane', () =>
         } finally {
             fs.rmSync(repoRoot, { recursive: true, force: true });
         }
+    });
+
+    it('admits a safe ignored workflow config outside the roots of a valid legacy manifest', { concurrency: false }, (t) => {
+        const taskId = 'T-900workflow-config-legacy-roots';
+        const repoRoot = createTempRepo(t);
+        const { manifest, manifestPath } = prepareLegacyWorkflowConfigRepo(repoRoot, taskId, true);
+        const enter = () => runEnterTaskMode({ repoRoot, taskId, taskSummary: 'Start with a legacy workflow config baseline' });
+        assert.equal(resolveNextStep({ repoRoot, taskId }).next_gate, 'operator-maintenance');
+        assert.throws(enter, /self-guard is on/u);
+
+        // A fresh task checks routing independently of the persisted refusal.
+        const legacyTaskId = 'T-900workflow-config-legacy-roots-allowed';
+        seedTaskQueue(repoRoot, legacyTaskId);
+        manifest.protected_roots = manifest.protected_roots.filter(root => root !== LEGACY_CONFIG_FILE);
+        fs.writeFileSync(manifestPath, JSON.stringify(manifest), 'utf8');
+        assert.equal(resolveNextStep({ repoRoot, taskId: legacyTaskId }).next_gate, 'enter-task-mode');
+        const result = runEnterTaskMode({ repoRoot, taskId: legacyTaskId, taskSummary: 'Start with a legacy workflow config baseline' });
+        assert.equal(result.exitCode, 0);
+        assert.deepEqual(getTaskModeEvidence(repoRoot, legacyTaskId).workflow_config_compatibility_baseline_files, [LEGACY_CONFIG_FILE]);
+
+        weakenOutOfScopePolicy(repoRoot);
+        const unsafeTaskId = 'T-900workflow-config-legacy-roots-unsafe';
+        seedTaskQueue(repoRoot, unsafeTaskId);
+        assert.equal(resolveNextStep({ repoRoot, taskId: unsafeTaskId }).next_gate, 'operator-maintenance');
+        assert.throws(() => runEnterTaskMode({ repoRoot, taskId: unsafeTaskId, taskSummary: 'Reject unsafe workflow config' }),
+            /already contains workflow config changes/u);
+    });
+
+    it('refuses entry if compatible config bytes change between baseline assessment and the strict scan', (t) => {
+        const repoRoot = createTempRepo(t);
+        const taskId = 'T-900workflow-config-legacy-race';
+        prepareLegacyWorkflowConfigRepo(repoRoot, taskId);
+        const workflowConfigFileHashes = getCurrentWorkflowConfigFileHashes(repoRoot);
+        const workflowConfigPreTaskBaseline = getWorkflowConfigPreTaskBaselineState(repoRoot, workflowConfigFileHashes);
+        assert.deepEqual(workflowConfigPreTaskBaseline.compatibility_baseline_files, [LEGACY_CONFIG_FILE]);
+        // The configuration still parses to the same safe policy. Only the bytes changed.
+        fs.appendFileSync(path.join(repoRoot, LEGACY_CONFIG_FILE), '\n', 'utf8');
+        const staleBaseline = getWorkflowConfigPreTaskBaselineState(repoRoot, workflowConfigFileHashes);
+        assert.deepEqual(staleBaseline.compatibility_baseline_files, []);
+        assert.deepEqual(staleBaseline.changed_files, [LEGACY_CONFIG_FILE]);
+        assert.throws(() => assertTaskModeProtectedEntryAllowed({
+            repoRoot,
+            orchestratorRoot: path.join(repoRoot, 'garda-agent-orchestrator'),
+            taskId,
+            options: { taskSummary: 'Reject stale compatibility assessment' },
+            plannedChangedFiles: [],
+            protectedPlannedFiles: [],
+            workflowConfigPlannedFiles: [],
+            dirtyWorkflowConfigFiles: workflowConfigPreTaskBaseline.changed_files,
+            workflowConfigFileHashes,
+            workflowConfigPreTaskBaseline,
+            orchestratorWork: false,
+            workflowConfigWork: false,
+            taskQueueMetadata: null
+        }), (error: unknown) => {
+            assert.ok(error instanceof TaskModeProtectedManifestEntryError);
+            assert.deepEqual(error.evidence?.changed_files, [LEGACY_CONFIG_FILE]);
+            assert.notEqual(error.evidence?.observed_changed_file_hashes?.[LEGACY_CONFIG_FILE], workflowConfigFileHashes[LEGACY_CONFIG_FILE]);
+            return true;
+        });
+    });
+
+    it('refuses entry and reports only blocking drift when config is compatible', (t) => {
+        const repoRoot = createTempRepo(t);
+        const taskId = 'T-900workflow-config-legacy-mixed-drift';
+        prepareLegacyWorkflowConfigRepo(repoRoot, taskId);
+        const otherFile = 'AGENTS.md';
+        fs.appendFileSync(path.join(repoRoot, otherFile), '# Additional protected bytes\n', 'utf8');
+        const entry = resolveProtectedManifestEntry({
+            repoRoot, orchestratorWork: false, selfGuard: true, verifyTree: true,
+            matchesWorkflowConfigCompatibilityBaseline: (file, sha256) =>
+                getWorkflowConfigPreTaskBaselineState(repoRoot, { [file]: sha256 }).compatibility_baseline_files.includes(file)
+        });
+        assert.equal(entry?.kind, 'maintenance');
+        assert.deepEqual(entry.changedFiles, [otherFile]);
+        assert.deepEqual(entry.evidence.changed_files, [otherFile, LEGACY_CONFIG_FILE]);
     });
 
     it('preserves safe initial choices and rejects direct post-entry task-test-selection edits', { concurrency: false }, () => {

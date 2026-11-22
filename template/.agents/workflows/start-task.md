@@ -16,7 +16,7 @@ Before any code changes:
 - Do not use start-marker presence or exact text as hard evidence for task-mode, compile, review, completion, or task-audit gates.
 - Reviewer agents, sub-agents, sidecars, and resumed cycles that already passed the start-banner step must not repeat it.
 - Enter orchestrator mode with the canonical command: Execute task <task-id> from TASK.md strictly through the orchestrator. Use `next-step` as the navigator; when independent review is required, launch a sub-agent using your internal tools.
-- Run `node garda-agent-orchestrator/bin/garda.js next-step "<task-id>" --repo-root "."` before the first gate, after every suggested command, and after any gate failure. Follow only the single command it prints.
+- Run `node garda-agent-orchestrator/bin/garda.js next-step "<task-id>" --repo-root "."` before the first gate and whenever the preceding output gives no current next action. Choose one when it offers alternatives.
 - Do not start by guessing `compile-gate`, `classify-change`, or default config flags. Static gate order below is policy context; `next-step` is the executable navigator.
 - If `garda-agent-orchestrator/runtime/plans/<task-id>.md` exists for the selected task, read it as optional executor guidance. Missing Markdown working plans are normal: do not block, invent a waiver, pass them as `--plan-path`, or treat their absence as a reviewer/completion issue.
 - Active profile selection comes from the workspace profile config. Inspect, switch, or create profiles with `node garda-agent-orchestrator/bin/garda.js profile current|list|use|create --target-root "."`.
@@ -28,14 +28,14 @@ Before any code changes:
 ## Copy-Paste Start Commands
 In installed projects, never edit, stage or commit Garda's own bundle files (code, `bin/`, `dist/`, `src/`, templates, managed rules and settings), even with operator approval. Exception: when the rules require it, update `garda-agent-orchestrator/live/docs/project-memory/` and `garda-agent-orchestrator/live/docs/changes/CHANGELOG.md` on disk; never stage or commit them. Write files under `garda-agent-orchestrator/runtime/` only where a gate or next-step instructs (for example quality-checklist answers); never stage or commit them. Record Garda defects in the `TASK.md` orchestrator-problems section instead of patching Garda inside the project. Change live/config settings only through existing workflow commands.
 - First/resume command: `node garda-agent-orchestrator/bin/garda.js next-step "<task-id>" --repo-root "."`
-- Use the same `next-step` command before the first gate, after every suggested command, and after any gate failure. Do not start with `compile-gate`, guess flags, or read default config templates when `next-step` can inspect task evidence.
+- Use the same `next-step` command before the first gate and whenever the preceding output gives no current next action. Do not start with `compile-gate`, guess flags, or read default config templates when `next-step` can inspect task evidence.
 - Task-mode entry (`--provider`): `node garda-agent-orchestrator/bin/garda.js gate enter-task-mode --task-id "<task-id>" --entry-mode "EXPLICIT_TASK_EXECUTION" --requested-depth "<1|2|3>" --task-summary "<task summary>" --provider "<runtime-provider>" --repo-root "."`
 - Task-mode entry (`--provider` + `--routed-to`, optional telemetry): `node garda-agent-orchestrator/bin/garda.js gate enter-task-mode --task-id "<task-id>" --entry-mode "EXPLICIT_TASK_EXECUTION" --requested-depth "<1|2|3>" --task-summary "<task summary>" --provider "<runtime-provider>" --routed-to "<provider-bridge-or-entrypoint>" --repo-root "."`
 - `TASK_ENTRY` rules: `node garda-agent-orchestrator/bin/garda.js gate load-rule-pack --task-id "<task-id>" --stage "TASK_ENTRY" --loaded-rule-file "garda-agent-orchestrator/live/docs/agent-rules/00-core.md" --loaded-rule-file "garda-agent-orchestrator/live/docs/agent-rules/15-project-memory.md" --loaded-rule-file "garda-agent-orchestrator/live/docs/agent-rules/40-commands.md" --loaded-rule-file "garda-agent-orchestrator/live/docs/agent-rules/80-task-workflow.md" --loaded-rule-file "garda-agent-orchestrator/live/docs/agent-rules/90-skill-catalog.md" --repo-root "."`
 - Required runtime identity: use `--provider "<runtime-provider>"`; add `--routed-to "<provider-bridge-or-entrypoint>"` only when route telemetry must be pinned.
 
 Mandatory gate order:
-0. `next-step "<task-id>"` before the first gate and after every gate; run only the single recommended command it prints unless the user explicitly asks for diagnostics
+0. `next-step "<task-id>"` before the first gate and whenever the preceding output gives no current next action. Choose one when it offers alternatives.
 1. `gate enter-task-mode` with explicit runtime identity via `--provider "<provider>"`; add `--routed-to "<provider-bridge-or-entrypoint>"` only when route telemetry must be pinned, and never rely on canonical SourceOfTruth fallback
 2. `gate load-rule-pack --stage TASK_ENTRY`
 3. `gate handshake-diagnostics`

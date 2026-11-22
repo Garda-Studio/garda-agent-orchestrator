@@ -1,6 +1,7 @@
-import { normalizeTaskValidationConfigNames } from '../../core/task-validation-names';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { normalizeTaskValidationConfigNames } from '../../core/task-validation-names';
 
 import { UNCONFIGURED_COMPILE_GATE_COMMAND } from '../../core/constants';
 import { compactSettingsFromConfig } from '../../core/compact/setting-definitions';
@@ -377,10 +378,13 @@ function isSafeIgnoredWorkflowConfigCompatibilityBaseline(config: Record<string,
 
 export function hasUnsafeIgnoredWorkflowConfigCompatibilityBaseline(
     repoRoot: string,
-    relativePath: string
+    relativePath: string,
+    expectedSha256?: string
 ): boolean {
     try {
-        const parsed = JSON.parse(fs.readFileSync(path.join(repoRoot, ...relativePath.split('/')), 'utf8'));
+        const bytes = fs.readFileSync(path.join(repoRoot, ...relativePath.split('/')));
+        if (expectedSha256 !== undefined && createHash('sha256').update(bytes).digest('hex') !== expectedSha256) return true;
+        const parsed = JSON.parse(bytes.toString('utf8'));
         const config = toPlainRecord(parsed);
         if (!config) {
             return true;

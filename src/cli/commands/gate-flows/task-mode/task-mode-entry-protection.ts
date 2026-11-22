@@ -72,6 +72,7 @@ export interface AssertTaskModeProtectedEntryAllowedOptions {
     workflowConfigPlannedFiles: string[];
     dirtyWorkflowConfigFiles: string[];
     workflowConfigPreTaskBaseline: WorkflowConfigPreTaskBaselineState;
+    workflowConfigFileHashes: Readonly<Record<string, string | null>>;
     orchestratorWork: boolean;
     workflowConfigWork: boolean;
     allowedDirtyWorkflowConfigFiles?: unknown;
@@ -334,7 +335,11 @@ export function assertTaskModeProtectedEntryAllowed(input: AssertTaskModeProtect
 
     const selfGuard = isGardaSelfGuardDenyAgentEntry(repoRoot, orchestratorRoot);
     const manifestEntry = resolveProtectedManifestEntry({ repoRoot, orchestratorWork, selfGuard, verifyTree: true,
-        inheritedFiles: () => input.inheritedWorkspaceFiles ?? [] });
+        inheritedFiles: () => input.inheritedWorkspaceFiles ?? [],
+        matchesWorkflowConfigCompatibilityBaseline: (file, sha256) =>
+            workflowConfigPreTaskBaseline.compatibility_baseline_files.includes(file)
+            && input.workflowConfigFileHashes[file] === sha256
+    });
     if (manifestEntry?.kind === 'maintenance') {
         if (manifestEntry.invalid && manifestEntry.evidence.manifest) {
             const traversal = manifestEntry.evidence.traversal_error;

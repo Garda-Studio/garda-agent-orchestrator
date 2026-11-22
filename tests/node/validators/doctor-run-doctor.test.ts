@@ -385,24 +385,8 @@ test('runDoctor surfaces protected-manifest DRIFT and fails overall', () => {
     fs.mkdirSync(distDir, { recursive: true });
     fs.writeFileSync(path.join(distDir, 'index.js'), 'console.log("hi");', 'utf8');
 
-    const runtimeDir = path.join(ws.bundlePath, 'runtime');
-    fs.mkdirSync(runtimeDir, { recursive: true });
-    fs.writeFileSync(
-        path.join(runtimeDir, 'protected-control-plane-manifest.json'),
-        JSON.stringify({
-            schema_version: 1,
-            event_source: 'refresh-protected-control-plane-manifest',
-            timestamp_utc: new Date().toISOString(),
-            workspace_root: ws.tmpDir.replace(/\\/g, '/'),
-            orchestrator_root: ws.bundlePath.replace(/\\/g, '/'),
-            protected_roots: ['garda-agent-orchestrator/dist'],
-            protected_snapshot: {
-                'garda-agent-orchestrator/dist/index.js': 'stale-hash-does-not-match'
-            },
-            is_source_checkout: false
-        }, null, 2),
-        'utf8'
-    );
+    writeProtectedControlPlaneManifest(ws.tmpDir);
+    fs.writeFileSync(path.join(distDir, 'index.js'), 'console.log("updated");', 'utf8');
 
     try {
         const result = runDoctor({

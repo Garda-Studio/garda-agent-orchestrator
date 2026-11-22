@@ -1914,27 +1914,13 @@ test('getStatusSnapshot surfaces protected-manifest DRIFT and blocks readyForTas
 
         const bundlePath = path.join(tmpDir, 'garda-agent-orchestrator');
 
-        // Create a protected file and a manifest referencing a stale hash
+        // Record the protected file before changing its bytes.
         const protectedDir = path.join(bundlePath, 'dist');
         fs.mkdirSync(protectedDir, { recursive: true });
         fs.writeFileSync(path.join(protectedDir, 'index.js'), 'console.log("hello");', 'utf8');
 
-        fs.writeFileSync(
-            path.join(bundlePath, 'runtime', 'protected-control-plane-manifest.json'),
-            JSON.stringify({
-                schema_version: 1,
-                event_source: 'refresh-protected-control-plane-manifest',
-                timestamp_utc: new Date().toISOString(),
-                workspace_root: tmpDir.replace(/\\/g, '/'),
-                orchestrator_root: bundlePath.replace(/\\/g, '/'),
-                protected_roots: ['garda-agent-orchestrator/dist'],
-                protected_snapshot: {
-                    'garda-agent-orchestrator/dist/index.js': 'stale-hash-does-not-match'
-                },
-                is_source_checkout: false
-            }, null, 2),
-            'utf8'
-        );
+        writeProtectedControlPlaneManifest(tmpDir);
+        fs.writeFileSync(path.join(protectedDir, 'index.js'), 'console.log("updated");', 'utf8');
 
         const snapshot = getStatusSnapshot(tmpDir);
         assert.ok(snapshot.protectedManifestEvidence !== null);

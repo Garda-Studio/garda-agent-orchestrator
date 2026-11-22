@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import { writeProtectedControlPlaneManifest } from '../../../../src/gates/shared/helpers';
 
 import {
     loadIsolationModeConfig,
@@ -111,19 +112,7 @@ describe('gates/isolation-mode', () => {
 
         it('reports MATCH status when manifest exists and matches', () => {
             writeIsolationConfig(tempDir, { enabled: true, enforcement: 'STRICT' });
-            // Write a matching manifest
-            const manifestPath = path.join(tempDir, 'garda-agent-orchestrator', 'runtime', 'protected-control-plane-manifest.json');
-            const manifest = {
-                schema_version: 1,
-                event_source: 'refresh-protected-control-plane-manifest',
-                timestamp_utc: new Date().toISOString(),
-                workspace_root: tempDir.replace(/\\/g, '/'),
-                orchestrator_root: path.join(tempDir, 'garda-agent-orchestrator').replace(/\\/g, '/'),
-                protected_roots: [],
-                protected_snapshot: {},
-                is_source_checkout: false
-            };
-            fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+            writeProtectedControlPlaneManifest(tempDir);
             const evidence = evaluateIsolationModePreTask(tempDir);
             assert.equal(evidence.manifest_status, 'MATCH');
             assert.equal(evidence.violations.length, 0);

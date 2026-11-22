@@ -8,8 +8,9 @@ import {
 import {
     runCliMainWithHandling
 } from '../../../../../../src/cli/main';
+import { TaskModeProtectedManifestEntryError } from '../../../../../../src/cli/commands/gate-flows/task-mode/task-mode-entry-protection';
 import { runCliWithCapturedOutput } from '../../gate-test-cli-capture';
-import { computeProtectedSnapshotDigest } from '../../../../../../src/gates/shared/helpers';
+import { writeDriftedProtectedManifest } from './protected-manifest-fixture';
 import {
     getReviewsRoot,
     getOrchestratorRoot,
@@ -24,49 +25,6 @@ import {
     runHandshakeForTask,
     runShellSmokeForTask,
     readTaskTimelineEvents} from '../../gate-test-helpers';
-
-function writeDriftedProtectedManifest(
-    repoRoot: string,
-    changedFiles: string[] = ['garda-agent-orchestrator/live/docs/agent-rules/00-core.md'],
-    options: { isSourceCheckout?: boolean } = {}
-): void {
-    const manifestPath = path.join(getOrchestratorRoot(repoRoot), 'runtime', 'protected-control-plane-manifest.json');
-    const rulesRoot = path.join(getOrchestratorRoot(repoRoot), 'live', 'docs', 'agent-rules');
-    const crypto = require('node:crypto');
-    fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
-    const protectedSnapshot: Record<string, string> = {};
-    for (const ruleFile of fs.readdirSync(rulesRoot).filter((entry) => entry.endsWith('.md')).sort()) {
-        const relativePath = `garda-agent-orchestrator/live/docs/agent-rules/${ruleFile}`;
-        const contents = fs.readFileSync(path.join(rulesRoot, ruleFile), 'utf8');
-        protectedSnapshot[relativePath] = crypto.createHash('sha256').update(contents).digest('hex');
-    }
-    if (fs.existsSync(path.join(repoRoot, 'AGENTS.md'))) {
-        const contents = fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8');
-        protectedSnapshot['AGENTS.md'] = crypto.createHash('sha256').update(contents).digest('hex');
-    }
-    const workflowConfigPath = path.join(getOrchestratorRoot(repoRoot), 'live', 'config', 'workflow-config.json');
-    if (fs.existsSync(workflowConfigPath)) {
-        const contents = fs.readFileSync(workflowConfigPath, 'utf8');
-        protectedSnapshot['garda-agent-orchestrator/live/config/workflow-config.json'] = crypto
-            .createHash('sha256')
-            .update(contents)
-            .digest('hex');
-    }
-    for (const changedFile of changedFiles) {
-        protectedSnapshot[changedFile] = '0'.repeat(64);
-    }
-    fs.writeFileSync(manifestPath, JSON.stringify({
-        schema_version: 1,
-        event_source: 'refresh-protected-control-plane-manifest',
-        timestamp_utc: '2026-04-02T16:59:00.000Z',
-        workspace_root: repoRoot.replace(/\\/g, '/'),
-        orchestrator_root: getOrchestratorRoot(repoRoot).replace(/\\/g, '/'),
-        protected_roots: ['garda-agent-orchestrator/live/docs/agent-rules/'],
-        protected_snapshot: protectedSnapshot,
-        protected_snapshot_sha256: computeProtectedSnapshotDigest(protectedSnapshot),
-        is_source_checkout: options.isSourceCheckout === true
-    }, null, 2), 'utf8');
-}
 
 function seedBaselineAgentsFile(repoRoot: string): void {
     fs.writeFileSync(path.join(repoRoot, 'AGENTS.md'), '# baseline\n', 'utf8');
@@ -334,37 +292,27 @@ describe('cli/commands/gates — dirty-workspace and isolation', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
-    it('blocks classify-change when the trusted protected manifest is already drifted before task start', { concurrency: false }, () => {
+    it('blocks task-mode entry when the trusted protected manifest is already drifted before task start', { concurrency: false }, () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-900manifest-drift';
-        const outputPath = path.join(repoRoot, 'preflight-manifest-drift.json');
         seedBaselineAgentsFile(repoRoot);
         seedTaskQueue(repoRoot, taskId);
         seedInitAnswers(repoRoot);
         writeDriftedProtectedManifest(repoRoot);
 
-        runEnterTaskMode({
-            repoRoot,
-            taskId,
-            taskSummary: 'Reject ordinary task start on trusted manifest drift'
-        });
-        const rulePackResult = loadTaskEntryRulePack(repoRoot, taskId);
-        assert.equal(rulePackResult.exitCode, 0);
-        runHandshakeForTask(repoRoot, taskId);
-        runShellSmokeForTask(repoRoot, taskId);
-
         assert.throws(
-            () => runClassifyChangeCommand({
+            () => runEnterTaskMode({
                 repoRoot,
-                changedFiles: ['src/app.ts'],
                 taskId,
-                taskIntent: 'Reject ordinary task start on trusted manifest drift',
-                outputPath,
-                emitMetrics: false
+                taskSummary: 'Reject ordinary task start on trusted manifest drift'
             }),
-            /Trusted protected control-plane manifest drift detected before preflight classification/
+            (error: TaskModeProtectedManifestEntryError) => {
+                assert.equal(error.evidence?.status, 'DRIFT');
+                assert.deepEqual(error.evidence.changed_files, ['garda-agent-orchestrator/live/docs/agent-rules/00-core.md']);
+                return true;
+            }
         );
-        assert.equal(fs.existsSync(outputPath), false);
+        assert.equal(fs.existsSync(path.join(getReviewsRoot(repoRoot), `${taskId}-task-mode.json`)), false);
 
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
@@ -382,9 +330,7 @@ describe('cli/commands/gates — dirty-workspace and isolation', () => {
         initializeGitRepo(repoRoot);
         seedTaskQueue(repoRoot, taskId);
         seedInitAnswers(repoRoot);
-        writeDriftedProtectedManifest(repoRoot, ['garda-agent-orchestrator/live/docs/agent-rules/00-core.md'], {
-            isSourceCheckout: true
-        });
+        writeDriftedProtectedManifest(repoRoot);
 
         runEnterTaskMode({
             repoRoot,

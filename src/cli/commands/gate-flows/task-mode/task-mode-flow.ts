@@ -508,6 +508,7 @@ function runEnterTaskModeWithOwnershipLock(
         workflowConfigPlannedFiles,
         dirtyWorkflowConfigFiles,
         workflowConfigPreTaskBaseline,
+        workflowConfigFileHashes,
         orchestratorWork,
         workflowConfigWork,
         allowedDirtyWorkflowConfigFiles: scopeUpgrade?.allowedDirtyWorkflowConfigFiles

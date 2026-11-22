@@ -142,6 +142,7 @@ import {
 import {
     taskMetadataAllowsWorkflowConfigWork
 } from '../workflow-config/workflow-config-work-paths';
+import { getWorkflowConfigPreTaskBaselineState } from '../workflow-config/workflow-config-work-baseline';
 import {
     collectKnownNonBlockingSignals,
     type KnownNonBlockingSignal
@@ -4201,7 +4202,9 @@ export function resolveNextStepDecisionRoute(
                 observedWorkflowConfig: () => {
                     const file = resolveWorkflowConfigPath(repoRoot);
                     return { file: normalizePath(path.relative(repoRoot, file)), sha256: workflowConfigRecord ? fileSha256(file) : null };
-                }
+                },
+                matchesWorkflowConfigCompatibilityBaseline: (file, sha256) =>
+                    getWorkflowConfigPreTaskBaselineState(repoRoot, { [file]: sha256 }).compatibility_baseline_files.includes(file)
             });
             if (manifest?.kind !== 'maintenance') return null;
             const inspect = `${cliPrefix} repair inspect --target-root "."`;

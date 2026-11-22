@@ -207,7 +207,7 @@ export function readProtectedControlPlaneManifestEnvelope(repoRoot: string): Pro
     }
 }
 
-function belongsToProtectedRoots(file: string, roots: readonly string[]): boolean {
+export function belongsToProtectedRoots(file: string, roots: readonly string[]): boolean {
     return roots.some(root => root.endsWith('/') ? file.startsWith(root) : file === root);
 }
 
@@ -260,7 +260,12 @@ export function evaluateProtectedControlPlaneManifest(
         ...Object.keys(snapshot).filter(file => strict || belongsToProtectedRoots(file, manifest.protected_roots))
     ]);
     const changedFiles = [...allProtectedPaths].filter(file => manifest.protected_snapshot[file] !== snapshot[file]).sort();
-    return { ...evidence, status: changedFiles.length ? 'DRIFT' : 'MATCH', changed_files: changedFiles };
+    return {
+        ...evidence, status: changedFiles.length ? 'DRIFT' : 'MATCH', changed_files: changedFiles,
+        ...(strict && changedFiles.length ? {
+            observed_changed_file_hashes: Object.fromEntries(changedFiles.map(file => [file, snapshot[file] ?? null]))
+        } : {})
+    };
 }
 
 /**

@@ -7,6 +7,7 @@ import {
     bindFixtureEffectiveReviewSnapshot,
     writeBudgetOutputFilters
 } from '../../gate-test-helpers';
+import { writeDriftedProtectedManifest } from './protected-manifest-fixture';
 import { createManagedTestTempDirectory } from '../../gate-test-temp-manager';
 import { TEST_COMPILE_GATE_COMMAND, writeTestCompileFixture } from '../../gate-test-repo-bootstrap';
 
@@ -345,45 +346,6 @@ function getReviewsRoot(repoRoot: string): string {
 
 function getOrchestratorRoot(repoRoot: string): string {
     return path.join(repoRoot, 'garda-agent-orchestrator');
-}
-
-function writeDriftedProtectedManifest(
-    repoRoot: string,
-    changedFiles: string[] = ['garda-agent-orchestrator/live/docs/agent-rules/00-core.md'],
-    options: { isSourceCheckout?: boolean } = {}
-): void {
-    const manifestPath = path.join(getOrchestratorRoot(repoRoot), 'runtime', 'protected-control-plane-manifest.json');
-    const rulesRoot = path.join(getOrchestratorRoot(repoRoot), 'live', 'docs', 'agent-rules');
-    const crypto = require('node:crypto');
-    fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
-    const protectedSnapshot: Record<string, string> = {};
-    for (const ruleFile of fs.readdirSync(rulesRoot).filter((entry) => entry.endsWith('.md')).sort()) {
-        const relativePath = `garda-agent-orchestrator/live/docs/agent-rules/${ruleFile}`;
-        const contents = fs.readFileSync(path.join(rulesRoot, ruleFile), 'utf8');
-        protectedSnapshot[relativePath] = crypto.createHash('sha256').update(contents).digest('hex');
-    }
-    const workflowConfigPath = path.join(getOrchestratorRoot(repoRoot), 'live', 'config', 'workflow-config.json');
-    if (fs.existsSync(workflowConfigPath)) {
-        const contents = fs.readFileSync(workflowConfigPath, 'utf8');
-        protectedSnapshot['garda-agent-orchestrator/live/config/workflow-config.json'] = crypto
-            .createHash('sha256')
-            .update(contents)
-            .digest('hex');
-    }
-    for (const changedFile of changedFiles) {
-        protectedSnapshot[changedFile] = '0'.repeat(64);
-    }
-    fs.writeFileSync(manifestPath, JSON.stringify({
-        schema_version: 1,
-        event_source: 'refresh-protected-control-plane-manifest',
-        timestamp_utc: '2026-04-02T16:59:00.000Z',
-        workspace_root: repoRoot.replace(/\\/g, '/'),
-        orchestrator_root: getOrchestratorRoot(repoRoot).replace(/\\/g, '/'),
-        protected_roots: ['garda-agent-orchestrator/live/docs/agent-rules/'],
-        protected_snapshot: protectedSnapshot,
-        protected_snapshot_sha256: computeProtectedSnapshotDigest(protectedSnapshot),
-        is_source_checkout: options.isSourceCheckout === true
-    }, null, 2), 'utf8');
 }
 
 function writePreflight(
@@ -1194,8 +1156,7 @@ describe('cli/commands/gates', () => {
         seedInitAnswers(repoRoot);
         writeDriftedProtectedManifest(
             repoRoot,
-            ['garda-agent-orchestrator/live/docs/agent-rules/00-core.md'],
-            { isSourceCheckout: true }
+            ['garda-agent-orchestrator/live/docs/agent-rules/00-core.md']
         );
         const manifestPath = path.join(getOrchestratorRoot(repoRoot), 'runtime', 'protected-control-plane-manifest.json');
         const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, any>;
@@ -1516,8 +1477,7 @@ describe('cli/commands/gates', () => {
         seedInitAnswers(repoRoot);
         writeDriftedProtectedManifest(
             repoRoot,
-            ['garda-agent-orchestrator/live/docs/agent-rules/00-core.md'],
-            { isSourceCheckout: true }
+            ['garda-agent-orchestrator/live/docs/agent-rules/00-core.md']
         );
 
         runEnterTaskMode({
@@ -1655,7 +1615,7 @@ describe('cli/commands/gates', () => {
         });
         assert.equal(loadPostPreflightRulePack(repoRoot, taskId, preflightPath).exitCode, 0);
 
-        writeDriftedProtectedManifest(repoRoot, [generatedFile]);
+        writeDriftedProtectedManifest(repoRoot, [generatedFile], ['dist/']);
 
         const commandsPath = path.join(repoRoot, 'commands-compile-generated-restart.md');
         const outputFiltersPath = writeBudgetOutputFilters(repoRoot);

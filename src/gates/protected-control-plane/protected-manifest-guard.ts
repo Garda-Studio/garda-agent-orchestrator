@@ -6,7 +6,7 @@ import {
     toPlainRecord,
     type ProtectedControlPlaneManifestEvidence
 } from '../shared/helpers';
-import { readProtectedControlPlaneManifestEnvelope } from './protected-control-plane';
+import { belongsToProtectedRoots, readProtectedControlPlaneManifestEnvelope } from './protected-control-plane';
 import { COMPILE_GENERATED_PROTECTED_ARTIFACT_PATHS } from './compile-generated-protected-artifacts';
 
 export interface ProtectedManifestLifecycleGuardResult {
@@ -28,24 +28,36 @@ export function resolveProtectedManifestEntry(options: {
     inheritedFiles?: () => string[];
     verifyTree: boolean;
     observedWorkflowConfig?: () => { file: string; sha256: string | null };
+    matchesWorkflowConfigCompatibilityBaseline?: (file: string, sha256: string) => boolean;
 }): { kind: 'approval' | 'maintenance'; changedFiles: string[]; invalid: boolean; evidence: ProtectedControlPlaneManifestEvidence } | null {
     const manifest = options.verifyTree
         ? evaluateProtectedControlPlaneManifest(options.repoRoot, null, { readOnly: true, strict: true })
         : readProtectedControlPlaneManifestEnvelope(options.repoRoot);
     if (manifest.status === 'INVALID') return { kind: 'maintenance', changedFiles: [], invalid: true, evidence: manifest };
+    // Legacy compatibility can admit newly protected config, but never changes inside a recorded root.
+    const isCompatibleConfig = (file: string, sha256: string | null | undefined): boolean =>
+        !!sha256 && !!manifest.manifest && isWorkflowConfigControlPlanePath(file)
+        && manifest.manifest.protected_snapshot[file] === undefined
+        && !belongsToProtectedRoots(file, manifest.manifest.protected_roots)
+        && options.matchesWorkflowConfigCompatibilityBaseline?.(file, sha256) === true;
     if (!options.verifyTree && manifest.manifest && options.observedWorkflowConfig) {
         const { file, sha256 } = options.observedWorkflowConfig();
-        if (isWorkflowConfigControlPlanePath(file) && (manifest.manifest.protected_snapshot[file] ?? null) !== sha256)
+        if (isWorkflowConfigControlPlanePath(file) && (manifest.manifest.protected_snapshot[file] ?? null) !== sha256
+            && !isCompatibleConfig(file, sha256)) {
             return { kind: 'maintenance', changedFiles: [file], invalid: false, evidence: manifest };
+        }
     }
     if (manifest.status !== 'DRIFT' || options.orchestratorWork) return null;
+    const changedFiles = manifest.changed_files.filter(file => !isCompatibleConfig(file, manifest.observed_changed_file_hashes?.[file]));
+    if (changedFiles.length === 0) return null;
     const guard = getProtectedManifestLifecycleGuard({
-        repoRoot: options.repoRoot, orchestratorWork: false, phaseLabel: 'task-mode entry', manifestEvidence: manifest,
+        repoRoot: options.repoRoot, orchestratorWork: false, phaseLabel: 'task-mode entry',
+        manifestEvidence: { ...manifest, changed_files: changedFiles },
         dirtyWorkspaceProtectionStatus: 'PASS', dirtyWorkspaceProtectedFiles: options.inheritedFiles?.() ?? []
     });
     if (guard.status !== 'BLOCK') return null;
-    return { kind: options.selfGuard || manifest.changed_files.some(isWorkflowConfigControlPlanePath) ? 'maintenance' : 'approval',
-        changedFiles: manifest.changed_files, invalid: false, evidence: manifest };
+    return { kind: options.selfGuard || changedFiles.some(isWorkflowConfigControlPlanePath) ? 'maintenance' : 'approval',
+        changedFiles, invalid: false, evidence: manifest };
 }
 
 interface ProtectedManifestLifecycleGuardOptions {

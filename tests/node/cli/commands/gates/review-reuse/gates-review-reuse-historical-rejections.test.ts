@@ -1678,6 +1678,9 @@ describe('cli/commands/gates - historical review reuse rejections', () => {
         const taskId = 'T-904a-no-reuse-runtime-identity';
         seedTaskQueue(repoRoot, taskId);
         seedInitAnswers(repoRoot, 'Qwen');
+        const antigravityBridge = '.antigravity/agents/orchestrator.md';
+        fs.mkdirSync(path.dirname(path.join(repoRoot, antigravityBridge)), { recursive: true });
+        fs.writeFileSync(path.join(repoRoot, antigravityBridge), '# Antigravity provider fixture\n', 'utf8');
         const reviewsRoot = getReviewsRoot(repoRoot);
         const reviewContextPath = path.join(reviewsRoot, `${taskId}-code-review-context.json`);
 
@@ -1724,7 +1727,7 @@ describe('cli/commands/gates - historical review reuse rejections', () => {
             taskId,
             taskSummary: 'Switch runtime provider while keeping the code scope unchanged',
             provider: 'Antigravity',
-            routedTo: '.antigravity/agents/orchestrator.md'
+            routedTo: antigravityBridge
         });
         const preflightPath = writePreflight(repoRoot, taskId, {
             changed_files: ['src/app.ts'],

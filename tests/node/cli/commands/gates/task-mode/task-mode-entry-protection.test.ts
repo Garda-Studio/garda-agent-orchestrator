@@ -24,6 +24,7 @@ function baseInput(repoRoot: string): AssertTaskModeProtectedEntryAllowedOptions
         protectedPlannedFiles: [],
         workflowConfigPlannedFiles: [],
         dirtyWorkflowConfigFiles: [],
+        workflowConfigFileHashes: {},
         workflowConfigPreTaskBaseline: {
             changed_files: [],
             compatibility_baseline_files: [],
