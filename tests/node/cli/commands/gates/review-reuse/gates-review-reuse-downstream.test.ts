@@ -363,6 +363,76 @@ describe('cli/commands/gates - review reuse downstream reuse', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
+    /** A passed code and security review, then a test-only delta; code is reused through its unchanged hash. */
+    async function testOnlyDeltaAfterDomainPass(taskId: string, currentPreflight: Record<string, unknown> = {}) {
+        const repoRoot = createTempRepo();
+        seedTaskQueue(repoRoot, taskId);
+        seedInitAnswers(repoRoot, 'Qwen');
+        const reviewsRoot = getReviewsRoot(repoRoot);
+        const pathsConfigPath = writeScopedDiffPathsConfig(repoRoot);
+        fs.mkdirSync(path.join(repoRoot, 'tests'), { recursive: true });
+        fs.writeFileSync(path.join(repoRoot, 'tests', 'app.test.ts'), 'it("works", () => {});\n', 'utf8');
+        fs.writeFileSync(path.join(repoRoot, '.gitignore'), 'TASK.md\ngarda-agent-orchestrator/runtime/\n', 'utf8');
+        initializeGitRepo(repoRoot);
+        fs.writeFileSync(path.join(repoRoot, 'src', 'app.ts'), 'const a = 5;\nconst b = 7;\nconsole.log(a + b);\n', 'utf8');
+        runEnterTaskMode({ repoRoot, taskId, taskSummary: 'Keep domain reviews only for an unchanged review context' });
+        const requiredReviews = { code: true, db: false, security: true, refactor: false, api: false, test: true,
+            performance: false, infra: false, dependency: false };
+        const priorPreflightPath = writePreflight(repoRoot, taskId, { changed_files: ['src/app.ts', 'tests/app.test.ts'],
+            metrics: { changed_lines_total: 4 }, required_reviews: requiredReviews }, `${taskId}-prior-preflight.json`);
+        const codeReviewContextPath = path.join(reviewsRoot, `${taskId}-code-review-context.json`);
+        const securityReviewContextPath = path.join(reviewsRoot, `${taskId}-security-review-context.json`);
+        buildScopedDiffFixture(repoRoot, taskId, 'security', priorPreflightPath, pathsConfigPath);
+        seedReusableReviewEvidence(repoRoot, taskId, 'code', 'REVIEW PASSED', priorPreflightPath, codeReviewContextPath, 'agent:code-reviewer');
+        seedReusableReviewEvidence(repoRoot, taskId, 'security', 'SECURITY REVIEW PASSED', priorPreflightPath, securityReviewContextPath,
+            'agent:security-reviewer');
+
+        fs.writeFileSync(path.join(repoRoot, 'tests', 'app.test.ts'), 'it("works after the test-only delta", () => {});\n', 'utf8');
+        const preflightPath = writePreflight(repoRoot, taskId, { scope_category: 'code', changed_files: ['src/app.ts', 'tests/app.test.ts'],
+            metrics: { changed_lines_total: 4 }, required_reviews: requiredReviews, ...currentPreflight });
+        writeCompilePassEvidence(repoRoot, taskId, preflightPath);
+        const codeBuild = await runBuildReviewContextCommand({ repoRoot, reviewType: 'code', depth: 2, preflightPath, outputPath: codeReviewContextPath });
+        assert.equal(codeBuild.reusedReviewEvidence, true, codeBuild.outputLines.join('\n'));
+        buildScopedDiffFixture(repoRoot, taskId, 'security', preflightPath, pathsConfigPath);
+        const buildSecurity = (depth: number) => runBuildReviewContextCommand({ repoRoot, reviewType: 'security', depth, preflightPath,
+            outputPath: securityReviewContextPath });
+        return { repoRoot, buildSecurity };
+    }
+
+    it('T-468: a test-only delta does not carry a domain PASS to a review depth the classification did not prescribe', async () => {
+        // The tolerated test-only scope mismatch must not also hide an agent-chosen depth (prescribed here: 2).
+        const { repoRoot, buildSecurity } = await testOnlyDeltaAfterDomainPass('T-468-domain-test-delta-depth');
+        try {
+            for (let attempt = 1; attempt <= 2; attempt++) {
+                const securityBuild = await buildSecurity(3);
+                const output = securityBuild.outputLines.join('\n');
+                assert.equal(securityBuild.reusedReviewEvidence, false, `Build ${attempt}: ${output}`);
+                assert.doesNotMatch(output, /ReviewReuseDecision: accepted|CurrentPassReviewEvidence: True/u);
+            }
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
+    it('keeps a domain PASS under a test-only delta at the depth the classification now prescribes', async () => {
+        // Reviewed at depth 2; the current classification raises the review depth to 3, as a risk-aware depth may.
+        const { repoRoot, buildSecurity } = await testOnlyDeltaAfterDomainPass('T-468-domain-test-delta-prescribed',
+            { risk_aware_depth: { requested_depth: 2, effective_depth: 3 } });
+        try {
+            const securityBuild = await buildSecurity(3);
+            const output = securityBuild.outputLines.join('\n');
+            assert.equal(securityBuild.reusedReviewEvidence, true, output);
+            assert.match(output, /only test files changed after accepted code scope/u);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
+    it('T-468: reviewer routing cannot change under a test-only delta reuse', async () => {
+        // A different source of truth contradicts the task-mode runtime identity, so no context is built at all.
+        const { repoRoot, buildSecurity } = await testOnlyDeltaAfterDomainPass('T-468-domain-test-delta-routing');
+        try {
+            seedInitAnswers(repoRoot, 'Codex');
+            await assert.rejects(() => buildSecurity(2), /runtime identity is invalid/u);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
     it('reuses upstream code and domain review evidence when a new regression test is added after source review', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-904a-domain-reuse-after-new-test-delta';

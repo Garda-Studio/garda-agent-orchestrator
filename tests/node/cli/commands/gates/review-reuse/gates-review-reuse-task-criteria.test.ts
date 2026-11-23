@@ -36,7 +36,8 @@ const PASSED_REVIEWS = {
 /** A passed review (test by default), then a TASK.md edit, then the review context is rebuilt for the current preflight. */
 async function rebuildAfterTaskQueueEdit(taskId: string, edit: (taskQueue: string) => string,
     options: { setup?: (repoRoot: string) => void; editRepo?: (repoRoot: string) => void; reviewType?: keyof typeof PASSED_REVIEWS;
-        priorPreflight?: Record<string, unknown>; currentPreflight?: Record<string, unknown>; builds?: number; legacyReceipt?: boolean } = {}) {
+        priorPreflight?: Record<string, unknown>; currentPreflight?: Record<string, unknown>; builds?: number; legacyReceipt?: boolean;
+        depth?: string } = {}) {
     const reviewType = options.reviewType ?? 'test';
     const passed = PASSED_REVIEWS[reviewType];
     const repoRoot = createTempRepo();
@@ -71,7 +72,8 @@ async function rebuildAfterTaskQueueEdit(taskId: string, edit: (taskQueue: strin
     }).filter((violation) => violation.startsWith('Task criteria'));
     const builds = [];
     for (let attempt = 0; attempt < (options.builds ?? 1); attempt++) {
-        builds.push(await runBuildReviewContextCommand({ reviewType, depth: '2', preflightPath, outputPath: reviewContextPath, repoRoot }));
+        builds.push(await runBuildReviewContextCommand({ reviewType, depth: options.depth ?? '2', preflightPath,
+            outputPath: reviewContextPath, repoRoot }));
     }
     const build = builds[0];
     const priorPreflight = JSON.parse(fs.readFileSync(priorPreflightPath, 'utf8')) as Record<string, unknown>;
@@ -96,6 +98,27 @@ describe('cli/commands/gates - review reuse after a task criteria change', () =>
         for (const [attempt, built] of result.builds.entries()) {
             assert.equal(built.reusedReviewEvidence, false, `Build ${attempt + 1}: ${built.outputLines.join('\n')}`);
             assert.doesNotMatch(built.outputLines.join('\n'), /ReviewReuseDecision: accepted|CurrentPassReviewEvidence: True/u);
+        }
+    });
+    it('R2-1: a context that only an earlier refused build saved never authorizes reuse on a repeated build', async () => {
+        // The reviewed context was built at depth 2. Another review depth changes the reuse inputs but not the task
+        // criteria; the first build refuses reuse and saves the new context, which no reviewer has reviewed.
+        const result = await rebuildAfterTaskQueueEdit('T-criteria-unreviewed-saved', text => text, { reviewType: 'code', builds: 3, depth: '3' });
+        assert.deepEqual(result.reviewedContextViolations, []);
+        for (const [attempt, built] of result.builds.entries()) {
+            const output = built.outputLines.join('\n');
+            assert.equal(built.reusedReviewEvidence, false, `Build ${attempt + 1}: ${output}`);
+            assert.doesNotMatch(output, /ReviewReuseDecision: accepted|CurrentPassReviewEvidence: True/u);
+        }
+    });
+    it('keeps the passed review through repeated builds when only the agent description is refined', async () => {
+        // A refined agent description is not an operator criterion (intent by path): the criteria digest is unchanged.
+        const result = await rebuildAfterTaskQueueEdit('T-criteria-agent-supplement', text => text, {
+            reviewType: 'code', builds: 3, currentPreflight: { task_intent: 'Update app flow; the agent also covers empty input' }
+        });
+        assert.deepEqual(result.reviewedContextViolations, []);
+        for (const [attempt, built] of result.builds.entries()) {
+            assert.equal(built.reusedReviewEvidence, true, `Build ${attempt + 1}: ${built.outputLines.join('\n')}`);
         }
     });
     it('invalidates the recorded criteria when attached plan bytes change, even if entry metadata is unchanged', async () => {
@@ -252,11 +275,12 @@ describe('cli/commands/gates - review reuse after an approved review-lane policy
         it(`keeps the passed code review when the ${lane} lane is enabled for an unchanged scope`, async () => {
             const result = await rebuildAfterTaskQueueEdit(`T-lane-${index}-enabled`, (text) => text, {
                 reviewType: 'code', setup: capabilities({ [lane]: false }), editRepo: capabilities({}),
-                priorPreflight: lanePreflight({}), currentPreflight: lanePreflight({ [lane]: true })
+                priorPreflight: lanePreflight({}), currentPreflight: lanePreflight({ [lane]: true }), builds: 2
             });
             assert.deepEqual([result.requiredReviews.prior[lane], result.requiredReviews.current[lane]], [false, true],
                 'precondition: only the lane enablement changed');
-            assert.equal(result.build.reusedReviewEvidence, true, result.build.outputLines.join('\n'));
+            // An approved policy-only change keeps the PASS however many times the context is built.
+            for (const built of result.builds) assert.equal(built.reusedReviewEvidence, true, built.outputLines.join('\n'));
             assert.deepEqual(result.reviewedContextViolations, []);
         });
     }

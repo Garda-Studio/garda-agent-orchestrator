@@ -952,7 +952,10 @@
           "field-r144-unavailable-required-lane",
           "field-r144-disabled-required-lane-after-selection",
           "field-r144-red-changed-declared-fixture",
-          "field-r144-failed-task-local-compile-retry"
+          "field-r144-failed-task-local-compile-retry",
+          "field-r144-criteria-change-double-context",
+          "field-r144-criteria-change-double-context-operator-intent",
+          "field-r144-depth-change-double-context"
         ],
         "sweep": [
           "field-misleading-in-scope-refusal",
@@ -974,7 +977,10 @@
           "field-r144-unavailable-required-lane",
           "field-r144-disabled-required-lane-after-selection",
           "field-r144-red-changed-declared-fixture",
-          "field-r144-failed-task-local-compile-retry"
+          "field-r144-failed-task-local-compile-retry",
+          "field-r144-criteria-change-double-context",
+          "field-r144-criteria-change-double-context-operator-intent",
+          "field-r144-depth-change-double-context"
         ]
       },
       "inventoryPattern": "^field-",

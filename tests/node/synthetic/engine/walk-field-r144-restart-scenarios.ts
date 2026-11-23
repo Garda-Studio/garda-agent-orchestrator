@@ -9,6 +9,7 @@ import { handleSet } from '../../../../src/cli/commands/workflow/workflow-comman
 import { captureWalkOutput } from './walk-output';
 import { nativeWalkCommand } from './walk-native';
 import { LEGACY_BROAD_COMMAND, LEGACY_TASK_TARGET } from './walk-legacy-task-contract';
+import { lostCompileEvidence } from './walk-reuse-coverage-scenarios';
 
 // Sources: evidence-9114e8b711.md (R2-1/T-468) and evidence-a02fd5ae1c.md.
 // C6.1.3/C6.1.4: building context cannot confer PASS authority. C6.2.1/C6.2.4:
@@ -92,7 +93,12 @@ async function approveProtectedRestart(_root: string, step: WalkStep): Promise<b
     if (step.gate !== 'restart-coherent-cycle' || !step.command?.includes('<ISO-8601 timestamp>')) return false;
     step.command = step.command.replace('<ISO-8601 timestamp>', new Date().toISOString());
     step.userApproval = true;
-    const argv = gateArgv(step.command);
+    await runGateStep(step, gateArgv(step.command));
+    return true;
+}
+
+/** Run one gate for the walk step through the public gate entry; it must succeed. */
+async function runGateStep(step: WalkStep, argv: string[]): Promise<void> {
     if (process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS) {
         const result = nativeWalkCommand(['gate', ...argv]);
         step.exitCode = result.exitCode; step.output = result.output;
@@ -105,20 +111,30 @@ async function approveProtectedRestart(_root: string, step: WalkStep): Promise<b
         } finally { process.exitCode = previous; }
     }
     assert.equal(step.exitCode, 0, step.output);
-    return true;
 }
 
+/**
+ * R2-1/T-468: the second build of the same new code context must not accept the context that the first, refused build
+ * only saved. Rebuilding while the reviewer launch is pending is refused as out of order, so the second build is reached
+ * as in a field run: the compile report is lost after the first build, the walker recovers it as next-step names (compile-gate,
+ * or a coherent restart inside a restarted cycle; a review-cycle stop is approved by the modeled operator), and next-step
+ * builds the same code context again before any reviewer runs.
+ */
 export function criteriaDoubleContext(id: string, operatorIntent: boolean): WalkScenario {
     let original: SavedPass | undefined, since = 0, builds = 0, sourceBytes: Buffer[] = [], originalScope: unknown;
-    let repeatedCommand = '';
+    let firstContextSha256 = '', firstCriteriaSha256 = '', recompiled = false;
+    const loseCompile = lostCompileEvidence([{ after: last => builds === 1 && passed(last, 'build-review-context', 'code') }]);
     return { ...BASE, id, edits: [...EDITS], expectedReviews: { code: 2, test: 1 },
         expectedModes: ['code:FULL', 'code:FULL', 'test:FULL'],
         expectedGates: [...operatorIntent ? [] : ['restart-coherent-cycle'], 'build-review-context', 'required-reviews-check'],
+        // The recovery cycle after the lost report repeats the first cycle's steps on the same workspace by design.
+        progressBoundary: () => String(builds),
         disturbanceReason: 'R2-1/T-468 (C6.2.4): after code PASS the operator changes ' + (operatorIntent ? 'confirmed intent' : 'the TASK.md requirement')
-            + '; the agent builds the same new code context twice without any intervening reviewer.',
+            + '; the new code context is built, the compile report is lost, and after the recovery next-step names the same code'
+            + ' context is built again without any intervening reviewer.',
         prepare: async (root, steps, run) => {
             const last = steps.at(-1);
-            if (!steps.length) { original = undefined; builds = 0; repeatedCommand = ''; }
+            if (!steps.length) { original = undefined; builds = 0; firstContextSha256 = ''; firstCriteriaSha256 = ''; recompiled = false; }
             if (!original && passed(last, 'record-review-result', 'code')) {
                 original = savePass(root, 'code'); since = events(root).length;
                 sourceBytes = EDITS.map(edit => read(root, edit.path)); originalScope = scope(root);
@@ -129,21 +145,31 @@ export function criteriaDoubleContext(id: string, operatorIntent: boolean): Walk
                     fs.writeFileSync(file, before.replace(TITLE, CHANGED_INTENT));
                 }
             }
+            if (original && builds === 1 && passed(last, 'build-review-context', 'code') && recompiled) {
+                // The second build saw the first build's saved, never reviewed context as its previous context.
+                assertNoReuse(root, original, since, sourceBytes, originalScope);
+                assert.equal(json(root, contextFile('code')).task_criteria_binding.sha256, firstCriteriaSha256, 'The same new criteria are built twice');
+                builds++;
+            }
             if (original && builds === 0 && passed(last, 'build-review-context', 'code')) {
                 assertNoReuse(root, original, since, sourceBytes, originalScope);
                 const current = json(root, contextFile('code')).task_criteria_binding;
                 if (operatorIntent) { assert.equal(current.operator_task_intent.task_intent, CHANGED_INTENT); assert.equal(updates(root).length, 1); }
                 else assert.ok(current.task_rows.some((row: { title: string }) => row.title === CHANGED_INTENT));
-                builds++;
-                repeatedCommand = last!.command!;
-                await run(gateArgv(repeatedCommand));
-                assertNoReuse(root, original, since, sourceBytes, originalScope);
+                firstContextSha256 = digest(read(root, contextFile('code'))); firstCriteriaSha256 = current.sha256;
                 builds++;
             }
+            // next-step recovers the lost report through compile-gate or, inside a restarted cycle, a coherent restart.
+            if (original && builds === 1 && !recompiled && (passed(last, 'compile-gate') || passed(last, 'restart-coherent-cycle'))) recompiled = true;
+            if (original && builds === 1 && recompiled) {
+                assert.equal(digest(read(root, contextFile('code'))), firstContextSha256,
+                    'Until the second build the code context keeps the bytes the first, refused build saved');
+            }
+            await loseCompile(root, steps, run);
         },
         inspectResult: (root, result) => {
             assert.equal(result.outcome, 'done', result.detail);
-            assert.ok(original && repeatedCommand); assert.equal(builds, 2, 'Both identical builds must be checked before a new launch');
+            assert.ok(original && recompiled); assert.equal(builds, 2, 'Both builds of the same new context must be checked before a new launch');
             assertSnapshots(root, original);
             const current = json(root, receiptFile('code'));
             assert.notEqual(current.reused_existing_review, true);
@@ -153,6 +179,94 @@ export function criteriaDoubleContext(id: string, operatorIntent: boolean): Walk
             assert.notEqual(current.reviewer_provenance.event_sha256,
                 original.receipt.reviewer_provenance.event_sha256, 'Changed criteria need a new authenticated invocation');
             assert.deepEqual(result.reviews.map(review => review.lane + ':' + review.mode), ['code:FULL', 'code:FULL', 'test:FULL']);
+        } };
+}
+
+/**
+ * R2-1/T-468, non-criteria control: after the code PASS only the review depth changes (the agent builds the code
+ * context at depth 1 instead of the reviewed depth 2); criteria, sources and scope stay the same. A lost handshake makes
+ * next-step restart the coherent cycle and rebuild the code context, then a lost compile report makes it recover the
+ * restarted cycle and build the code context again; every such build runs at the changed depth. The second
+ * build must not accept the context that the first, refused build only saved, so the code review repeats FULL.
+ * The two criteria walks above guard 85ca862f. Rule packs are empty for every lane, and the template enables token economy
+ * at depths 1 and 2, so the rule context, coverage and execution contracts stay equal: only `depth` differs in the reuse
+ * hash, and before the receipt-bound reuse hash the second build reused the old PASS.
+ */
+const CHANGED_DEPTH = 1;
+export function depthDoubleContext(id: string): WalkScenario {
+    let original: SavedPass | undefined, since = 0, builds = 0, sourceBytes: Buffer[] = [], originalScope: unknown;
+    let firstContextSha256 = '', recovered = false;
+    // After the PASS a lost handshake makes next-step restart the coherent cycle and rebuild the code context; after that
+    // first rebuild a lost compile report makes it recover the restarted cycle and build the code context again.
+    const loseCompile = lostCompileEvidence([{ after: last => builds === 1 && passed(last, 'build-review-context', 'code') }]);
+    const assertRefused = (root: string) => {
+        assert.ok(!events(root).slice(since).some(event => event.event_type === 'REVIEW_RECORDED'
+            && event.details.review_type === 'code' && event.details.reused_existing_review === true),
+        'A changed review depth must never materialize the old PASS on either context build');
+        assert.notEqual(json(root, receiptFile('code')).reused_existing_review, true);
+        assertSnapshots(root, original!);
+        assert.deepEqual(EDITS.map(edit => read(root, edit.path)), sourceBytes, 'Only the depth changes, never source bytes');
+        assert.deepEqual(scope(root), originalScope, 'Review scope stays unchanged');
+        const current = json(root, contextFile('code'));
+        assert.equal(current.depth, CHANGED_DEPTH);
+        assert.equal(current.task_criteria_binding.sha256, original!.context.task_criteria_binding.sha256, 'Criteria stay unchanged');
+        assert.equal(current.review_execution.mode, 'FULL');
+    };
+    return { ...BASE, id, edits: [...EDITS], expectedReviews: { code: 2, test: 1 },
+        // The lost handshake surfaces at closeout, after the test PASS; the test review is then reused at its own depth.
+        expectedModes: ['code:FULL', 'test:FULL', 'code:FULL'],
+        expectedGates: ['restart-coherent-cycle', 'build-review-context', 'required-reviews-check'],
+        progressBoundary: () => String(builds),
+        disturbanceReason: 'R2-1/T-468 (C6.1.3/C6.1.4): after code PASS only the review depth changes; the handshake is lost and after the'
+            + ' coherent restart the code context is built at the new depth, then the compile report is lost and after the recovery'
+            + ' next-step names the same code context is built again without any intervening reviewer.',
+        execute: async (root, step) => {
+            if (await approveProtectedRestart(root, step)) return true;
+            if (!original || step.gate !== 'build-review-context' || !step.command) return false;
+            const argv = gateArgv(step.command);
+            if (argv[argv.indexOf('--review-type') + 1] !== 'code') return false;
+            const depth = argv.indexOf('--depth');
+            assert.ok(depth >= 0 && argv[depth + 1] === String(original.context.depth), 'next-step offers the reviewed depth');
+            argv[depth + 1] = String(CHANGED_DEPTH);
+            step.command = step.command.replace('--depth "' + original.context.depth + '"', '--depth "' + CHANGED_DEPTH + '"');
+            await runGateStep(step, argv);
+            return true;
+        },
+        prepare: async (root, steps, run) => {
+            const last = steps.at(-1);
+            if (!steps.length) { original = undefined; builds = 0; firstContextSha256 = ''; recovered = false; }
+            if (!original && passed(last, 'record-review-result', 'code')) {
+                original = savePass(root, 'code'); since = events(root).length;
+                sourceBytes = EDITS.map(edit => read(root, edit.path)); originalScope = scope(root);
+                assert.equal(original.context.depth, 2, 'The PASS was reviewed at depth 2');
+                fs.unlinkSync(path.join(root, REVIEWS, TASK + '-handshake.json'));
+            }
+            if (original && builds === 1 && recovered && passed(last, 'build-review-context', 'code')) {
+                // The second build saw the first build's saved, never reviewed context as its previous context.
+                assertRefused(root);
+                builds++;
+            }
+            if (original && builds === 0 && passed(last, 'build-review-context', 'code')) {
+                assertRefused(root);
+                firstContextSha256 = digest(read(root, contextFile('code')));
+                builds++;
+            }
+            if (original && builds === 1 && !recovered && (passed(last, 'compile-gate') || passed(last, 'restart-coherent-cycle'))) recovered = true;
+            if (original && builds === 1 && recovered) {
+                assert.equal(digest(read(root, contextFile('code'))), firstContextSha256,
+                    'Until the second build the code context keeps the bytes the first, refused build saved');
+            }
+            await loseCompile(root, steps, run);
+        },
+        inspectResult: (root, result) => {
+            assert.equal(result.outcome, 'done', result.detail);
+            assert.ok(original && recovered); assert.equal(builds, 2, 'Both builds at the changed depth must be checked before a new launch');
+            assertSnapshots(root, original);
+            const current = json(root, receiptFile('code'));
+            assert.notEqual(current.reused_existing_review, true);
+            assert.notEqual(current.reviewer_provenance.event_sha256, original.receipt.reviewer_provenance.event_sha256,
+                'A changed review depth needs a new authenticated invocation');
+            assert.deepEqual(result.reviews.map(review => review.lane + ':' + review.mode), ['code:FULL', 'test:FULL', 'code:FULL']);
         } };
 }
 

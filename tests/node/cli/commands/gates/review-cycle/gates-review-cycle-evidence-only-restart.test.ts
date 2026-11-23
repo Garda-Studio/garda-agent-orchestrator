@@ -121,7 +121,7 @@ function passedReceiptRetained(result: Awaited<ReturnType<typeof runBuildReviewC
 
 async function buildContext(task: ReadyTask, lane: string): ReturnType<typeof runBuildReviewContextCommand> {
     prepareScopedDiffFixture(task.repoRoot, task.preflightPath, lane);
-    return runBuildReviewContextCommand({ repoRoot: task.repoRoot, reviewType: lane, depth: 3, preflightPath: task.preflightPath,
+    return runBuildReviewContextCommand({ repoRoot: task.repoRoot, reviewType: lane, depth: 2, preflightPath: task.preflightPath,
         outputPath: path.join(task.reviewsRoot, `${task.taskId}-${lane}-review-context.json`) });
 }
 
