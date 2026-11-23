@@ -127,8 +127,9 @@ export function recordTaskModeProtectedManifestFailure(
     const attemptId = randomUUID();
     const attemptArtifactPath = reviewsPath(repoRoot, taskId, `-task-mode-entry-failure-${attemptId}.json`);
     const plannedChangedFiles = stringList(options.plannedChangedFiles);
-    const affectedProtectedPaths = traversalError ? [traversalError.path] : (error.affectedProtectedPaths ?? evidence.changed_files).length > 0
-        ? (error.affectedProtectedPaths ?? evidence.changed_files).map(normalizePath).sort()
+    const blockingChangedFiles = error.affectedProtectedPaths ?? evidence.changed_files;
+    const affectedProtectedPaths = traversalError ? [traversalError.path] : blockingChangedFiles.length > 0
+        ? blockingChangedFiles.map(normalizePath).sort()
         : plannedChangedFiles.filter((entry) => testPathPrefix(entry, getProtectedControlPlaneRoots(repoRoot))).sort();
     const requestedEntry = {
         taskId,

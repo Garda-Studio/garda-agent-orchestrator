@@ -24,9 +24,11 @@ import { runFullSuiteValidationCommand } from '../../../../../../src/cli/command
 import {
     OPTIONAL_QUALITY_CHECKS_BASELINE_VERSION,
     buildDefaultOptionalQualityChecksConfig,
+    normalizeOptionalQualityCheckChangedFileRegexes,
     mergeOptionalQualityChecksWithBaseline,
     normalizeOptionalQualityChecksConfig
 } from '../../../../../../src/core/optional-quality-checks';
+import { mergeWorkflowConfigWithTemplate } from '../../../../../../src/core/workflow-config';
 import { UNCONFIGURED_COMPILE_GATE_COMMAND } from '../../../../../../src/core/constants';
 import { runCompletionGate } from '../../../../../../src/gates/completion';
 import { resolveNextStep } from '../../../../../../src/gates/next-step/next-step';
@@ -1054,9 +1056,9 @@ describe('cli/commands/gates — workflow-config protected control-plane', () =>
             while (!fs.existsSync(path.join(dir, 'tests', 'node', 'fixtures', 'optional-quality-archived'))) dir = path.dirname(dir);
             return path.join(dir, 'tests', 'node', 'fixtures', 'optional-quality-archived');
         })();
-        // Bytes copied from git: v1.2.0, v1.4.3 (also v1.3.0 and v1.4.2), the 1.4.4 candidate 701962eb and 14b36f93.
+        // Bytes copied from git: v1.2.0, v1.4.3 (also v1.3.0 and v1.4.2), the 1.4.4 candidate 701962eb and the 1.4.4 line at a81df16a.
         const archived = fs.readdirSync(fixtureRoot).filter(name => name.endsWith('.json')).sort();
-        assert.deepEqual(archived, ['1.4.4-candidate-701962eb.json', '2.0-14b36f93.json', 'v1.2.0.json', 'v1.4.3.json']);
+        assert.deepEqual(archived, ['1.4.4-a81df16a.json', '1.4.4-candidate-701962eb.json', 'v1.2.0.json', 'v1.4.3.json']);
         try {
             writeIgnoredRuntimePolicy(repoRoot, { ignoreBundle: true });
             writeBaselineAgentEntrypoint(repoRoot);
@@ -1078,12 +1080,38 @@ describe('cli/commands/gates — workflow-config protected control-plane', () =>
                 assert.equal(compatible({ ...withoutCadence, review_failure_cadence_interval: 3 }), true, `${name} with cadence`);
                 assert.equal(compatible({ ...withoutCadence, review_failure_cadence_interval: 4 }), false, `${name} other cadence`);
 
+                // An installed config holds the lists the real merge wrote (deduplicated, sorted), not the template order.
+                const merged = mergeWorkflowConfigWithTemplate({ ...config, optional_quality_checks: block } as never, null)
+                    .optional_quality_checks as { rules: Array<Record<string, unknown>> };
+                const materialized = {
+                    ...withoutCadence,
+                    review_failure_cadence_interval: 3,
+                    rules: (block.rules as Array<Record<string, unknown>>).map(rule => {
+                        const mergedRule = merged.rules.find(entry => entry.id === rule.id);
+                        const next = { ...rule };
+                        for (const key of ['included_changed_file_regexes', 'included_scope_categories', 'excluded_scope_categories']) {
+                            if (!Array.isArray(rule[key])) continue;
+                            // The current merge also swaps in lists the current baseline changed; those it did not touch are real output.
+                            const sameLists = Array.isArray(mergedRule?.[key])
+                                && [...(mergedRule[key] as string[])].sort().join('|') === [...(rule[key] as string[])].sort().join('|');
+                            next[key] = sameLists ? mergedRule?.[key]
+                                : normalizeOptionalQualityCheckChangedFileRegexes(rule[key]);
+                        }
+                        return next;
+                    })
+                };
+                if (name !== 'v1.2.0.json') {
+                    assert.notDeepEqual(materialized.rules, block.rules, `${name} materialization reorders a list`);
+                }
+                assert.equal(compatible(materialized), true, `${name} materialized`);
+                assert.equal(compatible({ ...materialized, review_failure_cadence_interval: undefined }), true, `${name} materialized without cadence`);
+
                 // A single changed prompt or version label is a custom config.
                 const rules = (block.rules as Array<Record<string, unknown>>).map((rule, index) =>
                     index === 0 ? { ...rule, prompt: `${String(rule.prompt)} Also check naming.` } : rule);
                 assert.equal(compatible({ ...block, rules }), false, `${name} custom prompt`);
-                // Relabelling the 2.0 block with the current version yields the current default itself.
-                if (name !== '2.0-14b36f93.json') {
+                // Relabelling the a81df16a block with the current version yields the current default itself.
+                if (name !== '1.4.4-a81df16a.json') {
                     assert.equal(compatible({ ...block, baseline_version: OPTIONAL_QUALITY_CHECKS_BASELINE_VERSION }), false, `${name} relabelled`);
                 }
 

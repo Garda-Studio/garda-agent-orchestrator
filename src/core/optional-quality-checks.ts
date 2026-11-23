@@ -419,17 +419,35 @@ export function getBaselineOptionalQualityCheckRule(ruleId: string): OptionalQua
 
 
 /**
- * SHA-256 of the canonical (key-sorted, cadence key removed) optional_quality_checks block of each default that a
- * release or release candidate really shipped, taken from the archived template bytes: v1.2.0, v1.3.0 through v1.4.3
- * (identical), the 1.4.4 candidate 701962eb and the 2.0 line at 14b36f93. A config holding exactly one of them is a
- * known earlier default, not a custom config; its older baseline_version routes it through the update migration.
+ * SHA-256 of the canonical optional_quality_checks block of each default that a release or release candidate really
+ * shipped, taken from the archived template bytes: v1.2.0, v1.3.0 through v1.4.3 (identical), the 1.4.4 candidate
+ * 701962eb and the 1.4.4 line at a81df16a before the baseline bump. Canonical means key-sorted, cadence key removed
+ * and each rule's scope category and changed-file regex lists deduplicated and sorted, as the runtime normalization
+ * writes them into an installed (materialized) config. A config holding exactly one of them is a known earlier
+ * default, not a custom config; its older baseline_version routes it through the update migration.
  */
 const ARCHIVED_SHIPPED_OPTIONAL_QUALITY_CHECKS_SHA256 = Object.freeze(new Set([
     '02593b34f271108963b0644f1b6656f3d8f812fa7268795494e19951d0b59c07',
-    '843dec2905079c13f129d600d157406f9ec548a7785ce5d066cdee6f0546f584',
-    'd9eb576331833692d37772b019d14c213971e984d141010ad175c2c5afd1d4a1',
-    'f2328aa882f6939feedd31eb11a923740c41e4587e89868312ad4b6da502b310'
+    '7d53717bbe6386da073889170e9efd27ca1d23a6a3119ab21a443b4c4bbd2ce6',
+    '004d0365c270b6a907481ea0e6594aa4e3fd1491563b4d9ff3c7434b22d8b70f',
+    '2398f07a451c80c2f19933b9bb3bb90690189235cf4c3c4026b8d01d3e4d2443'
 ]));
+
+/** The scope and regex lists of every rule, deduplicated and sorted exactly as the runtime normalization writes them. */
+function normalizeArchivedComparisonRules(rules: unknown): unknown {
+    if (!Array.isArray(rules)) return rules;
+    return rules.map((rule) => {
+        if (!isPlainObject(rule)) return rule;
+        const next: Record<string, unknown> = { ...rule };
+        for (const key of ['included_scope_categories', 'excluded_scope_categories']) {
+            if (Array.isArray(next[key])) next[key] = normalizeOptionalQualityCheckScopeCategories(next[key]);
+        }
+        if (Array.isArray(next.included_changed_file_regexes)) {
+            next.included_changed_file_regexes = normalizeOptionalQualityCheckChangedFileRegexes(next.included_changed_file_regexes);
+        }
+        return next;
+    });
+}
 
 function canonicalJson(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(canonicalJson);
@@ -439,10 +457,11 @@ function canonicalJson(value: unknown): unknown {
     return value;
 }
 
-/** Exact match against an archived shipped block. The cadence key is absent in old releases and 3 in newer ones. */
+/** Match against an archived shipped block, as shipped or as materialized in an installed config. The cadence key is absent in old releases and 3 in newer ones. */
 export function isArchivedShippedOptionalQualityChecksDefault(input: unknown): boolean {
     if (!isPlainObject(input)) return false;
-    const { review_failure_cadence_interval: cadence, ...rest } = input;
+    const { review_failure_cadence_interval: cadence, ...raw } = input;
+    const rest = { ...raw, rules: normalizeArchivedComparisonRules(raw.rules) };
     if (cadence !== undefined && cadence !== DEFAULT_OPTIONAL_QUALITY_CHECKS_REVIEW_FAILURE_CADENCE_INTERVAL) return false;
     return ARCHIVED_SHIPPED_OPTIONAL_QUALITY_CHECKS_SHA256.has(
         createHash('sha256').update(JSON.stringify(canonicalJson(rest))).digest('hex')
