@@ -50,6 +50,35 @@ function pushUniqueFailure(failing: string[], seen: Set<string>, line: string): 
     failing.push(normalized);
 }
 
+/**
+ * A TAP `not ok` for a suite or a test whose only failure is its subtests carries `failureType: 'subtestsFailed'` in
+ * its YAML block. Its failed leaves are listed on their own, so the aggregate is not a separate failure.
+ */
+function isTapSubtestsFailedAggregate(lines: readonly string[], notOkIndex: number): boolean {
+    const opening = lines[notOkIndex + 1] ?? '';
+    if (opening.trim() !== '---') {
+        return false;
+    }
+    const keyIndent = opening.length - opening.trimStart().length;
+    for (let index = notOkIndex + 2; index < lines.length; index += 1) {
+        const line = lines[index];
+        const trimmed = line.trim();
+        if (!trimmed) {
+            continue;
+        }
+        const indent = line.length - line.trimStart().length;
+        // A block ends at its terminator, or when the next test line (or any line left of the keys) appears first.
+        // A truncated block must not reach a later test's keys, and deeper multi-line error text is no key.
+        if (indent < keyIndent || (indent === keyIndent && (trimmed === '...' || /^(?:not )?ok\b|^# Subtest:/u.test(trimmed)))) {
+            return false;
+        }
+        if (indent === keyIndent && /^failureType: ['"]?subtestsFailed['"]?$/u.test(trimmed)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 export function extractFailingNodeTestLines(content: string): string[] {
     const lines = content.split(/\r?\n/u);
     const failing: string[] = [];
@@ -57,7 +86,7 @@ export function extractFailingNodeTestLines(content: string): string[] {
     let inFailingSection = false;
     let pendingTapSubtest: string | null = null;
 
-    for (const line of lines) {
+    for (const [lineIndex, line] of lines.entries()) {
         const trimmed = line.trim();
         const subtestMatch = trimmed.match(/^# Subtest: (.+)$/u);
         if (subtestMatch) {
@@ -67,6 +96,10 @@ export function extractFailingNodeTestLines(content: string): string[] {
 
         const notOkMatch = trimmed.match(/^not ok(?: \d+)?(?: - (.+))?$/u);
         if (notOkMatch) {
+            if (isTapSubtestsFailedAggregate(lines, lineIndex)) {
+                pendingTapSubtest = null;
+                continue;
+            }
             const testName = (notOkMatch[1] || pendingTapSubtest || trimmed).trim();
             pushUniqueFailure(failing, seen, `not ok - ${testName}`);
             pendingTapSubtest = null;

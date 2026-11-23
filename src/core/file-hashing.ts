@@ -7,7 +7,7 @@ import { statFileIdentitySync } from './file-stat';
 
 const FILE_HASH_BUFFER_BYTES = 64 * 1024;
 
-function sameFileIdentity(left: fs.BigIntStats, right: fs.BigIntStats): boolean {
+function sameHashedFileIdentity(left: fs.BigIntStats, right: fs.BigIntStats): boolean {
     return left.dev === right.dev
         && left.ino === right.ino
         && left.mode === right.mode
@@ -60,7 +60,7 @@ export function fileSha256(filePath: string, expectedStat?: fs.Stats): string | 
 
         descriptor = fs.openSync(filePath, 'r');
         const descriptorBefore = fs.fstatSync(descriptor, { bigint: true });
-        if (!descriptorBefore.isFile() || !sameFileIdentity(pathBefore, descriptorBefore)) return null;
+        if (!descriptorBefore.isFile() || !sameHashedFileIdentity(pathBefore, descriptorBefore)) return null;
 
         const digest = crypto.createHash('sha256');
         const buffer = Buffer.allocUnsafe(FILE_HASH_BUFFER_BYTES);
@@ -76,8 +76,8 @@ export function fileSha256(filePath: string, expectedStat?: fs.Stats): string | 
         const pathAfter = statFileIdentitySync(filePath, { bigint: true });
         if (
             totalBytesRead !== descriptorBefore.size
-            || !sameFileIdentity(descriptorBefore, descriptorAfter)
-            || !sameFileIdentity(descriptorAfter, pathAfter)
+            || !sameHashedFileIdentity(descriptorBefore, descriptorAfter)
+            || !sameHashedFileIdentity(descriptorAfter, pathAfter)
         ) {
             return null;
         }

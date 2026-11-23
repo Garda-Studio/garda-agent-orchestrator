@@ -175,6 +175,9 @@
 - New installations enable daily cleanup of eligible retained evidence. Existing preview preferences are preserved; scratch and retired WIP removal use separate previews and confirmations.
 - Manual CI and release validation check the selected commit. Packaging checks and shipped guides better match the supported workflows.
 - Additional fixes improve locking, report freshness, configuration validation and cross-platform test reliability.
+- Task-mode entry lists only blocking protected drift. A compatible workflow config admitted at entry is no longer named as drift to approve, and once the operator restores the other drifted files `next-step` offers the plain entry again instead of repeating the orchestrator-work approval. The raw drift list (`manifest_changed_files`) and snapshot hash stay recorded for audit, the repair reason names the admitted config the repair also trusts, and a restored route says when only compatible config remains drifted.
+- The optional quality-checks baseline version advances to `2026-11-22.t409` because ordinary `scripts/` files no longer activate the ops rules. A config that still holds the exact block of an earlier release (v1.2.0, v1.3.0 through v1.4.3, the 1.4.4 candidate or the previous 1.4.4 default, with or without the cadence key) is recognised as that default, stays compatible at task entry and is refreshed by update, including its ops regexes; a custom config keeps its handling.
+- The shard failure summary lists failed TAP leaves only; suite aggregates reporting `subtestsFailed` are no longer listed as separate failures. The aggregate check stops at the block end or the next test line and reads `failureType` only at key indentation, so a truncated block or quoted error text cannot hide a leaf.
 
 ## 1.4.3
 

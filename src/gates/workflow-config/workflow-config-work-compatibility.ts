@@ -9,6 +9,7 @@ import {
     isExactLegacyProjectMemoryGeneratedDefault,
     normalizeFullSuiteValidationPlacement
 } from '../../core/workflow-config';
+import { isArchivedShippedOptionalQualityChecksDefault } from '../../core/optional-quality-checks';
 import { toPlainRecord } from '../shared/helpers';
 import {
     COMPATIBILITY_ALLOWED_TOP_LEVEL_KEY_SETS,
@@ -46,8 +47,13 @@ import {
 } from './workflow-config-work-compatibility-primitives';
 
 function isExactDefaultOptionalQualityChecksCompatibilityBaseline(input: unknown): boolean {
+    return matchesOptionalQualityChecksDefault(input,
+        SAFE_WORKFLOW_CONFIG_COMPATIBILITY_BASELINE.optional_quality_checks as unknown as Record<string, unknown>)
+        || isArchivedShippedOptionalQualityChecksDefault(input);
+}
+
+function matchesOptionalQualityChecksDefault(input: unknown, defaultOptionalQualityChecks: Record<string, unknown>): boolean {
     const optionalQualityChecks = toPlainRecord(input);
-    const defaultOptionalQualityChecks = SAFE_WORKFLOW_CONFIG_COMPATIBILITY_BASELINE.optional_quality_checks as unknown as Record<string, unknown>;
     const rules = optionalQualityChecks && Array.isArray(optionalQualityChecks.rules)
         ? optionalQualityChecks.rules
         : null;

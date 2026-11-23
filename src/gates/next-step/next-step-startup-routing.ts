@@ -10,6 +10,8 @@ import { formatProviderIdList } from '../../core/provider-registry';
 import { inspectTaskEventFile, readTaskTimelineJsonlEntries } from '../../gate-runtime/task-events';
 import { normalizePath } from '../shared/helpers';
 import { evaluateProtectedControlPlaneManifest, readProtectedControlPlaneManifestEnvelope } from '../protected-control-plane/protected-control-plane';
+import { blockingProtectedManifestChangedFiles } from '../protected-control-plane/protected-manifest-guard';
+import { getWorkflowConfigPreTaskBaselineState } from '../workflow-config/workflow-config-work-baseline';
 import { getTaskModeEvidence, getTaskModeEvidenceViolations } from '../task-mode/task-mode-evidence';
 import type {
     NextStepCommand,
@@ -161,11 +163,17 @@ export function readTaskModeProtectedManifestRecoveryRoute(
     if (!freshEntryCommand) return null;
     if (failure.requires_orchestrator_approval === true && failure.manifest_status === 'DRIFT') {
         const current = evaluateProtectedControlPlaneManifest(repoRoot, null, { readOnly: true, strict: true });
-        if (current.status === 'MATCH') {
+        // Compatible workflow config admitted at entry stays admitted here, bound to the observed bytes.
+        const blocking = current.status === 'DRIFT' && !current.traversal_error
+            ? blockingProtectedManifestChangedFiles(current, (file, sha256) =>
+                getWorkflowConfigPreTaskBaselineState(repoRoot, { [file]: sha256 }).compatibility_baseline_files.includes(file))
+            : null;
+        if (current.status === 'MATCH' || blocking?.length === 0) {
             return {
                 kind: 'restored', command: freshEntryCommand,
                 boundary: requestedEntry.orchestratorWork === true || requestedEntry.workflowConfigWork === true ? 'operator' : 'agent',
-                reason: 'The protected tree matches the trusted baseline again.'
+                reason: current.status === 'MATCH' ? 'The protected tree matches the trusted baseline again.'
+                    : 'Only compatible workflow config remains drifted; it is admitted at entry.'
             };
         }
         if (current.traversal_error) return protectedTraversalRetry(cliPrefix, freshEntryCommand, current.traversal_error);
@@ -174,7 +182,7 @@ export function readTaskModeProtectedManifestRecoveryRoute(
         return {
             kind: 'approval', command, entryAfterRestore: freshEntryCommand,
             reason: 'Task-mode entry detected protected control-plane drift in '
-                + readPathList(failure.affected_protected_paths).join(', ')
+                + (blocking?.length ? blocking : readPathList(failure.affected_protected_paths)).join(', ')
                 + '. Ask the operator whether this drift belongs to the task. With approval, use the orchestrator-work entry and the fresh confirmation time. '
                 + 'If the operator declines, restore the drifted files or refresh the trusted baseline with setup/update/reinit for trusted baseline drift, '
                 + 'then run the ordinary entry command.'
@@ -208,9 +216,10 @@ export function readTaskModeProtectedManifestRecoveryRoute(
         return { kind: 'recovered', reason: 'Confirmed protected-manifest recovery is recorded; retry task-mode entry with fresh authorization.', command: freshEntryCommand };
     }
     const affected = readPathList(failure.affected_protected_paths);
+    const admitted = readPathList(failure.manifest_changed_files).filter(file => !affected.includes(file));
     return {
         kind: 'repair',
-        reason: `Task-mode entry failed because protected manifest status is ${String(failure.manifest_status || 'unknown')}. Failure reason: ${formatFailureReason(failure.reason)}. Manifest: ${String(failure.manifest_path || 'unknown')}. Affected paths: ${affected.join(', ') || 'unavailable'}. Inspect read-only with: ${String(failure.inspection_command || '')}. Explicit operator confirmation is required before mutation.`,
+        reason: `Task-mode entry failed because protected manifest status is ${String(failure.manifest_status || 'unknown')}. Failure reason: ${formatFailureReason(failure.reason)}. Manifest: ${String(failure.manifest_path || 'unknown')}. Affected paths: ${affected.join(', ') || 'unavailable'}. ${admitted.length > 0 ? `The repair also trusts the compatible workflow config admitted at entry: ${admitted.join(', ')}. ` : ''}Inspect read-only with: ${String(failure.inspection_command || '')}. Explicit operator confirmation is required before mutation.`,
         command: `${cliPrefix} gate recover-task-mode-protected-manifest --task-id ${quoteCommandValue(taskId)} --inspected-protected-snapshot-sha256 ${quoteCommandValue(snapshotSha256)} --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>" --repo-root "."`
     };
 }

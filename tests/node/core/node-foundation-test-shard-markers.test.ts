@@ -162,3 +162,56 @@ test('node foundation shard log analysis parses TAP reporter summaries and not o
     ));
     assert.ok(diagnostics.some((line) => line.includes('NODE_FOUNDATION_TEST_SHARD_FAILURE_TAIL 1/1 not ok 412')));
 });
+
+test('node foundation shard log analysis lists failed TAP leaves without their aggregate suites', () => {
+    const yaml = (indent: string, type: string, failureType: string, error: string) => [
+        `${indent}  ---`, `${indent}  duration_ms: 0.2`, `${indent}  type: '${type}'`,
+        `${indent}  failureType: '${failureType}'`, `${indent}  error: '${error}'`, `${indent}  ...`
+    ];
+    const logContent = [
+        '# Subtest: suite A',
+        '    # Subtest: leaf one',
+        '    not ok 1 - leaf one',
+        ...yaml('    ', 'test', 'testCodeFailure', 'boom1'),
+        '    # Subtest: inner',
+        '        # Subtest: deep',
+        '        not ok 1 - deep',
+        ...yaml('        ', 'test', 'testCodeFailure', 'boom2'),
+        '    not ok 3 - inner',
+        ...yaml('    ', 'suite', 'subtestsFailed', '1 subtest failed'),
+        'not ok 1 - suite A',
+        ...yaml('', 'suite', 'subtestsFailed', '2 subtests failed'),
+        '# tests 3',
+        '# fail 2'
+    ].join('\n');
+
+    assert.deepEqual(extractFailingNodeTestLines(logContent), ['not ok - leaf one', 'not ok - deep']);
+    const failureLines = buildNodeFoundationShardFailureDiagnostics({
+        shardLabel: '1/1', exitCode: 1, logPath: 'shard.log', logContent
+    }).filter((line) => line.includes('SHARD_FAILURE_TEST '));
+    assert.equal(failureLines.length, 2);
+});
+
+test('a truncated TAP block or error text mentioning subtestsFailed cannot hide a failed leaf', () => {
+    const truncated = [
+        'not ok 1 - leaf cut off',
+        '  ---',
+        '  duration_ms: 0.2',
+        'not ok 2 - suite B',
+        '  ---',
+        "  failureType: 'subtestsFailed'",
+        '  ...'
+    ].join('\n');
+    // The first block never terminates: the aggregate keys that follow belong to the next test, not to this leaf.
+    assert.deepEqual(extractFailingNodeTestLines(truncated), ['not ok - leaf cut off']);
+
+    const quoted = [
+        'not ok 1 - leaf with quoted text',
+        '  ---',
+        '  failureType: \'testCodeFailure\'',
+        '  error: |-',
+        "    failureType: 'subtestsFailed'",
+        '  ...'
+    ].join('\n');
+    assert.deepEqual(extractFailingNodeTestLines(quoted), ['not ok - leaf with quoted text']);
+});

@@ -127,8 +127,8 @@ export function recordTaskModeProtectedManifestFailure(
     const attemptId = randomUUID();
     const attemptArtifactPath = reviewsPath(repoRoot, taskId, `-task-mode-entry-failure-${attemptId}.json`);
     const plannedChangedFiles = stringList(options.plannedChangedFiles);
-    const affectedProtectedPaths = traversalError ? [traversalError.path] : evidence.changed_files.length > 0
-        ? evidence.changed_files.map(normalizePath).sort()
+    const affectedProtectedPaths = traversalError ? [traversalError.path] : (error.affectedProtectedPaths ?? evidence.changed_files).length > 0
+        ? (error.affectedProtectedPaths ?? evidence.changed_files).map(normalizePath).sort()
         : plannedChangedFiles.filter((entry) => testPathPrefix(entry, getProtectedControlPlaneRoots(repoRoot))).sort();
     const requestedEntry = {
         taskId,
@@ -161,6 +161,8 @@ export function recordTaskModeProtectedManifestFailure(
         manifest_path: normalizePath(evidence.manifest_path),
         observed_protected_snapshot_sha256: observedProtectedSnapshotSha256,
         affected_protected_paths: affectedProtectedPaths,
+        // Raw drift evidence for audit: includes compatible workflow config admitted at entry.
+        manifest_changed_files: evidence.changed_files.map(normalizePath).sort(),
         reason,
         inspection_command: `${buildGateCommandPrefix(repoRoot)} repair inspect --target-root "."`,
         requested_entry: requestedEntry
@@ -176,6 +178,7 @@ export function recordTaskModeProtectedManifestFailure(
             ...(error.requiresOrchestratorApproval ? { requires_orchestrator_approval: true } : {}),
             ...(traversalError ? { traversal_error: traversalError } : {}),
             manifest_path: artifact.manifest_path, affected_protected_paths: artifact.affected_protected_paths,
+            manifest_changed_files: artifact.manifest_changed_files,
             observed_protected_snapshot_sha256: observedProtectedSnapshotSha256,
             requested_entry: requestedEntry, reason, inspection_command: artifact.inspection_command
         });

@@ -79,7 +79,7 @@
   },
   "optional_quality_checks": {
     "enabled": true,
-    "baseline_version": "2026-07-21.t969",
+    "baseline_version": "2026-11-22.t409",
     "review_failure_cadence_interval": 3,
     "rules": [
       {

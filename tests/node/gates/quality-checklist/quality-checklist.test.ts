@@ -2616,7 +2616,7 @@ describe('quality-checklist gate', () => {
             const diagnostic = String(artifact.violations[0] || '');
 
             assert.equal(artifact.status, 'CONFIG_ERROR');
-            assert.match(diagnostic, /baseline_version '2026-06-26\.t843' differs from shipped '2026-07-21\.t969'/u);
+            assert.match(diagnostic, /baseline_version '2026-06-26\.t843' differs from shipped '2026-11-22\.t409'/u);
             assert.match(diagnostic, /classifier_intent_edge_cases/u);
             assert.match(diagnostic, /custom_garda_classifier_intent_edge_cases/u);
             assert.match(diagnostic, /Canonical enabled quality-check rule ids/u);

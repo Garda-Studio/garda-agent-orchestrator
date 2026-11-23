@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { cloneJsonValue, isPlainObject } from './config-merge';
 import {
     LEGACY_TRUST_BOUNDARY_ANALYSIS_RULE_PROMPT,
@@ -48,7 +49,7 @@ export interface OptionalQualityChecksRuleSetDiagnostics {
 }
 
 export const OPTIONAL_QUALITY_CHECKS_ENABLED_NOTICE = 'Optional quality checks are enabled. Review their settings in the Garda UI before starting.';
-export const OPTIONAL_QUALITY_CHECKS_BASELINE_VERSION = '2026-07-21.t969';
+export const OPTIONAL_QUALITY_CHECKS_BASELINE_VERSION = '2026-11-22.t409';
 export const DEFAULT_OPTIONAL_QUALITY_CHECKS_REVIEW_FAILURE_CADENCE_INTERVAL = 3;
 export const MAX_OPTIONAL_QUALITY_CHECKS_REVIEW_FAILURE_CADENCE_INTERVAL = 100;
 export const OPTIONAL_QUALITY_CHECKS_REVIEW_FAILURE_CADENCE_INTERVAL_KEY = 'review_failure_cadence_interval';
@@ -61,6 +62,13 @@ const OPS_SHELL_CHANGED_FILE_REGEXES = Object.freeze([
     '(^|/)(?:[^/]*[._-])?(?:deploy|deployment|backup|restore|ops)(?:[._-][^/]*)?\\.(?:sh|bash|zsh|ps1|cmd|bat|js|mjs|cjs|ts|tsx|py|ya?ml|json|conf)$',
     '(^|/)\\.github/workflows/.*(?:deploy|deployment|backup|restore|release|ops).*\\.ya?ml$'
 ] as const);
+
+const PRIOR_SHIPPED_OPS_SCRIPTS_CHANGED_FILE_REGEX = '(^|/)(?:scripts|ops|operations|bin|tools|ci|deploy|deployment|backup|restore)(?:/|$).+\\.(?:sh|bash|zsh|ps1|cmd|bat|js|mjs|cjs|ts|tsx|py|ya?ml|json|conf)$';
+
+// The ops regexes of the earlier shipped defaults (up to 2026-07-21.t969): ordinary scripts/ files were ops before 2026-11-22.t409.
+const PRIOR_SHIPPED_OPS_SHELL_CHANGED_FILE_REGEXES: readonly string[] = Object.freeze(
+    OPS_SHELL_CHANGED_FILE_REGEXES.map((entry, index) => index === 1 ? PRIOR_SHIPPED_OPS_SCRIPTS_CHANGED_FILE_REGEX : entry)
+);
 
 export const LEGACY_OPTIONAL_QUALITY_CHECK_RULES: readonly OptionalQualityCheckRule[] = Object.freeze([
     Object.freeze({
@@ -345,9 +353,20 @@ export function isOptionalQualityCheckRuleActiveForScope(
         && getOptionalQualityCheckRuleScopeSkipReason(rule, scopeCategory, changedFiles) === null;
 }
 
+/** Scope filters are project-owned, except an ops list that is exactly the prior shipped default: that one is refreshed. */
+function isPriorShippedOpsRegexList(rule: OptionalQualityCheckRule, value: unknown): boolean {
+    if (!OPS_SHELL_OPTIONAL_QUALITY_CHECK_RULES.some((opsRule) => opsRule.id === rule.id)) {
+        return false;
+    }
+    const installed = normalizeOptionalQualityCheckChangedFileRegexes(value);
+    const prior = normalizeOptionalQualityCheckChangedFileRegexes(PRIOR_SHIPPED_OPS_SHELL_CHANGED_FILE_REGEXES);
+    return installed.length === prior.length && installed.every((entry, index) => entry === prior[index]);
+}
+
 function applyRuleScopeFilters(
     rule: OptionalQualityCheckRule,
-    source: Record<string, unknown>
+    source: Record<string, unknown>,
+    refreshPriorShippedDefaults = false
 ): OptionalQualityCheckRule {
     let normalizedRule = rule;
     if (hasOwn(source, 'included_scope_categories')) {
@@ -356,7 +375,8 @@ function applyRuleScopeFilters(
             included_scope_categories: normalizeOptionalQualityCheckScopeCategories(source.included_scope_categories)
         };
     }
-    if (hasOwn(source, 'included_changed_file_regexes')) {
+    if (hasOwn(source, 'included_changed_file_regexes')
+        && !(refreshPriorShippedDefaults && isPriorShippedOpsRegexList(rule, source.included_changed_file_regexes))) {
         normalizedRule = {
             ...normalizedRule,
             included_changed_file_regexes: normalizeOptionalQualityCheckChangedFileRegexes(source.included_changed_file_regexes)
@@ -395,6 +415,38 @@ export function isBaselineOptionalQualityCheckRuleId(ruleId: string): boolean {
 export function getBaselineOptionalQualityCheckRule(ruleId: string): OptionalQualityCheckRule | null {
     const baselineRule = getOptionalQualityCheckBaselineRuleById(ruleId);
     return baselineRule ? cloneJsonValue(baselineRule) as OptionalQualityCheckRule : null;
+}
+
+
+/**
+ * SHA-256 of the canonical (key-sorted, cadence key removed) optional_quality_checks block of each default that a
+ * release or release candidate really shipped, taken from the archived template bytes: v1.2.0, v1.3.0 through v1.4.3
+ * (identical), the 1.4.4 candidate 701962eb and the 2.0 line at 14b36f93. A config holding exactly one of them is a
+ * known earlier default, not a custom config; its older baseline_version routes it through the update migration.
+ */
+const ARCHIVED_SHIPPED_OPTIONAL_QUALITY_CHECKS_SHA256 = Object.freeze(new Set([
+    '02593b34f271108963b0644f1b6656f3d8f812fa7268795494e19951d0b59c07',
+    '843dec2905079c13f129d600d157406f9ec548a7785ce5d066cdee6f0546f584',
+    'd9eb576331833692d37772b019d14c213971e984d141010ad175c2c5afd1d4a1',
+    'f2328aa882f6939feedd31eb11a923740c41e4587e89868312ad4b6da502b310'
+]));
+
+function canonicalJson(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(canonicalJson);
+    if (isPlainObject(value)) {
+        return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalJson(value[key])]));
+    }
+    return value;
+}
+
+/** Exact match against an archived shipped block. The cadence key is absent in old releases and 3 in newer ones. */
+export function isArchivedShippedOptionalQualityChecksDefault(input: unknown): boolean {
+    if (!isPlainObject(input)) return false;
+    const { review_failure_cadence_interval: cadence, ...rest } = input;
+    if (cadence !== undefined && cadence !== DEFAULT_OPTIONAL_QUALITY_CHECKS_REVIEW_FAILURE_CADENCE_INTERVAL) return false;
+    return ARCHIVED_SHIPPED_OPTIONAL_QUALITY_CHECKS_SHA256.has(
+        createHash('sha256').update(JSON.stringify(canonicalJson(rest))).digest('hex')
+    );
 }
 
 export function buildDefaultOptionalQualityChecksConfig(): OptionalQualityChecksConfig {
@@ -556,7 +608,7 @@ function mergeOptionalQualityCheckRulesWithBaseline(
                             ? TRUST_BOUNDARY_ANALYSIS_RULE_PROMPT : existingRule.prompt,
                         enabled: existingRule.enabled !== false
                     };
-                mergedRules.push(applyRuleScopeFilters(preservedRule, existingRule));
+                mergedRules.push(applyRuleScopeFilters(preservedRule, existingRule, staleBaselineVersion));
                 mergedRuleIds.add(existingRule.id);
             }
             continue;

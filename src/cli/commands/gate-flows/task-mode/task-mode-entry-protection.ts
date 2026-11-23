@@ -30,7 +30,9 @@ import type { ProtectedControlPlaneManifestEvidence } from '../../../../core/pro
 
 export class TaskModeProtectedManifestEntryError extends Error {
     constructor(message: string, readonly evidence?: ProtectedControlPlaneManifestEvidence,
-        readonly requiresOrchestratorApproval = false) {
+        readonly requiresOrchestratorApproval = false,
+        /** Blocking drift only: compatible workflow config admitted at entry is excluded; the evidence stays raw for audit. */
+        readonly affectedProtectedPaths?: readonly string[]) {
         super(message);
         this.name = 'TaskModeProtectedManifestEntryError';
     }
@@ -351,16 +353,17 @@ export function assertTaskModeProtectedEntryAllowed(input: AssertTaskModeProtect
                 manifestEntry.evidence);
         }
         if (selfGuard && !manifestEntry.invalid) throw new TaskModeProtectedManifestEntryError(
-            buildGardaSelfGuardDenialMessage(manifestEntry.changedFiles), manifestEntry.evidence);
+            buildGardaSelfGuardDenialMessage(manifestEntry.changedFiles), manifestEntry.evidence, false, manifestEntry.changedFiles);
         throw new TaskModeProtectedManifestEntryError(
             `Trusted protected control-plane manifest is ${manifestEntry.invalid ? 'invalid' : 'drifted'} before task-mode entry. `
             + 'Inspect with doctor and have the operator verify the protected files before guarded repair: '
-            + buildProtectedManifestRepairCommand(repoRoot), manifestEntry.evidence);
+            + buildProtectedManifestRepairCommand(repoRoot), manifestEntry.evidence, false,
+            manifestEntry.invalid ? undefined : manifestEntry.changedFiles);
     }
     if (manifestEntry?.kind === 'approval') {
         const command = buildOrchestratorWorkHandoffCommand(repoRoot, taskId, options, plannedChangedFiles, workflowConfigWork);
         throw new TaskModeProtectedManifestEntryError(`Protected control-plane manifest drift before task-mode entry: ${manifestEntry.changedFiles.join(', ')}. `
-            + 'Ask the operator to confirm orchestrator work. After approval, run: ' + command, manifestEntry.evidence, true);
+            + 'Ask the operator to confirm orchestrator work. After approval, run: ' + command, manifestEntry.evidence, true, manifestEntry.changedFiles);
     }
 
     const continuationVerified = isVerifiedProtectedTaskContinuation(input.protectedContinuation, {
