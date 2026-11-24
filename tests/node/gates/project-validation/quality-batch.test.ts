@@ -12,6 +12,7 @@ import { readValidationEvents, withValidationEvidenceBatch,
     type ValidationEvidenceBatch } from '../../../../src/gates/project-validation/attempt-evidence';
 import { activationFixture } from './fixtures/activation-fixture';
 import { ValidationInspectionRaceError } from '../../../../src/core/project-validation-errors';
+import { readInspectionFailureFacts } from '../../../../src/gates/next-step/next-step-quality-checklist-readiness';
 
 // Counter hooks call the real production readers in isolated native Git fixtures.
 const git = require('../../../../src/core/git-helpers') as typeof import('../../../../src/core/git-helpers');
@@ -153,5 +154,19 @@ test('docs-only work does not inherit unrelated recipe case obligations', () => 
         assert.deepEqual(phases?.phases.obligations, []);
         assert.deepEqual(phases?.phases.executions, []);
         assert.equal(phases?.phases.execution, 'OBSERVED');
+    } finally { fixture.cleanup(); }
+});
+
+test('a stable preflight equal to what the recipes froze is not a race: no retry of next-step', async () => {
+    const fixture = await executedFixture();
+    try {
+        const preflightPath = path.resolve(fixture.repoRoot, fixture.preflightPath);
+        const frozen = createHash('sha256').update(fs.readFileSync(preflightPath)).digest('hex');
+        assert.deepEqual(readInspectionFailureFacts(new ValidationInspectionRaceError('Validation quality preflight changed',
+            'preflight', frozen), fixture.repoRoot, fixture.taskId, preflightPath), { source: 'inspection', stop: 'preflight-identity' });
+        // The file differs from what the recipes froze: a real concurrent rewrite, retried once through next-step.
+        const raced = readInspectionFailureFacts(new ValidationInspectionRaceError('Validation quality preflight changed',
+            'preflight', '0'.repeat(64)), fixture.repoRoot, fixture.taskId, preflightPath);
+        assert.equal(raced.source === 'inspection' && raced.retry, 'next-step');
     } finally { fixture.cleanup(); }
 });

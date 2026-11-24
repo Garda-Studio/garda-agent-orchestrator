@@ -14,6 +14,7 @@ export async function handleNextStep(gateArgv: string[]): Promise<void> {
         '--reviews-root': { key: 'reviewsRoot', type: 'string' },
         '--execute-effects': { key: 'executeEffects', type: 'boolean' },
         '--effect-plan-sha256': { key: 'effectPlanSha256', type: 'string' },
+        '--inspection-retry': { key: 'inspectionRetry', type: 'string' },
         '--as-json': { key: 'asJson', type: 'boolean' }
     };
     let notice = '';

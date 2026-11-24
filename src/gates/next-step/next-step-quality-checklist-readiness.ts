@@ -85,25 +85,61 @@ export type NextStepValidationRejectionFacts =
      * `retry`: a typed inspection race and the step that clears it (a fresh next-step inspection when both reads name the
      * classified preflight, otherwise a preflight refresh). Absent: an unknown exception, which the operator resolves.
      */
-    | { source: 'inspection'; retry?: 'next-step' | 'classify-change' }
+    | { source: 'inspection'; retry?: 'next-step' | 'classify-change';
+        /** The value of `--inspection-retry` on the stated retry: the next attempt and the inputs' content witness. */
+        retryToken?: string;
+        /**
+         * Why a typed race is not retried again: the same race on unchanged inputs (`unchanged`), the retry bound spent
+         * (`exhausted`), or a stable preflight equal to what the recipes froze (`preflight-identity`): not a race at all.
+         */
+        stop?: 'unchanged' | 'exhausted' | 'preflight-identity'; attempts?: number }
     | { source: 'phases'; executionKind: 'declared' | 'task-command'; structural: QualityValidationPhases['structural'];
         /** Admitted recipes whose latest execution was rejected; a fresh run of each is the agent's way on. */
         rejectedRecipeIds: string[];
         /** A recipe's evidence was rejected by a typed authority or approval failure: no fresh run fixes that. */
         authorityIssue?: ProjectValidationAuthorityIssue };
 
-/** The typed facts of an exception thrown while reading declared validation; unknown exceptions carry no retry. */
+/** Consecutive fresh inspections a typed race may ask for before the operator decides (T-403: no endless retry). */
+export const VALIDATION_INSPECTION_RETRY_LIMIT = 3;
+
+function readLiveFileSha256(filePath: string): string | null {
+    // A fresh read, outside the invocation memo: the point is to see the bytes as they are now.
+    try { return createHash('sha256').update(fs.readFileSync(filePath)).digest('hex'); } catch { return null; }
+}
+
+/** Content witness of what a validation inspection race compares: the preflight and the native task timeline bytes. */
+function readInspectionRaceWitness(race: string, repoRoot: string, taskId: string, preflightPath: string): string {
+    const timelinePath = path.join(joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events')), `${taskId}.jsonl`);
+    return createHash('sha256').update(JSON.stringify({ schema_version: 1, race,
+        preflight_sha256: readLiveFileSha256(preflightPath), timeline_sha256: readLiveFileSha256(timelinePath) })).digest('hex');
+}
+
+/**
+ * The typed facts of an exception thrown while reading declared validation; unknown exceptions carry no retry. A race is
+ * retried through next-step at most VALIDATION_INSPECTION_RETRY_LIMIT times in a row, and never on unchanged content:
+ * the stated retry carries the attempt and a content witness (`--inspection-retry`), which the next answer compares.
+ */
 export function readInspectionFailureFacts(error: unknown, repoRoot: string, taskId: string,
-    preflightPath: string): NextStepValidationRejectionFacts {
+    preflightPath: string, priorRetry: string | null = null): NextStepValidationRejectionFacts {
     if (error instanceof ProjectValidationAuthorityError) return { source: 'authority', issue: error.issue };
     if (!(error instanceof ValidationInspectionRaceError)) return { source: 'inspection' };
-    if (error.race !== 'preflight') return { source: 'inspection', retry: 'next-step' };
-    // The recipes froze the latest classified preflight; this run read its own. Same file: a concurrent rewrite, which a
-    // fresh inspection reads consistently. Another file: only a refresh at this path makes both reads name one file.
-    try {
-        resolveCurrentNoOpPreflightPath(repoRoot, taskId, preflightPath);
-        return { source: 'inspection', retry: 'next-step' };
-    } catch { return { source: 'inspection', retry: 'classify-change' }; }
+    if (error.race === 'preflight') {
+        // The recipes froze the latest classified preflight; this run read its own. Another file: only a refresh at this
+        // path makes both reads name one file.
+        try { resolveCurrentNoOpPreflightPath(repoRoot, taskId, preflightPath); }
+        catch { return { source: 'inspection', retry: 'classify-change' }; }
+        // Same file, read twice now: stable and equal to what the recipes froze means nothing is changing. This run's own
+        // identity of it differs, so a retry would only repeat the mismatch.
+        const first = readLiveFileSha256(preflightPath);
+        if (first !== null && first === readLiveFileSha256(preflightPath) && first === error.recordedPreflightSha256)
+            return { source: 'inspection', stop: 'preflight-identity' };
+    }
+    const witness = readInspectionRaceWitness(error.race, repoRoot, taskId, preflightPath);
+    const prior = /^(\d{1,3}):([a-f0-9]{64})$/u.exec(String(priorRetry || '').trim());
+    const attempts = prior ? Number(prior[1]) : 0;
+    if (prior?.[2] === witness) return { source: 'inspection', stop: 'unchanged', attempts };
+    if (attempts >= VALIDATION_INSPECTION_RETRY_LIMIT) return { source: 'inspection', stop: 'exhausted', attempts };
+    return { source: 'inspection', retry: 'next-step', retryToken: `${attempts + 1}:${witness}` };
 }
 
 export interface NextStepQualityChecklistReadiness {
@@ -723,6 +759,8 @@ export function readQualityChecklistReadiness(options: {
     workflowConfig: Record<string, unknown> | null;
     inspection?: ValidationEvidenceInspection;
     effects?: NextStepEffectController;
+    /** `--inspection-retry` of this invocation: the bound of a typed validation inspection race. */
+    inspectionRetry?: string | null;
 }): NextStepQualityChecklistReadiness {
     const effects = options.effects ?? createNextStepEffectPlanner();
     const effectOptions = { ...options, effects };
@@ -793,7 +831,8 @@ export function readQualityChecklistReadiness(options: {
             }
         } catch (error) {
             rejection = String(error);
-            rejectionFacts = readInspectionFailureFacts(error, options.repoRoot, options.taskId, options.preflightPath);
+            rejectionFacts = readInspectionFailureFacts(error, options.repoRoot, options.taskId, options.preflightPath,
+                options.inspectionRetry ?? null);
         }
         if (caseSourceViolations?.length) {
             const template = materializePendingQualityChecklistAnswers(effectOptions);

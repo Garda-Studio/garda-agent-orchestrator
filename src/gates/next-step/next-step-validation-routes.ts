@@ -113,13 +113,24 @@ function resolveRejectedValidationRoute(options: {
             + 'the navigator path so both name one classification, then rerun the Navigator.');
         if (route) return route;
     }
-    if (facts?.source === 'inspection' && facts.retry === 'next-step') {
-        // Bounded: the race check compares two reads within one invocation, so stable inputs pass the fresh inspection.
+    if (facts?.source === 'inspection' && facts.stop === 'preflight-identity') return operator('The preflight file is '
+        + 'stable and equal to the classification the declared recipes froze, but this run identified its preflight '
+        + 'differently, so nothing is changing and a retry would repeat the mismatch. Ask the operator to check the preflight '
+        + 'identity or refresh the classification, then rerun the Navigator.');
+    if (facts?.source === 'inspection' && facts.stop === 'unchanged') return operator('The same validation inspection race '
+        + 'repeated on unchanged preflight and timeline content, so it is not a concurrent change and a retry cannot clear '
+        + 'it. Ask the operator to repair the reported evidence, then rerun the Navigator.');
+    if (facts?.source === 'inspection' && facts.stop === 'exhausted') return operator(`Validation inputs kept changing `
+        + `across ${facts.attempts ?? 0} fresh inspections in a row. Ask the operator to stop whatever keeps changing the `
+        + 'preflight, the task timeline or the declared recipe inputs, then rerun the Navigator.');
+    if (facts?.source === 'inspection' && facts.retry === 'next-step' && facts.retryToken) {
+        // Bounded: the stated retry carries the attempt and the inputs' content witness, which the next answer compares.
         return { status: 'BLOCKED', nextGate: VALIDATION_INSPECTION_RETRY_GATE,
             title: 'Retry next-step with a fresh validation inspection.',
             reason: `${rejection} Validation inputs changed while this run inspected them; nothing was accepted. `
                 + 'Wait for running checks or edits to finish, then retry next-step with a fresh inspection.',
-            commands: [buildCommand('Retry next-step', buildNavigatorCommand(options.cliPrefix, options.taskId))] };
+            commands: [buildCommand('Retry next-step', `${buildNavigatorCommand(options.cliPrefix, options.taskId)}`
+                + ` --inspection-retry ${quoteCommandValue(facts.retryToken)}`)] };
     }
     if (facts?.source === 'phases' && facts.executionKind === 'task-command' && facts.structural === 'BOUND')
         return { status: 'BLOCKED', nextGate: 'run-intermediate-command', title: 'Record current execution for the selected cases.',

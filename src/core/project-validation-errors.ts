@@ -24,7 +24,8 @@ export class ProjectValidationAuthorityError extends Error {
 export type ValidationInspectionRace = 'timeline' | 'identities' | 'preflight';
 
 export class ValidationInspectionRaceError extends Error {
-    constructor(message: string, readonly race: ValidationInspectionRace) {
+    /** `preflight` only: the preflight sha256 the recipes froze, so the caller can tell a race from a stable mismatch. */
+    constructor(message: string, readonly race: ValidationInspectionRace, readonly recordedPreflightSha256: string | null = null) {
         super(message);
     }
 }

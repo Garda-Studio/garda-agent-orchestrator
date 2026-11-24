@@ -2934,7 +2934,8 @@ export function resolveNextStepDecisionRoute(
         rulePack,
         taskMode,
         preflightSha256,
-        taskEventsPath
+        taskEventsPath,
+        inspectionRetry
     } = context;
     const navigatorCommand = buildNavigatorCommand(cliPrefix, taskId);
     const markdownWorkingPlan = readOptionalMarkdownWorkingPlan(repoRoot, taskId);
@@ -3092,7 +3093,7 @@ export function resolveNextStepDecisionRoute(
     const inspectQualityChecklist = () => preflight && !parentExecutionSuspended
         ? readQualityChecklistReadiness({
             repoRoot, reviewsRoot, taskId, preflight, preflightPath, preflightSha256,
-            workflowConfig: workflowConfigRecord, inspection: validationInspection, effects
+            workflowConfig: workflowConfigRecord, inspection: validationInspection, effects, inspectionRetry
         }) : null;
     const startupDiagnostic = preflight && taskMode && resolveRulePackStage(rulePack) === 'TASK_ENTRY'
         && isTaskQueueActiveStatus(taskEntry?.status ?? null) && !isGatePassed(summary, 'review-phase')
@@ -6808,6 +6809,7 @@ export function resolveNextStepFromCliOptions(options: {
     positionals?: unknown;
     executeEffects?: unknown;
     effectPlanSha256?: unknown;
+    inspectionRetry?: unknown;
 }, onCloseoutCandidate?: () => void): NextStepResult {
     const repoRoot = path.resolve(String(options.repoRoot || '.'));
     const positionals = Array.isArray(options.positionals)
@@ -6851,7 +6853,8 @@ export function resolveNextStepFromCliOptions(options: {
         repoRoot,
         eventsRoot,
         reviewsRoot,
-        onCloseoutCandidate
+        onCloseoutCandidate,
+        inspectionRetry: String(options.inspectionRetry || '').trim() || null
     };
     const executeEffects = options.executeEffects === true;
     const effectPlanSha256 = String(options.effectPlanSha256 || '').trim();

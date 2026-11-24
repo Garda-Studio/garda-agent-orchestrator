@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { resolveDeclaredValidationDecisionRoute } from '../../../../src/gates/next-step/next-step-validation-routes';
-import { readInspectionFailureFacts, type NextStepQualityChecklistReadiness } from '../../../../src/gates/next-step/next-step-quality-checklist-readiness';
+import { readInspectionFailureFacts, VALIDATION_INSPECTION_RETRY_LIMIT, type NextStepQualityChecklistReadiness } from '../../../../src/gates/next-step/next-step-quality-checklist-readiness';
 import { ProjectValidationAuthorityError, ValidationInspectionRaceError } from '../../../../src/core/project-validation-errors';
 import {
     SAFE_EXIT_LABEL,
@@ -146,9 +146,9 @@ test('rejection text naming Garda errors (user case ids, paths) never selects th
 
 test('a typed inspection race retries next-step with a fresh inspection, or refreshes a preflight the recipes did not freeze', () => {
     const retry = routeWith({ validationRejection: 'Error: Validation timeline or scope changed during batch inspection',
-        validationRejectionFacts: { source: 'inspection', retry: 'next-step' } });
+        validationRejectionFacts: { source: 'inspection', retry: 'next-step', retryToken: '1:' + 'a'.repeat(64) } });
     assert.equal(retry.nextGate, 'validation-inspection');
-    assert.deepEqual(retry.commands.map(entry => entry.command), [NAVIGATOR]);
+    assert.deepEqual(retry.commands.map(entry => entry.command), [`${NAVIGATOR} --inspection-retry "1:${'a'.repeat(64)}"`]);
     assert.match(retry.reason, /retry next-step with a fresh inspection/u);
     assertAgentRecoverable(retry);
     const refresh = routeWith({ validationRejection: 'Error: Validation quality preflight changed',
@@ -192,8 +192,9 @@ test('readiness turns typed validation errors into rejection facts and leaves un
         assert.deepEqual(readInspectionFailureFacts(new ProjectValidationAuthorityError('a'), root, TASK_ID, preflight),
             { source: 'authority', issue: 'approval' });
         for (const race of ['timeline', 'identities'] as const) {
-            assert.deepEqual(readInspectionFailureFacts(new ValidationInspectionRaceError('r', race), root, TASK_ID, preflight),
-                { source: 'inspection', retry: 'next-step' });
+            const facts = readInspectionFailureFacts(new ValidationInspectionRaceError('r', race), root, TASK_ID, preflight);
+            assert.equal(facts.source === 'inspection' && facts.retry, 'next-step');
+            assert.match(facts.source === 'inspection' ? String(facts.retryToken) : '', /^1:[a-f0-9]{64}$/u);
         }
         // No classified preflight names this file: only a refresh at the navigator path reconciles both reads.
         assert.deepEqual(readInspectionFailureFacts(new ValidationInspectionRaceError('r', 'preflight'), root, TASK_ID, preflight),
@@ -201,5 +202,37 @@ test('readiness turns typed validation errors into rejection facts and leaves un
         // An untyped error spelling a race or authority message is unknown: no retry, no authority route.
         for (const message of ['Validation timeline or scope changed during batch inspection', 'Project validation authority changed'])
             assert.deepEqual(readInspectionFailureFacts(new Error(message), root, TASK_ID, preflight), { source: 'inspection' });
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('the inspection retry is bounded: unchanged content or a spent bound becomes a marked operator decision', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-retry-bound-'));
+    try {
+        const preflight = path.join(root, 'garda-agent-orchestrator/runtime/reviews/T-9-preflight.json');
+        fs.mkdirSync(path.dirname(preflight), { recursive: true });
+        fs.writeFileSync(preflight, '{"v":1}');
+        const race = () => new ValidationInspectionRaceError('Error: Validation timeline or scope changed during batch inspection', 'timeline');
+        const first = readInspectionFailureFacts(race(), root, TASK_ID, preflight);
+        const token = first.source === 'inspection' ? String(first.retryToken) : '';
+        assert.match(token, /^1:[a-f0-9]{64}$/u);
+        // The same race again on unchanged content: not a concurrent change, never retried again.
+        const unchanged = readInspectionFailureFacts(race(), root, TASK_ID, preflight, token);
+        assert.deepEqual(unchanged, { source: 'inspection', stop: 'unchanged', attempts: 1 });
+        assertOperatorDecision(routeWith({ validationRejection: 'Error: race', validationRejectionFacts: unchanged }),
+            /repeated on unchanged preflight and timeline content/u);
+        // Changed content advances the attempt until the bound is spent; a writer that never stops cannot loop either.
+        fs.writeFileSync(preflight, '{"v":2}');
+        const second = readInspectionFailureFacts(race(), root, TASK_ID, preflight, token);
+        assert.match(second.source === 'inspection' ? String(second.retryToken) : '', /^2:[a-f0-9]{64}$/u);
+        const spent = readInspectionFailureFacts(race(), root, TASK_ID, preflight, `${VALIDATION_INSPECTION_RETRY_LIMIT}:${'b'.repeat(64)}`);
+        assert.deepEqual(spent, { source: 'inspection', stop: 'exhausted', attempts: VALIDATION_INSPECTION_RETRY_LIMIT });
+        assertOperatorDecision(routeWith({ validationRejection: 'Error: race', validationRejectionFacts: spent }),
+            new RegExp(`kept changing across ${VALIDATION_INSPECTION_RETRY_LIMIT} fresh inspections`, 'u'));
+        // A malformed token is no witness: the retry starts over at the first attempt, never beyond the bound.
+        const malformed = readInspectionFailureFacts(race(), root, TASK_ID, preflight, '999:zz');
+        assert.match(malformed.source === 'inspection' ? String(malformed.retryToken) : '', /^1:/u);
+        assertOperatorDecision(routeWith({ validationRejection: 'Error: Validation quality preflight changed',
+            validationRejectionFacts: { source: 'inspection', stop: 'preflight-identity' } }),
+        /stable and equal to the classification the declared recipes froze/u);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

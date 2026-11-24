@@ -29,6 +29,8 @@ export interface NextStepOptions {
     repoRoot: string;
     eventsRoot?: string | null;
     reviewsRoot?: string | null;
+    /** The bounded validation-inspection retry the previous answer stated (`<attempt>:<content witness>`). */
+    inspectionRetry?: string | null;
 }
 
 export interface NextStepResolutionContext {
@@ -47,6 +49,7 @@ export interface NextStepResolutionContext {
     taskMode: Record<string, unknown> | null;
     preflightSha256: string | null;
     taskEventsPath: string;
+    inspectionRetry: string | null;
 }
 
 export function buildCliPrefix(repoRoot: string): string {
@@ -98,7 +101,8 @@ export function createNextStepResolutionContext(options: NextStepOptions): NextS
         rulePack,
         taskMode,
         preflightSha256,
-        taskEventsPath: path.join(eventsRoot, `${taskId}.jsonl`)
+        taskEventsPath: path.join(eventsRoot, `${taskId}.jsonl`),
+        inspectionRetry: options.inspectionRetry ?? null
     };
 
     });

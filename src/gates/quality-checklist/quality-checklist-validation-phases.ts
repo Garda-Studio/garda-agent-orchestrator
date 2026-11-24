@@ -174,8 +174,9 @@ function inspectDeclaredPhases(options: QualityValidationPhaseInspectionOptions,
         || !docsOnly && recipe.inputs.some(input => changed.has(input.path)));
     const snapshots = recipes.map(recipe =>
         readValidationRecipeSnapshot(repoRoot, taskId, recipe.id, options.inspection, batch));
-    if (snapshots.some(snapshot => snapshot.preflight_sha256 !== options.preflightSha256))
-        throw new ValidationInspectionRaceError('Validation quality preflight changed', 'preflight');
+    const foreignPreflight = snapshots.find(snapshot => snapshot.preflight_sha256 !== options.preflightSha256);
+    if (foreignPreflight)
+        throw new ValidationInspectionRaceError('Validation quality preflight changed', 'preflight', foreignPreflight.preflight_sha256);
     const obligations: QualityValidationObligation[] = [], diagnostics: string[] = [];
     const executions: QualityRecipeExecution[] = [];
     let authorityIssue: ProjectValidationAuthorityIssue | undefined;
