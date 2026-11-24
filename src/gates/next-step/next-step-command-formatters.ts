@@ -91,8 +91,11 @@ export function isOnlySafeExit(commands: readonly NextStepCommand[]): boolean {
     return commands.every(command => command.label === SAFE_EXIT_LABEL);
 }
 
-/** A rejected validation the operator resolves: the approved project validation contract or its authority changed. */
-export const PROJECT_VALIDATION_APPROVAL_REJECTION = /project validation (?:authority|audited)|no audited project validation|unsupported audited|missing approved|invalid approved|approved identities|approved (?:dependency|executable identity)|recipe is not in the frozen authority/iu;
+/**
+ * Text cue for a commandless validation result whose producer carries no typed rejection facts. Routes that do (the
+ * declared-validation routes) decide from typed facts and mark operator decisions; their decision text is not re-read.
+ */
+const PROJECT_VALIDATION_APPROVAL_REJECTION = /project validation (?:authority|audited)|no audited project validation|unsupported audited|missing approved|invalid approved|approved identities|approved (?:dependency|executable identity)|recipe is not in the frozen authority/iu;
 
 /**
  * Short instruction for a non-terminal result without an executable command, so the
@@ -122,7 +125,8 @@ export function buildNextStepInstruction(
                 + `(name/class selectors: add --selected-case '{"source":"<test file>","case_id":"<test>","selector":"<selector>"}'), ${rerun}`;
         case 'project-validation-evidence': {
             const reason = result.reason || '';
-            if (result.route_decision === 'operator' && !PROJECT_VALIDATION_APPROVAL_REJECTION.test(reason)) {
+            // The producing route decided from typed facts and named the decision in Reason: never re-derive it from text.
+            if (result.route_decision === 'operator') {
                 return `report the decision Reason names to the operator and wait; do not decide it yourself, ${rerun}`;
             }
             if (PROJECT_VALIDATION_APPROVAL_REJECTION.test(reason)) {

@@ -60,6 +60,9 @@ import { readImmutableTaskTimelineEventLikes } from './next-step-review-timeline
 import { currentProjectValidationAuthority } from '../project-validation/authority';
 import { readQualityValidationPhaseAnalysis } from '../review-context/review-context-trust-boundary-analysis';
 import { inspectQualityValidationPhases, type QualityValidationPhases } from '../quality-checklist/quality-checklist-validation-phases';
+import { ProjectValidationAuthorityError, ValidationInspectionRaceError,
+    type ProjectValidationAuthorityIssue } from '../../core/project-validation-errors';
+import { resolveCurrentNoOpPreflightPath } from '../task-mode/no-op';
 import {
     createNextStepEffectPlanner,
     NextStepEffectPlanStaleError,
@@ -70,14 +73,38 @@ export type NextStepQualityChecklistEvidenceStatus = 'disabled' | 'not_required'
 export type NextStepQualityChecklistEffect = 'disabled' | 'not_required' | 'missing' | 'invalid' | 'stale' | 'passed' | 'helped' | 'warned' | 'required_rework' | 'skipped_cadence' | 'validation_pending';
 
 /**
- * Where a declared validation rejection came from, read from the evidence structure (not from its text), so the
- * navigator can say who resolves it: the operator (authority, review lanes, uninspectable evidence) or the agent.
+ * Where a declared validation rejection came from, read from the evidence structure and Garda's typed errors (never from
+ * the rejection text, which also carries user-supplied case ids and paths), so the navigator can say who resolves it:
+ * the operator (authority, review lanes, uninspectable evidence) or the agent.
  */
 export type NextStepValidationRejectionFacts =
-    | { source: 'authority' | 'review-lanes' | 'inspection' }
+    | { source: 'review-lanes' }
+    /** `readmitted`: an audited admission newer than the frozen one; the agent's preflight refresh binds it. */
+    | { source: 'authority'; issue: ProjectValidationAuthorityIssue }
+    /**
+     * `retry`: a typed inspection race and the step that clears it (a fresh next-step inspection when both reads name the
+     * classified preflight, otherwise a preflight refresh). Absent: an unknown exception, which the operator resolves.
+     */
+    | { source: 'inspection'; retry?: 'next-step' | 'classify-change' }
     | { source: 'phases'; executionKind: 'declared' | 'task-command'; structural: QualityValidationPhases['structural'];
         /** Admitted recipes whose latest execution was rejected; a fresh run of each is the agent's way on. */
-        rejectedRecipeIds: string[] };
+        rejectedRecipeIds: string[];
+        /** A recipe's evidence was rejected by a typed authority or approval failure: no fresh run fixes that. */
+        authorityIssue?: ProjectValidationAuthorityIssue };
+
+/** The typed facts of an exception thrown while reading declared validation; unknown exceptions carry no retry. */
+export function readInspectionFailureFacts(error: unknown, repoRoot: string, taskId: string,
+    preflightPath: string): NextStepValidationRejectionFacts {
+    if (error instanceof ProjectValidationAuthorityError) return { source: 'authority', issue: error.issue };
+    if (!(error instanceof ValidationInspectionRaceError)) return { source: 'inspection' };
+    if (error.race !== 'preflight') return { source: 'inspection', retry: 'next-step' };
+    // The recipes froze the latest classified preflight; this run read its own. Same file: a concurrent rewrite, which a
+    // fresh inspection reads consistently. Another file: only a refresh at this path makes both reads name one file.
+    try {
+        resolveCurrentNoOpPreflightPath(repoRoot, taskId, preflightPath);
+        return { source: 'inspection', retry: 'next-step' };
+    } catch { return { source: 'inspection', retry: 'classify-change' }; }
+}
 
 export interface NextStepQualityChecklistReadiness {
     validationPhases?: QualityValidationPhases;
@@ -705,10 +732,14 @@ export function readQualityChecklistReadiness(options: {
     const optionalQualityChecks = normalizeOptionalQualityChecksConfig(options.workflowConfig?.optional_quality_checks);
     const cadenceInterval = resolveOptionalQualityChecksReviewFailureCadenceInterval(options.workflowConfig?.optional_quality_checks);
     let declaredRequired = false, authorityError: string | null = null;
+    let authorityIssue: ProjectValidationAuthorityIssue = 'approval';
     try {
         declaredRequired = !!(options.preflight && (currentProjectValidationAuthority(options.repoRoot, options.preflight)
             || assessTrustBoundaryAnalysisApplicability(options.preflight).required));
-    } catch (error) { declaredRequired = true; authorityError = String(error); }
+    } catch (error) {
+        declaredRequired = true; authorityError = String(error);
+        if (error instanceof ProjectValidationAuthorityError) authorityIssue = error.issue;
+    }
     const buildReadiness = (
         readinessOptions: Parameters<typeof buildQualityChecklistReadiness>[0]
     ): NextStepQualityChecklistReadiness => {
@@ -717,7 +748,7 @@ export function readQualityChecklistReadiness(options: {
         const requiredReadiness = { ...readiness, enabled: true, required: true };
         if (authorityError) return { ...requiredReadiness, ready: false, status: 'CONFIG_ERROR',
             evidenceStatus: 'invalid', effect: 'invalid', reason: authorityError, validationRejection: authorityError,
-            validationRejectionFacts: { source: 'authority' } };
+            validationRejectionFacts: { source: 'authority', issue: authorityIssue } };
         if (!readiness.ready || readiness.evidenceStatus !== 'current'
             || readiness.status === 'ACTION_REQUIRED' || readiness.status === 'CONFIG_ERROR') return requiredReadiness;
         const analysis = readQualityValidationPhaseAnalysis({ repoRoot: options.repoRoot, taskId: options.taskId,
@@ -751,7 +782,8 @@ export function readQualityChecklistReadiness(options: {
                 const taskCommand = 'execution_kind' in current.phases && current.phases.execution_kind === 'task-command';
                 rejectionFacts = { source: 'phases', executionKind: taskCommand ? 'task-command' : 'declared',
                     structural: current.phases.structural, rejectedRecipeIds: taskCommand ? []
-                        : current.phases.executions.filter(item => item.execution === 'REJECTED').map(item => item.recipe_id) };
+                        : current.phases.executions.filter(item => item.execution === 'REJECTED').map(item => item.recipe_id),
+                    ...('authorityIssue' in current && current.authorityIssue ? { authorityIssue: current.authorityIssue } : {}) };
             }
             if (readiness.status === 'PENDING_VALIDATION' && current?.phases.structural === 'INVALID'
                 && 'execution_kind' in current.phases && current.phases.execution_kind === 'task-command') {
@@ -759,7 +791,10 @@ export function readQualityChecklistReadiness(options: {
                 if (violations?.length && violations.every(violation => violation.startsWith(CASE_SOURCE_CORRECTION_PREFIX)))
                     caseSourceViolations = violations;
             }
-        } catch (error) { rejection = String(error); rejectionFacts = { source: 'inspection' }; }
+        } catch (error) {
+            rejection = String(error);
+            rejectionFacts = readInspectionFailureFacts(error, options.repoRoot, options.taskId, options.preflightPath);
+        }
         if (caseSourceViolations?.length) {
             const template = materializePendingQualityChecklistAnswers(effectOptions);
             return { ...requiredReadiness, ready: false, evidenceStatus: 'invalid', effect: 'invalid',

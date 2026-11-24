@@ -59,8 +59,12 @@ export const OPERATOR_DECISION_GATES: Readonly<Record<string, OperatorDecisionGa
  */
 export type NextStepRouteDecision = 'operator';
 
-/** The cause is outside the task (an unreadable Git index): the stated retry of next-step is the progressing command. */
-export const NEXT_STEP_RETRY_GATES: readonly string[] = Object.freeze(['git-observation']);
+/**
+ * The cause is outside the task: the stated retry of next-step is the progressing command. `git-observation`: an
+ * unreadable Git index. `validation-inspection`: declared validation inputs changed between two reads of one inspection
+ * (a typed race); stable inputs pass the fresh inspection, so the retry cannot repeat on unchanged inputs.
+ */
+export const NEXT_STEP_RETRY_GATES: readonly string[] = Object.freeze(['git-observation', 'validation-inspection']);
 
 export const SAFE_EXIT_LABEL = 'Preview the task reopen (read-only, operator decision)';
 

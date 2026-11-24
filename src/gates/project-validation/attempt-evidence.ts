@@ -21,6 +21,7 @@ import { resolveCurrentNoOpPreflightPath as resolveNativePreflightPath } from '.
 import { pathListSha256 } from '../shared/canonical-path-list';
 import { buildScopeContentFingerprint } from '../compile/compile-gate';
 import { freezeValidationRecipe, validationPaths } from './authority';
+import { ValidationInspectionRaceError } from '../../core/project-validation-errors';
 import type { FrozenValidationRecipe } from '../../core/project-validation-contract';
 
 const MAXIMUM_CONTROL_BYTES = 8 * 1024 * 1024;
@@ -90,11 +91,11 @@ export function withValidationEvidenceBatch<T>(options: {
             throw new Error('Validation evidence batch requires synchronous read-only inspection');
         for (const [id, hash] of recipeHashes) {
             if (freezeValidationRecipe(repoRoot, taskId, id).snapshot_sha256 !== hash)
-                throw new Error('Validation recipe or source identities changed during batch inspection');
+                throw new ValidationInspectionRaceError('Validation recipe or source identities changed during batch inspection', 'identities');
         }
         if (validationDigest(active ? readCurrentValidationSnapshot(repoRoot, taskId, inspection)
             : readValidationEventSnapshot(repoRoot, taskId, inspection)) !== observationSha256)
-            throw new Error('Validation timeline or scope changed during batch inspection');
+            throw new ValidationInspectionRaceError('Validation timeline or scope changed during batch inspection', 'timeline');
         return result;
     } finally { activeBatches.delete(batch); }
 }

@@ -1,5 +1,7 @@
 import type { FrozenValidationRecipe, ValidationFileIdentity } from '../../core/project-validation-contract';
 import { validationDigest } from '../../core/project-validation-identity';
+import { ProjectValidationAuthorityError, ValidationInspectionRaceError,
+    type ProjectValidationAuthorityIssue } from '../../core/project-validation-errors';
 import { assessBoundTrustBoundaryMatrix, assessTrustBoundaryMatrix,
     prepareBoundTrustBoundaryMatrix } from '../../core/trust-boundary-analysis';
 import { MAX_BOUNDARY_SOURCE_REFERENCES, readBoundarySourceIdentities } from '../../core/trust-boundary-source-evidence';
@@ -154,7 +156,9 @@ function observeExecution(options: {
         return { observation, caseExecution, diagnostic: observation.execution === 'REJECTED' ? `Recipe ${snapshot.recipe.id} retained ${result.status}.` : null };
     } catch (error) {
         observation.execution = 'REJECTED';
-        return { observation, caseExecution: undefined, diagnostic: `Recipe ${snapshot.recipe.id} evidence rejected: ${String(error)}` };
+        return { observation, caseExecution: undefined, diagnostic: `Recipe ${snapshot.recipe.id} evidence rejected: ${String(error)}`,
+            // Typed, not read back from the diagnostic: the rejection text also carries user-supplied case ids and paths.
+            ...(error instanceof ProjectValidationAuthorityError ? { authorityIssue: error.issue } : {}) };
     }
 }
 
@@ -171,21 +175,24 @@ function inspectDeclaredPhases(options: QualityValidationPhaseInspectionOptions,
     const snapshots = recipes.map(recipe =>
         readValidationRecipeSnapshot(repoRoot, taskId, recipe.id, options.inspection, batch));
     if (snapshots.some(snapshot => snapshot.preflight_sha256 !== options.preflightSha256))
-        throw new Error('Validation quality preflight changed');
+        throw new ValidationInspectionRaceError('Validation quality preflight changed', 'preflight');
     const obligations: QualityValidationObligation[] = [], diagnostics: string[] = [];
     const executions: QualityRecipeExecution[] = [];
+    let authorityIssue: ProjectValidationAuthorityIssue | undefined;
     for (const snapshot of snapshots) {
         countNextStepWork('visit:quality_validation_recipe');
         const latest = readLatestValidationRecipeAttempt(repoRoot, taskId, snapshot.recipe.id, options.inspection, batch, true);
-        const { observation, caseExecution, diagnostic } = observeExecution({ repoRoot, taskId, snapshot, latest,
+        const { observation, caseExecution, diagnostic, ...typed } = observeExecution({ repoRoot, taskId, snapshot, latest,
             scopeContentSha256: String((preflight.metrics as Record<string, unknown>)?.scope_content_sha256 ?? ''),
             inspection: options.inspection, batch });
         executions.push({ recipe_id: snapshot.recipe.id, snapshot_sha256: snapshot.snapshot_sha256, ...observation });
         if (diagnostic) diagnostics.push(diagnostic);
+        if ('authorityIssue' in typed && typed.authorityIssue && authorityIssue !== 'approval') authorityIssue = typed.authorityIssue;
         obligations.push(...deriveRecipeObligations(snapshot, observation, caseExecution));
     }
     const matrixAssessment = options.matrixRequired ? assessRecipeBoundaryMatrix(options, obligations) : null;
-    return deriveDeclaredPhases(options, authority.sha256, obligations, executions, diagnostics, matrixAssessment);
+    return { ...deriveDeclaredPhases(options, authority.sha256, obligations, executions, diagnostics, matrixAssessment),
+        ...(authorityIssue ? { authorityIssue } : {}) };
 }
 
 /** Only obligations built from verified snapshots in inspectDeclaredPhases enter this path. */

@@ -5320,7 +5320,8 @@ export function resolveNextStepDecisionRoute(
         : null;
     const validationDecisionRoute = auditedNoOpRebindRoute ?? unchangedScopeFixNowRoute ?? resolveValidationDecisionRoute({
         resolveDeclaredValidationRoute: () => resolveDeclaredValidationDecisionRoute({
-            readiness: qualityChecklistReadiness, cliPrefix, taskId
+            readiness: qualityChecklistReadiness, cliPrefix, taskId,
+            refreshPreflight: () => ({ command: buildWorkspaceRefreshCommand() })
         }),
         lifecycleGateIds: getActiveTaskLifecycleGateIds('validation', {
             // Required reviews still need current validation on audited zero-diff tasks.

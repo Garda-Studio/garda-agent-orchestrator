@@ -7,6 +7,7 @@ import type { FrozenValidationRecipe } from '../../core/project-validation-contr
 import { readProjectValidationAuthority } from '../../core/project-validation-authority';
 export { readProjectValidationAuthority } from '../../core/project-validation-authority';
 import { resolveCurrentNoOpPreflightPath } from '../task-mode/no-op';
+import { ProjectValidationAuthorityError } from '../../core/project-validation-errors';
 
 const MAXIMUM_CONTROL_BYTES = 8 * 1024 * 1024;
 
@@ -31,7 +32,9 @@ export function currentProjectValidationAuthority(repoRoot: string, preflight: R
     const authority = readProjectValidationAuthority(repoRoot);
     const frozen = preflight.project_validation as Record<string, unknown> | undefined;
     if (!authority && !frozen) return null;
-    if (!authority || !frozen || frozen.authority_sha256 !== authority.sha256 || frozen.contract_sha256 !== validationDigest(authority.approved)) throw new Error('Project validation authority changed; refresh preflight after audited admission');
+    if (!authority || !frozen || frozen.authority_sha256 !== authority.sha256 || frozen.contract_sha256 !== validationDigest(authority.approved)) throw new ProjectValidationAuthorityError('Project validation authority changed; refresh preflight after audited admission',
+        // An audited current admission exists: only the frozen binding is older. Without one the contract itself is gone.
+        authority ? 'readmitted' : 'approval');
     return authority;
 }
 export function freezeValidationRecipe(repoRoot: string, taskId: string, recipeId: string): FrozenValidationRecipe {
@@ -45,15 +48,15 @@ export function freezeValidationRecipe(repoRoot: string, taskId: string, recipeI
     const preflight = JSON.parse(file.bytes.toString('utf8')) as Record<string, unknown>;
     if (preflight.task_id !== taskId) throw new Error('Foreign validation preflight');
     const authority = currentProjectValidationAuthority(repoRoot, preflight);
-    if (!authority) throw new Error('No audited project validation authority');
+    if (!authority) throw new ProjectValidationAuthorityError('No audited project validation authority');
     const recipe = authority.approved.contract.recipes.find((entry) => entry.id === recipeId);
-    if (!recipe) throw new Error('Recipe is not in the frozen authority');
+    if (!recipe) throw new ProjectValidationAuthorityError('Recipe is not in the frozen authority');
     const tool = readValidationTool(recipe.executable);
-    if (JSON.stringify(tool) !== JSON.stringify(authority.approved.tools[recipe.id])) throw new Error('Approved executable identity changed');
+    if (JSON.stringify(tool) !== JSON.stringify(authority.approved.tools[recipe.id])) throw new ProjectValidationAuthorityError('Approved executable identity changed');
     const inputs = readValidationInputs(repoRoot, recipe);
     inputs.forEach((identity, index) => {
         const input = recipe.inputs[index];
-        if ((input.role === 'helper' || input.role === 'config') && JSON.stringify(identity) !== JSON.stringify(authority.approved.dependencies[input.path])) throw new Error(`Approved dependency changed: ${input.path}`);
+        if ((input.role === 'helper' || input.role === 'config') && JSON.stringify(identity) !== JSON.stringify(authority.approved.dependencies[input.path])) throw new ProjectValidationAuthorityError(`Approved dependency changed: ${input.path}`);
     });
     if (!Array.isArray(preflight.changed_files)) throw new Error('Missing validation task scope');
     const scope = preflight.changed_files.map((value) => {

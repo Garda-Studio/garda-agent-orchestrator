@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import { resolveDeclaredValidationDecisionRoute } from '../../../../src/gates/next-step/next-step-validation-routes';
-import type { NextStepQualityChecklistReadiness } from '../../../../src/gates/next-step/next-step-quality-checklist-readiness';
+import { readInspectionFailureFacts, type NextStepQualityChecklistReadiness } from '../../../../src/gates/next-step/next-step-quality-checklist-readiness';
+import { ProjectValidationAuthorityError, ValidationInspectionRaceError } from '../../../../src/core/project-validation-errors';
 import {
     SAFE_EXIT_LABEL,
     applyNextStepSafeExit,
@@ -84,10 +88,11 @@ test('contract conflicts, authority and approval changes, and uninspectable evid
         + 'Task/validation contract conflict: the frozen task policy selects no mandatory code/test lane.',
     validationRejectionFacts: { source: 'review-lanes' } }), /operator decides the task scope, review lanes or validation contract/u);
     assertOperatorDecision(route({ validationRejection: 'Error: Project validation authority changed',
-        validationRejectionFacts: { source: 'authority' } }), /operator must confirm or re-approve the project validation contract/u);
+        validationRejectionFacts: { source: 'authority', issue: 'approval' } }), /operator must confirm or re-approve the project validation contract/u);
     // An approval change found while reading recipe evidence is not fixed by a fresh run.
     assertOperatorDecision(route({ validationRejection: 'Recipe neutral evidence rejected: Error: Approved dependency changed: driver.cjs',
-        validationRejectionFacts: { source: 'phases', executionKind: 'declared', structural: 'BOUND', rejectedRecipeIds: ['neutral'] } }),
+        validationRejectionFacts: { source: 'phases', executionKind: 'declared', structural: 'BOUND', rejectedRecipeIds: ['neutral'],
+            authorityIssue: 'approval' } }),
     /workflow set --project-validation-contract/u);
     assertOperatorDecision(route({ validationRejection: 'Error: Validation quality preflight changed',
         validationRejectionFacts: { source: 'inspection' } }), /Ask the operator to repair the reported evidence/u);
@@ -109,4 +114,92 @@ test('the blocked grouped follow-up audit is a marked operator decision with a s
     assert.equal(payload.nextGate, 'task-audit-summary');
     assertOperatorDecision(payload as NextStepDecisionRoutePayload, /Ask the operator to decide how the reported closeout evidence is repaired/u);
     assert.match(resolveGroupedFollowUpAuditBlockedRoute(null).reason, /^Final audit is blocked\./u);
+});
+
+const REFRESH = `${CLI} gate classify-change --task-id "T-9" --task-intent "Refresh" --output-path "p.json" --repo-root "."`;
+const refreshPreflight = () => ({ command: REFRESH });
+
+function routeWith(readiness: Partial<NextStepQualityChecklistReadiness>, refresh = true): NextStepDecisionRoutePayload {
+    const resolved = resolveDeclaredValidationDecisionRoute({ cliPrefix: CLI, taskId: TASK_ID,
+        readiness: readiness as NextStepQualityChecklistReadiness, ...(refresh ? { refreshPreflight } : {}) });
+    assert.ok(resolved);
+    return resolved;
+}
+
+test('rejection text naming Garda errors (user case ids, paths) never selects the route; the typed facts do', () => {
+    // A user-chosen case id or path can spell any Garda diagnostic; it must not turn an agent fix into an operator stop.
+    const hijack = 'Matrix-selected case tests/Project validation authority changed.ts#Native case execution record changed '
+        + 'has no declared validation target. Approved dependency changed: x';
+    const checklist = routeWith({ validationRejection: hijack, answersTemplatePath: 'answers.json',
+        validationRejectionFacts: { source: 'phases', executionKind: 'declared', structural: 'INVALID', rejectedRecipeIds: [] } });
+    assert.equal(checklist.nextGate, 'quality-checklist');
+    assertAgentRecoverable(checklist);
+    const recipe = routeWith({ validationRejection: `Recipe neutral retained FAILED. ${hijack}`,
+        validationRejectionFacts: { source: 'phases', executionKind: 'declared', structural: 'BOUND', rejectedRecipeIds: ['neutral'] } });
+    assert.match(recipe.commands[0].command, /--recipe-id "neutral"/u);
+    assertAgentRecoverable(recipe);
+    // The same text without typed facts stays an operator decision: nothing is guessed from it in either direction.
+    assertOperatorDecision(routeWith({ validationRejection: hijack }), /could not inspect/u);
+    assertOperatorDecision(routeWith({ validationRejection: hijack, validationRejectionFacts: { source: 'inspection' } }),
+        /could not inspect/u);
+});
+
+test('a typed inspection race retries next-step with a fresh inspection, or refreshes a preflight the recipes did not freeze', () => {
+    const retry = routeWith({ validationRejection: 'Error: Validation timeline or scope changed during batch inspection',
+        validationRejectionFacts: { source: 'inspection', retry: 'next-step' } });
+    assert.equal(retry.nextGate, 'validation-inspection');
+    assert.deepEqual(retry.commands.map(entry => entry.command), [NAVIGATOR]);
+    assert.match(retry.reason, /retry next-step with a fresh inspection/u);
+    assertAgentRecoverable(retry);
+    const refresh = routeWith({ validationRejection: 'Error: Validation quality preflight changed',
+        validationRejectionFacts: { source: 'inspection', retry: 'classify-change' } });
+    assert.equal(refresh.nextGate, 'classify-change');
+    assert.deepEqual(refresh.commands.map(entry => entry.command), [REFRESH]);
+    assertAgentRecoverable(refresh);
+    // Without a refresh command the navigator cannot state one: an unknown way on stays the operator's.
+    assertOperatorDecision(routeWith({ validationRejection: 'Error: Validation quality preflight changed',
+        validationRejectionFacts: { source: 'inspection', retry: 'classify-change' } }, false), /could not inspect/u);
+});
+
+test('an authority change after an audited admission refreshes the preflight; without one it stays the operator decision', () => {
+    const rejection = 'Error: Project validation authority changed; refresh preflight after audited admission';
+    const readmitted = routeWith({ validationRejection: rejection, validationRejectionFacts: { source: 'authority', issue: 'readmitted' } });
+    assert.equal(readmitted.nextGate, 'classify-change');
+    assert.deepEqual(readmitted.commands.map(entry => entry.command), [REFRESH]);
+    assert.match(readmitted.reason, /audited admission newer than the one this preflight froze/u);
+    assertAgentRecoverable(readmitted);
+    assertOperatorDecision(routeWith({ validationRejection: rejection, validationRejectionFacts: { source: 'authority', issue: 'approval' } }),
+        /operator must confirm or re-approve/u);
+    assertOperatorDecision(routeWith({ validationRejection: rejection, validationRejectionFacts: { source: 'authority', issue: 'readmitted' } },
+        false), /operator must confirm or re-approve/u);
+});
+
+test('bound declared phases without a selectable execution say so instead of could-not-inspect', () => {
+    const payload = route({ ready: true, evidenceStatus: 'current', validationPhases: {
+        execution: 'PENDING', structural: 'BOUND',
+        executions: [{ recipe_id: 'neutral', snapshot_sha256: 'a', execution: 'OBSERVED', attempt_id: 'x', result_status: 'PASSED', result_sha256: 'b' }]
+    } as never });
+    assertOperatorDecision(payload, /declared validation phases are bound but name no pending or rejected recipe execution/u);
+    assert.doesNotMatch(payload.reason, /could not inspect/u);
+});
+
+test('readiness turns typed validation errors into rejection facts and leaves unknown exceptions to the operator', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-rejection-facts-'));
+    try {
+        const preflight = path.join(root, 'garda-agent-orchestrator/runtime/reviews/T-9-preflight.json');
+        assert.deepEqual(readInspectionFailureFacts(new ProjectValidationAuthorityError('a', 'readmitted'), root, TASK_ID, preflight),
+            { source: 'authority', issue: 'readmitted' });
+        assert.deepEqual(readInspectionFailureFacts(new ProjectValidationAuthorityError('a'), root, TASK_ID, preflight),
+            { source: 'authority', issue: 'approval' });
+        for (const race of ['timeline', 'identities'] as const) {
+            assert.deepEqual(readInspectionFailureFacts(new ValidationInspectionRaceError('r', race), root, TASK_ID, preflight),
+                { source: 'inspection', retry: 'next-step' });
+        }
+        // No classified preflight names this file: only a refresh at the navigator path reconciles both reads.
+        assert.deepEqual(readInspectionFailureFacts(new ValidationInspectionRaceError('r', 'preflight'), root, TASK_ID, preflight),
+            { source: 'inspection', retry: 'classify-change' });
+        // An untyped error spelling a race or authority message is unknown: no retry, no authority route.
+        for (const message of ['Validation timeline or scope changed during batch inspection', 'Project validation authority changed'])
+            assert.deepEqual(readInspectionFailureFacts(new Error(message), root, TASK_ID, preflight), { source: 'inspection' });
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

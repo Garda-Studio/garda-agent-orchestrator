@@ -8,6 +8,7 @@ import { assertExistingPathIdentity, bindContainedDestination, type ContainedDes
 import type { ApprovedValidationContract, ValidationFileIdentity, ValidationRecipe } from './project-validation-contract';
 import { parseProjectValidationContract } from './project-validation-recipes';
 import { validationRelativePath } from './validation-relative-path';
+import { ProjectValidationAuthorityError } from './project-validation-errors';
 
 const MAXIMUM_FILE_BYTES = 128 * 1024 * 1024;
 
@@ -139,17 +140,17 @@ export function approveProjectValidationContract(repoRoot: string, value: unknow
     return parseApprovedValidationContract({ schema_version: 1, contract, tools, dependencies });
 }
 export function parseApprovedValidationContract(value: unknown): ApprovedValidationContract {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid approved validation contract');
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ProjectValidationAuthorityError('Invalid approved validation contract');
     const raw = value as ApprovedValidationContract;
-    if (raw.schema_version !== 1 || Object.keys(raw).some((key) => !['schema_version', 'contract', 'tools', 'dependencies'].includes(key))) throw new Error('Invalid approved validation contract version or properties');
+    if (raw.schema_version !== 1 || Object.keys(raw).some((key) => !['schema_version', 'contract', 'tools', 'dependencies'].includes(key))) throw new ProjectValidationAuthorityError('Invalid approved validation contract version or properties');
     const contract = parseProjectValidationContract(raw.contract);
     for (const field of ['tools', 'dependencies'] as const) {
         const entries = raw[field];
-        if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error(`Missing approved ${field}`);
+        if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new ProjectValidationAuthorityError(`Missing approved ${field}`);
     }
     const toolIds = contract.recipes.map((recipe) => recipe.id).sort();
     const deps = [...new Set(contract.recipes.flatMap((recipe) => recipe.inputs.filter((input) => input.role === 'helper' || input.role === 'config').map((input) => input.path)))].sort();
-    if (JSON.stringify(Object.keys(raw.tools).sort()) !== JSON.stringify(toolIds) || JSON.stringify(Object.keys(raw.dependencies).sort()) !== JSON.stringify(deps)) throw new Error('Approved identities do not cover the exact contract');
+    if (JSON.stringify(Object.keys(raw.tools).sort()) !== JSON.stringify(toolIds) || JSON.stringify(Object.keys(raw.dependencies).sort()) !== JSON.stringify(deps)) throw new ProjectValidationAuthorityError('Approved identities do not cover the exact contract');
     const tools: ApprovedValidationContract['tools'] = Object.create(null) as ApprovedValidationContract['tools'];
     const dependencies: ApprovedValidationContract['dependencies'] = Object.create(null) as ApprovedValidationContract['dependencies'];
     for (const recipe of contract.recipes) tools[recipe.id] = parseFileIdentity(raw.tools[recipe.id], recipe.executable);
@@ -159,6 +160,6 @@ export function parseApprovedValidationContract(value: unknown): ApprovedValidat
 export function parseFileIdentity(value: ValidationFileIdentity, expectedPath: string): ValidationFileIdentity {
     if (!value || typeof value !== 'object' || Array.isArray(value) || value.path !== expectedPath || typeof value.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(value.sha256)
         || !Number.isSafeInteger(value.size) || value.size < 0 || value.size > MAXIMUM_FILE_BYTES || typeof value.identity !== 'string'
-        || !/^\d+:\d+:\d+$/u.test(value.identity) || Object.keys(value).some((key) => !['path', 'sha256', 'size', 'identity'].includes(key))) throw new Error('Invalid approved file identity');
+        || !/^\d+:\d+:\d+$/u.test(value.identity) || Object.keys(value).some((key) => !['path', 'sha256', 'size', 'identity'].includes(key))) throw new ProjectValidationAuthorityError('Invalid approved file identity');
     return { path: value.path, sha256: value.sha256, size: value.size, identity: value.identity };
 }

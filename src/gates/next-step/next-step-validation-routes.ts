@@ -14,7 +14,7 @@ import {
     quoteCommandValue,
     formatNextStepInlineList,
     formatNextStepInlineValue,
-    PROJECT_VALIDATION_APPROVAL_REJECTION
+    buildNavigatorCommand
 } from './next-step-command-formatters';
 import type {
     NextStepDecisionRoutePayload
@@ -29,8 +29,15 @@ import type {
 
 type ValidationRoute = NextStepDecisionRoutePayload;
 
+/** The navigator's preflight refresh for the current task scope (classify-change), built only when a route needs it. */
+export type ValidationPreflightRefresh = () => { command: string };
+
+/** The retry gate of a typed validation inspection race (listed in NEXT_STEP_RETRY_GATES). */
+export const VALIDATION_INSPECTION_RETRY_GATE = 'validation-inspection';
+
 export function resolveDeclaredValidationDecisionRoute(options: {
     readiness: NextStepQualityChecklistReadiness | null; cliPrefix: string; taskId: string;
+    refreshPreflight?: ValidationPreflightRefresh;
 }): ValidationRoute | null {
     const readiness = options.readiness;
     const nativeCommand = `${options.cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(options.taskId)}`
@@ -74,20 +81,47 @@ export function resolveDeclaredValidationDecisionRoute(options: {
  */
 function resolveRejectedValidationRoute(options: {
     cliPrefix: string; taskId: string; rejection: string; facts: NextStepValidationRejectionFacts | undefined;
-    answersPath: string | null; nativeCommand: string;
+    answersPath: string | null; nativeCommand: string; refreshPreflight?: ValidationPreflightRefresh;
 }): ValidationRoute {
+    // Routing reads the typed facts only: the rejection text also carries user-supplied case ids and paths.
     const { rejection, facts } = options;
     const operator = (decision: string): ValidationRoute => ({ status: 'BLOCKED', nextGate: 'project-validation-evidence',
         title: 'Ask the operator to resolve rejected declared validation evidence.', reason: `${rejection} ${decision}`,
         commands: [], decision: 'operator' });
+    const refresh = (title: string, why: string): ValidationRoute | null => {
+        const invocation = options.refreshPreflight?.();
+        if (!invocation) return null;
+        return { status: 'BLOCKED', nextGate: 'classify-change', title, reason: `${rejection} ${why}`,
+            commands: [buildCommand('Refresh preflight', invocation.command)] };
+    };
     if (facts?.source === 'review-lanes') return operator('The operator decides the task scope, review lanes or validation '
         + 'contract named above; an agent must not change them to pass this gate.');
-    if (facts?.source === 'authority' || PROJECT_VALIDATION_APPROVAL_REJECTION.test(rejection)) return operator(
+    const authorityIssue = facts?.source === 'authority' ? facts.issue
+        : facts?.source === 'phases' ? facts.authorityIssue : undefined;
+    // The audited admission is already recorded: refreshing the preflight only binds it; nothing is approved here.
+    const readmitted = authorityIssue === 'readmitted' ? refresh('Refresh preflight for the admitted validation contract.',
+        'The current project validation contract has an audited admission newer than the one this preflight froze. '
+        + 'Refresh the preflight so it binds that admission, then rerun the Navigator.') : null;
+    if (readmitted) return readmitted;
+    if (authorityIssue) return operator(
         'The operator must confirm or re-approve the project validation contract '
         + `(${options.cliPrefix} workflow set --project-validation-contract "<contract path>" with their confirmation); `
         + 'then refresh preflight with classify-change and rerun the Navigator.');
-    if (/(?:Current selected case execution|Native case execution)/u.test(rejection)
-        || (facts?.source === 'phases' && facts.executionKind === 'task-command' && facts.structural === 'BOUND'))
+    if (facts?.source === 'inspection' && facts.retry === 'classify-change') {
+        const route = refresh('Refresh preflight before inspecting declared validation.',
+            'The declared recipes froze a different preflight file than the one this run read. Refresh the preflight at '
+            + 'the navigator path so both name one classification, then rerun the Navigator.');
+        if (route) return route;
+    }
+    if (facts?.source === 'inspection' && facts.retry === 'next-step') {
+        // Bounded: the race check compares two reads within one invocation, so stable inputs pass the fresh inspection.
+        return { status: 'BLOCKED', nextGate: VALIDATION_INSPECTION_RETRY_GATE,
+            title: 'Retry next-step with a fresh validation inspection.',
+            reason: `${rejection} Validation inputs changed while this run inspected them; nothing was accepted. `
+                + 'Wait for running checks or edits to finish, then retry next-step with a fresh inspection.',
+            commands: [buildCommand('Retry next-step', buildNavigatorCommand(options.cliPrefix, options.taskId))] };
+    }
+    if (facts?.source === 'phases' && facts.executionKind === 'task-command' && facts.structural === 'BOUND')
         return { status: 'BLOCKED', nextGate: 'run-intermediate-command', title: 'Record current execution for the selected cases.',
             reason: `${rejection} Declare the actual command and record it using: ${options.nativeCommand}`,
             commands: [] };
@@ -105,6 +139,9 @@ function resolveRejectedValidationRoute(options: {
         commands: [...new Set(facts.rejectedRecipeIds)].map(recipeId => buildCommand(`Record a fresh run of recipe ${recipeId}`,
             `${options.cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(options.taskId)} `
                 + `--recipe-id ${quoteCommandValue(recipeId)} --repo-root "."`)) };
+    if (facts?.source === 'phases') return operator('The declared validation phases are bound but name no pending or rejected '
+        + 'recipe execution Garda can select, so no agent run can be stated safely. '
+        + 'Ask the operator to repair the reported evidence or validation contract, then rerun the Navigator.');
     return operator('Garda could not inspect this declared validation evidence, so no agent run can be stated safely. '
         + 'Ask the operator to repair the reported evidence or validation contract, then rerun the Navigator.');
 }

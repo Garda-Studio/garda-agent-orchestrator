@@ -11,6 +11,7 @@ import { inspectQualityValidationPhases } from '../../../../src/gates/quality-ch
 import { readValidationEvents, withValidationEvidenceBatch,
     type ValidationEvidenceBatch } from '../../../../src/gates/project-validation/attempt-evidence';
 import { activationFixture } from './fixtures/activation-fixture';
+import { ValidationInspectionRaceError } from '../../../../src/core/project-validation-errors';
 
 // Counter hooks call the real production readers in isolated native Git fixtures.
 const git = require('../../../../src/core/git-helpers') as typeof import('../../../../src/core/git-helpers');
@@ -91,7 +92,9 @@ test('recipe inspection rejects source drift during retained reads and accepts r
         return result;
     });
     try {
-        assert.throws(() => fixture.inspect(), /scope|changed|identit/iu);
+        // A typed race: the navigator retries next-step, and the stable inspection below passes.
+        assert.throws(() => fixture.inspect(), (error: unknown) => error instanceof ValidationInspectionRaceError
+            && /scope|changed|identit/iu.test(error.message));
         assert.equal(changed, true, 'Mutation must occur inside the actual retained-result read.');
         hook.mock.restore();
         fs.writeFileSync(sourcePath, originalSource);
@@ -112,7 +115,8 @@ test('recipe inspection rejects a native event appended during retained reads an
         return result;
     });
     try {
-        assert.throws(() => fixture.inspect(), /timeline|changed/iu);
+        assert.throws(() => fixture.inspect(), (error: unknown) => error instanceof ValidationInspectionRaceError
+            && error.race === 'timeline' && /timeline|changed/iu.test(error.message));
         assert.equal(appended, true, 'The native event must be appended inside the actual retained-result read.');
         hook.mock.restore();
         assertObserved(fixture.inspect());

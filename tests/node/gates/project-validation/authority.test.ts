@@ -7,6 +7,7 @@ import { approveProjectValidationContract, parseApprovedValidationContract, read
 import { freezeProjectValidationAuthority, freezeValidationRecipe, readProjectValidationAuthority, validationPaths } from '../../../../src/gates/project-validation/authority';
 import { getClassificationConfig } from '../../../../src/gates/preflight/classify-change';
 import { declaredFileRole } from '../../../../src/core/file-role-bindings';
+import { ProjectValidationAuthorityError } from '../../../../src/core/project-validation-errors';
 
 it('projects both admitted source and test roles through ordinary classification without helper authority', () => {
     const f = fixture();
@@ -164,6 +165,8 @@ it('rejects changed helpers, changed executables, foreign preflights and stale f
     try {
         const a = admitted(f), preflightPath = path.join(f.bundle, 'runtime/reviews/T-1-preflight.json');
         fs.appendFileSync(path.join(f.root, 'driver.cjs'), 'changed'); assert.throws(() => freezeValidationRecipe(f.root, 'T-1', 'recipe'), /dependency changed/u);
+        // Typed, so the navigator routes the approval change without reading its text.
+        assert.throws(() => freezeValidationRecipe(f.root, 'T-1', 'recipe'), (error: unknown) => error instanceof ProjectValidationAuthorityError && error.issue === 'approval');
         fs.writeFileSync(path.join(f.root, 'driver.cjs'), 'helper');
         a.approved.tools.recipe.sha256 = '0'.repeat(64);
         const config = JSON.stringify({ project_validation: a.approved }); fs.writeFileSync(f.configPath, config);
@@ -172,6 +175,8 @@ it('rejects changed helpers, changed executables, foreign preflights and stale f
         fs.writeFileSync(preflightPath, JSON.stringify(a.preflight)); assert.throws(() => freezeValidationRecipe(f.root, 'T-1', 'recipe'), /executable identity changed/u);
         fs.writeFileSync(preflightPath, JSON.stringify({ ...a.preflight, task_id: 'foreign' })); assert.throws(() => freezeValidationRecipe(f.root, 'T-1', 'recipe'), /Foreign/u);
         fs.writeFileSync(preflightPath, JSON.stringify({ ...a.preflight, project_validation: { authority_sha256: '0'.repeat(64) } })); assert.throws(() => freezeValidationRecipe(f.root, 'T-1', 'recipe'), /authority changed/u);
+        // The current authority is an audited admission; only the frozen binding is older: a preflight refresh binds it.
+        assert.throws(() => freezeValidationRecipe(f.root, 'T-1', 'recipe'), (error: unknown) => error instanceof ProjectValidationAuthorityError && error.issue === 'readmitted');
     } finally { f.clean(); }
 });
 it('reconstructs exact approved identity maps and rejects mismatched paths and malformed identities', () => {
