@@ -73,6 +73,7 @@ import { inspectFullSuiteReports, startFullSuiteReports } from '../../../../src/
 import { collectFullSuiteValidationEvidence } from '../../../../src/gates/completion/completion-full-suite-evidence';
 import { buildFullSuiteValidationEvidence } from '../../../../src/gates/review-context/review-context-validation-evidence';
 import { collectOrderedTimelineEvents } from '../../../../src/gates/completion/completion-evidence';
+import { SAFE_EXIT_LABEL } from '../../../../src/gates/next-step/next-step-progress-invariant';
 import { createTempRepo, loadTaskEntryRulePack, runEnterTaskMode, runHandshakeForTask,
     runShellSmokeForTask, seedInitAnswers, seedTaskQueue } from '../../cli/commands/gates/preflight/gates-preflight-fixtures';
 
@@ -347,7 +348,8 @@ describe('declared validation phase navigation', () => {
             const rejected = await f.execute(cancelled.signal); await f.evaluate(rejected.attempt_id); f.publish();
             const blocked = f.next();
             assert.equal(blocked.next_gate, 'project-validation-evidence', blocked.reason);
-            assert.equal(blocked.commands.length, 0);
+            // T-403: no agent command exists here, so only the read-only safe-exit preview accompanies the route.
+            assert.deepEqual(blocked.commands.map(entry => entry.label), [SAFE_EXIT_LABEL]);
         } finally { await f.cleanup(); }
     });
 

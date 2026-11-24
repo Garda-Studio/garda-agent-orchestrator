@@ -533,6 +533,7 @@ import {
 import {
     renderNextStepOutput
 } from './next-step-output-rendering';
+import type { NextStepRouteDecision } from './next-step-progress-invariant';
 import {
     assertNextStepEffectExecutionComplete,
     assertNextStepEffectPlanHash,
@@ -711,6 +712,8 @@ export interface NextStepResult {
     known_non_blocking_signals: KnownNonBlockingSignal[];
     review_cycle_block: NextStepReviewCycleBlock | null;
     final_report: NextStepFinalReportSummary | null;
+    /** Present only when the producing route marked an operator decision its gate name does not imply. */
+    route_decision?: NextStepRouteDecision;
 }
 
 
@@ -2199,6 +2202,7 @@ function buildResult(params: {
     warnings?: string[];
     reviewCycleBlock?: NextStepReviewCycleBlock | null;
     finalReport?: NextStepFinalReportSummary | null;
+    decision?: NextStepRouteDecision | null;
     sourceRuntimeStaleness?: SourceCheckoutRuntimeStalenessResult | null;
 }): NextStepResult {
     const intendedGateCommand = params.commands.find((command) => /\bgate\s+[a-z0-9-]+/iu.test(command.command));
@@ -3621,6 +3625,7 @@ export function resolveNextStepDecisionRoute(
         presentArtifacts: route.presentArtifacts ?? coreArtifacts.present,
         reviewCycleBlock: route.reviewCycleBlock ?? null,
         finalReport: route.finalReport ?? null,
+        decision: route.decision ?? null,
         ...overrides
         });
     };

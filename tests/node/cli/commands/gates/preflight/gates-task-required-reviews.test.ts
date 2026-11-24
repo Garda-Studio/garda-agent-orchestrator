@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { runClassifyChangeCommand, runRequiredReviewsCheckCommand } from '../../../../../../src/cli/commands/gates';
 import { serializeTaskPlan } from '../../../../../../src/schemas/task-plan';
 import { resolveNextStep } from '../../../../../../src/gates/next-step';
+import { SAFE_EXIT_LABEL } from '../../../../../../src/gates/next-step/next-step-progress-invariant';
 import { splitCommandLine } from '../../../../../../src/core/command-line';
 import { runCliWithCapturedOutput } from '../../gate-test-helpers';
 import {
@@ -132,7 +133,8 @@ describe('classify-change task required-review metadata', () => {
                 const refusal = resolveNextStep({ repoRoot, taskId });
                 assert.equal(refusal.next_gate, 'task-metadata-validation');
                 assert.match(refusal.reason, /review-capabilities enable/u);
-                assert.deepEqual(refusal.commands, []);
+                // T-403: the operator decision carries only the read-only reopen preview, never a refused classify-change.
+                assert.deepEqual(refusal.commands.map(entry => entry.label), [SAFE_EXIT_LABEL]);
                 const skillDir = path.join(repoRoot, 'garda-agent-orchestrator/live/skills/api-review');
                 fs.mkdirSync(skillDir, { recursive: true });
                 fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '# API review\n');
@@ -172,7 +174,8 @@ describe('classify-change task required-review metadata', () => {
             fs.writeFileSync(taskPath, original.replace('Required reviews: code, test.', 'Required reviews: code, api, test.'));
             const refusal = resolveNextStep({ repoRoot, taskId });
             assert.match(refusal.reason, /operator.*change.*task's required reviews/u);
-            assert.deepEqual(refusal.commands, []);
+            // T-403: the operator decision carries only the read-only reopen preview, never a refused classify-change.
+            assert.deepEqual(refusal.commands.map(entry => entry.label), [SAFE_EXIT_LABEL]);
             fs.writeFileSync(taskPath, original);
             const next = resolveNextStep({ repoRoot, taskId });
             assert.notEqual(next.next_gate, 'task-metadata-validation', next.reason);
@@ -206,7 +209,7 @@ describe('classify-change task required-review metadata', () => {
                     assert.match(result.reason, /review lane 'api' is unavailable/u);
                     assert.match(result.reason, /review-capabilities enable/u);
                     assert.match(result.reason, /operator.*change.*task's required reviews/u);
-                    assert.deepEqual(result.commands, [], 'do not offer a classify-change that must fail');
+                    assert.deepEqual(result.commands.map(entry => entry.label), [SAFE_EXIT_LABEL], 'do not offer a classify-change that must fail');
                 }
                 assert.equal(fs.readFileSync(preflightPath, 'utf8'), retained);
                 assert.equal(fs.readFileSync(taskPath, 'utf8'), notes);

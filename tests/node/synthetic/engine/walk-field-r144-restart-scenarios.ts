@@ -1,3 +1,4 @@
+import { SAFE_EXIT_LABEL } from '../../../../src/gates/next-step/next-step-progress-invariant';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -343,7 +344,7 @@ export function protectedRestart(id: string, supplement: boolean, operatorContro
         },
         inspectNavigation: result => {
             if (!disturbed || recovered || result.next_gate !== 'restart-coherent-cycle') return;
-            assert.ok(result.commands.length, 'Lost startup evidence must offer an executable coherent restart');
+            assert.ok(result.commands.some(entry => entry.label !== SAFE_EXIT_LABEL), 'Lost startup evidence must offer an executable coherent restart');
             assert.ok(result.commands[0].command.includes('--operator-confirmed yes'), 'Protected re-entry still needs its confirmation');
         },
         inspectResult: (root, result) => {

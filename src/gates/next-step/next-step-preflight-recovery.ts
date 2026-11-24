@@ -57,6 +57,7 @@ import {
     readCurrentStagedChangedFiles
 } from './next-step-lifecycle-command-builders';
 import {
+    collectImmutableTimelineEvents,
     findLatestTimelineEvent,
     getTimelineEventDetailString
 } from './next-step-timeline-readers';
@@ -68,8 +69,18 @@ import {
 } from './next-step-protected-scope';
 import {
     getWorkflowConfigChangedFiles,
+    normalizeWorkflowConfigFileHashes,
     taskMetadataAllowsWorkflowConfigWork
 } from '../workflow-config/workflow-config-work-paths';
+import { getCurrentWorkflowConfigChanges } from '../workflow-config/workflow-config-work-changes';
+import { evaluateProtectedControlPlaneManifest } from '../protected-control-plane/protected-control-plane';
+import {
+    computePreflightCauseWitness,
+    hasProtectedOrchestratorWorkRecoverySignal,
+    hasProtectedPreflightRecoverySignal,
+    hasWorkflowConfigWorkRecoverySignal,
+    PREFLIGHT_CAUSE_WITNESS_FIELD
+} from '../preflight/preflight-cause-witness';
 
 export interface FailedGateRecovery {
     nextGate: string;
@@ -77,6 +88,8 @@ export interface FailedGateRecovery {
     reason: string;
     label?: string;
     command?: string;
+    /** T-403: the recorded cause is gone in the current files; the caller re-offers the failed classification. */
+    resolvedFailure?: boolean;
 }
 
 export interface RulePackReadiness {
@@ -113,6 +126,68 @@ const RESTART_COMPLETED_EVENT_TYPES = new Set([
 
 function resolveBundleRootForNextStep(repoRoot: string): string {
     return path.join(repoRoot, resolveBundleNameForTarget(repoRoot));
+}
+
+/**
+ * T-403 live re-evaluation of a protected classification failure (OP-056). The cause is gone only when, with the inputs
+ * classify-change itself uses, the workflow-config files match the task-mode baseline again, the protected manifest
+ * matches (or none exists) and no protected path is in the current scope. A resolved cause approves nothing: the
+ * caller only re-offers classify-change, which runs all of its checks again.
+ */
+export function isProtectedPreflightFailureResolved(
+    repoRoot: string,
+    taskMode: Record<string, unknown>,
+    readWorkspaceSnapshot: () => ReturnType<typeof readCurrentGitWorkspaceSnapshot> = () => readCurrentGitWorkspaceSnapshot(repoRoot, true)
+): boolean {
+    const baseline = normalizeWorkflowConfigFileHashes(taskMode.workflow_config_file_hashes);
+    if (!baseline || Object.keys(baseline).length === 0) {
+        return false;
+    }
+    // An unreadable Git workspace proves nothing: the scope reader would treat it as "no changed files".
+    const snapshot = readWorkspaceSnapshot();
+    if (!snapshot) {
+        return false;
+    }
+    const workflowConfigChanges = getCurrentWorkflowConfigChanges(repoRoot, baseline, { allowProtectedManifestFallback: false });
+    if (workflowConfigChanges.scan_error || workflowConfigChanges.changed_files.length > 0) {
+        return false;
+    }
+    const manifestStatus = evaluateProtectedControlPlaneManifest(repoRoot, null, true).status;
+    if (manifestStatus !== 'MATCH' && manifestStatus !== 'MISSING') {
+        return false;
+    }
+    return readCurrentProtectedScopeBeforePreflight(repoRoot, snapshot, () => snapshot, taskMode) === null;
+}
+
+/**
+ * The failed classification is re-offered once per observed resolution. A protected PREFLIGHT_FAILED earlier in this
+ * task-mode epoch means a retry already failed: a further re-offer needs a new resolution, that is, a content change of
+ * the inputs the live re-evaluation reads since the latest failure recorded their witness (the operator's rollback, or a
+ * manifest refresh). A retry that failed while the cause was still present therefore does not block the re-offer after
+ * the rollback, but a retry that failed after the cause was observed gone (the content unchanged since) does, so an
+ * endless retry loop stops. A missing recorded witness or an unreadable current one counts as unchanged (fail closed).
+ */
+export function isResolvedRetryExhausted(
+    events: readonly TimelineEventEntry[],
+    latestFailure: TimelineEventEntry,
+    taskModeSequence: number,
+    readCurrentCauseWitness: () => string | null
+): boolean {
+    const earlier = events.some((entry) => {
+        if (entry.event_type !== 'PREFLIGHT_FAILED' || entry.sequence >= latestFailure.sequence || entry.sequence < taskModeSequence) {
+            return false;
+        }
+        return hasProtectedPreflightRecoverySignal(getTimelineEventDetailString(entry, 'error'));
+    });
+    if (!earlier) {
+        return false;
+    }
+    const recorded = getTimelineEventDetailString(latestFailure, PREFLIGHT_CAUSE_WITNESS_FIELD).trim().toLowerCase();
+    if (!/^[a-f0-9]{64}$/u.test(recorded)) {
+        return true;
+    }
+    const current = readCurrentCauseWitness();
+    return current === null || current === recorded;
 }
 
 function isGardaSelfGuardDenyAgentEntry(repoRoot: string): boolean {
@@ -161,28 +236,6 @@ export function readPostPreflightRulePackReadiness(
         reason: violations.join(' '),
         rebind
     };
-}
-
-function hasProtectedOrchestratorWorkRecoverySignal(message: string): boolean {
-    const normalized = String(message || '').toLowerCase();
-    return normalized.includes('protected')
-        && normalized.includes('control-plane')
-        && normalized.includes('enter-task-mode')
-        && normalized.includes('--orchestrator-work');
-}
-
-function hasWorkflowConfigWorkRecoverySignal(message: string): boolean {
-    const normalized = String(message || '').toLowerCase();
-    if (!normalized.includes('--workflow-config-work')) {
-        return false;
-    }
-    return (
-        normalized.includes('workflow config files changed before')
-        && normalized.includes('task-mode')
-    ) || (
-        normalized.includes('protected orchestrator control-plane files')
-        && normalized.includes('--orchestrator-work')
-    );
 }
 
 function hasDirtyBaselineRecoverySignal(
@@ -717,6 +770,20 @@ export function readFailedGateRecovery(
             latestPreflightFailure,
             errorText
         });
+    }
+    // The route-ordered witnesses keep one event per type: the retry bound reads the complete timeline.
+    if (!isResolvedRetryExhausted(collectImmutableTimelineEvents(timelinePath, []), latestPreflightFailure,
+            latestTaskMode?.sequence ?? 0, () => computePreflightCauseWitness(repoRoot))
+        && isProtectedPreflightFailureResolved(repoRoot, taskMode)) {
+        return {
+            nextGate: 'classify-change',
+            title: 'Retry the failed classification: its recorded cause is resolved.',
+            reason:
+                `Latest PREFLIGHT_FAILED event (seq ${latestPreflightFailure.sequence}) reported a protected ${hasWorkflowConfigRecoverySignal ? 'workflow-config' : 'control-plane'} change, `
+                + 'but the current files no longer show it: the workflow-config files match the task-mode baseline, the protected manifest matches '
+                + 'and no protected path is in the task scope. Rerun the failed classification; it repeats all of its checks.',
+            resolvedFailure: true
+        };
     }
     if (isGardaSelfGuardDenyAgentEntry(repoRoot)) {
         return {

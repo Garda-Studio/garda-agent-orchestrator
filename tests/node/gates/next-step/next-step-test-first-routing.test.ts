@@ -1,3 +1,4 @@
+import { SAFE_EXIT_LABEL } from '../../../../src/gates/next-step/next-step-progress-invariant';
 import { runFullSuiteValidationWithSelection as runFullSuiteValidationCommand } from '../../task-test-selection-fixtures';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -422,7 +423,9 @@ describe('next-step test-first expected-red routing', () => {
         if (reentry) assert.match(blocked.reason, /predates task re-entry/u);
         assert.match(blocked.reason, /fresh RED for the current test bytes/u);
         assert.match(blocked.reason, /with operator approval remove/u);
-        assert.ok(!blocked.commands.some(command => command.command.includes('task-reset')));
+        // T-403: the only task-reset text allowed is the read-only reopen preview; a real reset is never offered.
+        assert.ok(!blocked.commands.some(command => command.label !== SAFE_EXIT_LABEL && command.command.includes('task-reset')));
+        assert.ok(!blocked.commands.some(command => /task-reset.*--confirm/u.test(command.command)));
         const review = () => runBuildReviewContextCommand({ ...fixture, reviewType: 'code', depth: 2 });
         // Case validation, including retained RED, binds only the semantic validation lane; its review
         // context projects these obligations after the strict upstream code lane.
@@ -495,7 +498,9 @@ describe('next-step test-first expected-red routing', () => {
             assert.match(message, /with operator approval remove/u);
         };
         assertRecovery(blocked.reason);
-        assert.ok(!blocked.commands.some(command => command.command.includes('task-reset')));
+        // T-403: the only task-reset text allowed is the read-only reopen preview; a real reset is never offered.
+        assert.ok(!blocked.commands.some(command => command.label !== SAFE_EXIT_LABEL && command.command.includes('task-reset')));
+        assert.ok(!blocked.commands.some(command => /task-reset.*--confirm/u.test(command.command)));
         const review = () => runBuildReviewContextCommand({ ...fixture, reviewType: 'code', depth: 2 });
         // Case validation, including retained recipe RED, binds only the semantic validation lane.
         assert.throws(() => semanticValidationObligations(fixture), error => { assertRecovery(String(error)); return true; });

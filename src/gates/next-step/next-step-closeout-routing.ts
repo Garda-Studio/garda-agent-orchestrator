@@ -2,6 +2,7 @@ import {
     getActiveTaskLifecycleGateIds,
     resolveFirstActiveTaskLifecycleGate
 } from '../../runtime/task-lifecycle-phase-runtime';
+import type { NextStepRouteDecision } from './next-step-progress-invariant';
 
 export interface CloseoutRoutingCommand {
     label: string;
@@ -15,6 +16,8 @@ export interface CloseoutRoutingRoute {
     reason: string;
     commands: CloseoutRoutingCommand[];
     finalReport?: unknown | null;
+    /** An operator decision the gate name does not imply; carried to `route_decision` by every payload rebuild. */
+    decision?: NextStepRouteDecision | null;
 }
 
 export interface RequiredReviewsCheckCloseoutOptions {
@@ -338,6 +341,8 @@ export function resolveCompletedCloseoutRoute(
         return {
             status: 'BLOCKED',
             nextGate: 'task-audit-summary',
+            // Lost review bindings are never rebuilt by an agent: the operator preserves the evidence and decides the reset.
+            decision: 'operator',
             title: 'Final report integrity attestation is not ready.',
             reason:
                 `${options.finalReportContractBlocker || 'Final report contract is not ready.'} ` +

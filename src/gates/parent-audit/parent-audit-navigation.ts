@@ -15,6 +15,10 @@ import { assertParentReviewInputCurrent, parentReviewerControllerTool, type Pare
 import { assertFullSuiteRepairParentWipPreserved } from './parent-audit-full-suite-wip';
 import { completeRestoredParentAcceptance } from './parent-audit-restored-completion';
 
+/** The operator-repaired prerequisite of parent acceptance; the no-dead-end invariant recognizes this route by it. */
+export const PARENT_SOURCE_PREREQUISITES_REASON =
+    'Parent acceptance requires a native Git workspace and authenticated child SOURCE; DONE rows cannot replace them.';
+
 export function resolveParentAuditNavigation(options: {
     repoRoot: string; taskId: string; taskEntry: TaskQueueEntry | null; taskEntries: Map<string, TaskQueueEntry>;
     cliPrefix: string; eventsRoot: string; effects?: NextStepEffectController;
@@ -57,7 +61,7 @@ export function resolveParentAuditNavigation(options: {
         }
         if (source.source === 'manual-agent' || source.source === 'manual-operator' || hasBoundParentCompletionPolicy(root, taskId)) {
             if (!fs.existsSync(path.join(root, '.git'))) return { ...route('Restore native parent SOURCE prerequisites.',
-                'Parent acceptance requires a native Git workspace and authenticated child SOURCE; DONE rows cannot replace them.', null), status: 'BLOCKED' as const };
+                PARENT_SOURCE_PREREQUISITES_REASON, null), status: 'BLOCKED' as const };
             const effects = options.effects ?? createNextStepEffectPlanner();
             effects.run({ kind: 'register-parent-completion-contract', summary: `Freeze the parent-completion contract for ${taskId}`,
                 input: { task_id: taskId, child_task_ids: children, provenance: source.source, policy: isPlainRecord(decision) ? decision.parent_completion_policy : null },

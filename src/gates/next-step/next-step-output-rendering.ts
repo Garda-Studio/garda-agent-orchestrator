@@ -28,6 +28,7 @@ import type {
 import type {
     TaskQueueStatusContract
 } from '../../core/task-queue-status-contract';
+import { applyNextStepSafeExit, type NextStepRouteDecision } from './next-step-progress-invariant';
 
 export interface RenderNextStepOutputParams {
     taskId: string;
@@ -54,9 +55,12 @@ export interface RenderNextStepOutputParams {
     reviewCycleBlock?: NextStepReviewCycleBlock | null;
     finalReport?: NextStepFinalReportSummary | null;
     taskQueueStatusContract: TaskQueueStatusContract;
+    decision?: NextStepRouteDecision | null;
 }
 
-export function renderNextStepOutput(params: RenderNextStepOutputParams): NextStepResult {
+/** The single output builder: every answer passes the T-403 no-dead-end invariant here. */
+export function renderNextStepOutput(rawParams: RenderNextStepOutputParams): NextStepResult {
+    const params = applyNextStepSafeExit(rawParams);
     return {
         schema_version: 1,
         task_id: params.taskId,
@@ -83,6 +87,7 @@ export function renderNextStepOutput(params: RenderNextStepOutputParams): NextSt
         invalidation_impact: params.invalidationImpact,
         known_non_blocking_signals: params.knownNonBlockingSignals,
         review_cycle_block: params.reviewCycleBlock || null,
-        final_report: params.finalReport || null
+        final_report: params.finalReport || null,
+        ...(params.decision ? { route_decision: params.decision } : {})
     };
 }

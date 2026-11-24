@@ -13,6 +13,7 @@ import { buildTaskModeArtifact } from './next-step-test-support';
 import { buildEventIntegrityHash } from './next-step-test-support';
 import { buildDefaultWorkflowConfig } from './next-step-test-support';
 import { buildDomainScopeFingerprints } from './next-step-test-support';
+import { SAFE_EXIT_LABEL } from '../../../../src/gates/next-step/next-step-progress-invariant';
 
 const TASK_ID = 'T-NEXT-1';
 
@@ -869,7 +870,8 @@ describe('gates/next-step decomposed parent routing', () => {
         assert.ok(firstResult.reason.includes('transitioned completed parent task(s) to DONE: T-603'));
         assert.equal(secondResult.status, 'BLOCKED');
         assert.equal(secondResult.next_gate, 'decomposed-parent-obligations');
-        assert.equal(secondResult.commands.length, 0);
+        // T-403: no agent command can progress this parent: only the operator's read-only reopen preview is offered.
+        assert.deepEqual(secondResult.commands.map(entry => entry.label), [SAFE_EXIT_LABEL]);
         assert.match(secondResult.reason, /Current parent decomposition reference is missing or invalid/);
         assert.doesNotMatch(secondResult.reason, /Treat this task as terminal/);
         assert.notEqual(secondResult.next_gate, 'task-reset');

@@ -1,3 +1,4 @@
+import { SAFE_EXIT_LABEL } from '../../../../src/gates/next-step/next-step-progress-invariant';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -188,7 +189,7 @@ function omittedRequiredLane(): WalkScenario {
         inspectNavigation: result => {
             if (!injected || offered) return;
             // C2.4: the omitted lane is a recoverable fact, so the very next navigation offers an executable route.
-            assert.ok(result.commands.length > 0, 'An omitted available lane must offer an executable recovery: '
+            assert.ok(result.commands.some(entry => entry.label !== SAFE_EXIT_LABEL), 'An omitted available lane must offer an executable recovery: '
                 + result.next_gate + ': ' + result.reason);
             offered = true;
         },
@@ -225,7 +226,7 @@ function unavailableRequiredLane(id: typeof R144_FIELD_CASE_IDS[number], selecte
                 assert.equal(result.next_gate, 'task-metadata-validation');
                 assert.match(result.reason, /\bapi\b/u, 'The refusal names the unavailable lane');
                 assert.match(result.reason, /operator/iu, 'Enabling a lane is an operator authority decision');
-                assert.deepEqual(result.commands, [], 'No agent command can resolve an unavailable lane');
+                assert.deepEqual(result.commands.filter(entry => entry.label !== SAFE_EXIT_LABEL), [], 'No agent command can resolve an unavailable lane');
             }
             assert.equal(first.reason, second.reason);
             refusals += 1;

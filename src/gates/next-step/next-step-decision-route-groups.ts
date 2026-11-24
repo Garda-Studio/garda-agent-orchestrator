@@ -1,3 +1,4 @@
+import type { NextStepRouteDecision } from './next-step-progress-invariant';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { resolveParentAuditNavigation } from '../parent-audit/parent-audit-navigation';
@@ -104,6 +105,8 @@ export interface NextStepDecisionRoutePayload {
     presentArtifacts?: NextStepArtifactState[];
     reviewCycleBlock?: NextStepReviewCycleBlock | null;
     finalReport?: NextStepFinalReportSummary | null;
+    /** Set at the producing site for an operator decision its gate name does not imply (see the progress invariant). */
+    decision?: NextStepRouteDecision | null;
 }
 
 function hasTerminalDiscardResetEvidence(options: {
@@ -182,7 +185,9 @@ export function resolveCompletedCloseoutDecisionRoute(options: {
         reason: route.reason,
         commands: route.commands,
         missingArtifacts: route.status === 'DONE' ? [] : options.missingArtifacts,
-        finalReport: route.finalReport as NextStepFinalReportSummary | null
+        finalReport: route.finalReport as NextStepFinalReportSummary | null,
+        // The producing route alone knows it is an operator decision: dropping the marker turns it into a dead end.
+        decision: route.decision ?? null
     };
 }
 
@@ -207,6 +212,8 @@ interface FailedGateRecoveryDecision {
     reason: string;
     command?: string | null;
     label?: string | null;
+    /** The recorded cause is gone: keep every other route, then re-offer classify-change with this title and reason. */
+    resolvedFailure?: boolean;
 }
 
 export function resolveClassifyDecisionRoute(options: {
@@ -220,7 +227,9 @@ export function resolveClassifyDecisionRoute(options: {
     if (options.preflightExists && options.classifyChangePassed) {
         return null;
     }
-    const failedGateRecovery = options.readFailedGateRecovery();
+    const recordedFailure = options.readFailedGateRecovery();
+    const resolvedFailure = recordedFailure?.resolvedFailure ? recordedFailure : null;
+    const failedGateRecovery = resolvedFailure ? null : recordedFailure;
     if (failedGateRecovery) {
         return {
             status: 'BLOCKED',
@@ -248,8 +257,8 @@ export function resolveClassifyDecisionRoute(options: {
     return {
         status: 'BLOCKED',
         nextGate: 'classify-change',
-        title: 'Classify the task scope.',
-        reason: 'No current preflight artifact exists, so required reviews and compile scope are unknown.',
+        title: resolvedFailure?.title ?? 'Classify the task scope.',
+        reason: resolvedFailure?.reason ?? 'No current preflight artifact exists, so required reviews and compile scope are unknown.',
         commands: [
             buildCommand('Classify changed files', options.buildClassifyCommand())
         ]

@@ -9,6 +9,7 @@ import {
     NextStepEffectPlanStaleError
 } from '../../../../src/gates/next-step/next-step-effects';
 import * as fx from './next-step-review-cycle-fixtures';
+import { SAFE_EXIT_LABEL } from '../../../../src/gates/next-step/next-step-progress-invariant';
 import {
     buildStrictDecompositionDecisionArtifact,
     executeNextStepEffects,
@@ -1117,7 +1118,8 @@ describe('gates/next-step split-required latch status', () => {
         assert.equal(result.status, 'BLOCKED');
         assert.equal(result.next_gate, 'split-required-latch');
         assert.match(result.reason, /latch evidence is invalid/i);
-        assert.equal(result.commands.length, 0);
+        // T-403: an operator decision carries only the read-only reopen preview, never an unscoped classify.
+        assert.deepEqual(result.commands.map(entry => entry.label), [SAFE_EXIT_LABEL]);
         assert.ok(fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8').includes('| T-634 | 🟫 SPLIT_REQUIRED |'));
     });
 

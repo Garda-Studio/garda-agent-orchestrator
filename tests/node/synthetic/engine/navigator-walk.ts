@@ -15,6 +15,8 @@ import { observeStandOracle } from './stand-check-observation';
 import './walk-route-observer';
 import { NODE_WALK_FIXTURE, seedWalkFixture, fillQualityAnswers, COMPILE_FAILURE_FLAG, FULL_SUITE_FAILURE_FLAG, type WalkFixtureDescriptor } from './walk-fixture';
 import { STACK_COUNTER_STATE_IDS } from './walk-stack-fixtures';
+import { SAFE_EXIT_LABEL } from '../../../../src/gates/next-step/next-step-progress-invariant';
+import { assertNavigationInvariants } from './walk-navigation-invariants';
 import { NextStepEffectPlanStaleError } from '../../../../src/gates/next-step/next-step-effects';
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -1016,8 +1018,11 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
             }
         }
         const { result, ms, measurement, diagnostic } = navigation;
+        assertNavigationInvariants(result);
         context.scenario.inspectNavigation?.(result, steps);
-        let selectedAction = result.commands.find((entry) => entry.command.includes('launch_artifact_path')) ?? result.commands[0];
+        // The safe-exit preview is the operator's read-only fallback, never the modeled agent's next step.
+        let selectedAction = result.commands.find((entry) => entry.command.includes('launch_artifact_path'))
+            ?? result.commands.find(entry => entry.label !== SAFE_EXIT_LABEL);
         if (context.scenario.unreachableReviewer && result.next_gate === 'record-review-result'
             && result.reason.includes('If your reviewer cannot be reached')) {
             const restart = result.commands.find(entry => entry.command.includes('restart-review-cycle'));
@@ -1483,8 +1488,10 @@ export function isOperatorResetHandoff(result: Pick<ReturnType<typeof resolveNex
 /** The T-403 dead end: blocked with neither a command nor an instruction. */
 export function isDeadEnd(result: Pick<ReturnType<typeof resolveNextStep>,
     'status' | 'next_gate' | 'task_id' | 'navigator_command' | 'commands' | 'reason'>): boolean {
-    const instruction = buildNextStepInstruction(result);
-    return result.status === 'BLOCKED' && result.commands.length === 0
+    // The safe-exit preview is the operator's fallback: judge the route by what it states without it.
+    const agentCommands = result.commands.filter(entry => entry.label !== SAFE_EXIT_LABEL);
+    const instruction = buildNextStepInstruction({ ...result, commands: agentCommands });
+    return result.status === 'BLOCKED' && agentCommands.length === 0
         && (!instruction || (!result.reason.trim() && instruction.startsWith('do what Reason says')));
 }
 

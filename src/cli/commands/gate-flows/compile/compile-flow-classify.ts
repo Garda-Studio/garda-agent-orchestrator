@@ -14,6 +14,11 @@ import { readRecordedFailureRecheck } from '../../../../gates/full-suite/recorde
 import { readValidationFile } from '../../../../core/project-validation-identity';
 import { computeTaskCriteriaBinding } from '../../../../gates/review-context/review-context-task-criteria-binding';
 import { preflightSnapshotPath, readLostPreflightSnapshot, restoredPreflightText } from '../../../../gates/preflight/preflight-restoration';
+import {
+    computePreflightCauseWitness,
+    hasProtectedPreflightRecoverySignal,
+    PREFLIGHT_CAUSE_WITNESS_FIELD
+} from '../../../../gates/preflight/preflight-cause-witness';
 import { hasAuthenticatedZeroDiffAuditScope } from '../../../../gates/next-step/next-step-preflight-workspace-readiness';
 import {
     emitMandatoryPreflightFailedEvent,
@@ -1455,9 +1460,14 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
         if (resolvedTaskId) {
             try {
                 if (!started) emitStarted();
+                const failureMessage = getErrorMessage(error);
                 emitMandatoryPreflightFailedEvent(orchestratorRoot, resolvedTaskId, {
-                    error: getErrorMessage(error),
+                    error: failureMessage,
                     task_intent: String(options.taskIntent || ''),
+                    // T-403: next-step re-offers a protected failure only after this content changed (null fails closed).
+                    ...(hasProtectedPreflightRecoverySignal(failureMessage)
+                        ? { [PREFLIGHT_CAUSE_WITNESS_FIELD]: computePreflightCauseWitness(repoRoot) }
+                        : {}),
                     ...(preflightFailureDiagnostics
                         ? {
                             preflight_failure_reason_code: preflightFailureDiagnostics.reason_code,

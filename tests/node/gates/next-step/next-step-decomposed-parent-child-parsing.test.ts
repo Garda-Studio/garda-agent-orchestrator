@@ -11,6 +11,7 @@ import {
     readDecomposedTaskProvenance
 } from './next-step-test-support';
 import { buildDefaultWorkflowConfig } from './next-step-test-support';
+import { SAFE_EXIT_LABEL } from '../../../../src/gates/next-step/next-step-progress-invariant';
 
 const TASK_ID = 'T-NEXT-1';
 
@@ -612,7 +613,8 @@ describe('gates/next-step decomposed parent child parsing', () => {
 
         assert.equal(result.status, 'BLOCKED');
         assert.equal(result.next_gate, null);
-        assert.equal(result.commands.length, 0);
+        // T-403: no agent command can progress this parent: only the operator's read-only reopen preview is offered.
+        assert.deepEqual(result.commands.map(entry => entry.label), [SAFE_EXIT_LABEL]);
         assert.equal(result.final_report, null);
         assert.match(result.reason, /Git workspace.*SOURCE/iu);
         assert.ok(taskMd.includes('| T-960 | 🟪 DECOMPOSED |'));

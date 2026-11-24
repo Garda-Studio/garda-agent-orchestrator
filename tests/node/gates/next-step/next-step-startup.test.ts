@@ -1,6 +1,7 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import { SAFE_EXIT_LABEL } from '../../../../src/gates/next-step/next-step-progress-invariant';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -683,7 +684,7 @@ describe('gates/next-step startup routing', () => {
         assert.equal(result.next_gate, 'task-metadata-validation');
         assert.match(result.reason, /invalid TASK\.md required-review declaration/);
         assert.match(result.reason, /Required reviews: lane, lane\./);
-        assert.equal(result.commands.length, 0);
+        assert.deepEqual(result.commands.filter(entry => entry.label !== SAFE_EXIT_LABEL), [], 'only the read-only reopen preview may accompany the operator decision');
     });
 
     it('does not suggest rewriting declarations to bypass an unavailable legacy review lane', () => {
@@ -700,7 +701,7 @@ describe('gates/next-step startup routing', () => {
         assert.match(result.title, /unavailable required review capability/u);
         assert.match(result.reason, /Do not remove or narrow/u);
         assert.doesNotMatch(result.reason, /Correct the task notes/u);
-        assert.deepEqual(result.commands, []);
+        assert.deepEqual(result.commands.filter(entry => entry.label !== SAFE_EXIT_LABEL), [], 'only the read-only reopen preview may accompany the operator decision');
     });
 
     it('recovers a retained preflight which omitted legacy task requirements after task entry', () => {
