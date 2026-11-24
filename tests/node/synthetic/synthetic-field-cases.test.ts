@@ -95,7 +95,7 @@ test('field OP-036: a generated coherent restart retains unchanged declared test
     });
 
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
-    assert.equal(FIELD_CASE_SCENARIOS.length, 11 + R144_FIELD_CASE_IDS.length);
+    assert.equal(FIELD_CASE_SCENARIOS.length, 12 + R144_FIELD_CASE_IDS.length);
     assert.ok(!new Set<string>(FIELD_CASE_IDS).has('field-onlinesample-t006-6'));
     assert.match(FIELD_LEGACY_GARDA_COMMIT, /^[a-f0-9]{40}$/u);
     assert.match(FIELD_LEGACY_GARDA_TREE, /^[a-f0-9]{40}$/u);
@@ -116,6 +116,13 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
         if ((OP056_FIELD_CASE_IDS as readonly string[]).includes(scenario.id)) {
             // T-403 backfill cases: each keeps its source finding, an independent result oracle and an exact review contract.
             assert.match(scenario.disturbanceReason ?? '', /^OP-056: /u, scenario.id);
+            assert.ok(scenario.inspectNavigation && scenario.inspectResult && scenario.enforceReviewExpectations, scenario.id);
+            assert.equal(Object.values(scenario.expectedReviews).reduce((sum, count) => sum + count, 0), scenario.expectedModes.length, scenario.id);
+            continue;
+        }
+        if (scenario.id === 'field-t437-stale-quality-baseline-selection') {
+            // T-437 backfill case: keeps its source finding, an independent result oracle and an exact review contract.
+            assert.match(scenario.disturbanceReason ?? '', /^T-437: /u, scenario.id);
             assert.ok(scenario.inspectNavigation && scenario.inspectResult && scenario.enforceReviewExpectations, scenario.id);
             assert.equal(Object.values(scenario.expectedReviews).reduce((sum, count) => sum + count, 0), scenario.expectedModes.length, scenario.id);
             continue;
