@@ -55,7 +55,7 @@ function capture<T>(run: () => T): T {
     try { return run(); } finally { console.log = log; }
 }
 
-function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolean; heldOwner?: boolean; noPlanned?: boolean; disableQuality?: boolean; unrelatedFailure?: boolean; afterCompile?: boolean; broadConfigured?: boolean; suppressTestReview?: boolean } = {}) {
+function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolean; heldOwner?: boolean; noPlanned?: boolean; disableQuality?: boolean; unrelatedFailure?: boolean; afterCompile?: boolean; broadConfigured?: boolean; suppressTestReview?: boolean; baselineVersion?: string } = {}) {
     const root = createTempRepo();
     const bundle = path.join(root, 'garda-agent-orchestrator');
     const configPath = path.join(bundle, 'live/config/workflow-config.json');
@@ -86,6 +86,7 @@ function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolea
     const config = buildDefaultWorkflowConfig();
     config.optional_quality_checks = normalizeOptionalQualityChecksConfig(config.optional_quality_checks);
     if (options.disableQuality) config.optional_quality_checks.enabled = false;
+    if (options.baselineVersion) config.optional_quality_checks.baseline_version = options.baselineVersion;
     config.full_suite_validation.enabled = options.enabled !== false;
     if (options.afterCompile) config.full_suite_validation.placement = 'after_compile_before_reviews';
     if (options.noPlanned) {
@@ -206,6 +207,39 @@ test('an expired selection that still covers the changed tests is offered for on
         // Running the offered values records a new audited selection for the current preflight.
         assert.ok(select(f.root, { reason })?.action === 'set');
         assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current');
+    } finally { f.cleanup(); }
+});
+
+test('next-step offered selection progresses while the live quality baseline is older than shipped', async () => {
+    // Field case (T-437): the selector counted the automatic baseline stamp as a second requested setting.
+    const staleBaseline = '2026-07-21.t969';
+    const f = fixture({ disableQuality: true, afterCompile: true, baselineVersion: staleBaseline });
+    try {
+        const preflightPath = path.join(f.bundle, 'runtime/reviews', `${TASK_ID}-preflight.json`);
+        assert.equal(capture(() => loadPostPreflightRulePack(f.root, TASK_ID, preflightPath)).exitCode, 0);
+        const compile = await runCompileGateCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath,
+            compileNotApplicableReason: 'The JavaScript fixture has no separate compile phase.', emitMetrics: false });
+        assert.equal(compile.exitCode, 0, compile.outputLines.join('\n'));
+        const route = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
+        assert.equal(route.next_gate, 'task-test-selection', JSON.stringify(route));
+        const offered = route.commands[0].command
+            .replace('<command that runs only this task\'s tests and required regressions>', `node --test ${TARGET}`)
+            .replace('<task behavior and regression relationships>', `${TASK_ID} ${TARGET} covers ${SOURCE} behavior`);
+        const tokens = parseCommandChain(offered)[0];
+        const args = tokens.slice(tokens.indexOf('set'));
+        const before = fs.readFileSync(f.configPath, 'utf8');
+        const result = capture(() => handleWorkflow(args, PACKAGE_JSON));
+        assert.ok(result && result.action === 'set' && result.audit_path, JSON.stringify(result));
+        assert.deepEqual(result.requested_fields, ['full_suite_validation.command']);
+        assert.deepEqual(result.changed_fields, ['task_test_selection.command']);
+        assert.equal(fs.readFileSync(f.configPath, 'utf8'), before, 'a selection never rewrites the live config or its baseline');
+        assert.equal(JSON.parse(before).optional_quality_checks.baseline_version, staleBaseline);
+        assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current');
+        const progressed = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
+        assert.notEqual(progressed.next_gate, 'task-test-selection', JSON.stringify(progressed));
+        // A real second operator-requested setting is still refused by the single-setting rule.
+        assert.throws(() => select(f.root, { extra: ['--compile-gate-command', 'node --check src/widget.js'] }),
+            /only full_suite_validation\.command may be requested/u);
     } finally { f.cleanup(); }
 });
 

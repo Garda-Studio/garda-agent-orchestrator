@@ -21,4 +21,6 @@ export const FIELD_CASE_IDS = ['field-misleading-in-scope-refusal',
     'field-onlinesample-t022-1-closeout', 'field-onlinesample-op050-case-source',
     // T-403: a stale failure whose cause is gone must route to the retry of the failed step (OP-056).
     'field-onlinesample-op056-config-drift-resolved', 'field-onlinesample-op056-retry-while-drifted-resolved',
-    'field-onlinesample-op056-control-plane-retry-while-drifted-resolved', ...R144_FIELD_CASE_IDS] as const;
+    'field-onlinesample-op056-control-plane-retry-while-drifted-resolved',
+    // T-437: next-step's own task-test selection must progress while the live quality baseline is older than shipped.
+    'field-t437-stale-quality-baseline-selection', ...R144_FIELD_CASE_IDS] as const;

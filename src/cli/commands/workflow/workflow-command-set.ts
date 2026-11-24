@@ -803,9 +803,13 @@ function handleSetLocked(
         || JSON.stringify(nextOptionalQualityChecks.rules) !== optionalRulesBefore) {
         changedFields.push('optional_quality_checks.rules');
     }
+    // Garda stamps the shipped baseline by itself whenever it writes the config; that migration is
+    // written and audited like any change but is never an operator-requested setting.
+    const automaticMigrationFields: string[] = [];
     if (nextOptionalQualityChecks.baseline_version !== OPTIONAL_QUALITY_CHECKS_BASELINE_VERSION) {
         nextOptionalQualityChecks.baseline_version = OPTIONAL_QUALITY_CHECKS_BASELINE_VERSION;
         changedFields.push('optional_quality_checks.baseline_version');
+        automaticMigrationFields.push('optional_quality_checks.baseline_version');
     }
     nextConfig.optional_quality_checks = nextOptionalQualityChecks;
 
@@ -878,7 +882,9 @@ function handleSetLocked(
     ];
     const actualChangedFieldSet = new Set(actualChangedFields);
     const noopFields = requestedFields.filter((field) => !actualChangedFieldSet.has(field));
-    const taskTestSelection = resolveTaskTestSelectionAuthority(options, roots, currentValidated, nextValidated, requestedFields);
+    // The selector writes only its own audit, never the config, so the automatic migration is not part of its request.
+    const operatorRequestedFields = requestedFields.filter((field) => !automaticMigrationFields.includes(field));
+    const taskTestSelection = resolveTaskTestSelectionAuthority(options, roots, currentValidated, nextValidated, operatorRequestedFields);
 
     if (taskTestSelection) {
         if (taskTestSelection.require_operator_confirmation) {
@@ -892,7 +898,7 @@ function handleSetLocked(
                 missingReviewExecutionPolicyMode: null
             }),
             action: 'set', status: 'CHANGED', changed: true,
-            requested_fields: requestedFields, changed_fields: ['task_test_selection.command'], noop_fields: [],
+            requested_fields: operatorRequestedFields, changed_fields: ['task_test_selection.command'], noop_fields: [],
             audit_path: normalizeOutputPath(auditPath), protected_manifest_path: null,
             task_test_selection_command: taskTestSelection.command
         };
