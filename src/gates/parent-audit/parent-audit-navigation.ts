@@ -15,9 +15,9 @@ import { assertParentReviewInputCurrent, parentReviewerControllerTool, type Pare
 import { assertFullSuiteRepairParentWipPreserved } from './parent-audit-full-suite-wip';
 import { completeRestoredParentAcceptance } from './parent-audit-restored-completion';
 
-/** The operator-repaired prerequisite of parent acceptance; the no-dead-end invariant recognizes this route by it. */
-export const PARENT_SOURCE_PREREQUISITES_REASON =
-    'Parent acceptance requires a native Git workspace and authenticated child SOURCE; DONE rows cannot replace them.';
+import { PARENT_SOURCE_PREREQUISITES_REASON } from './parent-audit-source-prerequisites-reason';
+
+export { PARENT_SOURCE_PREREQUISITES_REASON };
 
 export function resolveParentAuditNavigation(options: {
     repoRoot: string; taskId: string; taskEntry: TaskQueueEntry | null; taskEntries: Map<string, TaskQueueEntry>;

@@ -21,6 +21,7 @@ import {
     formatKnownNonBlockingSignals
 } from '../shared/known-nonblocking-signals';
 import { buildOperatorNextActionBlock } from '../shared/operator-action-output';
+import { SAFE_EXIT_LABEL } from './next-step-progress-invariant';
 
 function formatInlineText(value: string): string {
     return value.replace(/[\r\n\u2028\u2029]+/gu, ' ').trim();
@@ -85,14 +86,24 @@ export function toRepoDisplayPath(repoRoot: string, filePath: string): string {
     return normalizePath(path.relative(repoRoot, resolved));
 }
 
+/** No commands, or only the T-403 safe-exit preview the output builder appended. */
+export function isOnlySafeExit(commands: readonly NextStepCommand[]): boolean {
+    return commands.every(command => command.label === SAFE_EXIT_LABEL);
+}
+
+/** A rejected validation the operator resolves: the approved project validation contract or its authority changed. */
+export const PROJECT_VALIDATION_APPROVAL_REJECTION = /project validation (?:authority|audited)|no audited project validation|unsupported audited|missing approved|invalid approved|approved identities|approved (?:dependency|executable identity)|recipe is not in the frozen authority/iu;
+
 /**
  * Short instruction for a non-terminal result without an executable command, so the
  * navigator never leaves the agent at a dead end. Kept to one line to save tokens.
  */
 export function buildNextStepInstruction(
-    result: Pick<NextStepResult, 'status' | 'next_gate' | 'task_id' | 'navigator_command' | 'commands'> & { reason?: string }
+    result: Pick<NextStepResult, 'status' | 'next_gate' | 'task_id' | 'navigator_command' | 'commands'>
+        & Partial<Pick<NextStepResult, 'route_decision'>> & { reason?: string }
 ): string | null {
-    if (result.status === 'DONE' || result.commands.length > 0) return null;
+    // The T-403 reopen preview is the operator's read-only fallback, not the route's step: keep the route's own instruction.
+    if (result.status === 'DONE' || !isOnlySafeExit(result.commands)) return null;
     const rerun = 'then rerun the Navigator.';
     const cliPrefix = result.navigator_command.split(' next-step ')[0] || 'garda';
     const preflightPath = `garda-agent-orchestrator/runtime/reviews/${result.task_id}-preflight.json`;
@@ -111,7 +122,10 @@ export function buildNextStepInstruction(
                 + `(name/class selectors: add --selected-case '{"source":"<test file>","case_id":"<test>","selector":"<selector>"}'), ${rerun}`;
         case 'project-validation-evidence': {
             const reason = result.reason || '';
-            if (/project validation (?:authority|audited)|no audited project validation|unsupported audited|missing approved|invalid approved|approved identities|approved (?:dependency|executable identity)|recipe is not in the frozen authority/iu.test(reason)) {
+            if (result.route_decision === 'operator' && !PROJECT_VALIDATION_APPROVAL_REJECTION.test(reason)) {
+                return `report the decision Reason names to the operator and wait; do not decide it yourself, ${rerun}`;
+            }
+            if (PROJECT_VALIDATION_APPROVAL_REJECTION.test(reason)) {
                 return 'have the operator confirm or re-approve the project validation contract with '
                     + `${cliPrefix} workflow set --project-validation-contract "<contract path>", `
                     + `then refresh preflight with classify-change, ${rerun}`;
@@ -148,7 +162,8 @@ export function buildNextStepInstruction(
 }
 
 export function formatNextStepText(result: NextStepResult): string {
-    const primaryCommand = result.commands.length === 1 ? result.commands[0] : null;
+    // The reopen preview alone is listed under Commands; the block keeps the route's full reason and instruction.
+    const primaryCommand = result.commands.length === 1 && !isOnlySafeExit(result.commands) ? result.commands[0] : null;
     const commandReference = result.status === 'DONE'
         ? 'none'
         : result.commands.length > 1

@@ -13,7 +13,8 @@ import {
     buildCommand,
     quoteCommandValue,
     formatNextStepInlineList,
-    formatNextStepInlineValue
+    formatNextStepInlineValue,
+    PROJECT_VALIDATION_APPROVAL_REJECTION
 } from './next-step-command-formatters';
 import type {
     NextStepDecisionRoutePayload
@@ -22,7 +23,9 @@ import {
     getActiveTaskLifecycleGateIds,
     resolveFirstActiveTaskLifecycleGate
 } from '../../runtime/task-lifecycle-phase-runtime';
-import type { NextStepQualityChecklistReadiness } from './next-step-quality-checklist-readiness';
+import type {
+    NextStepQualityChecklistReadiness, NextStepValidationRejectionFacts
+} from './next-step-quality-checklist-readiness';
 
 type ValidationRoute = NextStepDecisionRoutePayload;
 
@@ -33,18 +36,18 @@ export function resolveDeclaredValidationDecisionRoute(options: {
     const nativeCommand = `${options.cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(options.taskId)}`
         + ' --command-source targeted-test --command "<task-test-command>"'
         + ` --preflight-path ${quoteCommandValue(`garda-agent-orchestrator/runtime/reviews/${options.taskId}-preflight.json`)} --repo-root "."`;
-    if (readiness?.validationRejection && /(?:Current selected case execution|Native case execution)/u.test(readiness.validationRejection))
-        return { status: 'BLOCKED', nextGate: 'run-intermediate-command', title: 'Record current execution for the selected cases.',
-            reason: `${readiness.validationRejection} Declare the actual command and record it using: ${nativeCommand}`,
-            commands: [] };
-    if (readiness?.validationRejection) return { status: 'BLOCKED', nextGate: 'project-validation-evidence',
-        title: 'Resolve rejected declared validation evidence.', reason: readiness.validationRejection, commands: [] };
+    if (readiness?.validationRejection) return resolveRejectedValidationRoute({ ...options,
+        rejection: readiness.validationRejection, facts: readiness.validationRejectionFacts,
+        answersPath: readiness.answersTemplatePath, nativeCommand });
     const phases = readiness?.ready && readiness.evidenceStatus === 'current' ? readiness.validationPhases : null;
     if (!phases || phases.execution === 'OBSERVED') return null;
     const pending = phases.executions.find(execution => execution.execution === 'PENDING' && execution.attempt_id)
         ?? phases.executions.find(execution => execution.execution === 'PENDING');
-    if (!pending) return { status: 'BLOCKED', nextGate: 'project-validation-evidence',
-        title: 'Resolve declared validation evidence.', reason: 'No current pending execution can be selected.', commands: [] };
+    if (!pending) return resolveRejectedValidationRoute({ ...options, rejection: 'No current pending execution can be selected.',
+        facts: { source: 'phases', executionKind: phases.execution_kind === 'task-command' ? 'task-command' : 'declared',
+            structural: phases.structural, rejectedRecipeIds: phases.execution_kind === 'task-command' ? []
+                : phases.executions.filter(execution => execution.execution === 'REJECTED').map(execution => execution.recipe_id) },
+        answersPath: readiness?.answersTemplatePath ?? null, nativeCommand });
     if (phases.execution_kind === 'task-command') return {
         status: 'BLOCKED', nextGate: 'run-intermediate-command', title: 'Execute the current project check.',
         reason: 'Structural source/case references are bound. Run the explicit project check through gate run-intermediate-command '
@@ -62,6 +65,48 @@ export function resolveDeclaredValidationDecisionRoute(options: {
     return { status: 'BLOCKED', nextGate: 'run-intermediate-command', title: 'Execute the admitted declared recipe.',
         reason: `Structural evidence is bound; recipe ${formatNextStepInlineValue(pending.recipe_id)} still requires a genuine current execution. Independent semantic obligations remain pending.`,
         commands: [buildCommand('Execute declared recipe', `${options.cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(options.taskId)} --recipe-id ${quoteCommandValue(pending.recipe_id)} --repo-root "."`)] };
+}
+
+/**
+ * A rejected declared validation. Every class names its way on: the agent's own fresh run (an admitted recipe, or the
+ * focused native check it declares), its own checklist correction, or an operator decision marked as such. The gates
+ * still own every admission, scope and evidence check of whatever runs next.
+ */
+function resolveRejectedValidationRoute(options: {
+    cliPrefix: string; taskId: string; rejection: string; facts: NextStepValidationRejectionFacts | undefined;
+    answersPath: string | null; nativeCommand: string;
+}): ValidationRoute {
+    const { rejection, facts } = options;
+    const operator = (decision: string): ValidationRoute => ({ status: 'BLOCKED', nextGate: 'project-validation-evidence',
+        title: 'Ask the operator to resolve rejected declared validation evidence.', reason: `${rejection} ${decision}`,
+        commands: [], decision: 'operator' });
+    if (facts?.source === 'review-lanes') return operator('The operator decides the task scope, review lanes or validation '
+        + 'contract named above; an agent must not change them to pass this gate.');
+    if (facts?.source === 'authority' || PROJECT_VALIDATION_APPROVAL_REJECTION.test(rejection)) return operator(
+        'The operator must confirm or re-approve the project validation contract '
+        + `(${options.cliPrefix} workflow set --project-validation-contract "<contract path>" with their confirmation); `
+        + 'then refresh preflight with classify-change and rerun the Navigator.');
+    if (/(?:Current selected case execution|Native case execution)/u.test(rejection)
+        || (facts?.source === 'phases' && facts.executionKind === 'task-command' && facts.structural === 'BOUND'))
+        return { status: 'BLOCKED', nextGate: 'run-intermediate-command', title: 'Record current execution for the selected cases.',
+            reason: `${rejection} Declare the actual command and record it using: ${options.nativeCommand}`,
+            commands: [] };
+    if (facts?.source === 'phases' && facts.structural !== 'BOUND') return { status: 'BLOCKED', nextGate: 'quality-checklist',
+        title: 'Correct the trust-boundary matrix in the checklist answers.',
+        reason: `${rejection} Correct the trust-boundary matrix so each selected case cites a declared validation target `
+            + `(answer in ${options.answersPath ? formatNextStepInlineValue(options.answersPath) : 'the checklist answers file'}), `
+            + 'resubmit it through quality-checklist and rerun the Navigator. '
+            + 'If the case the task needs has no declared target, ask the operator to change the validation contract.',
+        commands: [] };
+    if (facts?.source === 'phases' && facts.rejectedRecipeIds.length > 0) return { status: 'BLOCKED',
+        nextGate: 'project-validation-evidence', title: 'Record a fresh run of the rejected declared recipe.',
+        reason: `${rejection} The rejected execution does not count. Fix the failure it reports if there is one, `
+            + 'then record a genuine fresh run of the admitted recipe.',
+        commands: [...new Set(facts.rejectedRecipeIds)].map(recipeId => buildCommand(`Record a fresh run of recipe ${recipeId}`,
+            `${options.cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(options.taskId)} `
+                + `--recipe-id ${quoteCommandValue(recipeId)} --repo-root "."`)) };
+    return operator('Garda could not inspect this declared validation evidence, so no agent run can be stated safely. '
+        + 'Ask the operator to repair the reported evidence or validation contract, then rerun the Navigator.');
 }
 
 interface BaselineOnlyRoute {

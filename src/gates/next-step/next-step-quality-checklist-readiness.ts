@@ -69,9 +69,20 @@ import {
 export type NextStepQualityChecklistEvidenceStatus = 'disabled' | 'not_required' | 'missing' | 'invalid' | 'stale' | 'current';
 export type NextStepQualityChecklistEffect = 'disabled' | 'not_required' | 'missing' | 'invalid' | 'stale' | 'passed' | 'helped' | 'warned' | 'required_rework' | 'skipped_cadence' | 'validation_pending';
 
+/**
+ * Where a declared validation rejection came from, read from the evidence structure (not from its text), so the
+ * navigator can say who resolves it: the operator (authority, review lanes, uninspectable evidence) or the agent.
+ */
+export type NextStepValidationRejectionFacts =
+    | { source: 'authority' | 'review-lanes' | 'inspection' }
+    | { source: 'phases'; executionKind: 'declared' | 'task-command'; structural: QualityValidationPhases['structural'];
+        /** Admitted recipes whose latest execution was rejected; a fresh run of each is the agent's way on. */
+        rejectedRecipeIds: string[] };
+
 export interface NextStepQualityChecklistReadiness {
     validationPhases?: QualityValidationPhases;
     validationRejection?: string;
+    validationRejectionFacts?: NextStepValidationRejectionFacts;
     enabled: boolean;
     required: boolean;
     ready: boolean;
@@ -705,7 +716,8 @@ export function readQualityChecklistReadiness(options: {
         if (!declaredRequired) return readiness;
         const requiredReadiness = { ...readiness, enabled: true, required: true };
         if (authorityError) return { ...requiredReadiness, ready: false, status: 'CONFIG_ERROR',
-            evidenceStatus: 'invalid', effect: 'invalid', reason: authorityError, validationRejection: authorityError };
+            evidenceStatus: 'invalid', effect: 'invalid', reason: authorityError, validationRejection: authorityError,
+            validationRejectionFacts: { source: 'authority' } };
         if (!readiness.ready || readiness.evidenceStatus !== 'current'
             || readiness.status === 'ACTION_REQUIRED' || readiness.status === 'CONFIG_ERROR') return requiredReadiness;
         const analysis = readQualityValidationPhaseAnalysis({ repoRoot: options.repoRoot, taskId: options.taskId,
@@ -715,13 +727,14 @@ export function readQualityChecklistReadiness(options: {
             catch (error) {
                 const reason = error instanceof Error ? error.message : String(error);
                 return { ...requiredReadiness, ready: false, status: 'CONFIG_ERROR', evidenceStatus: 'invalid',
-                    effect: 'invalid', reason, validationRejection: reason };
+                    effect: 'invalid', reason, validationRejection: reason, validationRejectionFacts: { source: 'review-lanes' } };
             }
         }
         if (analysis.status === 'current' && analysis.validation_phases) return { ...requiredReadiness,
             validationPhases: analysis.validation_phases, effect: 'validation_pending',
             reason: 'Current declared validation phases retain pending independent semantic obligations.' };
         let rejection: string | undefined;
+        let rejectionFacts: NextStepValidationRejectionFacts | undefined;
         let caseSourceViolations: string[] | undefined;
         try {
             const answer = Array.isArray(readinessOptions.artifact?.answers)
@@ -731,15 +744,22 @@ export function readQualityChecklistReadiness(options: {
                 preflight: options.preflight!, preflightSha256: options.preflightSha256, inspection: options.inspection,
                 matrixRequired: assessTrustBoundaryAnalysisApplicability(options.preflight).required,
                 matrix: answer?.trust_boundary_matrix });
-            if (current && (current.phases.structural !== 'BOUND' || current.phases.execution === 'REJECTED'))
-                rejection = current.phases.execution_diagnostics.join(' ') || 'Declared structural evidence is invalid.';
+            if (current && (current.phases.structural !== 'BOUND' || current.phases.execution === 'REJECTED')) {
+                // Declared phases keep matrix violations out of the execution diagnostics: name them, or nobody can fix them.
+                rejection = [...new Set([...current.phases.execution_diagnostics, ...(current.matrixAssessment?.violations ?? [])])]
+                    .join(' ') || 'Declared structural evidence is invalid.';
+                const taskCommand = 'execution_kind' in current.phases && current.phases.execution_kind === 'task-command';
+                rejectionFacts = { source: 'phases', executionKind: taskCommand ? 'task-command' : 'declared',
+                    structural: current.phases.structural, rejectedRecipeIds: taskCommand ? []
+                        : current.phases.executions.filter(item => item.execution === 'REJECTED').map(item => item.recipe_id) };
+            }
             if (readiness.status === 'PENDING_VALIDATION' && current?.phases.structural === 'INVALID'
                 && 'execution_kind' in current.phases && current.phases.execution_kind === 'task-command') {
                 const violations = current.matrixAssessment?.violations;
                 if (violations?.length && violations.every(violation => violation.startsWith(CASE_SOURCE_CORRECTION_PREFIX)))
                     caseSourceViolations = violations;
             }
-        } catch (error) { rejection = String(error); }
+        } catch (error) { rejection = String(error); rejectionFacts = { source: 'inspection' }; }
         if (caseSourceViolations?.length) {
             const template = materializePendingQualityChecklistAnswers(effectOptions);
             return { ...requiredReadiness, ready: false, evidenceStatus: 'invalid', effect: 'invalid',
@@ -749,7 +769,7 @@ export function readQualityChecklistReadiness(options: {
         const template = rejection ? null : materializePendingQualityChecklistAnswers(effectOptions);
         return { ...requiredReadiness, ready: false, evidenceStatus: rejection ? 'invalid' : 'stale',
             effect: rejection ? 'invalid' : 'stale', reason: analysis.violations.join(' '),
-            ...(rejection ? { validationRejection: rejection } : {}),
+            ...(rejection ? { validationRejection: rejection, validationRejectionFacts: rejectionFacts ?? { source: 'inspection' } } : {}),
             answersTemplatePath: template?.answersPath ?? readiness.answersTemplatePath };
     };
     const changedFilesCount = preflightChangedFilesCount(options.preflight);

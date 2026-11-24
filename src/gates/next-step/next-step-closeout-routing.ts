@@ -314,6 +314,22 @@ export function resolveCompletedCloseoutRouteFromState(
     });
 }
 
+/**
+ * The grouped closeout is pending but its final audit is not PASS. Like the ungrouped final-report blocker, the reported
+ * closeout evidence is never rebuilt by an agent: the operator decides its repair, so the route says so (T-403).
+ */
+export function resolveGroupedFollowUpAuditBlockedRoute(blocker: string | null):
+    Omit<CloseoutRoutingRoute, 'commands' | 'finalReport'> & { commands: never[] } {
+    return {
+        status: 'BLOCKED', nextGate: 'task-audit-summary', title: 'Resolve the final grouped follow-up audit.',
+        decision: 'operator',
+        reason: `${blocker || 'Final audit is blocked.'} Preserve the accepted completion and grouped child. `
+            + 'Ask the operator to decide how the reported closeout evidence is repaired; '
+            + 'do not rebuild completion, review or audit evidence yourself.',
+        commands: []
+    };
+}
+
 export function resolveTerminalGroupedFollowUpRoute<T>(publicationPending: boolean, resolvePending: () => T | null): T | null {
     return resolveFirstActiveTaskLifecycleGate(getActiveTaskLifecycleGateIds('terminal', {
         grouped_follow_up_pending: publicationPending

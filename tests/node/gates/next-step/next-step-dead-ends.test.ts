@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { buildNextStepInstruction } from '../../../../src/gates/next-step/next-step-command-formatters';
 import { buildOperatorNextActionBlock } from '../../../../src/gates/shared/operator-action-output';
+import { SAFE_EXIT_LABEL, applyNextStepSafeExit } from '../../../../src/gates/next-step/next-step-progress-invariant';
 
 const base = {
     task_id: 'T-9',
@@ -123,4 +124,17 @@ test('Next does not prescribe a native focused command for an unclassified decla
     assert.match(instruction, /resolve the declared validation rejection in Reason/u);
     assert.match(instruction, /admitted --recipe-id/u);
     assert.doesNotMatch(instruction, /--command-source targeted-test/u);
+});
+
+test('the reopen preview alone keeps the route instruction (T-403 safe exit)', () => {
+    const reason = 'Error: Task/validation contract conflict: docs-only rules suppress both lanes. Ask the operator to resolve the task scope.';
+    const exit = applyNextStepSafeExit({ taskId: 'T-9', navigatorCommand: base.navigator_command, status: 'BLOCKED',
+        nextGate: 'project-validation-evidence', reason, commands: [] as Array<{ label: string; command: string }>, decision: 'operator' as const });
+    assert.deepEqual(exit.commands.map(entry => entry.label), [SAFE_EXIT_LABEL]);
+    const instruction = buildNextStepInstruction({ ...base, status: 'BLOCKED', next_gate: 'project-validation-evidence',
+        reason: exit.reason, commands: exit.commands as never[], route_decision: 'operator' });
+    assert.match(String(instruction), /report the decision Reason names to the operator and wait; do not decide it yourself/u);
+    // A real command still replaces the instruction.
+    assert.equal(buildNextStepInstruction({ ...base, status: 'BLOCKED', next_gate: 'project-validation-evidence', reason,
+        commands: [...exit.commands, { label: 'Run', command: 'garda gate compile-gate' }] as never[] }), null);
 });

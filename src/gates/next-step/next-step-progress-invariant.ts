@@ -1,6 +1,7 @@
 import { quoteCommandValue } from '../../core/command-quoting';
 import type { NextStepCommand, NextStepStatus } from './next-step';
-import * as parentAuditNavigation from '../parent-audit/parent-audit-navigation';
+// A leaf module: the parent-audit navigation graph must not load with the invariant (restore-child RSS budget).
+import { PARENT_SOURCE_PREREQUISITES_REASON } from '../parent-audit/parent-audit-source-prerequisites-reason';
 
 /**
  * T-403: the no-dead-end invariant of the navigator. A BLOCKED answer must carry a command that can move the task on
@@ -116,7 +117,7 @@ function isAgentAction(subject: NextStepProgressSubject): boolean {
 
 /** The parent-acceptance prerequisite the operator repairs: a gate-less route identified by its exported reason. */
 function isParentSourcePrerequisiteDecision(subject: NextStepProgressSubject): boolean {
-    return subject.nextGate === null && subject.reason.includes(parentAuditNavigation.PARENT_SOURCE_PREREQUISITES_REASON);
+    return subject.nextGate === null && subject.reason.includes(PARENT_SOURCE_PREREQUISITES_REASON);
 }
 
 /** An agent command that can change the route: not the safe-exit preview, not a diagnostic, not operator-only. */

@@ -348,8 +348,14 @@ describe('declared validation phase navigation', () => {
             const rejected = await f.execute(cancelled.signal); await f.evaluate(rejected.attempt_id); f.publish();
             const blocked = f.next();
             assert.equal(blocked.next_gate, 'project-validation-evidence', blocked.reason);
-            // T-403: no agent command exists here, so only the read-only safe-exit preview accompanies the route.
-            assert.deepEqual(blocked.commands.map(entry => entry.label), [SAFE_EXIT_LABEL]);
+            // The cancelled run does not count; the route states the fresh run of the admitted recipe, not the reopen preview.
+            assert.equal(blocked.commands.length, 1, blocked.reason);
+            assert.ok(blocked.commands[0].command.endsWith(
+                ` gate run-intermediate-command --task-id "${f.taskId}" --recipe-id "neutral" --repo-root "."`), blocked.commands[0].command);
+            assert.ok(!blocked.commands.some(entry => entry.label === SAFE_EXIT_LABEL), blocked.reason);
+            assert.equal(blocked.route_decision, undefined);
+            const fresh = await f.execute(); await f.evaluate(fresh.attempt_id); f.publish();
+            assert.notEqual(f.next().next_gate, 'project-validation-evidence', f.next().reason);
         } finally { await f.cleanup(); }
     });
 

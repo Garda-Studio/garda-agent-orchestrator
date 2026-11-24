@@ -1,4 +1,4 @@
-import { resolveTerminalGroupedFollowUpRoute } from './next-step-closeout-routing';
+import { resolveGroupedFollowUpAuditBlockedRoute, resolveTerminalGroupedFollowUpRoute } from './next-step-closeout-routing';
 import { clearWorkspacePlannedFiles } from '../../core/workspace-planned-files';
 import { getTaskModeEvidence } from '../task-mode/task-mode-evidence';
 import { readGroupedCompletionMarker } from '../review/review-follow-up-lineage';
@@ -4006,12 +4006,8 @@ export function resolveNextStepDecisionRoute(
             const taskAuditCommand = `${cliPrefix} gate task-audit-summary --task-id "${taskId}" --repo-root "."`;
             const finalReport = groupedCloseoutPending || repairInterruptedGroupedCloseout ? null
                 : readReadyFinalReportSummary(repoRoot, reviewsRoot, taskId, summary, eventsRoot, groupedCompletion?.eventSha256);
-            completedCloseoutDecisionRoute = groupedCloseoutPending && summary.status !== 'PASS' ? {
-                status: 'BLOCKED', nextGate: 'task-audit-summary', title: 'Resolve the final grouped follow-up audit.',
-                reason: (summary.final_report_contract.blocker || 'Final audit is blocked.') +
-                    ' Preserve the accepted completion and grouped child while repairing the reported closeout evidence.',
-                commands: []
-            } : repairInterruptedGroupedCloseout ? {
+            completedCloseoutDecisionRoute = groupedCloseoutPending && summary.status !== 'PASS'
+                ? resolveGroupedFollowUpAuditBlockedRoute(summary.final_report_contract.blocker) : repairInterruptedGroupedCloseout ? {
                 status: 'READY', nextGate: 'task-audit-summary', title: 'Resume the interrupted grouped final audit.',
                 reason: 'The grouped final audit was interrupted. Rerun task-audit-summary to verify the committed report and reconcile the task ledger.',
                 commands: [buildCommand('Resume grouped final audit', taskAuditCommand)]
