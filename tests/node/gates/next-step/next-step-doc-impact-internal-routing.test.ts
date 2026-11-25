@@ -160,3 +160,21 @@ test('optional task-scoped memory evidence excludes another task while preservin
         }
     } finally { removeTempRepoWithRetry(f.repoRoot); }
 });
+
+test('generated doc-impact lets the recorded project-memory status win over a project-memory path in scope (T-437)', async () => {
+    const f = fixture(['src/app.ts', memoryFile]);
+    try {
+        const plan = (status: string | null) => buildDocImpactCommandPlan('node bin/garda.js', taskId, f.preflightPath,
+            f.preflight, f.repoRoot, [], status).command;
+        assert.match(plan('NO_UPDATE_NEEDED'), /--project-memory-update-not-needed true/u);
+        assert.doesNotMatch(plan('NO_UPDATE_NEEDED'), /--project-memory-updated true/u);
+        assert.match(plan('UPDATED'), /--project-memory-updated true/u);
+        assert.match(plan(null), /--project-memory-updated true/u, 'without a recorded status the path in scope still decides');
+        // The offered command is not a dead end: the real gate accepts not-needed with a project-memory path in scope.
+        const result = await runCliWithCapturedOutput(splitCommandLine(plan('NO_UPDATE_NEEDED')).slice(2), { cwd: f.repoRoot });
+        assert.equal(result.exitCode, 0, [...result.logs, ...result.errors].join('\n'));
+        const artifact = JSON.parse(fs.readFileSync(path.join(getReviewsRoot(f.repoRoot), `${taskId}-doc-impact.json`), 'utf8'));
+        assert.equal(artifact.project_memory_update_not_needed, true);
+        assert.equal(artifact.project_memory_updated, false);
+    } finally { removeTempRepoWithRetry(f.repoRoot); }
+});

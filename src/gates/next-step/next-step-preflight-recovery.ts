@@ -25,6 +25,7 @@ import {
     buildCoherentCycleRestartCommand
 } from '../completion/completion-reporting';
 import {
+    collectOrderedTimelineEvents,
     type TimelineEventEntry
 } from '../completion/completion-evidence';
 import {
@@ -62,6 +63,10 @@ import {
     getTimelineEventDetailString
 } from './next-step-timeline-readers';
 import { isPlainRecord } from '../../core/records';
+import {
+    describeReclassificationBoundStop,
+    readUnchangedReclassificationReadiness
+} from '../scope/unchanged-reclassification';
 import { isTaskEntryRulePackLoadedEvent } from '../preflight/pre-preflight-cycle-anchor';
 import {
     filterProtectedRestartScopeGeneratedRuntimeArtifacts,
@@ -103,6 +108,8 @@ export interface CoherentCycleReadiness {
     reason: string;
     command: string | null;
     reviewRestartOrigin?: string;
+    /** The identical-reclassification rerun bound tripped (or could not be checked): a terminal stop, not a restart. */
+    reclassificationBoundReached?: boolean;
     /**
      * Set on a ready result when the latest preflight was refreshed in the original task entry after the only
      * compile pass. That pass cannot anchor the refreshed preflight, so the compile route must run compile-gate again.
@@ -1242,6 +1249,50 @@ export function readCoherentCycleReadiness(
                     `Latest preflight was refreshed after ${latestBoundaryType}, but the refreshed scope only adds ordinary docs/closeout files ` +
                     'while implementation/test/config domains remain bound to the latest compile evidence. ' +
                     docsOnlyExtensionReadiness.reason,
+                command: null
+            };
+        }
+        const unchangedReclassification = readUnchangedReclassificationReadiness(preflightPath, events, latestPreflight, taskId);
+        // Route witnesses keep only the latest boundaries; the rerun bound needs the whole signed history. An unreadable
+        // history cannot prove the bound holds, so it stops like a tripped bound (fail closed).
+        const fullHistoryErrors: string[] = [];
+        const fullHistory = unchangedReclassification
+            ? collectOrderedTimelineEvents(timelinePath, fullHistoryErrors)
+            : [];
+        const boundDetail = unchangedReclassification
+            ? describeReclassificationBoundStop(fullHistory, fullHistoryErrors, taskId)
+            : null;
+        if (unchangedReclassification && boundDetail) {
+            const repeatedTaskMode = taskModePath ? safeReadJson(taskModePath) : null;
+            // Another round on the unchanged tree would loop, and a silent restart would drop passed reviews: stop
+            // with the cause named and leave the new review cycle to the user.
+            return {
+                ready: false,
+                reason: `Latest PREFLIGHT_CLASSIFIED (seq ${latestPreflight.sequence}) re-records the reviewed classification again, but `
+                    + `${boundDetail} Rerunning the unchanged cycle does not change that verdict. Fix the violations completion-gate `
+                    + 'names; the passed reviews stay valid while the tree is unchanged. Restart the cycle with new reviews only after '
+                    + 'the user approves it.',
+                command: buildCoherentCycleRestartCommand(
+                    repoRoot,
+                    taskId,
+                    normalizePath(preflightPath),
+                    taskModePath,
+                    getDefaultCommandsPath(repoRoot),
+                    getDefaultOutputFiltersPath(repoRoot),
+                    {
+                        requiresOperatorConfirmation: isPlainRecord(repeatedTaskMode)
+                            && (repeatedTaskMode.orchestrator_work === true || repeatedTaskMode.workflow_config_work === true),
+                        requiresReviewRestartApproval: true,
+                        taskIntent
+                    }
+                ),
+                reclassificationBoundReached: true
+            };
+        }
+        if (unchangedReclassification) {
+            return {
+                ready: true,
+                reason: `Latest preflight was refreshed after ${latestBoundaryType}. ${unchangedReclassification.reason}`,
                 command: null
             };
         }

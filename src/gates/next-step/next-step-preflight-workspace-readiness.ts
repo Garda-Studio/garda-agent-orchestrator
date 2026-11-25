@@ -316,6 +316,11 @@ export function hasAuthenticatedZeroDiffAuditScope(
 export interface PreflightWorkspaceReadiness {
     ready: boolean;
     reason: string;
+    /**
+     * True only when the current workspace was compared with the preflight's recorded scope fingerprints and matched
+     * them exactly, with no accepted docs or closeout delta. Absent for any weaker readiness.
+     */
+    scopeFingerprintMatched?: boolean;
     currentChangedFiles?: string[];
     acceptedDocsOnlyDeltaFiles?: string[];
     acceptedCloseoutOnlyDeltaFiles?: string[];
@@ -877,6 +882,8 @@ function preparePreflightWorkspaceReadiness(
             return {
                 ready: true,
                 reason: 'Preflight scope still matches the current workspace.',
+                ...(expectedScopeContentSha256 && expectedScopeSha256 && !ignoredWorkflowConfigOnlyWorkspaceDelta
+                    ? { scopeFingerprintMatched: true } : {}),
                 currentChangedFiles
             };
         }

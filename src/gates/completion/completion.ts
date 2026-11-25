@@ -87,6 +87,7 @@ import {
     type FrozenReviewExecutionPolicyBinding
 } from '../../policy/effective-review-snapshot';
 import { validateProjectMemoryImpactForCompletion } from './completion-project-memory';
+import { withoutUnchangedReclassifications } from '../scope/unchanged-reclassification';
 import {
     collectRequiredReviewEvidence,
     resolveCompletionReviewTrustSummary
@@ -484,8 +485,10 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
     );
     errors.push(...zeroDiffEvidence.violations);
 
+    // A reclassification that only re-records the reviewed classification opens no execution cycle; the reviewed
+    // classification stays the cycle's PREFLIGHT_CLASSIFIED stage. Any real change keeps the strict sequence.
     const stageSequence = validateStageSequence(
-        orderedEvents,
+        withoutUnchangedReclassifications(orderedEvents, resolvedTaskId || ''),
         codeChanged,
         timelinePath,
         reviewRecordedRequired,

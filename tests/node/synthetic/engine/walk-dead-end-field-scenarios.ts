@@ -5,6 +5,9 @@ import type { WalkScenario, WalkStep } from './navigator-walk';
 import { runOperatorApprovedCommand } from './walk-operator-approval';
 import { OPTIONAL_QUALITY_CHECKS_BASELINE_VERSION } from '../../../../src/core/optional-quality-checks';
 import { writeProtectedControlPlaneManifest } from '../../../../src/gates/protected-control-plane/protected-control-plane';
+import { runCompletionGate } from '../../../../src/gates/completion/completion';
+import { joinOrchestratorPath } from '../../../../src/gates/shared/helpers';
+import { emitMandatoryCompletionGateEventAsync } from '../../../../src/gate-runtime/timeline/lifecycle-event-emitters';
 
 const WORKFLOW_CONFIGS = ['garda-agent-orchestrator/live/config/workflow-config.json', 'garda-agent-orchestrator/template/config/workflow-config.json'];
 /** A manifest-covered installed rule file outside the workflow-config files and the loaded rule pack: the control-plane variant. */
@@ -151,6 +154,116 @@ export function staleQualityBaselineSelectionScenario(): WalkScenario {
             assert.ok(selections.length > 0 && selections.every(step => step.exitCode === 0),
                 'The offered selection is accepted by its handler: ' + selections.map(step => step.output).join('\n'));
             assert.equal(liveQualityBaseline(root), T437_LIVE_BASELINE, 'The selection never rewrites the live config or its baseline');
+        }
+    };
+}
+
+export const T437_DOC_IMPACT_FLAG_MISMATCH_FIELD_CASE_ID = 'field-t437-doc-impact-flag-mismatch';
+export const T437_UNCHANGED_RECLASSIFICATION_FIELD_CASE_ID = 'field-t437-unchanged-reclassification-keeps-reviews';
+const PROJECT_MEMORY_FLAGS = ['--project-memory-updated true', '--project-memory-update-not-needed true'] as const;
+const SCOPE_FIELDS = ['mode', 'changed_files_count', 'changed_lines_total', 'scope_sha256', 'scope_content_sha256', 'task_criteria_sha256', 'required_reviews'] as const;
+
+/** The agent reruns its own earlier classification command on the unchanged tree. */
+async function reclassifyUnchangedScope(steps: readonly WalkStep[], step: WalkStep): Promise<void> {
+    const classify = [...steps].reverse().find(entry => entry.gate === 'classify-change' && entry.exitCode === 0);
+    assert.ok(classify?.command, 'The task classified its scope before the reviews');
+    const refresh: WalkStep = { ...step, command: classify.command, output: '' };
+    await runOperatorApprovedCommand(refresh, []);
+    assert.equal(refresh.exitCode, 0, 'The agent reclassifies the unchanged tree: ' + refresh.output);
+    step.output = [step.output, refresh.output].filter(Boolean).join('\n');
+}
+
+/**
+ * T-437 (real 2.0 deployment, 2026-11-24), dead-end class (c): all reviews passed, project-memory-impact recorded its
+ * status, and the agent ran doc-impact-gate with the other project-memory flag than the one next-step offered. Completion
+ * rejected the mismatch; next-step then asked for a preflight refresh, the agent reclassified the unchanged tree, and the
+ * navigator offered an operator-confirmed restart with every review again. The walk agent repeats both mistakes (it runs
+ * completion itself, as that release offered, so COMPLETION_GATE_FAILED is recorded as in the field). The correction must be the agent's own: the reclassification of the
+ * unchanged tree opens no new cycle, next-step routes back to doc-impact-gate with the offered flag (the wrong record stays
+ * in the timeline), no lane is reviewed again and the task reaches DONE.
+ * `unchanged-reclassification-keeps-reviews` is the general rule without the doc-impact mistake: an agent that
+ * reclassifies the unchanged tree after the review gate keeps every passed review and needs no restart.
+ */
+export function closeoutEvidenceMistakeScenario(id: typeof T437_DOC_IMPACT_FLAG_MISMATCH_FIELD_CASE_ID
+    | typeof T437_UNCHANGED_RECLASSIFICATION_FIELD_CASE_ID): WalkScenario {
+    const flagMistake = id === T437_DOC_IMPACT_FLAG_MISMATCH_FIELD_CASE_ID;
+    let mistaken = false, reclassified = false, offeredFlag = '';
+    let seenSteps: readonly WalkStep[] = [];
+    return {
+        id,
+        edits: [{ path: 'src/app.ts', append: '// Product change.\n' }, { path: 'tests/app.test.ts', append: '// Task regression.\n' }],
+        expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL'], enforceReviewExpectations: true,
+        expectedFailingGates: [],
+        disturbanceReason: flagMistake
+            ? 'T-437: the agent passes the other project-memory flag to doc-impact-gate, then reclassifies the unchanged tree after the completion failure.'
+            : 'T-437: general rule, the agent reclassifies the unchanged tree after the review gate passed.',
+        configure: () => { mistaken = false; reclassified = false; offeredFlag = ''; seenSteps = []; },
+        execute: async (root, step) => {
+            if (flagMistake && !mistaken && step.gate === 'doc-impact-gate') {
+                offeredFlag = PROJECT_MEMORY_FLAGS.find(flag => (step.command ?? '').includes(flag)) ?? '';
+                assert.ok(offeredFlag, 'next-step offers a project-memory flag for the internal behavior change: ' + step.command);
+                mistaken = true;
+                await runOperatorApprovedCommand(step, [[offeredFlag, PROJECT_MEMORY_FLAGS.find(flag => flag !== offeredFlag) ?? '']]);
+                assert.equal(step.exitCode, 0, 'doc-impact-gate records the wrong flag: ' + step.output);
+                // As in T-437, the agent goes straight on to completion, which rejects the contradicting claim and records
+                // COMPLETION_GATE_FAILED. The release T-437 ran on routed this state to completion-gate; the current CLI
+                // refuses that out-of-order call without a record, so the walk runs the gate's own verdict and records its
+                // failure through the same lifecycle emitter the completion-gate handler uses.
+                const taskId = /--task-id "([^"]+)"/u.exec(step.command ?? '')?.[1];
+                const preflightPath = /--preflight-path "([^"]+)"/u.exec(step.command ?? '')?.[1];
+                assert.ok(taskId && preflightPath, step.command ?? 'no doc-impact command');
+                const verdict = runCompletionGate({ repoRoot: root, preflightPath: path.resolve(root, preflightPath), taskId });
+                const violations = (verdict.violations ?? []).map(String);
+                assert.notEqual(verdict.outcome, 'PASS', 'Completion rejects the contradicting project-memory claim');
+                assert.ok(violations.some(violation => /project_memory_update(_not_needed|d)=true/u.test(violation)),
+                    'Completion names the project-memory claim: ' + violations.join(' | '));
+                await emitMandatoryCompletionGateEventAsync(joinOrchestratorPath(root, ''), taskId, false, {
+                    status: verdict.status, outcome: verdict.outcome, preflight_path: verdict.preflight_path,
+                    timeline_path: verdict.timeline_path, violations
+                });
+                step.output = [step.output, 'COMPLETION_GATE_FAILED', ...violations].join('\n');
+                // ...and then reclassifies the unchanged tree, as the navigator of that release asked.
+                reclassified = true;
+                await reclassifyUnchangedScope(seenSteps, step);
+                return true;
+            }
+            if (!flagMistake && !reclassified && step.gate === 'doc-impact-gate') {
+                // Instead of the offered closeout step, the agent reclassifies the unchanged tree.
+                reclassified = true;
+                step.output = '';
+                await reclassifyUnchangedScope(seenSteps, step);
+                step.exitCode = 0;
+                return true;
+            }
+            return false;
+        },
+        inspectNavigation: (result, steps) => {
+            seenSteps = steps;
+            assert.notEqual(result.next_gate, 'restart-coherent-cycle', 'An unchanged tree needs no restart: ' + result.reason);
+            const command = result.commands.map(entry => entry.command).join('\n');
+            assert.doesNotMatch(command, /--operator-confirmed/u, 'An agent mistake needs no operator confirmation: ' + command);
+            if (flagMistake && reclassified && result.next_gate === 'doc-impact-gate') {
+                assert.ok(command.includes(offeredFlag), 'The corrected doc-impact rerun carries the offered flag: ' + command);
+            }
+        },
+        inspectResult: (_root, result) => {
+            assert.equal(result.outcome, 'done', result.detail);
+            assert.ok(reclassified, 'The unchanged tree was reclassified during the walk');
+            assert.ok(!result.steps.some(step => step.gate === 'restart-coherent-cycle' || step.gate === 'restart-review-cycle'),
+                'No cycle or review restart is taken');
+            const docImpacts = result.events.filter(event => event.type === 'DOC_IMPACT_ASSESSED').length;
+            const failures = result.events.flatMap((event, index) => event.type === 'COMPLETION_GATE_FAILED' ? [index] : []);
+            assert.equal(failures.length, flagMistake ? 1 : 0, 'The field sequence records exactly its one completion failure');
+            if (flagMistake) {
+                // The field sequence: the completion failure, then the identical classification of the unchanged tree.
+                const classificationOf = (index: number) => SCOPE_FIELDS.map(field => JSON.stringify(result.events[index]?.details?.[field]));
+                const before = result.events.map((event, index) => ({ event, index }))
+                    .filter(entry => entry.event.type === 'PREFLIGHT_CLASSIFIED' && entry.index < failures[0]).at(-1);
+                const after = result.events.findIndex((event, index) => index > failures[0] && event.type === 'PREFLIGHT_CLASSIFIED');
+                assert.ok(before && after > failures[0], 'A classification follows the completion failure');
+                assert.deepEqual(classificationOf(after), classificationOf(before.index), 'The reclassification is identical');
+            }
+            assert.ok(docImpacts >= (flagMistake ? 2 : 1), 'The wrong doc-impact record stays and the corrected one follows it');
         }
     };
 }

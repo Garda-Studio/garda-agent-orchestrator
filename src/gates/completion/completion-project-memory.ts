@@ -18,6 +18,28 @@ export function docImpactClaimsProjectMemoryEvidence(
         || docImpactEvidence?.project_memory_update_not_needed === true;
 }
 
+/**
+ * The doc-impact project-memory claims that the current project-memory-impact status contradicts. Completion rejects
+ * each conflict; next-step uses the same list to send the agent back to doc-impact-gate with corrected flags.
+ */
+export function getDocImpactProjectMemoryClaimConflicts(
+    docImpactEvidence: Record<string, unknown> | null | undefined,
+    projectMemoryStatus: string | null
+): string[] {
+    const conflicts: string[] = [];
+    if (docImpactEvidence?.project_memory_updated === true && projectMemoryStatus !== 'UPDATED') {
+        conflicts.push(
+            'Doc impact evidence claims project_memory_updated=true, but project-memory-impact did not record UPDATED evidence for the current completion cycle.'
+        );
+    }
+    if (docImpactEvidence?.project_memory_update_not_needed === true && projectMemoryStatus !== 'NO_UPDATE_NEEDED') {
+        conflicts.push(
+            'Doc impact evidence claims project_memory_update_not_needed=true, but project-memory-impact did not record NO_UPDATE_NEEDED evidence for the current completion cycle.'
+        );
+    }
+    return conflicts;
+}
+
 export function validateProjectMemoryImpactForCompletion(input: {
     evidence: ProjectMemoryImpactLifecycleEvidence;
     orderedEvents: readonly TimelineEventEntry[];
@@ -37,18 +59,8 @@ export function validateProjectMemoryImpactForCompletion(input: {
         violations.push(...input.evidence.violations);
         return violations;
     }
-    if (input.docImpactEvidence?.project_memory_updated === true && input.evidence.status !== 'UPDATED') {
-        violations.push(
-            'Doc impact evidence claims project_memory_updated=true, but project-memory-impact did not record UPDATED evidence for the current completion cycle. ' +
-            `${input.evidence.visible_summary_line}`
-        );
-    }
-    if (input.docImpactEvidence?.project_memory_update_not_needed === true && input.evidence.status !== 'NO_UPDATE_NEEDED') {
-        violations.push(
-            'Doc impact evidence claims project_memory_update_not_needed=true, but project-memory-impact did not record NO_UPDATE_NEEDED evidence for the current completion cycle. ' +
-            `${input.evidence.visible_summary_line}`
-        );
-    }
+    violations.push(...getDocImpactProjectMemoryClaimConflicts(input.docImpactEvidence, input.evidence.status)
+        .map((conflict) => `${conflict} ${input.evidence.visible_summary_line}`));
 
     const impactEvent = findLatestTimelineEvent(
         input.orderedEvents,

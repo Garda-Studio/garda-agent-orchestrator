@@ -28,6 +28,12 @@ export interface RequiredReviewsCheckCloseoutOptions {
 
 export interface DocImpactCloseoutOptions {
     docImpactGatePassed: boolean;
+    /**
+     * Claims of the passed doc-impact record that current closeout evidence contradicts (for example its
+     * project-memory flags against the recorded project-memory-impact status). The record stays in the timeline;
+     * a rerun with corrected flags supersedes it.
+     */
+    evidenceConflicts?: readonly string[];
     requiresProjectMemoryBeforeAssessment?: boolean;
     compatibilityHint: string;
     command: CloseoutRoutingCommand;
@@ -75,6 +81,7 @@ export interface PostReviewCloseoutRouteState {
     zeroDiffNoReviewCloseout: boolean;
     requiredReviewsCommand: string;
     docImpactGatePassed: boolean;
+    docImpactEvidenceConflicts?: readonly string[];
     docImpactRequiresProjectMemoryBeforeAssessment?: boolean;
     docImpactCompatibilityHint: string;
     docImpactCommand: string;
@@ -136,6 +143,7 @@ export function resolvePostReviewCloseoutRouteFromState(
         },
         docImpact: {
             docImpactGatePassed: state.docImpactGatePassed,
+            evidenceConflicts: state.docImpactEvidenceConflicts,
             requiresProjectMemoryBeforeAssessment: state.docImpactRequiresProjectMemoryBeforeAssessment,
             compatibilityHint: state.docImpactCompatibilityHint,
             command: closeoutCommand('Run doc impact gate', state.docImpactCommand)
@@ -237,15 +245,28 @@ export function resolvePostReviewCloseoutRoute(
                     ? null
                     : buildProjectMemoryImpactRoute(options);
             },
-            'doc-impact-gate': () => options.docImpact.docImpactGatePassed
-                ? null
-                : {
+            'doc-impact-gate': () => {
+                const conflicts = options.docImpact.evidenceConflicts || [];
+                if (options.docImpact.docImpactGatePassed && conflicts.length > 0) {
+                    return {
+                        status: 'BLOCKED',
+                        nextGate: 'doc-impact-gate',
+                        title: 'Rerun documentation impact with corrected evidence.',
+                        reason:
+                            `The recorded doc-impact decision contradicts current closeout evidence: ${conflicts.join(' ')} ` +
+                            'Rerun doc-impact-gate with the corrected flags below, then completion-gate. The earlier record stays in the task timeline and the new record supersedes it; ' +
+                            'reviewed code and reviews are unchanged, so no review or cycle restart is needed.',
+                        commands: [options.docImpact.command]
+                    };
+                }
+                return options.docImpact.docImpactGatePassed ? null : {
                     status: 'BLOCKED',
                     nextGate: 'doc-impact-gate',
                     title: 'Record documentation impact.',
                     reason: `Completion requires an explicit docs decision. ${options.docImpact.compatibilityHint}`,
                     commands: [options.docImpact.command]
-                }
+                };
+            }
         }
     );
     if (closeoutRoute) {

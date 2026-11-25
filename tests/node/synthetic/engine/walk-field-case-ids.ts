@@ -23,4 +23,6 @@ export const FIELD_CASE_IDS = ['field-misleading-in-scope-refusal',
     'field-onlinesample-op056-config-drift-resolved', 'field-onlinesample-op056-retry-while-drifted-resolved',
     'field-onlinesample-op056-control-plane-retry-while-drifted-resolved',
     // T-437: next-step's own task-test selection must progress while the live quality baseline is older than shipped.
-    'field-t437-stale-quality-baseline-selection', ...R144_FIELD_CASE_IDS] as const;
+    'field-t437-stale-quality-baseline-selection',
+    // T-437: an agent mistake in a closeout evidence step on the unchanged reviewed tree is corrected by rerunning that step.
+    'field-t437-doc-impact-flag-mismatch', 'field-t437-unchanged-reclassification-keeps-reviews', ...R144_FIELD_CASE_IDS] as const;

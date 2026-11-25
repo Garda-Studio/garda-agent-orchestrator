@@ -98,7 +98,7 @@ export interface NextStepPreGuardRoutingOptions {
         } | null;
         expandedNonTestFiles?: string[];
     } | null;
-    coherentCycleReadiness: NextStepReadinessState & { command?: string | null };
+    coherentCycleReadiness: NextStepReadinessState & { command?: string | null; reclassificationBoundReached?: boolean };
     interruptedReviewRestartCommand?: string;
     navigatorCommand: string;
     postPreflightRulePack: NextStepPostPreflightRulePackRoutingOptions;
@@ -320,6 +320,17 @@ export function resolveNextStepPreGuardRoute(
                     options.optionalSkillActivation.command
                 )
             ]
+        };
+    }
+
+    if (!options.coherentCycleReadiness.ready && options.coherentCycleReadiness.reclassificationBoundReached
+        && options.coherentCycleReadiness.command) {
+        return {
+            status: 'BLOCKED',
+            nextGate: 'restart-coherent-cycle',
+            title: 'Stop: no further rerun of the unchanged reviewed cycle is allowed.',
+            reason: options.coherentCycleReadiness.reason,
+            commands: [buildCommand('Only after the user approves a new review cycle', options.coherentCycleReadiness.command)]
         };
     }
 

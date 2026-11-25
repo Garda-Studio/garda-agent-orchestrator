@@ -473,6 +473,7 @@ import {
     buildDocImpactCompatibilityHint,
     buildProjectMemoryNextStepSummary,
     buildStaleCompletionFailureDocCloseoutAllowance,
+    readDocImpactProjectMemoryClaimConflicts,
     isProjectMemoryEvidenceCurrentForCloseout,
     readNextStepCloseoutTimelineSnapshot,
     readPreflightCycleReadiness,
@@ -4082,6 +4083,14 @@ export function resolveNextStepDecisionRoute(
         });
     }
     const strictPreGuardWorkspaceReadiness = readWorkspaceReadiness({ allowDocsOnlyDelta: false });
+    // The project-memory status completion checks doc-impact claims against; read only when closeout needs it.
+    const readRecordedProjectMemoryStatus = (): string | null => {
+        const evidence = readProjectMemoryEvidence();
+        return evidence.required && evidence.evidence_status === 'CURRENT' ? evidence.status : null;
+    };
+    const readDocImpactEvidenceConflicts = (): string[] => (
+        readDocImpactProjectMemoryClaimConflicts(docImpactPath, readRecordedProjectMemoryStatus())
+    );
     const staleCompletionFailureDocCloseoutAllowance =
         buildStaleCompletionFailureDocCloseoutAllowance(
             repoRoot,
@@ -4091,7 +4100,8 @@ export function resolveNextStepDecisionRoute(
             preflightSha256,
             preflightWorkspaceReadiness,
             docImpactPath,
-            closeoutTimelineSnapshot
+            closeoutTimelineSnapshot,
+            readDocImpactEvidenceConflicts
         );
     const preflightCycleReadiness = readPreflightCycleReadiness(
         eventsRoot,
@@ -6546,15 +6556,18 @@ export function resolveNextStepDecisionRoute(
         }
     }
 
+    const closeoutProjectMemoryEvidence = readProjectMemoryEvidence();
+    const recordedProjectMemoryStatus = readRecordedProjectMemoryStatus();
     const docImpactCommandPlan = buildDocImpactCommandPlan(
         cliPrefix,
         taskId,
         preflightCommandPath,
         preflight,
         repoRoot,
-        effectivePreflightWorkspaceReadiness.acceptedDocsOnlyDeltaFiles || []
+        effectivePreflightWorkspaceReadiness.acceptedDocsOnlyDeltaFiles || [],
+        recordedProjectMemoryStatus
     );
-    const closeoutProjectMemoryEvidence = readProjectMemoryEvidence();
+    const docImpactEvidenceConflicts = readDocImpactEvidenceConflicts();
     const postReviewLifecycleDecisionRoute = resolvePostReviewLifecycleDecisionRouteFromState({
         repoRoot,
         eventsRoot,
@@ -6576,6 +6589,7 @@ export function resolveNextStepDecisionRoute(
             requiredReviewsGatePassed: isGatePassed(summary, 'required-reviews-check'),
             zeroDiffNoReviewCloseout: hasZeroDiffNoReviewableScopeSuppression(preflight, requiredReviewTypes),
             docImpactGatePassed: isGatePassed(summary, 'doc-impact-gate'),
+            docImpactEvidenceConflicts,
             docImpactRequiresProjectMemoryBeforeAssessment:
                 docImpactCommandPlan.requiresProjectMemoryBeforeAssessment,
             docImpactCompatibilityHint: buildDocImpactCompatibilityHint(),

@@ -14,7 +14,8 @@ import { readRecordedOutOfScopeFailures } from '../../../../src/gates/full-suite
 import { atomicWalkJson } from './walk-run-store';
 import { FIELD_CASE_IDS, R144_FIELD_CASE_IDS } from './walk-field-case-ids';
 import { onlineSampleCloseoutScenario } from './walk-onlinesample-closeout-scenarios';
-import { OP056_FIELD_CASE_IDS, T437_STALE_BASELINE_FIELD_CASE_ID, staleQualityBaselineSelectionScenario, workflowConfigDriftResolvedScenario } from './walk-dead-end-field-scenarios';
+import { OP056_FIELD_CASE_IDS, T437_DOC_IMPACT_FLAG_MISMATCH_FIELD_CASE_ID, T437_STALE_BASELINE_FIELD_CASE_ID, T437_UNCHANGED_RECLASSIFICATION_FIELD_CASE_ID,
+    closeoutEvidenceMistakeScenario, staleQualityBaselineSelectionScenario, workflowConfigDriftResolvedScenario } from './walk-dead-end-field-scenarios';
 import { r144FieldCase } from './walk-field-r144-scenarios';
 import { fillQualityAnswers, NODE_WALK_FIXTURE } from './walk-fixture';
 export { FIELD_CASE_IDS, R144_FIELD_CASE_IDS } from './walk-field-case-ids';
@@ -47,6 +48,7 @@ export function fieldSpringScenario(id: string, modules: 1 | 2 = 2): WalkScenari
 export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2): WalkScenario {
     if (id === 'field-onlinesample-op050-case-source') return onlineSampleCaseSourceScenario();
     if (id === T437_STALE_BASELINE_FIELD_CASE_ID) return staleQualityBaselineSelectionScenario();
+    if (id === T437_DOC_IMPACT_FLAG_MISMATCH_FIELD_CASE_ID || id === T437_UNCHANGED_RECLASSIFICATION_FIELD_CASE_ID) return closeoutEvidenceMistakeScenario(id);
     if ((OP056_FIELD_CASE_IDS as readonly string[]).includes(id)) return workflowConfigDriftResolvedScenario(id as typeof OP056_FIELD_CASE_IDS[number]);
     if ((R144_FIELD_CASE_IDS as readonly string[]).includes(id)) return r144FieldCase(id as typeof R144_FIELD_CASE_IDS[number]);
     if (id === 'field-onlinesample-t022-1-closeout') return onlineSampleCloseoutScenario();
