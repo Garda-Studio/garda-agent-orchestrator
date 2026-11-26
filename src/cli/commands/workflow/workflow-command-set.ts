@@ -12,10 +12,10 @@ import {
     FULL_SUITE_TIMEOUT_RETRY_COUNT_MAX,
     MAX_OPTIONAL_QUALITY_CHECKS_REVIEW_FAILURE_CADENCE_INTERVAL,
     OPTIONAL_QUALITY_CHECK_SCOPE_CATEGORY_TEST_ONLY,
-    OPTIONAL_QUALITY_CHECKS_BASELINE_VERSION,
     getBaselineOptionalQualityCheckRule,
     hasMaterializedWorkflowConfigBaseline,
     isBaselineOptionalQualityCheckRuleId,
+    migrateOptionalQualityChecksToBaseline,
     normalizeAutoBackupConfig,
     normalizeCompileGateConfig,
     normalizeOptionalQualityCheckScopeCategories,
@@ -26,6 +26,8 @@ import {
     type WorkflowConfigData
 } from '../../../core/workflow-config';
 import { normalizeReviewExecutionPolicyMode } from '../../../core/review-execution-policy';
+import { isSourceCheckoutRoot } from '../../../validators/workspace-layout/source-runtime';
+import { isPlainRecord } from '../../../core/records';
 import { normalizeScopeBudgetGuardConfig } from '../../../core/scope-budget-guard';
 import { normalizeReviewCycleGuardConfig } from '../../../core/review-cycle-guard';
 import { validateManagedConfigByName, validateWorkflowConfig } from '../../../schemas/config-artifacts';
@@ -319,6 +321,15 @@ export function handleSet(options: ParsedOptionsRecord): WorkflowSetResult {
     console.log(formatWorkflowShowOutput(result, options.json === true));
     if (options.json !== true) console.log(formatWorkflowSetSummaryOutput(result));
     return result;
+}
+
+/** Every key of the optional-quality-checks block whose written value differs from the file as parsed. */
+function listChangedOptionalQualityChecksFields(parsed: unknown, written: unknown): string[] {
+    const before = isPlainRecord(parsed) ? parsed : {};
+    const after = isPlainRecord(written) ? written : {};
+    return [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
+        .filter((key) => JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null))
+        .map((key) => `optional_quality_checks.${key}`);
 }
 
 function handleSetLocked(
@@ -770,11 +781,19 @@ function handleSetLocked(
     }
     nextConfig.auto_backup = nextAutoBackup;
 
-    const nextOptionalQualityChecks = cloneOptionalQualityChecksConfig(
-        normalizeOptionalQualityChecksConfig(
-            nextConfig.optional_quality_checks ?? buildDefaultWorkflowConfig().optional_quality_checks
-        )
+    const baselineOptionalQualityChecks = buildDefaultWorkflowConfig().optional_quality_checks;
+    const currentOptionalQualityChecks = normalizeOptionalQualityChecksConfig(
+        nextConfig.optional_quality_checks ?? baselineOptionalQualityChecks
     );
+    // Garda migrates the block to the shipped baseline by itself whenever it writes an existing config. It reads the
+    // file as parsed (before normalization) and runs the merge update runs, unconditionally like update, so both write
+    // the same block in every case (a stale or unversioned baseline, or moved project rules a current source checkout
+    // lacks); the operator's own rule edits then apply on top.
+    const rawOptionalQualityChecks = state.parsedConfig?.optional_quality_checks;
+    const nextOptionalQualityChecks = cloneOptionalQualityChecksConfig(state.parsedConfig
+        ? normalizeOptionalQualityChecksConfig(migrateOptionalQualityChecksToBaseline(baselineOptionalQualityChecks,
+            state.parsedConfig, { preserveMovedProjectQualityRulesAsCustom: isSourceCheckoutRoot(roots.targetRoot) }))
+        : currentOptionalQualityChecks);
     if (typeof options.optionalCheckRuleId === 'string' && typeof options.optionalCheckRuleDelete === 'string') {
         throw new Error('--optional-check-rule-id cannot be combined with --optional-check-rule-delete.');
     }
@@ -803,14 +822,6 @@ function handleSetLocked(
         || JSON.stringify(nextOptionalQualityChecks.rules) !== optionalRulesBefore) {
         changedFields.push('optional_quality_checks.rules');
     }
-    // Garda stamps the shipped baseline by itself whenever it writes the config; that migration is
-    // written and audited like any change but is never an operator-requested setting.
-    const automaticMigrationFields: string[] = [];
-    if (nextOptionalQualityChecks.baseline_version !== OPTIONAL_QUALITY_CHECKS_BASELINE_VERSION) {
-        nextOptionalQualityChecks.baseline_version = OPTIONAL_QUALITY_CHECKS_BASELINE_VERSION;
-        changedFields.push('optional_quality_checks.baseline_version');
-        automaticMigrationFields.push('optional_quality_checks.baseline_version');
-    }
     nextConfig.optional_quality_checks = nextOptionalQualityChecks;
 
     if (typeof options.optionalSkillSelectionMode === 'string') {
@@ -837,22 +848,6 @@ function handleSetLocked(
     }
     nextConfig.orchestrator_work_policy = nextOrchestratorWorkPolicy;
 
-    if (changedFields.length === 0 && optionalSkillSelectionPolicyFields.length === 0) {
-        throw new Error(
-            "Workflow setting flags are required for 'workflow set'. "
-            + 'Use --compile-gate-command, --full-suite-enabled, --full-suite-command, --full-suite-timeout-ms, '
-            + '--full-suite-timeout-blocker, --full-suite-timeout-retry-count, '
-            + '--full-suite-green-summary-max-lines, --full-suite-red-failure-chunk-lines, '
-            + '--full-suite-out-of-scope-failure-policy, --full-suite-placement, --review-execution-policy, '
-            + '--no-delegate or --review-delegation-no-delegate, '
-            + '--scope-budget-* flags, --review-cycle-* flags, --project-memory-* flags, '
-            + '--task-reset-enabled, --auto-backup-* flags, --optional-checks-enabled, '
-            + '--optional-checks-review-failure-cadence-interval, '
-            + '--optional-check-rule-* flags, --optional-skill-selection-mode, '
-            + 'their short on/off aliases, or --garda-self-guard.'
-        );
-    }
-
     const currentValidated = normalizeWorkflowFileConfig(validateWorkflowConfig(state.rawConfig ?? {
             compile_gate: state.config.compile_gate,
             full_suite_validation: state.config.full_suite_validation,
@@ -868,13 +863,39 @@ function handleSetLocked(
     const currentSerialized = JSON.stringify(currentValidated, null, 2) + '\n';
     const nextValidated = normalizeWorkflowFileConfig(validateWorkflowConfig(nextConfig) as WorkflowFileConfigData);
     const nextSerialized = JSON.stringify(nextValidated, null, 2) + '\n';
-    const workflowConfigChanged = changedFields.length > 0 && (!state.exists || nextSerialized !== currentSerialized);
+    // Every optional-quality-checks key the write changes is compared with the file as parsed, requested or not, so a
+    // rule that normalization already dropped is still recorded as changed. The baseline migration is written and
+    // audited like any change but is never an operator-requested setting; a key the operator also set stays theirs.
+    // A file without the block reads as the shipped default, as everywhere else; only what the write adds beyond it counts.
+    const optionalQualityChecksChangedFields = state.parsedConfig
+        ? listChangedOptionalQualityChecksFields(isPlainRecord(rawOptionalQualityChecks) ? rawOptionalQualityChecks
+            : normalizeOptionalQualityChecksConfig(baselineOptionalQualityChecks), nextValidated.optional_quality_checks) : [];
+    const automaticMigrationFields = optionalQualityChecksChangedFields.filter((field) => !changedFields.includes(field));
+    if (changedFields.length === 0 && optionalSkillSelectionPolicyFields.length === 0 && automaticMigrationFields.length === 0) {
+        throw new Error(
+            "Workflow setting flags are required for 'workflow set'. "
+            + 'Use --compile-gate-command, --full-suite-enabled, --full-suite-command, --full-suite-timeout-ms, '
+            + '--full-suite-timeout-blocker, --full-suite-timeout-retry-count, '
+            + '--full-suite-green-summary-max-lines, --full-suite-red-failure-chunk-lines, '
+            + '--full-suite-out-of-scope-failure-policy, --full-suite-placement, --review-execution-policy, '
+            + '--no-delegate or --review-delegation-no-delegate, '
+            + '--scope-budget-* flags, --review-cycle-* flags, --project-memory-* flags, '
+            + '--task-reset-enabled, --auto-backup-* flags, --optional-checks-enabled, '
+            + '--optional-checks-review-failure-cadence-interval, '
+            + '--optional-check-rule-* flags, --optional-skill-selection-mode, '
+            + 'their short on/off aliases, or --garda-self-guard.'
+        );
+    }
+    const workflowConfigChanged = (changedFields.length > 0 && (!state.exists || nextSerialized !== currentSerialized))
+        || optionalQualityChecksChangedFields.length > 0;
     const optionalSkillSelectionPolicyChanged = optionalSkillSelectionPolicyFields.length > 0
         && (!optionalSkillSelectionPolicyExists || optionalSkillSelectionPolicyNextSerialized !== optionalSkillSelectionPolicyCurrentSerialized);
     const changed = workflowConfigChanged || optionalSkillSelectionPolicyChanged;
     const requestedFields = [...changedFields, ...optionalSkillSelectionPolicyFields];
     const actualWorkflowConfigChangedFields = workflowConfigChanged
-        ? resolveActualChangedFields(changedFields, currentValidated, nextValidated, state.exists)
+        ? [...new Set([...resolveActualChangedFields(state.parsedConfig ? changedFields.filter((field) =>
+            !field.startsWith('optional_quality_checks.')) : changedFields, currentValidated, nextValidated, state.exists),
+        ...optionalQualityChecksChangedFields])]
         : [];
     const actualChangedFields = [
         ...actualWorkflowConfigChangedFields,
@@ -883,8 +904,7 @@ function handleSetLocked(
     const actualChangedFieldSet = new Set(actualChangedFields);
     const noopFields = requestedFields.filter((field) => !actualChangedFieldSet.has(field));
     // The selector writes only its own audit, never the config, so the automatic migration is not part of its request.
-    const operatorRequestedFields = requestedFields.filter((field) => !automaticMigrationFields.includes(field));
-    const taskTestSelection = resolveTaskTestSelectionAuthority(options, roots, currentValidated, nextValidated, operatorRequestedFields);
+    const taskTestSelection = resolveTaskTestSelectionAuthority(options, roots, currentValidated, nextValidated, requestedFields);
 
     if (taskTestSelection) {
         if (taskTestSelection.require_operator_confirmation) {
@@ -898,7 +918,7 @@ function handleSetLocked(
                 missingReviewExecutionPolicyMode: null
             }),
             action: 'set', status: 'CHANGED', changed: true,
-            requested_fields: operatorRequestedFields, changed_fields: ['task_test_selection.command'], noop_fields: [],
+            requested_fields: requestedFields, changed_fields: ['task_test_selection.command'], noop_fields: [], automatic_fields: [],
             audit_path: normalizeOutputPath(auditPath), protected_manifest_path: null,
             task_test_selection_command: taskTestSelection.command
         };
@@ -921,7 +941,10 @@ function handleSetLocked(
         onAuditWritten: (binding: WorkflowConfigAuditBinding) => auditBindings.push(binding)
     };
     if (changed) {
-        const safeSelfGuardHardening = requestedFields.length === 1
+        // Confirmation-free only when the write is the hardening alone: an automatic baseline migration in the same
+        // write changes the quality rules, which only the operator confirms.
+        const safeSelfGuardHardening = automaticMigrationFields.length === 0
+            && requestedFields.length === 1
             && requestedFields[0] === 'orchestrator_work_policy.mode'
             && nextValidated.orchestrator_work_policy?.mode === 'deny_agent_entry';
         if (!safeSelfGuardHardening) {
@@ -936,7 +959,7 @@ function handleSetLocked(
                 [...new Set([...actualWorkflowConfigChangedFields, ...(localCommitAuditRequested ? ['local_commit.enabled'] : []), ...(projectValidationAdmissionRequested ? ['project_validation'] : [])])],
                 currentFileText,
                 workflowConfigChanged ? nextSerialized : currentFileText,
-                auditWriteOptions
+                { ...auditWriteOptions, automaticFields: workflowConfigChanged ? automaticMigrationFields : [] }
             );
         }
         if (optionalSkillSelectionPolicyChanged && optionalSkillSelectionPolicyNextConfig && optionalSkillSelectionPolicyNextSerialized) {
@@ -978,6 +1001,7 @@ function handleSetLocked(
         requested_fields: requestedFields,
         changed_fields: actualChangedFields,
         noop_fields: noopFields,
+        automatic_fields: automaticMigrationFields,
         audit_path: auditPath ? normalizeOutputPath(auditPath) : null,
         protected_manifest_path: protectedManifestPath ? normalizeOutputPath(protectedManifestPath) : null
     };

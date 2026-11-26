@@ -8,6 +8,7 @@ import {
     readQualityArtifactStat, readReviewValidationNode, parseObservedQualityArtifactJson
 } from './review-validation-invocation';
 import { currentProjectValidationAuthority } from '../project-validation/authority';
+import { ProjectValidationAuthorityError, type ProjectValidationAuthorityIssue } from '../../core/project-validation-errors';
 import { validationDigest } from '../../core/project-validation-identity';
 import { inspectQualityValidationPhases, type QualityValidationPhases } from '../quality-checklist/quality-checklist-validation-phases';
 import type { ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
@@ -45,6 +46,11 @@ export interface ReviewContextTrustBoundaryAnalysis {
     matrix: TrustBoundaryMatrixEntry[];
     validation_phases?: QualityValidationPhases;
     violations: string[];
+    /**
+     * Set when Garda's own typed authority error rejected the declared validation, so consumers route on the type and
+     * never on the violation text (which also carries user-supplied case ids and paths).
+     */
+    authority_issue?: ProjectValidationAuthorityIssue;
 }
 
 type ReviewContextTrustBoundaryAnalysisBase = Omit<
@@ -54,6 +60,10 @@ type ReviewContextTrustBoundaryAnalysisBase = Omit<
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function authorityIssueOf(error: unknown): Pick<ReviewContextTrustBoundaryAnalysis, 'authority_issue'> {
+    return error instanceof ProjectValidationAuthorityError ? { authority_issue: error.issue } : {};
 }
 
 function invalidAnalysis(
@@ -173,6 +183,8 @@ type BoundQualityEvidence = {
 } | {
     base: ReviewContextTrustBoundaryAnalysisBase;
     violations: string[];
+    /** Garda's typed authority rejection behind the violations, if any; reported only with them. */
+    authorityIssue: ProjectValidationAuthorityIssue | undefined;
     observedExecutionViolationIndex: number | null;
     matrixSha256: string | null;
     matrix: TrustBoundaryMatrixEntry[];
@@ -203,7 +215,10 @@ function captureBoundQualityEvidence(options: QualityAnalysisOptions): BoundQual
     try {
         declared = currentProjectValidationAuthority(options.repoRoot, options.preflight) !== null;
     }
-    catch (error) { return { terminal: invalidAnalysis({ ...base, required: true }, [`Declared validation authority rejected: ${String(error)}`]) }; }
+    catch (error) {
+        return { terminal: invalidAnalysis({ ...base, required: true, ...authorityIssueOf(error) },
+            [`Declared validation authority rejected: ${String(error)}`]) };
+    }
     if (declared) {
         base.required = true;
         base.applicability_reasons = [...base.applicability_reasons, 'declared-validation-contract'];
@@ -324,10 +339,15 @@ function captureBoundQualityEvidence(options: QualityAnalysisOptions): BoundQual
         violations.push('Applicable trust-boundary rule has no recorded answer.');
     }
     let validation: ReturnType<typeof inspectQualityValidationPhases> = null;
+    let authorityIssue: ProjectValidationAuthorityIssue | undefined;
     try {
         validation = inspectQualityValidationPhases({ ...options, taskId: options.taskId,
             matrixRequired: applicability.required, matrix: answer?.trust_boundary_matrix });
-    } catch (error) { violations.push(`Declared validation phases rejected: ${String(error)}`); }
+        if (validation && 'authorityIssue' in validation) authorityIssue = validation.authorityIssue;
+    } catch (error) {
+        violations.push(`Declared validation phases rejected: ${String(error)}`);
+        authorityIssue = authorityIssueOf(error).authority_issue;
+    }
     const status = String(artifact.status || '').trim().toUpperCase();
     let observedExecutionViolationIndex: number | null = null;
     if (declared || validation) {
@@ -345,7 +365,7 @@ function captureBoundQualityEvidence(options: QualityAnalysisOptions): BoundQual
     const matrixAssessment = validation?.matrixAssessment ?? (applicability.required
         ? assessBoundTrustBoundaryMatrix(answer?.trust_boundary_matrix, { repoRoot: options.repoRoot }) : null);
     violations.push(...(matrixAssessment?.violations ?? []));
-    return { base: hashedBoundBase, violations, observedExecutionViolationIndex,
+    return { base: hashedBoundBase, violations, authorityIssue, observedExecutionViolationIndex,
         matrixSha256: matrixAssessment?.matrix_sha256 ?? null, matrix: matrixAssessment?.matrix ?? [],
         phases: validation?.phases ?? null };
 }
@@ -360,7 +380,8 @@ function deriveBoundQualityAnalysis(evidence: BoundQualityEvidence, requireObser
             'Declared validation phases require bound structure and genuine current execution before review.');
     }
     if (violations.length > 0) {
-        return invalidAnalysis(evidence.base, [...new Set(violations)]);
+        return invalidAnalysis({ ...evidence.base, ...(evidence.authorityIssue ? { authority_issue: evidence.authorityIssue } : {}) },
+            [...new Set(violations)]);
     }
     return {
         ...evidence.base,

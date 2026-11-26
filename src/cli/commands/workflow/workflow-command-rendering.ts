@@ -467,7 +467,8 @@ export function formatWorkflowSetSummaryOutput(result: WorkflowSetResult): strin
         `Status: ${result.status}`,
         `RequestedFields: ${formatWorkflowFieldList(result.requested_fields)}`,
         `ChangedFields: ${formatWorkflowFieldList(result.changed_fields)}`,
-        `NoOpFields: ${formatWorkflowFieldList(result.noop_fields)}`
+        `NoOpFields: ${formatWorkflowFieldList(result.noop_fields)}`,
+        `AutomaticFields: ${formatWorkflowFieldList(result.automatic_fields ?? [])}`
     ];
     if (result.task_test_selection_command) lines.push(`TaskTestSelectionCommand: ${result.task_test_selection_command}`);
     if (result.audit_path) {

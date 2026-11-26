@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { buildProtectedControlPlaneManifest, resolveProtectedControlPlaneManifestPath, writeProtectedControlPlaneManifest } from '../../../gates/protected-control-plane/protected-control-plane';
 import type { RecoverableFileTransaction } from '../../../core/recoverable-file-transaction';
 import { writeFileAtomically } from '../../../core/filesystem';
+import { readWorkflowConfigAudit } from '../../../core/project-validation-authority';
 import { validateWorkflowConfig } from '../../../schemas/config-artifacts';
 import { bindCommittedWorkflowConfigAudit, captureWorkflowAuditTaskContext, recordWorkflowConfigAuditStage,
     type WorkflowConfigAuditBinding } from '../../../core/workflow-config-audit';
@@ -25,6 +26,8 @@ export interface WorkflowConfigAuditWriteOptions {
     targetRoot?: string | null;
     onAuditWritten?: (binding: WorkflowConfigAuditBinding) => void;
     taskTestSelection?: TaskTestSelectionAuthority | null;
+    /** Changed fields Garda wrote by itself (the baseline migration), never requested by the operator. */
+    automaticFields?: readonly string[];
 }
 
 export function getWorkflowConfigField(config: WorkflowFileConfigData, fieldPath: string): unknown {
@@ -103,6 +106,8 @@ export function writeWorkflowConfigAuditRecord(
     options: WorkflowConfigAuditWriteOptions = {}
 ): string {
     const auditPath = path.join(bundleRoot, 'runtime', 'workflow-config-audit.jsonl');
+    const { bytes: auditBytes } = readWorkflowConfigAudit(path.dirname(bundleRoot), auditPath, true);
+    const recordSeparator = auditBytes.length > 0 && auditBytes.at(-1) !== 0x0a ? '\n' : '';
     fs.mkdirSync(path.dirname(auditPath), { recursive: true });
     const mutationSource = normalizeWorkflowConfigMutationSource(options.mutationSource);
     const { activeTaskIds, taskEntryHashes } = captureWorkflowAuditTaskContext(
@@ -117,7 +122,7 @@ export function writeWorkflowConfigAuditRecord(
         }), options.taskTestSelection);
     }
     const permissionRequested = changedFields.includes('local_commit.enabled');
-    const auditRecordByteOffset = permissionRequested && fs.existsSync(auditPath) ? fs.statSync(auditPath).size : 0;
+    const auditRecordByteOffset = permissionRequested ? auditBytes.length + recordSeparator.length : 0;
     const record = authenticateLocalCommitWorkflowAudit(options.targetRoot || path.dirname(bundleRoot), {
         schema_version: 1,
         event_source: 'workflow-config-set',
@@ -128,6 +133,8 @@ export function writeWorkflowConfigAuditRecord(
         mutation_source: mutationSource,
         config_path: normalizeOutputPath(configPath),
         changed_fields: changedFields,
+        // Additive and written only when present: readers select records by changed_fields alone.
+        ...(options.automaticFields?.length ? { automatic_fields: [...options.automaticFields] } : {}),
         active_task_ids: activeTaskIds,
         active_task_id: activeTaskIds.length === 1 ? activeTaskIds[0] : null,
         ui_session: mutationSource === 'local-ui'
@@ -148,8 +155,9 @@ export function writeWorkflowConfigAuditRecord(
     const binding = { auditPath, configPath, recordSha256: sha256Text(serializedRecord), taskEntryHashes };
     // Persist the cycle binding before commit so interrupted publication remains visible.
     recordWorkflowConfigAuditStage(bundleRoot, binding, false);
-    if (options.transaction) options.transaction.append(auditPath, serializedRecord + '\n');
-    else fs.appendFileSync(auditPath, serializedRecord + '\n', 'utf8');
+    const appendedRecord = recordSeparator + serializedRecord + '\n';
+    if (options.transaction) options.transaction.append(auditPath, appendedRecord);
+    else fs.appendFileSync(auditPath, appendedRecord, 'utf8');
     if (changedFields.includes('task_reset.enabled')) {
         writeTaskResetEnablementReceipt(
             configPath,

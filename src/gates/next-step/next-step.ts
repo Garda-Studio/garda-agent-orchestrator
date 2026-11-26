@@ -346,8 +346,12 @@ import {
     readFreshEntryFollowUpScopeProtection
 } from './next-step-pre-implementation-routing';
 import {
-    buildTestFirstExpectedFailureRoute
+    buildTestFirstExpectedFailureRoute,
+    readTestFirstAuthorityRefresh
 } from './next-step-test-first-routing';
+import { hasTestFirstExpectedRedDeclaration } from '../test-first/test-first-declaration';
+import { readProjectValidationAuthority } from '../project-validation/authority';
+import { ProjectValidationAuthorityError } from '../../core/project-validation-errors';
 import {
     buildNextStepQualityChecklistSummary,
     markQualityChecklistReadinessStaleForWorkspace,
@@ -401,6 +405,8 @@ import {
     resolveReviewCycleGuardDecisionRoute,
     resolveScopeBudgetGuardDecisionRoute,
     resolveDeclaredValidationDecisionRoute,
+    resolveTestFirstAuthorityRoute,
+    resolveValidationAuthorityOperatorRoute,
     resolveFocusedRunBeforeChecklistRoute,
     resolveValidationDecisionRoute,
     type NextStepGuardDecision
@@ -3017,26 +3023,13 @@ export function resolveNextStepDecisionRoute(
         configured: false
     };
     let workflowConfigRecord: Record<string, unknown> | null = null;
-    try {
-        workflowConfigRecord = readWorkflowConfigRecordForNextStep(repoRoot);
-        workflowReviewPolicy = resolveReviewExecutionPolicyForNextStep(
-            workflowConfigRecord
-        );
-    } catch (error: unknown) {
+    const buildUnavailableReadinessResult = (route: NextStepDecisionRoutePayload, unavailable: string): NextStepResult => {
         const coreArtifacts = artifactState(repoRoot, buildNextStepCoreArtifactSpecs(readinessArtifacts));
         return buildResult({
             taskId,
             navigatorCommand,
-            status: 'BLOCKED',
-            nextGate: 'workflow-config-validation',
-            title: 'Validate workflow configuration before continuing.',
-            reason: error instanceof Error ? error.message : String(error),
-            commands: [
-                buildCommand(
-                    'Validate workflow config',
-                    `${cliPrefix} workflow validate --target-root "."`
-                )
-            ],
+            ...route,
+            commands: route.commands ?? [],
             missingArtifacts: coreArtifacts.missing,
             presentArtifacts: coreArtifacts.present,
             fullSuite: {
@@ -3045,7 +3038,7 @@ export function resolveNextStepDecisionRoute(
                 placement: null,
                 config_path: null,
                 config_source: 'unavailable_workflow_config',
-                note: 'Task test validation is unavailable until workflow config validation passes.'
+                note: `Task test validation is unavailable until ${unavailable}.`
             },
             review: {
                 required_reviews: [],
@@ -3059,7 +3052,7 @@ export function resolveNextStepDecisionRoute(
                 blocked_review_dependencies: [],
                 ordinary_doc_review_skips: [],
                 trust: null,
-                trust_note: 'Review trust is unavailable until workflow config validation passes.'
+                trust_note: `Review trust is unavailable until ${unavailable}.`
             },
             auditStatus: 'INCOMPLETE',
             profile: profileSummary,
@@ -3067,16 +3060,31 @@ export function resolveNextStepDecisionRoute(
             optionalSkillSelection: optionalSkillSelectionSummary,
             sourceRuntimeStaleness: detectSourceCheckoutRuntimeStaleness(repoRoot)
         });
+    };
+    const resolveWorkspaceAuthorityRejection = (error: unknown): NextStepDecisionRoutePayload => {
+        if (!(error instanceof ProjectValidationAuthorityError)) throw error;
+        return resolveValidationAuthorityOperatorRoute(error.message, error.issue, cliPrefix);
+    };
+    try {
+        workflowConfigRecord = readWorkflowConfigRecordForNextStep(repoRoot);
+        workflowReviewPolicy = resolveReviewExecutionPolicyForNextStep(workflowConfigRecord);
+    } catch (error: unknown) {
+        return buildUnavailableReadinessResult({
+            status: 'BLOCKED', nextGate: 'workflow-config-validation',
+            title: 'Validate workflow configuration before continuing.',
+            reason: error instanceof Error ? error.message : String(error),
+            commands: [buildCommand('Validate workflow config', `${cliPrefix} workflow validate --target-root "."`)]
+        }, 'workflow config validation passes');
     }
     const workspaceSnapshotRequest = resolveWorkspaceSnapshotRequest(repoRoot, workspaceRequest);
-    const summary = buildNavigationTaskAuditSummary({
-        taskId,
-        repoRoot,
-        eventsRoot,
-        reviewsRoot,
-        taskQueueEntries: taskEntries,
-        workspaceSnapshotRequest
-    });
+    let summary: ReturnType<typeof buildNavigationTaskAuditSummary>;
+    try {
+        summary = buildNavigationTaskAuditSummary({
+            taskId, repoRoot, eventsRoot, reviewsRoot, taskQueueEntries: taskEntries, workspaceSnapshotRequest
+        });
+    } catch (error) {
+        return buildUnavailableReadinessResult(resolveWorkspaceAuthorityRejection(error), 'validation authority is restored');
+    }
     if (isGatePassed(summary, 'completion-gate')) {
         // Presentation may prefetch read-only advisory data while navigation continues.
         // Only the final authenticated decision can authorize displaying that data.
@@ -3515,7 +3523,17 @@ export function resolveNextStepDecisionRoute(
         if (modeEntry) {
             const pendingScopeRoute = resolvePendingCoherentScopeRoute({ repoRoot, taskId, taskModePath, timelinePath: taskEventsPath,
                 plannedFiles: () => getTaskModePlannedChangedFiles(taskMode), hasPendingHint: isPlainRecord(pendingScopeHint), cliPrefix });
-            if (pendingScopeRoute) return buildRouteResult({ ...resultBase, ...pendingScopeRoute });
+            if (pendingScopeRoute) {
+                if (pendingScopeRoute.nextGate === 'restart-coherent-cycle'
+                    && workflowConfigRecord?.project_validation !== undefined) {
+                    try { readProjectValidationAuthority(repoRoot); }
+                    catch (error) {
+                        const authorityRoute = resolveWorkspaceAuthorityRejection(error);
+                        return buildRouteResult({ ...resultBase, ...authorityRoute, commands: authorityRoute.commands ?? [] });
+                    }
+                }
+                return buildRouteResult({ ...resultBase, ...pendingScopeRoute });
+            }
         }
     }
     const initialEffectRoute = buildPendingNextStepEffectRoute({
@@ -4084,7 +4102,33 @@ export function resolveNextStepDecisionRoute(
             workspaceSnapshotRequest
         })
         : () => ({ ready: false, reason: 'No current preflight exists.' });
-    const preflightWorkspaceReadiness = readWorkspaceReadiness();
+    let preflightWorkspaceReadiness: ReturnType<typeof readWorkspaceReadiness>;
+    let strictPreGuardWorkspaceReadiness: ReturnType<typeof readWorkspaceReadiness>;
+    try {
+        preflightWorkspaceReadiness = readWorkspaceReadiness();
+        strictPreGuardWorkspaceReadiness = readWorkspaceReadiness({ allowDocsOnlyDelta: false });
+    } catch (error) {
+        return buildDecisionRouteResult(resolveWorkspaceAuthorityRejection(error));
+    }
+    // Classification itself needs this authority, even when there is no successful preflight yet.
+    let testFirstReadmission: string | null = null;
+    if (isTaskQueueActiveStatus(taskEntry?.status ?? null)) {
+        try {
+            const hasValidationContract = workflowConfigRecord?.project_validation !== undefined;
+            if (preflight && (hasValidationContract || preflight.project_validation !== undefined)
+                && hasTestFirstExpectedRedDeclaration(taskEntry)) {
+                testFirstReadmission = readTestFirstAuthorityRefresh({
+                    repoRoot, taskId, timeline: closeoutTimelineSnapshot, preflight, preflightPath, preflightSha256,
+                    timelineAuthenticated: summary.integrity_status === 'PASS' || summary.integrity_status === 'PASS_WITH_LEGACY_PREFIX',
+                    workspaceSnapshotRequest
+                });
+            } else if (hasValidationContract) {
+                readProjectValidationAuthority(repoRoot);
+            }
+        } catch (error) {
+            return buildDecisionRouteResult(resolveWorkspaceAuthorityRejection(error));
+        }
+    }
     const zeroDiffProfileGuardrails = isPlainRecord(preflight?.profile_guardrails) ? preflight.profile_guardrails : {};
     const zeroDiffReviewSnapshot = isPlainRecord(preflight?.effective_review_snapshot) ? preflight.effective_review_snapshot : {};
     const zeroDiffReviewInputs = isPlainRecord(zeroDiffReviewSnapshot.inputs) ? zeroDiffReviewSnapshot.inputs : {};
@@ -4106,7 +4150,6 @@ export function resolveNextStepDecisionRoute(
             commands: [{ label: 'Refresh staged audit policy', command: refreshCommand }]
         });
     }
-    const strictPreGuardWorkspaceReadiness = readWorkspaceReadiness({ allowDocsOnlyDelta: false });
     // The project-memory status completion checks doc-impact claims against; read only when closeout needs it.
     const readRecordedProjectMemoryStatus = (): string | null => {
         const evidence = readProjectMemoryEvidence();
@@ -4165,12 +4208,16 @@ export function resolveNextStepDecisionRoute(
         failedReviewType: failedCurrentReviewStateForPreflight?.reviewType,
         failedReviewVerdict: failedCurrentReviewStateForPreflight?.verdictToken || failedCurrentReviewStateForPreflight?.failToken
     };
-    const effectivePreflightWorkspaceReadiness = preflight && failedCurrentReviewStateForPreflight
-        ? readWorkspaceReadiness(failedReviewWorkspacePolicy)
-        : preflightWorkspaceReadiness;
-    const effectiveStrictPreGuardWorkspaceReadiness = preflight && failedCurrentReviewStateForPreflight
-        ? readWorkspaceReadiness({ ...failedReviewWorkspacePolicy, allowDocsOnlyDelta: false })
-        : strictPreGuardWorkspaceReadiness;
+    let effectivePreflightWorkspaceReadiness = preflightWorkspaceReadiness;
+    let effectiveStrictPreGuardWorkspaceReadiness = strictPreGuardWorkspaceReadiness;
+    if (preflight && failedCurrentReviewStateForPreflight) {
+        try {
+            effectivePreflightWorkspaceReadiness = readWorkspaceReadiness(failedReviewWorkspacePolicy);
+            effectiveStrictPreGuardWorkspaceReadiness = readWorkspaceReadiness({ ...failedReviewWorkspacePolicy, allowDocsOnlyDelta: false });
+        } catch (error) {
+            return buildDecisionRouteResult(resolveWorkspaceAuthorityRejection(error));
+        }
+    }
 
     // Declared roles refresh the diagnostic prefix too, even when workspace bytes have not changed.
     const declaredTestRoleRefreshReason = (() => {
@@ -4748,6 +4795,8 @@ export function resolveNextStepDecisionRoute(
     };
     const preGuardRoute = resolvePreGuardDecisionRoute({
         preflightCycleReadiness,
+        testFirstAuthorityRefresh: testFirstReadmission === null ? undefined
+            : () => resolveTestFirstAuthorityRoute(testFirstReadmission, buildWorkspaceRefreshCommand()),
         get preflightCycleRefreshCommand() { return buildPreflightRefreshCommand(); },
         protectedControlPlane: {
             touched: preflightTouchesProtectedControlPlane(preflight),

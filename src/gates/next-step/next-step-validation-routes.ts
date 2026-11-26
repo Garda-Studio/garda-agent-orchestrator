@@ -27,6 +27,8 @@ import {
 import type {
     NextStepQualityChecklistReadiness, NextStepValidationRejectionFacts
 } from './next-step-quality-checklist-readiness';
+import type { ProjectValidationAuthorityIssue } from '../../core/project-validation-errors';
+import type { NextStepPreReviewRoute } from './next-step-pre-review-routing';
 import type { QualityValidationPhases } from '../quality-checklist/quality-checklist-validation-phases';
 
 type ValidationRoute = NextStepDecisionRoutePayload;
@@ -118,6 +120,32 @@ export function resolveDeclaredValidationDecisionRoute(options: {
         commands: [buildCommand('Execute declared recipe', `${options.cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(options.taskId)} --recipe-id ${quoteCommandValue(pending.recipe_id)} --repo-root "."`)] };
 }
 
+export function resolveValidationAuthorityOperatorRoute(
+    reason: string, issue: ProjectValidationAuthorityIssue, cliPrefix: string
+): ValidationRoute {
+    const decision = issue === 'audit-repair'
+        ? 'The operator must repair the audit, then rerun the Navigator.'
+        : issue === 'readmitted'
+            ? 'The operator must decide how to continue test-first recovery. RED under the earlier admission cannot carry forward. '
+                + 'An agent refresh requires an entirely recognized test scope before implementation. '
+                + 'Reopening the task starts a fresh cycle.'
+            : 'The operator must confirm or re-approve the project validation contract '
+                + `(${cliPrefix} workflow set --project-validation-contract "<contract path>" with their confirmation), `
+                + 'then rerun the Navigator.';
+    const authorityReason = issue === 'readmitted' ? 'The active preflight holds an earlier audited validation admission.' : reason;
+    return { status: 'BLOCKED', nextGate: 'project-validation-evidence', decision: 'operator', commands: [],
+        title: issue === 'audit-repair' ? 'Ask the operator to repair the workflow-config audit.'
+            : 'Ask the operator to resolve project validation authority.',
+        reason: authorityReason + ' ' + decision };
+}
+
+export function resolveTestFirstAuthorityRoute(reason: string, command: string): NextStepPreReviewRoute {
+    return { status: 'BLOCKED', nextGate: 'classify-change',
+        title: 'Refresh preflight for the admitted validation contract.',
+        reason: reason + ' Refresh the same preflight to bind the audited admission, then rerun the Navigator to record current RED.',
+        commands: [buildCommand('Refresh preflight', command)] };
+}
+
 /**
  * A rejected declared validation. Every class names its way on: the agent's own fresh run (an admitted recipe, or the
  * focused native check it declares), its own checklist correction, or an operator decision marked as such. The gates
@@ -142,6 +170,7 @@ function resolveRejectedValidationRoute(options: {
         + 'contract named above; an agent must not change them to pass this gate.');
     const authorityIssue = facts?.source === 'authority' ? facts.issue
         : facts?.source === 'phases' ? facts.authorityIssue : undefined;
+    if (authorityIssue === 'audit-repair') return resolveValidationAuthorityOperatorRoute(rejection, authorityIssue, options.cliPrefix);
     // The audited admission is already recorded: refreshing the preflight only binds it; nothing is approved here.
     const readmitted = authorityIssue === 'readmitted' ? refresh('Refresh preflight for the admitted validation contract.',
         'The current project validation contract has an audited admission newer than the one this preflight froze. '
@@ -162,7 +191,7 @@ function resolveRejectedValidationRoute(options: {
         + 'differently, so nothing is changing and a retry would repeat the mismatch. Ask the operator to check the preflight '
         + 'identity or refresh the classification, then rerun the Navigator.');
     if (facts?.source === 'inspection' && facts.stop === 'unchanged') return operator('The same validation inspection race '
-        + 'repeated on unchanged preflight and timeline content, so it is not a concurrent change and a retry cannot clear '
+        + 'repeated on unchanged preflight, timeline and recipe content, so it is not a concurrent change and a retry cannot clear '
         + 'it. Ask the operator to repair the reported evidence, then rerun the Navigator.');
     if (facts?.source === 'inspection' && facts.stop === 'exhausted') return operator(`Validation inputs kept changing `
         + `across ${facts.attempts ?? 0} fresh inspections in a row. Ask the operator to stop whatever keeps changing the `

@@ -13,6 +13,7 @@ import { readValidationEvents, withValidationEvidenceBatch,
 import { activationFixture } from './fixtures/activation-fixture';
 import { ValidationInspectionRaceError } from '../../../../src/core/project-validation-errors';
 import { readInspectionFailureFacts } from '../../../../src/gates/next-step/next-step-quality-checklist-readiness';
+import { readQualityValidationPhaseAnalysis } from '../../../../src/gates/review-context/review-context-trust-boundary-analysis';
 
 // Counter hooks call the real production readers in isolated native Git fixtures.
 const git = require('../../../../src/core/git-helpers') as typeof import('../../../../src/core/git-helpers');
@@ -168,5 +169,40 @@ test('a stable preflight equal to what the recipes froze is not a race: no retry
         const raced = readInspectionFailureFacts(new ValidationInspectionRaceError('Validation quality preflight changed',
             'preflight', '0'.repeat(64)), fixture.repoRoot, fixture.taskId, preflightPath);
         assert.equal(raced.source === 'inspection' && raced.retry, 'next-step');
+    } finally { fixture.cleanup(); }
+});
+
+test('the inspection retry witness covers recipe and source identity, not only the preflight and timeline', async () => {
+    const fixture = await executedFixture(), sourcePath = path.join(fixture.repoRoot, fixture.source);
+    try {
+        const preflightPath = path.resolve(fixture.repoRoot, fixture.preflightPath);
+        const recipeIds = fixture.declaration.recipes.map(recipe => recipe.id);
+        const race = () => new ValidationInspectionRaceError('Validation recipe or source identities changed during batch inspection',
+            'identities', null, recipeIds);
+        const first = readInspectionFailureFacts(race(), fixture.repoRoot, fixture.taskId, preflightPath);
+        const token = first.source === 'inspection' ? String(first.retryToken) : '';
+        assert.match(token, /^1:[a-f0-9]{64}$/u);
+        assert.deepEqual(readInspectionFailureFacts(race(), fixture.repoRoot, fixture.taskId, preflightPath, token),
+            { source: 'inspection', stop: 'unchanged', attempts: 1 }, 'unchanged inputs are not retried again');
+        // Only a recipe source changed (preflight and timeline bytes are the same): a real change, retried once more.
+        fs.appendFileSync(sourcePath, ' ');
+        const changed = readInspectionFailureFacts(race(), fixture.repoRoot, fixture.taskId, preflightPath, token);
+        assert.match(changed.source === 'inspection' ? String(changed.retryToken) : '', /^2:[a-f0-9]{64}$/u, JSON.stringify(changed));
+    } finally { fixture.cleanup(); }
+});
+
+test('the phase analysis carries Garda\'s typed authority rejection, so its consumers never read the violation text', async () => {
+    const fixture = await executedFixture();
+    try {
+        const bytes = fs.readFileSync(fixture.preflightPath);
+        const preflight = JSON.parse(bytes.toString('utf8')) as Record<string, unknown>;
+        const analyze = (value: Record<string, unknown>) => readQualityValidationPhaseAnalysis({ repoRoot: fixture.repoRoot,
+            taskId: fixture.taskId, preflight: value, preflightSha256: createHash('sha256').update(bytes).digest('hex') });
+        assert.equal(analyze(preflight).authority_issue, undefined, 'no authority rejection, no typed issue');
+        // An older frozen binding while an audited admission is current: the typed issue says a refresh binds it.
+        const stale = analyze({ ...preflight, project_validation: { authority_sha256: '0'.repeat(64) } });
+        assert.equal(stale.status, 'invalid');
+        assert.equal(stale.authority_issue, 'readmitted');
+        assert.match(stale.violations.join(' '), /Declared validation authority rejected/u);
     } finally { fixture.cleanup(); }
 });

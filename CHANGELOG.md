@@ -2,6 +2,8 @@
 
 ## 1.4.4
 
+- The Navigator routes validation audit problems to the operator before reclassification, including during documentation-delta inspection. After an audited contract readmission, test-first recovery offers a same-path classification refresh only before implementation and only when every classified and live changed path is a recognized test, including rename sources and deletions. Failed or interrupted classification returns to `classify-change`. `workflow set` names the physical line and defect in a malformed audit and preserves it for repair. Confirmed re-approval can recreate a missing audit. Validation inspection retries also track recipe and source identity changes. `workflow set` applies the same optional quality-checks baseline migration as update and identifies automatically written audit fields.
+
 - Review reuse compares authenticated passing task-test artifacts. Declared reports must come from the recorded execution window and match the reviewed paths and SHA-256 digests. Missing or changed evidence requires a fresh FULL review. If a reuse snapshot cannot be written, the gate still publishes the passing suite and disables reuse for that run.
 - `gate record-reviewer-delegation-started` accepts optional `--reviewer-provider` and `--reviewer-model`. The launch artifact binds these values for the review receipt and final report.
 - Large values in reviewer evidence manifests move to hash-bound files beside the manifest. The review context retains the original values.

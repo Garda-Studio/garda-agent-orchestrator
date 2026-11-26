@@ -63,6 +63,8 @@ export type WorkflowConfigMutationSource = 'cli' | 'local-ui' | 'manual';
 
 export interface WorkflowConfigState {
     rawConfig: WorkflowFileConfigData | null;
+    /** The config file exactly as parsed, before validation or normalization; null when absent. */
+    parsedConfig?: Record<string, unknown> | null;
     config: WorkflowFileConfigData;
     exists: boolean;
     missingReviewExecutionPolicyMode: EffectiveReviewExecutionPolicyMode | null;
@@ -119,9 +121,12 @@ export interface WorkflowSetResult extends WorkflowCommandResultBase {
     action: 'set';
     status: 'CHANGED' | 'NO_CHANGE';
     changed: boolean;
+    /** The fields the operator's flags set. */
     requested_fields: string[];
     changed_fields: string[];
     noop_fields: string[];
+    /** Fields Garda's own baseline migration changed in this write (also in changed_fields), never operator-requested. */
+    automatic_fields: string[];
     audit_path: string | null;
     task_test_selection_command?: string;
     protected_manifest_path: string | null;

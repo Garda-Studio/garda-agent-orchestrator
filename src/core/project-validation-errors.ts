@@ -7,9 +7,9 @@
 /**
  * The approved project validation contract or its audited authority is missing, invalid or changed. `readmitted`: the
  * current authority is an audited admission newer than the one the preflight froze, so a preflight refresh binds it;
- * every other issue needs the operator's confirmation or re-approval.
+ * `audit-repair`: the operator must repair malformed audit history before re-approval.
  */
-export type ProjectValidationAuthorityIssue = 'readmitted' | 'approval';
+export type ProjectValidationAuthorityIssue = 'readmitted' | 'approval' | 'audit-repair';
 
 export class ProjectValidationAuthorityError extends Error {
     constructor(message: string, readonly issue: ProjectValidationAuthorityIssue = 'approval') {
@@ -24,8 +24,12 @@ export class ProjectValidationAuthorityError extends Error {
 export type ValidationInspectionRace = 'timeline' | 'identities' | 'preflight';
 
 export class ValidationInspectionRaceError extends Error {
-    /** `preflight` only: the preflight sha256 the recipes froze, so the caller can tell a race from a stable mismatch. */
-    constructor(message: string, readonly race: ValidationInspectionRace, readonly recordedPreflightSha256: string | null = null) {
+    /**
+     * `recordedPreflightSha256` (`preflight` only): the preflight sha256 the recipes froze, so the caller can tell a race
+     * from a stable mismatch. `recipeIds`: the recipes the inspection froze, whose identities the retry witness covers.
+     */
+    constructor(message: string, readonly race: ValidationInspectionRace, readonly recordedPreflightSha256: string | null = null,
+        readonly recipeIds: readonly string[] = []) {
         super(message);
     }
 }

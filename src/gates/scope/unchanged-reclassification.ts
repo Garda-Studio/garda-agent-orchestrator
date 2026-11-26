@@ -68,6 +68,13 @@ function isSignedClassification(entry: TimelineEventEntry, taskId: string): bool
 /**
  * Completion violations carry per-round facts (timeline sequences, artifact hashes, timestamps) that change on every
  * rerun of the same failure; they are masked so the same failure keeps the same signature.
+ *
+ * Deliberately broad: every 64-hex value is masked, so two failures whose texts differ only by a hash share one
+ * signature. Narrowing it to known per-round fields would let a rerun that only re-hashed its evidence look like a new
+ * failure and slip past the bound. A merge can only make the once-per-failure stop trip sooner, never let completion
+ * pass: the stop refuses another unchanged-tree rerun, names both failures and offers the user-approved cycle restart;
+ * the reviews stay valid while the tree is unchanged, and MAX_IDENTICAL_RECLASSIFICATIONS caps the chain whatever the
+ * texts say.
  */
 export function normalizeCompletionViolation(violation: string): string {
     return violation

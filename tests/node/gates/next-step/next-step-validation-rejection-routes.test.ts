@@ -219,7 +219,7 @@ test('the inspection retry is bounded: unchanged content or a spent bound become
         const unchanged = readInspectionFailureFacts(race(), root, TASK_ID, preflight, token);
         assert.deepEqual(unchanged, { source: 'inspection', stop: 'unchanged', attempts: 1 });
         assertOperatorDecision(routeWith({ validationRejection: 'Error: race', validationRejectionFacts: unchanged }),
-            /repeated on unchanged preflight and timeline content/u);
+            /repeated on unchanged preflight, timeline and recipe content/u);
         // Changed content advances the attempt until the bound is spent; a writer that never stops cannot loop either.
         fs.writeFileSync(preflight, '{"v":2}');
         const second = readInspectionFailureFacts(race(), root, TASK_ID, preflight, token);

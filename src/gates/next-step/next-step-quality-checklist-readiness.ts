@@ -57,7 +57,7 @@ import {
     TRUST_BOUNDARY_ANALYSIS_RULE_ID
 } from '../../core/trust-boundary-analysis';
 import { readImmutableTaskTimelineEventLikes } from './next-step-review-timeline-evidence';
-import { currentProjectValidationAuthority } from '../project-validation/authority';
+import { currentProjectValidationAuthority, freezeValidationRecipe } from '../project-validation/authority';
 import { readQualityValidationPhaseAnalysis } from '../review-context/review-context-trust-boundary-analysis';
 import { inspectQualityValidationPhases, type QualityValidationPhases } from '../quality-checklist/quality-checklist-validation-phases';
 import { ProjectValidationAuthorityError, ValidationInspectionRaceError,
@@ -107,11 +107,23 @@ function readLiveFileSha256(filePath: string): string | null {
     try { return createHash('sha256').update(fs.readFileSync(filePath)).digest('hex'); } catch { return null; }
 }
 
-/** Content witness of what a validation inspection race compares: the preflight and the native task timeline bytes. */
-function readInspectionRaceWitness(race: string, repoRoot: string, taskId: string, preflightPath: string): string {
+function readRecipeSnapshotSha256(repoRoot: string, taskId: string, recipeId: string): string | null {
+    // The recipe, its executable, inputs, scope and authority as the batch freezes them; an unfreezable recipe has none.
+    try { return freezeValidationRecipe(repoRoot, taskId, recipeId).snapshot_sha256; } catch { return null; }
+}
+
+/**
+ * Content witness of what a validation inspection race compares: the preflight and native task timeline bytes, and the
+ * frozen identity of every recipe the inspection read (recipe, executable, inputs and scope sources).
+ */
+function readInspectionRaceWitness(error: ValidationInspectionRaceError, repoRoot: string, taskId: string,
+    preflightPath: string): string {
     const timelinePath = path.join(joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events')), `${taskId}.jsonl`);
-    return createHash('sha256').update(JSON.stringify({ schema_version: 1, race,
-        preflight_sha256: readLiveFileSha256(preflightPath), timeline_sha256: readLiveFileSha256(timelinePath) })).digest('hex');
+    const recipeSnapshots = [...new Set(error.recipeIds)].sort()
+        .map(recipeId => [recipeId, readRecipeSnapshotSha256(repoRoot, taskId, recipeId)]);
+    return createHash('sha256').update(JSON.stringify({ schema_version: 2, race: error.race,
+        preflight_sha256: readLiveFileSha256(preflightPath), timeline_sha256: readLiveFileSha256(timelinePath),
+        recipe_snapshots: recipeSnapshots })).digest('hex');
 }
 
 /**
@@ -134,7 +146,7 @@ export function readInspectionFailureFacts(error: unknown, repoRoot: string, tas
         if (first !== null && first === readLiveFileSha256(preflightPath) && first === error.recordedPreflightSha256)
             return { source: 'inspection', stop: 'preflight-identity' };
     }
-    const witness = readInspectionRaceWitness(error.race, repoRoot, taskId, preflightPath);
+    const witness = readInspectionRaceWitness(error, repoRoot, taskId, preflightPath);
     const prior = /^(\d{1,3}):([a-f0-9]{64})$/u.exec(String(priorRetry || '').trim());
     const attempts = prior ? Number(prior[1]) : 0;
     if (prior?.[2] === witness) return { source: 'inspection', stop: 'unchanged', attempts };

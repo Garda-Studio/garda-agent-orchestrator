@@ -3,7 +3,29 @@ import { isSafeOrdinaryDocumentationPath } from '../preflight/classify-change-do
 import type { ResolvedClassificationConfig } from '../preflight/classify-change-config';
 import { createTaskTestScopeMatcher } from '../../core/file-role-bindings';
 import { loadTaskFullSuiteConfig } from '../full-suite/task-full-suite-config';
-import { isClassifiedProductCodePath } from '../preflight/classify-change-scope-category';
+import { isClassifiedProductCodePath, isClassifiedTestPath } from '../preflight/classify-change-scope-category';
+import { normalizeGitChangeClassificationEvidence } from '../../core/git-change-classification';
+import { readCurrentGitWorkspaceSnapshot } from '../scope/docs-only-delta-readiness';
+import type { WorkspaceSnapshotRequest } from '../workspace/workspace-snapshot-cache';
+
+/** Recovery can refresh before implementation only when every classified and live change is a known test. */
+export function hasNonTestCoherentRecoveryChange(preflight: Record<string, unknown>, repoRoot: string,
+    workspaceSnapshotRequest?: WorkspaceSnapshotRequest): boolean {
+    const workspace = readCurrentGitWorkspaceSnapshot(repoRoot, true, workspaceSnapshotRequest);
+    const liveChanges = normalizeGitChangeClassificationEvidence(workspace?.git_change_classification);
+    const classifiedChanges = normalizeGitChangeClassificationEvidence(preflight.git_change_classification);
+    if (!liveChanges || !Array.isArray(preflight.changed_files)
+        || (preflight.git_change_classification != null && !classifiedChanges)) return true;
+    const files = new Set<unknown>([
+        ...preflight.changed_files, ...liveChanges.effective_changed_files
+    ]);
+    for (const change of [...liveChanges.file_classifications, ...classifiedChanges?.file_classifications ?? []]) {
+        files.add(change.path);
+        if (change.change_kind === 'renamed') files.add(change.previous_path);
+    }
+    const config = resolveReviewReuseClassificationConfig(preflight, repoRoot);
+    return [...files].some(file => typeof file !== 'string' || !isClassifiedTestPath(file, config));
+}
 
 /** Test declarations never excuse changes the classifier recognizes as product code. */
 export function isExpectedRedTestScope(preflight: Record<string, unknown>, repoRoot: string, taskId: string,

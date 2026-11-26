@@ -103,6 +103,12 @@ export function resolveNoOpArtifactPath(repoRoot: string, taskId: string, artifa
     return joinOrchestratorPath(repoRoot, path.join('runtime', 'reviews', `${taskId}-no-op.json`));
 }
 
+export class PreflightSupersededError extends Error {
+    constructor() {
+        super('The current preflight is superseded by a failed or unfinished classification.');
+    }
+}
+
 export function resolveCurrentNoOpPreflightPath(repoRoot: string, taskId: string, explicitPath: unknown = ''): string {
     const resolvedTaskId = assertValidTaskId(taskId);
     const eventsRoot = joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events'));
@@ -137,7 +143,7 @@ export function resolveCurrentNoOpPreflightPath(repoRoot: string, taskId: string
         }
         if ((query ? query.preflightFailedIndex : eventTypes!.lastIndexOf('PREFLIGHT_FAILED')) > preflightIndex
             || (query ? query.preflightStartedIndex : eventTypes!.lastIndexOf('PREFLIGHT_STARTED')) > preflightIndex) {
-            throw new Error('The current preflight is superseded by a failed or unfinished classification.');
+            throw new PreflightSupersededError();
         }
         const details = preflightEvent?.details as Record<string, unknown> | undefined;
         const currentPath = resolvePathInsideRepo(String(details?.output_path || details?.outputPath || ''), repoRoot, {

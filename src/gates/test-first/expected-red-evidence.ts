@@ -1,5 +1,10 @@
+import * as path from 'node:path';
 import { countNextStepWork } from '../../core/next-step-measurement';
 import { readTaskQueueEntries } from '../../core/task-queue-read';
+import { isPlainRecord } from '../../core/records';
+import { readValidationFile } from '../../core/project-validation-identity';
+import { ProjectValidationAuthorityError } from '../../core/project-validation-errors';
+import { currentProjectValidationAuthority } from '../project-validation/authority';
 import { readValidationEventSnapshot } from '../project-validation/attempt-evidence';
 import { NativeCaseExecutionUnavailableError, readExpectedRedNativeCaseObligations } from '../review/native-case-semantics';
 import type { QualityValidationObligation } from '../quality-checklist/quality-checklist-validation-phases';
@@ -54,10 +59,28 @@ export function readRetainedExpectedRedRejection(options: ExpectedRedEvidenceOpt
     } catch (error) { return expectedRedError(error).message; }
 }
 
+function rethrowCurrentAuthorityRejection(options: ExpectedRedEvidenceOptions, error: unknown): void {
+    if (error instanceof ProjectValidationAuthorityError) throw error;
+    let preflight: unknown;
+    try {
+        const relative = path.relative(options.repoRoot, path.resolve(options.repoRoot, options.preflightPath));
+        const file = readValidationFile(options.repoRoot, relative.split(path.sep).join('/'));
+        if (file.identity.sha256 !== options.preflightSha256) return;
+        preflight = JSON.parse(file.bytes.toString('utf8'));
+    }
+    catch { return; } // An unreadable preflight keeps the original rejection below.
+    if (!isPlainRecord(preflight) || preflight.task_id !== options.taskId) return;
+    try { currentProjectValidationAuthority(options.repoRoot, preflight); }
+    catch (authority) { if (authority instanceof ProjectValidationAuthorityError) throw authority; }
+}
+
 export function readExpectedRedReviewObligations(options: ExpectedRedEvidenceOptions,
     currentObligations: readonly QualityValidationObligation[] = []): QualityValidationObligation[] {
     try { return projectExpectedRedReviewObligations(options, currentObligations); }
     catch (error) {
+        // Garda's typed authority rejection keeps its type: callers route it as such, never as a missing or stale RED.
+        // A rejected current authority also governs every retained RED, so it is reported before their diagnostics.
+        rethrowCurrentAuthorityRejection(options, error);
         const retainedRejection = readRetainedExpectedRedRejection(options);
         if (retainedRejection) throw new ExpectedRedEvidenceError(retainedRejection);
         const recipeRejection = readRetainedRecipeExpectedRedRejection(options);

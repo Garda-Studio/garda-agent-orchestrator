@@ -98,12 +98,6 @@ export function isOnlySafeExit(commands: readonly NextStepCommand[]): boolean {
     return commands.every(command => command.label === SAFE_EXIT_LABEL);
 }
 
-/**
- * Text cue for a commandless validation result whose producer carries no typed rejection facts. Routes that do (the
- * declared-validation routes) decide from typed facts and mark operator decisions; their decision text is not re-read.
- */
-const PROJECT_VALIDATION_APPROVAL_REJECTION = /project validation (?:authority|audited)|no audited project validation|unsupported audited|missing approved|invalid approved|approved identities|approved (?:dependency|executable identity)|recipe is not in the frozen authority/iu;
-
 /** The exact ` --selected-case <claim>` parts a route printed in its Reason, in order and without duplicates. */
 function readBoundSelectedCaseParts(reason: string): string[] {
     const parts = [...reason.matchAll(/ --selected-case ('(?:[^']|''|'\\'')*'|"(?:[^"\\]|\\.)*")/gu)].map(match => ` --selected-case ${match[1]}`);
@@ -148,13 +142,10 @@ export function buildNextStepInstruction(
         case 'project-validation-evidence': {
             const reason = result.reason || '';
             // The producing route decided from typed facts and named the decision in Reason: never re-derive it from text.
+            // Every producer of an approval or authority rejection is typed (declared validation and test-first routing) and
+            // marks that operator decision, so no text cue here can turn a user case id or path into one.
             if (result.route_decision === 'operator') {
                 return `report the decision Reason names to the operator and wait; do not decide it yourself, ${rerun}`;
-            }
-            if (PROJECT_VALIDATION_APPROVAL_REJECTION.test(reason)) {
-                return 'have the operator confirm or re-approve the project validation contract with '
-                    + `${cliPrefix} workflow set --project-validation-contract "<contract path>", `
-                    + `then refresh preflight with classify-change, ${rerun}`;
             }
             const rejectedRecipe = /\bRecipe (\S+) (?:retained\b|evidence rejected:)/iu.exec(reason);
             if (rejectedRecipe) {
@@ -172,8 +163,10 @@ export function buildNextStepInstruction(
             if (/native case execution|focused intermediate evidence/iu.test(reason)) {
                 return `fix what Reason names, then record a fresh current run: ${focusedCommand}, ${rerun}`;
             }
+            // Untyped blocker (missing suite or recovery evidence, for example): a contract re-approval is offered only
+            // by the typed operator decision above, never as a generic option here.
             return 'resolve the declared validation rejection in Reason; retry recipe evidence with its admitted --recipe-id, '
-                + `or have the operator re-approve a changed contract and refresh preflight, ${rerun}`;
+                + `or record the evidence Reason names, ${rerun}`;
         }
         case 'await-project-validation':
             return `wait for the running project check to finish, ${rerun}`;

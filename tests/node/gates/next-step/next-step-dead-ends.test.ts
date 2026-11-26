@@ -121,23 +121,31 @@ test('Next reruns rejected declared evidence through its admitted recipe', () =>
     }
 });
 
-test('Next requests contract re-approval and preflight refresh for validation authority rejections', () => {
+test('Next never derives a contract re-approval from rejection text; the typed operator decision carries it', () => {
+    // Untyped text that spells an approval diagnostic (a user case id or path can) gets no operator re-approval advice.
     for (const reason of [
         'Error: Project validation authority changed; refresh preflight after audited admission',
         'Error: Project validation authority lacks an explicit recipe admission and current audited workflow configuration mutation',
         'Error: Unsupported audited workflow configuration mutation origin',
         'Recipe focused-java evidence rejected: Error: Approved dependency changed: driver.cjs',
-        'Recipe focused-java evidence rejected: Error: Approved executable identity changed'
+        'Recipe focused-java evidence rejected: Error: Approved executable identity changed',
+        'Matrix-selected case tests/Approved dependency changed.ts#approved identities has no declared validation target.',
+        // An untyped blocker such as missing suite evidence gets no generic re-approval option either.
+        'Current scoped full-suite validation is still required before this review.'
     ]) {
         const instruction = buildNextStepInstruction({
             ...base, status: 'BLOCKED', next_gate: 'project-validation-evidence', reason
         })!;
-        assert.match(instruction, /operator confirm or re-approve the project validation contract/u);
-        assert.match(instruction, /workflow set --project-validation-contract "<contract path>"/u);
-        assert.match(instruction, /refresh preflight with classify-change/u);
-        assert.doesNotMatch(instruction, /gate run-intermediate-command|--command-source targeted-test/u);
+        assert.doesNotMatch(instruction, /re-approv|workflow set --project-validation-contract/u, instruction);
         assert.ok(instruction.length <= 400, instruction);
     }
+    // The typed producers mark the decision and name the re-approval in Reason; Next defers to it.
+    const instruction = buildNextStepInstruction({
+        ...base, status: 'BLOCKED', next_gate: 'project-validation-evidence', route_decision: 'operator',
+        reason: 'Error: Approved dependency changed: driver.cjs The operator must confirm or re-approve the project validation contract.'
+    })!;
+    assert.match(instruction, /report the decision Reason names to the operator and wait; do not decide it yourself/u);
+    assert.doesNotMatch(instruction, /gate run-intermediate-command|--command-source targeted-test/u);
 });
 
 test('Next does not prescribe a native focused command for an unclassified declared validation rejection', () => {

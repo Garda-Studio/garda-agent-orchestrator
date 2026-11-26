@@ -65,6 +65,7 @@ export interface NextStepOptionalSkillActivationRoutingOptions {
 }
 
 export interface NextStepPreGuardRoutingOptions {
+    testFirstAuthorityRefresh?: () => NextStepPreReviewRoute;
     preflightCycleReadiness: NextStepReadinessState;
     preflightCycleRefreshCommand: string;
     protectedControlPlane: NextStepProtectedControlPlaneRoutingOptions;
@@ -284,16 +285,19 @@ export function resolveNextStepPreGuardRoute(
         };
     }
 
+    if (!options.workspaceReadiness.ready && options.workspaceReadiness.awaitingMaterializedPlannedScope) {
+        return {
+            status: 'BLOCKED',
+            nextGate: 'materialize-planned-scope',
+            title: 'Materialize planned task changes before refreshing preflight.',
+            reason: options.workspaceReadiness.reason,
+            commands: []
+        };
+    }
+
+    if (options.testFirstAuthorityRefresh) return options.testFirstAuthorityRefresh();
+
     if (!options.workspaceReadiness.ready) {
-        if (options.workspaceReadiness.awaitingMaterializedPlannedScope) {
-            return {
-                status: 'BLOCKED',
-                nextGate: 'materialize-planned-scope',
-                title: 'Materialize planned task changes before refreshing preflight.',
-                reason: options.workspaceReadiness.reason,
-                commands: []
-            };
-        }
         return {
             status: 'BLOCKED',
             nextGate: 'classify-change',

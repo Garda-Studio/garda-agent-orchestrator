@@ -91,11 +91,13 @@ export function withValidationEvidenceBatch<T>(options: {
             throw new Error('Validation evidence batch requires synchronous read-only inspection');
         for (const [id, hash] of recipeHashes) {
             if (freezeValidationRecipe(repoRoot, taskId, id).snapshot_sha256 !== hash)
-                throw new ValidationInspectionRaceError('Validation recipe or source identities changed during batch inspection', 'identities');
+                throw new ValidationInspectionRaceError('Validation recipe or source identities changed during batch inspection',
+                    'identities', null, options.recipeIds);
         }
         if (validationDigest(active ? readCurrentValidationSnapshot(repoRoot, taskId, inspection)
             : readValidationEventSnapshot(repoRoot, taskId, inspection)) !== observationSha256)
-            throw new ValidationInspectionRaceError('Validation timeline or scope changed during batch inspection', 'timeline');
+            throw new ValidationInspectionRaceError('Validation timeline or scope changed during batch inspection', 'timeline',
+                null, options.recipeIds);
         return result;
     } finally { activeBatches.delete(batch); }
 }

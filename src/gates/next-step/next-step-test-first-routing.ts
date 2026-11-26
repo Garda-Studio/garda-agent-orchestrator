@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import { readRetainedRecipeExpectedRedRejection } from '../test-first/expected-red-recipe-evidence';
 
 import {
@@ -9,7 +10,13 @@ import {
     TEST_FIRST_EXPECTED_RED_MARKER
 } from '../test-first/test-first-declaration';
 import { inspectRecipeExpectedRedRoute } from '../project-validation/focused';
-import { isExpectedRedTestScope } from '../test-first/expected-red-scope';
+import { hasNonTestCoherentRecoveryChange, isExpectedRedTestScope } from '../test-first/expected-red-scope';
+import { ProjectValidationAuthorityError } from '../../core/project-validation-errors';
+import { currentProjectValidationAuthority, readProjectValidationAuthority } from '../project-validation/authority';
+import { isPlainRecord } from '../../core/records';
+import type { NextStepCloseoutTimelineSnapshot } from './next-step-doc-closeout-readiness';
+import { findLatestTimelineEvent } from './next-step-timeline-readers';
+import type { WorkspaceSnapshotRequest } from '../workspace/workspace-snapshot-cache';
 import { buildCommand, buildGatePathCommandParts, quoteCommandValue } from './next-step-command-formatters';
 import type { NextStepCommand } from './next-step';
 import type { TaskQueueEntry } from './next-step-task-queue';
@@ -36,6 +43,43 @@ export interface TestFirstExpectedFailureRouteOptions {
     cliPrefix: string;
     workspaceReady: boolean;
     currentChangedFiles?: readonly string[] | null;
+}
+
+/**
+ * Route readmission from the signed preflight even if the live tree changed. Only the diagnosis uses the old
+ * classification. Execution and RED still require a fresh preflight, authorized scope and the ordinary gate checks.
+ */
+export function readTestFirstAuthorityRefresh(options: {
+    repoRoot: string; taskId: string; timeline: NextStepCloseoutTimelineSnapshot; timelineAuthenticated: boolean;
+    preflight: Record<string, unknown>; preflightPath: string; preflightSha256: string | null;
+    workspaceSnapshotRequest?: WorkspaceSnapshotRequest;
+}): string | null {
+    const { repoRoot, taskId, timeline, preflight, preflightPath } = options;
+    const entry = findLatestTimelineEvent(timeline.events, 'TASK_MODE_ENTERED');
+    const classification = findLatestTimelineEvent(timeline.events, 'PREFLIGHT_CLASSIFIED');
+    const details = classification?.details;
+    if (!options.timelineAuthenticated || timeline.errors.length || !entry?.integrity || !classification?.integrity
+        || entry.actor !== 'gate' || entry.outcome !== 'PASS' || classification.actor !== 'gate'
+        || classification.outcome !== 'INFO' || classification.sequence <= entry.sequence
+        || !isPlainRecord(details) || typeof details.output_path !== 'string'
+        || !options.preflightSha256 || details.output_sha256 !== options.preflightSha256
+        || path.resolve(repoRoot, details.output_path) !== path.resolve(preflightPath)
+        || preflight.task_id !== taskId) {
+        // An unauthenticated preflight cannot authorize a refresh. Audit errors still block classification.
+        readProjectValidationAuthority(repoRoot);
+        return null;
+    }
+
+    try { currentProjectValidationAuthority(repoRoot, preflight); }
+    catch (error) {
+        if (!(error instanceof ProjectValidationAuthorityError) || error.issue !== 'readmitted') throw error;
+        const implementationStarted = ['IMPLEMENTATION_STARTED', 'REVIEW_PHASE_STARTED', 'COMPILE_GATE_PASSED']
+            .some(type => (findLatestTimelineEvent(timeline.events, type)?.sequence ?? -1) > entry.sequence);
+        if (implementationStarted || hasNonTestCoherentRecoveryChange(preflight, repoRoot, options.workspaceSnapshotRequest))
+            throw error;
+        return error.message;
+    }
+    return null;
 }
 
 function normalizeFileList(values: readonly unknown[]): string[] {

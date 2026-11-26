@@ -141,9 +141,13 @@ export function readWorkflowConfigState(configPath: string, bundleRoot: string):
     }
 
     try {
+        // The unnormalized file content, captured before validation: migrations read it exactly as update does.
+        const parsedConfig = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? JSON.parse(JSON.stringify(parsed)) as Record<string, unknown> : null;
         const validated = normalizeWorkflowFileConfig(validateWorkflowConfig(parsed) as WorkflowFileConfigData);
         return {
             rawConfig: validated,
+            parsedConfig,
             config: validated,
             exists: true,
             missingReviewExecutionPolicyMode: null

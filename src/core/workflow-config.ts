@@ -729,14 +729,27 @@ export function mergeWorkflowConfigWithTemplate(
     if (existingConfigOmittedReviewExecutionPolicy || preserveMissingConfigLegacyOmission) {
         delete nextConfig.review_execution_policy;
     }
-    nextConfig.optional_quality_checks = mergeOptionalQualityChecksWithBaseline(
-        templateConfig.optional_quality_checks,
-        resolveOptionalQualityChecksForMerge(existingConfigForMerge),
-        {
-            preserveMovedProjectRulesAsCustom: options.preserveMovedProjectQualityRulesAsCustom === true
-        }
-    );
+    nextConfig.optional_quality_checks = migrateOptionalQualityChecksToBaseline(
+        templateConfig.optional_quality_checks, existingConfigForMerge, options);
     return nextConfig;
+}
+
+/**
+ * The optional-quality-checks block of `existingConfig` migrated to the template's baseline exactly as update migrates
+ * it: an exact earlier generated default is refreshed, deprecated baseline rules are dropped (or kept as their moved
+ * custom rules), stale baseline rules take the shipped definition, and the baseline version is stamped. Every writer
+ * that stamps the baseline version goes through this merge, so a stamp never claims rules it did not migrate.
+ */
+export function migrateOptionalQualityChecksToBaseline(
+    templateOptionalQualityChecks: unknown,
+    existingConfig: Record<string, unknown> | null,
+    options: Pick<WorkflowConfigMergeOptions, 'preserveMovedProjectQualityRulesAsCustom'> = {}
+): OptionalQualityChecksConfig {
+    return mergeOptionalQualityChecksWithBaseline(
+        templateOptionalQualityChecks,
+        resolveOptionalQualityChecksForMerge(migrateLegacyOptionalQualityChecksGeneratedDefault(existingConfig)),
+        { preserveMovedProjectRulesAsCustom: options.preserveMovedProjectQualityRulesAsCustom === true }
+    );
 }
 
 export function readWorkflowConfigForMerge(workflowConfigPath: string): WorkflowConfigReadResult {

@@ -573,6 +573,15 @@ export function readPreflightCycleReadiness(
         };
     }
 
+    const latestStart = findLatestTimelineEvent(events, 'PREFLIGHT_STARTED');
+    const latestFailure = findLatestTimelineEvent(events, 'PREFLIGHT_FAILED');
+    if (Math.max(latestStart?.sequence ?? -1, latestFailure?.sequence ?? -1) > latestPreflight.sequence) {
+        return {
+            ready: false,
+            reason: 'The current preflight is superseded by a failed or unfinished classification. Rerun classify-change.'
+        };
+    }
+
     const latestShellSmoke = findLatestTimelineEvent(
         events,
         'SHELL_SMOKE_PREFLIGHT_RECORDED'

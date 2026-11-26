@@ -12,7 +12,8 @@ import {
     MAX_OPTIONAL_QUALITY_CHECKS_REVIEW_FAILURE_CADENCE_INTERVAL,
     OPTIONAL_QUALITY_CHECKS_BASELINE_VERSION,
     buildDefaultWorkflowConfig,
-    isGardaSelfGuardDenyAgentEntryForBundle
+    isGardaSelfGuardDenyAgentEntryForBundle,
+    mergeWorkflowConfigWithTemplate
 } from '../../../../src/core/workflow-config';
 import { OPERATOR_CONFIRMATION_MAX_AGE_MS } from '../../../../src/core/operator-confirmation';
 import { UNCONFIGURED_COMPILE_GATE_COMMAND } from '../../../../src/core/constants';
@@ -1893,6 +1894,171 @@ test('workflow show rejects likely typo top-level workflow-config keys', () => {
             () => handleWorkflow(['show', '--bundle-root', bundleRoot], PACKAGE_JSON),
             /did you mean 'review_execution_policy'/
         );
+    } finally {
+        fs.rmSync(bundleRoot, { recursive: true, force: true });
+    }
+});
+
+function createSourceCheckoutRoot(): string {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gao-workflow-source-'));
+    fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'src', 'index.ts'), 'export {};\n', 'utf8');
+    fs.writeFileSync(path.join(root, 'bin', 'garda.js'), '\n', 'utf8');
+    fs.writeFileSync(path.join(root, 'package.json'), '{}\n', 'utf8');
+    return root;
+}
+
+/** An earlier baseline that still holds the moved Garda rule `classifier_intent_edge_cases`; no version means unversioned. */
+function staleQualityChecksWithMovedRule(movedRuleEnabled = true, baselineVersion: string | null = '2026-06-25.t839'): Record<string, unknown> {
+    return {
+        optional_quality_checks: {
+            enabled: true,
+            ...(baselineVersion === null ? {} : { baseline_version: baselineVersion }),
+            rules: [
+                { id: 'classifier_intent_edge_cases', title: 'Classifier intent edge cases', prompt: 'Old baseline prompt.',
+                    enabled: movedRuleEnabled },
+                ...DEFAULT_OPTIONAL_QUALITY_CHECK_RULES.map((rule) => ({ ...rule }))
+            ]
+        }
+    };
+}
+
+/** What update writes for the same file: the template merge over the file as parsed. */
+function updateMergedQualityChecks(configPath: string, sourceCheckout: boolean): Record<string, unknown> {
+    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+    return mergeWorkflowConfigWithTemplate(buildDefaultWorkflowConfig(), parsed, {
+        preserveLegacyReviewExecutionPolicyOmission: true, preserveMovedProjectQualityRulesAsCustom: sourceCheckout
+    }).optional_quality_checks as Record<string, unknown>;
+}
+
+test('workflow set migrates a stale optional quality baseline exactly as update does (source checkout, disabled moved rule)', () => {
+    const sourceRoot = createSourceCheckoutRoot();
+    const bundleRoot = createBundleRoot({}, staleQualityChecksWithMovedRule(false));
+    const configPath = path.join(bundleRoot, 'live', 'config', 'workflow-config.json');
+    try {
+        const expected = updateMergedQualityChecks(configPath, true);
+        const { result } = captureConsole(() => handleWorkflow([
+            'set', '--bundle-root', bundleRoot, '--target-root', sourceRoot,
+            '--task-reset-enabled', 'true', ...buildOperatorConfirmationArgs()
+        ], PACKAGE_JSON));
+        assert.ok(result && result.action === 'set');
+        const written = JSON.parse(fs.readFileSync(configPath, 'utf8')).optional_quality_checks;
+        assert.equal(written.baseline_version, OPTIONAL_QUALITY_CHECKS_BASELINE_VERSION);
+        assert.deepEqual(written.rules, expected.rules, 'set and update write the same rules from the same file');
+        // The moved Garda rule survives as its custom rule and keeps the operator's disabled state, as update keeps it.
+        const custom = written.rules.find((rule: { id: string }) => rule.id === 'custom_garda_classifier_intent_edge_cases');
+        assert.equal(custom?.enabled, false, JSON.stringify(written.rules.map((rule: { id: string }) => rule.id)));
+    } finally {
+        fs.rmSync(bundleRoot, { recursive: true, force: true });
+        fs.rmSync(sourceRoot, { recursive: true, force: true });
+    }
+});
+
+test('workflow set treats an unversioned legacy block as stale: hardening needs confirmation and writes the update merge', () => {
+    const bundleRoot = createBundleRoot({}, staleQualityChecksWithMovedRule(true, null));
+    const configPath = path.join(bundleRoot, 'live', 'config', 'workflow-config.json');
+    try {
+        const before = fs.readFileSync(configPath, 'utf8');
+        const expected = updateMergedQualityChecks(configPath, false);
+        // The write would also migrate the quality rules, which only the operator confirms.
+        assert.throws(() => handleWorkflow(['set', '--bundle-root', bundleRoot, '--garda-self-guard', 'on'], PACKAGE_JSON),
+            /workflow set requires explicit operator confirmation/u);
+        assert.equal(fs.readFileSync(configPath, 'utf8'), before, 'nothing is written without the confirmation');
+        const { result } = captureConsole(() => handleWorkflow([
+            'set', '--bundle-root', bundleRoot, '--garda-self-guard', 'on', ...buildOperatorConfirmationArgs()
+        ], PACKAGE_JSON));
+        assert.ok(result && result.action === 'set');
+        assert.equal(result.orchestrator_work_policy.mode, 'deny_agent_entry');
+        const written = JSON.parse(fs.readFileSync(configPath, 'utf8')).optional_quality_checks;
+        assert.equal(written.baseline_version, OPTIONAL_QUALITY_CHECKS_BASELINE_VERSION);
+        assert.deepEqual(written.rules, expected.rules);
+        assert.ok(!written.rules.some((rule: { id: string }) => rule.id === 'classifier_intent_edge_cases'), 'the deprecated rule is removed');
+    } finally {
+        fs.rmSync(bundleRoot, { recursive: true, force: true });
+    }
+});
+
+test('workflow set audits every field its baseline migration writes and labels it automatic, not requested', () => {
+    const bundleRoot = createBundleRoot({}, staleQualityChecksWithMovedRule());
+    const configPath = path.join(bundleRoot, 'live', 'config', 'workflow-config.json');
+    try {
+        const { result, output } = captureConsole(() => handleWorkflow([
+            'set', '--bundle-root', bundleRoot, '--task-reset-enabled', 'true', ...buildOperatorConfirmationArgs()
+        ], PACKAGE_JSON));
+        assert.ok(result && result.action === 'set');
+        // Consumer checkout: the deprecated rule is deleted by the migration, so the rules change is recorded too.
+        const written = JSON.parse(fs.readFileSync(configPath, 'utf8')).optional_quality_checks;
+        assert.ok(!written.rules.some((rule: { id: string }) => rule.id === 'classifier_intent_edge_cases'));
+        assert.deepEqual(result.requested_fields, ['task_reset.enabled']);
+        for (const field of ['optional_quality_checks.baseline_version', 'optional_quality_checks.rules']) {
+            assert.ok(result.changed_fields.includes(field), `${field} in ${JSON.stringify(result.changed_fields)}`);
+            assert.ok(result.automatic_fields.includes(field), `${field} in ${JSON.stringify(result.automatic_fields)}`);
+        }
+        assert.ok(!result.automatic_fields.includes('task_reset.enabled'));
+        const audit = fs.readFileSync(String(result.audit_path), 'utf8').trim().split('\n').map((line) => JSON.parse(line)).pop();
+        assert.ok(audit.changed_fields.includes('optional_quality_checks.rules'), JSON.stringify(audit.changed_fields));
+        assert.ok(audit.changed_fields.includes('task_reset.enabled'));
+        const lines = stripAnsi(output).split('\n');
+        assert.ok(lines.includes('RequestedFields: task_reset.enabled'), output);
+        assert.ok(lines.some((line) => line.startsWith('AutomaticFields: ') && line.includes('optional_quality_checks.rules')), output);
+    } finally {
+        fs.rmSync(bundleRoot, { recursive: true, force: true });
+    }
+});
+
+/** Current-version block holding only the shipped rules: a source checkout still lacks the moved Garda custom rules. */
+function currentQualityChecksWithoutMovedCustomRules(): Record<string, unknown> {
+    return { optional_quality_checks: { enabled: true, baseline_version: OPTIONAL_QUALITY_CHECKS_BASELINE_VERSION,
+        rules: DEFAULT_OPTIONAL_QUALITY_CHECK_RULES.map((rule) => ({ ...rule })) } };
+}
+
+test('workflow set writes the update merge of the quality block in every layout and baseline state', () => {
+    const states: Array<[string, () => Record<string, unknown>]> = [
+        ['stale', () => staleQualityChecksWithMovedRule(false)],
+        ['unversioned', () => staleQualityChecksWithMovedRule(true, null)],
+        ['current without moved custom rules', currentQualityChecksWithoutMovedCustomRules],
+        ['missing', () => ({})]
+    ];
+    for (const sourceCheckout of [true, false]) for (const [label, build] of states) {
+        const sourceRoot = sourceCheckout ? createSourceCheckoutRoot() : null;
+        const bundleRoot = createBundleRoot({}, build());
+        const configPath = path.join(bundleRoot, 'live', 'config', 'workflow-config.json');
+        try {
+            const expected = updateMergedQualityChecks(configPath, sourceCheckout);
+            const { result } = captureConsole(() => handleWorkflow([
+                'set', '--bundle-root', bundleRoot, ...(sourceRoot ? ['--target-root', sourceRoot] : []),
+                '--task-reset-enabled', 'true', ...buildOperatorConfirmationArgs()
+            ], PACKAGE_JSON));
+            assert.ok(result && result.action === 'set');
+            const written = JSON.parse(fs.readFileSync(configPath, 'utf8')).optional_quality_checks;
+            assert.deepEqual(written, expected, `${label}, ${sourceCheckout ? 'source' : 'consumer'} checkout`);
+        } finally {
+            fs.rmSync(bundleRoot, { recursive: true, force: true });
+            if (sourceRoot) fs.rmSync(sourceRoot, { recursive: true, force: true });
+        }
+    }
+});
+
+test('workflow set records a migration rule deletion beside a requested no-op rule edit and persists the automatic fields', () => {
+    const bundleRoot = createBundleRoot({}, staleQualityChecksWithMovedRule());
+    const configPath = path.join(bundleRoot, 'live', 'config', 'workflow-config.json');
+    try {
+        const { result } = captureConsole(() => handleWorkflow([
+            'set', '--bundle-root', bundleRoot, '--optional-check-rule-id', DEFAULT_OPTIONAL_QUALITY_CHECK_RULES[0].id,
+            '--optional-check-rule-enabled', 'true', ...buildOperatorConfirmationArgs()
+        ], PACKAGE_JSON));
+        assert.ok(result && result.action === 'set');
+        const written = JSON.parse(fs.readFileSync(configPath, 'utf8')).optional_quality_checks;
+        assert.ok(!written.rules.some((rule: { id: string }) => rule.id === 'classifier_intent_edge_cases'));
+        // The requested edit is a no-op on its own rule, but the written rules differ from the file: the key changed.
+        assert.deepEqual(result.requested_fields, ['optional_quality_checks.rules']);
+        assert.ok(result.changed_fields.includes('optional_quality_checks.rules'), JSON.stringify(result.changed_fields));
+        assert.ok(!result.automatic_fields.includes('optional_quality_checks.rules'), 'a requested key stays requested');
+        assert.ok(result.automatic_fields.includes('optional_quality_checks.baseline_version'));
+        const audit = fs.readFileSync(String(result.audit_path), 'utf8').trim().split('\n').map((line) => JSON.parse(line)).pop();
+        assert.ok(audit.changed_fields.includes('optional_quality_checks.rules'), JSON.stringify(audit.changed_fields));
+        assert.deepEqual(audit.automatic_fields, result.automatic_fields);
     } finally {
         fs.rmSync(bundleRoot, { recursive: true, force: true });
     }

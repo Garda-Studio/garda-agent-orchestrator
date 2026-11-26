@@ -28,13 +28,24 @@ interface ScopeCategoryOptions {
 
 /** Task roles can add tests, but cannot erase positively classified product code. */
 export function isClassifiedProductCodePath(file: string, config: ResolvedClassificationConfig): boolean {
-    return isClassifiedProductCodeScopePath(file, config.code_like_regexes, config.runtime_roots, {
+    return isClassifiedProductCodeScopePath(file, config.code_like_regexes, config.runtime_roots,
+        scopeCategoryOptions(config));
+}
+
+/** A singleton must be a test on its own, without the ordinary-docs allowance for a combined scope. */
+export function isClassifiedTestPath(file: string, config: ResolvedClassificationConfig): boolean {
+    return classifyScopeCategory([file], config.code_like_regexes, config.runtime_roots,
+        scopeCategoryOptions(config)).category === 'test-only';
+}
+
+function scopeCategoryOptions(config: ResolvedClassificationConfig): ScopeCategoryOptions {
+    return {
         fileRoles: config.file_roles, testTriggerRegexes: config.test_trigger_regexes,
         ordinaryDocPaths: config.ordinary_doc_paths, protectedControlPlaneRoots: config.protected_control_plane_roots,
         sqlOrMigrationRegexes: config.sql_or_migration_regexes, dbTriggerRegexes: config.db_trigger_regexes,
         securityTriggerRegexes: config.security_trigger_regexes, apiTriggerRegexes: config.api_trigger_regexes,
         dependencyTriggerRegexes: config.dependency_trigger_regexes
-    });
+    };
 }
 
 function isClassifiedProductCodeScopePath(file: string, codeLikeRegexes: string[], runtimeRoots: string[],

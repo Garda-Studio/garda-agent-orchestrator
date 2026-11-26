@@ -10,6 +10,40 @@ import { ProjectValidationAuthorityError } from './project-validation-errors';
 
 const MAXIMUM_CONTROL_BYTES = 8 * 1024 * 1024;
 
+/** The authority reader and workflow set agree on the audit format before either trusts it. */
+export function readWorkflowConfigAudit(repoRoot: string, auditPath: string, allowMissing = false):
+    { bytes: Buffer; records: Record<string, unknown>[] } {
+    const absolutePath = path.resolve(repoRoot, auditPath);
+    let bytes: Buffer;
+    try {
+        readInvocationPathObservation(absolutePath);
+        if (bindContainedDestination(repoRoot, absolutePath).missingAt) {
+            if (allowMissing) return { bytes: Buffer.alloc(0), records: [] };
+            throw new ProjectValidationAuthorityError(`Project validation authority audit '${absolutePath}' is missing.`);
+        }
+        bytes = readValidationFile(repoRoot, path.relative(repoRoot, absolutePath).replace(/\\/gu, '/'),
+            MAXIMUM_CONTROL_BYTES).bytes;
+    }
+    catch (error: unknown) {
+        if (error instanceof ProjectValidationAuthorityError) throw error;
+        throw new ProjectValidationAuthorityError(`Project validation authority audit '${absolutePath}' is unreadable. `
+            + `${error instanceof Error ? error.message : String(error)}. `
+            + 'Restore access to the authentic audit before rerunning workflow set.', 'audit-repair');
+    }
+    const records: Record<string, unknown>[] = [];
+    bytes.toString('utf8').split(/\r?\n/u).forEach((line, index) => {
+        if (!line) return;
+        const malformed = (problem: string): ProjectValidationAuthorityError => new ProjectValidationAuthorityError(
+            `Project validation authority audit '${absolutePath}', line ${index + 1}: ${problem}. `
+            + 'Restore the authentic JSON object on that line from a trusted copy before rerunning workflow set.', 'audit-repair');
+        let entry: unknown;
+        try { entry = JSON.parse(line); } catch { throw malformed('invalid JSON'); }
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw malformed('expected a JSON object');
+        records.push(entry as Record<string, unknown>);
+    });
+    return { bytes, records };
+}
+
 export function readProjectValidationAuthority(repoRoot: string): { approved: ApprovedValidationContract; sha256: string } | null {
     const bundle = resolveBundleNameForTarget(repoRoot);
     const configPath = `${bundle}/live/config/workflow-config.json`;
@@ -24,8 +58,7 @@ export function readProjectValidationAuthority(repoRoot: string): { approved: Ap
     }
     if (config.project_validation === undefined) return null;
     const approved = parseApprovedValidationContract(config.project_validation);
-    const audit = readValidationFile(repoRoot, `${bundle}/runtime/workflow-config-audit.jsonl`, MAXIMUM_CONTROL_BYTES);
-    const records = audit.bytes.toString('utf8').split(/\r?\n/u).filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>)
+    const records = readWorkflowConfigAudit(repoRoot, `${bundle}/runtime/workflow-config-audit.jsonl`).records
         .filter((entry) => entry.event_source === 'workflow-config-set' && path.resolve(repoRoot, String(entry.config_path)) === path.join(repoRoot, configPath));
     let admissionIndex = -1;
     records.forEach((entry, index) => { if (Array.isArray(entry.changed_fields) && entry.changed_fields.includes('project_validation')) admissionIndex = index; });
