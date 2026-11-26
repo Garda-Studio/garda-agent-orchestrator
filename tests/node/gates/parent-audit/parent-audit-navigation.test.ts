@@ -16,6 +16,7 @@ import { buildStrictDecompositionDecisionArtifact } from '../../../../src/gates/
 import { parentDigest, readParentEvents } from '../../../../src/gates/parent-audit/parent-audit-auth';
 import { cleanupParentFixtures, parentFixture, PARENT_ID, publishChild } from './parent-audit-test-support';
 import { completeRestoredParentAcceptance, hasRestoredParentAcceptanceEvidence } from '../../../../src/gates/parent-audit/parent-audit-restored-completion';
+import { runParentValidation } from '../../../../src/gates/parent-audit/parent-audit-validation';
 
 afterEach(cleanupParentFixtures);
 
@@ -205,4 +206,38 @@ test('runtime grouping with audit enabled routes directly to one aggregate revie
     assert.equal(route!.nextGate, 'parent-audit');
     assert.match(route!.commands[0].command, /--phase prepare/u);
     assert.doesNotMatch(route!.commands[0].command, /unrelated-previous-task/u);
+});
+
+test('parent with a child marked DONE without native history names an operator-approved child reopen', async () => {
+    const fixture = await parentFixture({ origin: 'manual', children: false });
+    registerParentCompletionContract(fixture.root, PARENT_ID);
+    const queue = readParentQueue(fixture.root);
+    const resolve = () => resolveParentAuditNavigation({ repoRoot: fixture.root, taskId: PARENT_ID,
+        taskEntry: queue.entries.get(PARENT_ID)!, taskEntries: queue.entries, cliPrefix: 'node bin/garda.js',
+        eventsRoot: fixture.bundle + '/runtime/task-events' });
+    const clean = resolve();
+    fs.appendFileSync(path.join(fixture.root, 'first.ts'), '// preserve dirty source\n');
+    const dirty = resolve();
+    for (const route of [clean, dirty]) {
+        assert.equal(route?.status, 'BLOCKED');
+        assert.equal(route?.decision, 'operator');
+        assert.match(route!.commands[0].command, /task-reset --task-id "T-PARENT-1-1" --reopen --one-action --confirm --operator-confirmed yes/u);
+    }
+    assert.deepEqual(readParentQueue(fixture.root).bytes, queue.bytes);
+    assert.match(fs.readFileSync(path.join(fixture.root, 'first.ts'), 'utf8'), /preserve dirty source/u);
+});
+
+test('automatic parent with a failed frozen validation names the retained output and the exact rerun', async () => {
+    const fixture = await parentFixture({ originalCommand: 'node parent-check.cjs', declaredReport: 'stale' });
+    registerParentCompletionContract(fixture.root, PARENT_ID);
+    const proof = await runParentValidation(fixture.root, PARENT_ID, 0);
+    assert.equal(proof.status, 'FAILED');
+    const queue = readParentQueue(fixture.root);
+    const route = resolveParentAuditNavigation({ repoRoot: fixture.root, taskId: PARENT_ID, taskEntry: queue.entries.get(PARENT_ID)!,
+        taskEntries: queue.entries, cliPrefix: 'node bin/garda.js', eventsRoot: fixture.bundle + '/runtime/task-events' });
+    assert.equal(route?.status, 'BLOCKED');
+    assert.equal(route?.decision, 'operator');
+    assert.ok(route?.reason.includes(path.relative(fixture.root, proof.output_path!)));
+    assert.equal(route?.commands[0].command, 'node bin/garda.js gate parent-audit --task-id "T-PARENT-1" --phase validate --command-index 0 --repo-root "."');
+    assert.deepEqual(readParentQueue(fixture.root).bytes, queue.bytes);
 });

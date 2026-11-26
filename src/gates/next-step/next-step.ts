@@ -3652,7 +3652,7 @@ export function resolveNextStepDecisionRoute(
     };
     const buildDecisionRouteResult = (
         candidate: NextStepDecisionRoutePayload,
-        overrides: { qualityChecklist?: NextStepQualityChecklistSummary | null } = {}
+        overrides: { qualityChecklist?: NextStepQualityChecklistSummary | null; review?: NextStepReviewSummary } = {}
     ): NextStepResult => {
         const route = lostStartupEvidenceRoute(closedReviewCycleRoute(candidate));
         return buildRouteResult({
@@ -5580,6 +5580,19 @@ export function resolveNextStepDecisionRoute(
         validationDecisionRoute
     );
     if (validationDecision) {
+        if (unchangedScopeFixNowState && validationDecisionRoute === unchangedScopeFixNowRoute) {
+            const failedReviewType = unchangedScopeFixNowState.reviewType;
+            return buildDecisionRouteResult(validationDecision, {
+                review: {
+                    ...reviewSummary,
+                    launchable_review_types: [],
+                    blocked_review_lanes: reviewSummary.blocked_review_lanes.filter(lane => lane.review_type !== failedReviewType),
+                    failed_review_type: failedReviewType,
+                    next_review_type: failedReviewType,
+                    blocked_review_dependencies: []
+                }
+            });
+        }
         const withTimedOutAttempt = (route: NextStepDecisionRoutePayload): NextStepDecisionRoutePayload => resolveTimedOutIntermediateRoute({
             route, readAttempt: () => readTimedOutIntermediateAttempt(repoRoot, taskId), cliPrefix, taskId, preflightCommandPath
         });

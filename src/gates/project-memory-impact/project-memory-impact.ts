@@ -130,16 +130,9 @@ function readProjectMemoryImpactLifecycleEvidence(input: ProjectMemoryLifecycleI
         };
     }
 
-    const expected = assessProjectMemoryImpact({
-        repoRoot: runtime.repoRoot,
-        taskId: runtime.taskId,
-        preflightPath: runtime.preflightPath,
-        changedFiles: input.changedFiles,
-        artifactPath: runtime.artifactPath,
-        updateArtifactPath: runtime.updateArtifactPath
-    }).artifact;
     const actualResult = readImpactArtifact(runtime.artifactPath);
     const actual = actualResult.artifact;
+    const { artifact: expected } = collectProjectMemoryImpact(input, runtime);
     if (!actual) {
         const evidenceStatus: ProjectMemoryImpactEvidenceStatus = actualResult.exists ? 'INVALID' : 'MISSING';
         const violations = actualResult.exists
@@ -176,7 +169,7 @@ function readProjectMemoryImpactLifecycleEvidence(input: ProjectMemoryLifecycleI
         };
     }
 
-    const violations = compareImpactArtifactToExpected(actual, expected);
+    const violations = compareImpactArtifactToExpected(actual, withBootstrapValidation(expected, runtime));
     const evidenceStatus: ProjectMemoryImpactEvidenceStatus = violations.length > 0
         ? 'STALE'
         : actual.status === 'BLOCKED'
@@ -231,6 +224,29 @@ export function assessProjectMemoryImpact(options: ProjectMemoryImpactOptions): 
     updateArtifactPath: string;
 } {
     const runtime = resolveProjectMemoryRuntime(options.repoRoot, options.taskId, options);
+    const result = collectProjectMemoryImpact(options, runtime);
+    return { ...result, artifact: withBootstrapValidation(result.artifact, runtime) };
+}
+
+type ProjectMemoryImpactProjection = Omit<ProjectMemoryImpactArtifact, 'validation'>;
+
+/** Scope guidance uses current impact fields without validating the full memory bootstrap. */
+export function readProjectMemoryImpactProjection(options: ProjectMemoryLifecycleInput): ProjectMemoryImpactProjection {
+    return collectProjectMemoryImpact(options, resolveProjectMemoryRuntime(options.repoRoot, options.taskId, options)).artifact;
+}
+
+function withBootstrapValidation(artifact: ProjectMemoryImpactProjection, runtime: ProjectMemoryImpactRuntime): ProjectMemoryImpactArtifact {
+    const validation = validateProjectMemoryBootstrap(resolveLiveProjectMemoryDir(runtime.bundleRoot), {
+        mode: artifact.mode === 'strict' ? 'strict' : 'check',
+        templateProjectMemoryDir: resolveTemplateProjectMemoryDir(runtime.bundleRoot),
+        maxCompactSummaryChars: runtime.config.max_compact_summary_chars
+    });
+    // Preserve the published field order.
+    const { compact, update_evidence, impact_fingerprint_sha256, next_step, violations, ...scope } = artifact;
+    return { ...scope, validation, compact, update_evidence, impact_fingerprint_sha256, next_step, violations };
+}
+
+function collectProjectMemoryImpact(options: ProjectMemoryImpactOptions, runtime: ProjectMemoryImpactRuntime) {
     const repoRoot = runtime.repoRoot;
     const taskId = runtime.taskId;
     const bundleName = resolveBundleNameForTarget(repoRoot);
@@ -240,7 +256,6 @@ export function assessProjectMemoryImpact(options: ProjectMemoryImpactOptions): 
         ? normalizeMaintenanceMode(options.modeOverride, configuredMode)
         : runtime.mode;
     const liveMemoryDir = resolveLiveProjectMemoryDir(runtime.bundleRoot);
-    const templateMemoryDir = resolveTemplateProjectMemoryDir(runtime.bundleRoot);
     const preflight = readPreflightChangedFiles(runtime.preflightPath);
     const explicitChangedFilesProvided = Array.isArray(options.changedFiles);
     const changedFiles = uniqueSorted(explicitChangedFilesProvided
@@ -249,12 +264,6 @@ export function assessProjectMemoryImpact(options: ProjectMemoryImpactOptions): 
     const routed = routeProjectMemoryImpactInternal(changedFiles);
     const affectedMemoryFileNames = routed.affectedFileNames;
     const affectedMemoryFiles = buildAffectedMemoryPaths(bundleName, affectedMemoryFileNames);
-    const validationMode = mode === 'strict' ? 'strict' : 'check';
-    const validation = validateProjectMemoryBootstrap(liveMemoryDir, {
-        mode: validationMode,
-        templateProjectMemoryDir: templateMemoryDir,
-        maxCompactSummaryChars: configured.max_compact_summary_chars
-    });
     const compact = readCompactState(liveMemoryDir, configured.max_compact_summary_chars);
     const impactFingerprint = buildImpactFingerprint({
         taskId,
@@ -327,7 +336,7 @@ export function assessProjectMemoryImpact(options: ProjectMemoryImpactOptions): 
         status = 'NO_UPDATE_NEEDED';
     }
 
-    const artifact: ProjectMemoryImpactArtifact = {
+    const artifact: ProjectMemoryImpactProjection = {
         schema_version: 1,
         timestamp_utc: new Date().toISOString(),
         task_id: taskId,
@@ -346,7 +355,6 @@ export function assessProjectMemoryImpact(options: ProjectMemoryImpactOptions): 
         affected_memory_files: affectedMemoryFiles,
         affected_memory_file_names: affectedMemoryFileNames,
         reasons: routed.reasons,
-        validation,
         compact,
         update_evidence: updateEvidence,
         impact_fingerprint_sha256: impactFingerprint,

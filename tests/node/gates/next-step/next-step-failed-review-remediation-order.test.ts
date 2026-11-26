@@ -136,6 +136,9 @@ function assertFixFirst(result: ReturnType<typeof resolveNextStep>): void {
     assert.match(result.title, /Fix failed 'code' review findings/u);
     assert.match(result.reason, /CODE REVIEW FAILED/u);
     assert.match(result.reason, /quality-checklist and review-context refreshes wait until the fix/u);
+    assert.equal(result.review.failed_review_type, 'code');
+    assert.equal(result.review.next_review_type, 'code');
+    assert.deepEqual(result.review.launchable_review_types, []);
     assert.ok(result.commands.every(entry => !/quality-checklist|build-review-context|record-review-routing/u.test(entry.command)));
 }
 
@@ -158,6 +161,22 @@ test('a fix_now failure that makes the checklist phases stale routes to remediat
     const fixed = resolveNextStep(state);
     assert.equal(fixed.next_gate, 'restart-review-cycle', fixed.reason);
     assert.match(fixed.title, /Restart failed 'code' review remediation cycle/u);
+});
+
+test('an authenticated failed test review names its lane and offers no reviewer launch during remediation', { timeout: 900_000 }, async () => {
+    const state = await createAuthenticatedNextStepHistoryFixture(1, 3);
+    fixture.writeReceiptBackedReviewArtifact(state.repoRoot, state.taskId, 'test', 'TEST REVIEW FAILED', undefined,
+        { authenticatedNavigatorLaunch: true, findingSeverity: 'medium', findingEvidenceFile: state.files[1],
+            caseResolutions: fixture.buildCurrentReviewCycleCaseResolutions(state.repoRoot, state.taskId) });
+    retainRecordedBaseline(state, 'test', false);
+
+    const result = resolveNextStep(state);
+    assert.equal(result.next_gate, 'implementation', result.reason);
+    assert.match(result.reason, /TEST REVIEW FAILED/u);
+    assert.equal(result.review.failed_review_type, 'test');
+    assert.equal(result.review.next_review_type, 'test');
+    assert.deepEqual(result.review.launchable_review_types, []);
+    assert.ok(result.commands.every(entry => !/reviewer-launch/u.test(entry.command)));
 });
 
 test('a fix_now failure whose checklist and context were refreshed on unchanged code still routes to remediation', { timeout: 900_000 }, async () => {

@@ -15,7 +15,7 @@ import {
     type ProjectMemoryImpactEvidenceStatus,
     type ProjectMemoryImpactStatus,
     PROJECT_MEMORY_IMPACT_ASSESSED_EVENT,
-    assessProjectMemoryImpact,
+    readProjectMemoryImpactProjection,
     getProjectMemoryImpactLifecycleEvidence,
     routeProjectMemoryImpact
 } from '../project-memory-impact/project-memory-impact';
@@ -805,7 +805,7 @@ export function buildDocImpactCompatibilityHint(): string {
 function resolveProjectMemoryCommandUpdateSplit(
     repoRoot: string,
     evidence: ReturnType<typeof getProjectMemoryImpactLifecycleEvidence>,
-    currentArtifact: ReturnType<typeof assessProjectMemoryImpact>['artifact'] | null = null
+    currentArtifact: ReturnType<typeof readProjectMemoryImpactProjection> | null = null
 ): { updated: string[]; skipped: string[]; error: string | null } {
     const affected = [...(currentArtifact?.affected_memory_files || evidence.affected_memory_files)]
         .map(normalizePath)
@@ -897,11 +897,11 @@ export function buildProjectMemoryNextStepSummary(
     }
 ): NextStepProjectMemorySummary {
     const currentArtifact = context
-        ? assessProjectMemoryImpact({
+        ? readProjectMemoryImpactProjection({
             repoRoot,
             taskId: context.taskId,
             preflightPath: context.preflightPath
-        }).artifact
+        })
         : null;
     const commandUpdateSplit = resolveProjectMemoryCommandUpdateSplit(repoRoot, evidence, currentArtifact);
     return {

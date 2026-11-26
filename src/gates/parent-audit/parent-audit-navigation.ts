@@ -6,6 +6,8 @@ import { isPlainRecord } from '../../core/records';
 import { extractExplicitLinkedChildTaskIds, readDecomposedTaskProvenance, type TaskQueueEntry } from '../next-step/next-step-task-queue';
 import { transitionDecomposedParentsToDone } from '../next-step/next-step-task-queue-transitions';
 import { createNextStepEffectPlanner, type NextStepEffectController } from '../next-step/next-step-effects';
+import type { NextStepDecisionRoutePayload } from '../next-step/next-step-decision-route-groups';
+import { quoteCommandValue } from '../../core/command-quoting';
 import { hasBoundParentCompletionPolicy, hasFullSuiteRepairParentHandoff, readParentCompletionContract, registerParentCompletionContract, requiresParentCompletionContract } from './parent-audit-contract';
 import { parentRecordDigest, parentRecordVersionPath, readParentRecord, readParentEvents } from './parent-audit-auth';
 import { inspectParentCompletion } from './parent-audit-state';
@@ -22,7 +24,7 @@ export { PARENT_SOURCE_PREREQUISITES_REASON };
 export function resolveParentAuditNavigation(options: {
     repoRoot: string; taskId: string; taskEntry: TaskQueueEntry | null; taskEntries: Map<string, TaskQueueEntry>;
     cliPrefix: string; eventsRoot: string; effects?: NextStepEffectController;
-}) {
+}): NextStepDecisionRoutePayload | null {
     const { repoRoot: root, taskId, taskEntry: entry, taskEntries: entries, cliPrefix } = options;
     if (!isTaskQueueDecomposedStatus(entry?.status ?? null) && !isTaskQueueDoneStatus(entry?.status ?? null)) return null;
     const children = extractExplicitLinkedChildTaskIds(entry?.notes ?? null, entries.keys(), taskId);
@@ -82,7 +84,26 @@ export function resolveParentAuditNavigation(options: {
         return null;
     }
     const inspection = inspectParentCompletion(root, taskId)!;
-    if (inspection.violations.length) return { ...route('Resolve parent acceptance evidence.', inspection.violations.join(' '), null), status: 'BLOCKED' as const };
+    if (inspection.violations.length) {
+        const blocked = { ...route('Resolve parent acceptance evidence.', inspection.violations.join(' '), null), status: 'BLOCKED' as const };
+        const unstartedChild = contract.child_task_ids.find(id => {
+            if (!isTaskQueueDoneStatus(entries.get(id)?.status ?? null)) return false;
+            // A reopen is appropriate only with a missing or empty task history.
+            try { return readParentEvents(root, id).length === 0; } catch { return false; }
+        });
+        if (!unstartedChild) return blocked;
+        const child = quoteCommandValue(unstartedChild);
+        const reopen = `${cliPrefix} gate task-reset --task-id ${child} --reopen`;
+        return {
+            ...blocked, decision: 'operator' as const,
+            reason: `${blocked.reason} Child ${unstartedChild} is marked DONE without a native task history. `
+                + `Preview the child reopen with ${reopen} --dry-run --repo-root ".". Preserve the listed plans and evidence. `
+                + 'Isolate any existing workspace changes from the child. After explicit operator approval, reopen the child and return to the parent navigator.',
+            commands: [{ label: 'Reopen the unaccepted child after operator approval',
+                command: `${reopen} --one-action --confirm --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>" --repo-root "."`
+            }]
+        };
+    }
     if (inspection.implementationPending) return null; // Its ordinary gates and task-bound commit must run first.
     if (inspection.ready) {
         const alreadyDone = isTaskQueueDoneStatus(entry?.status ?? null);
@@ -116,8 +137,20 @@ export function resolveParentAuditNavigation(options: {
         nextGate: 'next-step', commands: [{ label: 'Continue grouped correction', command: `${cliPrefix} next-step "${inspection.followUpTaskId}" --repo-root "."` }] };
     const validations = readParentValidations(root, contract), missing = validations.findIndex(item => item === null);
     if (missing >= 0) return route('Run an original declared parent validation.', 'This command was actually executed before decomposition; current combined-source evidence is required.', 'validate', ` --command-index ${missing}`);
-    if (!contract.policy.audit_enabled) return { ...route('Resolve original parent failures.',
-        'Automatic completion preserves actual pre-split failures. Accepted children must provide native resolution; failed original validations require a correction before completion.', null), status: 'BLOCKED' as const };
+    if (!contract.policy.audit_enabled) {
+        const blocked = { ...route('Resolve original parent failures.',
+            'Automatic completion preserves actual pre-split failures. Accepted children must provide native resolution; failed original validations require a correction before completion.', null), status: 'BLOCKED' as const };
+        const failed = validations.findIndex(item => item?.status === 'FAILED');
+        if (failed < 0) return blocked;
+        const output = path.relative(root, validations[failed]!.output_path!);
+        return {
+            ...blocked, decision: 'operator' as const,
+            reason: `${blocked.reason} Inspect the retained validation output at "${output}". `
+                + 'Once the operator confirms the cause has been corrected, run the same frozen validation on the current qualified SOURCE.',
+            commands: [{ label: 'Rerun original validation after correction',
+                command: command('validate', ` --command-index ${failed}`) }]
+        };
+    }
     const input = readParentRecord<ParentReviewInput>(root, taskId, 'review-input');
     const started = readParentRecord<ParentReviewerStart>(root, taskId, 'review-start');
     if (!input || (started?.attempt_id === input.attempt_id && started.status === 'FAILED')) return route('Prepare one aggregate review.', 'Audit the frozen parent requirements and the combined child diff with a fresh independent reviewer.', 'prepare');
