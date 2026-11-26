@@ -215,6 +215,50 @@ interface RemediationLaneEvidenceOptions {
     timingEvents: readonly ReviewTimingTrustEventLike[]; trustedReceipts: ReadonlySet<string>;
 }
 
+/**
+ * The follow-up policy of the receipt's own cycle: the task-mode profile policy snapshot carried by the signed
+ * COMPILE_GATE_PASSED event of this task that was the latest compile before the receipt was first recorded
+ * (REVIEW_RECORDED of this review type and receipt sha256), and whose preflight hash equals the receipt's preflight
+ * binding. Local compile or preflight JSON is never consulted; a compile signed after the record, or a newer compile
+ * of another preflight before it, never lends its policy. Returns undefined (per-finding, fail closed) otherwise.
+ */
+export function readReceiptCycleFollowUpPolicyPreflight(repoRoot: string, taskId: string, receipt: {
+    preflightSha256: unknown; reviewType: string; receiptSha256: unknown;
+}): Record<string, unknown> | undefined {
+    const preflightSha256 = String(receipt.preflightSha256 || '').trim().toLowerCase();
+    const receiptSha256 = String(receipt.receiptSha256 || '').trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/u.test(preflightSha256) || !/^[0-9a-f]{64}$/u.test(receiptSha256)) return undefined;
+    type CompilePolicy = { preflightSha256: string; snapshot: Record<string, unknown> | undefined } | null;
+    let latestCompile: CompilePolicy = null as CompilePolicy;
+    let recordedUnder: CompilePolicy | undefined = undefined as CompilePolicy | undefined;
+    try {
+        const inspection = inspectTaskEventFile(
+            joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${taskId}.jsonl`)), taskId, {
+                onIntegrityEvent: (event) => {
+                    if (recordedUnder !== undefined || event.actor !== 'gate' || event.task_id !== taskId) return;
+                    const details = isPlainRecord(event.details) ? event.details : null;
+                    if (event.event_type === 'COMPILE_GATE_PASSED') {
+                        const taskMode = isPlainRecord(details?.task_mode) ? details!.task_mode : null;
+                        latestCompile = event.outcome === 'PASS' && details?.task_id === taskId ? {
+                            preflightSha256: String(details.preflight_hash_sha256 || '').toLowerCase(),
+                            snapshot: taskMode?.profile_policy_snapshot_status === 'PASS' && isPlainRecord(taskMode.profile_policy_snapshot)
+                                ? taskMode.profile_policy_snapshot : undefined
+                        } : null;
+                    } else if (event.event_type === 'REVIEW_RECORDED' && details?.review_type === receipt.reviewType
+                        && String(details.receipt_sha256 || '').toLowerCase() === receiptSha256) {
+                        recordedUnder = latestCompile;
+                    }
+                }
+            });
+        if (inspection.status !== 'PASS' && inspection.status !== 'PASS_WITH_LEGACY_PREFIX') return undefined;
+    } catch {
+        return undefined;
+    }
+    const cycle = recordedUnder as CompilePolicy | undefined;
+    return cycle && cycle.preflightSha256 === preflightSha256 && cycle.snapshot
+        ? { profile_policy_snapshot: cycle.snapshot } : undefined;
+}
+
 function hasMatchingRemediationInvocation(options: RemediationLaneEvidenceOptions,
     provenance: ReturnType<typeof normalizeReviewReceiptReviewerProvenance>): boolean {
     if (provenance?.attestation_type !== 'reviewer_invocation_attestation') return false;
@@ -295,7 +339,13 @@ export function readAuthenticatedRemediationLaneReceipt(options: RemediationLane
                 expectedReceiptPath: reused ? stringValue('reused_from_receipt_path') || snapshot.resolvedPath
                     : String(options.details.receipt_path || snapshot.resolvedPath),
                 expectedReceiptSha256: reused ? stringValue('reused_from_receipt_sha256') || snapshot.actualSha256!
-                    : snapshot.actualSha256!, preferSnapshot: true, allowPendingGroupedFollowUp: true
+                    : snapshot.actualSha256!, preferSnapshot: true, allowPendingGroupedFollowUp: true,
+                // A grouped follow-up is only published at completion. Without the policy the pending
+                // follow-up of a passed review reads as a missing per-finding artifact, so the PASS
+                // counts as failed and its retained semantic validation evidence is dropped.
+                authenticatedPreflight: readReceiptCycleFollowUpPolicyPreflight(options.repoRoot, options.taskId, {
+                    preflightSha256: receipt.preflight_sha256, reviewType: options.reviewType,
+                    receiptSha256: options.details.receipt_sha256 })
             }) : null;
         const authenticated = validation.valid && timingTrusted && provenance?.attestation_type === 'reviewer_invocation_attestation'
             && snapshot.actualSha256 === options.details.receipt_sha256

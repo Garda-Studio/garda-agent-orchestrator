@@ -1,4 +1,5 @@
 import { readTaskCriteriaBinding } from '../review-context/review-context-task-criteria-binding';
+import { readReviewerProviderModel } from '../../gate-runtime/review/reviewer-provider-model';
 import { captureClosedReviewGate } from '../review-attempts/review-closed-cycle-capture';
 import { publishClosedReviewAfterGate } from '../review-attempts/review-closed-cycle-gate-hooks';
 import { admitNativeReviewCadence } from '../review-attempts/review-cadence-admission';
@@ -830,6 +831,8 @@ function buildReusedReviewReceipt(
         reusedFromDomainScopeFingerprints: normalizeDomainScopeFingerprints(options.receipt.domain_scope_fingerprints)
     });
     const refreshedReceiptRecord = refreshedReceipt as unknown as Record<string, unknown>;
+    // The reused review keeps the reviewer that produced it, including its declared provider/model.
+    Object.assign(refreshedReceiptRecord, readReviewerProviderModel(options.receipt as unknown as Record<string, unknown>));
     if (options.historicalSchema3ContextReuseHashMatches) {
         refreshedReceiptRecord.reused_from_review_context_schema_version = 3;
     }

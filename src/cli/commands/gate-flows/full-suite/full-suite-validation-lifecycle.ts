@@ -2,10 +2,13 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+import { writeContainedFile } from '../../../../core/contained-filesystem';
+import { validationDigest } from '../../../../core/project-validation-identity';
 import { redactSensitiveData } from '../../../../core/redaction';
 import { isPlainRecord } from '../../../../core/records';
 import { LIFECYCLE_EVENT_TYPES } from '../../../../gate-runtime/lifecycle-events';
 import { appendTaskEventAsync } from '../../../../gate-runtime/task-events';
+import { fullSuiteArtifactSnapshotPath } from '../../../../gates/full-suite/full-suite-report-evidence';
 import * as gateHelpers from '../../../../gates/shared/helpers';
 
 type FullSuiteLifecycleStatus = 'PASSED' | 'FAILED' | 'WARNED' | 'SKIPPED';
@@ -180,7 +183,20 @@ export async function writeArtifactThenEmitMandatoryFullSuiteEvent(
     const pendingMetaPath = `${artifactPath}.pending.meta.json`;
     recoverPendingFullSuiteValidationArtifact(eventsRoot, taskId, artifactPath, pendingArtifactPath, pendingMetaPath);
     const transactionId = randomUUID();
-    fs.writeFileSync(pendingArtifactPath, `${JSON.stringify(redactSensitiveData(artifact), null, 2)}\n`, 'utf8');
+    const artifactBytes = `${JSON.stringify(redactSensitiveData(artifact), null, 2)}\n`;
+    const artifactSha256 = validationDigest(artifactBytes);
+    let snapshotWriteFailed = false;
+    if (status === 'PASSED' && details.review_reuse_eligible !== false && isPlainRecord(artifact)
+        && (Array.isArray(artifact.report_attempts) && artifact.report_attempts.length > 0
+            || Array.isArray(artifact.task_test_execution_proof) && artifact.task_test_execution_proof.length > 0)) {
+        try {
+            writeContainedFile(repoRoot, fullSuiteArtifactSnapshotPath(artifactPath, artifactSha256), artifactBytes);
+        } catch {
+            snapshotWriteFailed = true;
+            console.warn('Full-suite snapshot write failed. Review reuse is disabled for this run.');
+        }
+    }
+    fs.writeFileSync(pendingArtifactPath, artifactBytes, 'utf8');
     fs.writeFileSync(
         pendingMetaPath,
         `${JSON.stringify({ transaction_id: transactionId }, null, 2)}\n`,
@@ -192,7 +208,8 @@ export async function writeArtifactThenEmitMandatoryFullSuiteEvent(
             ...(isPlainRecord(artifact) && artifact.report_attempts !== undefined ? { report_attempts: artifact.report_attempts } : {}),
             // Bind the published bytes to the authenticated event before promotion. This also lets
             // consumers distinguish a genuine rebuilt result from an edited mutable artifact.
-            artifact_sha256: gateHelpers.fileSha256(pendingArtifactPath),
+            artifact_sha256: artifactSha256,
+            ...(snapshotWriteFailed ? { review_reuse_eligible: false } : {}),
             artifact_transaction_id: transactionId
         });
     } catch (error: unknown) {

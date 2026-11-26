@@ -31,6 +31,9 @@ export interface ReviewReceipt {
     reviewer_identity: string | null;
     reviewer_fallback_reason: string | null;
     reviewer_provenance?: ReviewReceiptReviewerProvenance | null;
+    /** Optional operator-declared reviewer provider/model from the hash-bound launch artifact; descriptive only. */
+    reviewer_provider?: string;
+    reviewer_model?: string;
     trust_level?: string;
     reused_existing_review?: boolean;
     reused_from_receipt_path?: string | null;

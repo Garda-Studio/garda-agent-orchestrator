@@ -28,6 +28,7 @@ export interface ExecuteCommandOptions {
     timeoutMs?: number;
     signal?: AbortSignal | null;
     onSpawn?: (child: SpawnedProcessInfo) => void;
+    onExit?: (startedAt: string, completedAt: string) => void;
 }
 
 export interface CommandExecutionFacts {
@@ -176,14 +177,16 @@ async function executeCommandSegmentAsync(tokens: string[], options: ExecuteComm
             env,
             timeoutMs,
             signal: options.signal ?? undefined,
-            onSpawn: deferredSpawnObserver(options.onSpawn)
+            onSpawn: deferredSpawnObserver(options.onSpawn),
+            onExit: options.onExit
         })
         : await spawnStreamed(executablePath, args, {
             cwd,
             env,
             timeoutMs,
             signal: options.signal ?? undefined,
-            onSpawn: deferredSpawnObserver(options.onSpawn)
+            onSpawn: deferredSpawnObserver(options.onSpawn),
+            onExit: options.onExit
         });
 
     const facts: CommandExecutionFacts = {

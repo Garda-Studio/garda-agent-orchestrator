@@ -3,6 +3,10 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { writeArtifactFileAtomically } from '../../gate-runtime/review-artifacts';
 import { buildReviewContextHandoffArtifactPaths } from '../review-context/review-context-artifacts';
+import {
+    collectExternalizedManifestValueReferences,
+    resolveExternalizedManifestValuesDirectory
+} from '../review-context/review-evidence-manifest-externalization';
 import { reviewerPromptRecovery } from './review-artifact-recovery';
 
 import { inspectTaskEventFile } from '../../gate-runtime/task-events';
@@ -308,12 +312,88 @@ export function resolveReviewerHandoffArtifactBindings(options: ReviewerLaunchIn
         handoffKey,
         artifactLabel
     });
-    return {
+    const bindings = {
         rolePrompt: toPlainRecord(handoff?.role_prompt) ? bind('role_prompt', 'reviewer role prompt') : null,
         promptTemplate: bind('prompt_template', 'reviewer prompt template'),
         outputTemplate: bind('output_template', 'reviewer output template'),
         evidenceManifest: bind('evidence_manifest', 'reviewer evidence manifest')
     };
+    assertEvidenceManifestSidecars(options, bindings.evidenceManifest);
+    return bindings;
+}
+
+/**
+ * The manifest sha256 binds only the manifest bytes. Each externalized value file it lists must sit in the
+ * manifest's own values directory, resolve inside the repository and still hash to its bound sha256. A long list is
+ * itself an index sidecar bound by the manifest, and a JSON subtree sidecar can hold further references; each such
+ * file is read once and the same bytes are hashed and parsed, so no replacement between check and parse is used.
+ */
+function assertEvidenceManifestSidecars(options: ReviewerLaunchInputOptions, manifest: ReviewHandoffArtifactBinding): void {
+    const refuse = (detail: string): never => {
+        throw new Error(
+            `${options.gateName} cannot continue because a reviewer evidence manifest value file is ${detail} for `
+            + `'${normalizePath(options.contextPath)}'. Rebuild review context before launching or attesting a reviewer.`
+        );
+    };
+    const bytes = fs.readFileSync(manifest.artifactPath);
+    if (createHash('sha256').update(bytes).digest('hex') !== manifest.expectedArtifactSha256) refuse('unbound (manifest changed)');
+    let document: unknown;
+    try { document = JSON.parse(bytes.toString('utf8')); } catch { return; }
+    const pathKey = (value: string) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
+    const valuesDirectory = pathKey(resolveExternalizedManifestValuesDirectory(manifest.artifactPath));
+    /** Reads one bound sidecar once and returns exactly the bytes whose sha256 was checked. */
+    const readVerifiedFile = (file: string, sha256: string): Buffer => {
+        if (pathKey(path.dirname(file)) !== valuesDirectory || path.basename(file) !== `${sha256}.txt`) {
+            refuse(`outside its values directory: '${normalizePath(file)}'`);
+        }
+        const resolved = resolvePathInsideRepo(file, options.repoRoot, { allowMissing: true, enforceInside: true });
+        if (!resolved || !fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) refuse(`missing: '${normalizePath(file)}'`);
+        assertReviewerHandoffRealpathInsideRepo({ repoRoot: options.repoRoot, artifactPath: resolved!, gateName: options.gateName,
+            contextPath: options.contextPath, artifactLabel: 'reviewer evidence manifest value file' });
+        const content = fs.readFileSync(resolved!);
+        if (createHash('sha256').update(content).digest('hex') !== sha256) refuse(`stale: '${normalizePath(file)}'`);
+        return content;
+    };
+    const parseVerified = (content: Buffer): unknown => {
+        try { return JSON.parse(content.toString('utf8')); } catch { return refuse('malformed'); }
+    };
+    const boundSha256 = (record: Record<string, unknown> | null | undefined): string => {
+        const sha256 = String(record?.content_sha256 || '').toLowerCase();
+        if (typeof record?.content_path !== 'string' || !/^[0-9a-f]{64}$/u.test(sha256)) refuse('malformed');
+        return sha256;
+    };
+    const section = toPlainRecord(toPlainRecord(document)?.externalized_manifest_values);
+    let listed: unknown = section?.files;
+    // A long index is itself a sidecar bound by the manifest; its own bytes then bind every listed file.
+    if (section?.index !== undefined) {
+        if (listed !== undefined) refuse('malformed');
+        const index = toPlainRecord(section.index);
+        const sha256 = boundSha256(index);
+        listed = toPlainRecord(parseVerified(readVerifiedFile(path.resolve(String(index!.content_path)), sha256)))?.files;
+    }
+    const references = collectExternalizedManifestValueReferences(document);
+    if (references.length === 0 && listed === undefined) return;
+    if (!Array.isArray(listed)) refuse('not listed');
+    const files = new Map<string, string>();
+    for (const entry of listed as unknown[]) {
+        const record = toPlainRecord(entry);
+        const sha256 = boundSha256(record);
+        files.set(path.resolve(String(record!.content_path)), sha256);
+    }
+    const verified = new Set<string>();
+    const pending = [...references];
+    while (pending.length > 0) {
+        const reference = pending.shift()!;
+        const file = path.resolve(String(reference.content_path));
+        const sha256 = files.get(file);
+        if (sha256 === undefined || sha256 !== String(reference.content_sha256).toLowerCase()) refuse('not listed');
+        if (verified.has(file)) continue;
+        verified.add(file);
+        const content = readVerifiedFile(file, sha256!);
+        // A JSON subtree sidecar is checked by the same bytes it is parsed from, and its own references too.
+        if (reference.content_encoding === 'json') pending.push(...collectExternalizedManifestValueReferences(parseVerified(content)));
+    }
+    for (const [file, sha256] of files) if (!verified.has(file)) readVerifiedFile(file, sha256);
 }
 
 /**

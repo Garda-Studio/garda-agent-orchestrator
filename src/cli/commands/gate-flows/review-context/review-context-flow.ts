@@ -722,11 +722,25 @@ export async function runBuildReviewContextCommand(
     if (persistedRemediationReusePolicy.failClosed) {
         throw new Error(persistedRemediationReusePolicy.blockedReason);
     }
+    const latestFullSuiteEvent = timelineSummary?.events.slice().reverse().find((event) =>
+        /^FULL_SUITE_VALIDATION_(?:PASSED|WARNED|FAILED|SKIPPED)$/u.test(event.event_type));
+    let suiteSnapshotWriteFailed = false;
+    if (taskId && timelinePath && latestFullSuiteEvent?.details?.review_reuse_eligible === false) {
+        const inspection = inspectTaskEventFile(timelinePath, taskId, { onIntegrityEvent: (event) => {
+            if (/^FULL_SUITE_VALIDATION_(?:PASSED|WARNED|FAILED|SKIPPED)$/u.test(String(event.event_type))) {
+                suiteSnapshotWriteFailed = event.event_type === 'FULL_SUITE_VALIDATION_PASSED'
+                    && event.actor === 'gate' && event.outcome === 'PASS'
+                    && isPlainRecord(event.details) && event.details.review_reuse_eligible === false;
+            }
+        } });
+        suiteSnapshotWriteFailed &&= inspection.status === 'PASS' || inspection.status === 'PASS_WITH_LEGACY_PREFIX';
+    }
     const effectiveReviewReuseBlockedReason = reviewReuseBlockedReason
         || (explicitLaneDecision?.reuse_eligible === false
             ? explicitLaneDecision.reason
             : '')
-        || persistedRemediationReusePolicy.blockedReason;
+        || persistedRemediationReusePolicy.blockedReason
+        || (suiteSnapshotWriteFailed ? 'full-suite snapshot write failed' : '');
     const effectiveRemediationPreservedScopeMismatchReason =
         (explicitLaneDecision?.reuse_eligible === true
             ? explicitLaneDecision.reason
@@ -913,7 +927,10 @@ export async function runBuildReviewContextCommand(
             telemetryLockRetryMs: options.telemetryLockRetryMs });
     }
 
-    if (effectivePersistedRemediationReuseRequired && !reviewReuseResult.reused) {
+    // Authenticated remediation can require reuse of a preserved lane. If suite evidence
+    // rules out reuse, that lane must earn a fresh FULL review through the usual gates.
+    if (effectivePersistedRemediationReuseRequired && !reviewReuseResult.reused
+        && !suiteSnapshotWriteFailed && !reviewReuseResult.suiteBindingRejected) {
         throw new Error(
             `Persisted authoritative remediation decision requires accepted current-cycle reused evidence `
             + `for '${reviewType}', but that evidence is missing, stale, or forged. `

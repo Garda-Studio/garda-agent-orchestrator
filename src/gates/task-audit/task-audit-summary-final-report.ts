@@ -1,4 +1,5 @@
 import { countNextStepWork, countNextStepArrayCopy } from '../../core/next-step-measurement';
+import { formatReviewerProviderModel } from '../../gate-runtime/review/reviewer-provider-model';
 import type { FinalCloseoutArtifact } from './task-audit-summary';
 import {
     getReviewIntegrityAttestation,
@@ -100,9 +101,11 @@ function selectPreferredFinalUserReportTimingEntries(
     timingEntries: readonly ReviewTimingAuditEntry[],
     reviewType: string,
     limit: number
-): { entries: ReviewTimingAuditEntry[]; totalEligibleEntries: number } {
+): { entries: ReviewTimingAuditEntry[]; totalEligibleEntries: number; latest: ReviewTimingAuditEntry | null } {
     const selected: Array<{ entry: ReviewTimingAuditEntry; index: number }> = [];
     let totalEligibleEntries = 0;
+    // The newest fresh attempt is the review the lane accepted (a kept review stands for it).
+    let latest: ReviewTimingAuditEntry | null = null;
     for (let index = 0; index < timingEntries.length; index += 1) {
         countNextStepWork('visit:task-audit-summary-final-report:event:105');
         const entry = timingEntries[index];
@@ -110,6 +113,7 @@ function selectPreferredFinalUserReportTimingEntries(
             continue;
         }
         totalEligibleEntries += 1;
+        if (!latest || getReviewTimingAuditSortTimestamp(entry) >= getReviewTimingAuditSortTimestamp(latest)) latest = entry;
         if (limit <= 0) {
             continue;
         }
@@ -131,7 +135,8 @@ function selectPreferredFinalUserReportTimingEntries(
     }
     return {
         entries: selected.map(({ entry }) => entry),
-        totalEligibleEntries
+        totalEligibleEntries,
+        latest
     };
 }
 
@@ -215,7 +220,24 @@ function buildUnescapedFinalUserReportReviewLine(
         durations.push(missingDurationCount === 1 ? 'unknown' : `unknown x${missingDurationCount}`);
     }
     const durationSuffix = durations.length > 0 ? ` (${durations.join(' / ')})` : '';
-    return `${boundedReviewType}(${attemptCount}): ${normalizedVerdict}${durationSuffix}`;
+    return `${boundedReviewType}(${attemptCount}): ${normalizedVerdict}${durationSuffix}`
+        + formatReviewerProviderModelSuffix(timingSelection.entries, timingSelection.latest);
+}
+
+/**
+ * Distinct declared reviewer provider/model values of the shown attempts, always including the accepted (newest)
+ * attempt even when the preview of the oldest attempts leaves it out; none declared keeps the line unchanged.
+ */
+function formatReviewerProviderModelSuffix(entries: readonly ReviewTimingAuditEntry[],
+    accepted: ReviewTimingAuditEntry | null): string {
+    const labels: string[] = [];
+    for (const entry of accepted && !entries.includes(accepted) ? [...entries, accepted] : entries) {
+        const label = formatReviewerProviderModel(entry);
+        if (label && !labels.includes(label)) labels.push(label);
+    }
+    if (labels.length === 0) return '';
+    return `; reviewer: ${labels.map((label) => normalizeBoundedFinalUserReportInlineText(
+        label, MAX_FINAL_USER_REPORT_REVIEW_COMPONENT_CHARACTERS)).join(' / ')}`;
 }
 
 function buildReviewTimingWarning(closeout: FinalCloseoutArtifact, attestation: ReviewIntegrityAttestation): string {

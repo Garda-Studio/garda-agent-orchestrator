@@ -1,10 +1,12 @@
 import * as fs from 'node:fs';
 import { getFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
+import { fullSuiteReportIdentity, type FullSuiteReportDeclarations } from './full-suite-report-identity';
 import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_SELECTION } from '../full-suite/task-full-suite-config';
 import { taskTestProcessEvidenceViolations } from '../full-suite/task-test-execution-proof';
 import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { inspectFullSuiteReports, type FullSuiteReportAttempt } from '../full-suite/full-suite-report-evidence';
+import { fullSuiteArtifactSnapshotPath, inspectFullSuiteReports, type FullSuiteReportAttempt } from '../full-suite/full-suite-report-evidence';
+import { readValidationFile, validationDigest } from '../../core/project-validation-identity';
 import { readBoundedTaskPlanFile } from '../../core/task-plan-read';
 import { type FullSuiteValidationPlacement } from '../../core/workflow-config';
 import { loadFullSuiteValidationConfig } from '../../core/full-suite-validation-config';
@@ -183,21 +185,57 @@ function formatFullSuiteEvidenceReference(
         `${evidence.mismatch_reason ? `, mismatch_reason='${evidence.mismatch_reason}'` : ''}`;
 }
 
-/** Accept changed suite bytes only when the new passing result was published by the gate. */
+function executedFullSuiteResultIdentity(repoRoot: string, artifact: Partial<FullSuiteValidationResult>,
+    declarations: FullSuiteReportDeclarations): unknown {
+    const processEvidence = artifact.task_test_process_evidence;
+    const reports = fullSuiteReportIdentity(repoRoot, declarations, { attempts: artifact.report_attempts,
+        adapterCaptures: artifact.task_test_execution_proof, process: processEvidence });
+    if (reports === null) return null;
+    return {
+        validation_plan: artifact.task_test_validation_plan ?? null,
+        process: processEvidence ? {
+            selection_sha256: processEvidence.selection_sha256 ?? null,
+            invocations: (processEvidence.invocations ?? []).map(process => ({
+                invocation: process.invocation, executable: process.executable, argv: process.argv,
+                cwd: process.cwd,
+                exit_code: process.exit_code, timed_out: process.timed_out, cancelled: process.cancelled,
+                scope_before: process.scope_before, scope_after: process.scope_after
+            }))
+        } : null,
+        reports
+    };
+}
+
+function matchesContextReportEvidence(context: Record<string, unknown>, reportEvidence: {
+    report_attempts?: unknown;
+    task_test_process_evidence?: unknown;
+    task_test_adapter_reports?: unknown;
+}): boolean {
+    return isDeepStrictEqual(context.report_attempts, reportEvidence.report_attempts)
+        && isDeepStrictEqual(context.task_test_process_evidence, reportEvidence.task_test_process_evidence)
+        && isDeepStrictEqual(context.task_test_adapter_reports, reportEvidence.task_test_adapter_reports);
+}
+
+/**
+ * Accept a rebuilt passing suite only when the gate published it and every declared report matches the reviewed bytes.
+ */
 function isEquivalentRebuiltFullSuite(options: {
     repoRoot: string;
     taskId: string | null;
     previous: ReviewContextFullSuiteValidationEvidence;
+    previousContext: Record<string, unknown>;
     current: ReviewContextFullSuiteValidationEvidence;
+    reportDeclarations: FullSuiteReportDeclarations;
 }): boolean {
-    const { previous, current, repoRoot, taskId } = options;
+    const { previous, previousContext, current, repoRoot, taskId, reportDeclarations } = options;
     if (!taskId || previous.status !== 'PASSED' || current.status !== 'PASSED'
         || previous.exit_code !== 0 || current.exit_code !== 0
         || previous.timed_out !== false || current.timed_out !== false
         || !previous.available || !current.available
         || previous.artifact_freshness !== 'current' || current.artifact_freshness !== 'current'
         || previous.cycle_binding_valid !== true || current.cycle_binding_valid !== true
-        || !previous.artifact_sha256 || !current.artifact_sha256
+        || !previous.artifact_sha256 || !current.artifact_sha256 || !current.artifact_path
+        || previous.artifact_path !== current.artifact_path || current.report_attempts?.length === 0
         || !previous.command || previous.command !== current.command
         || previous.enabled !== true || current.enabled !== true
         || previous.placement !== current.placement
@@ -229,21 +267,46 @@ function isEquivalentRebuiltFullSuite(options: {
                 && details?.artifact_sha256 === previous.artifact_sha256
                 && normalizeNullablePath(details.artifact_path) === previous.artifact_path
                 && details.command === previous.command && details.exit_code === 0 && details.timed_out === false
-                && isDeepStrictEqual(details.cycle_binding, previous.cycle_binding)) previousNativeResult = true;
+                && isDeepStrictEqual(details.cycle_binding, previous.cycle_binding)) {
+                previousNativeResult = details.review_reuse_eligible !== false;
+            }
         }
     });
     const event = latest as Readonly<Record<string, unknown>> | null;
     const details = asPlainRecord(event?.details);
-    return inspection.status === 'PASS'
-        && (sameCycle || previousNativeResult)
+    const authenticated = inspection.status === 'PASS'
+        && previousNativeResult
         && event?.event_type === 'FULL_SUITE_VALIDATION_PASSED'
+        && event.actor === 'gate'
         && event.outcome === 'PASS'
         && details?.artifact_sha256 === current.artifact_sha256
+        && details.review_reuse_eligible !== false
         && normalizeNullablePath(details.artifact_path) === current.artifact_path
         && details.command === current.command
         && details.exit_code === 0
         && details.timed_out === false
         && isDeepStrictEqual(details.cycle_binding, current.cycle_binding);
+    if (!authenticated) return false;
+
+    try {
+        const snapshotPath = fullSuiteArtifactSnapshotPath(current.artifact_path, previous.artifact_sha256);
+        const snapshot = readValidationFile(repoRoot, normalizePath(path.relative(repoRoot, snapshotPath)));
+        const currentFile = readValidationFile(repoRoot, normalizePath(path.relative(repoRoot, current.artifact_path)));
+        if (snapshot.identity.sha256 !== previous.artifact_sha256
+            || currentFile.identity.sha256 !== current.artifact_sha256) return false;
+        const previousArtifact = JSON.parse(snapshot.bytes.toString('utf8')) as FullSuiteValidationResult;
+        if (!matchesContextReportEvidence(previousContext, {
+            report_attempts: previousArtifact.report_attempts,
+            task_test_process_evidence: previousArtifact.task_test_process_evidence,
+            task_test_adapter_reports: previousArtifact.task_test_execution_proof
+        })) return false;
+        const currentArtifact = JSON.parse(currentFile.bytes.toString('utf8')) as FullSuiteValidationResult;
+        const before = executedFullSuiteResultIdentity(repoRoot, previousArtifact, reportDeclarations);
+        const after = executedFullSuiteResultIdentity(repoRoot, currentArtifact, reportDeclarations);
+        return before !== null && after !== null && isDeepStrictEqual(before, after);
+    } catch {
+        return false;
+    }
 }
 
 export function readCurrentCompileGateEvidence(repoRoot: string, taskId: string | null): CurrentCompileGateEvidence {
@@ -466,8 +529,12 @@ export function getReviewContextFullSuiteValidationViolations(options: {
         staleReasons.push('context full-suite artifact sha256 is missing');
     } else if (currentRequiresPreReviewBinding && currentEvidence && contextEvidence.artifact_sha256 !== currentEvidence.artifact_sha256
         && !isEquivalentRebuiltFullSuite({ repoRoot: options.repoRoot, taskId: options.taskId,
-            previous: contextEvidence, current: currentEvidence })) {
+            previous: contextEvidence, previousContext: rawContextEvidence, current: currentEvidence, reportDeclarations: { command: currentConfig.command,
+                targets: currentTaskFullSuite.selection.targets, reportFiles: currentConfig.report_files ?? [] } })) {
         staleReasons.push('context full-suite artifact sha256 does not match the current full-suite artifact');
+    } else if (currentRequiresPreReviewBinding && contextEvidence.artifact_sha256 === currentEvidence.artifact_sha256
+        && !matchesContextReportEvidence(rawContextEvidence, currentEvidence)) {
+        staleReasons.push('context full-suite report or process evidence does not match the authenticated full-suite artifact');
     }
     const contextArtifactPath = contextEvidence.artifact_path == null
         ? null
@@ -613,8 +680,9 @@ export function buildFullSuiteValidationEvidence(options: FullSuiteValidationEvi
     }
 
     try {
-        const raw = asPlainRecord(JSON.parse(readInvocationTextFile(artifactPath))) || {};
-        const artifactHash = fileSha256(artifactPath);
+        const artifactBytes = readReviewValidationBytes(artifactPath);
+        const raw = asPlainRecord(JSON.parse(artifactBytes.toString('utf8'))) || {};
+        const artifactHash = validationDigest(artifactBytes);
         const artifactPlacement = normalizeFullSuiteValidationPlacementEvidence(raw.placement);
         const cycleBinding = asPlainRecord(raw.cycle_binding) as FullSuiteValidationResult['cycle_binding'] | null;
         let matchesCurrentPreflight: boolean | null = null;
@@ -715,7 +783,9 @@ export function buildFullSuiteValidationEvidence(options: FullSuiteValidationEvi
             duration_human: formatDurationMsForReviewContext(durationMs),
             output_artifact_path: normalizeNullablePath(raw.output_artifact_path),
             output_retention: asPlainRecord(raw.output_retention),
-            ...(reports?.attempts.length ? { report_attempts: reports.attempts } : {}),
+            // An empty list records that declared evidence was present but could not be authenticated.
+            ...(reports?.attempts.length ? { report_attempts: reports.attempts }
+                : raw.report_attempts !== undefined ? { report_attempts: [] } : {}),
             ...(validationPlan ? { validation_plan: validationPlan, validation_plan_origin: taskFullSuite.selection.plan
                 ? 'task_selection' as const : 'authenticated_legacy_projection' as const } : {}),
             ...(asPlainRecord(raw.task_test_process_evidence) ? { task_test_process_evidence: raw.task_test_process_evidence as unknown as TaskValidationProcessEvidence } : {}),

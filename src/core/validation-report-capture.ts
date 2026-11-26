@@ -49,9 +49,13 @@ export function prepareValidationReportCapture(
     return start;
 }
 
-export function completeValidationReportCapture(root: string, start: ValidationReportCaptureStart | null): ValidationReportCapture | null {
+export function completeValidationReportCapture(root: string, start: ValidationReportCaptureStart | null,
+    executionIds?: readonly string[]): ValidationReportCapture | null {
     if (!start) return null;
-    try { return captureValidationReportFiles(root, start); }
+    try {
+        const capture = captureValidationReportFiles(root, start);
+        return executionIds === undefined ? capture : { ...capture, execution_ids: [...executionIds] };
+    }
     catch (error) {
         return { start, completed_at: new Date().toISOString(), reports: [],
             violations: [`Report capture failed: ${error instanceof Error ? error.message : String(error)}`] };

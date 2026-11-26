@@ -2,6 +2,10 @@
 
 ## 1.4.4
 
+- Review reuse compares authenticated passing task-test artifacts. Declared reports must come from the recorded execution window and match the reviewed paths and SHA-256 digests. Missing or changed evidence requires a fresh FULL review. If a reuse snapshot cannot be written, the gate still publishes the passing suite and disables reuse for that run.
+- `gate record-reviewer-delegation-started` accepts optional `--reviewer-provider` and `--reviewer-model`. The launch artifact binds these values for the review receipt and final report.
+- Large values in reviewer evidence manifests move to hash-bound files beside the manifest. The review context retains the original values.
+
 - The navigator refreshes handshake and shell-smoke evidence when a TASK_ENTRY reload after the review gate opens a new diagnostics anchor. Classification, compile, required reviews, completion, and navigator effects use the rule-pack artifact selected for the active cycle. Before review starts, the navigator directs agents to reload POST_PREFLIGHT into the TASK_ENTRY artifact when the stages were loaded separately. Recovery commands retain custom preflight and rule-pack paths, and bind remediation resolves relative preflight paths against the repository root.
 - When completed quality-checklist answers select trust-boundary cases that need a focused run, the navigator routes that run before recording the checklist. Both instructions name the evaluated preflight and keep each `--selected-case` claim. ACTION_REQUIRED answers still record the finding first and follow the declared-validation route.
 - `classify-change` refreshes the POST_PREFLIGHT binding when the current cycle already read the required rules and their hashes, rule set, and review decisions are unchanged. It writes preflight JSON to stdout and binding diagnostics to stderr. `load-rule-pack` holds one artifact lock across event append and publication, and records a digest of the exact redacted stage. Existing stages recorded without a digest need one reload per affected stage.

@@ -12,6 +12,10 @@ import { appendMandatoryTaskEventAsync } from '../../gate-runtime/task-events-io
 import { readValidationEventSnapshot, writeValidationFact } from '../project-validation/attempt-evidence';
 import { joinOrchestratorPath, normalizePath } from '../shared/helpers';
 
+export function fullSuiteArtifactSnapshotPath(artifactPath: string, sha256: string): string {
+    return path.join(`${artifactPath}.snapshots`, `${sha256}.json`);
+}
+
 export interface FullSuiteReportAttempt {
     attempt_id: string;
     attempt: number;
@@ -53,9 +57,9 @@ export async function startFullSuiteReports(options: {
     return { start, repoRoot: options.repoRoot, taskId: options.taskId, reference };
 }
 
-export function completeFullSuiteReports(started: StartedFullSuiteReports | null): FullSuiteReportAttempt | null {
+export function completeFullSuiteReports(started: StartedFullSuiteReports | null, executionIds: readonly string[]): FullSuiteReportAttempt | null {
     if (!started) return null;
-    const capture = completeValidationReportCapture(started.repoRoot, started.start)!;
+    const capture = completeValidationReportCapture(started.repoRoot, started.start, executionIds)!;
     const violations = [...capture.violations];
     try {
         if (readValidationEventSnapshot(started.repoRoot, started.taskId).scope_content_sha256 !== started.reference.scope_content_sha256)

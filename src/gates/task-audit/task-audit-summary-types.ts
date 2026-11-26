@@ -219,6 +219,9 @@ export interface FinalCloseoutReviewTimingAuditEntry {
     review_type: string;
     reviewer_identity: string | null;
     reviewer_execution_mode: string | null;
+    /** Present only when the receipt carries the operator-declared reviewer provider/model. */
+    reviewer_provider?: string;
+    reviewer_model?: string;
     reused_existing_review: boolean;
     receipt_path: string;
     receipt_sha256: string | null;

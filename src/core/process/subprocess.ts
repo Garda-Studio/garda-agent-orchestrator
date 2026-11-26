@@ -18,6 +18,7 @@ export interface SpawnStreamedOptions {
     env?: Record<string, string | undefined>;
     envMode?: 'merge' | 'replace';
     onSpawn?: (child: SpawnedProcessInfo) => void;
+    onExit?: (startedAt: string, completedAt: string) => void;
     onStdout?: (chunk: string) => void;
     onStderr?: (chunk: string) => void;
     inheritStdio?: boolean;
@@ -1173,7 +1174,10 @@ export function spawnStreamed(command: string, args: string[], options?: SpawnSt
         }
 
         const creationWindowStartUtcMs = performance.timeOrigin + performance.now();
+        const onExit = opts.onExit;
+        const startedAt = onExit && new Date().toISOString();
         const child: ChildProcess = childProcess.spawn(command, args, spawnOpts);
+        if (onExit && startedAt) child.once('exit', () => onExit(startedAt, new Date().toISOString()));
         const managedChild = registerManagedChild(child, creationWindowStartUtcMs);
         const pipeDrain = createInterruptedPipeDrain(child);
         notifySpawnedProcess(opts.onSpawn, {
@@ -1328,6 +1332,7 @@ export interface SpawnShellCommandOptions {
     signal?: AbortSignal;
     env?: Record<string, string | undefined>;
     onSpawn?: (child: SpawnedProcessInfo) => void;
+    onExit?: (startedAt: string, completedAt: string) => void;
     onStdout?: (chunk: string) => void;
     onStderr?: (chunk: string) => void;
     maxBuffer?: number;
@@ -1399,7 +1404,10 @@ export function spawnShellCommand(
         const shellCommand = getWindowsCommandProcessor();
         const shellArgs = ['/d', '/s', '/c', commandLine];
         const creationWindowStartUtcMs = performance.timeOrigin + performance.now();
+        const onExit = opts.onExit;
+        const startedAt = onExit && new Date().toISOString();
         const child: ChildProcess = childProcess.spawn(shellCommand, shellArgs, spawnOptions);
+        if (onExit && startedAt) child.once('exit', () => onExit(startedAt, new Date().toISOString()));
         const managedChild = registerManagedChild(child, creationWindowStartUtcMs);
         const pipeDrain = createInterruptedPipeDrain(child);
         notifySpawnedProcess(opts.onSpawn, {

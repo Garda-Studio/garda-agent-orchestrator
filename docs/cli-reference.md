@@ -927,7 +927,7 @@ The examples below are selected invocations, rather than a second gate inventory
 | `materialize-review-follow-up-tasks` | Required review follow-up materialization |
 | `record-review-routing` | Planned reviewer routing evidence |
 | `prepare-reviewer-launch` | Immutable reviewer launch input preparation |
-| `record-reviewer-delegation-started` | Actual delegated reviewer start evidence |
+| `record-reviewer-delegation-started` | Actual delegated reviewer start evidence. Optional `--reviewer-provider` and `--reviewer-model` identify the reviewer in the launch artifact, receipt and final report. |
 | `record-reviewer-launch-failed` | Actual reviewer launch failure evidence |
 | `complete-reviewer-launch` | Post-return reviewer launch completion evidence |
 | `record-review-invocation` | Actual review invocation evidence |

@@ -1,4 +1,5 @@
 import { countNextStepWork } from '../../core/next-step-measurement';
+import { readReviewerProviderModel } from '../../gate-runtime/review/reviewer-provider-model';
 import { verifiedIndexForEvents, selectVerifiedEvents } from '../../gate-runtime/timeline/task-verified-event-index';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -232,6 +233,7 @@ function buildReviewTimingAuditEntry(
         review_type: reviewType,
         reviewer_identity: readAuditString(receipt.reviewer_identity),
         reviewer_execution_mode: readAuditString(receipt.reviewer_execution_mode),
+        ...readReviewerProviderModel(receipt),
         reused_existing_review: false,
         receipt_path: toPosix(receiptSnapshot.path),
         receipt_sha256: receiptSnapshot.sha256,

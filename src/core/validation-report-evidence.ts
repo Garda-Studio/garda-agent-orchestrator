@@ -52,7 +52,7 @@ export function readRetainedValidationReports(options: {
             throw new Error('Execution contains undeclared report evidence.');
         return { texts: [], violations: [] };
     }
-    const raw = record(options.capture, ['start', 'completed_at', 'reports', 'violations'], 'capture');
+    const raw = record(options.capture, ['start', 'completed_at', 'execution_ids', 'reports', 'violations'], 'capture');
     const start = record(raw.start, ['schema_version', 'started_at', 'anchor', 'declarations', 'before'], 'start');
     if (start.schema_version !== 1 || !options.expectedStartSha256 || validationDigest(start) !== options.expectedStartSha256
         || validationDigest(parseValidationReportFiles(start.declarations)) !== validationDigest(declarations))

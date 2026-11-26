@@ -65,6 +65,7 @@ import { bindAuthoritativeRemediationDecisionToPreflight, buildAuthenticatedReme
 import { buildReviewFindingsDispositionArtifact } from '../../../../src/gates/review/review-findings-disposition-artifact';
 import { resolveLockedReviewFindingPolicyFromPreflight } from '../../../../src/gates/review/review-finding-disposition';
 import { resolveReviewRemediationModePolicyFromSnapshot } from '../../../../src/policy/review-remediation-mode-policy';
+import { collectRemediationLaneHistory, readAuthenticatedRemediationLaneReceipt } from '../../../../src/gates/review-remediation/review-remediation-scope-review-types';
 import type { ReviewFindingsValidationArtifact } from '../../../../src/gates/review/review-findings-validation-artifact';
 import type { QualityValidationPhases } from '../../../../src/gates/quality-checklist/quality-checklist-validation-phases';
 import { createTempRepo, initializeGitRepo, loadTaskEntryRulePack, runEnterTaskMode, runHandshakeForTask,
@@ -552,6 +553,69 @@ describe('review-context trust-boundary handoff', () => {
                 'Declared validation terminal test: independent semantic coverage is not accepted.'
             ));
         } finally { await f.cleanup(); }
+    });
+
+    // Each scenario signs compile events before or after the receipt is recorded and returns the lane status.
+    async function pendingGroupedFollowUpLaneStatus(signBeforeRecord: string[], signAfterRecord: string[],
+        localCompileJson = false): Promise<[boolean, boolean]> {
+        const f = declaredReviewFixture('domain', { unchangedTarget: true, extraTest: true, passing: true });
+        const reviewType = 'test';
+        const reviewsRoot = path.join(f.orchestratorRoot, 'runtime/reviews');
+        const read = (p: string) => JSON.parse(fs.readFileSync(p, 'utf8'));
+        try {
+            await f.execute(); f.publish();
+            const preflight = read(f.preflightPath);
+            const preflightSha256 = fileSha256(f.preflightPath)!;
+            const base = writeSchema4ReviewPackage({ ...f, reviewsRoot, reviewType, preflight, withDispositionEvidence: true,
+                lowFindings: ['Fixture follow-up in the test target.'], evidenceFile: 'tests/delta.test.ts',
+                coverageContract: buildReviewCoverageContract({ reviewType, changedFiles: ['tests/delta.test.ts'] }),
+                reviewExecution: buildReviewRemediationReviewContract({ taskId: f.taskId, reviewType, preflightSha256,
+                    fullReviewScope: preflight.changed_files }) });
+            const receipt = base.receipt as unknown as Record<string, unknown>;
+            const dispositionReference = receipt.review_findings_disposition_artifact as Record<string, unknown>;
+            assert.ok(Number(dispositionReference.follow_up_pending_count) > 0, JSON.stringify(dispositionReference));
+            const policySnapshot = read(f.taskModePath).profile_policy_snapshot as Record<string, unknown>;
+            const grouped = { ...policySnapshot, review_follow_up_policy: { schema_version: 1, materialization_mode: 'grouped_by_parent' } };
+            const signCompile = (cycle: string) => appendMandatoryTaskEvent(f.orchestratorRoot, f.taskId, 'COMPILE_GATE_PASSED', 'PASS',
+                'Unit compile policy fixture.', { task_id: f.taskId, preflight_hash_sha256: cycle === 'own' ? preflightSha256 : 'f'.repeat(64),
+                    task_mode: { profile_policy_snapshot_status: 'PASS', profile_policy_snapshot: grouped } });
+            if (localCompileJson) {
+                fs.writeFileSync(path.join(reviewsRoot, `${f.taskId}-compile-gate.json`), JSON.stringify({
+                    task_id: f.taskId, status: 'PASSED', preflight_hash_sha256: preflightSha256,
+                    task_mode: { profile_policy_snapshot_status: 'PASS', profile_policy_snapshot: grouped } }));
+            }
+            signBeforeRecord.forEach(signCompile);
+            const recordBaseline = authenticateRemediationReceiptFixture({ repoRoot: f.repoRoot, taskId: f.taskId, reviewType,
+                receipt, receiptPath: base.receiptPath,
+                contextPath: path.join(reviewsRoot, `${f.taskId}-${reviewType}-review-context.json`),
+                artifactPath: base.artifactPath, validationPath: base.validationArtifactPath,
+                dispositionPath: String(dispositionReference.artifact_path), fullReviewScope: preflight.changed_files });
+            const baselinePath = path.join(reviewsRoot, 'fixture-baseline.json');
+            fs.writeFileSync(baselinePath, '{}\n');
+            recordBaseline(baselinePath);
+            signAfterRecord.forEach(signCompile);
+            const history = collectRemediationLaneHistory({ repoRoot: f.repoRoot, taskId: f.taskId });
+            const status = readAuthenticatedRemediationLaneReceipt({ repoRoot: f.repoRoot, taskId: f.taskId, reviewType,
+                details: history.lanes.get(reviewType)!.details, timingEvents: history.timingEvents,
+                trustedReceipts: history.trustedReceipts });
+            return [status.authenticated, status.passed];
+        } finally { await f.cleanup(); }
+    }
+
+    // T-437: a passed review whose follow-up waits for grouped publication at completion was read as a missing
+    // per-finding follow-up, so the PASS counted as failed and its semantic validation bindings were dropped.
+    it('keeps an authenticated PASS with a pending grouped follow-up under its own cycle signed compile policy', async () => {
+        assert.deepEqual(await pendingGroupedFollowUpLaneStatus(['own'], ['other']), [true, true],
+            'the signed compile of the receipt cycle, before its record, keeps the pending grouped follow-up');
+    });
+
+    it('never lends a grouped policy from local compile JSON, a newer cycle, or a compile signed after the record', async () => {
+        assert.deepEqual(await pendingGroupedFollowUpLaneStatus([], [], true), [true, false],
+            'a local compile JSON naming the grouped policy authenticates nothing');
+        assert.deepEqual(await pendingGroupedFollowUpLaneStatus(['own', 'other'], []), [true, false],
+            'a newer compile of another preflight before the record ends the receipt cycle');
+        assert.deepEqual(await pendingGroupedFollowUpLaneStatus([], ['own']), [true, false],
+            'a compile signed or replayed after REVIEW_RECORDED does not supply policy to the earlier receipt');
     });
 
     it('rejects omitted or altered declared obligations through authenticated DELTA audit', async () => {

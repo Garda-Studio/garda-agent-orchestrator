@@ -1,4 +1,8 @@
 import { readTaskCriteriaBinding } from '../../../../gates/review-context/review-context-task-criteria-binding';
+import {
+    readReviewerProviderModel,
+    type ReviewerProviderModel
+} from '../../../../gate-runtime/review/reviewer-provider-model';
 import { publishClosedReviewAfterGate, type ClosedReviewGateCapture } from '../../../../gates/review-attempts/review-closed-cycle-gate-hooks';
 import { admitNativeReviewCadence } from '../../../../gates/review-attempts/review-cadence-admission';
 import { createHash } from 'node:crypto';
@@ -2374,6 +2378,7 @@ async function recordReviewReceiptFromArtifacts(options: {
             'Run the real delegated reviewer launch path before recording reviewer output; local routing telemetry alone is not enough.'
         );
     }
+    let reviewerProviderModel: ReviewerProviderModel = {};
     if (options.reviewerExecutionMode === 'delegated_subagent') {
         const invocationDetails = invocationEvent?.details;
         const expectedLaunchArtifactSha256 = getArtifactStringField(
@@ -2428,6 +2433,8 @@ async function recordReviewReceiptFromArtifacts(options: {
             reviewExecutionBindings,
             'Reviewer launch artifact'
         );
+        // Read only from the launch artifact whose hash the invocation attestation binds.
+        reviewerProviderModel = readReviewerProviderModel(launchArtifact);
     }
     assertReviewOutputNotOlderThanDelegation({
         taskId: options.taskId,
@@ -2576,7 +2583,7 @@ async function recordReviewReceiptFromArtifacts(options: {
         reviewerProvenance,
         trustLevel: REVIEW_EVIDENCE_REQUIRED_TRUST_LEVEL
     });
-    Object.assign(receipt, reviewLaneContract.artifactEvidence);
+    Object.assign(receipt, reviewLaneContract.artifactEvidence, reviewerProviderModel);
     assertArtifactReviewLaneEvidence(
         receipt as unknown as Record<string, unknown>,
         reviewLaneContract,

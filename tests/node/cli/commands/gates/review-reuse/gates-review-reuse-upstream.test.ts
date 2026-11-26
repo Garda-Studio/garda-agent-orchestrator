@@ -1,4 +1,6 @@
-import { recordFixtureFullSuiteArtifact } from '../../../../task-test-selection-fixtures';
+import { fixtureTaskTestProcessEvidence, recordFixtureFullSuiteArtifact } from '../../../../task-test-selection-fixtures';
+import type { TaskValidationProcessEvidence } from '../../../../../../src/core/task-validation-plan';
+import { completeValidationReportCapture, prepareValidationReportCapture } from '../../../../../../src/core/validation-report-capture';
 import { buildCurrentReviewCycleCaseResolutions } from '../review-cycle/gates-review-cycle-fixtures';
 import { materializeReusedReviewEvidence } from '../../../../../../src/gates/review-reuse/review-reuse-materialization';
 import { normalizeReviewReceiptReviewerProvenance, type ReviewReceipt } from '../../../../../../src/gate-runtime/review-context';
@@ -90,6 +92,8 @@ import type { ReviewCoverageContract } from '../../../../../../src/gates/review/
 import { buildDeclaredReviewCoverageContract } from '../../../../../../src/gates/review-context/review-context-coverage';
 import { getReviewContextFullSuiteValidationViolations } from '../../../../../../src/gates/review-context/review-context-validation-evidence';
 import { writeArtifactThenEmitMandatoryFullSuiteEvent } from '../../../../../../src/cli/commands/gate-flows/full-suite/full-suite-validation-lifecycle';
+import { fullSuiteArtifactSnapshotPath } from '../../../../../../src/gates/full-suite/full-suite-report-evidence';
+import { sha256RedactedJsonPayload } from '../../../../../../src/core/redaction';
 
 
 function sha256File(filePath: string): string {
@@ -405,11 +409,45 @@ function enablePreReviewFullSuite(repoRoot: string): void {
     fs.writeFileSync(workflowConfigPath, `${JSON.stringify(workflowConfig, null, 2)}\n`, 'utf8');
 }
 
+function junitReport(time: string, outcome = ''): string {
+    return `<testsuite name="app" tests="2" time="${time}"><testcase classname="app" name="adds" time="${time}"/>`
+        + `<testcase classname="app" name="subtracts" time="${time}">${outcome}</testcase></testsuite>\n`;
+}
+
+/**
+ * Retained report evidence of a genuine run: the task's own process evidence recorded inside an adapter capture,
+ * with the report writes inside its selected process window.
+ */
+function capturedSuiteRun(repoRoot: string, taskId: string, report: string, extraReports: Record<string, string | null> = {}): Record<string, unknown> {
+    const reports = { 'reports/junit.xml': report, ...extraReports };
+    fs.rmSync(path.join(repoRoot, 'reports'), { recursive: true, force: true });
+    fs.mkdirSync(path.join(repoRoot, 'reports'), { recursive: true });
+    const tick = () => { const until = Date.now() + 3; while (Date.now() < until) { /* move past the anchor clock */ } };
+    const start = prepareValidationReportCapture(repoRoot, Object.keys(reports).map(path => ({ path, max_bytes: 65536 })),
+        { evidenceDirectory: 'garda-agent-orchestrator/runtime/fixture-report-evidence' })!;
+    tick();
+    const process = fixtureTaskTestProcessEvidence(repoRoot, taskId, { exit_code: 0, timed_out: false, cycle_binding: {} }) as {
+        task_test_process_evidence?: TaskValidationProcessEvidence;
+    };
+    const invocation = process.task_test_process_evidence?.invocations[0];
+    assert.ok(invocation, 'the fixture task has a selected test plan');
+    tick();
+    for (const [file, content] of Object.entries(reports)) {
+        if (content !== null) fs.writeFileSync(path.join(repoRoot, file), content);
+    }
+    tick();
+    invocation.completed_at = new Date().toISOString();
+    const capture = completeValidationReportCapture(repoRoot, start, [invocation.execution_id])!;
+    assert.equal(capture.violations.length, Object.values(reports).filter(content => content === null).length);
+    return { ...process, task_test_execution_proof: [capture] };
+}
+
 function writeFullSuitePassEvidence(
     repoRoot: string,
     taskId: string,
     preflightPath: string,
-    revision: string
+    revision: string,
+    extra: Record<string, unknown> = {}
 ): string {
     const reviewsRoot = getReviewsRoot(repoRoot);
     const latestCompile = [...readTaskTimelineEvents(repoRoot, taskId)]
@@ -441,7 +479,8 @@ function writeFullSuitePassEvidence(
         failure_chunks: [],
         violations: [],
         warnings: [],
-        cycle_binding: cycleBinding
+        cycle_binding: cycleBinding,
+        ...extra
     }, null, 2)}\n`, 'utf8');
     recordFixtureFullSuiteArtifact(repoRoot, taskId);
     return artifactPath;
@@ -924,8 +963,7 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
         assert.equal(publishedAudit.status, 'PASS', JSON.stringify(publishedAudit.blockers));
         const firstReusedReceipt = JSON.parse(fs.readFileSync(path.join(reviewsRoot, `${taskId}-code-receipt.json`), 'utf8'));
         const firstReusedReceiptHash = sha256File(path.join(reviewsRoot, `${taskId}-code-receipt.json`));
-        runHandshakeForTask(repoRoot, taskId);
-        runShellSmokeForTask(repoRoot, taskId);
+        // Re-recording the same classification uses the original execution cycle's startup evidence.
         const nextPreflight = runExplicitPreflight(repoRoot, taskId, 'Reuse code review evidence when only test scope changes',
             ['src/app.ts', 'tests/app.test.ts'], `${taskId}-preflight.json`, path.join(reviewsRoot, `${taskId}-task-mode.json`));
         loadPostPreflightRulePack(repoRoot, taskId, nextPreflight);
@@ -1428,8 +1466,8 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
-    it('keeps an authenticated passed review after an equivalent suite is rebuilt', async () => {
-        const repoRoot = createTempRepo();
+    it('keeps an authenticated passed review only when the rebuilt suite captured the same report bytes', async t => {
+        const repoRoot = createTempRepo(t);
         const taskId = 'T-904a-rebuilt-suite';
         seedTaskQueue(repoRoot, taskId);
         seedInitAnswers(repoRoot, 'Qwen');
@@ -1441,22 +1479,62 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
                 test: false, performance: false, infra: false, dependency: false }
         });
         writeCompilePassEvidence(repoRoot, taskId, preflightPath);
-        const suitePath = writeFullSuitePassEvidence(repoRoot, taskId, preflightPath, 'original');
+        const suitePath = writeFullSuitePassEvidence(repoRoot, taskId, preflightPath, 'original',
+            capturedSuiteRun(repoRoot, taskId, junitReport('1')));
+        const emitRebuilt = (payload: Record<string, unknown>) => writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot,
+            path.join(getOrchestratorRoot(repoRoot), 'runtime', 'task-events'), taskId, suitePath, 'PASSED', payload, {
+                command: payload.command, exit_code: payload.exit_code, timed_out: payload.timed_out,
+                artifact_path: suitePath.replace(/\\/g, '/'), cycle_binding: payload.cycle_binding
+            });
+        const originalSuite = JSON.parse(fs.readFileSync(suitePath, 'utf8')) as Record<string, unknown>;
+        await emitRebuilt(originalSuite);
         const contextPath = path.join(getReviewsRoot(repoRoot), `${taskId}-code-review-context.json`);
         seedReusableReviewEvidence(repoRoot, taskId, 'code', 'REVIEW PASSED', preflightPath, contextPath, 'agent:code-reviewer');
         const originalContext = fs.readFileSync(contextPath, 'utf8');
-        const originalSuite = JSON.parse(fs.readFileSync(suitePath, 'utf8')) as Record<string, unknown>;
         fs.unlinkSync(suitePath);
         const cycle = originalSuite.cycle_binding as Record<string, unknown>;
         const rebuilt: Record<string, unknown> = { ...originalSuite, duration_ms: 1200,
             compact_summary: ['Rebuilt passing suite'], cycle_binding: Object.fromEntries(Object.entries(cycle).reverse()) };
-        await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot,
-            path.join(getOrchestratorRoot(repoRoot), 'runtime', 'task-events'), taskId, suitePath, 'PASSED', rebuilt, {
-                command: rebuilt.command, exit_code: rebuilt.exit_code, timed_out: rebuilt.timed_out,
-                artifact_path: suitePath.replace(/\\/g, '/'), cycle_binding: rebuilt.cycle_binding
-            });
+        await emitRebuilt(rebuilt);
         const suiteOptions = { repoRoot, taskId, reviewType: 'code', preflightPath,
             preflightSha256: sha256File(preflightPath), reviewContext: JSON.parse(originalContext) as Record<string, unknown> };
+        assert.deepEqual(getReviewContextFullSuiteValidationViolations(suiteOptions), []);
+
+        // New report observations and different console metadata can accompany identical report bytes.
+        const identical = capturedSuiteRun(repoRoot, taskId, junitReport('1'));
+        await emitRebuilt({ ...rebuilt, ...identical, output_retention: { raw_output_retained: false, retention_reason: 'SUCCESS_LOG_OMITTED',
+            raw_output_sha256: 'e'.repeat(64), raw_output_line_count: 1, raw_output_char_count: 9 } });
+        assert.deepEqual(getReviewContextFullSuiteValidationViolations(suiteOptions), []);
+
+        const elapsedTimeChanged = capturedSuiteRun(repoRoot, taskId, junitReport('9'));
+        const swapped = capturedSuiteRun(repoRoot, taskId, junitReport('1', '<skipped/>'));
+        const substitutedContext = structuredClone(suiteOptions.reviewContext);
+        const substitutedEvidence = substitutedContext.full_suite_validation as Record<string, unknown>;
+        substitutedEvidence.task_test_adapter_reports = swapped.task_test_execution_proof;
+        substitutedEvidence.task_test_process_evidence = swapped.task_test_process_evidence;
+        const substitutedOptions = { ...suiteOptions, reviewContext: substitutedContext };
+        await emitRebuilt({ ...rebuilt, ...swapped });
+        assert.match(getReviewContextFullSuiteValidationViolations(substitutedOptions).join(' '), /sha256 does not match/u,
+            'substituted skipped-case evidence cannot qualify with the original suite artifact hash');
+        await emitRebuilt(originalSuite);
+        assert.match(getReviewContextFullSuiteValidationViolations(substitutedOptions).join(' '),
+            /report or process evidence does not match the authenticated full-suite artifact/u);
+
+        const missing = capturedSuiteRun(repoRoot, taskId, junitReport('1'), { 'reports/another.xml': null });
+        const extra = capturedSuiteRun(repoRoot, taskId, junitReport('1'), { 'reports/another.xml': junitReport('1') });
+        const laterRun = capturedSuiteRun(repoRoot, taskId, junitReport('1'));
+        for (const [label, differentResult] of [
+            ['only the elapsed time changed inside the report', elapsedTimeChanged],
+            ['pass swapped with skip', swapped],
+            ['a declared report was missing', missing],
+            ['an extra report was captured', extra],
+            ['identical report captured outside the run process window', { ...laterRun, task_test_execution_proof: identical.task_test_execution_proof }],
+            ['no reports', { ...laterRun, task_test_execution_proof: undefined }]
+        ] as const) {
+            await emitRebuilt({ ...rebuilt, ...differentResult });
+            assert.match(getReviewContextFullSuiteValidationViolations(suiteOptions).join(' '), /sha256 does not match/u, label);
+        }
+        await emitRebuilt(rebuilt);
         assert.deepEqual(getReviewContextFullSuiteValidationViolations(suiteOptions), []);
 
         // Even identical claimed facts are insufficient when the replacement bytes no longer match the event.
@@ -1499,7 +1577,66 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
             outputPath: contextPath, repoRoot });
         assert.equal(rebuiltContext.reusedReviewEvidence, false, rebuiltContext.outputLines.join('\n'));
         assert.notEqual(fs.readFileSync(contextPath, 'utf8'), originalContext);
-        fs.rmSync(repoRoot, { recursive: true, force: true });
+
+        // A compile replay must not let historical rematerialization bypass the report check.
+        fs.writeFileSync(contextPath, originalContext, 'utf8');
+        writeCompilePassEvidence(repoRoot, taskId, preflightPath);
+        writeFullSuitePassEvidence(repoRoot, taskId, preflightPath, 'changed-report',
+            capturedSuiteRun(repoRoot, taskId, junitReport('9')));
+        await emitRebuilt(JSON.parse(fs.readFileSync(suitePath, 'utf8')) as Record<string, unknown>);
+        const afterReplay = await runBuildReviewContextCommand({ reviewType: 'code', depth: '2', preflightPath,
+            outputPath: contextPath, repoRoot });
+        assert.equal(afterReplay.reusedReviewEvidence, false, afterReplay.outputLines.join('\n'));
+        assert.match(afterReplay.outputLines.find(line => line.startsWith('ReviewReuseReason:')) ?? '',
+            /context full-suite artifact sha256 does not match/u);
+    });
+
+    it('publishes a passing suite and falls back to a fresh review when its reuse snapshot cannot be written', async t => {
+        const repoRoot = createTempRepo(t);
+        const taskId = 'T-904a-blocked-suite-snapshot';
+        seedTaskQueue(repoRoot, taskId);
+        seedInitAnswers(repoRoot, 'Qwen');
+        enablePreReviewFullSuite(repoRoot);
+        runEnterTaskMode({ repoRoot, taskId, taskSummary: 'Publish suite PASS when the reuse snapshot fails' });
+        const preflightPath = writePreflight(repoRoot, taskId, {
+            changed_files: ['src/app.ts'], metrics: { changed_lines_total: 3 },
+            required_reviews: { code: true, db: false, security: false, refactor: false, api: false,
+                test: false, performance: false, infra: false, dependency: false }
+        });
+        writeCompilePassEvidence(repoRoot, taskId, preflightPath);
+        const suitePath = writeFullSuitePassEvidence(repoRoot, taskId, preflightPath, 'original',
+            capturedSuiteRun(repoRoot, taskId, junitReport('1')));
+        const eventsRoot = path.join(getOrchestratorRoot(repoRoot), 'runtime', 'task-events');
+        const original = JSON.parse(fs.readFileSync(suitePath, 'utf8')) as Record<string, unknown>;
+        const details = { command: original.command, exit_code: original.exit_code, timed_out: original.timed_out,
+            artifact_path: suitePath.replace(/\\/g, '/'), cycle_binding: original.cycle_binding };
+        await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot, eventsRoot, taskId, suitePath, 'PASSED', original, details);
+        const contextPath = path.join(getReviewsRoot(repoRoot), `${taskId}-code-review-context.json`);
+        seedReusableReviewEvidence(repoRoot, taskId, 'code', 'REVIEW PASSED', preflightPath, contextPath, 'agent:code-reviewer');
+        const reviewContext = JSON.parse(fs.readFileSync(contextPath, 'utf8')) as Record<string, unknown>;
+
+        const rebuilt = { ...original, duration_ms: 1200 };
+        const rebuiltSha256 = sha256RedactedJsonPayload(rebuilt);
+        fs.mkdirSync(fullSuiteArtifactSnapshotPath(suitePath, rebuiltSha256));
+        const warn = t.mock.method(console, 'warn', () => {});
+        await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot, eventsRoot, taskId, suitePath, 'PASSED', rebuilt, details);
+
+        assert.equal(warn.mock.callCount(), 1);
+        assert.equal(sha256File(suitePath), rebuiltSha256);
+        const pass = readTaskTimelineEvents(repoRoot, taskId).at(-1);
+        assert.equal(pass?.event_type, 'FULL_SUITE_VALIDATION_PASSED');
+        assert.equal(pass?.outcome, 'PASS');
+        assert.equal((pass?.details as Record<string, unknown>).artifact_sha256, rebuiltSha256);
+        assert.equal((pass?.details as Record<string, unknown>).review_reuse_eligible, false);
+        const options = { repoRoot, taskId, reviewType: 'code', preflightPath, preflightSha256: sha256File(preflightPath) };
+        assert.match(getReviewContextFullSuiteValidationViolations({ ...options, reviewContext }).join(' '), /sha256 does not match/u);
+        const build = await runBuildReviewContextCommand({ ...options, depth: '2', outputPath: contextPath,
+            persistedRemediationReuseRequired: true });
+        assert.equal(build.acceptedReviewEvidenceKind, null, build.outputLines.join('\n'));
+        assert.ok(build.outputLines.includes('ReviewReuseReason: full-suite snapshot write failed'));
+        const freshContext = JSON.parse(fs.readFileSync(contextPath, 'utf8')) as Record<string, unknown>;
+        assert.equal((freshContext.review_execution as Record<string, unknown>).mode, 'FULL');
+        assert.deepEqual(getReviewContextFullSuiteValidationViolations({ ...options, reviewContext: freshContext }), []);
     });
 
     it('rebuilds stale full-suite current-pass context and rematerializes strict reuse without fresh reviewer routing', async () => {

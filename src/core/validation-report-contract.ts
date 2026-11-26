@@ -26,6 +26,7 @@ export interface CapturedValidationReportFile {
 export interface ValidationReportCapture {
     start: ValidationReportCaptureStart;
     completed_at: string;
+    execution_ids?: string[];
     reports: CapturedValidationReportFile[];
     violations: string[];
 }

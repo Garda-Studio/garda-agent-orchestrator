@@ -1,5 +1,7 @@
+import * as path from 'node:path';
 import {
     fileSha256,
+    isPathRealpathInsideRoot,
     normalizePath,
     toPlainRecord
 } from '../shared/helpers';
@@ -32,6 +34,12 @@ import {
     buildReviewRemediationReviewContract,
     type ReviewRemediationReviewContract
 } from '../review-remediation/review-remediation-review-contract';
+import {
+    buildExternalizedManifestValuesSection,
+    externalizeLongManifestStrings,
+    resolveExternalizedManifestValuesDirectory,
+    type ExternalizedManifestValueFile
+} from './review-evidence-manifest-externalization';
 
 export interface ReviewSkillReferenceBinding {
     schema_version: 1;
@@ -639,6 +647,7 @@ export function buildReviewEvidenceManifest(options: {
     evidenceManifest: Record<string, unknown>;
     evidenceManifestText: string;
     evidenceManifestSha256: string;
+    externalizedValueFiles: ExternalizedManifestValueFile[];
 } {
     const reviewExecutionContract = resolveReviewExecutionContract(
         options.reviewType,
@@ -651,6 +660,17 @@ export function buildReviewEvidenceManifest(options: {
     const dirtyWorkspaceChangedFiles = Array.isArray(dirtyWorkspaceBaseline?.changed_files)
         ? dirtyWorkspaceBaseline.changed_files
         : [];
+    const valuesDirectory = resolveExternalizedManifestValuesDirectory(options.paths.evidenceManifestArtifactPath);
+    const externalized = externalizeLongManifestStrings({
+        compile_gate: options.compileGateEvidence,
+        full_suite_validation: options.fullSuiteValidationEvidence,
+        focused_intermediate_validation: options.focusedIntermediateValidationEvidence,
+        manual_validation: options.manualValidationEvidence,
+        trust_boundary_analysis: options.trustBoundaryAnalysis,
+        task_evidence: options.taskEvidence
+    }, '', valuesDirectory);
+    const externalizedSection = buildExternalizedManifestValuesSection(externalized, valuesDirectory);
+    const evidenceValues = externalized.value as Record<string, unknown>;
     const evidenceManifest = {
         schema_version: 1,
         task_id: options.taskId,
@@ -719,13 +739,14 @@ export function buildReviewEvidenceManifest(options: {
                 diff_content_sha256: stringSha256(options.gitDiff.diff || '') || null,
                 diff_sha256: stringSha256(options.gitDiff.diff || '') || null
             },
-            compile_gate: options.compileGateEvidence,
-            full_suite_validation: options.fullSuiteValidationEvidence,
-            focused_intermediate_validation: options.focusedIntermediateValidationEvidence,
-            manual_validation: options.manualValidationEvidence,
-            trust_boundary_analysis: options.trustBoundaryAnalysis
+            compile_gate: evidenceValues.compile_gate,
+            full_suite_validation: evidenceValues.full_suite_validation,
+            focused_intermediate_validation: evidenceValues.focused_intermediate_validation,
+            manual_validation: evidenceValues.manual_validation,
+            trust_boundary_analysis: evidenceValues.trust_boundary_analysis
         },
-        task_evidence: options.taskEvidence,
+        ...(externalizedSection.section ? { externalized_manifest_values: externalizedSection.section } : {}),
+        task_evidence: evidenceValues.task_evidence,
         ...(options.reviewLaneBinding ? { review_lane: options.reviewLaneBinding } : {}),
         review_execution: reviewExecutionContract,
         coverage_contract: options.coverageContract,
@@ -735,7 +756,8 @@ export function buildReviewEvidenceManifest(options: {
     return {
         evidenceManifest,
         evidenceManifestText,
-        evidenceManifestSha256: stringSha256(evidenceManifestText) || ''
+        evidenceManifestSha256: stringSha256(evidenceManifestText) || '',
+        externalizedValueFiles: externalizedSection.files
     };
 }
 
@@ -746,9 +768,26 @@ export function writeReviewContextArtifactFiles(options: {
     promptTemplateArtifactText: string;
     outputTemplateArtifactText: string;
     evidenceManifestText: string;
+    externalizedValueFiles?: readonly ExternalizedManifestValueFile[];
     outputPath: string;
     reviewContextPayload: Record<string, unknown>;
+    /** Required when sidecars are written: each one must resolve inside it, like the manifest itself. */
+    repoRoot?: string;
 }): void {
+    const sidecars = options.externalizedValueFiles ?? [];
+    if (sidecars.length > 0) {
+        const valuesDirectory = resolveExternalizedManifestValuesDirectory(options.paths.evidenceManifestArtifactPath);
+        for (const file of sidecars) {
+            // A junction or symlink on the sidecar directory must not redirect a write outside the repository.
+            if (!options.repoRoot || path.resolve(path.dirname(file.path)) !== path.resolve(valuesDirectory)
+                || !isPathRealpathInsideRoot(file.path, options.repoRoot, { allowMissing: true })) {
+                throw new Error('ExternalizedManifestValuePath must resolve inside repo root without symlink or junction '
+                    + `escape: ${normalizePath(file.path)}.`);
+            }
+        }
+    }
+    // Content-addressed sidecars are written before the manifest that references them.
+    for (const file of sidecars) writeArtifactFileAtomically(file.path, file.text);
     writeArtifactFileAtomically(options.paths.ruleContextArtifactPath, options.promptArtifactText);
     writeArtifactFileAtomically(options.paths.rolePromptArtifactPath, options.rolePromptArtifactText);
     writeArtifactFileAtomically(options.paths.promptTemplateArtifactPath, options.promptTemplateArtifactText);

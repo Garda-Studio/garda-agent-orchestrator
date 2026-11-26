@@ -742,8 +742,10 @@ export function buildReviewContext(options: BuildReviewContextOptions) {
             promptTemplateArtifactText: handoffArtifacts.promptTemplateArtifactText,
             outputTemplateArtifactText: handoffArtifacts.outputTemplateArtifactText,
             evidenceManifestText: evidenceManifestArtifact.evidenceManifestText,
+            externalizedValueFiles: evidenceManifestArtifact.externalizedValueFiles,
             outputPath,
-            reviewContextPayload: result
+            reviewContextPayload: result,
+            repoRoot
         });
         if (taskId) preserveReviewContextCopy({ repoRoot, taskId, reviewType, contextPath: outputPath },
             fs.readFileSync(outputPath, 'utf8'));

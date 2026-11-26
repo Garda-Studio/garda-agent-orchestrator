@@ -324,6 +324,7 @@ export async function runFullSuiteValidationCommand(
             violations: retainedReboundResult.violations,
             warnings: retainedReboundResult.warnings,
             output_retention: retainedReboundResult.output_retention,
+            ...(retainedDetails.review_reuse_eligible === false ? { review_reuse_eligible: false } : {}),
             reused_existing_evidence: true
         });
         return {
@@ -497,6 +498,7 @@ export async function runFullSuiteValidationCommand(
             timeoutAttempts.push({ attempt: 1, exit_code: 0, timed_out: false, cancelled: false });
         } else for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
             let reportStart: Awaited<ReturnType<typeof startFullSuiteReports>> = null;
+            const reportExecutionIds: string[] = [];
             try {
                 const proofStart = startTaskTestExecutionProof(repoRoot, config.command, taskConfig.selection.targets);
                 try { reportStart = await startFullSuiteReports({ repoRoot, taskId, reviewsRoot, eventsRoot, command: config.command,
@@ -512,7 +514,8 @@ export async function runFullSuiteValidationCommand(
                 for (const [index, invocation] of invocations.entries()) {
                     if (index < processEvidence.length) continue;
                     const executionId = randomUUID();
-                    const startedAt = new Date().toISOString();
+                    const attemptedAt = new Date().toISOString();
+                    let processWindow: { started_at: string; completed_at: string } | undefined;
                     const outcome = await executeCommandAsync([invocation.executable, ...invocation.argv].map(token => JSON.stringify(token)).join(' '), {
                         cwd: executionPlan?.binding?.workspace_root ?? repoRoot,
                         env: {
@@ -521,13 +524,15 @@ export async function runFullSuiteValidationCommand(
                             [VALIDATION_TASK_ID_ENV]: taskId
                         },
                         timeoutMs: executionConfig.timeout_ms,
-                        onSpawn: (child) => updateFullSuiteValidationRunMarkerChildProcess(repoRoot, taskId, child, runMarkerOwner)
+                        onSpawn: (child) => updateFullSuiteValidationRunMarkerChildProcess(repoRoot, taskId, child, runMarkerOwner),
+                        onExit: (started_at, completed_at) => { processWindow = { started_at, completed_at }; }
                     });
-                    const completedAt = new Date().toISOString();
+                    if (processWindow) reportExecutionIds.push(executionId);
                     const scope = validationDigest([cycleBinding.scope_binding, executionPlan]);
                     processEvidence.push({ execution_id: executionId, invocation: index, ...invocation,
                         cwd: executionPlan?.binding?.workspace_root ?? repoRoot,
-                        started_at: startedAt, completed_at: completedAt, exit_code: outcome.exitCode,
+                        ...(processWindow ?? { started_at: attemptedAt, completed_at: new Date().toISOString() }),
+                        exit_code: outcome.exitCode,
                         timed_out: outcome.timedOut, cancelled: outcome.cancelled,
                         output_sha256: gateHelpers.stringSha256(serializeCapturedOutputLines(outcome.outputLines.map(line => redactSecretText(line))))!,
                         scope_before: scope, scope_after: scope });
@@ -538,7 +543,7 @@ export async function runFullSuiteValidationCommand(
                 commandExitCode = execution.exitCode;
                 timedOut = execution.timedOut;
                 cancelled = execution.cancelled;
-                taskProof = completeTaskTestExecutionProof(repoRoot, proofStart);
+                taskProof = completeTaskTestExecutionProof(repoRoot, proofStart, reportExecutionIds);
                 const attemptLines = maxAttempts > 1 && (attempt > 1 || execution.timedOut)
                     ? [`FULL_SUITE_ATTEMPT ${attempt}/${maxAttempts}`]
                     : [];
@@ -562,7 +567,7 @@ export async function runFullSuiteValidationCommand(
                 ];
             }
             let reportAttempt: FullSuiteReportAttempt | null = null;
-            try { reportAttempt = completeFullSuiteReports(reportStart); }
+            try { reportAttempt = completeFullSuiteReports(reportStart, reportExecutionIds); }
             catch (error) {
                 if (!executionPlan) throw error;
                 adapterFindings.push(`Optional report adapter finding: capture incomplete (${String(error)}).`);

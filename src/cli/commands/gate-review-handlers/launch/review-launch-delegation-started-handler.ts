@@ -19,6 +19,11 @@ import {
 } from '../../../../gate-runtime/review/reviewer-identity-contract';
 import { writeFileAtomically } from '../../../../core/filesystem';
 import {
+    findReviewerProviderModelConflict,
+    parseReviewerProviderModelOptions,
+    readReviewerProviderModel
+} from '../../../../gate-runtime/review/reviewer-provider-model';
+import {
     resolveRuntimeReviewerIdentity
 } from '../../../../gates/review/reviewer-routing';
 import { parseOptions, normalizePathValue } from '../../cli-helpers';
@@ -175,6 +180,8 @@ return async function handleRecordReviewerDelegationStarted(gateArgv: string[]):
         '--reviewer-execution-mode': { key: 'reviewerExecutionMode', type: 'string' },
         '--reviewer-identity': { key: 'reviewerIdentity', type: 'string' },
         '--reviewer-fallback-reason': { key: 'reviewerFallbackReason', type: 'string' },
+        '--reviewer-provider': { key: 'reviewerProvider', type: 'string' },
+        '--reviewer-model': { key: 'reviewerModel', type: 'string' },
         '--reviewer-launch-artifact-path': { key: 'reviewerLaunchArtifactPath', type: 'string' },
         '--recover-publication-sha256': { key: 'recoverPublicationSha256', type: 'string' },
         '--provider-invocation-id': { key: 'providerInvocationId', type: 'string' },
@@ -194,6 +201,7 @@ return async function handleRecordReviewerDelegationStarted(gateArgv: string[]):
     const options = rawOptions as ParsedOptionsRecord;
     const taskId = assertValidTaskId(options.taskId);
     const reviewType = assertCanonicalReviewTypeId(options.reviewType);
+    const requestedReviewerProviderModel = parseReviewerProviderModelOptions(options);
 
     const repoRoot = normalizePathValue(options.repoRoot || '.');
     assertReviewLifecycleGuard(repoRoot, taskId, 'record-reviewer-delegation-started', 'review_phase');
@@ -473,6 +481,12 @@ return async function handleRecordReviewerDelegationStarted(gateArgv: string[]):
             'Delegation start recovery attestation source must match the persisted attempt.'
         );
     }
+    const reviewerProviderModelConflict = recoveringPersistedDelegationStart
+        ? findReviewerProviderModelConflict(readReviewerProviderModel(preparedArtifact), requestedReviewerProviderModel)
+        : null;
+    if (reviewerProviderModelConflict) {
+        throw new Error(`Delegation start recovery reviewer provider/model must match the persisted attempt: ${reviewerProviderModelConflict}`);
+    }
     const persistedFreshContext = preparedArtifact.fresh_context === true
         || preparedArtifact.freshContext === true
         || preparedArtifact.isolated_context === true
@@ -526,6 +540,10 @@ return async function handleRecordReviewerDelegationStarted(gateArgv: string[]):
             launched_at_utc: delegationStartedAtUtc
         };
     if (!recoveringPersistedDelegationStart) {
+        // Only this start attempt declares the reviewer provider/model; nothing is inherited from a prepared artifact.
+        delete startedArtifact.reviewer_provider;
+        delete startedArtifact.reviewer_model;
+        Object.assign(startedArtifact, requestedReviewerProviderModel);
         if (isPlannedIdentityRebind) {
             startedArtifact.planned_reviewer_identity = plannedReviewerIdentity;
             startedArtifact.reviewer_identity_resolved_at_utc = delegationStartedAtUtc;

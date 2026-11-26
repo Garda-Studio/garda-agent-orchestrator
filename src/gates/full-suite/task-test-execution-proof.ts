@@ -62,6 +62,17 @@ function reportPath(module: string, directory: string, className: string): strin
     return path.posix.join(module, 'target', directory, `TEST-${className}.xml`);
 }
 
+/** The Maven adapter may omit both report candidates for a target, so check the selection as well as the captures. */
+export function taskTestAdapterReportsCoverTargets(command: string, targets: readonly string[],
+    reports: ReadonlyMap<string, string>): boolean {
+    if (!isMaven(command)) return true;
+    return targets.length > 0 && targets.every(target => {
+        const layout = mavenTargetLayout(target);
+        return layout !== null && ['surefire-reports', 'failsafe-reports'].some(directory =>
+            reports.has(reportPath(layout.module, directory, layout.className)));
+    });
+}
+
 /** Pure retained-evidence check: navigator reads never probe report files or rerun Git. */
 export function taskTestExecutionProofSatisfied(command: string, targets: readonly string[], value: unknown): boolean {
     if (!isMaven(command) || !targets.length) return true;
@@ -114,13 +125,13 @@ export function startTaskTestExecutionProof(root: string, command: string, targe
     });
 }
 
-export function completeTaskTestExecutionProof(root: string, captures: TargetCapture[]): {
+export function completeTaskTestExecutionProof(root: string, captures: TargetCapture[], executionIds?: readonly string[]): {
     reports: ValidationReportCapture[]; violations: string[];
 } {
     const reports: ValidationReportCapture[] = [], violations: string[] = [];
     for (const capture of captures) {
         const attempts = capture.starts.flatMap(start => {
-            try { const attempt = completeValidationReportCapture(root, start); return attempt ? [attempt] : []; }
+            try { const attempt = completeValidationReportCapture(root, start, executionIds); return attempt ? [attempt] : []; }
             catch { return []; }
         });
         const proof = attempts.find(attempt => !attempt.violations.length && attempt.reports.some(report => {
