@@ -1,6 +1,7 @@
 process.env.GARDA_REVIEW_CYCLE_REMEDIATION_PART = 'reuse-policy';
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { it } from 'node:test';
 
 import { resolveRuntimeDecisionInputs } from '../../../../../../src/cli/commands/gate-flows/recovery/recovery-flow-review-cycle';
@@ -135,6 +136,34 @@ it('forces FULL when immutable remediation snapshot lineage is replaced or inval
     assert.equal(mismatchedDigestRuntime.source, 'runtime_fix');
     assert.deepEqual(mismatchedDigestRuntime.classification.invalidated_review_types, ['code', 'security']);
     assert.match(mismatchedDigestRuntime.classification.reason, /unsafe or invalid remediation snapshot binding/iu);
+
+    // A safely bound snapshot that the delta classification refuses (an invalid or pre-alignment baseline) repeats FULL.
+    const refusedContent = '{}\n';
+    const refusedSnapshotPath = path.join(
+        reviewsRoot,
+        `${taskId}-code-remediation-baseline-${createHash('sha256').update(refusedContent).digest('hex')}.json`
+    );
+    fs.writeFileSync(refusedSnapshotPath, refusedContent, 'utf8');
+    appendTaskEvent(
+        orchestratorRoot,
+        taskId,
+        'REVIEW_RECORDED',
+        'PASS',
+        'refused fixture snapshot recorded',
+        {
+            review_type: 'code',
+            review_execution_mode: 'FULL',
+            remediation_baseline_snapshot_path: refusedSnapshotPath,
+            remediation_baseline_snapshot_sha256: fileSha256(refusedSnapshotPath)
+        }
+    );
+    const refusedRuntime = resolveRuntimeDecisionInputs(options).classification as {
+        source: 'runtime_fix';
+        classification: { reason: string; invalidated_review_types: string[] };
+    };
+    assert.equal(refusedRuntime.source, 'runtime_fix');
+    assert.deepEqual(refusedRuntime.classification.invalidated_review_types, ['code', 'security']);
+    assert.match(refusedRuntime.classification.reason, /could not be validated: .*FULL review is required/iu);
 
     fs.rmSync(repoRoot, { recursive: true, force: true });
 });

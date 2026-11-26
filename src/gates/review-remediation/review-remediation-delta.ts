@@ -34,6 +34,7 @@ import { buildReviewRemediationFindingScope } from './review-remediation-finding
 import {
     buildReviewRemediationDeltaBase,
     getReviewRemediationDeltaBaseViolations,
+    hasAlignedLineEvidence,
     REVIEW_REMEDIATION_DELTA_MAX_SNAPSHOT_FILES,
     type ReviewRemediationDeltaBaseEntry
 } from './review-remediation-delta-contract';
@@ -541,6 +542,21 @@ function aggregateFileCategories(fileDeltas: readonly Pick<ReviewRemediationFile
             ? 'production' : categories.length === 1 ? categories[0] : 'ambiguous';
 }
 
+/**
+ * Size and budget limits on a document are expected and stay exempt. A redaction misalignment is not, and a recorded
+ * line limit counts only when the current file, measured now, also exceeds it; otherwise the document fails closed.
+ */
+function documentLineEvidenceExempt(
+    baselineEntry: ReviewRemediationDeltaBaseEntry,
+    currentEntry: ReviewRemediationDeltaBaseEntry
+): boolean {
+    if (baselineEntry.line_analysis === 'redaction_line_mismatch' || currentEntry.line_analysis === 'redaction_line_mismatch') {
+        return false;
+    }
+    return baselineEntry.line_analysis !== 'line_count_limit_exceeded'
+        || currentEntry.line_analysis === 'line_count_limit_exceeded';
+}
+
 function classifyFromBaseline(options: {
     fileRoles?: FileRoleBindings;
     repoRoot: string;
@@ -568,6 +584,12 @@ function classifyFromBaseline(options: {
     });
     if (baseViolations.length > 0) {
         throw new Error(`Review remediation delta baseline is incomplete: ${baseViolations.join(' ')}`);
+    }
+    if (!hasAlignedLineEvidence(deltaBase)) {
+        throw new Error(
+            'Review remediation delta baseline predates aligned line evidence (no line_evidence_version), '
+            + 'so its redacted lines cannot be trusted beside its line hashes.'
+        );
     }
     if (options.currentChangedFiles.length > REVIEW_REMEDIATION_DELTA_MAX_SNAPSHOT_FILES) {
         throw new Error(
@@ -633,6 +655,7 @@ function classifyFromBaseline(options: {
         const document = isDocument(filePath)
             && ['text', 'missing'].includes(baselineEntry.status)
             && ['text', 'missing'].includes(currentEntry.status)
+            && documentLineEvidenceExempt(baselineEntry, currentEntry)
             && !(operation === 'modified' && baselineEntry.mode !== currentEntry.mode);
         const lineDelta = currentOnlyMissing
             ? {
