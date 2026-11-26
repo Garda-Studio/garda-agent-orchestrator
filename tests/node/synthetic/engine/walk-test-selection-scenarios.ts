@@ -94,7 +94,7 @@ function outOfScopeRepairScenario(): WalkScenario {
                     '--reason', 'One bounded production debt repair has one independent executable scope.',
                     '--scope-risk', 'Preserve suspended test-only parent WIP.',
                     ...(last.gate === 'shell-smoke-preflight' ? ['none'] : lanes).flatMap(lane => ['--expected-review-type', lane]),
-                    '--atomicity-constraint', 'One exact declared repair file.', '--repo-root', '.']);
+                    '--atomicity-constraint', 'One exact declared repair file.', '--estimated-changed-files', '4', '--repo-root', '.']);
             } else if (last?.gate === 'completion-gate' && last.exitCode === 0 && !committed.has(child)) {
                 assert.equal(runGit(root, ['add', repairPath]).status, 0);
                 const code = await runHumanCommitCommand(['--operator-confirmed', 'yes', '--operator-confirmed-at-utc', new Date().toISOString(),
@@ -150,7 +150,7 @@ function narrowingScenario(profile: 'balanced' | 'fast' | 'strict', unattributed
                     '--reason', 'One bounded test regression has one independently executable scope.',
                     '--scope-risk', 'Retain unrelated suite failures in their separate follow-up.',
                     '--expected-review-type', latest.gate === 'shell-smoke-preflight' ? 'none' : 'test',
-                    '--atomicity-constraint', 'One test-only change.', '--repo-root', '.']);
+                    '--atomicity-constraint', 'One test-only change.', '--estimated-changed-files', '4', '--repo-root', '.']);
             }
             if (steps.some(step => step.gate === 'full-suite-validation' && step.exitCode !== 0)) {
                 // The next printed selector must be executable once its task command is chosen.

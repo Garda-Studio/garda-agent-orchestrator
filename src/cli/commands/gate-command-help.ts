@@ -219,7 +219,9 @@ function buildPreflightGateHelpEntries(
             ...createGateHelpEntry(
                 'Record the prompt-first decomposition decision for a risky strict task before implementation.',
                 [
-                    `${cliPrefix} gate record-strict-decomposition-decision --task-id "${TASK_ID_PLACEHOLDER}" --decision "<atomic|single-cycle>" --task-summary "<task summary>" --reason "<why this decision is correct>" --scope-risk "<scope/risk summary>" --expected-review-type "<code|db|security|refactor|api|test|performance|infra|dependency|none>" --atomicity-constraint "<constraint or none>" --repo-root "."`,
+                    `${cliPrefix} gate record-strict-decomposition-decision --task-id "${TASK_ID_PLACEHOLDER}" --decision "<atomic|single-cycle>" --task-summary "<task summary>" --reason "<why this decision is correct>" --scope-risk "<scope/risk summary>" --expected-review-type "<code|db|security|refactor|api|test|performance|infra|dependency|none>" --atomicity-constraint "<constraint or none>" --estimated-changed-files "<planned changed-file count>" --repo-root "."`,
+                    `${cliPrefix} gate record-strict-decomposition-decision --task-id "${TASK_ID_PLACEHOLDER}" --decision "single-cycle" --task-summary "<task summary>" --reason "<why this decision is correct>" --scope-risk "<scope/risk summary>" --expected-review-type "code" --atomicity-constraint "<constraint or none>" --estimated-changed-files "<count within the planned file cap>" --plan-disposition "<planned sub-card task id>: <how this row honours it>" --repo-root "."`,
+                    `${cliPrefix} gate record-strict-decomposition-decision --task-id "${TASK_ID_PLACEHOLDER}" --decision "atomic" --task-summary "<task summary>" --reason "<why this decision is correct>" --scope-risk "<scope/risk summary>" --expected-review-type "code" --atomicity-constraint "<what cannot land apart>" --estimated-changed-files "<count over the soft planned cap>" --plan-cap-revision "<why the work is indivisible above the cap>" --preflight-path "<preflight next-step navigates with>" --events-root "<events root next-step navigates with>" --repo-root "."`,
                     `${cliPrefix} gate record-strict-decomposition-decision --task-id "${TASK_ID_PLACEHOLDER}" --decision "split-required" --task-summary "<task summary>" --reason "<why split is required>" --scope-risk "<scope/risk summary>" --expected-review-type "code" --atomicity-constraint "<what must stay together>" --work-package-contract-path "<root-cause-work-package-contract.json>" --repo-root "."`
                 ],
                 true
@@ -230,6 +232,16 @@ function buildPreflightGateHelpEntries(
                 `${cliPrefix} gate parent-audit --task-id "${TASK_ID_PLACEHOLDER}" --phase "register|validate|prepare|started|failed|complete|inspect" --repo-root "."`,
                 `${cliPrefix} gate parent-audit --task-id "${TASK_ID_PLACEHOLDER}" --phase register --audit-enabled "true|false" --compatibility-reason "<retained parent intent>" --repo-root "."`
             ], true)
+        },
+        'materialize-decomposition-children': {
+            ...createGateHelpEntry(
+                'Create the child TASK.md rows and the parent provenance note of an authenticated split, so next-step can mark the parent DECOMPOSED.',
+                [
+                    `${cliPrefix} gate materialize-decomposition-children --task-id "${TASK_ID_PLACEHOLDER}" --repo-root "."`,
+                    `${cliPrefix} gate materialize-decomposition-children --task-id "${TASK_ID_PLACEHOLDER}" --work-package-contract-path "<root-cause-work-package-contract.json>" --repo-root "."`
+                ],
+                true
+            )
         },
         'list-split-required-wip': {
             ...createSingleUsageEntry(

@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { resolveParentCompletionPolicy } from '../../../../core/parent-completion-policy';
+import { parseTaskQueueEntriesFromContent } from '../../../../core/task-queue-read';
 import { readParentAuditEnabled } from '../../../../gates/parent-audit/parent-audit-contract';
 import { isParentAuditFollowUp } from '../../../../gates/parent-audit/parent-audit-follow-up';
 import { EXIT_GATE_FAILURE } from '../../../exit-codes';
@@ -26,8 +27,22 @@ import { getPreflightContext } from '../../../../gates/compile/compile-gate';
 import { getWorkspaceSnapshotCached } from '../../../../gates/workspace/workspace-snapshot-cache';
 import {
     buildStrictDecompositionDecisionArtifact,
+    normalizeEstimatedChangedFiles,
+    normalizeStrictDecompositionDecision,
     resolveStrictDecompositionDecisionArtifactPath
 } from '../../../../gates/task-mode/strict-decomposition-decision';
+import { readContainedTaskQueueText, readStrictDecompositionTaskPlan, type StrictDecompositionTaskPlan } from '../../../../gates/task-mode/strict-decomposition-plan';
+import {
+    assessStrictDecompositionPlanConformance,
+    normalizeStrictDecompositionPlanCapRevision,
+    normalizeStrictDecompositionPlanDispositions,
+    type StrictDecompositionRecheckBaseline
+} from '../../../../gates/task-mode/strict-decomposition-plan-conformance';
+import { readStrictDecompositionPreflightChangedFilesCount } from '../../../../gates/task-mode/strict-decomposition-recheck';
+import { safeReadJson } from '../../../../gates/task-audit/task-audit-summary-collectors';
+import { collectTrackedChangeFiles, collectVisibleUntrackedFiles } from '../../../../gates/full-suite/full-suite-repair-capture';
+import { TASK_QUEUE_FILENAME } from '../../../../core/orchestration-constants';
+import { readStrictDecompositionFailedReviewState } from '../../../../gates/next-step/next-step-strict-decomposition-routing';
 import {
     readStrictDecompositionWorkPackageContractFile,
     validateStrictDecompositionWorkPackageFindingSources
@@ -109,6 +124,12 @@ export interface RecordStrictDecompositionDecisionCommandOptions {
     atomicityConstraints?: unknown;
     proposedChildTaskIds?: unknown;
     workPackageContractPath?: unknown;
+    estimatedChangedFiles?: unknown;
+    planDispositions?: unknown;
+    planCapRevision?: unknown;
+    /** The inputs next-step navigates with; the baseline is read from them so both see the same counts. */
+    preflightPath?: unknown;
+    eventsRoot?: unknown;
     actor?: unknown;
     artifactPath?: string;
     metricsPath?: string;
@@ -536,6 +557,82 @@ export function runRecordNoOpCommand(options: RecordNoOpCommandOptions): { outpu
     };
 }
 
+function resolveBaselineInput(repoRoot: string, value: unknown, fallback: string, label: string): string {
+    const requested = String(value ?? '').trim();
+    if (!requested) return fallback;
+    return resolveContainedStrictDecompositionWritePath(repoRoot, requested, label);
+}
+
+/** Changed tracked and visible untracked files besides TASK.md, or null outside a Git worktree. */
+function countWorkspaceChangedFiles(repoRoot: string): number | null {
+    try {
+        const files = new Set([...collectTrackedChangeFiles(repoRoot).all, ...collectVisibleUntrackedFiles(repoRoot)]);
+        files.delete(TASK_QUEUE_FILENAME);
+        return files.size;
+    } catch {
+        return null;
+    }
+}
+
+/** Reads the counts from the preflight and the timeline next-step navigates with, and records which ones they were. */
+function readStrictDecompositionRecheckBaseline(
+    repoRoot: string,
+    taskId: string,
+    options: RecordStrictDecompositionDecisionCommandOptions
+): StrictDecompositionRecheckBaseline {
+    const preflightPath = resolveBaselineInput(repoRoot, options.preflightPath,
+        gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'reviews', `${taskId}-preflight.json`)), 'PreflightPath');
+    const eventsRoot = resolveBaselineInput(repoRoot, options.eventsRoot,
+        gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events')), 'EventsRoot');
+    // The same reader as next-step: an unreadable preflight counts as missing for both, so the command never throws
+    // where navigation offered it. next-step then regenerates the preflight through classify-change.
+    const preflight = safeReadJson(preflightPath);
+    const failed = readStrictDecompositionFailedReviewState(repoRoot, eventsRoot, taskId);
+    const preflightChangedFiles = readStrictDecompositionPreflightChangedFilesCount(preflight);
+    return {
+        preflight_changed_files_count: preflightChangedFiles,
+        workspace_changed_files_count: preflightChangedFiles === null ? countWorkspaceChangedFiles(repoRoot) : null,
+        failed_non_test_review_count: failed.failedNonTestReviewCount,
+        preflight_path: gateHelpers.normalizePath(path.relative(repoRoot, preflightPath)),
+        events_root: gateHelpers.normalizePath(path.relative(repoRoot, eventsRoot))
+    };
+}
+
+function buildStrictDecompositionPlanRefusal(
+    repoRoot: string,
+    taskId: string,
+    options: RecordStrictDecompositionDecisionCommandOptions,
+    plan: StrictDecompositionTaskPlan,
+    violations: string[]
+): Error {
+    const reviewTypes = expandValueList(options.expectedReviewTypes || [], { splitDelimiters: true });
+    const queue = readContainedTaskQueueText(repoRoot);
+    const queueProfile = queue.status === 'read' ? parseTaskQueueEntriesFromContent(queue.text).get(taskId)?.profile : null;
+    const taskProfile = queueProfile || String(options.taskProfile || 'strict');
+    const childIds = plan.hard_file_cap || plan.planned_child_task_ids.length < 2 ? [] : plan.planned_child_task_ids;
+    const splitCommand = [
+        `${buildGateCommandPrefix(repoRoot)} gate record-strict-decomposition-decision`,
+        `--task-id ${quotePowerShellCliValue(taskId)}`,
+        `--decision ${quotePowerShellCliValue('split-required')}`,
+        `--task-profile ${quotePowerShellCliValue(taskProfile)}`,
+        `--task-summary ${quotePowerShellCliValue(String(options.taskSummary || '<task summary>'))}`,
+        `--reason ${quotePowerShellCliValue('<why the planned sub-cards or the file cap require a split>')}`,
+        `--scope-risk ${quotePowerShellCliValue(String(options.scopeRisk || '<scope/risk summary>'))}`,
+        ...(reviewTypes.length > 0 ? reviewTypes : ['none']).map((type) => `--expected-review-type ${quotePowerShellCliValue(type)}`),
+        `--atomicity-constraint ${quotePowerShellCliValue('<what must stay together>')}`,
+        ...childIds.map((childId) => `--proposed-child-task-id ${quotePowerShellCliValue(childId)}`),
+        `--work-package-contract-path ${quotePowerShellCliValue('<root-cause-work-package-contract.json>')}`,
+        ...(String(options.preflightPath ?? '').trim() ? [`--preflight-path ${quotePowerShellCliValue(String(options.preflightPath).trim())}`] : []),
+        ...(String(options.eventsRoot ?? '').trim() ? [`--events-root ${quotePowerShellCliValue(String(options.eventsRoot).trim())}`] : []),
+        `--repo-root ${quotePowerShellCliValue('.')}`
+    ].join(' ');
+    return new Error([
+        `Decision ${String(options.decision)} does not address the task plan: ${violations.join(' ')}`,
+        `Plan sources: ${plan.sources.map((source) => `${source.path || source.kind} (${source.status})`).join(', ') || 'none'}.`,
+        `Split the work instead: ${splitCommand}`
+    ].join('\n'));
+}
+
 export function runRecordStrictDecompositionDecisionCommand(
     options: RecordStrictDecompositionDecisionCommandOptions
 ): { outputLines: string[]; exitCode: number } {
@@ -547,8 +644,26 @@ export function runRecordStrictDecompositionDecisionCommand(
         taskId,
         String(options.artifactPath || '')
     );
+    const decision = normalizeStrictDecompositionDecision(options.decision);
+    const taskPlan = readStrictDecompositionTaskPlan(repoRoot, taskId);
+    const recheckBaseline = readStrictDecompositionRecheckBaseline(repoRoot, taskId, options);
+    const estimatedChangedFiles = normalizeEstimatedChangedFiles(options.estimatedChangedFiles);
+    const planDispositions = normalizeStrictDecompositionPlanDispositions(
+        expandValueList(options.planDispositions || [], { splitDelimiters: false }));
+    const planCapRevision = normalizeStrictDecompositionPlanCapRevision(options.planCapRevision);
+    const planViolations = assessStrictDecompositionPlanConformance({
+        decision, taskId, plan: taskPlan, estimatedChangedFiles, planDispositions, planCapRevision, recheckBaseline
+    });
+    if (planViolations.length > 0) {
+        throw buildStrictDecompositionPlanRefusal(repoRoot, taskId, options, taskPlan, planViolations);
+    }
 
     const artifact = buildStrictDecompositionDecisionArtifact({
+        estimatedChangedFiles,
+        planDispositions,
+        planCapRevision,
+        taskPlan,
+        recheckBaseline,
         taskId,
         decision: options.decision,
         parentCompletionPolicy: resolveParentCompletionPolicy('runtime',
@@ -593,7 +708,9 @@ export function runRecordStrictDecompositionDecisionCommand(
         work_package_task_ids: artifact.work_package_contract?.work_packages.map((entry) => entry.task_id) || [],
         finding_obligation_ids: artifact.work_package_contract?.finding_obligations.map((entry) => entry.obligation_id) || [],
         work_package_contract_sha256: artifact.work_package_contract_sha256,
-        task_summary_sha256: artifact.task_summary_sha256
+        task_summary_sha256: artifact.task_summary_sha256,
+        estimated_changed_files: artifact.estimated_changed_files ?? null,
+        plan_file_cap: artifact.task_plan?.file_cap ?? null
     }, parseBooleanOption(options.emitMetrics, true));
 
     appendTaskEvent(
@@ -613,7 +730,13 @@ export function runRecordStrictDecompositionDecisionCommand(
             work_package_task_ids: artifact.work_package_contract?.work_packages.map((entry) => entry.task_id) || [],
             finding_obligation_ids: artifact.work_package_contract?.finding_obligations.map((entry) => entry.obligation_id) || [],
             work_package_contract_sha256: artifact.work_package_contract_sha256,
-            task_summary_sha256: artifact.task_summary_sha256
+            task_summary_sha256: artifact.task_summary_sha256,
+            estimated_changed_files: artifact.estimated_changed_files ?? null,
+            plan_file_cap: artifact.task_plan?.file_cap ?? null,
+            plan_hard_file_cap: artifact.task_plan?.hard_file_cap ?? null,
+            plan_cap_revision: artifact.plan_cap_revision ?? null,
+            planned_sub_card_task_ids: artifact.task_plan?.planned_child_task_ids ?? [],
+            recheck_baseline: artifact.recheck_baseline ?? null
         }
     );
 
@@ -626,6 +749,12 @@ export function runRecordStrictDecompositionDecisionCommand(
             `ProposedChildren: ${artifact.proposed_children.map((child) => child.task_id).join(',') || 'none'}`,
             `WorkPackages: ${artifact.work_package_contract?.work_packages.length || 0}`,
             `FindingObligations: ${artifact.work_package_contract?.finding_obligations.length || 0}`,
+            `EstimatedChangedFiles: ${artifact.estimated_changed_files ?? 'not recorded'}`,
+            `TaskPlan: sub-cards ${artifact.task_plan?.sub_card_plan ? 'planned' : 'none'}; file cap ${artifact.task_plan?.file_cap ?? 'none'}`
+                + (artifact.task_plan?.hard_file_cap ? `; hard cap ${artifact.task_plan.hard_file_cap}` : ''),
+            ...(artifact.plan_cap_revision
+                ? [`PlanCapRevision: estimate ${artifact.estimated_changed_files} over the cap of ${artifact.plan_cap_revision.file_cap} files: ${artifact.plan_cap_revision.justification}`]
+                : []),
             `ArtifactPath: ${gateHelpers.normalizePath(artifactPath)}`
         ],
         exitCode: 0

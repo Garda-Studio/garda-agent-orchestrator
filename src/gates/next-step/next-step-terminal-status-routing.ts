@@ -122,6 +122,7 @@ export function resolvePermanentSplitRequiredLatchRoute(options: {
             `A valid split-required latch already exists for ${formatInlineValue(options.taskId)}. ` +
             'The latch is permanent for this task attempt, so later status/config/scope changes cannot make the parent executable again. ' +
             'Create and link at least two meaningful, independently scoped, non-terminal child tasks so the gate can transition the parent to DECOMPOSED. ' +
+            `For a scope-budget or review-cycle latch, write their root-cause work-package contract, then let Garda add the rows and the parent provenance note with ${formatInlineValue(`${options.cliPrefix || 'node bin/garda.js'} gate materialize-decomposition-children --task-id "${options.taskId}" --work-package-contract-path "<root-cause-work-package-contract.json>" --repo-root "."`)}. ` +
             'If the work is genuinely unsplittable, use an explicit operator remediation or terminal decision; task-reset/discard remains the only way to clear the latch. ' +
             splitRequiredWipGuidance(options.taskId, options.cliPrefix),
         commands: []
@@ -200,6 +201,7 @@ export function resolveSplitRequiredTaskQueueRoute(options: {
             `TASK.md marks ${formatInlineValue(options.taskId)} as SPLIT_REQUIRED. ` +
             'This parent task was blocked by an auto-split guard and cannot continue through classify, compile, review, task test validation, completion, or final closeout gates. ' +
             'Create and link at least two meaningful, independently scoped, non-terminal child tasks so the gate can transition the parent to DECOMPOSED. ' +
+            `For a scope-budget or review-cycle latch, write their root-cause work-package contract, then let Garda add the rows and the parent provenance note with ${formatInlineValue(`${options.cliPrefix || 'node bin/garda.js'} gate materialize-decomposition-children --task-id "${options.taskId}" --work-package-contract-path "<root-cause-work-package-contract.json>" --repo-root "."`)}. ` +
             'If the work is genuinely unsplittable, use an explicit operator remediation or terminal decision; task-reset/discard remains the only way to clear the latch. ' +
             splitRequiredWipGuidance(options.taskId, options.cliPrefix),
         commands: []

@@ -155,7 +155,7 @@ export function stackDecomposition(manifest: StackManifest, _mode: StackMode, ba
                         '--reason', 'One source and its regression target are an atomic component obligation.',
                         '--scope-risk', 'Preserve the completed sibling component.',
                         ...childLanes.flatMap(lane => ['--expected-review-type', lane]),
-                        '--atomicity-constraint', 'One component source and test.', '--repo-root', '.']);
+                        '--atomicity-constraint', 'One component source and test.', '--estimated-changed-files', '4', '--repo-root', '.']);
                 }
                 if (last?.gate === 'completion-gate' && last.exitCode === 0 && !committed.has(current)) {
                     assert.equal(runGit(root, ['add', suite.source, suite.target]).status, 0);

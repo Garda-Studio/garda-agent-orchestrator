@@ -532,7 +532,9 @@ import {
 } from './next-step-protected-scope';
 import {
     buildStrictDecompositionDecisionRequirement,
-    resolveStrictDecompositionContinuationRoute
+    resolveStrictDecompositionContinuationRoute,
+    toStrictDecompositionFailedReviewState,
+    hasAuthenticatedStrictSplitDecision
 } from './next-step-strict-decomposition-routing';
 import { getStrictDecompositionDecisionEvidence } from '../task-mode/strict-decomposition-decision';
 import {
@@ -3111,9 +3113,11 @@ export function resolveNextStepDecisionRoute(
         !!frozenReviewPolicy && hasCurrentReviewDependencyGraphContract(frozenReviewPolicy)
     );
     const validationInspection = isTaskQueueDoneStatus(taskEntry?.status || null) ? 'retained_completed' : 'active';
-    const parentExecutionSuspended = isTaskQueueSplitRequiredStatus(taskEntry?.status || null)
-        || isDecomposedParentTask(taskEntry);
-    const inspectQualityChecklist = () => preflight && !parentExecutionSuspended
+    let parentSuspendedMemo: boolean | undefined;
+    const parentExecutionSuspended = () => parentSuspendedMemo ??= isTaskQueueSplitRequiredStatus(taskEntry?.status || null)
+        || isDecomposedParentTask(taskEntry)
+        || hasAuthenticatedStrictSplitDecision(repoRoot, taskId, taskEntry, taskMode, profileSummary);
+    const inspectQualityChecklist = () => preflight && !parentExecutionSuspended()
         ? readQualityChecklistReadiness({
             repoRoot, reviewsRoot, taskId, preflight, preflightPath, preflightSha256,
             workflowConfig: workflowConfigRecord, inspection: validationInspection, effects, inspectionRetry
@@ -4448,6 +4452,7 @@ export function resolveNextStepDecisionRoute(
         profileSummary,
         requiredReviewTypes
     });
+    let strictDecompositionGuardRead: ReturnType<typeof readReviewCycleGuardEvaluation> | null = null;
     const buildStrictDecompositionContinuationBlock = (): NextStepDecisionRoutePayload | null => {
         const strictRoute = resolveStrictDecompositionContinuationRoute({
             repoRoot,
@@ -4459,7 +4464,15 @@ export function resolveNextStepDecisionRoute(
             requiredReviewTypes,
             baseMissingArtifacts: resultBase.missingArtifacts,
             basePresentArtifacts: coreArtifacts.present,
-            effects
+            effects,
+            preflight: lostPreflight ? null : preflight,
+            preflightPath,
+            readFailedReviews: () => toStrictDecompositionFailedReviewState(strictDecompositionGuardRead),
+            buildWipPreflightRefresh: (outputPath) => buildClassifyChangeCommand({
+                repoRoot, cliPrefix, taskId, taskMode, taskModePath, rulePackCommandPath, taskIntent: classifyTaskIntent,
+                preflightCommandPath: outputPath, includePlannedScope: false,
+                changedFiles: readNoPreflightCurrentSnapshot()?.changed_files
+            })
         });
         const strictDecompositionEffectRoute = buildPendingNextStepEffectRoute({
             customPreflightFlag,
@@ -4489,7 +4502,7 @@ export function resolveNextStepDecisionRoute(
     };
 
     // Native WIP suspension necessarily makes the old parent scope stale. An
-    // authenticated split decision owns continuation before any scope refresh.
+    // authenticated split decision owns continuation, including any refresh needed for its capture.
     const retainedSplit = getStrictDecompositionDecisionEvidence(repoRoot, taskId, '',
         strictDecompositionRequirement.taskSummary, strictDecompositionRequirement.taskProfile);
     if (retainedSplit.evidence_status === 'PASS' && retainedSplit.decision === 'split-required') {
@@ -5012,6 +5025,7 @@ export function resolveNextStepDecisionRoute(
     const reviewCycleGuardResolution = resolveNextStepGuardDecisionWithWorkflowConfigBoundary({
         readEvaluation: () => {
             const guardRead = readReviewCycleGuardEvaluation(repoRoot, eventsRoot, taskId);
+            strictDecompositionGuardRead = guardRead;
             lostCurrentResultReviewTypes = guardRead.lostCurrentResultReviewTypes ?? [];
             return guardRead;
         },

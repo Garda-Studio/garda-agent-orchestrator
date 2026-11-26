@@ -67,6 +67,7 @@ export const CLI_PATH_INPUT_POLICIES: Readonly<Record<string, CliPathInputPolicy
     '--disposition-artifact-path': workspaceContained('Reads or writes task-owned findings disposition evidence.'),
     '--doc-impact-path': workspaceContained('Reads task-owned documentation impact evidence.'),
     '--events-root': workspaceContained('Reads repository-owned task timelines.'),
+    '--estimated-changed-files': nonFilesystem('Planned changed-file count of a decomposition decision, not a filesystem path.'),
     '--fast-path-max-changed-lines': nonFilesystem('Numeric preflight threshold.'),
     '--fast-path-max-files': nonFilesystem('Numeric preflight threshold.'),
     '--focused-required-test-path': workspaceContained('Names a focused repository test target.'),

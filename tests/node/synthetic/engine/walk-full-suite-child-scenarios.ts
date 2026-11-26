@@ -108,7 +108,7 @@ function repairScenario(escapeChildScope = false, failParentValidation = false):
                         '--reason', 'A single bounded timeout repair obligation can be implemented and reviewed independently.',
                         '--scope-risk', 'Preserve the parent WIP and the sibling repair scope.',
                         ...(last.gate === 'shell-smoke-preflight' ? ['none'] : LANES).flatMap(lane => ['--expected-review-type', lane]),
-                        '--atomicity-constraint', 'One exact declared repair file.', '--repo-root', '.']);
+                        '--atomicity-constraint', 'One exact declared repair file.', '--estimated-changed-files', '4', '--repo-root', '.']);
                 } else if (last?.gate === 'completion-gate' && last.exitCode === 0 && !committed.has(currentTask)) {
                     runGit(root, ['add', CHILD_FILES[childIndex]]);
                     const code = await runHumanCommitCommand(['--operator-confirmed', 'yes', '--operator-confirmed-at-utc', new Date().toISOString(),

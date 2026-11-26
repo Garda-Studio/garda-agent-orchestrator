@@ -598,7 +598,9 @@ async function verifyConfiguredProjectChecks(projectRoot: string): Promise<void>
             .replace('<atomic|single-cycle|split-required>', 'single-cycle')
             .replace('<why this decomposition-enabled task is atomic, single-cycle, or must split>',
                 'One bounded purchase calculation and its direct regression execute together in the configured project checks.')
-            .replace('<constraint or none>', 'The purchase source and its direct acceptance test form one validation cycle.');
+            .replace('<constraint or none>', 'The purchase source and its direct acceptance test form one validation cycle.')
+            // The preflight changes the source and its acceptance test.
+            .replace('<planned changed-file count>', '2');
         const args = parseCommandChain(command)[0];
         assert.ok(args.includes('gate'), command);
         nativeCli(projectRoot, args.slice(args.indexOf('gate')));

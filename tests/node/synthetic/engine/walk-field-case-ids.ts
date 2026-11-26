@@ -1,3 +1,5 @@
+import { T212_FIELD_CASE_IDS } from './walk-decomposition-field-scenarios';
+
 /** Field cases for the defects of the 1.4.4 final review (case-r144-*, review-r144-freshness, fix144-review). */
 export const R144_FIELD_CASE_IDS = ['field-r144-lane-enable-keeps-passed-reviews', 'field-r144-lane-disable-keeps-passed-reviews',
     'field-r144-lane-enable-with-criteria-change',
@@ -25,4 +27,6 @@ export const FIELD_CASE_IDS = ['field-misleading-in-scope-refusal',
     // T-437: next-step's own task-test selection must progress while the live quality baseline is older than shipped.
     'field-t437-stale-quality-baseline-selection',
     // T-437: an agent mistake in a closeout evidence step on the unchanged reviewed tree is corrected by rerunning that step.
-    'field-t437-doc-impact-flag-mismatch', 'field-t437-unchanged-reclassification-keeps-reviews', ...R144_FIELD_CASE_IDS] as const;
+    'field-t437-doc-impact-flag-mismatch', 'field-t437-unchanged-reclassification-keeps-reviews', ...R144_FIELD_CASE_IDS,
+    // T-212: a decomposition decision is checked against the work, and an authenticated split gets its rows from Garda.
+    ...T212_FIELD_CASE_IDS] as const;

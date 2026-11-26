@@ -148,6 +148,8 @@ async function dispatchGate(gateName: string, gateArgv: string[]): Promise<void>
             return (await import('./gate-task-handlers')).handleRecordReviewCycleSplitDecision(gateArgv);
         case 'record-strict-decomposition-decision':
             return (await import('./gate-task-handlers')).handleRecordStrictDecompositionDecision(gateArgv);
+        case 'materialize-decomposition-children':
+            return (await import('./gate-task-handlers')).handleMaterializeDecompositionChildren(gateArgv);
         case 'list-split-required-wip':
             return (await import('./gate-task-handlers')).handleListSplitRequiredWip(gateArgv);
         case 'restore-split-required-wip':

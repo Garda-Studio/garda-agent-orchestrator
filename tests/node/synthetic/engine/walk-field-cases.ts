@@ -17,6 +17,7 @@ import { onlineSampleCloseoutScenario } from './walk-onlinesample-closeout-scena
 import { OP056_FIELD_CASE_IDS, T437_DOC_IMPACT_FLAG_MISMATCH_FIELD_CASE_ID, T437_STALE_BASELINE_FIELD_CASE_ID, T437_UNCHANGED_RECLASSIFICATION_FIELD_CASE_ID,
     closeoutEvidenceMistakeScenario, staleQualityBaselineSelectionScenario, workflowConfigDriftResolvedScenario } from './walk-dead-end-field-scenarios';
 import { r144FieldCase } from './walk-field-r144-scenarios';
+import { decompositionFieldScenario, T212_FIELD_CASE_IDS } from './walk-decomposition-field-scenarios';
 import { fillQualityAnswers, NODE_WALK_FIXTURE } from './walk-fixture';
 export { FIELD_CASE_IDS, R144_FIELD_CASE_IDS } from './walk-field-case-ids';
 
@@ -50,6 +51,7 @@ export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2)
     if (id === T437_STALE_BASELINE_FIELD_CASE_ID) return staleQualityBaselineSelectionScenario();
     if (id === T437_DOC_IMPACT_FLAG_MISMATCH_FIELD_CASE_ID || id === T437_UNCHANGED_RECLASSIFICATION_FIELD_CASE_ID) return closeoutEvidenceMistakeScenario(id);
     if ((OP056_FIELD_CASE_IDS as readonly string[]).includes(id)) return workflowConfigDriftResolvedScenario(id as typeof OP056_FIELD_CASE_IDS[number]);
+    if ((T212_FIELD_CASE_IDS as readonly string[]).includes(id)) return decompositionFieldScenario(id as typeof T212_FIELD_CASE_IDS[number]);
     if ((R144_FIELD_CASE_IDS as readonly string[]).includes(id)) return r144FieldCase(id as typeof R144_FIELD_CASE_IDS[number]);
     if (id === 'field-onlinesample-t022-1-closeout') return onlineSampleCloseoutScenario();
     if (id === 'field-onlinesample-t006-7-1-audit-only') return recordedFailureRecheckScenario();

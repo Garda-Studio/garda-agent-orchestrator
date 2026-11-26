@@ -64,6 +64,7 @@ import {
 } from './cli-helpers';
 import type { ParsedOptionsRecord } from './shared-command-utils';
 import { runGateCliHandler } from './gate-cli-handler';
+import { runMaterializeDecompositionChildrenCommand } from './gate-flows/task-mode/task-mode-decomposition-children-command';
 import {
     authorizeGroupedFollowUpPublication, recordCompletionBeforeGroupedPublication, reconcileSuccessfulCompletionFinalizationAsync
 } from './gate-flows/completion/completion-finalization';
@@ -262,6 +263,11 @@ export async function handleRecordStrictDecompositionDecision(gateArgv: string[]
         '--proposed-child-task-id': { key: 'proposedChildTaskIds', type: 'string[]' },
         '--proposed-child-task-ids': { key: 'proposedChildTaskIds', type: 'string[]' },
         '--work-package-contract-path': { key: 'workPackageContractPath', type: 'string' },
+        '--estimated-changed-files': { key: 'estimatedChangedFiles', type: 'string' },
+        '--plan-disposition': { key: 'planDispositions', type: 'string[]' },
+        '--plan-cap-revision': { key: 'planCapRevision', type: 'string' },
+        '--preflight-path': { key: 'preflightPath', type: 'string' },
+        '--events-root': { key: 'eventsRoot', type: 'string' },
         '--actor': { key: 'actor', type: 'string' },
         '--artifact-path': { key: 'artifactPath', type: 'string' },
         '--metrics-path': { key: 'metricsPath', type: 'string' },
@@ -269,6 +275,15 @@ export async function handleRecordStrictDecompositionDecision(gateArgv: string[]
         '--repo-root': { key: 'repoRoot', type: 'string' }
     };
     return runGateCliHandler(gateArgv, defs, runRecordStrictDecompositionDecisionCommand);
+}
+
+export async function handleMaterializeDecompositionChildren(gateArgv: string[]): Promise<void> {
+    const defs = {
+        '--task-id': { key: 'taskId', type: 'string' },
+        '--work-package-contract-path': { key: 'workPackageContractPath', type: 'string' },
+        '--repo-root': { key: 'repoRoot', type: 'string' }
+    };
+    return runGateCliHandler(gateArgv, defs, runMaterializeDecompositionChildrenCommand);
 }
 
 export async function handleRecordReviewCycleContinuation(gateArgv: string[]): Promise<void> {

@@ -21,9 +21,12 @@ function recordingEffects(kinds: string[]): NextStepEffectController {
     };
 }
 
-function routeFor(parentStatus: string, linkedChildren = true) {
+function routeFor(parentStatus: string, linkedChildren = true, implementationPreflight = false, prepareRepo?: (repoRoot: string) => void) {
     const repoRoot = makeTempRepo();
     seedStartedTask(repoRoot, TASK_ID);
+    prepareRepo?.(repoRoot);
+    // A parent preflight whose workspace cannot be shown clean: implementation WIP that the split must suspend.
+    if (implementationPreflight) writeJson(path.join(reviewsRoot(repoRoot), `${TASK_ID}-preflight.json`), { task_id: TASK_ID, changed_files: ['src/app.ts'] });
     const childIds = [`${TASK_ID}-1`, `${TASK_ID}-2`];
     writeJson(path.join(reviewsRoot(repoRoot), `${TASK_ID}-strict-decomposition-decision.json`), buildStrictDecompositionDecisionArtifact({
         taskId: TASK_ID, decision: 'split-required', taskProfile: 'strict', taskSummary: 'Seeded next-step task',
@@ -93,7 +96,13 @@ describe('gates/next-step strict decomposition after the split', () => {
     });
 
     it('still offers the guarded parent WIP capture before child links are published', () => {
-        const { kinds } = routeFor('IN_PROGRESS', false);
+        const { kinds } = routeFor('IN_PROGRESS', false, true);
         assert.ok(kinds.includes('suspend-strict-decomposition-wip'), JSON.stringify(kinds));
+    });
+
+    it('offers the materialize command without an effect when the split leaves no implementation WIP', () => {
+        const { route, kinds } = routeFor('IN_PROGRESS', false, false, initGitRepo);
+        assert.ok(!kinds.includes('suspend-strict-decomposition-wip'), JSON.stringify(kinds));
+        assert.ok(route && route.commands.some(entry => entry.command.includes('materialize-decomposition-children')), JSON.stringify(route));
     });
 });

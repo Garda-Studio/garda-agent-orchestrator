@@ -85,7 +85,7 @@ function parentScenario(findings: boolean, loseChild = false): WalkScenario {
                     '--reason', 'One focused status behavior binds source and test in this child.',
                     '--scope-risk', 'A small source and test contract with all strict reviews retained.',
                     ...(last.gate === 'shell-smoke-preflight' ? ['none'] : LANES).flatMap(lane => ['--expected-review-type', lane]),
-                    '--atomicity-constraint', 'Source and corresponding test are one behavior change.', '--repo-root', '.']);
+                    '--atomicity-constraint', 'Source and corresponding test are one behavior change.', '--estimated-changed-files', '4', '--repo-root', '.']);
             } else if (last?.gate === 'completion-gate' && last.exitCode === 0 && !committed.has(currentTask)) {
                 runGit(root, ['add', 'src/app.ts', 'tests/app.test.ts']);
                 const result = await runHumanCommitCommand(['--operator-confirmed', 'yes', '--operator-confirmed-at-utc', new Date().toISOString(),

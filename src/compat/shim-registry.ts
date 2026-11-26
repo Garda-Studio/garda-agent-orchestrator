@@ -10,6 +10,7 @@ const SHIMMED_GATE_NAME_VALUES = [
     'record-review-cycle-continuation',
     'record-review-cycle-split-decision',
     'record-strict-decomposition-decision',
+    'materialize-decomposition-children',
     'list-split-required-wip',
     'restore-split-required-wip',
     'retire-split-required-wip',

@@ -130,7 +130,8 @@ describe('generated runtime ownership in native Git scope', () => {
                         reason: 'One changed helper file; validate the same ownership invariant through native consumers.',
                         scopeRisk: 'Nested runtime-like user path must remain in review scope.',
                         expectedReviewTypes: ['code', 'test'],
-                        atomicityConstraints: ['One source file, no expanded scope or review waiver.']
+                        atomicityConstraints: ['One source file, no expanded scope or review waiver.'],
+                        estimatedChangedFiles: '1'
                     }).exitCode, 0);
                     const priorCwd = process.cwd();
                     try {

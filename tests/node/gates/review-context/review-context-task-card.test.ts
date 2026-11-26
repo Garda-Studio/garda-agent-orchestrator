@@ -49,6 +49,14 @@ describe('linked task acceptance material', () => {
         assert.equal(readReviewTaskCard(root, 'T-006-4-F1'), null);
     });
 
+    it('refuses a linked card that is not a regular file before reading it', t => {
+        const root = fixture(); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+        // A directory stands in for a FIFO or device, which Windows hosts cannot create: neither may be read.
+        fs.mkdirSync(path.join(root, 'docs', 'folder.md'));
+        fs.writeFileSync(path.join(root, 'TASK.md'), '[T-006-4-F1](docs/folder.md#t-006-4-f1)');
+        assert.throws(() => readReviewTaskCard(root, 'T-006-4-F1'), /non-regular/u);
+    });
+
     it('shares one task-card lookup within navigation without exposing its cached result', t => {
         const root = fixture(); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
         let one!: NextStepMeasurement, two!: NextStepMeasurement;

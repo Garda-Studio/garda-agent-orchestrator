@@ -961,7 +961,11 @@
           "field-r144-failed-task-local-compile-retry",
           "field-r144-criteria-change-double-context",
           "field-r144-criteria-change-double-context-operator-intent",
-          "field-r144-depth-change-double-context"
+          "field-r144-depth-change-double-context",
+          "field-t212-decomposition-estimate-exceeded",
+          "field-t212-materialized-decomposition-children",
+          "field-t014-2-decision-before-implementation",
+          "field-t212-late-split-materialize"
         ],
         "sweep": [
           "field-misleading-in-scope-refusal",
@@ -992,7 +996,11 @@
           "field-r144-failed-task-local-compile-retry",
           "field-r144-criteria-change-double-context",
           "field-r144-criteria-change-double-context-operator-intent",
-          "field-r144-depth-change-double-context"
+          "field-r144-depth-change-double-context",
+          "field-t212-decomposition-estimate-exceeded",
+          "field-t212-materialized-decomposition-children",
+          "field-t014-2-decision-before-implementation",
+          "field-t212-late-split-materialize"
         ]
       },
       "inventoryPattern": "^field-",
@@ -3074,6 +3082,19 @@
       "concept": [],
       "gates": [
         "record-strict-decomposition-decision"
+      ],
+      "checks": [
+        "navigator-oracle",
+        "route-coverage",
+        "contract-case-8"
+      ]
+    },
+    {
+      "id": "GATE.materialize-decomposition-children",
+      "statement": "The materialize-decomposition-children registry entry remains under the shared native route/integrity contract.",
+      "concept": [],
+      "gates": [
+        "materialize-decomposition-children"
       ],
       "checks": [
         "navigator-oracle",

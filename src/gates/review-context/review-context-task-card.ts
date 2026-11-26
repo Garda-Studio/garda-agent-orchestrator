@@ -40,8 +40,11 @@ function readReviewTaskCardUncached(repoRoot: string, taskId: string): ReviewTas
         || path.win32.isAbsolute(relative) || relative.includes(':') || relative.split(/[\\/]/u).includes('..'))
         throw new Error('Unsafe linked task card for ' + taskId);
     const file = path.resolve(repoRoot, relative);
-    if (!isPathRealpathInsideRoot(file, repoRoot) || readQualityArtifactStat(file).size > 256 * 1024)
-        throw new Error('Missing, external or oversized linked task card for ' + taskId);
+    // A linked card must be a regular file before any read, so a FIFO or device cannot block the reader.
+    const inside = isPathRealpathInsideRoot(file, repoRoot);
+    const stat = inside ? readQualityArtifactStat(file) : null;
+    if (!stat || !stat.isFile() || stat.size > 256 * 1024)
+        throw new Error('Missing, external, non-regular or oversized linked task card for ' + taskId);
     const bytes = readReviewValidationBytes(file).toString('utf8');
     const lines = bytes.split(/\r\n?|\n/u);
     const starts = lines.flatMap((line, index) => {

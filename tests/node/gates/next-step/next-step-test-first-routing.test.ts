@@ -272,7 +272,8 @@ function buildRecipeFixture(mode = 'failed', testPath = 'specifications/case', o
             taskSummary: 'Expected-red declared recipe',
             reason: 'The source readiness contract and its assertion form one indivisible behavior.',
             scopeRisk: 'One production source and one test; code and test review remain required.',
-            expectedReviewTypes: ['code', 'test'], atomicityConstraints: ['The behavior and regression must land together.'] });
+            expectedReviewTypes: ['code', 'test'], atomicityConstraints: ['The behavior and regression must land together.'],
+            estimatedChangedFiles: '4' });
         assert.equal(decision.exitCode, 0, decision.outputLines.join('\n'));
     }
     fs.appendFileSync(path.join(repoRoot, testPath), '\naffected test\n');

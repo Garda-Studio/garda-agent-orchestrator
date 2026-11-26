@@ -904,6 +904,7 @@ The examples below are selected invocations, rather than a second gate inventory
 | `record-review-cycle-continuation` | Operator-approved review-cycle continuation |
 | `record-review-cycle-split-decision` | Review-cycle split decision |
 | `record-strict-decomposition-decision` | Guarded decomposition decision |
+| `materialize-decomposition-children` | Child rows and parent provenance of an authenticated split |
 | `list-split-required-wip` | Split-required WIP inspection |
 | `restore-split-required-wip` | Split-required WIP restoration |
 | `retire-split-required-wip` | Split-required WIP retirement |

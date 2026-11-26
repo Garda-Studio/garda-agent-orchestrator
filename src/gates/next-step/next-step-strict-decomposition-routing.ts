@@ -1,4 +1,8 @@
+import * as path from 'node:path';
+
+import { joinOrchestratorPath, normalizePath } from '../shared/helpers';
 import {
+    findRecordedSplitDecisionViolation,
     getStrictDecompositionDecisionEvidence,
     type StrictDecompositionDecisionEvidenceResult
 } from '../task-mode/strict-decomposition-decision';
@@ -21,13 +25,15 @@ import {
     quoteCommandValue,
     toRepoDisplayPath
 } from './next-step-command-formatters';
+import { readReviewCycleGuardEvaluation } from './next-step-review-cycle-guard-evaluation';
 import {
-    getPreflightChangedFiles
-} from './next-step-doc-closeout-readiness';
-import {
-    getStringField
+    buildClassifyChangeCommand,
+    getStringField,
+    getTaskModePlannedChangedFiles
 } from './next-step-lifecycle-command-builders';
+import { collectStrictDecompositionNotesPlanSignals } from '../task-mode/strict-decomposition-plan';
 import {
+    inspectStrictDecompositionWipState,
     suspendStrictDecompositionWipIfRequired
 } from './next-step-strict-decomposition-wip';
 import {
@@ -42,6 +48,12 @@ import type {
 } from './next-step';
 import { isPlainRecord } from '../../core/records';
 import { isTaskQueueDecomposedStatus } from '../../core/task-queue/active-task-state';
+import {
+    assessStrictDecompositionRecheck,
+    readStrictDecompositionPreflightChangedFilesCount,
+    type StrictDecompositionFailedReviewState,
+    type StrictDecompositionRecheckTrigger
+} from '../task-mode/strict-decomposition-recheck';
 
 const STRICT_DECOMPOSITION_STRONG_RISK_TERMS = Object.freeze([
     'strict-decomposition',
@@ -91,6 +103,7 @@ const STRICT_DECOMPOSITION_BROAD_DOMAIN_THRESHOLD = 3;
 
 export interface StrictDecompositionDecisionRequirement {
     required: boolean;
+    decompositionEnabled?: boolean;
     taskSummary: string;
     taskProfile: string;
     taskDecompositionProvenance: string;
@@ -151,7 +164,7 @@ function getStrictDecompositionDecisionTaskSummary(
 }
 
 function isTaskDecompositionEnabled(
-    profileSummary: NextStepProfileSummary | null
+    profileSummary: Pick<NextStepProfileSummary, 'task_decomposition_enabled'> | null
 ): boolean {
     return profileSummary?.task_decomposition_enabled === true;
 }
@@ -187,9 +200,7 @@ function getCompanionScopeEffectivePreflightMetricNumber(
 }
 
 function getPreflightChangedFilesCount(preflight: Record<string, unknown> | null): number {
-    return getCompanionScopeEffectivePreflightMetricNumber(preflight, 'changed_files_count')
-        ?? getPreflightMetricNumber(preflight, 'changed_files_count')
-        ?? getPreflightChangedFiles(preflight).length;
+    return readStrictDecompositionPreflightChangedFilesCount(preflight) ?? 0;
 }
 
 function collectStrictDecompositionTaskRiskSignals(
@@ -222,6 +233,25 @@ function collectStrictDecompositionBroadTaskRiskSignals(
     const separatorCount = (text.match(/[;,]/g) || []).length;
     if (separatorCount >= 4) {
         signals.push('task_text:broad-enumerated-scope');
+    }
+    return signals;
+}
+
+/**
+ * Before implementation the preflight has no diff, so the planned files and the notes plan stand for the work.
+ * This lets next-step ask for the decision at the first preflight instead of after the code is written.
+ */
+function collectStrictDecompositionPlannedWorkSignals(
+    taskEntry: TaskQueueEntry | null,
+    taskMode: Record<string, unknown> | null,
+    preflight: Record<string, unknown> | null
+): string[] {
+    const signals = collectStrictDecompositionNotesPlanSignals(taskEntry?.notes);
+    if (preflight && getPreflightChangedFilesCount(preflight) === 0) {
+        const plannedFilesCount = new Set(getTaskModePlannedChangedFiles(taskMode)).size;
+        if (plannedFilesCount >= STRICT_DECOMPOSITION_CHANGED_FILE_THRESHOLD) {
+            signals.push(`planned_changed_files_count=${plannedFilesCount}`);
+        }
     }
     return signals;
 }
@@ -307,12 +337,7 @@ export function buildStrictDecompositionDecisionRequirement(params: {
     requiredReviewTypes: string[];
 }): StrictDecompositionDecisionRequirement {
     const taskSummary = getStrictDecompositionDecisionTaskSummary(params.taskId, params.taskEntry, params.taskMode);
-    const taskProfile = String(
-        params.profileSummary?.effective_profile
-        || params.profileSummary?.task_selected_profile
-        || params.taskEntry?.profile
-        || ''
-    ).trim().toLowerCase();
+    const taskProfile = getStrictDecompositionDecisionTaskProfile(params.taskEntry, params.profileSummary);
     const taskDecompositionProvenance = String(
         params.profileSummary?.task_decomposition_provenance || 'unavailable'
     );
@@ -327,7 +352,9 @@ export function buildStrictDecompositionDecisionRequirement(params: {
     }
 
     const strongTaskRiskSignals = collectStrictDecompositionTaskRiskSignals(params.taskEntry, params.taskMode);
+    const enabledRequirement = { taskSummary, taskProfile, taskDecompositionProvenance, decompositionEnabled: true };
     const broadTaskRiskSignals = collectStrictDecompositionBroadTaskRiskSignals(params.taskEntry, params.taskMode);
+    const plannedWorkSignals = collectStrictDecompositionPlannedWorkSignals(params.taskEntry, params.taskMode, params.preflight);
     const preflightRiskSignals = collectStrictDecompositionPreflightRiskSignals(params.preflight, params.requiredReviewTypes);
     if (
         hasTinyStrictDecompositionExemption(
@@ -335,26 +362,37 @@ export function buildStrictDecompositionDecisionRequirement(params: {
             params.taskMode,
             params.preflight,
             params.requiredReviewTypes,
-            [...strongTaskRiskSignals, ...broadTaskRiskSignals]
+            [...strongTaskRiskSignals, ...broadTaskRiskSignals, ...plannedWorkSignals]
         )
     ) {
-        return {
-            required: false,
-            taskSummary,
-            taskProfile,
-            taskDecompositionProvenance,
-            riskSignals: []
-        };
+        return { ...enabledRequirement, required: false, riskSignals: [] };
     }
 
-    const riskSignals = [...new Set([...strongTaskRiskSignals, ...broadTaskRiskSignals, ...preflightRiskSignals])].sort();
-    return {
-        required: riskSignals.length > 0,
-        taskSummary,
-        taskProfile,
-        taskDecompositionProvenance,
-        riskSignals
-    };
+    const riskSignals = [...new Set([...strongTaskRiskSignals, ...broadTaskRiskSignals, ...plannedWorkSignals,
+        ...preflightRiskSignals])].sort();
+    return { ...enabledRequirement, required: riskSignals.length > 0, riskSignals };
+}
+
+interface StrictDecompositionNavigationInputs {
+    preflightPath: string;
+    eventsRoot: string;
+    defaultPreflightPath: boolean;
+    defaultEventsRoot: boolean;
+}
+
+function toRepoRelativePath(repoRoot: string, absolutePath: string): string {
+    return normalizePath(path.relative(path.resolve(repoRoot), path.resolve(repoRoot, absolutePath)));
+}
+
+/** Repo-relative preflight path and events root of this navigation, and whether they are the defaults. */
+function resolveStrictDecompositionNavigationInputs(repoRoot: string, taskId: string, eventsRoot: string,
+    preflightPath: string | null | undefined): StrictDecompositionNavigationInputs {
+    const defaultPreflight = toRepoRelativePath(repoRoot, joinOrchestratorPath(repoRoot, path.join('runtime', 'reviews', `${taskId}-preflight.json`)));
+    const defaultEvents = toRepoRelativePath(repoRoot, joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events')));
+    const preflight = preflightPath ? toRepoRelativePath(repoRoot, preflightPath) : defaultPreflight;
+    const events = toRepoRelativePath(repoRoot, eventsRoot);
+    const same = (left: string, right: string) => (process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right);
+    return { preflightPath: preflight, eventsRoot: events, defaultPreflightPath: same(preflight, defaultPreflight), defaultEventsRoot: same(events, defaultEvents) };
 }
 
 function buildStrictDecompositionDecisionCommand(params: {
@@ -364,6 +402,8 @@ function buildStrictDecompositionDecisionCommand(params: {
     taskSummary: string;
     riskSignals: string[];
     requiredReviewTypes: string[];
+    estimatedChangedFiles?: string;
+    inputPaths?: StrictDecompositionNavigationInputs | null;
 }): string {
     const parts = [
         `${params.cliPrefix} gate record-strict-decomposition-decision`,
@@ -379,6 +419,10 @@ function buildStrictDecompositionDecisionCommand(params: {
         parts.push(`--expected-review-type ${quoteCommandValue(reviewType)}`);
     }
     parts.push(`--atomicity-constraint ${quoteCommandValue('<constraint or none>')}`);
+    parts.push(`--estimated-changed-files ${quoteCommandValue(params.estimatedChangedFiles ?? '<planned changed-file count>')}`);
+    // The decision reads its baseline from the same preflight and timeline as this navigation.
+    if (params.inputPaths && !params.inputPaths.defaultPreflightPath) parts.push(`--preflight-path ${quoteCommandValue(params.inputPaths.preflightPath)}`);
+    if (params.inputPaths && !params.inputPaths.defaultEventsRoot) parts.push(`--events-root ${quoteCommandValue(params.inputPaths.eventsRoot)}`);
     // The split-only --work-package-contract-path flag is explained in the reason: a bracketed optional
     // tail inside the command made a verbatim run fail with an unexpected positional argument.
     parts.push('--repo-root "."');
@@ -396,6 +440,91 @@ function buildStrictDecompositionEvidenceArtifactState(
     };
 }
 
+function getStrictDecompositionDecisionTaskProfile(
+    taskEntry: TaskQueueEntry | null,
+    profileSummary: Pick<NextStepProfileSummary, 'effective_profile' | 'task_selected_profile'> | null
+): string {
+    return String(profileSummary?.effective_profile || profileSummary?.task_selected_profile || taskEntry?.profile || '')
+        .trim().toLowerCase();
+}
+
+/**
+ * An authenticated split suspends the parent's own lifecycle: its quality checklist is not generated again, so the
+ * answers captured with the parent WIP are not replaced and the suspension stays verifiable.
+ */
+export function hasAuthenticatedStrictSplitDecision(
+    repoRoot: string,
+    taskId: string,
+    taskEntry: TaskQueueEntry | null,
+    taskMode: Record<string, unknown> | null,
+    profileSummary: Pick<NextStepProfileSummary, 'task_decomposition_enabled' | 'effective_profile' | 'task_selected_profile'> | null
+): boolean {
+    if (!isTaskDecompositionEnabled(profileSummary)) return false;
+    const evidence = getStrictDecompositionDecisionEvidence(repoRoot, taskId, '',
+        getStrictDecompositionDecisionTaskSummary(taskId, taskEntry, taskMode),
+        getStrictDecompositionDecisionTaskProfile(taskEntry, profileSummary));
+    return evidence.evidence_status === 'PASS' && evidence.decision === 'split-required'
+        && findRecordedSplitDecisionViolation(repoRoot, taskId, evidence) === null;
+}
+
+/** The failed-review counts of a review-cycle guard read, so next-step reuses the read it already made. */
+export function toStrictDecompositionFailedReviewState(
+    guardRead: Pick<ReturnType<typeof readReviewCycleGuardEvaluation>, 'evaluation'> | null
+): StrictDecompositionFailedReviewState | null {
+    return guardRead ? {
+        failedNonTestReviewCount: guardRead.evaluation.failed_non_test_review_count,
+        maxFailedNonTestReviews: guardRead.evaluation.max_failed_non_test_reviews
+    } : null;
+}
+
+export function readStrictDecompositionFailedReviewState(
+    repoRoot: string,
+    eventsRoot: string,
+    taskId: string
+): StrictDecompositionFailedReviewState {
+    return toStrictDecompositionFailedReviewState(readReviewCycleGuardEvaluation(repoRoot, eventsRoot, taskId))!;
+}
+
+function buildStrictDecompositionRedecisionRoute(
+    params: {
+        repoRoot: string;
+        taskId: string;
+        cliPrefix: string;
+        requirement: StrictDecompositionDecisionRequirement;
+        requiredReviewTypes: string[];
+        baseMissingArtifacts: NextStepArtifactState[];
+        basePresentArtifacts: NextStepArtifactState[];
+        inputPaths: StrictDecompositionNavigationInputs;
+    },
+    evidence: StrictDecompositionDecisionEvidenceResult,
+    artifactState: NextStepArtifactState,
+    recheck: StrictDecompositionRecheckTrigger
+): NextStepStrictDecompositionRoute {
+    const command = buildStrictDecompositionDecisionCommand({
+        cliPrefix: params.cliPrefix,
+        taskId: params.taskId,
+        taskProfile: params.requirement.taskProfile,
+        taskSummary: params.requirement.taskSummary,
+        riskSignals: [`recheck:${recheck.kind}`, ...params.requirement.riskSignals],
+        requiredReviewTypes: params.requiredReviewTypes,
+        estimatedChangedFiles: recheck.currentChangedFiles === null ? undefined : String(recheck.currentChangedFiles),
+        inputPaths: params.inputPaths
+    });
+    return {
+        status: 'BLOCKED',
+        nextGate: 'record-strict-decomposition-decision',
+        title: 'Re-decide decomposition: the recorded decision no longer matches the work.',
+        reason:
+            `The recorded ${formatNextStepInlineValue(evidence.decision || 'unknown')} decomposition decision no longer holds. ${recheck.detail} `
+            + 'Record the decision again before continuing. Choose split-required with --work-package-contract-path when the work no longer fits one review cycle; '
+            + 'otherwise record atomic or single-cycle with an --estimated-changed-files that covers the current scope. '
+            + 'A file cap from the task card or TASK.md notes still applies: a scope above a soft cap needs --plan-cap-revision with the justification, and a scope above a hard cap can only split.',
+        commands: [buildCommand('Re-record strict decomposition decision', command)],
+        missingArtifacts: params.baseMissingArtifacts,
+        presentArtifacts: [...params.basePresentArtifacts, artifactState]
+    };
+}
+
 export function resolveStrictDecompositionContinuationRoute(params: {
     repoRoot: string;
     eventsRoot: string;
@@ -407,7 +536,12 @@ export function resolveStrictDecompositionContinuationRoute(params: {
     baseMissingArtifacts: NextStepArtifactState[];
     basePresentArtifacts: NextStepArtifactState[];
     effects?: NextStepEffectController;
+    preflight?: Record<string, unknown> | null;
+    preflightPath?: string | null;
+    readFailedReviews?: () => StrictDecompositionFailedReviewState | null;
+    buildWipPreflightRefresh?: (outputPath: string) => string;
 }): NextStepStrictDecompositionRoute | null {
+    const inputPaths = resolveStrictDecompositionNavigationInputs(params.repoRoot, params.taskId, params.eventsRoot, params.preflightPath);
     const effects = params.effects ?? createNextStepEffectPlanner();
     const evidence = getStrictDecompositionDecisionEvidence(
         params.repoRoot,
@@ -417,6 +551,21 @@ export function resolveStrictDecompositionContinuationRoute(params: {
         params.requirement.taskProfile
     );
     const artifactState = buildStrictDecompositionEvidenceArtifactState(params.repoRoot, evidence);
+    const recheck = evidence.evidence_status === 'PASS' && evidence.decision !== 'split-required'
+        && params.requirement.decompositionEnabled === true
+        ? assessStrictDecompositionRecheck({
+            estimatedChangedFiles: evidence.estimated_changed_files,
+            planFileCap: evidence.plan_file_cap,
+            baseline: evidence.recheck_baseline,
+            currentChangedFiles: readStrictDecompositionPreflightChangedFilesCount(params.preflight ?? null),
+            readFailedReviews: params.readFailedReviews
+                ?? (() => readStrictDecompositionFailedReviewState(params.repoRoot, params.eventsRoot, params.taskId)),
+            navigationInputs: inputPaths
+        })
+        : null;
+    if (recheck) {
+        return buildStrictDecompositionRedecisionRoute({ ...params, inputPaths }, evidence, artifactState, recheck);
+    }
     if (!params.requirement.required && (
         evidence.evidence_status !== 'PASS'
         || evidence.decision !== 'split-required'
@@ -444,7 +593,8 @@ export function resolveStrictDecompositionContinuationRoute(params: {
                         taskProfile: params.requirement.taskProfile,
                         taskSummary: params.requirement.taskSummary,
                         riskSignals: params.requirement.riskSignals,
-                        requiredReviewTypes: params.requiredReviewTypes
+                        requiredReviewTypes: params.requiredReviewTypes,
+                        inputPaths
                     })
                 )
             ],
@@ -464,13 +614,38 @@ export function resolveStrictDecompositionContinuationRoute(params: {
     // Explicit child links protect child WIP regardless of an edited or legacy parent status.
     const parentHasLinkedChildren = hasExplicitLinkedChildTasks(params.taskEntries, params.taskId);
     const parentDecomposed = isTaskQueueDecomposedStatus(params.taskEntries.get(params.taskId)?.status ?? null);
-    const wipSuspension = parentHasLinkedChildren ? {
+    // Inspection plans a capture only while the parent may hold unsuspended WIP, so a split decided before
+    // implementation or a verified suspended parent reaches its split route (and its materialize command) directly.
+    // Parent edits made after a suspended capture get a guarded recapture that keeps the previous capture.
+    const wip = parentHasLinkedChildren ? null : inspectStrictDecompositionWipState({
+        repoRoot: params.repoRoot, taskId: params.taskId, evidence, preflightPath: params.preflightPath });
+    if (wip?.state === 'refresh-preflight') {
+        const outputPath = toRepoDisplayPath(params.repoRoot, wip.preflightPath);
+        const refresh = params.buildWipPreflightRefresh?.(outputPath) ?? buildClassifyChangeCommand({
+            repoRoot: params.repoRoot, cliPrefix: params.cliPrefix, taskId: params.taskId,
+            taskMode: null, taskModePath: null, taskIntent: params.requirement.taskSummary,
+            preflightCommandPath: outputPath, includePlannedScope: false
+        });
+        return {
+            status: 'BLOCKED',
+            nextGate: 'classify-change',
+            title: 'Refresh the parent preflight before strict WIP suspension.',
+            reason: 'The split requires a readable parent preflight to verify the scope before child links can be added.',
+            commands: [buildCommand('Refresh the parent preflight', refresh)],
+            presentArtifacts: [...params.basePresentArtifacts, artifactState]
+        };
+    }
+    const recapture = wip?.state === 'recapture';
+    const wipSuspension = !wip || wip.state === 'none' || wip.state === 'suspended' ? {
         status: 'NOT_REQUIRED', manifest_path: null, manifest_sha256: null, tracked_files: [], untracked_files: [], violations: []
     } as ReturnType<typeof suspendStrictDecompositionWipIfRequired> : effects.run({
-        kind: 'suspend-strict-decomposition-wip',
-        summary: `Capture and suspend ${params.taskId} strict-decomposition parent WIP`,
+        kind: recapture ? 'recapture-strict-decomposition-wip' : 'suspend-strict-decomposition-wip',
+        summary: recapture
+            ? `Capture and suspend ${params.taskId} parent edits made after its suspended capture, keeping that capture`
+            : `Capture and suspend ${params.taskId} strict-decomposition parent WIP`,
         input: {
             task_id: params.taskId,
+            preflight_path: toRepoDisplayPath(params.repoRoot, wip.preflightPath),
             decision_evidence_hash: evidence.evidence_hash,
             work_package_contract_sha256: evidence.work_package_contract_sha256,
             proposed_child_task_ids: evidence.proposed_child_task_ids
@@ -486,7 +661,9 @@ export function resolveStrictDecompositionContinuationRoute(params: {
         execute: () => suspendStrictDecompositionWipIfRequired({
             repoRoot: params.repoRoot,
             taskId: params.taskId,
-            evidence
+            evidence,
+            preflightPath: wip.preflightPath,
+            recapture
         })
     });
     const wipArtifactState = wipSuspension.manifest_path
@@ -529,6 +706,12 @@ export function resolveStrictDecompositionContinuationRoute(params: {
         const riskSignals = params.requirement.riskSignals.length > 0
             ? formatNextStepInlineList(params.requirement.riskSignals)
             : 'none (the authenticated split-required decision remains authoritative)';
+        // Only an untouched queue is materialized; partial hand edits keep their listed violations to repair.
+        const materializeCommand = splitRoutingState.linkedChildTaskIds.length === 0
+            && splitRoutingState.missingChildTaskIds.length === evidence.proposed_child_task_ids.length
+            ? buildCommand('Materialize decomposition child rows',
+                `${params.cliPrefix} gate materialize-decomposition-children --task-id ${quoteCommandValue(params.taskId)} --repo-root "."`)
+            : null;
         return {
             status: 'BLOCKED',
             nextGate: 'strict-decomposition-split-routing',
@@ -541,8 +724,9 @@ export function resolveStrictDecompositionContinuationRoute(params: {
                 `Preserved finding obligations: ${formatNextStepInlineList(evidence.finding_obligation_ids)}. ` +
                 `Linked child tasks: ${formatNextStepInlineList(splitRoutingState.linkedChildTaskIds)}. ` +
                 `Child routing is not ready: ${formatStrictDecompositionSplitRoutingViolations(splitRoutingState)}. ` +
-                `Create and link parent-derived ${evidence.child_task_profile || 'strict'} child task rows that match the decision artifact before continuing; later scope-budget or review-cycle split latches remain authoritative.`,
-            commands: [],
+                `Create and link parent-derived ${evidence.child_task_profile || 'strict'} child task rows that match the decision artifact before continuing; later scope-budget or review-cycle split latches remain authoritative.` +
+                (materializeCommand ? ' The materialize command adds them and the parent provenance note from the decision\'s work-package contract.' : ''),
+            commands: materializeCommand ? [materializeCommand] : [],
             missingArtifacts: [],
             presentArtifacts: [
                 ...params.basePresentArtifacts,

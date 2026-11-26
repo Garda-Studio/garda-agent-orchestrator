@@ -30,6 +30,7 @@ export const KNOWN_REVIEW_ARTIFACT_SUFFIXES: readonly string[] = Object.freeze([
     '-review-remediation-cycle.json',
     '-review-cycle-auto-split-prompt.md',
     '-strict-decomposition-decision.json',
+    '-decomposition-children.json',
     '-optional-skill-selection.json',
     '-dependency-review-context.json',
     '-performance-review-context.json',
