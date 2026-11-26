@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { handleCheckUpdate, handleUpdate } from '../../../src/cli/commands/update-command';
 import { runCheckUpdate } from '../../../src/lifecycle/check-update';
 import { runContractMigrations } from '../../../src/lifecycle/contract-migrations';
 import { runUpdate } from '../../../src/lifecycle/update';
@@ -260,6 +261,92 @@ test('a missing insertion point stops bundle sync before applying an available u
     assert.deepEqual(fs.readFileSync(path.join(w.bundleRoot, 'VERSION')), version);
     assert.equal(fs.existsSync(path.join(w.bundleRoot, 'README.md')), false);
     assert.equal(fs.existsSync(path.join(w.bundleRoot, 'runtime/bundle-backups')), false);
+});
+
+test('apply rechecks task state after source acquisition and before backing up the bundle', async t => {
+    const w = workspace(t);
+    const source = path.join(w.targetRoot, 'update-source');
+    fs.mkdirSync(source);
+    fs.writeFileSync(path.join(source, 'VERSION'), '9.9.9\n');
+    const apply = runCheckUpdate({
+        ...w, sourcePath: source, apply: true, noPrompt: true, trustOverride: true,
+        updateRunner() { assert.fail('Apply must refuse before invoking the lifecycle.'); }
+    });
+    writeTaskQueue(w.targetRoot, 'IN_REVIEW');
+    const before = snapshotWorkspace(w.targetRoot);
+    await assert.rejects(apply, finishTaskInstruction);
+    assert.deepEqual(snapshotWorkspace(w.targetRoot), before);
+});
+
+const finishTaskInstruction = /Finish task T-NEW \(or bring it to DONE \/ a terminal state\) on the current Garda version, then run update again[.]/u;
+
+function writeTaskQueue(targetRoot: string, status: 'IN_PROGRESS' | 'IN_REVIEW' | 'DONE'): void {
+    fs.writeFileSync(path.join(targetRoot, 'TASK.md'), [
+        '## Active Queue', '', '| ID | Status | Priority | Area | Title | Assignee | Updated | Profile | Notes |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+        `| T-NEW | ${status} | P1 | test | Review started | operator | 2026-11-26 | balanced | |`, ''
+    ].join('\n'));
+}
+
+function snapshotWorkspace(targetRoot: string): Map<string, Buffer | null> {
+    return new Map(fs.readdirSync(targetRoot, { recursive: true, withFileTypes: true }).map(entry => {
+        const entryPath = path.join(entry.parentPath, entry.name);
+        return [path.relative(targetRoot, entryPath), entry.isDirectory() ? null : fs.readFileSync(entryPath)];
+    }));
+}
+
+test('active task blocks direct, check-update and packed update without changing the project', async t => {
+    const w = workspace(t);
+    writeTaskQueue(w.targetRoot, 'IN_PROGRESS');
+    const before = snapshotWorkspace(w.targetRoot);
+    const args = ['--target-root', w.targetRoot, '--no-prompt'];
+    const packageJson = { name: 'garda-agent-orchestrator', version: '1.4.4' };
+
+    assert.throws(() => runUpdate(w), finishTaskInstruction);
+    await assert.rejects(() => handleCheckUpdate([...args, '--apply'], packageJson), finishTaskInstruction);
+    // A bad archive would fail acquisition if the packed update got past preflight.
+    const archive = path.join(w.targetRoot, 'missing-update.tgz');
+    await assert.rejects(() => handleUpdate([...args, '--package-spec', archive], packageJson), finishTaskInstruction);
+    assert.deepEqual(snapshotWorkspace(w.targetRoot), before);
+});
+
+test('unknown task discovery refuses direct and bundle updates without changing the project', async t => {
+    const w = workspace(t);
+    const queue = path.join(w.targetRoot, 'TASK.md');
+    const taskEvents = path.join(w.bundleRoot, 'runtime', 'task-events');
+    const apply = () => runCheckUpdate({ ...w, apply: true });
+    fs.rmSync(queue, { force: true });
+    fs.mkdirSync(queue);
+
+    const beforeQueueError = snapshotWorkspace(w.targetRoot);
+    const queueError = /Active task discovery is unknown.*TASK[.]md.*Restore readable, project-local task state/u;
+    assert.throws(() => runUpdate(w), queueError);
+    await assert.rejects(apply, queueError);
+    assert.deepEqual(snapshotWorkspace(w.targetRoot), beforeQueueError);
+
+    fs.rmdirSync(queue);
+    writeTaskQueue(w.targetRoot, 'DONE');
+    fs.writeFileSync(taskEvents, 'not a directory\n');
+    const beforeEventsError = snapshotWorkspace(w.targetRoot);
+    await assert.rejects(apply, /Active task discovery is unknown.*task-events/u);
+    assert.deepEqual(snapshotWorkspace(w.targetRoot), beforeEventsError);
+});
+
+test('an idle project with a finished task can sync and materialize an update', async t => {
+    const w = workspace(t);
+    writeTaskQueue(w.targetRoot, 'DONE');
+    const sourcePath = path.join(w.targetRoot, 'update-source');
+    fs.mkdirSync(sourcePath);
+    fs.writeFileSync(path.join(sourcePath, 'VERSION'), '9.9.9\n');
+
+    const result = await runCheckUpdate({
+        ...w, sourcePath, apply: true, noPrompt: true, trustOverride: true,
+        updateRunner: () => { assert.equal(update(w).materializationStatus, 'PASS'); }
+    });
+    assert.equal(result.updateApplied, true);
+    assert.equal(fs.readFileSync(path.join(w.bundleRoot, 'VERSION'), 'utf8').trim(), '9.9.9');
+    assert.match(fs.readFileSync(w.commands, 'utf8'), /Manual Validation Evidence Selector/u);
+    assert.match(fs.readFileSync(path.join(w.targetRoot, 'TASK.md'), 'utf8'), /T-NEW[^\n]*DONE/u);
 });
 
 test('inline and marked operator edits survive repeated refreshes without duplicating old sections', () => {

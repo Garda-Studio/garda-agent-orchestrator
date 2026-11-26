@@ -462,7 +462,9 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // 1.4.4 protected entry audit: 123 bounded files and 31 journal edges. Task-mode writes through
 // the review journal, timeline append and cadence publication share the task-event journal,
 // and the authenticated coherent-scope receipt and its rollback stay in Git-private state.
-const BOUNDED_MUTATION_SURFACE_SHA256 = 'cb249db077a161960c34f1f68b1281b02d2b73cb4afb931a64b30492c9810ebf';
+// The update guard adds a read-only preflight. Bundle apply checks it under the lifecycle lock
+// before starting the existing mutation journal. The 124-file surface retains the 31 writer edges.
+const BOUNDED_MUTATION_SURFACE_SHA256 = 'e87a82381dbd0ae382e380e284cd0d9f2eae1b2a8ef7f202d06af35ede1994fd';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',

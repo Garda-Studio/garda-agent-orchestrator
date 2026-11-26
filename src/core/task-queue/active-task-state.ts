@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { assertValidTaskId } from '../../gate-runtime/task-events-helpers';
-import { parseCanonicalActiveTaskQueue } from '../task-md-table';
+import { assertCanonicalActiveTaskQueueIntegrity, parseCanonicalActiveTaskQueue } from '../task-md-table';
 import { isPlainRecord } from '../records';
 import { readTaskQueueStatusToken } from './task-queue-status';
 
@@ -51,6 +51,7 @@ export interface RuntimeTaskState {
 export interface ResolveActiveTaskIdsOptions {
     includeAmbiguousRuntimeTasks?: boolean;
     includeStaleRuntimeActiveTasks?: boolean;
+    onDiscoveryError?: (error: unknown) => void;
 }
 
 const RUNTIME_RECOVERY_EVENTS = new Set([
@@ -68,7 +69,16 @@ function isRestoredRepairParent(event: Record<string, unknown>, taskId: string):
         && ['updated', 'already_synced'].includes(String(resume.outcome));
 }
 
-export function collectRuntimeTaskState(bundleRoot: string): RuntimeTaskState {
+function assertTaskStateFile(entryPath: string, entry: fs.Stats): void {
+    if (!entry.isFile() || entry.nlink > 1) {
+        throw new Error(`Task state is not a regular single-link file: ${entryPath}`);
+    }
+}
+
+export function collectRuntimeTaskState(
+    bundleRoot: string,
+    onDiscoveryError?: ResolveActiveTaskIdsOptions['onDiscoveryError']
+): RuntimeTaskState {
     const activeTaskIds = new Set<string>();
     const ambiguousTaskIds = new Set<string>();
     const terminalTaskIds = new Set<string>();
@@ -76,7 +86,24 @@ export function collectRuntimeTaskState(bundleRoot: string): RuntimeTaskState {
     const taskEventsDir = path.join(bundleRoot, 'runtime', 'task-events');
 
     try {
-        for (const entry of fs.readdirSync(taskEventsDir)) {
+        let entries: string[];
+        if (onDiscoveryError) {
+            let hasTaskEventsDir = true;
+            for (const directory of [bundleRoot, path.dirname(taskEventsDir), taskEventsDir]) {
+                const stat = fs.lstatSync(directory, { throwIfNoEntry: false });
+                if (!stat) {
+                    hasTaskEventsDir = false;
+                    break;
+                }
+                if (!stat.isDirectory()) {
+                    throw new Error(`Task state path is not a local directory: ${directory}`);
+                }
+            }
+            entries = hasTaskEventsDir ? fs.readdirSync(taskEventsDir) : [];
+        } else {
+            entries = fs.readdirSync(taskEventsDir);
+        }
+        for (const entry of entries) {
             if (!entry.endsWith('.jsonl') || entry === 'all-tasks.jsonl') {
                 continue;
             }
@@ -93,9 +120,12 @@ export function collectRuntimeTaskState(bundleRoot: string): RuntimeTaskState {
             let content: string;
             let timelineMtimeMs = 0;
             try {
-                timelineMtimeMs = fs.statSync(timelinePath).mtimeMs;
+                const stat = onDiscoveryError ? fs.lstatSync(timelinePath) : fs.statSync(timelinePath);
+                if (onDiscoveryError) assertTaskStateFile(timelinePath, stat);
+                timelineMtimeMs = stat.mtimeMs;
                 content = fs.readFileSync(timelinePath, 'utf8');
-            } catch {
+            } catch (error) {
+                onDiscoveryError?.(error);
                 activeTaskIds.add(taskId);
                 continue;
             }
@@ -114,6 +144,10 @@ export function collectRuntimeTaskState(bundleRoot: string): RuntimeTaskState {
                 }
                 try {
                     const parsed = JSON.parse(line) as Record<string, unknown>;
+                    if (onDiscoveryError && (!isPlainRecord(parsed)
+                        || typeof parsed.event_type !== 'string' || !parsed.event_type.trim())) {
+                        throw new Error('Missing or invalid event type.');
+                    }
                     const eventType = String(parsed.event_type || '').trim().toUpperCase();
                     if (eventType) {
                         hasLifecycleEvidence = true;
@@ -140,7 +174,8 @@ export function collectRuntimeTaskState(bundleRoot: string): RuntimeTaskState {
                             latestTerminalSequence = latestEventSequence;
                         }
                     }
-                } catch {
+                } catch (error) {
+                    onDiscoveryError?.(new Error(`Cannot parse task events in ${timelinePath}`, { cause: error }));
                     parseFailed = true;
                     break;
                 }
@@ -164,8 +199,8 @@ export function collectRuntimeTaskState(bundleRoot: string): RuntimeTaskState {
                 ambiguousTaskIds.add(taskId);
             }
         }
-    } catch {
-        // best-effort runtime fallback only
+    } catch (error) {
+        onDiscoveryError?.(error);
     }
 
     return {
@@ -183,6 +218,7 @@ export function resolveActiveTaskIds(
     options: ResolveActiveTaskIdsOptions = {}
 ): Set<string> {
     const activeTaskIds = new Set<string>();
+    const { onDiscoveryError } = options;
     const includeAmbiguousRuntimeTasks = options.includeAmbiguousRuntimeTasks ?? true;
     const includeStaleRuntimeActiveTasks = options.includeStaleRuntimeActiveTasks ?? true;
     for (const explicitTaskId of explicitTaskIds || []) {
@@ -193,7 +229,7 @@ export function resolveActiveTaskIds(
         }
     }
 
-    const runtimeTaskState = collectRuntimeTaskState(bundleRoot);
+    const runtimeTaskState = collectRuntimeTaskState(bundleRoot, onDiscoveryError);
     const mergeRuntimeTaskIds = (includeAmbiguous: boolean): void => {
         for (const taskId of runtimeTaskState.activeTaskIds) {
             if (!includeStaleRuntimeActiveTasks && runtimeTaskState.staleRuntimeActiveTaskIds.has(taskId)) {
@@ -211,28 +247,47 @@ export function resolveActiveTaskIds(
     mergeRuntimeTaskIds(false);
 
     const taskPath = path.join(targetRoot, TASK_QUEUE_FILENAME);
-    if (!fs.existsSync(taskPath)) {
-        mergeRuntimeTaskIds(includeAmbiguousRuntimeTasks);
-        return activeTaskIds;
-    }
-
-    let content: string;
+    let content: string | undefined;
     try {
-        content = fs.readFileSync(taskPath, 'utf8');
-    } catch {
+        if (onDiscoveryError) {
+            const stat = fs.lstatSync(taskPath, { throwIfNoEntry: false });
+            if (stat) {
+                assertTaskStateFile(taskPath, stat);
+                content = fs.readFileSync(taskPath, 'utf8');
+            }
+        } else if (fs.existsSync(taskPath)) {
+            content = fs.readFileSync(taskPath, 'utf8');
+        }
+    } catch (error) {
+        onDiscoveryError?.(error);
+    }
+    if (content === undefined) {
         mergeRuntimeTaskIds(includeAmbiguousRuntimeTasks);
         return activeTaskIds;
     }
 
+    const queue = parseCanonicalActiveTaskQueue(content);
+    if (onDiscoveryError) {
+        try {
+            if (!queue.found) throw new Error(`${taskPath}: ${queue.unavailableReason}`);
+            assertCanonicalActiveTaskQueueIntegrity(queue);
+        } catch (error) {
+            onDiscoveryError(error);
+        }
+    }
     const taskMdActiveTaskIds = new Set<string>();
-    for (const row of parseCanonicalActiveTaskQueue(content).rows) {
+    for (const row of queue.rows) {
         let taskId: string;
         try {
             taskId = assertValidTaskId(row.taskId);
-        } catch {
+        } catch (error) {
+            onDiscoveryError?.(error);
             continue;
         }
 
+        if (onDiscoveryError && !readTaskQueueStatusToken(row.status)) {
+            onDiscoveryError(new Error(`Unrecognized task status for ${taskId} in ${taskPath}`));
+        }
         if (isTaskQueueActiveStatus(row.status)) {
             taskMdActiveTaskIds.add(taskId);
         }

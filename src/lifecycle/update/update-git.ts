@@ -21,6 +21,7 @@ import {
 } from './update-diagnostics';
 import { registerTempRoot } from '../../cli/signal-handler';
 import { assertUpdateApplyAllowedInSwitchMode } from './update-off-mode';
+import { assertNoActiveTasksBeforeUpdateApply } from './active-task-preflight';
 import {
     assertGitUpdateTransport,
     createIsolatedGitEnvironment,
@@ -211,6 +212,7 @@ export async function runUpdateFromGit(options: RunUpdateFromGitOptions) {
         dryRun,
         commandName: 'update git'
     });
+    if (!checkOnly && !dryRun) assertNoActiveTasksBeforeUpdateApply(targetRoot);
 
     const gitSource = await cloneGitUpdateSource(cloneRepoUrl, normalizedBranch);
     let gitCommitSha: string;

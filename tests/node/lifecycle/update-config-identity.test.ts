@@ -9,10 +9,14 @@ import { isDeepStrictEqual } from 'node:util';
 import { parseCommandChain } from '../../../src/core/command-line';
 import '../isolate-compile-cache';
 import { mergeWorkflowConfigWithTemplate, resolveWorkflowConfigTemplateDefaults } from '../../../src/core/workflow-config';
+import { mergeConfig } from '../../../src/core/config-merge';
 import { PROJECT_MEMORY_REQUIRED_FILE_NAMES } from '../../../src/core/project-memory';
 import { UNCONFIGURED_COMPILE_GATE_COMMAND } from '../../../src/core/constants';
-import { parseCanonicalActiveTaskQueue } from '../../../src/core/task-md-table';
+import { formatActiveTaskQueueTable, parseCanonicalActiveTaskQueue } from '../../../src/core/task-md-table';
+import { migrateLegacyManagedPathRegexes } from '../../../src/policy/default-path-regexes';
 import { runUpdate } from '../../../src/lifecycle/update';
+import { executeUpdatePipelineStages } from '../../../src/lifecycle/update/update-execution';
+import { resolveUpdateSources } from '../../../src/lifecycle/update/update-source';
 import { runContractMigrations } from '../../../src/lifecycle/contract-migrations';
 import { formatManifestResult, formatVerifyResult, runVerify, validateManifest } from '../../../src/validators';
 import { writeProtectedControlPlaneManifest } from '../../../src/gates/shared/helpers';
@@ -87,7 +91,11 @@ function enterFixtureTask(projectRoot: string): void {
     refreshNativeTaskStartup(projectRoot);
 }
 
-function createActiveUpdateWorkspace(serialize: (value: unknown) => string, scenario?: ProjectSetupScenario) {
+function createActiveUpdateWorkspace(
+    serialize: (value: unknown) => string,
+    scenario?: ProjectSetupScenario,
+    enterTask = !scenario?.deferTaskEntry
+) {
     const sourceRoot = findRepoRoot();
     const installSource = scenario?.sourceRoot || sourceRoot;
     const { projectRoot, bundleRoot } = setupTestWorkspace(installSource);
@@ -189,7 +197,7 @@ function createActiveUpdateWorkspace(serialize: (value: unknown) => string, scen
         runGit(projectRoot, ['add', '.']);
         runGit(projectRoot, ['-c', 'core.hooksPath=', 'commit', '-m', 'test: materialized update baseline']);
 
-        if (!scenario?.deferTaskEntry) enterFixtureTask(projectRoot);
+        if (enterTask) enterFixtureTask(projectRoot);
         return { projectRoot, bundleRoot, configPath, updateOptions };
     } catch (error) {
         fs.rmSync(projectRoot, { recursive: true, force: true });
@@ -197,7 +205,27 @@ function createActiveUpdateWorkspace(serialize: (value: unknown) => string, scen
     }
 }
 
-describe('real update preserves the active task configuration identity', () => {
+function exerciseConfigMigration(fixture: ReturnType<typeof createActiveUpdateWorkspace>) {
+    assert.throws(() => runUpdate(fixture.updateOptions), new RegExp(`Finish task ${TASK_ID} .*current Garda version`, 'u'));
+    const { targetRoot, bundleRoot, initAnswersPath, ...runners } = fixture.updateOptions;
+    assert.ok(initAnswersPath);
+    // Test migration and task identity at the materialization layer after verifying update refusal.
+    return executeUpdatePipelineStages({
+        normalizedTarget: targetRoot,
+        bundleRoot,
+        dryRun: false,
+        skipVerify: false,
+        skipManifestValidation: false,
+        lifecycleLockAlreadyHeld: false,
+        sources: resolveUpdateSources(targetRoot, initAnswersPath, bundleRoot),
+        runners,
+        rollbackSnapshotCreated: false,
+        rollbackSnapshotPath: '',
+        rollbackRecords: []
+    });
+}
+
+describe('workflow config materialization preserves task configuration identity', () => {
     it('finalizes ordinary agent onboarding without replacing active configured commands', () => {
         const fixture = createActiveUpdateWorkspace(value => JSON.stringify(value, null, 2) + '\n');
         try {
@@ -229,7 +257,7 @@ describe('real update preserves the active task configuration identity', () => {
         } finally { fs.rmSync(fixture.projectRoot, { recursive: true, force: true }); }
     });
 
-    it('continues an active task when update materializes a previously absent default', () => {
+    it('preserves task admission when materializing a previously absent default', () => {
         const fixture = createActiveUpdateWorkspace((value) => {
             const config = value as Record<string, unknown>;
             delete config.task_test_selection;
@@ -241,7 +269,7 @@ describe('real update preserves the active task configuration identity', () => {
             const workPath = path.join(fixture.projectRoot, 'src', 'app.js');
             const work = 'module.exports = { enabled: true };\n';
             fs.writeFileSync(workPath, work);
-            const update = runUpdate(fixture.updateOptions);
+            const update = exerciseConfigMigration(fixture);
             assert.equal(update.materializationStatus, 'PASS');
             assert.equal(update.verifyStatus, 'PASS');
             assert.equal(fs.readFileSync(workPath, 'utf8'), work);
@@ -277,7 +305,7 @@ describe('real update preserves the active task configuration identity', () => {
             fs.writeFileSync(auditPath, records.join('\n') + '\n');
             assert.notEqual(readNextStep(fixture.projectRoot).next_gate, 'classify-change', 'edited migration provenance must fail closed');
             fs.writeFileSync(auditPath, audit);
-            const repeat = runUpdate(fixture.updateOptions);
+            const repeat = exerciseConfigMigration(fixture);
             assert.equal(repeat.materializationStatus, 'PASS');
             assert.deepEqual(fs.readFileSync(fixture.configPath), migratedConfig);
             assert.deepEqual(fs.readFileSync(auditPath), audit);
@@ -292,7 +320,7 @@ describe('real update preserves the active task configuration identity', () => {
         compact: (value: unknown) => JSON.stringify(value),
         pretty: (value: unknown) => JSON.stringify(value, null, 4) + '\r\n'
     })) {
-        it(`resumes native next-step after an unchanged ${format} update and rejects manual byte edits`, () => {
+        it(`resumes native next-step after materialization preserves ${format} config and rejects manual byte edits`, () => {
             const fixture = createActiveUpdateWorkspace(serialize);
             try {
                 const originalConfig = fs.readFileSync(fixture.configPath);
@@ -300,12 +328,12 @@ describe('real update preserves the active task configuration identity', () => {
                 const originalMode = fs.readFileSync(modePath);
                 assert.equal(readNextStep(fixture.projectRoot).next_gate, 'classify-change');
 
-                const update = runUpdate(fixture.updateOptions);
+                const update = exerciseConfigMigration(fixture);
 
                 assert.equal(update.materializationStatus, 'PASS');
                 assert.equal(update.contractMigrationStatus, 'PASS');
                 assert.equal(update.verifyStatus, 'PASS');
-                assert.equal(update.manifestValidationStatus, 'PASS');
+                assert.equal(update.manifestStatus, 'PASS');
                 assert.deepEqual(fs.readFileSync(fixture.configPath), originalConfig);
                 assert.deepEqual(fs.readFileSync(modePath), originalMode);
                 const resume = readNextStep(fixture.projectRoot);
@@ -487,7 +515,8 @@ function captureProjectContinuity(projectRoot: string) {
         // Round 4 F3 intentionally compacts legacy padding on the next queue write.
         // Compare every cell verbatim after delimiter padding, preserving values and inner whitespace.
         queueRows: queue.rows.map(row => row.cells.map(cell => cell.trimmed)), operatorNotes,
-        mode: fs.readFileSync(modePath), timeline: fs.readFileSync(timelinePath),
+        mode: fs.existsSync(modePath) ? fs.readFileSync(modePath) : null,
+        timeline: fs.existsSync(timelinePath) ? fs.readFileSync(timelinePath) : null,
         head: runGit(projectRoot, ['rev-parse', 'HEAD']).stdout,
         staged: runGit(projectRoot, ['diff', '--cached', '--binary', '--', 'units/order.widget', 'checks/order.case']).stdout,
         unstaged: runGit(projectRoot, ['diff', '--binary', '--', 'units/order.widget', 'checks/order.case']).stdout };
@@ -496,8 +525,9 @@ function captureProjectContinuity(projectRoot: string) {
 function assertProjectContinuity(projectRoot: string, before: ReturnType<typeof captureProjectContinuity>): void {
     const after = captureProjectContinuity(projectRoot);
     for (const file of before.files) assert.deepEqual(fs.readFileSync(path.join(projectRoot, file.path)), file.bytes, file.path);
-    assert.deepEqual(after.mode, before.mode, 'An ordinary update must not replace the active task entry.');
-    assert.deepEqual(after.timeline.subarray(0, before.timeline.length), before.timeline);
+    assert.deepEqual(after.mode, before.mode, 'Preserve the task entry state.');
+    assert.deepEqual(before.timeline && after.timeline
+        ? after.timeline.subarray(0, before.timeline.length) : after.timeline, before.timeline);
     assert.equal(after.head, before.head);
     assert.equal(after.staged, before.staged);
     assert.equal(after.unstaged, before.unstaged);
@@ -641,10 +671,10 @@ describe('ordinary agent command and role completion', () => {
         } finally { fs.rmSync(fixture.projectRoot, { recursive: true, force: true }); }
     });
 
-    it('completes bindings after ordinary update of the pinned older runtime without losing active work', async context => {
+    it('updates the idle pinned older runtime, preserves local work and completes bindings', async context => {
         const previous = extractPinnedPreviousRuntime();
         context.after(() => fs.rmSync(previous.temporaryRoot, { recursive: true, force: true }));
-        const fixture = createActiveUpdateWorkspace(JSON.stringify, projectSetupScenario(previous.sourceRoot, false));
+        const fixture = createActiveUpdateWorkspace(JSON.stringify, projectSetupScenario(previous.sourceRoot, false), false);
         try {
             const runtimeManifestPath = path.join(fixture.bundleRoot, 'dist/publish-runtime-manifest.json');
             const previousRuntime = fs.readFileSync(runtimeManifestPath);
@@ -655,25 +685,42 @@ describe('ordinary agent command and role completion', () => {
             assert.equal(originalConfig.project_validation, undefined);
             writeProjectMemoryFromInstructions(fixture.projectRoot);
             writeProjectWorkInProgress(fixture.projectRoot);
-            const beforeUpdate = captureProjectContinuity(fixture.projectRoot);
+            const taskQueuePath = path.join(fixture.projectRoot, 'TASK.md');
+            fs.writeFileSync(taskQueuePath, formatActiveTaskQueueTable(fs.readFileSync(taskQueuePath, 'utf8')));
+            const expectedAfterUpdate = captureProjectContinuity(fixture.projectRoot);
+            const paths = expectedAfterUpdate.files.find(file => file.path.endsWith('/paths.json'));
+            assert.ok(paths);
+            const defaults = JSON.parse(fs.readFileSync(path.join(findRepoRoot(), 'template/config/paths.json'), 'utf8'));
+            const migratedPaths = mergeConfig(defaults, JSON.parse(paths.bytes.toString('utf8')));
+            migrateLegacyManagedPathRegexes(migratedPaths, defaults);
+            paths.bytes = Buffer.from(JSON.stringify(migratedPaths, null, 2));
+
             const update = updateProjectFromCurrentSource(fixture.projectRoot);
             assert.equal(update.updateApplied, true);
             assert.notDeepEqual(fs.readFileSync(runtimeManifestPath), previousRuntime);
             assert.deepEqual(fs.readFileSync(runtimeManifestPath),
                 fs.readFileSync(path.join(findRepoRoot(), 'dist/publish-runtime-manifest.json')));
-            assertProjectContinuity(fixture.projectRoot, beforeUpdate);
+            assertProjectContinuity(fixture.projectRoot, expectedAfterUpdate);
             completeAgentProjectSetup(fixture.projectRoot, 'updated');
             const configured = JSON.parse(fs.readFileSync(fixture.configPath, 'utf8'));
             assert.equal(configured.compile_gate.command, originalConfig.compile_gate.command);
             assert.equal(configured.full_suite_validation.command, originalConfig.full_suite_validation.command);
             assert.ok(configured.project_validation);
-            await verifyConfiguredProjectChecks(fixture.projectRoot);
-            assertProjectContinuity(fixture.projectRoot, beforeUpdate);
-            const beforeRepeat = captureProjectContinuity(fixture.projectRoot);
+            // Agent init rewrites the confirmed ordinary-doc paths with the JSON writer's final newline.
+            paths.bytes = Buffer.from(JSON.stringify(migratedPaths, null, 2) + '\n');
+            assertProjectContinuity(fixture.projectRoot, expectedAfterUpdate);
             const completedBindings = fs.readFileSync(fixture.configPath);
             updateProjectFromCurrentSource(fixture.projectRoot);
             assert.deepEqual(fs.readFileSync(fixture.configPath), completedBindings);
-            assertProjectContinuity(fixture.projectRoot, beforeRepeat);
+            assertProjectContinuity(fixture.projectRoot, expectedAfterUpdate);
+
+            // Start a new task from the setup baseline, then prove it can validate the preserved changes.
+            runGit(fixture.projectRoot, ['restore', '--staged', '--worktree', '--', 'units/order.widget', 'checks/order.case']);
+            enterFixtureTask(fixture.projectRoot);
+            writeProjectWorkInProgress(fixture.projectRoot);
+            const beforeChecks = captureProjectContinuity(fixture.projectRoot);
+            await verifyConfiguredProjectChecks(fixture.projectRoot);
+            assertProjectContinuity(fixture.projectRoot, beforeChecks);
         } finally { fs.rmSync(fixture.projectRoot, { recursive: true, force: true }); }
     });
 });

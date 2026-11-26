@@ -9,6 +9,7 @@ import {
     removeBoundContainedPath
 } from '../../core/contained-filesystem';
 import { PUBLIC_BUNDLE_ASSETS, RETIRED_PUBLIC_BUNDLE_ASSETS } from '../../core/public-bundle-assets';
+import { assertNoActiveTasksBeforeUpdateApply } from '../../lifecycle/update/active-task-preflight';
 import {
     isPathInsideRoot,
     isPathRealpathInsideRoot
@@ -231,6 +232,11 @@ export function deployFreshBundle(sourceRoot: string, destinationPath: string): 
 export function syncBundleItems(sourceRoot: string, destinationPath: string): void {
     if (fs.existsSync(destinationPath) && !fs.lstatSync(destinationPath).isDirectory()) {
         throw new Error(`Bundle path exists and is not a directory: ${destinationPath}`);
+    }
+    // The lifecycle lock creates runtime/ even for a first install. Only a deployed bundle is being replaced.
+    if ([...DEPLOY_ITEMS, ...COMPILED_RUNTIME_DEPLOY_CANDIDATES, 'live'].some(item =>
+        fs.existsSync(path.join(destinationPath, item)))) {
+        assertNoActiveTasksBeforeUpdateApply(path.dirname(destinationPath), destinationPath);
     }
     fs.mkdirSync(destinationPath, { recursive: true });
     for (const relativePath of DEPLOY_ITEMS) {

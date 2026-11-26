@@ -32,6 +32,7 @@ import {
     writeUpdateSentinel
 } from '../common';
 import { getUpdateRollbackItems } from '../update/update';
+import { assertNoActiveTasksBeforeUpdateApply } from '../update/active-task-preflight';
 import { acquireUpdateSource, DEFAULT_PACKAGE_NAME } from '../check-update';
 import { validatePathSourceTrust } from '../update/update-trust';
 import { formatManifestResult, validateManifest } from '../../validators/validate-manifest';
@@ -346,6 +347,14 @@ async function runRollbackToVersionUnjournaled(options: RunRollbackToVersionOpti
     const DEFERRED_VERSION_ITEM = 'VERSION';
     const previewAffectedItems: string[] = [];
 
+    if (!dryRun && compareVersionStrings(currentVersion, targetVersion) < 0) {
+        try {
+            assertNoActiveTasksBeforeUpdateApply(normalizedTarget, deployedBundleRoot);
+        } catch (error) {
+            sourceCleanup();
+            throw error;
+        }
+    }
     try {
         const selectedSyncItems = !dryRun
             ? preflightVersionRollbackPlan(normalizedTarget, deployedBundleRoot, sourceRoot, bundleSyncBackupPath)
@@ -790,9 +799,15 @@ function runSnapshotRollbackUnjournaled(options: RunSnapshotRollbackOptions) {
 }
 
 export async function runRollbackToVersion(options: RunRollbackToVersionOptions) {
-    validateTargetRoot(options.targetRoot, options.bundleRoot);
+    const targetRoot = validateTargetRoot(options.targetRoot, options.bundleRoot);
     if (options.dryRun) {
         return runRollbackToVersionUnjournaled(options);
+    }
+    const deployedBundleRoot = path.join(targetRoot, resolveBundleName());
+    const currentVersion = readVersionOrFallback(path.join(deployedBundleRoot, 'VERSION'));
+    // A request for a newer version applies an upgrade. Snapshot and downgrade recovery remain available.
+    if (compareVersionStrings(currentVersion, options.targetVersion) < 0) {
+        assertNoActiveTasksBeforeUpdateApply(targetRoot, deployedBundleRoot);
     }
     return withLifecycleRuntimeMutationGenerationAsync(
         options.bundleRoot,

@@ -3,6 +3,7 @@ import { resolveBundleName } from '../../core/constants';
 import { pathExists } from '../../core/filesystem';
 import { getTimestamp, validateTargetRoot } from '../common';
 import { assertUpdateApplyAllowedInSwitchMode } from '../update/update-off-mode';
+import { assertNoActiveTasksBeforeUpdateApply } from '../update/active-task-preflight';
 import {
     applyAvailableUpdate,
     applyUpdateAvailabilitySnapshot,
@@ -53,6 +54,7 @@ export async function runCheckUpdate(options: CheckUpdateOptions): Promise<Check
         dryRun,
         commandName: 'update apply'
     });
+    if (apply && !dryRun) assertNoActiveTasksBeforeUpdateApply(normalizedTarget, deployedBundleRoot);
 
     const currentVersion = readCurrentBundleVersionOrThrow(deployedBundleRoot);
 

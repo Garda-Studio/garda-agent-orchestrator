@@ -101,7 +101,7 @@ function seedPrimaryInitializedWorkspace(projectRoot: string, bundleRoot: string
     compileGateCommand?: string;
     agentInitComplete?: boolean;
 } = {}) {
-    fs.writeFileSync(path.join(projectRoot, 'TASK.md'), '# TASK.md\n', 'utf8');
+    fs.copyFileSync(path.join(bundleRoot, 'template', 'TASK.md'), path.join(projectRoot, 'TASK.md'));
     fs.writeFileSync(path.join(bundleRoot, 'live', 'USAGE.md'), '# Usage\n', 'utf8');
     fs.mkdirSync(path.join(bundleRoot, 'live', 'docs', 'agent-rules'), { recursive: true });
     fs.writeFileSync(
@@ -143,7 +143,7 @@ function seedPrimaryInitializedWorkspaceWithoutAgentInitState(
     bundleRoot: string,
     options: { compileGateCommand?: string } = {}
 ) {
-    fs.writeFileSync(path.join(projectRoot, 'TASK.md'), '# TASK.md\n', 'utf8');
+    fs.copyFileSync(path.join(bundleRoot, 'template', 'TASK.md'), path.join(projectRoot, 'TASK.md'));
     fs.writeFileSync(path.join(bundleRoot, 'live', 'USAGE.md'), '# Usage\n', 'utf8');
     fs.mkdirSync(path.join(bundleRoot, 'live', 'docs', 'agent-rules'), { recursive: true });
     fs.writeFileSync(

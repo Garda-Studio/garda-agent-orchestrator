@@ -361,6 +361,7 @@ Notes:
 - Setup/update/reinit keep an active managed `.agentignore` block for bulky Garda-generated artifacts while leaving command, rule, config, and explicit runtime evidence paths readable.
 - `garda off` writes a separate managed `.agentignore` block pointing agents away from `garda-agent-orchestrator/`; `garda on` removes only that off-mode block and leaves the active block in place.
 - Update apply paths are blocked while Garda is off. Run `garda on` before `garda update`, `garda check-update --apply`, or applying `garda update git`; read-only checks such as `check-update`, `check-update --dry-run`, and `update git --check-only` remain available.
+- Before applying an update, resolve any task discovery errors and finish active tasks on the installed Garda version.
 - Conflicts fail closed without overwriting user-authored files. Use `--dry-run` to inspect planned moves before changing a workspace.
 
 ### `garda bootstrap`

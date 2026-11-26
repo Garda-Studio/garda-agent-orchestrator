@@ -196,6 +196,7 @@
 - The local UI answers an unreadable workspace state with an error response instead of stopping the server.
 - The standard test run now includes prompt, documentation-contract and fixture tests that were previously never executed.
 - Update and rollback handling, file ownership checks and crash recovery are more robust. Update notices include an explicit update command.
+- Updates refuse before backup or materialization if any task is active or task discovery is incomplete. Finish active tasks on the installed Garda version before updating.
 - `garda update git` no longer installs dependencies or runs build scripts from the cloned source. It applies only a commit that contains a prebuilt `bin/` and `dist/`. The official repository does not commit them, so use `garda update` (npm) for releases. `update git --check-only` and `--dry-run` still compare any ref.
 - New installations enable daily cleanup of eligible retained evidence. Existing preview preferences are preserved; scratch and retired WIP removal use separate previews and confirmations.
 - Manual CI and release validation check the selected commit. Packaging checks and shipped guides better match the supported workflows.

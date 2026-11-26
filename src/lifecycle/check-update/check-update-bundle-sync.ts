@@ -29,6 +29,7 @@ import { assertNoRuntimeLocksBeforeUpdateApply } from '../lock/runtime-lock-pref
 import { withLifecycleRuntimeMutationGenerationAsync } from '../runtime-mutation-generation';
 import { traceUpdateProgress } from '../update/update-progress';
 import { assertManualSelectorMigrationReady } from '../update/manual-selector-preflight';
+import { assertNoActiveTasksBeforeUpdateApply } from '../update/active-task-preflight';
 import { NODE_COMPILE_CACHE_UPDATE_BUDGET_MS, pruneNodeCompileCache } from '../runtime-policy/node-compile-cache-maintenance';
 import { createLifecycleDiagnosticError } from '../update/update-diagnostics';
 import { getAgentInitializationReadinessSnapshot } from '../../validators/status';
@@ -595,7 +596,7 @@ export function applyUpdateAvailabilitySnapshot(
     result.checkUpdateResult = snapshot.checkUpdateResult;
 }
 
-async function applyAvailableUpdateUnjournaled(options: ApplyAvailableUpdateOptions): Promise<void> {
+async function applyAvailableUpdateWhileLocked(options: ApplyAvailableUpdateOptions): Promise<void> {
     const {
         normalizedTarget,
         deployedBundleRoot,
@@ -614,8 +615,7 @@ async function applyAvailableUpdateUnjournaled(options: ApplyAvailableUpdateOpti
         syncBackupRoot
     } = options;
 
-    traceUpdateProgress('apply:wait-for-lock');
-    await withLifecycleOperationLockAsync(normalizedTarget, 'update', async () => {
+    const apply = async () => {
         traceUpdateProgress('apply:plan');
         const currentVersion = readCurrentBundleVersionOrThrow(deployedBundleRoot);
         const latestVersion = readLatestSourceVersionOrThrow(source.sourceRoot, effectiveDiagnosticSource, effectiveDiagnosticTool);
@@ -824,19 +824,29 @@ async function applyAvailableUpdateUnjournaled(options: ApplyAvailableUpdateOpti
             }
             throw new Error(`Update apply failed. Error: ${originalError}`);
         }
-    });
+    };
+
+    if (dryRun) {
+        await apply();
+    } else {
+        await withLifecycleRuntimeMutationGenerationAsync(
+            deployedBundleRoot,
+            'lifecycle-bundle-update-apply',
+            apply
+        );
+    }
 }
 
 export async function applyAvailableUpdate(options: ApplyAvailableUpdateOptions): Promise<void> {
-    if (options.dryRun) {
-        return applyAvailableUpdateUnjournaled(options);
-    }
-    await withLifecycleRuntimeMutationGenerationAsync(
-        options.deployedBundleRoot,
-        'lifecycle-bundle-update-apply',
-        () => applyAvailableUpdateUnjournaled(options)
-    );
-    if (options.result.updateApplied) {
+    const { normalizedTarget, deployedBundleRoot, dryRun } = options;
+    if (!dryRun) assertNoActiveTasksBeforeUpdateApply(normalizedTarget, deployedBundleRoot);
+    traceUpdateProgress('apply:wait-for-lock');
+    await withLifecycleOperationLockAsync(normalizedTarget, 'update', async () => {
+        // Discovery can change during source acquisition or while waiting for the lifecycle lock.
+        if (!dryRun) assertNoActiveTasksBeforeUpdateApply(normalizedTarget, deployedBundleRoot);
+        await applyAvailableUpdateWhileLocked(options);
+    });
+    if (!dryRun && options.result.updateApplied) {
         const cacheResult = pruneNodeCompileCache({ ignoreThrottle: true, budgetMs: NODE_COMPILE_CACHE_UPDATE_BUDGET_MS });
         if (cacheResult.warning_errors.length > 0) {
             try {

@@ -37,6 +37,7 @@ import { collectUpdateAnnouncements } from './update-announcements';
 import { writeUpdateReport, buildUpdateResult } from './update-reporting';
 import { assertNoRuntimeLocksBeforeUpdateApply } from '../lock/runtime-lock-preflight';
 import { assertUpdateApplyAllowedInSwitchMode } from './update-off-mode';
+import { assertNoActiveTasksBeforeUpdateApply } from './active-task-preflight';
 import { assertLifecycleLockHandoff } from '../lock/lifecycle-lock-handoff';
 import { traceUpdateProgress } from './update-progress';
 import { assertManualSelectorMigrationReady } from './manual-selector-preflight';
@@ -283,6 +284,15 @@ function runValidatedUpdate(
         contractMigrationRunner = null,
         trustContext = null
     } = options;
+    assertUpdateApplyAllowedInSwitchMode({
+        targetRoot: normalizedTarget,
+        bundleRoot,
+        applyRequested: true,
+        dryRun,
+        commandName: 'update apply'
+    });
+    if (!dryRun) assertNoActiveTasksBeforeUpdateApply(normalizedTarget);
+
     traceUpdateProgress('lifecycle:resolve-sources');
     const sources = resolveUpdateSources(normalizedTarget, initAnswersPath, bundleRoot);
     const timestamp = getTimestamp();
@@ -311,14 +321,6 @@ function runValidatedUpdate(
         releaseProvenanceSummary: null,
         releaseProvenanceRecommendation: null
     };
-
-    assertUpdateApplyAllowedInSwitchMode({
-        targetRoot: normalizedTarget,
-        bundleRoot,
-        applyRequested: true,
-        dryRun,
-        commandName: 'update apply'
-    });
 
     if (!dryRun) {
         assertNoRuntimeLocksBeforeUpdateApply(bundleRoot);
@@ -421,6 +423,7 @@ export function runUpdate(options: RunUpdateOptions) {
         return runValidatedUpdate(normalizedTarget, validatedOptions, true);
     }
 
+    if (!validatedOptions.dryRun) assertNoActiveTasksBeforeUpdateApply(normalizedTarget);
     return withLifecycleOperationLock(normalizedTarget, 'update', () => (
         runValidatedUpdate(normalizedTarget, validatedOptions, false)
     ));

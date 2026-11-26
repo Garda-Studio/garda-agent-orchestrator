@@ -218,6 +218,7 @@ garda rollback --target-root "." --to-version "<target-version>" --init-answers-
 
 `check-update` is compare-first and uses `--apply` only when you want it to perform the update.
 `update` applies the update workflow directly unless `--dry-run` is used.
+Before applying an update, resolve any task discovery errors and finish active tasks on the installed Garda version.
 `update git` uses a git clone source explicitly; without extra flags it uses the default GitHub repository and applies the update to the current workspace.
 `rollback` without `--to-version` restores the latest saved rollback snapshot and bundle backup from the last applied update; with `--to-version` it acquires that version, syncs the bundle, and re-materializes the workspace.
 
