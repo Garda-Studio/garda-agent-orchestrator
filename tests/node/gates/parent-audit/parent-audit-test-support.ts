@@ -63,7 +63,7 @@ export async function publishChild(root: string, taskId: string, file: string, c
 }
 
 export async function parentFixture(options: { origin?: 'runtime' | 'manual'; enabled?: boolean; children?: boolean; legacy?: boolean;
-    legacyUnhashed?: boolean; originalResults?: Array<{ command: string; passed: boolean }>;
+    legacyUnhashed?: boolean; pendingLastChild?: boolean; originalResults?: Array<{ command: string; passed: boolean }>;
     originalReviews?: FixtureReviewResult[]; childReviews?: FixtureReviewResult[]; compileAfterChildReviews?: boolean;
     plan?: Pick<TaskPlan, 'acceptance_criteria' | 'verification_expectations' | 'validation_strategy' | 'out_of_scope'>;
     originalCommand?: string; declaredReport?: 'fresh' | 'stale'; originalSuiteBlocked?: boolean;
@@ -87,11 +87,13 @@ export async function parentFixture(options: { origin?: 'runtime' | 'manual'; en
     const defaults = buildDefaultWorkflowConfig(); defaults.parent_audit.enabled = options.enabled ?? false;
     defaults.full_suite_validation.command = 'node unrelated-previous-task.js'; defaults.full_suite_validation.enabled = true;
     fs.writeFileSync(config, JSON.stringify(defaults, null, 2) + '\n');
-    writeQueue(root, `Decomposition source: ${options.origin === 'manual' ? 'manual-operator' : 'orchestrator'}; child tasks: ${PARENT_ID}-1, ${PARENT_ID}-2; execute sequentially.`);
+    writeQueue(root, `Decomposition source: ${options.origin === 'manual' ? 'manual-operator' : 'orchestrator'}; child tasks: ${PARENT_ID}-1, ${PARENT_ID}-2; execute sequentially.`,
+        options.pendingLastChild ? ['DECOMPOSED', 'DONE', 'IN_REVIEW'] : undefined);
     if (options.children !== false) {
         // This grant is for the temporary fixture only, never the real working repository.
         handleSet({ targetRoot: root, localCommitEnabled: 'true', json: true, operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString() });
-        for (const [index, file] of ['first.ts', 'second.ts'].entries()) {
+        const completedFiles = options.pendingLastChild ? ['first.ts'] : ['first.ts', 'second.ts'];
+        for (const [index, file] of completedFiles.entries()) {
             const childId = `${PARENT_ID}-${index + 1}`;
             for (const review of options.childReviews ?? []) recordFixtureReview(bundle, childId, review);
             const suite = options.childSuiteOutcomes?.[index];

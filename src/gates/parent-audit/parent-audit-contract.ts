@@ -106,7 +106,7 @@ export function readParentCompletionContractSnapshot(root: string, taskId: strin
     parseParentCompletionPolicy(contract.policy);
     const { entries } = readParentQueue(root), parent = entries.get(taskId);
     const children = extractExplicitLinkedChildTaskIds(parent?.notes ?? null, entries.keys(), taskId);
-    if (!parent || parent.title !== contract.title || parent.profile !== contract.profile
+    if (!parent || parent.profile !== contract.profile
         || children.length !== contract.child_task_ids.length || children.some(id => !contract.child_task_ids.includes(id))) {
         throw new Error('Frozen parent identity or original child graph changed.');
     }

@@ -1512,6 +1512,9 @@ describe('gates/next-step strict decomposition', () => {
         config.optional_quality_checks.enabled = true;
         writeJson(configPath, config);
         const profileSnapshot = seedVersion2BalancedSplit(repoRoot);
+        const decisionPath = path.join(reviewsRoot(repoRoot), `${TASK_ID}-strict-decomposition-decision.json`);
+        appendTaskEvent(path.join(repoRoot, 'garda-agent-orchestrator'), TASK_ID, 'STRICT_DECOMPOSITION_DECISION_RECORDED', 'INFO',
+            'Strict decomposition decision recorded.', { decision: 'split-required', artifact_sha256: fileSha256(decisionPath) });
         const queuePath = path.join(repoRoot, 'TASK.md');
         fs.writeFileSync(queuePath, fs.readFileSync(queuePath, 'utf8').split('\n')
             .filter(line => !line.startsWith(`| ${TASK_ID}-1 |`) && !line.startsWith(`| ${TASK_ID}-2 |`))

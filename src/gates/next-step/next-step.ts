@@ -4504,7 +4504,7 @@ export function resolveNextStepDecisionRoute(
     // Native WIP suspension necessarily makes the old parent scope stale. An
     // authenticated split decision owns continuation, including any refresh needed for its capture.
     const retainedSplit = getStrictDecompositionDecisionEvidence(repoRoot, taskId, '',
-        strictDecompositionRequirement.taskSummary, strictDecompositionRequirement.taskProfile);
+        strictDecompositionRequirement.taskSummary, strictDecompositionRequirement.taskProfile, strictDecompositionRequirement.splitTaskSummary);
     if (retainedSplit.evidence_status === 'PASS' && retainedSplit.decision === 'split-required') {
         const splitRoute = buildStrictDecompositionContinuationBlock();
         if (splitRoute) return buildDecisionRouteResult(splitRoute);

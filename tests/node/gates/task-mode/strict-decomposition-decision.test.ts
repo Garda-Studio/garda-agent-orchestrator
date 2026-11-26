@@ -515,6 +515,22 @@ describe('gates/strict-decomposition-decision', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
+    it('requires an intact recorded split summary when the live title is the only external summary', (t) => {
+        const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-decomposition-split-summary-'));
+        t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+        const options = profiledSplitOptions('balanced');
+        const artifact = buildStrictDecompositionDecisionArtifact(options);
+        const artifactPath = resolveStrictDecompositionDecisionArtifactPath(repoRoot, options.taskId);
+        const readEvidence = () => getStrictDecompositionDecisionEvidence(repoRoot, options.taskId, '', 'Renamed parent', 'balanced', '');
+
+        writeJsonArtifact(artifactPath, artifact);
+        assert.equal(readEvidence().evidence_status, 'PASS');
+        writeJsonArtifact(artifactPath, { ...artifact, task_summary: 'Changed recorded split summary' });
+        assert.equal(readEvidence().evidence_status, 'EVIDENCE_TASK_SUMMARY_MISMATCH');
+        writeJsonArtifact(artifactPath, { ...artifact, task_summary_sha256: '' });
+        assert.equal(readEvidence().evidence_status, 'EVIDENCE_TASK_SUMMARY_HASH_MISSING');
+    });
+
     it('rejects foreign parent profile evidence while supporting balanced parents and strict children', () => {
         const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-decomposition-balanced-profile-'));
         const taskSummary = 'Decompose a balanced parent whose frozen profile enables guarded decomposition.';

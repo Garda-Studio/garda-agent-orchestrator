@@ -105,6 +105,7 @@ export interface StrictDecompositionDecisionRequirement {
     required: boolean;
     decompositionEnabled?: boolean;
     taskSummary: string;
+    splitTaskSummary?: string;
     taskProfile: string;
     taskDecompositionProvenance: string;
     riskSignals: string[];
@@ -337,6 +338,7 @@ export function buildStrictDecompositionDecisionRequirement(params: {
     requiredReviewTypes: string[];
 }): StrictDecompositionDecisionRequirement {
     const taskSummary = getStrictDecompositionDecisionTaskSummary(params.taskId, params.taskEntry, params.taskMode);
+    const splitTaskSummary = getStringField(params.taskMode, 'task_summary', '');
     const taskProfile = getStrictDecompositionDecisionTaskProfile(params.taskEntry, params.profileSummary);
     const taskDecompositionProvenance = String(
         params.profileSummary?.task_decomposition_provenance || 'unavailable'
@@ -345,6 +347,7 @@ export function buildStrictDecompositionDecisionRequirement(params: {
         return {
             required: false,
             taskSummary,
+            splitTaskSummary,
             taskProfile,
             taskDecompositionProvenance,
             riskSignals: []
@@ -352,7 +355,7 @@ export function buildStrictDecompositionDecisionRequirement(params: {
     }
 
     const strongTaskRiskSignals = collectStrictDecompositionTaskRiskSignals(params.taskEntry, params.taskMode);
-    const enabledRequirement = { taskSummary, taskProfile, taskDecompositionProvenance, decompositionEnabled: true };
+    const enabledRequirement = { taskSummary, splitTaskSummary, taskProfile, taskDecompositionProvenance, decompositionEnabled: true };
     const broadTaskRiskSignals = collectStrictDecompositionBroadTaskRiskSignals(params.taskEntry, params.taskMode);
     const plannedWorkSignals = collectStrictDecompositionPlannedWorkSignals(params.taskEntry, params.taskMode, params.preflight);
     const preflightRiskSignals = collectStrictDecompositionPreflightRiskSignals(params.preflight, params.requiredReviewTypes);
@@ -461,8 +464,7 @@ export function hasAuthenticatedStrictSplitDecision(
 ): boolean {
     if (!isTaskDecompositionEnabled(profileSummary)) return false;
     const evidence = getStrictDecompositionDecisionEvidence(repoRoot, taskId, '',
-        getStrictDecompositionDecisionTaskSummary(taskId, taskEntry, taskMode),
-        getStrictDecompositionDecisionTaskProfile(taskEntry, profileSummary));
+        getStringField(taskMode, 'task_summary', ''), getStrictDecompositionDecisionTaskProfile(taskEntry, profileSummary));
     return evidence.evidence_status === 'PASS' && evidence.decision === 'split-required'
         && findRecordedSplitDecisionViolation(repoRoot, taskId, evidence) === null;
 }
@@ -548,7 +550,8 @@ export function resolveStrictDecompositionContinuationRoute(params: {
         params.taskId,
         '',
         params.requirement.taskSummary,
-        params.requirement.taskProfile
+        params.requirement.taskProfile,
+        params.requirement.splitTaskSummary
     );
     const artifactState = buildStrictDecompositionEvidenceArtifactState(params.repoRoot, evidence);
     const recheck = evidence.evidence_status === 'PASS' && evidence.decision !== 'split-required'

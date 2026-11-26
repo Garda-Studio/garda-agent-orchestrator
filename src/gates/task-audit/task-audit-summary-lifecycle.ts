@@ -783,7 +783,7 @@ export function readNativeDecomposedParentFacts(repoRoot: string, taskId: string
             }
             const artifactPath = joinOrchestratorPath(root, 'runtime/reviews/' + id + '-strict-decomposition-decision.json');
             const artifactBytes = readNativeParentInput(root, artifactPath);
-            const decision = getStrictDecompositionDecisionEvidence(root, id, artifactPath, parent.title || '', parent.profile || '');
+            const decision = getStrictDecompositionDecisionEvidence(root, id, artifactPath, '', parent.profile || '');
             const details = decomposition?.details, done = completion?.details;
             const proposed = decision.proposed_child_task_ids;
             if (decision.evidence_status !== 'PASS' || decision.decision !== 'split-required'

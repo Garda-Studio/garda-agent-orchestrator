@@ -72,16 +72,16 @@ function asSentence(value: string): string {
     return /[.!?]$/u.test(text) ? text : `${text}.`;
 }
 
-function readExpectedTaskSummary(repoRoot: string, taskId: string, parent: TaskQueueEntry): string {
+function readExpectedTaskSummary(repoRoot: string, taskId: string): string {
     const taskModePath = joinOrchestratorPath(repoRoot, path.join('runtime', 'reviews', `${taskId}-task-mode.json`));
     try {
         const taskMode: unknown = JSON.parse(fs.readFileSync(taskModePath, 'utf8'));
         const summary = taskMode && typeof taskMode === 'object' ? (taskMode as Record<string, unknown>).task_summary : null;
         if (typeof summary === 'string' && summary.trim()) return summary.trim();
     } catch {
-        // A missing or unreadable task-mode artifact leaves the TASK.md title as the decision's bound summary.
+        // The recorded split still binds its own summary when task-mode evidence is unavailable.
     }
-    return String(parent.title || taskId);
+    return '';
 }
 
 function unionReviewTypes(rawContract: unknown): string[] {
@@ -103,7 +103,7 @@ function resolveSplitSource(
     parent: TaskQueueEntry,
     contractPath: unknown
 ): ResolvedSplitSource | string {
-    const decision = getStrictDecompositionDecisionEvidence(repoRoot, taskId, '', readExpectedTaskSummary(repoRoot, taskId, parent));
+    const decision = getStrictDecompositionDecisionEvidence(repoRoot, taskId, '', readExpectedTaskSummary(repoRoot, taskId));
     const hasContractPath = String(contractPath || '').trim().length > 0;
     if (decision.evidence_status === 'PASS' && decision.decision === 'split-required') {
         if (hasContractPath) {

@@ -2,7 +2,11 @@ import { after, before, afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { registerParentCompletionContract, readParentQueue, isCompletedReviewFollowUpBridge } from '../../../../src/gates/parent-audit/parent-audit-contract';
+import { registerParentCompletionContract, readParentCompletionContract, readParentQueue, isCompletedReviewFollowUpBridge } from '../../../../src/gates/parent-audit/parent-audit-contract';
+import { reconcileSuccessfulCompletionFinalizationAsync } from '../../../../src/cli/commands/gate-flows/completion/completion-finalization';
+import * as taskAudit from '../../../../src/gates/task-audit/task-audit-summary';
+import * as closeoutSync from '../../../../src/gates/task-audit/task-audit-summary-closeout-sync';
+import { readNativeDecomposedParentFacts } from '../../../../src/gates/task-audit/task-audit-summary-lifecycle';
 import { resolveParentAuditNavigation } from '../../../../src/gates/parent-audit/parent-audit-navigation';
 import { createNextStepEffectPlanner, createNextStepEffectExecutor, assertNextStepEffectExecutionComplete } from '../../../../src/gates/next-step/next-step-effects';
 import { resolveTaskQueueTransactionLockPath } from '../../../../src/core/task-queue/task-queue-repository';
@@ -10,7 +14,7 @@ import { transitionDecomposedParentsToDone } from '../../../../src/gates/next-st
 import { appendMandatoryTaskEvent } from '../../../../src/gate-runtime/task-events';
 import { buildStrictDecompositionDecisionArtifact } from '../../../../src/gates/task-mode/strict-decomposition-decision';
 import { parentDigest, readParentEvents } from '../../../../src/gates/parent-audit/parent-audit-auth';
-import { cleanupParentFixtures, parentFixture, PARENT_ID } from './parent-audit-test-support';
+import { cleanupParentFixtures, parentFixture, PARENT_ID, publishChild } from './parent-audit-test-support';
 import { completeRestoredParentAcceptance, hasRestoredParentAcceptanceEvidence } from '../../../../src/gates/parent-audit/parent-audit-restored-completion';
 
 afterEach(cleanupParentFixtures);
@@ -119,6 +123,57 @@ test('manual grouping plans automatic completion without launching an aggregate 
     assert.deepEqual(route!.commands, []);
     assert.equal(effects.pendingPlan()!.effects[0].kind, 'complete-accepted-parent');
 });
+
+for (const change of ['title', 'profile', 'child graph'] as const) {
+    test(`last child finalization checks the frozen parent after a ${change} edit`, async (t) => {
+        const fixture = await parentFixture({ pendingLastChild: true });
+        const contract = registerParentCompletionContract(fixture.root, PARENT_ID);
+        const finalChild = `${PARENT_ID}-2`;
+        const file = path.join(fixture.root, 'TASK.md');
+        let queue = fs.readFileSync(file, 'utf8');
+        if (change === 'title') {
+            queue = queue.replace(contract.title, 'Abschluss der übergeordneten Aufgabe');
+        } else if (change === 'profile') {
+            queue = queue.replace('| balanced | Decomposition source:', '| strict | Decomposition source:');
+        } else {
+            // Swap a linked child for another DONE row while keeping the final child and the graph size.
+            const replacement = `${PARENT_ID}-3`;
+            queue = queue.replace(`child tasks: ${PARENT_ID}-1,`, `child tasks: ${replacement},`)
+                + `| ${replacement} | DONE | P0 | test | Replacement | local | 2026-10-21 | balanced | Unrelated. |\n`;
+        }
+        fs.writeFileSync(file, queue);
+        assert.match(readParentQueue(fixture.root).entries.get(finalChild)!.status!, /IN_REVIEW/u);
+
+        const preflightPath = path.join(fixture.reviews, finalChild + '-preflight.json');
+        const completionEventDetails = { status: 'PASSED', outcome: 'PASS', preflight_path: preflightPath,
+            timeline_path: path.join(fixture.bundle, 'runtime/task-events', finalChild + '.jsonl'), violations: [] };
+        // The finalization retry has a completion pass and accepted SOURCE, with the DONE row still pending.
+        appendMandatoryTaskEvent(fixture.bundle, finalChild, 'COMPLETION_GATE_PASSED', 'PASS', 'Final child completion passed.', completionEventDetails);
+        await publishChild(fixture.root, finalChild, 'second.ts', 'export const second = 2;\n');
+
+        // Isolate the ordinary leaf report while exercising queue publication and parent qualification.
+        t.mock.method(taskAudit, 'buildTaskAuditSummary', () => ({ status: 'PASS', final_closeout: {
+            status: 'READY', artifact_state: 'MATERIALIZED', artifact_paths: {}
+        } }));
+        t.mock.method(closeoutSync, 'synchronizeFinalCloseoutArtifacts', () => undefined);
+        const completion = reconcileSuccessfulCompletionFinalizationAsync({
+            repoRoot: fixture.root, taskId: finalChild, preflightPath, completionEventDetails
+        });
+        if (change === 'title') {
+            assert.deepEqual((await completion).decomposed_parent_status_sync.updated_task_ids, [PARENT_ID]);
+            const entries = readParentQueue(fixture.root).entries;
+            assert.match(entries.get(finalChild)!.status!, /DONE/u);
+            assert.match(entries.get(PARENT_ID)!.status!, /DONE/u);
+            assert.equal(readParentCompletionContract(fixture.root, PARENT_ID)!.title, contract.title);
+            assert.equal(readNativeDecomposedParentFacts(fixture.root, PARENT_ID)!.facts.childGraphComplete, true);
+        } else {
+            await assert.rejects(completion, /Frozen parent identity or original child graph changed/u);
+            assert.equal(fs.readFileSync(file, 'utf8'), queue);
+        }
+        assert.equal(readParentEvents(fixture.root, PARENT_ID).some(event => event.event_type === 'DECOMPOSED_PARENT_COMPLETED'),
+            change === 'title');
+    });
+}
 
 test('accepted parent publication refuses an obstructed task-queue lock without throwing or publishing DONE', async () => {
     const fixture = await parentFixture({ origin: 'manual', enabled: true });

@@ -5,7 +5,11 @@ import * as path from 'node:path';
 
 import { readTaskQueueEntries } from '../../../../src/core/task-queue-read';
 import type { NextStepEffectController } from '../../../../src/gates/next-step/next-step-effects';
-import { hasAuthenticatedStrictSplitDecision, resolveStrictDecompositionContinuationRoute } from '../../../../src/gates/next-step/next-step-strict-decomposition-routing';
+import {
+    buildStrictDecompositionDecisionRequirement,
+    hasAuthenticatedStrictSplitDecision,
+    resolveStrictDecompositionContinuationRoute
+} from '../../../../src/gates/next-step/next-step-strict-decomposition-routing';
 import { resolveStrictDecompositionSplitRoutingState } from '../../../../src/gates/next-step/next-step-task-queue';
 import { materializeDecompositionChildren } from '../../../../src/gates/task-mode/decomposition-children-materialization';
 import { buildStrictDecompositionDecisionArtifact } from '../../../../src/gates/task-mode/strict-decomposition-decision';
@@ -20,12 +24,12 @@ const TITLE = 'Split the lifecycle discovery work';
 const CHILDREN = [`${PARENT}-1`, `${PARENT}-2`];
 const STRICT_PROFILE = { task_decomposition_enabled: true, effective_profile: 'strict', task_selected_profile: 'strict' };
 
-function writeQueue(repoRoot: string, extraRows: string[] = []): void {
+function writeQueue(repoRoot: string, extraRows: string[] = [], title = TITLE): void {
     fs.writeFileSync(path.join(repoRoot, 'TASK.md'), [
         '# TASK', '', '## Active Queue',
         '| ID | Status | Priority | Area | Title | Owner | Updated | Profile | Notes |',
         '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-        `| ${PARENT} | IN_PROGRESS | P1 | lifecycle-state | ${TITLE} | agent | 2026-11-25 | strict | Original parent obligations. |`,
+        `| ${PARENT} | IN_PROGRESS | P1 | lifecycle-state | ${title} | agent | 2026-11-25 | strict | Original parent obligations. |`,
         ...extraRows, ''
     ].join('\n'), 'utf8');
 }
@@ -64,15 +68,38 @@ function recordingEffects(): NextStepEffectController {
 }
 
 function splitRoute(repoRoot: string) {
+    const taskEntries = readTaskQueueEntries(repoRoot);
+    const requiredReviewTypes = ['code', 'test'];
+    const requirement = buildStrictDecompositionDecisionRequirement({
+        taskId: PARENT, taskEntry: taskEntries.get(PARENT) ?? null,
+        taskMode: null, preflight: null, profileSummary: null, requiredReviewTypes
+    });
     return resolveStrictDecompositionContinuationRoute({
-        repoRoot, eventsRoot: eventsRoot(repoRoot), taskEntries: readTaskQueueEntries(repoRoot), taskId: PARENT,
+        repoRoot, eventsRoot: eventsRoot(repoRoot), taskEntries, taskId: PARENT,
         cliPrefix: 'node bin/garda.js',
-        requirement: { required: true, taskSummary: TITLE, taskProfile: 'strict', taskDecompositionProvenance: 'profile', riskSignals: [] },
-        requiredReviewTypes: ['code', 'test'], baseMissingArtifacts: [], basePresentArtifacts: [], effects: recordingEffects()
+        requirement: { ...requirement, required: true },
+        requiredReviewTypes, baseMissingArtifacts: [], basePresentArtifacts: [], effects: recordingEffects()
     });
 }
 
 describe('gates/task-mode materialize-decomposition-children', () => {
+    it('materializes a recorded split after the parent title changes', () => {
+        const repoRoot = makeTempRepo();
+        writeQueue(repoRoot);
+        initGitRepo(repoRoot);
+        seedSplitDecision(repoRoot);
+        const translatedTitle = 'Ermittlung des Lebenszyklus aufteilen';
+        writeQueue(repoRoot, [], translatedTitle);
+
+        const parent = readTaskQueueEntries(repoRoot).get(PARENT)!;
+        assert.equal(hasAuthenticatedStrictSplitDecision(repoRoot, PARENT, parent, null, STRICT_PROFILE), true);
+        assert.equal(splitRoute(repoRoot)?.nextGate, 'strict-decomposition-split-routing');
+        const result = materializeDecompositionChildren({ repoRoot, taskId: PARENT, cliPrefix: 'node bin/garda.js' });
+        assert.equal(result.status, 'MATERIALIZED', result.outputLines.join('\n'));
+        assert.deepEqual(result.childTaskIds, CHILDREN);
+        assert.equal(readTaskQueueEntries(repoRoot).get(PARENT)?.title, translatedTitle);
+    });
+
     it('offers the command at the split route and makes the parent route to its first child afterwards', () => {
         const repoRoot = makeTempRepo();
         writeQueue(repoRoot);

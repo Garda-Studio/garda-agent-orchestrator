@@ -382,7 +382,8 @@ export function getStrictDecompositionDecisionEvidence(
     taskId: string | null,
     artifactPath = '',
     expectedTaskSummary = '',
-    expectedTaskProfile = ''
+    expectedTaskProfile = '',
+    expectedSplitSummary = expectedTaskSummary
 ): StrictDecompositionDecisionEvidenceResult {
     const result = buildUnknownEvidence(taskId);
     if (!taskId) {
@@ -475,6 +476,7 @@ export function getStrictDecompositionDecisionEvidence(
         }
     }
 
+    let recordedSummarySha: string;
     try {
         const rebuiltArtifact = buildStrictDecompositionDecisionArtifact({
             taskId: resolvedTaskId,
@@ -502,6 +504,7 @@ export function getStrictDecompositionDecisionEvidence(
             taskPlan: artifactObject.task_plan,
             recheckBaseline: artifactObject.recheck_baseline
         });
+        recordedSummarySha = rebuiltArtifact.task_summary_sha256;
         result.estimated_changed_files = rebuiltArtifact.estimated_changed_files ?? null;
         result.plan_file_cap = resolveEffectiveStrictDecompositionFileCap(rebuiltArtifact.task_plan ?? null,
             rebuiltArtifact.plan_cap_revision?.justification ?? null);
@@ -536,14 +539,15 @@ export function getStrictDecompositionDecisionEvidence(
         return result;
     }
 
-    const expectedSummaryText = String(expectedTaskSummary || '').trim();
-    if (expectedSummaryText) {
-        const expectedSummarySha = stringSha256(expectedSummaryText);
+    const isSplit = result.decision === 'split-required';
+    const expectedSummaryText = String((isSplit ? expectedSplitSummary : expectedTaskSummary) || '').trim();
+    if (expectedSummaryText || isSplit) {
         if (!result.task_summary_sha256) {
             result.evidence_status = 'EVIDENCE_TASK_SUMMARY_HASH_MISSING';
             return result;
         }
-        if (result.task_summary_sha256 !== expectedSummarySha) {
+        if ((isSplit && result.task_summary_sha256 !== recordedSummarySha)
+            || (expectedSummaryText && result.task_summary_sha256 !== stringSha256(expectedSummaryText))) {
             result.evidence_status = 'EVIDENCE_TASK_SUMMARY_MISMATCH';
             return result;
         }
