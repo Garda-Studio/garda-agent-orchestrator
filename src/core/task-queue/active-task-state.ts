@@ -285,9 +285,8 @@ export function resolveActiveTaskIds(
             continue;
         }
 
-        if (onDiscoveryError && !readTaskQueueStatusToken(row.status)) {
-            onDiscoveryError(new Error(`Unrecognized task status for ${taskId} in ${taskPath}`));
-        }
+        // A status Garda does not know (for example a project's own DRAFT) is not an
+        // active task; only an unreadable queue or runtime state makes discovery unknown.
         if (isTaskQueueActiveStatus(row.status)) {
             taskMdActiveTaskIds.add(taskId);
         }
