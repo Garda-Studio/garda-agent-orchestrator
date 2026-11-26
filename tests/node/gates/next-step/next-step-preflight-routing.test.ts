@@ -29,6 +29,7 @@ import {
     seedGitAutoCompilePass,
     writeNoOpEvidence
 } from './next-step-completion-fixtures';
+import { readRulePackStageSha256 } from '../rule-pack/rule-pack-stage-digest';
 
 const TASK_ID = 'T-NEXT-1';
 
@@ -343,6 +344,7 @@ function seedRulePack(repoRoot: string, taskId: string, stage: 'TASK_ENTRY' | 'P
     writeJson(rulePackPath, artifact);
     appendEvent(repoRoot, taskId, 'RULE_PACK_LOADED', 'PASS', {
         stage,
+        stage_sha256: readRulePackStageSha256(rulePackPath, stage),
         artifact_path: normalizeForTimeline(rulePackPath)
     });
 }
@@ -380,6 +382,7 @@ function seedPostPreflightRulePack(repoRoot: string, taskId: string, preflightPa
     writeJson(rulePackPath, artifact);
     appendEvent(repoRoot, taskId, 'RULE_PACK_LOADED', 'PASS', {
         stage: 'POST_PREFLIGHT',
+        stage_sha256: readRulePackStageSha256(rulePackPath, 'POST_PREFLIGHT'),
         preflight_path: normalizeForTimeline(preflightPath),
         artifact_path: normalizeForTimeline(rulePackPath)
     });

@@ -25,6 +25,7 @@ import { buildDomainScopeFingerprints } from './next-step-test-support';
 import { createNextStepResolutionContext } from '../../../../src/gates/next-step/next-step-resolution-context';
 import { resolveNextStepFromCliOptions } from '../../../../src/gates/next-step/next-step';
 import { readFailedTaskModePublicationRecoveryRoute } from '../../../../src/gates/next-step/next-step-startup-routing';
+import { readRulePackStageSha256 } from '../rule-pack/rule-pack-stage-digest';
 
 const TASK_ID = 'T-NEXT-1';
 const EXPECTED_LOOP_LINE = 'Loop: run the Navigator first and whenever the preceding output gives no current next action. Choose one command when the output offers alternatives.';
@@ -281,6 +282,7 @@ function seedRulePack(repoRoot: string, taskId: string, stage: 'TASK_ENTRY' | 'P
     writeJson(rulePackPath, artifact);
     appendEvent(repoRoot, taskId, 'RULE_PACK_LOADED', 'PASS', {
         stage,
+        stage_sha256: readRulePackStageSha256(rulePackPath, stage),
         artifact_path: normalizeForTimeline(rulePackPath)
     });
 }
@@ -322,6 +324,7 @@ function seedPostPreflightRulePack(repoRoot: string, taskId: string, preflightPa
     writeJson(rulePackPath, artifact);
     appendEvent(repoRoot, taskId, 'RULE_PACK_LOADED', 'PASS', {
         stage: 'POST_PREFLIGHT',
+        stage_sha256: readRulePackStageSha256(rulePackPath, 'POST_PREFLIGHT'),
         preflight_path: normalizeForTimeline(preflightPath),
         artifact_path: normalizeForTimeline(rulePackPath)
     });
@@ -1377,6 +1380,7 @@ describe('gates/next-step startup routing', () => {
         }));
         appendEvent(repoRoot, TASK_ID, 'RULE_PACK_LOADED', 'PASS', {
             stage: 'TASK_ENTRY',
+            stage_sha256: readRulePackStageSha256(lateRulePackPath, 'TASK_ENTRY'),
             artifact_path: normalizeForTimeline(lateRulePackPath)
         });
 
@@ -1417,6 +1421,7 @@ describe('gates/next-step startup routing', () => {
         }));
         appendEvent(repoRoot, TASK_ID, 'RULE_PACK_LOADED', 'PASS', {
             stage: 'TASK_ENTRY',
+            stage_sha256: readRulePackStageSha256(lateRulePackPath, 'TASK_ENTRY'),
             artifact_path: normalizeForTimeline(lateRulePackPath)
         });
 
@@ -1454,6 +1459,7 @@ describe('gates/next-step startup routing', () => {
         }));
         appendEvent(repoRoot, TASK_ID, 'RULE_PACK_LOADED', 'PASS', {
             stage: 'TASK_ENTRY',
+            stage_sha256: readRulePackStageSha256(lateRulePackPath, 'TASK_ENTRY'),
             artifact_path: normalizeForTimeline(lateRulePackPath)
         });
 

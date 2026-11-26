@@ -29,6 +29,13 @@ import {
 import type {
     TaskQueueEntry
 } from './next-step-task-queue';
+import { getWorkflowConfigChangedFiles } from '../workflow-config/workflow-config-work';
+
+export interface FreshEntryProtectedScope {
+    protectedFiles: string[];
+    workflowConfigFiles: string[];
+    plannedFiles: string[];
+}
 
 const GIT_CHECK_IGNORE_TIMEOUT_MS = 5000;
 
@@ -234,6 +241,26 @@ function taskIntentLooksCodeChanging(taskEntry: TaskQueueEntry | null, taskMode:
         return true;
     }
     return Boolean(taskEntry?.taskId);
+}
+
+/**
+ * Protected scope that an authenticated grouped review follow-up already names before its first task-mode entry, or
+ * null when it names none (or is not a valid follow-up). The first entry command then declares --orchestrator-work
+ * and those files, so the operator is asked once at start instead of after the code exists.
+ */
+export function readFreshEntryFollowUpScopeProtection(
+    repoRoot: string,
+    taskEntry: TaskQueueEntry | null
+): FreshEntryProtectedScope | null {
+    const followUpScope = resolveAuthenticatedGroupedReviewFollowUpScope(repoRoot, taskEntry);
+    if (followUpScope.status !== 'valid') return null;
+    // The same files and roots as the upgrade route below, which would otherwise demand the re-entry after entry.
+    const files = normalizePlannedFiles(followUpScope.files);
+    const workflowConfigFiles = new Set(getWorkflowConfigChangedFiles(files));
+    const plannedFiles = files.filter(file => !workflowConfigFiles.has(file));
+    const protectedRoots = getClassificationConfig(repoRoot).protected_control_plane_roots;
+    const protectedFiles = plannedFiles.filter(file => testPathPrefix(file, protectedRoots));
+    return protectedFiles.length > 0 ? { protectedFiles, workflowConfigFiles: [], plannedFiles } : null;
 }
 
 export function buildBaselineOnlyPreImplementationRoute(

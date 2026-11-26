@@ -437,6 +437,7 @@ function buildDirtyBaselineFailedPreflightRecovery(input: {
     taskMode: Record<string, unknown>;
     taskModePath: string | null;
     preflightCommandPath: string;
+    rulePackCommandPath?: string | null;
     latestPreflightFailure: NonNullable<ReturnType<typeof findLatestTimelineEvent>>;
     errorText: string;
 }): FailedGateRecovery {
@@ -473,6 +474,7 @@ function buildDirtyBaselineFailedPreflightRecovery(input: {
                 taskMode: input.taskMode,
                 taskModePath: input.taskModePath,
                 preflightCommandPath: input.preflightCommandPath,
+                rulePackCommandPath: input.rulePackCommandPath,
                 includePlannedScope: false,
                 changedFiles: splitCheckpointScope.changedFiles,
                 detectionSource: splitCheckpointScope.detectionSource
@@ -497,6 +499,7 @@ function buildDirtyBaselineFailedPreflightRecovery(input: {
                 taskMode: input.taskMode,
                 taskModePath: input.taskModePath,
                 preflightCommandPath: input.preflightCommandPath,
+                rulePackCommandPath: input.rulePackCommandPath,
                 includePlannedScope: false,
                 changedFiles: []
             })
@@ -520,6 +523,7 @@ function buildDirtyBaselineFailedPreflightRecovery(input: {
                 taskMode: input.taskMode,
                 taskModePath: input.taskModePath,
                 preflightCommandPath: input.preflightCommandPath,
+                rulePackCommandPath: input.rulePackCommandPath,
                 includePlannedScope: false,
                 changedFiles: plannedChangedFiles
             })
@@ -633,7 +637,8 @@ export function readFailedGateRecovery(
     taskMode: Record<string, unknown> | null,
     taskModePath: string | null,
     preflightCommandPath: string,
-    taskEntry: TaskQueueEntry | null = null
+    taskEntry: TaskQueueEntry | null = null,
+    rulePackCommandPath?: string | null
 ): FailedGateRecovery | null {
     if (!taskMode) {
         return null;
@@ -774,6 +779,7 @@ export function readFailedGateRecovery(
             taskMode,
             taskModePath,
             preflightCommandPath,
+            rulePackCommandPath,
             latestPreflightFailure,
             errorText
         });

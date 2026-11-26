@@ -417,7 +417,12 @@ export function collectRestartRequiredReviewTypes(orchestratorRoot: string, task
     return [...owners];
 }
 
-export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions): { outputText: string } {
+export interface ClassifyChangeCommandResult {
+    outputText: string;
+    preflightPath: string | null;
+}
+
+export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions): ClassifyChangeCommandResult {
     const repoRoot = path.resolve(String(options.repoRoot || '.'));
     const orchestratorRoot = resolveOrchestratorRoot(repoRoot);
     const resolvedTaskId = gateHelpers.resolveTaskId(options.taskId || '', options.outputPath || '');
@@ -1380,7 +1385,7 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                     'Restored equivalent preflight evidence for the existing task cycle.', {
                         output_path: normalizeOptionalPath(outputPath), output_sha256: lostPreflight.sha256
                     });
-                return { outputText: restoredText };
+                return { outputText: restoredText, preflightPath: outputPath };
             }
             if (!started) emitStarted();
             let outputSha256: string | null = null;
@@ -1454,7 +1459,8 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
     }
 
     return {
-        outputText: `${JSON.stringify(result, null, 2)}\n`
+        outputText: `${JSON.stringify(result, null, 2)}\n`,
+        preflightPath: outputPath
     };
     } catch (error: unknown) {
         if (resolvedTaskId) {

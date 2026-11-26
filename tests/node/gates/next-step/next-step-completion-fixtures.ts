@@ -35,6 +35,7 @@ import { buildStrictDecompositionDecisionArtifact } from './next-step-test-suppo
 import {
     seedAuthenticatedReviewerLaunchFixture
 } from './next-step-reviewer-launch-fixtures';
+import { readRulePackStageSha256 } from '../rule-pack/rule-pack-stage-digest';
 
 export const TASK_ID = 'T-NEXT-1';
 export const EXPECTED_LOOP_LINE = 'Loop: run the Navigator first and whenever the preceding output gives no current next action. Choose one command when the output offers alternatives.';
@@ -466,6 +467,7 @@ export function seedRulePack(repoRoot: string, taskId: string, stage: 'TASK_ENTR
     writeJson(rulePackPath, artifact);
     appendEvent(repoRoot, taskId, 'RULE_PACK_LOADED', 'PASS', {
         stage,
+        stage_sha256: readRulePackStageSha256(rulePackPath, stage),
         artifact_path: normalizeForTimeline(rulePackPath)
     });
 }
@@ -503,6 +505,7 @@ export function seedPostPreflightRulePack(repoRoot: string, taskId: string, pref
     writeJson(rulePackPath, artifact);
     appendEvent(repoRoot, taskId, 'RULE_PACK_LOADED', 'PASS', {
         stage: 'POST_PREFLIGHT',
+        stage_sha256: readRulePackStageSha256(rulePackPath, 'POST_PREFLIGHT'),
         preflight_path: normalizeForTimeline(preflightPath),
         artifact_path: normalizeForTimeline(rulePackPath)
     });

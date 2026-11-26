@@ -7,6 +7,7 @@ import { buildRulePackArtifact } from '../../../../src/gates/rule-pack/rule-pack
 import { getRulePackRulesRoot } from '../../../../src/gates/rule-pack/rule-pack-selection';
 import { getRulePackEvidence } from '../../../../src/gates/rule-pack/rule-pack-evidence';
 import { createRulePackFixture, RULE_NAMES, TASK_ID } from './rule-pack-test-fixtures';
+import { readRulePackStageSha256 } from './rule-pack-stage-digest';
 
 test('rule-pack evidence accepts bound task-entry and post-preflight stages', (t) => {
     const fixture = createRulePackFixture(t);
@@ -57,6 +58,10 @@ test('rule-pack evidence rejects stale hashes, incomplete rule sets and foreign 
     incomplete.stages.task_entry!.loaded_rule_files = [];
     fixture.writeArtifact(incomplete);
     assert.equal(getRulePackEvidence(fixture.repoRoot, TASK_ID, 'TASK_ENTRY').evidence_status,
+        'EVIDENCE_EVENT_STAGE_MISMATCH', 'A stage edited after its event is loaded again.');
+    fixture.append('RULE_PACK_LOADED', { stage: 'TASK_ENTRY', stage_sha256: readRulePackStageSha256(fixture.artifactPath, 'TASK_ENTRY'),
+        artifact_path: fixture.artifactPath.replace(/\\/gu, '/') });
+    assert.equal(getRulePackEvidence(fixture.repoRoot, TASK_ID, 'TASK_ENTRY').evidence_status,
         'EVIDENCE_REQUIRED_RULES_MISSING');
 
     fixture.writeArtifact(valid);
@@ -103,7 +108,8 @@ test('rule-pack evidence normalizes only the exact active rules-root memory file
         preflightPath: fixture.preflightPath, loadedRuleFiles: [...RULE_NAMES, nestedPath]
     }));
     fixture.append('RULE_PACK_LOADED', {
-        stage: 'POST_PREFLIGHT', artifact_path: fixture.artifactPath.replace(/\\/gu, '/'),
+        stage: 'POST_PREFLIGHT', stage_sha256: readRulePackStageSha256(fixture.artifactPath, 'POST_PREFLIGHT'),
+        artifact_path: fixture.artifactPath.replace(/\\/gu, '/'),
         preflight_path: fixture.preflightPath.replace(/\\/gu, '/')
     });
     const inspect = () => getRulePackEvidence(fixture.repoRoot, TASK_ID, 'POST_PREFLIGHT', {

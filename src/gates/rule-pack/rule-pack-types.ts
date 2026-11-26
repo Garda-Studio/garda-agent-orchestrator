@@ -104,4 +104,6 @@ export interface PostPreflightRulePackRebindDecision {
     required_rule_files: string[];
     previous_preflight_path: string | null;
     previous_rule_pack_sequence: number | null;
+    /** With can_bind: the content hashes of the loaded rule files this decision checked; the rebinding stamps only these. */
+    checked_loaded_rule_hashes?: Record<string, string | null>;
 }

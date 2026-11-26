@@ -261,21 +261,32 @@ function onlineSampleCaseSourceScenario(): WalkScenario {
                 assert.equal(result.commands.length, 0);
                 stage = 2;
             } else if (stage === 3) {
+                // Sample T-007-4: the selected case runs before the checklist that depends on it, so the checklist is recorded once.
+                assert.equal(result.next_gate, 'run-intermediate-command', result.reason);
+                assert.equal(result.commands.length, 0);
+                assert.ok(result.reason.includes(source + '#' + method), result.reason);
+                stage = 4;
+            } else if (stage === 4 && previous?.gate === 'run-intermediate-command') {
+                assert.ok(previous.preparation?.some(item => item.command.includes('--selected-case')), 'The agent ran the selected case');
                 assert.equal(result.next_gate, 'quality-checklist', result.reason);
                 assert.match(result.commands[0]?.command ?? '', /--answers-path/u);
                 assert.match(result.reason, /updated after CONFIG_ERROR remediation/u);
-                stage = 4;
-            } else if (stage === 4) {
-                assert.equal(previous?.exitCode, 0, previous?.output);
-                assert.equal(result.next_gate, 'run-intermediate-command', result.reason);
                 stage = 5;
+            } else if (stage === 5) {
+                assert.equal(previous?.gate, 'quality-checklist');
+                assert.equal(previous?.exitCode, 0, previous?.output);
+                assert.notEqual(result.next_gate, 'run-intermediate-command', result.reason);
+                assert.notEqual(result.next_gate, 'quality-checklist', result.reason);
+                stage = 6;
             }
         },
         inspectResult: (root, result) => {
             assert.equal(result.outcome, 'done', result.detail);
-            assert.equal(stage, 5);
-            assert.deepEqual(result.steps.filter(step => step.gate === 'quality-checklist' && step.exitCode)
-                .map(step => step.exitCode), [3]);
+            assert.equal(stage, 6);
+            assert.deepEqual(result.steps.filter(step => step.gate === 'quality-checklist' && step.exitCode !== null)
+                .map(step => step.exitCode), [3, 0], 'The corrected checklist is recorded once, after the focused run');
+            assert.equal(result.events.filter(event => event.type === 'QUALITY_CHECKLIST_RECORDED').length, 2,
+                'One refused and one accepted checklist record');
             const artifact = JSON.parse(fs.readFileSync(path.join(root, artifactPath), 'utf8'));
             assert.equal(artifact.validation_phases.structural, 'BOUND');
             assert.equal(artifact.validation_phases.execution, 'OBSERVED');

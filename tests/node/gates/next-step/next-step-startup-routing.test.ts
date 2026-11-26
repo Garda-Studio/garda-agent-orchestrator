@@ -165,3 +165,24 @@ test('startup finishes an authenticated pending review before policy adoption, b
 test('resolveNextStepStartupRoute returns null after startup gates are satisfied', () => {
     assert.equal(resolveNextStepStartupRoute(baseOptions()), null);
 });
+
+test('an unfinished-task overlap keeps the protected fresh-entry scope in the first entry command', () => {
+    const protectedCommand = 'node bin/garda.js gate enter-task-mode --task-id "T-1" --allow-active-task "T-2"'
+        + ' --planned-changed-file "src/gates/review/example.ts" --orchestrator-work --operator-confirmed "<operator-answer>"';
+    let reads = 0;
+    const plan = { protectedFiles: ['src/gates/review/example.ts'], workflowConfigFiles: [], command: protectedCommand,
+        scopeSource: 'the authenticated review follow-up scope' };
+    const overlap = resolveNextStepStartupRoute(baseOptions({ enterTaskModePassed: false, unapprovedActiveTaskOwners: ['T-2'],
+        freshEntryProtectedPlan: () => { reads += 1; return plan; } }));
+    assert.equal(overlap?.nextGate, 'enter-task-mode');
+    assert.equal(overlap?.title, 'Confirm work alongside unfinished tasks.');
+    assert.equal(overlap?.commands[0].command, protectedCommand, 'The first entry already declares --orchestrator-work.');
+    assert.match(overlap?.reason ?? '', /The authenticated review follow-up scope includes protected orchestrator files: src\/gates\/review\/example\.ts\. The same entry declares --orchestrator-work\./u);
+    assert.equal(reads, 1, 'The protected scope is read once.');
+
+    const guarded = resolveNextStepStartupRoute(baseOptions({ enterTaskModePassed: false, unapprovedActiveTaskOwners: ['T-2'],
+        freshEntryProtectedPlan: () => ({ ...plan, command: 'node bin/garda.js doctor --target-root "."',
+            selfGuardGuidance: 'Ask the operator to run Garda maintenance.' }) }));
+    assert.equal(guarded?.nextGate, 'operator-maintenance', 'An installed project reaches operator maintenance before the overlap prompt.');
+    assert.doesNotMatch(guarded?.commands[0].command ?? '', /enter-task-mode/u);
+});

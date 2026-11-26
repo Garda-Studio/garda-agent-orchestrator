@@ -1,3 +1,4 @@
+import { readRulePackStageSha256 } from '../../../../gates/rule-pack/rule-pack-stage-digest';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -344,6 +345,12 @@ function writeTaskEntryRulePackArtifact(
             }
         }
     }, null, 2), 'utf8');
+    // Authenticate the fixture stage so depth, rule-set and stale-file assertions reach their own checks.
+    appendTaskEvent(getOrchestratorRoot(repoRoot), taskId, 'RULE_PACK_LOADED', 'PASS', 'Fixture TASK_ENTRY rule pack loaded.', {
+        stage: 'TASK_ENTRY',
+        stage_sha256: readRulePackStageSha256(artifactPath, 'TASK_ENTRY'),
+        artifact_path: artifactPath.replace(/\\/g, '/')
+    });
 }
 
 function writeLegacyTaskEntryRulePackArtifact(
@@ -430,6 +437,7 @@ function writeLegacyPostPreflightRulePackArtifact(
         'Legacy POST_PREFLIGHT rule-pack loaded.',
         {
             stage: 'POST_PREFLIGHT',
+            stage_sha256: readRulePackStageSha256(artifactPath, 'POST_PREFLIGHT'),
             preflight_path: normalizedPreflightPath,
             artifact_path: artifactPath.replace(/\\/g, '/')
         }

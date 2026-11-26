@@ -10,7 +10,7 @@ import {
 } from '../test-first/test-first-declaration';
 import { inspectRecipeExpectedRedRoute } from '../project-validation/focused';
 import { isExpectedRedTestScope } from '../test-first/expected-red-scope';
-import { buildCommand, quoteCommandValue } from './next-step-command-formatters';
+import { buildCommand, buildGatePathCommandParts, quoteCommandValue } from './next-step-command-formatters';
 import type { NextStepCommand } from './next-step';
 import type { TaskQueueEntry } from './next-step-task-queue';
 import { currentExpectedRedExecutionEvidence, readExpectedRedReviewObligations, ExpectedRedEvidenceError, readRetainedExpectedRedRejection, EXPECTED_RED_RECOVERY } from '../test-first/expected-red-evidence';
@@ -32,6 +32,7 @@ export interface TestFirstExpectedFailureRouteOptions {
     preflight: Record<string, unknown> | null;
     preflightPath: string;
     preflightCommandPath: string;
+    rulePackCommandPath?: string | null;
     cliPrefix: string;
     workspaceReady: boolean;
     currentChangedFiles?: readonly string[] | null;
@@ -132,7 +133,9 @@ export function buildTestFirstExpectedFailureRoute(
                 `TASK.md declares ${TEST_FIRST_EXPECTED_RED_MARKER}, but the current test-only preflight has no concrete changed source. `
                 + 'Materialize and classify the intended test; compile and task test remain fail-closed.',
             commands: [buildCommand('Classify the materialized task tests', `${options.cliPrefix} gate classify-change`
-                + ` --task-id ${quoteCommandValue(options.taskId)} --changed-files "<task-test-source>" --repo-root "."`)]
+                + ` --task-id ${quoteCommandValue(options.taskId)} --changed-files "<task-test-source>"`
+                + ` ${buildGatePathCommandParts({ output_path: options.preflightCommandPath,
+                    rule_pack_path: options.rulePackCommandPath }).join(' ')} --repo-root "."`)]
         };
     }
     const rejection = readRetainedExpectedRedRejection({ ...options, preflightSha256: fileSha256(options.preflightPath) });

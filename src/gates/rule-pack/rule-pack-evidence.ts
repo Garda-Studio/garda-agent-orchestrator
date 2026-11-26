@@ -18,8 +18,10 @@ import {
 } from './rule-pack-selection';
 import {
     collectOrderedTimelineEvents,
-    getLatestRulePackTimelineArtifactPath,
-    getTaskTimelinePath
+    compareRulePackStageWithEvent,
+    getLatestRulePackTimelineEvent,
+    getTaskTimelinePath,
+    normalizeTimelinePathDetail
 } from './rule-pack-timeline';
 import {
     type RulePackEvidenceResult,
@@ -124,24 +126,6 @@ export function getRulePackEvidence(
         return result;
     }
 
-    const timelineViolations: string[] = [];
-    const timelineEvents = collectOrderedTimelineEvents(getTaskTimelinePath(repoRoot, resolvedTaskId), timelineViolations);
-    if (timelineViolations.length === 0) {
-        result.timeline_artifact_path = getLatestRulePackTimelineArtifactPath(
-            timelineEvents,
-            stage,
-            result.evidence_preflight_path
-        );
-        if (
-            result.timeline_artifact_path
-            && result.evidence_path
-            && result.timeline_artifact_path.toLowerCase() !== result.evidence_path.toLowerCase()
-        ) {
-            result.evidence_status = 'EVIDENCE_ARTIFACT_PATH_MISMATCH';
-            return result;
-        }
-    }
-
     let expectedRuleFiles: string[] = [];
     let artifactRuleSetCompatible = false;
     let postPreflightRequiredReviews: Record<string, boolean> | null = null;
@@ -229,6 +213,24 @@ export function getRulePackEvidence(
             result.evidence_status = 'EVIDENCE_PREFLIGHT_HASH_MISMATCH';
             return result;
         }
+    }
+
+    const timelineViolations: string[] = [];
+    const timelineEvents = collectOrderedTimelineEvents(getTaskTimelinePath(repoRoot, resolvedTaskId), timelineViolations);
+    const latestEvent = getLatestRulePackTimelineEvent(timelineEvents, stage, result.evidence_preflight_path);
+    result.timeline_artifact_path = normalizeTimelinePathDetail(
+        latestEvent?.details?.artifact_path ?? latestEvent?.details?.artifactPath
+    );
+    if (result.timeline_artifact_path && result.evidence_path
+        && result.timeline_artifact_path.toLowerCase() !== result.evidence_path.toLowerCase()) {
+        result.evidence_status = 'EVIDENCE_ARTIFACT_PATH_MISMATCH';
+        return result;
+    }
+    // A passed stage must match the timeline event that published it.
+    if (result.evidence_status === 'PASSED'
+        && (!latestEvent || !result.timeline_artifact_path || !compareRulePackStageWithEvent(stageArtifact, latestEvent).matches)) {
+        result.evidence_status = 'EVIDENCE_EVENT_STAGE_MISMATCH';
+        return result;
     }
 
     if (stage !== 'TASK_ENTRY') {

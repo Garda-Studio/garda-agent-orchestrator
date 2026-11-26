@@ -237,6 +237,8 @@ export async function handleRecordNoOp(gateArgv: string[]): Promise<void> {
         '--reason': { key: 'reason', type: 'string' },
         '--actor': { key: 'actor', type: 'string' },
         '--preflight-path': { key: 'preflightPath', type: 'string' },
+        '--rule-pack-path': { key: 'rulePackPath', type: 'string' },
+        '--task-mode-path': { key: 'taskModePath', type: 'string' },
         '--artifact-path': { key: 'artifactPath', type: 'string' },
         '--metrics-path': { key: 'metricsPath', type: 'string' },
         '--emit-metrics': { key: 'emitMetrics', type: 'boolean' },

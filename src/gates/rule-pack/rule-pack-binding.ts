@@ -10,10 +10,12 @@ import {
     getLegacyPostPreflightRulePackFiles,
     getRulePackRequiredFilesFromPreflight,
     isCompatiblePostPreflightRuleFileSet,
-    normalizeRuleFileList
+    normalizeRuleFileList,
+    readRuleFileHashSet
 } from './rule-pack-selection';
 import {
     collectOrderedTimelineEvents,
+    compareRulePackStageWithEvent,
     findLatestTimelineEvent,
     getLatestPostPreflightRulePackEventAfter,
     getLatestTaskModeSequence,
@@ -299,6 +301,14 @@ export function getPostPreflightSequenceEvidence(
     const storedStage = isRecord(existingArtifact?.stages?.post_preflight)
         ? existingArtifact?.stages?.post_preflight as unknown as Record<string, unknown>
         : null;
+    // The stored stage must be the one that event recorded; an event without a recorded digest never matches.
+    if (!compareRulePackStageWithEvent(storedStage, latestPostPreflightRulePack).matches) {
+        result.violations.push(
+            `The stored POST_PREFLIGHT rule-pack stage is not the stage recorded by RULE_PACK_LOADED (seq ${latestPostPreflightRulePack.sequence}) `
+            + `in '${result.timeline_path}'. Re-run load-rule-pack --stage POST_PREFLIGHT for '${normalizedPreflightPath}', then rerun compile-gate.`
+        );
+        return result;
+    }
     result.latest_post_preflight_rule_pack_binding_sha256 = storedStage
         ? getStageRulePackBindingSha256(storedStage)
         : null;
@@ -420,6 +430,18 @@ export function getPostPreflightRulePackRebindDecision(
         validatedPreflight.required_reviews,
         effectiveDepth || 2
     );
+    // Only the exact stage that event recorded may be reused: an edited stage or one recorded without a digest is read
+    // again. The decision names the files of the current preflight, so the reload it asks for is executable.
+    if (!compareRulePackStageWithEvent(stageArtifact, latestPostPreflightRulePack).matches) {
+        return {
+            can_bind: false,
+            reason: 'The stored POST_PREFLIGHT rule-pack stage is not the stage its latest RULE_PACK_LOADED event recorded; rule files must be read again.',
+            loaded_rule_files: [],
+            required_rule_files: requiredRuleFiles,
+            previous_preflight_path: String(stageArtifact.preflight_path || '').trim() || null,
+            previous_rule_pack_sequence: latestPostPreflightRulePack.sequence
+        };
+    }
     const previousRequiredRuleFiles = normalizeRuleFileList(repoRoot, stageArtifact.required_rule_files);
     if (!isCompatiblePostPreflightRuleFileSet(
         repoRoot,
@@ -465,7 +487,10 @@ export function getPostPreflightRulePackRebindDecision(
     }
 
     const loadedRuleHashes = stageArtifact.loaded_rule_hashes;
-    const staleRuleFile = findStaleLoadedRuleFile(repoRoot, loadedRuleHashes, loadedRuleFiles);
+    // Hash once: the same content hashes decide staleness here and bound what the rebinding may stamp.
+    const checkedRuleHashes = readRuleFileHashSet(repoRoot, loadedRuleFiles);
+    const staleRuleFile = findStaleLoadedRuleFile(repoRoot, loadedRuleHashes, loadedRuleFiles, checkedRuleHashes);
+    const checkedLoadedRuleHashes = Object.fromEntries(Object.entries(checkedRuleHashes).map(([file, hashes]) => [file, hashes.content]));
     if (staleRuleFile) {
         return {
             can_bind: false,
@@ -483,6 +508,7 @@ export function getPostPreflightRulePackRebindDecision(
         loaded_rule_files: loadedRuleFiles,
         required_rule_files: requiredRuleFiles,
         previous_preflight_path: String(stageArtifact.preflight_path || '').trim() || null,
-        previous_rule_pack_sequence: latestPostPreflightRulePack.sequence
+        previous_rule_pack_sequence: latestPostPreflightRulePack.sequence,
+        checked_loaded_rule_hashes: checkedLoadedRuleHashes
     };
 }

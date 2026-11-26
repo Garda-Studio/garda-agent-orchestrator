@@ -8,6 +8,7 @@ import type { RulePackArtifact } from '../../../../src/gates/rule-pack/rule-pack
 import { buildTaskModeArtifact } from '../../../../src/gates/task-mode';
 import { createTempRepo, getReviewsRoot } from '../../cli/commands/gate-test-repo-bootstrap';
 import { bindFixtureEffectiveReviewSnapshot } from '../../cli/commands/gate-test-seed-helpers';
+import { readRulePackStageSha256 } from './rule-pack-stage-digest';
 
 export const TASK_ID = 'T-041-TEST';
 export const RULE_NAMES = [
@@ -58,7 +59,8 @@ export function createRulePackFixture(t: Pick<TestContext, 'after'>): RulePackFi
 
     writeArtifact(buildRulePackArtifact({ repoRoot, taskId: TASK_ID, stage: 'TASK_ENTRY',
         loadedRuleFiles: RULE_NAMES }));
-    append('RULE_PACK_LOADED', { stage: 'TASK_ENTRY', artifact_path: normalized(artifactPath) });
+    append('RULE_PACK_LOADED', { stage: 'TASK_ENTRY', stage_sha256: readRulePackStageSha256(artifactPath, 'TASK_ENTRY'),
+        artifact_path: normalized(artifactPath) });
 
     fs.mkdirSync(path.dirname(changedFilePath), { recursive: true });
     fs.writeFileSync(changedFilePath, 'export {};\n', 'utf8');
@@ -78,7 +80,8 @@ export function createRulePackFixture(t: Pick<TestContext, 'after'>): RulePackFi
     writeArtifact(buildRulePackArtifact({ repoRoot, taskId: TASK_ID, stage: 'POST_PREFLIGHT',
         preflightPath, loadedRuleFiles: RULE_NAMES }));
     append('RULE_PACK_LOADED', {
-        stage: 'POST_PREFLIGHT', artifact_path: normalized(artifactPath), preflight_path: normalized(preflightPath)
+        stage: 'POST_PREFLIGHT', stage_sha256: readRulePackStageSha256(artifactPath, 'POST_PREFLIGHT'),
+        artifact_path: normalized(artifactPath), preflight_path: normalized(preflightPath)
     });
 
     return {

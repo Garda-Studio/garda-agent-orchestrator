@@ -237,8 +237,10 @@ describe('gates/next-step split-required latch status', () => {
         }), true);
     });
 
-    it('executes guarded effects through the CLI and rejects forged or standalone plan hashes', async () => {
+    for (const customPack of [false, true]) it('executes guarded effects through the CLI and rejects forged or standalone plan hashes'
+        + (customPack ? ' with a custom rule pack' : ''), async () => {
         const repoRoot = makeTempRepo();
+        const rulePackPath = customPack ? path.join(reviewsRoot(repoRoot), `${TASK_ID}-custom-rule-pack.json`) : undefined;
         fs.writeFileSync(path.join(repoRoot, 'TASK.md'), [
             '# TASK.md',
             '',
@@ -269,7 +271,7 @@ describe('gates/next-step split-required latch status', () => {
         for (const filePath of changedFiles) {
             fs.writeFileSync(path.join(repoRoot, filePath), 'export const value = 1;\n', 'utf8');
         }
-        seedStartedTask(repoRoot, TASK_ID);
+        seedStartedTask(repoRoot, TASK_ID, rulePackPath);
         const snapshot = getWorkspaceSnapshot(repoRoot, 'explicit_changed_files', true, changedFiles);
         const preflightPath = path.join(reviewsRoot(repoRoot), `${TASK_ID}-preflight.json`);
         writeJson(preflightPath, {
@@ -305,7 +307,7 @@ describe('gates/next-step split-required latch status', () => {
         appendEvent(repoRoot, TASK_ID, 'PREFLIGHT_CLASSIFIED', 'INFO', {
             output_path: normalizeForTimeline(preflightPath)
         });
-        seedPostPreflightRulePack(repoRoot, TASK_ID, preflightPath);
+        seedPostPreflightRulePack(repoRoot, TASK_ID, preflightPath, '', rulePackPath);
         writeStrictDecompositionDecision(repoRoot, TASK_ID, {
             decision: 'single-cycle',
             taskSummary: 'Seeded next-step task',

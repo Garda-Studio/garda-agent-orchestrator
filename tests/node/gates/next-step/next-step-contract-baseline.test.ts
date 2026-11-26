@@ -42,6 +42,7 @@ import {
     withTaskTimelineReadSnapshot
 } from '../../../../src/gate-runtime/task-events';
 import { initGitRepo } from '../git-fixtures';
+import { readRulePackStageSha256 } from '../rule-pack/rule-pack-stage-digest';
 
 const TASK_ID = 'T-CONTRACT-1';
 const TASK_TITLE = 'Pin next-step contract before refactor';
@@ -310,6 +311,7 @@ function seedStartedTask(repoRoot: string, taskId: string): void {
     }));
     appendEvent(repoRoot, taskId, 'RULE_PACK_LOADED', {
         stage: 'TASK_ENTRY',
+        stage_sha256: readRulePackStageSha256(rulePackPath, 'TASK_ENTRY'),
         artifact_path: normalizeForTimeline(rulePackPath)
     }, '2026-01-01T00:00:01.000Z');
     writeJson(path.join(reviewsRoot(repoRoot), `${taskId}-handshake.json`), { task_id: taskId, status: 'PASS' });
@@ -340,6 +342,7 @@ function seedPostPreflightRulePack(repoRoot: string, taskId: string, preflightPa
     }));
     appendEvent(repoRoot, taskId, 'RULE_PACK_LOADED', {
         stage: 'POST_PREFLIGHT',
+        stage_sha256: readRulePackStageSha256(rulePackPath, 'POST_PREFLIGHT'),
         preflight_path: normalizeForTimeline(preflightPath),
         artifact_path: normalizeForTimeline(rulePackPath)
     }, '2026-01-01T00:00:05.000Z');

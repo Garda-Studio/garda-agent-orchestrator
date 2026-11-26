@@ -74,6 +74,13 @@ export function quoteCommandValue(value: string): string {
     return quoteShellCommandValue(value);
 }
 
+export function buildGatePathCommandParts(paths: Partial<Record<
+    'preflight_path' | 'output_path' | 'task_mode_path' | 'rule_pack_path' | 'artifact_path', string | null
+>>): string[] {
+    return Object.entries(paths).flatMap(([name, value]) =>
+        value ? [`--${name.replace(/_/gu, '-')} ${quoteCommandValue(value)}`] : []);
+}
+
 export function buildBundleRelativePath(repoRoot: string, relativePath: string): string {
     return normalizePath(buildCoreBundleRelativePath(relativePath, resolveBundleNameForTarget(repoRoot)));
 }
@@ -97,21 +104,29 @@ export function isOnlySafeExit(commands: readonly NextStepCommand[]): boolean {
  */
 const PROJECT_VALIDATION_APPROVAL_REJECTION = /project validation (?:authority|audited)|no audited project validation|unsupported audited|missing approved|invalid approved|approved identities|approved (?:dependency|executable identity)|recipe is not in the frozen authority/iu;
 
+/** The exact ` --selected-case <claim>` parts a route printed in its Reason, in order and without duplicates. */
+function readBoundSelectedCaseParts(reason: string): string[] {
+    const parts = [...reason.matchAll(/ --selected-case ('(?:[^']|''|'\\'')*'|"(?:[^"\\]|\\.)*")/gu)].map(match => ` --selected-case ${match[1]}`);
+    return [...new Set(parts)];
+}
+
 /**
  * Short instruction for a non-terminal result without an executable command, so the
  * navigator never leaves the agent at a dead end. Kept to one line to save tokens.
  */
 export function buildNextStepInstruction(
     result: Pick<NextStepResult, 'status' | 'next_gate' | 'task_id' | 'navigator_command' | 'commands'>
-        & Partial<Pick<NextStepResult, 'route_decision'>> & { reason?: string }
+        & Partial<Pick<NextStepResult, 'route_decision' | 'present_artifacts'>> & { reason?: string }
 ): string | null {
     // The T-403 reopen preview is the operator's read-only fallback, not the route's step: keep the route's own instruction.
     if (result.status === 'DONE' || !isOnlySafeExit(result.commands)) return null;
     const rerun = 'then rerun the Navigator.';
     const cliPrefix = result.navigator_command.split(' next-step ')[0] || 'garda';
-    const preflightPath = `garda-agent-orchestrator/runtime/reviews/${result.task_id}-preflight.json`;
+    const preflightPath = result.present_artifacts?.find(artifact => artifact.key === 'preflight')?.path
+        ?? `garda-agent-orchestrator/runtime/reviews/${result.task_id}-preflight.json`;
     const focusedCommand = `${cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(result.task_id)} `
-        + `--command-source targeted-test --command "<project focused test command>" --preflight-path "${preflightPath}" --repo-root "."`;
+        + `--command-source targeted-test --command "<project focused test command>" `
+        + `${buildGatePathCommandParts({ preflight_path: preflightPath }).join(' ')} --repo-root "."`;
     switch (result.next_gate) {
         case 'quality-checklist': {
             // Name the file here: a long Reason can push the path out of view.
@@ -120,9 +135,16 @@ export function buildNextStepInstruction(
                 + `${answersPath ? answersPath : 'the answers file named in Reason'}, `
                 + `cite trust-boundary negative-path evidence as "path#exact test name", ${rerun}`;
         }
-        case 'run-intermediate-command':
-            return `${focusedCommand} `
-                + `(name/class selectors: add --selected-case '{"source":"<test file>","case_id":"<test>","selector":"<selector>"}'), ${rerun}`;
+        case 'run-intermediate-command': {
+            // A route that already bound its cases names them in the full Reason; keep every exact claim here, since a
+            // compact Reason may be cut before them. The generic claim is only for a route that named none.
+            const claims = readBoundSelectedCaseParts(result.reason || '');
+            return claims.length > 0
+                ? `${focusedCommand.replace(/ --repo-root "\."$/u, '')}${claims.join('')} --repo-root "." `
+                    + `(keep every --selected-case; its selector names the case as --command does), ${rerun}`
+                : `${focusedCommand} `
+                    + `(name/class selectors: add --selected-case '{"source":"<test file>","case_id":"<test>","selector":"<selector>"}'), ${rerun}`;
+        }
         case 'project-validation-evidence': {
             const reason = result.reason || '';
             // The producing route decided from typed facts and named the decision in Reason: never re-derive it from text.

@@ -9,6 +9,7 @@ import {
 } from '../../../../../../src/cli/exit-codes';
 import {
     runBindRulePackToPreflightCommand,
+    runLoadRulePackCommand,
     runCompileGateCommand as runCompileGateCommandSource,
     runDocImpactGateCommand,
     runRequiredReviewsCheckCommand
@@ -1422,16 +1423,12 @@ describe('cli/commands/gates compile and post-preflight', () => {
             ['src/app.ts']
         );
         assert.equal(loadPostPreflightRulePack(repoRoot, taskId, preflightPath).exitCode, 0);
-        const rulePackPath = path.join(getReviewsRoot(repoRoot), `${taskId}-rule-pack.json`);
-        const artifact = JSON.parse(fs.readFileSync(rulePackPath, 'utf8')) as Record<string, any>;
-        const normalizedExtraRulePath = extraRulePath.replace(/\\/g, '/');
-        artifact.stages.post_preflight.loaded_rule_files.push(normalizedExtraRulePath);
-        artifact.stages.post_preflight.extra_rule_files.push(normalizedExtraRulePath);
-        artifact.stages.post_preflight.loaded_rule_hashes[normalizedExtraRulePath] = createHash('sha256')
-            .update(fs.readFileSync(extraRulePath))
-            .digest('hex');
-        artifact.stages.post_preflight.loaded_rule_count = artifact.stages.post_preflight.loaded_rule_files.length;
-        fs.writeFileSync(rulePackPath, `${JSON.stringify(artifact, null, 2)}\n`, 'utf8');
+        // The extra rule file is read and recorded with its own RULE_PACK_LOADED event; editing the stored stage
+        // instead would be refused earlier, as a stage that differs from the one its event recorded.
+        assert.equal(runLoadRulePackCommand({ repoRoot, taskId, stage: 'POST_PREFLIGHT', preflightPath, emitMetrics: false,
+            loadedRuleFiles: ['00-core.md', '15-project-memory.md', '30-code-style.md', '35-strict-coding-rules.md', '40-commands.md',
+                '50-structure-and-docs.md', '70-security.md', '80-task-workflow.md', '90-skill-catalog.md', 'project-specific-rule.md']
+        }).exitCode, 0);
 
         fs.writeFileSync(extraRulePath, '# Project specific rule\n\nUpdated content.\n', 'utf8');
         writeProtectedControlPlaneManifest(repoRoot);

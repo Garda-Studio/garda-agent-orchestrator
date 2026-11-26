@@ -342,7 +342,8 @@ import {
     resolveNextStepQualityChecklistRoute
 } from './next-step-pre-review-routing';
 import {
-    buildBaselineOnlyPreImplementationRoute
+    buildBaselineOnlyPreImplementationRoute,
+    readFreshEntryFollowUpScopeProtection
 } from './next-step-pre-implementation-routing';
 import {
     buildTestFirstExpectedFailureRoute
@@ -400,6 +401,7 @@ import {
     resolveReviewCycleGuardDecisionRoute,
     resolveScopeBudgetGuardDecisionRoute,
     resolveDeclaredValidationDecisionRoute,
+    resolveFocusedRunBeforeChecklistRoute,
     resolveValidationDecisionRoute,
     type NextStepGuardDecision
 } from './next-step-validation-routes';
@@ -427,6 +429,7 @@ import {
 } from './next-step-review-cycle-guard';
 import {
     buildCommand,
+    buildGatePathCommandParts,
     buildBundleRelativePath,
     buildNavigatorCommand,
     buildProjectMemoryImpactCommand,
@@ -497,7 +500,7 @@ import {
     buildOrchestratorWorkRestartCommand,
     buildPostPreflightRulePackBindCommand,
     buildPostPreflightRulePackCommandForFiles,
-    buildQualityChecklistCommand,
+    buildQualityChecklistInvocation,
     buildReviewContextCommand,
     getEffectiveDepthForPostPreflightRules,
     getPostPreflightRuleFileNames,
@@ -2569,6 +2572,7 @@ function buildAuthenticatedScopeClassifyChangeCommand(params: {
     taskMode: Record<string, unknown> | null;
     taskModePath: string | null;
     preflightCommandPath: string;
+    rulePackCommandPath: string | null;
     includePlannedScope: boolean;
     changedFiles?: string[];
     taskIntent?: string | null;
@@ -2735,7 +2739,8 @@ function buildTaskEntryRulePackCommand(
     cliPrefix: string,
     taskId: string,
     taskMode: Record<string, unknown> | null,
-    taskModePath: string | null
+    taskModePath: string | null,
+    rulePackCommandPath: string | null
 ): string {
     const effectiveDepth = typeof taskMode?.effective_depth === 'number'
         ? taskMode.effective_depth
@@ -2745,6 +2750,7 @@ function buildTaskEntryRulePackCommand(
         `${cliPrefix} gate load-rule-pack`,
         `--task-id "${taskId}"`,
         '--stage "TASK_ENTRY"',
+        ...buildGatePathCommandParts({ artifact_path: rulePackCommandPath }),
         ...buildTaskModePathCommandParts(repoRoot, taskId, taskModePath),
         ...ruleFileNames.map((fileName) => (
             `--loaded-rule-file "${buildBundleRelativePath(repoRoot, `live/docs/agent-rules/${fileName}`)}"`
@@ -2887,6 +2893,7 @@ function buildPendingNextStepEffectRoute(options: {
     reviewsRoot: string;
     taskId: string;
     cliPrefix: string;
+    customPreflightFlag: string;
 }): NextStepDecisionRoutePayload | null {
     const plan = options.effects.pendingPlan();
     if (!plan) {
@@ -2895,7 +2902,7 @@ function buildPendingNextStepEffectRoute(options: {
     const summaries = plan.effects.map((effect) => effect.summary);
     const command = [
         `${options.cliPrefix} gate next-step`,
-        `--task-id ${quoteCommandValue(options.taskId)}`,
+        `--task-id ${quoteCommandValue(options.taskId)}${options.customPreflightFlag}`,
         '--execute-effects',
         `--effect-plan-sha256 ${quoteCommandValue(plan.plan_sha256)}`,
         `--events-root ${quoteCommandValue(toRepoDisplayPath(options.repoRoot, options.eventsRoot))}`,
@@ -2931,6 +2938,7 @@ export function resolveNextStepDecisionRoute(
         readinessArtifacts,
         preflightPath,
         rulePackPath,
+        rulePackCommandPath,
         preflight,
         rulePack,
         taskMode,
@@ -2938,7 +2946,13 @@ export function resolveNextStepDecisionRoute(
         taskEventsPath,
         inspectionRetry
     } = context;
-    const navigatorCommand = buildNavigatorCommand(cliPrefix, taskId);
+    const customPreflightFlag = path.relative(path.join(reviewsRoot, `${taskId}-preflight.json`), preflightPath)
+        ? ` --preflight-path ${quoteCommandValue(preflightCommandPath)}` : '';
+    const navigatorCommand = buildNavigatorCommand(cliPrefix, taskId) + customPreflightFlag
+        + (path.relative(resolveReviewsRoot(repoRoot), reviewsRoot)
+            ? ` --reviews-root ${quoteCommandValue(toRepoDisplayPath(repoRoot, reviewsRoot))}` : '')
+        + (path.relative(resolveEventsRoot(repoRoot), eventsRoot)
+            ? ` --events-root ${quoteCommandValue(toRepoDisplayPath(repoRoot, eventsRoot))}` : '');
     const markdownWorkingPlan = readOptionalMarkdownWorkingPlan(repoRoot, taskId);
     const taskEntries = readTaskQueueEntries(repoRoot);
     const taskEntry = taskEntries.get(taskId) || null;
@@ -3505,6 +3519,7 @@ export function resolveNextStepDecisionRoute(
         }
     }
     const initialEffectRoute = buildPendingNextStepEffectRoute({
+        customPreflightFlag,
         effects,
         repoRoot,
         eventsRoot,
@@ -3572,8 +3587,10 @@ export function resolveNextStepDecisionRoute(
                 }))]
         };
     };
-    const handshakeDiagnosticsCommand = `${cliPrefix} gate handshake-diagnostics --task-id "${taskId}" --repo-root "."`;
-    const shellSmokePreflightCommand = `${cliPrefix} gate shell-smoke-preflight --task-id "${taskId}" --repo-root "."`;
+    const diagnosticTaskModeParts = buildTaskModePathCommandParts(repoRoot, taskId, taskModePath);
+    const diagnosticTaskModeFlag = diagnosticTaskModeParts.map(flag => ` ${flag}`).join('');
+    const handshakeDiagnosticsCommand = `${cliPrefix} gate handshake-diagnostics --task-id "${taskId}"${diagnosticTaskModeFlag} --repo-root "."`;
+    const shellSmokePreflightCommand = `${cliPrefix} gate shell-smoke-preflight --task-id "${taskId}"${diagnosticTaskModeFlag} --repo-root "."`;
     const startupEvidenceRestartCommand = (requiresReviewRestartApproval = false): string => buildCoherentCycleRestartCommand(
         repoRoot, taskId, preflightCommandPath, taskModePath, null, null, {
             requiresReviewRestartApproval,
@@ -3647,7 +3664,7 @@ export function resolveNextStepDecisionRoute(
                 '`Required reviews: lane, lane.` while preserving every required lane, then rerun the navigator before classify-change.',
             commands: taskRequiredReviewSelectionStale ? [buildCommand('Refresh preflight',
                 buildAuthenticatedScopeClassifyChangeCommand({
-                    repoRoot, cliPrefix, taskId, taskMode, taskModePath, preflightCommandPath,
+                    repoRoot, cliPrefix, taskId, taskMode, taskModePath, preflightCommandPath, rulePackCommandPath,
                     includePlannedScope: false, taskIntent: restartTaskIntent, taskQueueEntries: taskEntries,
                     changedFiles: getPreflightRefreshCommandChangedFiles({
                         repoRoot, taskMode, preflight, workspaceSnapshotRequest,
@@ -3939,6 +3956,7 @@ export function resolveNextStepDecisionRoute(
         effects
     });
     const taskQueueTerminalEffectRoute = buildPendingNextStepEffectRoute({
+        customPreflightFlag,
         effects,
         repoRoot,
         eventsRoot,
@@ -3955,6 +3973,11 @@ export function resolveNextStepDecisionRoute(
         return buildDecisionRouteResult(taskQueueTerminalDecision);
     }
 
+    const noOpPathFlags = buildGatePathCommandParts({
+        preflight_path: preflightCommandPath, rule_pack_path: rulePackCommandPath
+    }).join(' ');
+    const auditedNoOpCommand = `${cliPrefix} gate record-no-op --task-id "${taskId}" --classification "AUDIT_ONLY"`
+        + ` --reason "<operator-approved no-op rationale>" ${noOpPathFlags}${diagnosticTaskModeFlag} --repo-root "."`;
     let auditedNoOpRebindRoute: NextStepDecisionRoutePayload | null = null;
     if (currentNoOpEvidence?.evidence_status === 'PASS') {
         if (!currentNoOpEventSha256) {
@@ -3965,7 +3988,7 @@ export function resolveNextStepDecisionRoute(
                 reason: 'The no-op artifact has no current integrity-bound NO_OP_RECORDED event. Record it again, then rerun the downstream gates through next-step.',
                 commands: [buildCommand(
                     'Record current audited no-op event',
-                    `${cliPrefix} gate record-no-op --task-id "${taskId}" --classification "AUDIT_ONLY" --reason "<operator-approved no-op rationale>" --preflight-path "${preflightCommandPath}" --repo-root "."`
+                    auditedNoOpCommand
                 )]
             };
         }
@@ -3994,7 +4017,8 @@ export function resolveNextStepDecisionRoute(
             status: 'BLOCKED', nextGate: 'completion-gate', title: 'Resume grouped completion validation.',
             reason: 'The grouped completion PASS was recorded before its prepublication audit finished.',
             commands: [buildCommand('Resume grouped completion',
-                `${cliPrefix} gate completion-gate --task-id "${taskId}" --preflight-path "${toRepoDisplayPath(repoRoot, groupedCompletion.preflightPath)}" --repo-root "."`)]
+                buildCompletionGateCommand(repoRoot, cliPrefix, taskId, toRepoDisplayPath(repoRoot, groupedCompletion.preflightPath),
+                    taskModePath, rulePackCommandPath))]
         } : resolveTerminalGroupedFollowUpRoute(publicationPending, () =>
             resolveGroupedFollowUpMaterializationRoute({ repoRoot, reviewsRoot, taskId, cliPrefix,
                 reviewStates: reviewStates.map(state => summary.review_coverage_summary?.pending_grouped_follow_up_lanes?.includes(state.reviewType)
@@ -4066,12 +4090,12 @@ export function resolveNextStepDecisionRoute(
     const zeroDiffReviewInputs = isPlainRecord(zeroDiffReviewSnapshot.inputs) ? zeroDiffReviewSnapshot.inputs : {};
     const zeroDiffAuditPolicyCurrent = zeroDiffProfileGuardrails.zero_diff_no_reviewable_scope === true
         && zeroDiffReviewInputs.zero_diff_baseline_only === true;
-    const auditedNoOpCommand = `${cliPrefix} gate record-no-op --task-id "${taskId}" --classification "AUDIT_ONLY" --reason "<operator-approved no-op rationale>" --preflight-path "${preflightCommandPath}" --repo-root "."`;
     if (preflight && isPlainRecord(preflight.triggers)
         && preflight.triggers.zero_diff_review_policy_refresh_allowed === true
         && !zeroDiffAuditPolicyCurrent
         && hasAuthenticatedZeroDiffAuditScope(repoRoot, preflight, workspaceSnapshotRequest)) {
         const refreshCommand = buildClassifyChangeCommand({
+            rulePackCommandPath,
             repoRoot, cliPrefix, taskId, taskMode, taskModePath, preflightCommandPath,
             includePlannedScope: false, changedFiles: [], taskIntent: restartTaskIntent
         }).replace(' gate classify-change ', ' gate classify-change --use-staged ');
@@ -4191,7 +4215,7 @@ export function resolveNextStepDecisionRoute(
     const classifyTaskIntent = lostPreflight
         ? resolveRestartTaskIntent({ repoRoot, taskId, preflight: lostPreflight.payload, taskMode }) || restartTaskIntent
         : restartTaskIntent;
-    const taskEntryRulePackCommand = buildTaskEntryRulePackCommand(repoRoot, cliPrefix, taskId, taskMode, taskModePath);
+    const taskEntryRulePackCommand = buildTaskEntryRulePackCommand(repoRoot, cliPrefix, taskId, taskMode, taskModePath, rulePackCommandPath);
     const startupCycleReadiness = !lostPreflight && pendingPreflightRefresh?.nextGate === 'load-rule-pack' ? {
         ready: false,
         nextGate: 'load-rule-pack' as const,
@@ -4240,6 +4264,23 @@ export function resolveNextStepDecisionRoute(
         enterTaskModeCommand: buildEnterTaskModeCommand(
             repoRoot, cliPrefix, taskId, taskEntry, defaultExecutionProvider, taskMode, unapprovedActiveTaskOwners
         ),
+        freshEntryProtectedPlan: () => {
+            if (taskMode) return null;
+            let scope: ReturnType<typeof readFreshEntryFollowUpScopeProtection>;
+            try {
+                scope = readFreshEntryFollowUpScopeProtection(repoRoot, taskEntry);
+            } catch {
+                // The pre-implementation route still refuses an unreadable follow-up.
+                return null;
+            }
+            if (!scope) return null;
+            if (freshEntrySelfGuard ??= isGardaSelfGuardDenyAgentEntry(repoRoot)) {
+                return { ...scope, command: `${cliPrefix} repair inspect --target-root "."`,
+                    selfGuardGuidance: formatInstalledBundleMaintenanceGuidance(cliPrefix, taskId) };
+            }
+            return { ...scope, command: buildEnterTaskModeCommand(repoRoot, cliPrefix, taskId, taskEntry,
+                defaultExecutionProvider, null, unapprovedActiveTaskOwners, undefined, scope) };
+        },
         startupCycleReadiness,
         loadRulePackPassed: isGatePassed(summary, 'load-rule-pack'),
         rulePackStage: resolveRulePackStage(rulePack),
@@ -4374,6 +4415,7 @@ export function resolveNextStepDecisionRoute(
             effects
         });
         const strictDecompositionEffectRoute = buildPendingNextStepEffectRoute({
+            customPreflightFlag,
             effects,
             repoRoot,
             eventsRoot,
@@ -4421,7 +4463,8 @@ export function resolveNextStepDecisionRoute(
             taskMode,
             taskModePath,
             preflightCommandPath,
-            taskEntry
+            taskEntry,
+            rulePackCommandPath
         ),
         resolveStrictDecompositionRoute: buildStrictDecompositionContinuationBlock,
         resolveProtectedScopeRoute: buildCurrentProtectedScopeTaskModeRestartRoute,
@@ -4443,6 +4486,7 @@ export function resolveNextStepDecisionRoute(
                 taskMode,
                 taskModePath,
                 preflightCommandPath,
+                rulePackCommandPath,
                 includePlannedScope: !filteredNoPreflightChangedFiles,
                 changedFiles: filteredNoPreflightChangedFiles,
                 taskIntent: classifyTaskIntent,
@@ -4457,6 +4501,7 @@ export function resolveNextStepDecisionRoute(
 
     // Formatting a recovery command may query the Git index. Defer it until the route needs it.
     const buildPreflightRefreshCommand = () => buildAuthenticatedScopeClassifyChangeCommand({
+        rulePackCommandPath,
         repoRoot,
         cliPrefix,
         taskId,
@@ -4684,7 +4729,7 @@ export function resolveNextStepDecisionRoute(
         : '';
     const scopeChangeAfterReviewRecovery = resolveScopeChangeAfterReviewRecovery();
     const buildWorkspaceRefreshCommand = () => buildAuthenticatedScopeClassifyChangeCommand({
-        repoRoot, cliPrefix, taskId, taskMode, taskModePath, preflightCommandPath,
+        repoRoot, cliPrefix, taskId, taskMode, taskModePath, preflightCommandPath, rulePackCommandPath,
         includePlannedScope: false, taskQueueEntries: taskEntries, taskIntent: classifyTaskIntent,
         changedFiles: getPreflightRefreshCommandChangedFiles({
             repoRoot, preflight, taskMode,
@@ -4807,14 +4852,12 @@ export function resolveNextStepDecisionRoute(
                 cliPrefix,
                 taskId,
                 getPostPreflightRuleFileNames(preflight, taskMode),
-                taskModePath
+                taskModePath,
+                preflightCommandPath,
+                rulePackCommandPath
             ),
-            bindCommand: buildPostPreflightRulePackBindCommand(
-                repoRoot,
-                cliPrefix,
-                taskId,
-                taskModePath
-            )
+            bindCommand: buildPostPreflightRulePackBindCommand(repoRoot, cliPrefix, taskId, taskModePath,
+                preflightCommandPath, rulePackCommandPath)
         },
         optionalSkillActivation: pendingOptionalSkillActivation
     });
@@ -4899,6 +4942,7 @@ export function resolveNextStepDecisionRoute(
     });
     resultBase.warnings.push(...scopeBudgetGuardResolution.warnings);
     const scopeBudgetEffectRoute = buildPendingNextStepEffectRoute({
+        customPreflightFlag,
         effects,
         repoRoot,
         eventsRoot,
@@ -5062,6 +5106,7 @@ export function resolveNextStepDecisionRoute(
     });
     resultBase.warnings.push(...reviewCycleGuardResolution.warnings);
     const reviewCycleEffectRoute = buildPendingNextStepEffectRoute({
+        customPreflightFlag,
         effects,
         repoRoot,
         eventsRoot,
@@ -5329,9 +5374,12 @@ export function resolveNextStepDecisionRoute(
                 + 'until the fix; they run again with the refreshed preflight and compile before the re-review.'
         })
         : null;
+    let qualityChecklistInvocation: ReturnType<typeof buildQualityChecklistInvocation> | null = null;
+    const readQualityChecklistInvocation = () => qualityChecklistInvocation ??= buildQualityChecklistInvocation(repoRoot,
+        cliPrefix, taskId, preflightCommandPath, qualityChecklistReadiness?.answersTemplatePath);
     const validationDecisionRoute = auditedNoOpRebindRoute ?? unchangedScopeFixNowRoute ?? resolveValidationDecisionRoute({
         resolveDeclaredValidationRoute: () => resolveDeclaredValidationDecisionRoute({
-            readiness: qualityChecklistReadiness, cliPrefix, taskId,
+            readiness: qualityChecklistReadiness, cliPrefix, taskId, preflightPath: preflightCommandPath,
             refreshPreflight: () => ({ command: buildWorkspaceRefreshCommand() })
         }),
         lifecycleGateIds: getActiveTaskLifecycleGateIds('validation', {
@@ -5341,10 +5389,21 @@ export function resolveNextStepDecisionRoute(
             full_suite_after_compile_before_reviews:
                 fullSuiteConfig.enabled && fullSuiteConfig.placement === 'after_compile_before_reviews'
         }),
-        resolveQualityChecklistRoute: () => qualityChecklistReadiness
-            && !(qualityChecklistReadiness.ready && qualityChecklistReadiness.evidenceStatus === 'current'
-                && qualityChecklistReadiness.validationPhases?.execution === 'OBSERVED')
-            ? resolveNextStepQualityChecklistRoute({
+        // Checklist evidence still to be recorded: its selected focused cases run first, so it is recorded once.
+        resolveChecklistFocusedRunRoute: () => {
+            if (!qualityChecklistReadiness || qualityChecklistReadiness.enabled !== true || qualityChecklistReadiness.required !== true
+                || (qualityChecklistReadiness.ready && qualityChecklistReadiness.evidenceStatus === 'current')) return null;
+            const invocation = readQualityChecklistInvocation();
+            return invocation.command
+                ? resolveFocusedRunBeforeChecklistRoute({ phases: invocation.candidateValidationPhases, cliPrefix, taskId,
+                    preflightPath: preflightCommandPath })
+                : null;
+        },
+        resolveQualityChecklistRoute: () => {
+            if (!qualityChecklistReadiness || (qualityChecklistReadiness.ready && qualityChecklistReadiness.evidenceStatus === 'current'
+                && qualityChecklistReadiness.validationPhases?.execution === 'OBSERVED')) return null;
+            const invocation = readQualityChecklistInvocation();
+            return resolveNextStepQualityChecklistRoute({
                 enabled: qualityChecklistReadiness.enabled,
                 required: qualityChecklistReadiness.required,
                 ready: qualityChecklistReadiness.ready,
@@ -5354,16 +5413,9 @@ export function resolveNextStepDecisionRoute(
                 answersTemplatePath: qualityChecklistReadiness.answersTemplatePath
                     ? toRepoDisplayPath(repoRoot, qualityChecklistReadiness.answersTemplatePath)
                     : null,
-                command: buildQualityChecklistCommand(
-                    repoRoot,
-                    cliPrefix,
-                    taskId,
-                    preflightCommandPath,
-                    taskModePath,
-                    qualityChecklistReadiness.answersTemplatePath
-                )
-            })
-            : null,
+                command: invocation.command
+            });
+        },
         resolveBaselineOnlyPreImplementationRoute: () => recordedFailureRecheck ? null : buildBaselineOnlyPreImplementationRoute({
             repoRoot,
             cliPrefix,
@@ -5373,6 +5425,7 @@ export function resolveNextStepDecisionRoute(
             auditedNoOpPassed: resolveAuditedNoOpState().passed
         }),
         resolveTestFirstExpectedFailureRoute: () => buildTestFirstExpectedFailureRoute({
+            rulePackCommandPath,
             repoRoot,
             reviewsRoot,
             eventsRoot,
@@ -5431,6 +5484,7 @@ export function resolveNextStepDecisionRoute(
                 ),
                 get refreshPreflightCommand() {
                     return buildAuthenticatedScopeClassifyChangeCommand({
+                        rulePackCommandPath,
                         repoRoot,
                         cliPrefix,
                         taskId,
@@ -5450,13 +5504,8 @@ export function resolveNextStepDecisionRoute(
                         })
                     });
                 },
-                compileCommand: buildCompileGateCommand(
-                    repoRoot,
-                    cliPrefix,
-                    taskId,
-                    preflightCommandPath,
-                    taskModePath
-                )
+                compileCommand: buildCompileGateCommand(repoRoot, cliPrefix, taskId, preflightCommandPath, taskModePath,
+                    rulePackCommandPath)
             });
         },
         resolveAuditedNoOpState,
@@ -5970,7 +6019,8 @@ export function resolveNextStepDecisionRoute(
                             cliPrefix,
                             taskId,
                             preflightCommandPath,
-                            taskModePath
+                            taskModePath,
+                            rulePackCommandPath
                         )
                     ),
                     buildScopedDiff: buildCommand(
@@ -6577,6 +6627,7 @@ export function resolveNextStepDecisionRoute(
         preflight,
         preflightPath,
         preflightCommandPath,
+        rulePackCommandPath,
         preflightSha256,
         taskMode,
         taskModePath,
@@ -6637,7 +6688,7 @@ export function resolveNextStepDecisionRoute(
                 });
             },
             completionGatePassed: isGatePassed(summary, 'completion-gate'),
-            completionCommand: buildCompletionGateCommand(repoRoot, cliPrefix, taskId, preflightCommandPath, taskModePath)
+            completionCommand: buildCompletionGateCommand(repoRoot, cliPrefix, taskId, preflightCommandPath, taskModePath, rulePackCommandPath)
         }
     });
     const selectedPostReviewDecision = selectProjectedDecisionRoute(
@@ -6686,13 +6737,14 @@ function resolveNextStepWithEffectController(
     return withTaskTimelineReadSnapshot(eventsRoot, taskId, () => (
         withReviewArtifactReadBarrier(reviewsRoot, () => (
             withTaskIndexReadSnapshot(reviewsRoot, taskId, () => {
-                const context = createNextStepResolutionContext({
+                // Share verified path resolution with inspection while keeping effect writes outside the observation.
+                const context = withInvocationReadObservation(() => createNextStepResolutionContext({
                     ...options,
                     repoRoot,
                     taskId,
                     eventsRoot,
                     reviewsRoot
-                });
+                }));
                 // A cold CLI must restore the authenticated planned-source view before
                 // binding its workspace generation. Later consumers reuse this native read.
                 const workspaceSnapshotRequest = createDeferredWorkspaceSnapshotRequest(repoRoot, () => {
@@ -6741,7 +6793,8 @@ function buildObservationRefusal(options: NextStepPresentationOptions, error: Er
     const cli = display(path.join(resolveBundleRootForNextStep(repoRoot), 'bin', 'garda.js'));
     const command = `node ${quoteCommandValue(cli)} next-step ${quoteCommandValue(taskId)} --repo-root ${quoteCommandValue(display(repoRoot))}`
         + (options.eventsRoot ? ` --events-root ${quoteCommandValue(display(options.eventsRoot))}` : '')
-        + (options.reviewsRoot ? ` --reviews-root ${quoteCommandValue(display(options.reviewsRoot))}` : '');
+        + (options.reviewsRoot ? ` --reviews-root ${quoteCommandValue(display(options.reviewsRoot))}` : '')
+        + (options.preflightPath ? ` --preflight-path ${quoteCommandValue(display(options.preflightPath))}` : '');
     const subject = kind === 'git' ? 'Git' : 'invocation';
     const unavailable = `Unavailable until ${subject} observations are authenticated.`;
     const result = buildResult({
@@ -6867,6 +6920,7 @@ export function resolveNextStepFromCliOptions(options: {
         repoRoot,
         eventsRoot,
         reviewsRoot,
+        preflightPath: resolvedPreflightPath,
         onCloseoutCandidate,
         inspectionRetry: String(options.inspectionRetry || '').trim() || null
     };

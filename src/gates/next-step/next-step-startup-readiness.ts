@@ -127,6 +127,10 @@ export function readStartupCycleReadiness(
         (entry) => entry.event_type === 'REVIEW_PHASE_STARTED' && entry.sequence > latestTaskMode.sequence,
         'REVIEW_PHASE_STARTED'
     );
+    const reviewPassedBeforeReload = latestReviewPhaseStarted && latestRulePack
+        && latestRulePack.sequence > latestReviewPhaseStarted.sequence && findLatestTimelineEvent(events, entry =>
+            entry.sequence > latestReviewPhaseStarted.sequence && entry.sequence < latestRulePack.sequence
+            && (entry.event_type === 'REVIEW_GATE_PASSED' || entry.event_type === 'REVIEW_GATE_PASSED_WITH_OVERRIDE'));
     const latestPostPreflightRulePackFailureBeforeLateStartup = latestRulePack && latestReviewPhaseStarted
         ? findLatestTimelineEvent(
             events,
@@ -144,6 +148,9 @@ export function readStartupCycleReadiness(
         && latestRulePack
         && latestReviewPhaseStarted
         && latestRulePack.sequence > latestReviewPhaseStarted.sequence
+        // A load after the review gate can open a new diagnostics anchor. The earlier startup
+        // sequence still proves the review order, but consumers need diagnostics after that anchor.
+        && !(reviewPassedBeforeReload && getLatestPrePreflightCycleAnchor(events)?.sequence === latestRulePack.sequence)
         && !latestPostPreflightRulePackFailureBeforeLateStartup
     ) {
         const latestPreReviewShellSmoke = findLatestTimelineEvent(

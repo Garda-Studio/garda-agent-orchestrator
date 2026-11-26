@@ -77,6 +77,7 @@ export interface PostReviewLifecycleStateOptions {
     preflight: Record<string, unknown> | null;
     preflightPath: string;
     preflightCommandPath: string;
+    rulePackCommandPath?: string | null;
     preflightSha256: string | null;
     taskMode: Record<string, unknown> | null;
     taskModePath: string | null;
@@ -588,7 +589,8 @@ function resolveCloseoutDecisionRoute(
             options.taskId,
             options.preflightCommandPath,
             options.taskModePath,
-            authorshipDefaults
+            authorshipDefaults,
+            options.rulePackCommandPath
         )
     });
     return {

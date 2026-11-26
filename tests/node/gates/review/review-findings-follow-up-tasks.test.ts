@@ -26,6 +26,7 @@ import {
 import {
     buildBaselineOnlyPreImplementationRoute
 } from '../../../../src/gates/next-step/next-step-pre-implementation-routing';
+import { resolveNextStep } from '../../../../src/gates/next-step/next-step';
 import {
     readTaskTimelineEventWindow
 } from '../../../../src/gates/next-step/next-step-review-timeline-evidence';
@@ -2574,6 +2575,30 @@ describe('review findings follow-up task materialization', () => {
         assert.ok(baselineRoute?.commands[0]?.command.includes('--orchestrator-work'));
         assert.ok(baselineRoute?.commands[0]?.command.includes('--planned-changed-file "src/gates/review/example.ts"'));
         assert.ok(baselineRoute?.commands[0]?.command.includes('--operator-confirmed yes'));
+        // T-437-F1: the same protected scope is known before the first entry, so its first command declares it.
+        // Under the self-guard of an installed project, entry refuses agent-declared orchestrator work outright.
+        const guardedEntry = resolveNextStep({ repoRoot, taskId: `${TASK_ID}-F1` });
+        assert.equal(guardedEntry.next_gate, 'operator-maintenance', guardedEntry.reason);
+        assert.match(guardedEntry.reason,
+            /The authenticated review follow-up scope includes protected Garda control-plane files: src\/gates\/review\/example\.ts\./u);
+        assert.doesNotMatch(guardedEntry.commands[0]?.command || '', /enter-task-mode/u);
+        // A Garda source checkout lets the agent declare orchestrator work with the operator's confirmation.
+        const sourceCheckoutMarker = path.join(repoRoot, 'package.json');
+        fs.writeFileSync(sourceCheckoutMarker, `${JSON.stringify({ name: 'garda-agent-orchestrator' })}\n`);
+        const freshEntry = resolveNextStep({ repoRoot, taskId: `${TASK_ID}-F1` });
+        fs.rmSync(sourceCheckoutMarker);
+        assert.equal(freshEntry.next_gate, 'enter-task-mode', freshEntry.reason);
+        assert.match(freshEntry.reason,
+            /The authenticated review follow-up scope includes protected orchestrator files: src\/gates\/review\/example\.ts\./u);
+        assert.equal(freshEntry.commands.length, 1);
+        const freshEntryCommand = freshEntry.commands[0].command;
+        assert.match(freshEntryCommand, / --orchestrator-work /u);
+        assert.ok(freshEntryCommand.includes('--planned-changed-file "src/gates/review/example.ts"'), freshEntryCommand);
+        assert.ok(freshEntryCommand.includes('--planned-changed-file "tests/node/gates/review/example.test.ts"'), freshEntryCommand);
+        assert.match(freshEntryCommand, /--operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"/u);
+        assert.doesNotMatch(freshEntryCommand, /--upgrade-existing-task-mode|--workflow-config-work/u);
+        // The operator's confirmation is never supplied by the navigator or run by a composite.
+        assert.equal(freshEntry.commands[0].execution_boundary, 'operator');
         const partialPlannedRoute = buildBaselineOnlyPreImplementationRoute({
             repoRoot,
             cliPrefix: 'node bin/garda.js',

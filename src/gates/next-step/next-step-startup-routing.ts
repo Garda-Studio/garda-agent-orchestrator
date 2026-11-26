@@ -360,6 +360,11 @@ export interface NextStepStartupRouteOptions {
     /** Providers whose session markers are all present; the runtime provider is then left undetected. */
     ambiguousExecutionProviders?: readonly string[];
     enterTaskModeCommand: string;
+    freshEntryProtectedPlan?: () => {
+        protectedFiles: string[];
+        command: string;
+        selfGuardGuidance?: string;
+    } | null;
     startupCycleReadiness: NextStepStartupCycleReadiness;
     loadRulePackPassed: boolean;
     rulePackStage: string | null;
@@ -441,7 +446,19 @@ export function resolveNextStepStartupRoute(
             )] : [])]
         };
     }
-    if (options.unapprovedActiveTaskOwners?.length) {
+    // The protected fresh-entry scope is read once and decides the first entry command on every route below.
+    let protectedPlanRead = false;
+    let protectedPlanValue: ReturnType<NonNullable<NextStepStartupRouteOptions['freshEntryProtectedPlan']>> = null;
+    const readProtectedPlan = () => {
+        if (!protectedPlanRead) {
+            protectedPlanRead = true;
+            protectedPlanValue = options.enterTaskModePassed ? null : options.freshEntryProtectedPlan?.() ?? null;
+        }
+        return protectedPlanValue;
+    };
+    // Under the self-guard, entry is refused whatever the flags: the operator-maintenance route below wins the overlap.
+    if (options.unapprovedActiveTaskOwners?.length && !readProtectedPlan()?.selfGuardGuidance) {
+        const protectedPlan = readProtectedPlan();
         return {
             status: 'BLOCKED',
             nextGate: 'enter-task-mode',
@@ -449,8 +466,12 @@ export function resolveNextStepStartupRoute(
             reason: `Unfinished tasks in this worktree: ${options.unapprovedActiveTaskOwners.join(', ')}. `
                 + 'Ask the operator to confirm working in this workspace while preserving existing changes. '
                 + 'After confirmation, use the task-mode command below with an explicit planned file scope; '
-                + 'the approval is recorded for this task and reused by later gates.',
-            commands: [buildCommand('Enter task mode after operator confirmation', options.enterTaskModeCommand)]
+                + 'the approval is recorded for this task and reused by later gates.'
+                + (protectedPlan ? ` The authenticated review follow-up scope includes protected orchestrator files: `
+                    + `${protectedPlan.protectedFiles.join(', ')}. The same entry declares --orchestrator-work.` : ''),
+            commands: [protectedBoundaryCommand(
+                'Enter task mode after operator confirmation', protectedPlan?.command ?? options.enterTaskModeCommand, 'operator'
+            )]
         };
     }
     if (options.failedPublicationRecovery) {
@@ -482,6 +503,21 @@ export function resolveNextStepStartupRoute(
                 title: 'Enter task mode first.',
                 reason: `${recovery.reason} The entry gate verifies the protected workspace before publishing task-mode evidence.`,
                 commands: [protectedBoundaryCommand('Enter task mode', recovery.command, recovery.boundary)]
+            };
+        }
+        const protectedPlan = readProtectedPlan();
+        if (protectedPlan) {
+            return {
+                status: 'BLOCKED',
+                nextGate: protectedPlan.selfGuardGuidance ? 'operator-maintenance' : 'enter-task-mode',
+                title: protectedPlan.selfGuardGuidance ? 'Inspect protected Garda control-plane evidence before task entry.'
+                    : 'Enter task mode for protected orchestrator work after operator confirmation.',
+                reason: `The authenticated review follow-up scope includes protected `
+                    + `${protectedPlan.selfGuardGuidance ? 'Garda control-plane' : 'orchestrator'} files: ${protectedPlan.protectedFiles.join(', ')}. `
+                    + (protectedPlan.selfGuardGuidance ?? 'Ask the operator for fresh confirmation of --orchestrator-work, '
+                        + 'then run the command with the confirmation time. Never supply it without the operator answer.'),
+                commands: [protectedBoundaryCommand(protectedPlan.selfGuardGuidance ? 'Inspect Garda installation'
+                    : 'Enter task mode after operator confirmation', protectedPlan.command, 'operator')]
             };
         }
         return {

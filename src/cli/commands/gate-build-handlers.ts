@@ -33,9 +33,9 @@ import {
 } from './gate-flows/support/out-of-order-gate-guard';
 import { resolveGateExecutionPath } from '../../gates/isolation/isolation-sandbox';
 import {
-    runClassifyChangeCommand,
     runCompileGateCommand
 } from './gate-flows/compile/compile-flow';
+import { runClassifyChangeWithRulePackRebind } from './gate-flows/compile/classify-change-rule-pack-rebind';
 import {
     readTimelineEventsSummary,
     runBuildReviewContextCommand,
@@ -81,8 +81,13 @@ export async function handleClassifyChange(gateArgv: string[]): Promise<void> {
         '--emit-metrics': { key: 'emitMetrics', type: 'boolean' }
     };
     const { options } = parseOptions(gateArgv, defs);
-    const result = runClassifyChangeCommand(options);
+    const result = runClassifyChangeWithRulePackRebind(options);
     process.stdout.write(result.outputText);
+    const rebind = result.rulePackRebind;
+    if (rebind) {
+        process.stderr.write(`${rebind.outputLines.join('\n')}\n`);
+        if (!rebind.passed) process.exitCode = EXIT_GATE_FAILURE;
+    }
 }
 
 export async function handleCompileGate(gateArgv: string[]): Promise<void> {

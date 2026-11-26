@@ -15,8 +15,10 @@ import { createTempRepo, initializeGitRepo, loadTaskEntryRulePack, runEnterTaskM
 import { removeTempRepoWithRetry } from '../../cli/commands/gate-test-repo-bootstrap';
 import { runCliWithCapturedOutput } from '../../cli/commands/gate-test-cli-capture';
 import { formatNextStepText, resolveNextStep } from '../next-step/next-step-test-support';
+import { resolveNextStepFromCliOptions } from '../../../../src/gates/next-step/next-step';
+import { buildNextStepInstruction } from '../../../../src/gates/next-step/next-step-command-formatters';
 
-function fixture(t: TestContext, files: Record<string, string | Buffer>, changedFile: string) {
+function fixture(t: TestContext, files: Record<string, string | Buffer>, changedFile: string, customReviews = false) {
     const repoRoot = createTempRepo(), taskId = 'T-OP-050';
     t.after(() => removeTempRepoWithRetry(repoRoot));
     const put = (file: string, text: string | Buffer) => {
@@ -35,17 +37,31 @@ function fixture(t: TestContext, files: Record<string, string | Buffer>, changed
     const entered = runEnterTaskMode({ repoRoot, taskId, entryMode: 'EXPLICIT_TASK_EXECUTION', requestedDepth: 2,
         taskSummary: 'Reject unauthorized category changes', provider: 'Codex' });
     assert.equal(entered.exitCode, 0, entered.outputLines.join('\n'));
-    loadTaskEntryRulePack(repoRoot, taskId); runHandshakeForTask(repoRoot, taskId); runShellSmokeForTask(repoRoot, taskId);
+    const reviewsRoot = path.join(repoRoot, 'garda-agent-orchestrator/runtime', customReviews ? 'custom reviews' : 'reviews');
+    const artifactPath = customReviews ? path.join(reviewsRoot, taskId + '-rule-pack.json') : undefined;
+    if (artifactPath) {
+        const entry = runLoadRulePackCommand({ repoRoot, taskId, stage: 'TASK_ENTRY', artifactPath,
+            loadedRuleFiles: ['00-core.md', '15-project-memory.md', '40-commands.md', '80-task-workflow.md', '90-skill-catalog.md'],
+            emitMetrics: false });
+        assert.equal(entry.exitCode, 0, entry.outputLines.join('\n'));
+    } else {
+        loadTaskEntryRulePack(repoRoot, taskId);
+    }
+    runHandshakeForTask(repoRoot, taskId);
+    runShellSmokeForTask(repoRoot, taskId);
     const security = 'src/security/category-authorization.ts';
     put(security, 'export const requiresStoredGrant = true;\n');
     fs.appendFileSync(path.join(repoRoot, changedFile), changedFile.endsWith('.py') ? '\n# current test\n' : '\n// current test\n');
-    const preflightPath = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews', taskId + '-preflight.json');
+    const preflightPath = path.join(reviewsRoot, customReviews ? 'case preflight.json' : taskId + '-preflight.json');
     const classified = runClassifyChangeCommand({ repoRoot, taskId, taskIntent: 'Reject unauthorized category changes',
-        changedFiles: [security, changedFile], outputPath: preflightPath, emitMetrics: false });
+        changedFiles: [security, changedFile], outputPath: preflightPath, rulePackPath: artifactPath, emitMetrics: false });
     assert.ok(fs.existsSync(preflightPath), classified.outputText);
-    runLoadRulePackCommand({ repoRoot, taskId, stage: 'POST_PREFLIGHT', preflightPath,
+    const postRules = runLoadRulePackCommand({ repoRoot, taskId, stage: 'POST_PREFLIGHT', preflightPath,
+        ...(artifactPath ? { artifactPath,
+            taskModePath: path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews', taskId + '-task-mode.json') } : {}),
         loadedRuleFiles: ['00-core.md', '15-project-memory.md', '40-commands.md', '80-task-workflow.md', '90-skill-catalog.md'],
         emitMetrics: false });
+    assert.equal(postRules.exitCode, 0, postRules.outputLines.join('\n'));
     const editable = materializeQualityChecklistAnswersTemplate({ repoRoot, taskId, preflightPath });
     const answersPath = editable.answers_path;
     const template = JSON.parse(fs.readFileSync(answersPath, 'utf8'));
@@ -61,7 +77,7 @@ function fixture(t: TestContext, files: Record<string, string | Buffer>, changed
         })) };
         return answers;
     };
-    return { repoRoot, taskId, answersPath, selectAnswers,
+    return { repoRoot, taskId, reviewsRoot, preflightPath, answersPath, selectAnswers,
         readArtifact: () => JSON.parse(fs.readFileSync(resolveDefaultQualityChecklistArtifactPath(repoRoot, taskId), 'utf8')) as QualityChecklistArtifact,
         publish: () => runQualityChecklistCommand({ repoRoot, taskId, preflightPath, answersPath, emitMetrics: false }),
         build: (answers: unknown) => buildQualityChecklistArtifact({ repoRoot, taskId, preflightPath, answers }),
@@ -271,23 +287,103 @@ test('OP-050 resubmits a base-accepted pending checklist after an installed task
     assert.doesNotMatch(formatNextStepText(rejected), /retry recipe evidence/u);
 
     fs.writeFileSync(f.answersPath, JSON.stringify(f.selectAnswers(source, caseId)));
+    // The corrected answers select a case without a current focused run: that run comes before the resubmission.
     const corrected = navigation();
-    assert.equal(corrected.next_gate, 'quality-checklist', corrected.reason);
-    assert.equal(corrected.commands.length, 1);
-    const command = corrected.commands[0].command;
+    assert.equal(corrected.next_gate, 'run-intermediate-command', corrected.reason);
+    assert.equal(corrected.commands.length, 0);
+    const recorded = await f.run(`node ${source} "${selector}"`, source, caseId, selector);
+    assert.equal(recorded.exitCode, 0, recorded.outputLines.join('\n'));
+    const observed = navigation();
+    assert.equal(observed.next_gate, 'quality-checklist', observed.reason);
+    assert.equal(observed.commands.length, 1);
+    const command = observed.commands[0].command;
     assert.match(command, /gate quality-checklist.*--answers-path/u);
     const argv = splitCommandLine(command.slice(command.indexOf('gate quality-checklist')));
     const resubmitted = await runCliWithCapturedOutput(argv, { cwd: f.repoRoot });
     assert.equal(resubmitted.exitCode, 0, [...resubmitted.logs, ...resubmitted.errors].join('\n'));
-    const pending = navigation();
-    assert.equal(pending.next_gate, 'run-intermediate-command', pending.reason);
-    const recorded = await f.run(`node ${source} "${selector}"`, source, caseId, selector);
-    assert.equal(recorded.exitCode, 0, recorded.outputLines.join('\n'));
-    const refreshed = f.publish();
-    assert.equal(refreshed.exitCode, 0, refreshed.outputLines.join('\n'));
     const phases = f.readArtifact().validation_phases!;
     assert.deepEqual([phases.structural, phases.execution], ['BOUND', 'OBSERVED']);
     assert.deepEqual(phases.obligations.map(item => [item.source_identity.path, item.target_id]), [[source, caseId]]);
     const advanced = navigation();
     assert.equal(advanced.next_gate, 'compile-gate', advanced.reason);
+});
+
+test('a selected case without a current focused run runs before the quality checklist, which is recorded once', async t => {
+    const source = 'tests/permissions.cjs', caseId = 'rejectsUnauthorized', selector = 'Suite.rejectsUnauthorized[no grant]';
+    const f = fixture(t, { [source]: 'function rejectsUnauthorized() {}\n' }, source);
+    const navigation = () => resolveNextStep({ repoRoot: f.repoRoot, taskId: f.taskId });
+    fs.writeFileSync(f.answersPath, JSON.stringify(f.selectAnswers(source, caseId)));
+    // Field order before (sample T-007-4): checklist recorded PENDING, focused run, checklist recorded again.
+    const first = navigation();
+    assert.equal(first.next_gate, 'run-intermediate-command', first.reason);
+    assert.equal(first.commands.length, 0, 'The agent declares the actual focused project command.');
+    assert.ok(first.reason.includes(`${source}#${caseId}`), first.reason);
+    assert.match(first.reason, /gate run-intermediate-command --task-id "T-OP-050" --command-source targeted-test/u);
+    assert.ok(first.reason.includes(` --selected-case '${JSON.stringify({ source, case_id: caseId, selector: caseId })}' --repo-root "."`),
+        'The printed focused run is bound to the selected case: ' + first.reason);
+    assert.equal(fs.existsSync(resolveDefaultQualityChecklistArtifactPath(f.repoRoot, f.taskId)), false,
+        'No checklist evidence is recorded before the focused run.');
+    const recorded = await f.run(`node ${source} "${selector}"`, source, caseId, selector);
+    assert.equal(recorded.exitCode, 0, recorded.outputLines.join('\n'));
+    const checklist = navigation();
+    assert.equal(checklist.next_gate, 'quality-checklist', checklist.reason);
+    assert.equal(checklist.commands.length, 1);
+    const published = f.publish();
+    assert.equal(published.exitCode, 0, published.outputLines.join('\n'));
+    const phases = f.readArtifact().validation_phases!;
+    assert.deepEqual([phases.structural, phases.execution], ['BOUND', 'OBSERVED']);
+    const advanced = navigation();
+    assert.equal(advanced.next_gate, 'compile-gate', advanced.reason);
+    const events = fs.readFileSync(path.join(f.repoRoot, 'garda-agent-orchestrator/runtime/task-events', `${f.taskId}.jsonl`), 'utf8')
+        .trim().split('\n').map(line => JSON.parse(line) as { event_type: string });
+    assert.equal(events.filter(event => event.event_type === 'QUALITY_CHECKLIST_RECORDED').length, 1);
+});
+
+test('both focused-run instructions identify the custom classified preflight and its run clears the prerequisite', async t => {
+    const source = 'tests/permissions.cjs', caseId = 'rejectsUnauthorized';
+    const f = fixture(t, { [source]: 'function rejectsUnauthorized() {}\n' }, source, true);
+    fs.writeFileSync(f.answersPath, JSON.stringify(f.selectAnswers(source, caseId)));
+    const expectedPath = path.relative(f.repoRoot, f.preflightPath).replace(/\\/gu, '/');
+    const navigate = () => {
+        const options = { repoRoot: f.repoRoot, taskId: f.taskId, preflightPath: f.preflightPath };
+        const inspected = resolveNextStepFromCliOptions(options);
+        if (inspected.next_gate !== 'next-step-effect') return inspected;
+        const argv = splitCommandLine(inspected.commands[0].command);
+        assert.ok(argv.includes('--preflight-path'), inspected.commands[0].command);
+        assert.equal(argv[argv.indexOf('--preflight-path') + 1], expectedPath);
+        const planSha256 = argv[argv.indexOf('--effect-plan-sha256') + 1];
+        assert.match(planSha256, /^[a-f0-9]{64}$/u);
+        return resolveNextStepFromCliOptions({ ...options, executeEffects: true, effectPlanSha256: planSha256 });
+    };
+    const route = navigate();
+    assert.equal(route.next_gate, 'run-intermediate-command', route.reason);
+    const compact = buildNextStepInstruction(route);
+    const full = formatNextStepText(route);
+    const preflightFlag = `--preflight-path "${expectedPath}"`;
+    assert.deepEqual([route.reason.includes(preflightFlag), compact?.includes(preflightFlag)], [true, true],
+        `Verbose reason and compact instruction must both name ${expectedPath}.\n${full}\n${compact}`);
+    const template = route.reason.slice(route.reason.lastIndexOf('gate run-intermediate-command'));
+    const argv = splitCommandLine(template);
+    argv[argv.indexOf('--command') + 1] = `node ${source} ${caseId}`;
+    const recorded = await runCliWithCapturedOutput(argv, { cwd: f.repoRoot });
+    assert.equal(recorded.exitCode, 0, [...recorded.logs, ...recorded.errors].join('\n'));
+    const checklist = navigate();
+    assert.equal(checklist.next_gate, 'quality-checklist', checklist.reason);
+    assert.ok(checklist.commands.some(command => command.command.includes('gate quality-checklist')), checklist.reason);
+});
+
+test('ACTION_REQUIRED answers that explain why a selected case cannot run yet are recorded before any focused run', async t => {
+    const source = 'tests/permissions.cjs', caseId = 'rejectsUnauthorized';
+    const f = fixture(t, { [source]: 'function rejectsUnauthorized() {}\n' }, source);
+    const answers = f.selectAnswers(source, caseId);
+    const blocked = { ...answers, answers: answers.answers.map((answer: { rule_id: string }) => answer.rule_id === TRUST_BOUNDARY_ANALYSIS_RULE_ID
+        ? { ...answer, status: 'ACTION_REQUIRED', answer: 'The selected case is disabled until its grant fixture exists.',
+            actions_required: ['Restore the grant fixture, then enable rejectsUnauthorized.'] }
+        : answer) };
+    fs.writeFileSync(f.answersPath, JSON.stringify(blocked));
+    const route = resolveNextStep({ repoRoot: f.repoRoot, taskId: f.taskId });
+    assert.equal(route.next_gate, 'quality-checklist', 'The finding is recorded first, not preempted by a focused run: ' + route.reason);
+    assert.equal(route.commands.length, 1);
+    const published = f.publish();
+    assert.equal(f.readArtifact().status, 'ACTION_REQUIRED', published.outputLines.join('\n'));
 });

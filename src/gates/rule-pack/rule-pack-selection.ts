@@ -217,23 +217,48 @@ const GENERATED_MEMORY_HEADER_PATTERN = /^(?:\xEF\xBB\xBF)?(?:<!--[^\r\n]*-->\r?
  * The replacement is itself a valid header timestamp so malformed raw headers cannot collide.
  */
 export function ruleFileContentSha256(repoRoot: string, ruleFile: string): string | null {
+    return readRuleFileHashes(repoRoot, ruleFile).content;
+}
+
+/** Content and raw hashes of one rule file. */
+export interface RuleFileHashes {
+    /** The timestamp-normalized content hash the rule pack stamps. */
+    content: string | null;
+    /** The raw byte hash that evidence recorded before timestamp normalization carries. */
+    raw: string | null;
+}
+
+/** Both hashes from one read of the file, so a check and the hash it stamps always describe the same bytes. */
+export function readRuleFileHashes(repoRoot: string, ruleFile: string): RuleFileHashes {
     const normalizedPath = normalizePath(path.resolve(ruleFile));
-    const comparablePath = process.platform === 'win32' ? normalizedPath.toLowerCase() : normalizedPath;
     const canonicalPath = normalizePath(path.resolve(getRulePackRulesRoot(repoRoot), '15-project-memory.md'));
-    const comparableCanonicalPath = process.platform === 'win32' ? canonicalPath.toLowerCase() : canonicalPath;
-    if (comparablePath !== comparableCanonicalPath) return fileSha256(ruleFile);
-    try {
-        const bytes = readInvocationFileBytes(ruleFile);
-        const header = GENERATED_MEMORY_HEADER_PATTERN.exec(bytes.toString('latin1'));
-        const spanStart = header ? header[0].length - header[1].length : 0;
-        const content = header ? Buffer.concat([
-            bytes.subarray(0, spanStart), Buffer.from('Generated at: 1970-01-01T00:00:00.000Z', 'ascii'),
-            bytes.subarray(spanStart + header[1].length)
-        ]) : bytes;
-        return createHash('sha256').update(content).digest('hex');
-    } catch {
-        return null;
+    const isMemory = process.platform === 'win32'
+        ? normalizedPath.toLowerCase() === canonicalPath.toLowerCase() : normalizedPath === canonicalPath;
+    if (!isMemory) {
+        // Only the generated memory file is normalized: one hash of one read is both its content and raw hash.
+        const hash = fileSha256(ruleFile);
+        return { content: hash, raw: hash };
     }
+    let bytes: Buffer;
+    try {
+        bytes = readInvocationFileBytes(ruleFile);
+    } catch {
+        return { content: null, raw: null };
+    }
+    const raw = createHash('sha256').update(bytes).digest('hex');
+    const header = GENERATED_MEMORY_HEADER_PATTERN.exec(bytes.toString('latin1'));
+    if (!header) return { content: raw, raw };
+    const spanStart = header[0].length - header[1].length;
+    const content = Buffer.concat([
+        bytes.subarray(0, spanStart), Buffer.from('Generated at: 1970-01-01T00:00:00.000Z', 'ascii'),
+        bytes.subarray(spanStart + header[1].length)
+    ]);
+    return { content: createHash('sha256').update(content).digest('hex'), raw };
+}
+
+/** One read per rule file: the hashes that both decide staleness and bound what a rebinding may stamp. */
+export function readRuleFileHashSet(repoRoot: string, ruleFiles: readonly string[]): Record<string, RuleFileHashes> {
+    return Object.fromEntries(ruleFiles.map(ruleFile => [ruleFile, readRuleFileHashes(repoRoot, ruleFile)]));
 }
 
 export function buildRuleFileHashes(repoRoot: string, ruleFiles: string[]): Record<string, string | null> {
@@ -282,12 +307,17 @@ export function readRuleHash(record: unknown, ruleFile: string): string | null {
     return null;
 }
 
-export function findStaleLoadedRuleFile(repoRoot: string, loadedRuleHashes: unknown, loadedRuleFiles: readonly string[]): string | null {
+/**
+ * Each file is read once: its content hash and raw hash come from the same bytes. `currentHashes`, when given, are
+ * those reads already made by the caller, which then stamps exactly what was checked.
+ */
+export function findStaleLoadedRuleFile(repoRoot: string, loadedRuleHashes: unknown, loadedRuleFiles: readonly string[],
+    currentHashes?: Readonly<Record<string, RuleFileHashes>>): string | null {
     return loadedRuleFiles.find(function (ruleFile) {
         const previousHash = readRuleHash(loadedRuleHashes, ruleFile);
-        const currentHash = ruleFileContentSha256(repoRoot, ruleFile);
-        // Evidence recorded before timestamp normalization still matches the raw file hash.
-        return !previousHash || !currentHash || (previousHash !== currentHash.toLowerCase()
-            && previousHash !== String(fileSha256(ruleFile) || '').toLowerCase());
+        const current = currentHashes?.[ruleFile] ?? (currentHashes ? { content: null, raw: null } : readRuleFileHashes(repoRoot, ruleFile));
+        // Evidence recorded before timestamp normalization still matches the raw hash of the same bytes.
+        return !previousHash || !current.content || (previousHash !== current.content.toLowerCase()
+            && previousHash !== String(current.raw || '').toLowerCase());
     }) || null;
 }

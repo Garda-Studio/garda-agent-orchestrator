@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { buildNextStepInstruction } from '../../../../src/gates/next-step/next-step-command-formatters';
 import { buildOperatorNextActionBlock } from '../../../../src/gates/shared/operator-action-output';
 import { SAFE_EXIT_LABEL, applyNextStepSafeExit } from '../../../../src/gates/next-step/next-step-progress-invariant';
+import { resolveFocusedRunBeforeChecklistRoute } from '../../../../src/gates/next-step/next-step-validation-routes';
 
 const base = {
     task_id: 'T-9',
@@ -30,6 +31,29 @@ test('run-intermediate-command instruction is an editable command with the selec
     assert.ok(instruction.startsWith('node garda-agent-orchestrator/bin/garda.js gate run-intermediate-command --task-id'));
     assert.match(instruction, /--command-source targeted-test --command "<project focused test command>"/u);
     assert.match(instruction, /--selected-case/u);
+});
+
+test('compact output keeps every bound --selected-case claim of a focused run before the checklist', () => {
+    const sources = ['Catalog', 'Order', 'Payment', 'Inventory'].map(name =>
+        `backend/application/src/test/java/com/example/store/${name.toLowerCase()}/permissions/${name}PermissionIntegrationTest.java`);
+    const obligations = sources.map((source, index) => ({ id: `o-${index}`, recipe_id: 'native-task-command',
+        target_id: `everyRouteDeniesLegacyRolesWithoutStoredGrants${index}`, selector: `everyRouteDeniesLegacyRolesWithoutStoredGrants${index}`,
+        source_identity: { path: source, sha256: 'h', size: 1, identity: source }, snapshot_sha256: 's', execution: 'PENDING' as const, attempt_id: null,
+        result_status: null, result_sha256: null }));
+    const route = resolveFocusedRunBeforeChecklistRoute({ cliPrefix: 'node bin/garda.js', taskId: 'T-TEXT-1',
+        preflightPath: 'garda-agent-orchestrator/runtime/reviews/T-TEXT-1-preflight.json', phases: {
+        schema_version: 1, task_id: 'T-TEXT-1', preflight_sha256: 'p', authority_sha256: 'a', structural: 'BOUND', execution: 'PENDING',
+        semantic: 'PENDING_INDEPENDENT_REVIEW', matrix_sha256: null, obligations, executions: [], execution_diagnostics: [], sha256: 'x',
+        execution_kind: 'task-command' } })!;
+    assert.ok(route.reason.length > 400, 'The four long case paths exceed the compact Reason length.');
+    const instruction = buildNextStepInstruction({
+        ...base, task_id: 'T-TEXT-1', status: 'BLOCKED', next_gate: route.nextGate, reason: route.reason
+    }) ?? '';
+    for (const obligation of obligations) {
+        const claim = JSON.stringify({ source: obligation.source_identity.path, case_id: obligation.target_id, selector: obligation.selector });
+        assert.ok(instruction.includes(` --selected-case '${claim}'`), 'Every exact claim stays in compact output: ' + instruction);
+    }
+    assert.doesNotMatch(instruction, /<test file>/u, 'No generic placeholder claim replaces the bound ones.');
 });
 
 test('no instruction when a command exists or the task is done', () => {

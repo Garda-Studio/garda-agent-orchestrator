@@ -59,6 +59,7 @@ import {
 } from './next-step-timeline-readers';
 import { isPlainRecord } from '../../core/records';
 import { readCloseoutLinkageRecovery } from '../completion/completion-linkage-recovery';
+import { getLatestPrePreflightCycleAnchor, isTaskEntryRulePackLoadedEvent } from '../preflight/pre-preflight-cycle-anchor';
 
 export interface NextStepProjectMemorySummary {
     enabled: boolean;
@@ -577,10 +578,22 @@ export function readPreflightCycleReadiness(
         'SHELL_SMOKE_PREFLIGHT_RECORDED'
     );
     if (latestShellSmoke && latestPreflight.sequence < latestShellSmoke.sequence) {
-        return {
-            ready: false,
-            reason: `Preflight evidence is older than the latest SHELL_SMOKE_PREFLIGHT_RECORDED event (preflight seq ${latestPreflight.sequence}, shell-smoke seq ${latestShellSmoke.sequence}). Refresh classify-change before compile/review/completion.`
-        };
+        const reviewPass = findLatestTimelineEvent(events, entry =>
+            entry.event_type === 'REVIEW_GATE_PASSED' || entry.event_type === 'REVIEW_GATE_PASSED_WITH_OVERRIDE');
+        const anchor = getLatestPrePreflightCycleAnchor(events);
+        const handshake = findLatestTimelineEvent(events, 'HANDSHAKE_DIAGNOSTICS_RECORDED');
+        // A rule reload after the reviewed classification can require fresh runtime diagnostics. Completion still
+        // checks those fresh files and the ordered sequence through review, as well as the current preflight binding.
+        const refreshedAfterReview = reviewPass?.integrity && reviewPass.sequence > latestPreflight.sequence
+            && anchor?.integrity && isTaskEntryRulePackLoadedEvent(anchor) && anchor.sequence > reviewPass.sequence
+            && handshake?.integrity && handshake.outcome === 'PASS' && handshake.sequence > anchor.sequence
+            && latestShellSmoke.integrity && latestShellSmoke.outcome === 'PASS' && latestShellSmoke.sequence > handshake.sequence;
+        if (!refreshedAfterReview) {
+            return {
+                ready: false,
+                reason: `Preflight evidence is older than the latest SHELL_SMOKE_PREFLIGHT_RECORDED event (preflight seq ${latestPreflight.sequence}, shell-smoke seq ${latestShellSmoke.sequence}). Refresh classify-change before compile/review/completion.`
+            };
+        }
     }
 
     const latestCompletionFailure = findLatestTimelineEvent(

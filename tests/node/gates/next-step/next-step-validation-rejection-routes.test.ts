@@ -20,7 +20,7 @@ const TASK_ID = 'T-9';
 const NAVIGATOR = `${CLI} next-step "${TASK_ID}" --repo-root "."`;
 
 function route(readiness: Partial<NextStepQualityChecklistReadiness>): NextStepDecisionRoutePayload {
-    const resolved = resolveDeclaredValidationDecisionRoute({ cliPrefix: CLI, taskId: TASK_ID,
+    const resolved = resolveDeclaredValidationDecisionRoute({ cliPrefix: CLI, taskId: TASK_ID, preflightPath: 'runtime/current-preflight.json',
         readiness: readiness as NextStepQualityChecklistReadiness });
     assert.ok(resolved, 'a rejection always resolves to a route');
     return resolved;
@@ -120,7 +120,7 @@ const REFRESH = `${CLI} gate classify-change --task-id "T-9" --task-intent "Refr
 const refreshPreflight = () => ({ command: REFRESH });
 
 function routeWith(readiness: Partial<NextStepQualityChecklistReadiness>, refresh = true): NextStepDecisionRoutePayload {
-    const resolved = resolveDeclaredValidationDecisionRoute({ cliPrefix: CLI, taskId: TASK_ID,
+    const resolved = resolveDeclaredValidationDecisionRoute({ cliPrefix: CLI, taskId: TASK_ID, preflightPath: 'runtime/current-preflight.json',
         readiness: readiness as NextStepQualityChecklistReadiness, ...(refresh ? { refreshPreflight } : {}) });
     assert.ok(resolved);
     return resolved;

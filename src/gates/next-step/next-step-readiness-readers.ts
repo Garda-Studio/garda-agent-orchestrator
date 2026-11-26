@@ -49,12 +49,14 @@ export function readNextStepReadinessArtifacts(params: {
     taskId: string;
     taskModePath: string;
     preflightCommandPath: string;
+    preflightPath?: string;
+    rulePackPath?: string | null;
 }): NextStepReadinessArtifacts {
     const paths: NextStepReadinessArtifactPaths = {
         taskModePath: params.taskModePath,
-        preflightPath: path.join(params.reviewsRoot, `${params.taskId}-preflight.json`),
+        preflightPath: params.preflightPath ?? path.join(params.reviewsRoot, `${params.taskId}-preflight.json`),
         preflightCommandPath: params.preflightCommandPath,
-        rulePackPath: path.join(params.reviewsRoot, `${params.taskId}-rule-pack.json`),
+        rulePackPath: params.rulePackPath ?? path.join(params.reviewsRoot, `${params.taskId}-rule-pack.json`),
         handshakePath: path.join(params.reviewsRoot, `${params.taskId}-handshake.json`),
         shellSmokePath: path.join(params.reviewsRoot, `${params.taskId}-shell-smoke.json`),
         compileGatePath: path.join(params.reviewsRoot, `${params.taskId}-compile-gate.json`),

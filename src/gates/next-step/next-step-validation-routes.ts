@@ -11,6 +11,7 @@ import type {
 } from './next-step-split-required-latch';
 import {
     buildCommand,
+    buildGatePathCommandParts,
     quoteCommandValue,
     formatNextStepInlineList,
     formatNextStepInlineValue,
@@ -26,6 +27,7 @@ import {
 import type {
     NextStepQualityChecklistReadiness, NextStepValidationRejectionFacts
 } from './next-step-quality-checklist-readiness';
+import type { QualityValidationPhases } from '../quality-checklist/quality-checklist-validation-phases';
 
 type ValidationRoute = NextStepDecisionRoutePayload;
 
@@ -35,14 +37,56 @@ export type ValidationPreflightRefresh = () => { command: string };
 /** The retry gate of a typed validation inspection race (listed in NEXT_STEP_RETRY_GATES). */
 export const VALIDATION_INSPECTION_RETRY_GATE = 'validation-inspection';
 
+function buildNativeTaskCommandTemplate(cliPrefix: string, taskId: string, preflightPath: string, selectedCaseParts = ''): string {
+    return `${cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(taskId)}`
+        + ' --command-source targeted-test --command "<task-test-command>"'
+        + ` ${buildGatePathCommandParts({ preflight_path: preflightPath }).join(' ')}`
+        + `${selectedCaseParts} --repo-root "."`;
+}
+
+/**
+ * Complete checklist answers whose selected trust-boundary cases have no current focused run yet. The checklist
+ * freezes the validation phases it reads, so recording it now would freeze PENDING execution, the focused run would
+ * then make that record stale and the checklist would run twice. Run the focused cases first; the next navigator
+ * call offers the checklist once, with their observed execution. Nothing is skipped: the gates still own every
+ * admission, scope and evidence check of the run and of the checklist that follows it.
+ */
+export function resolveFocusedRunBeforeChecklistRoute(options: {
+    phases: QualityValidationPhases | null | undefined; cliPrefix: string; taskId: string; preflightPath: string;
+}): ValidationRoute | null {
+    const phases = options.phases;
+    if (!phases || phases.execution_kind !== 'task-command' || phases.structural !== 'BOUND' || phases.execution !== 'PENDING'
+        || phases.obligations.length === 0) return null;
+    const cases = [...new Set(phases.obligations.map(obligation => `${obligation.source_identity.path}#${obligation.target_id}`))];
+    // Each obligation is bound to its case by --selected-case, so a runner that names a class but no source file still
+    // proves the selected case rather than an unrelated passing run.
+    const claims = new Map(phases.obligations.map(obligation => {
+        const claim = JSON.stringify({ source: obligation.source_identity.path, case_id: obligation.target_id,
+            selector: obligation.selector });
+        return [claim, ` --selected-case ${quoteCommandValue(claim)}`];
+    }));
+    const template = buildNativeTaskCommandTemplate(options.cliPrefix, options.taskId, options.preflightPath, [...claims.values()].join(''));
+    return {
+        status: 'BLOCKED', nextGate: 'run-intermediate-command',
+        title: 'Run the selected focused cases before recording the quality checklist.',
+        reason: `The completed quality-checklist answers select ${formatNextStepInlineList(cases)}, and no focused run bound to `
+            + 'the current preflight covers them yet. Run the actual focused project check for these cases through gate '
+            + 'run-intermediate-command with --command-source targeted-test, then rerun next-step: it offers the quality '
+            + 'checklist once, recorded with their observed execution. No runner or command is inferred from the source language. '
+            + 'Keep each --selected-case source and case_id; its selector must name the case exactly as the actual --command '
+            + '(for example a full runner ID such as Class#method). '
+            + `Declare the actual command and record it using: ${template}`,
+        // The agent declares the project command; a template with an unresolved command is never queued for execution.
+        commands: []
+    };
+}
+
 export function resolveDeclaredValidationDecisionRoute(options: {
-    readiness: NextStepQualityChecklistReadiness | null; cliPrefix: string; taskId: string;
+    readiness: NextStepQualityChecklistReadiness | null; cliPrefix: string; taskId: string; preflightPath: string;
     refreshPreflight?: ValidationPreflightRefresh;
 }): ValidationRoute | null {
     const readiness = options.readiness;
-    const nativeCommand = `${options.cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(options.taskId)}`
-        + ' --command-source targeted-test --command "<task-test-command>"'
-        + ` --preflight-path ${quoteCommandValue(`garda-agent-orchestrator/runtime/reviews/${options.taskId}-preflight.json`)} --repo-root "."`;
+    const nativeCommand = buildNativeTaskCommandTemplate(options.cliPrefix, options.taskId, options.preflightPath);
     if (readiness?.validationRejection) return resolveRejectedValidationRoute({ ...options,
         rejection: readiness.validationRejection, facts: readiness.validationRejectionFacts,
         answersPath: readiness.answersTemplatePath, nativeCommand });
@@ -407,6 +451,8 @@ export function resolveReviewCycleGuardDecisionRoute(options: {
 export function resolveValidationDecisionRoute(options: {
     lifecycleGateIds?: readonly string[];
     resolveDeclaredValidationRoute?: () => ValidationRoute | null;
+    /** The focused run the checklist about to be recorded needs first; see resolveFocusedRunBeforeChecklistRoute. */
+    resolveChecklistFocusedRunRoute?: () => ValidationRoute | null;
     resolveQualityChecklistRoute: () => ValidationRoute | null;
     resolveBaselineOnlyPreImplementationRoute: () => BaselineOnlyRoute | null;
     resolveTestFirstExpectedFailureRoute?: () => TestFirstExpectedFailureRoute | null;
@@ -472,7 +518,13 @@ export function resolveValidationDecisionRoute(options: {
     const declaredRoute = options.resolveDeclaredValidationRoute?.();
     if (declaredRoute) return resolveBaselineRoute() ?? resolveTestFirstRoute() ?? declaredRoute;
     const route = resolveFirstActiveTaskLifecycleGate(gateIds, {
-        'optional-quality-checklist': options.resolveQualityChecklistRoute,
+        // Like a declared validation run, the checklist's focused run waits for the planned diff and the expected RED.
+        'optional-quality-checklist': () => {
+            const focusedRun = options.resolveChecklistFocusedRunRoute?.() ?? null;
+            return focusedRun
+                ? resolveBaselineRoute() ?? resolveTestFirstRoute() ?? focusedRun
+                : options.resolveQualityChecklistRoute();
+        },
         'compile-gate': () => (
             resolveBaselineRoute()
             ?? resolveTestFirstRoute()

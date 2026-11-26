@@ -11,11 +11,23 @@ import {
 } from '../review-cycle/gates-review-cycle-fixtures';
 
 import {
+    runClassifyChangeCommand,
     runCompileGateCommand,
-    runDocImpactGateCommand
+    runDocImpactGateCommand,
+    runLoadRulePackCommand
 } from '../../../../../../src/cli/commands/gates';
 import { runCompletionGate } from '../../../../../../src/gates/completion';
 import { appendTaskEvent } from '../../../../../../src/gate-runtime/task-events';
+import { splitCommandLine } from '../../../../../../src/core/command-line';
+import { resolveNextStep } from '../../../../gates/next-step/next-step-test-support';
+import { runCliWithCapturedOutput } from '../../gate-test-cli-capture';
+import { buildSharedStartTaskWorkflowContent } from '../../../../../../src/materialization/content-builders';
+import { writeProtectedControlPlaneManifest } from '../../../../../../src/gates/shared/helpers';
+
+const taskEvents = require('../../../../../../src/gate-runtime/timeline/task-events-io') as
+    typeof import('../../../../../../src/gate-runtime/timeline/task-events-io');
+const rulePackTimeline = require('../../../../../../src/gates/rule-pack/rule-pack-timeline') as
+    typeof import('../../../../../../src/gates/rule-pack/rule-pack-timeline');
 
 import {
     createTempRepo,
@@ -25,6 +37,7 @@ import {
     initializeGitRepo,
     loadTaskEntryRulePack,
     loadPostPreflightRulePack,
+    readTaskQueueStatusFromTaskFile,
     runRequiredReviewsCheckCommand,
     runEnterTaskMode,
     runHandshakeForTask,
@@ -37,12 +50,40 @@ import {
 } from './gates-completion-fixtures';
 
 describe('cli/commands/gates', () => {
-    test('passes completion gate only after task mode entry, review gate, and doc impact gate', async () => {
+    for (const variant of ['standard', 'legacy', 'custom'] as const) test({
+        standard: 'passes completion gate only after task mode entry, review gate, and doc impact gate',
+        legacy: 'upgrades a reviewed task with digestless rules, reruns startup through the navigator, and completes',
+        custom: 'keeps a reloaded custom rule pack through navigator compile, required reviews and completion'
+    }[variant], async t => {
         const repoRoot = createTempRepo();
+        t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
         const taskId = 'T-903a';
+        const customRulePackPath = 'garda-agent-orchestrator/runtime/reviews/custom rules for T-903a.json';
+        const rulePackPath = variant === 'custom' ? customRulePackPath : undefined;
+        const navigate = () => resolveNextStep({ repoRoot, taskId });
+        const readRouteGate = (gate: string) => {
+            const route = navigate();
+            assert.equal(route.next_gate, gate, route.reason);
+            const command = route.commands[0];
+            assert.ok(command, route.reason);
+            const argv = splitCommandLine(command.command.slice(command.command.indexOf(`gate ${gate}`)));
+            return { argv, command };
+        };
+        const runRouteGate = async (gate: string) => {
+            const { argv } = readRouteGate(gate);
+            const result = await runCliWithCapturedOutput(argv, { cwd: repoRoot });
+            assert.equal(result.exitCode, 0, [...result.logs, ...result.errors].join('\n'));
+        };
+        const assertCustomRoute = (gate: string) => {
+            const { argv, command } = readRouteGate(gate);
+            assert.ok(argv.includes('--rule-pack-path'), command.command);
+            assert.equal(argv[argv.indexOf('--rule-pack-path') + 1], customRulePackPath);
+            return argv;
+        };
         seedTaskQueue(repoRoot, taskId);
         seedInitAnswers(repoRoot);
-        const preflightPath = writePreflight(repoRoot, taskId);
+        const preflightPath = variant === 'standard' ? writePreflight(repoRoot, taskId)
+            : path.join(getReviewsRoot(repoRoot), `${taskId}-preflight.json`);
         const commandsPath = path.join(repoRoot, 'commands.md');
         const outputFiltersPath = writeBudgetOutputFilters(repoRoot);
         fs.writeFileSync(commandsPath, [
@@ -51,25 +92,82 @@ describe('cli/commands/gates', () => {
             'node -e "console.log(\'build ok\')"',
             '```'
         ].join('\n'), 'utf8');
+        if (variant !== 'standard') {
+            const bundle = getOrchestratorRoot(repoRoot);
+            fs.mkdirSync(path.join(bundle, 'bin'), { recursive: true });
+            fs.writeFileSync(path.join(bundle, 'bin/garda.js'),
+                `require(${JSON.stringify(path.join(process.cwd(), '.node-build/src/cli/main.js'))})`
+                + `.runCliMainWithHandling(process.argv.slice(2), ${JSON.stringify(process.cwd())});\n`);
+            fs.writeFileSync(path.join(bundle, 'VERSION'), fs.readFileSync('VERSION'));
+            fs.mkdirSync(path.join(bundle, 'live/skills/code-review'), { recursive: true });
+            fs.writeFileSync(path.join(bundle, 'live/skills/code-review/SKILL.md'), '# code-review fixture\n');
+            fs.writeFileSync(path.join(repoRoot, 'AGENTS.md'), '# Codex fixture\n');
+            fs.mkdirSync(path.join(repoRoot, '.agents/workflows'), { recursive: true });
+            fs.writeFileSync(path.join(repoRoot, '.agents/workflows/start-task.md'), buildSharedStartTaskWorkflowContent('AGENTS.md'));
+            fs.writeFileSync(path.join(repoRoot, '.gitignore'), 'TASK.md\ngarda-agent-orchestrator/runtime/\n');
+            writeProtectedControlPlaneManifest(repoRoot);
+        }
 
         runEnterTaskMode({
             repoRoot,
             taskId,
             taskSummary: 'Update app flow'
         });
-        loadTaskEntryRulePack(repoRoot, taskId);
+        const rules = ['00-core.md', '15-project-memory.md', '40-commands.md', '80-task-workflow.md', '90-skill-catalog.md'];
+        const append = taskEvents.appendMandatoryTaskEvent;
+        const compare = rulePackTimeline.compareRulePackStageWithEvent;
+        if (variant === 'legacy') {
+            // Seed the pre-upgrade history through the ordinary gates with the original rule-pack format.
+            t.mock.method(taskEvents, 'appendMandatoryTaskEvent', (
+                ...args: Parameters<typeof append>
+            ) => {
+                if (args[2] === 'RULE_PACK_LOADED') {
+                    const { stage_sha256: _omitted, ...legacyDetails } = args[5] as Record<string, unknown>;
+                    args[5] = legacyDetails;
+                }
+                return append(...args);
+            });
+            t.mock.method(rulePackTimeline, 'compareRulePackStageWithEvent', (...args: Parameters<typeof compare>) => {
+                const result = compare(...args);
+                return result.recorded === null ? { ...result, matches: true } : result;
+            });
+        }
+        if (rulePackPath) {
+            const loaded = runLoadRulePackCommand({ repoRoot, taskId, stage: 'TASK_ENTRY', artifactPath: rulePackPath,
+                loadedRuleFiles: rules, emitMetrics: false });
+            assert.equal(loaded.exitCode, 0, loaded.outputLines.join('\n'));
+        } else {
+            loadTaskEntryRulePack(repoRoot, taskId);
+        }
         runHandshakeForTask(repoRoot, taskId);
         runShellSmokeForTask(repoRoot, taskId);
-        loadPostPreflightRulePack(repoRoot, taskId, preflightPath);
+        if (variant !== 'standard') {
+            fs.appendFileSync(path.join(repoRoot, 'src/app.ts'), '\nexport const changed = 1;\n');
+            runClassifyChangeCommand({ repoRoot, taskId, taskIntent: 'Update app flow', changedFiles: ['src/app.ts'],
+                rulePackPath, outputPath: preflightPath, emitMetrics: false });
+            assert.ok(fs.existsSync(preflightPath));
+        }
+        loadPostPreflightRulePack(repoRoot, taskId, preflightPath, variant === 'standard', rulePackPath, '',
+            { synchronizeScope: variant === 'standard' });
+        if (rulePackPath) {
+            appendTaskEvent(getOrchestratorRoot(repoRoot), taskId, 'RULE_PACK_LOADED', 'PASS', 'Legacy POST_PREFLIGHT rules.', {
+                stage: 'POST_PREFLIGHT', artifact_path: path.resolve(repoRoot, rulePackPath).replace(/\\/gu, '/'),
+                preflight_path: preflightPath.replace(/\\/gu, '/')
+            }, { actor: 'gate' });
+            await runRouteGate('load-rule-pack');
+            assertCustomRoute('compile-gate');
+        }
 
-        await runCompileGateCommand({
+        const compile = await runCompileGateCommand({
             repoRoot,
             taskId,
             preflightPath,
+            rulePackPath,
             commandsPath,
             outputFiltersPath,
             emitMetrics: false
         });
+        assert.equal(compile.exitCode, 0, compile.outputLines.join('\n'));
 
         appendTaskEvent(
             getOrchestratorRoot(repoRoot),
@@ -100,12 +198,29 @@ describe('cli/commands/gates', () => {
             }
         );
 
-        writeCleanReviewArtifact(repoRoot, taskId, 'code', 'REVIEW PASSED');
+        if (variant === 'standard') {
+            writeCleanReviewArtifact(repoRoot, taskId, 'code', 'REVIEW PASSED');
+        } else {
+            writeReceiptBackedReviewArtifact(repoRoot, taskId, 'code', 'REVIEW PASSED', undefined, {
+                authenticatedNavigatorLaunch: true, skipReceipt: true, caseResolutions: {}
+            });
+            const launchPath = path.join(getOrchestratorRoot(repoRoot), 'runtime/tmp/reviews', taskId, 'code/reviewer-launch.json');
+            const launch = JSON.parse(fs.readFileSync(launchPath, 'utf8')) as { review_output_path: string; reviewer_identity: string };
+            const outputPath = path.resolve(repoRoot, launch.review_output_path);
+            fs.copyFileSync(path.join(getReviewsRoot(repoRoot), `${taskId}-code.md`), outputPath);
+            const recorded = await runCliWithCapturedOutput(['gate', 'record-review-result', '--task-id', taskId, '--review-type', 'code',
+                '--preflight-path', preflightPath, '--review-context-path', path.join(getReviewsRoot(repoRoot), `${taskId}-code-review-context.json`),
+                '--review-output-path', outputPath, '--reviewer-execution-mode', 'delegated_subagent',
+                '--reviewer-identity', launch.reviewer_identity, '--repo-root', repoRoot], { cwd: repoRoot });
+            assert.equal(recorded.exitCode, 0, [...recorded.logs, ...recorded.errors].join('\n'));
+        }
+        if (rulePackPath) assertCustomRoute('required-reviews-check');
 
         const reviewResult = runRequiredReviewsCheckCommand({
             repoRoot,
             taskId,
             preflightPath,
+            rulePackPath,
             codeReviewVerdict: 'REVIEW PASSED',
             outputFiltersPath,
             emitMetrics: false
@@ -124,9 +239,24 @@ describe('cli/commands/gates', () => {
         });
         assert.equal(docImpactResult.exitCode, 0);
 
+        if (variant === 'legacy') {
+            t.mock.reset();
+            await runRouteGate('load-rule-pack');
+            loadPostPreflightRulePack(repoRoot, taskId, preflightPath, false, '', '', { synchronizeScope: false });
+            const stale = runCompletionGate({ repoRoot, preflightPath, taskId });
+            assert.equal(stale.outcome, 'FAIL');
+            assert.match(stale.violations.join('\n'), /predates the latest RULE_PACK_LOADED for TASK_ENTRY/u);
+            await runRouteGate('handshake-diagnostics');
+            await runRouteGate('shell-smoke-preflight');
+            await runRouteGate('completion-gate');
+            assert.equal(readTaskQueueStatusFromTaskFile(repoRoot, taskId), 'DONE');
+            return;
+        }
+        if (rulePackPath) assertCustomRoute('completion-gate');
         const completionResult = runCompletionGate({
             repoRoot,
             preflightPath,
+            rulePackPath,
             taskId
         });
         assert.equal(completionResult.outcome, 'PASS');
@@ -143,7 +273,6 @@ describe('cli/commands/gates', () => {
         assert.equal(completionResult.stage_sequence_evidence.review_skill_reference_paths.length, 1);
         assert.equal(completionResult.stage_sequence_evidence.violations.length, 0);
 
-        fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
     test('passes completion gate when a later coherent cycle exists despite stale early task-entry ordering noise', async () => {

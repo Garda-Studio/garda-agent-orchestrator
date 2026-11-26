@@ -27,6 +27,12 @@ export function getRulePackEvidenceViolations(result: RulePackEvidenceResult): s
                 `Rule-pack evidence artifact path mismatch. Timeline recorded '${result.timeline_artifact_path}', ` +
                 `but current evidence path is '${evidencePath}'. Re-run downstream gates with the rule-pack artifact path recorded by RULE_PACK_LOADED.`
             ];
+        case 'EVIDENCE_EVENT_STAGE_MISMATCH':
+            return [
+                `Rule-pack ${result.stage} stage in '${evidencePath}' is not the stage its latest RULE_PACK_LOADED event recorded `
+                + '(edited, not published, or recorded without a stage digest). '
+                + `Re-run load-rule-pack --stage ${result.stage}${result.stage === 'POST_PREFLIGHT' ? ' for the current preflight' : ''}.`
+            ];
         case 'EVIDENCE_PREFLIGHT_REQUIRED':
             return ['Rule-pack evidence for POST_PREFLIGHT requires the current preflight artifact path.'];
         case 'EVIDENCE_PREFLIGHT_PATH_MISMATCH':

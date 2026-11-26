@@ -18,6 +18,7 @@ import { bindFixtureEffectiveReviewSnapshot } from './next-step-test-support';
 import {
     seedAuthenticatedReviewerLaunchFixture
 } from './next-step-reviewer-launch-fixtures';
+import { readRulePackStageSha256 } from '../rule-pack/rule-pack-stage-digest';
 
 const TASK_ID = 'T-NEXT-1';
 
@@ -250,6 +251,7 @@ function seedRulePack(repoRoot: string, taskId: string, stage: 'TASK_ENTRY' | 'P
     writeJson(rulePackPath, artifact);
     appendEvent(repoRoot, taskId, 'RULE_PACK_LOADED', 'PASS', {
         stage,
+        stage_sha256: readRulePackStageSha256(rulePackPath, stage),
         artifact_path: normalizeForTimeline(rulePackPath)
     });
 }
@@ -287,6 +289,7 @@ function seedPostPreflightRulePack(repoRoot: string, taskId: string, preflightPa
     writeJson(rulePackPath, artifact);
     appendEvent(repoRoot, taskId, 'RULE_PACK_LOADED', 'PASS', {
         stage: 'POST_PREFLIGHT',
+        stage_sha256: readRulePackStageSha256(rulePackPath, 'POST_PREFLIGHT'),
         preflight_path: normalizeForTimeline(preflightPath),
         artifact_path: normalizeForTimeline(rulePackPath)
     });
@@ -925,6 +928,13 @@ describe('gates/next-step post preflight binding', () => {
         artifact.stages.post_preflight.loaded_rule_hashes[normalizedExtraRulePath] = fileSha256(extraRulePath);
         artifact.stages.post_preflight.loaded_rule_count = artifact.stages.post_preflight.loaded_rule_files.length;
         writeJson(rulePackPath, artifact);
+        // The extra rule was loaded through load-rule-pack, so its event records the stage that includes it.
+        appendEvent(repoRoot, TASK_ID, 'RULE_PACK_LOADED', 'PASS', {
+            stage: 'POST_PREFLIGHT',
+            stage_sha256: readRulePackStageSha256(rulePackPath, 'POST_PREFLIGHT'),
+            preflight_path: normalizeForTimeline(path.join(reviewsRoot(repoRoot), `${TASK_ID}-preflight.json`)),
+            artifact_path: normalizeForTimeline(rulePackPath)
+        });
 
         fs.writeFileSync(extraRulePath, '# Project specific rule\n\nUpdated content.\n', 'utf8');
         commitGitFixturePaths(repoRoot, [

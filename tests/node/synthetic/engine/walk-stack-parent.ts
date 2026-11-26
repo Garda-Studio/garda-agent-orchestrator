@@ -128,6 +128,8 @@ export function stackDecomposition(manifest: StackManifest, _mode: StackMode, ba
                 const suite = childSuites()[0];
                 if (implemented.has(current) && !rolesDeclared.has(current) && last?.exitCode === 0
                     && (last.gate === 'bind-rule-pack-to-preflight'
+                        // classify-change rebinds unchanged POST_PREFLIGHT rules in the same step.
+                        || last.gate === 'classify-change' && last.output.includes('RULE_PACK_BOUND')
                         || last.gate === 'load-rule-pack' && last.command?.includes('POST_PREFLIGHT'))) {
                     const preflight = JSON.parse(fs.readFileSync(path.join(root, BUNDLE, 'runtime/reviews', current + '-preflight.json'), 'utf8'));
                     const policy = resolveTaskProfileReviewTriggerPolicy(preflight.profile_policy_snapshot);
