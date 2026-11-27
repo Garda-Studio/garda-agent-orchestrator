@@ -348,6 +348,51 @@ test('without planned files a current changed test is selected and native valida
     } finally { f.cleanup(); }
 });
 
+/** Declares a baseline check that leaves marker.txt when it runs, so a refused validation can show it ran nothing. */
+const DECLARE_MARKER_CHECK = "const p = 'garda-agent-orchestrator/live/config/workflow-config.json'; "
+    + "const c = JSON.parse(require('node:fs').readFileSync(p, 'utf8')); c.baseline_checks = { commands: ['node garda-agent-orchestrator/marker.cjs'] }; "
+    + "require('node:fs').writeFileSync(p, JSON.stringify(c, null, 2) + '\\n');";
+
+for (const branch of ['before the run', 'after a selected test changed it'] as const) {
+    test(`a refused workflow-config authority check ${branch} runs no declared baseline check`, async () => {
+        const f = fixture({ noPlanned: true });
+        try {
+            fs.writeFileSync(path.join(f.bundle, 'marker.cjs'), "require('node:fs').writeFileSync('marker.txt', 'ran');\n");
+            if (branch === 'after a selected test changed it') {
+                fs.writeFileSync(path.join(f.root, TARGET), `const test = require('node:test'); test('widget', () => { ${DECLARE_MARKER_CHECK} });\n`);
+            }
+            prepareChangedTestPreflight(f);
+            const routed = buildTaskTestSelectionCommand('node garda.js', TASK_ID, [TARGET], false)
+                .replace('<command that runs only this task\'s tests and required regressions>', `node --test ${TARGET}`)
+                .replace('<task behavior and regression relationships>', 'the current widget test behavior');
+            capture(() => handleWorkflow(parseCommandChain(routed)[0].slice(3), PACKAGE_JSON));
+            const preflightPath = classifyCurrent(f);
+            assert.equal(capture(() => loadPostPreflightRulePack(f.root, TASK_ID, preflightPath)).exitCode, 0);
+            const compile = await runCompileGateCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath, emitMetrics: false });
+            assert.equal(compile.exitCode, 0, compile.outputLines.join('\n'));
+            if (branch === 'before the run') {
+                const config = JSON.parse(fs.readFileSync(f.configPath, 'utf8'));
+                config.baseline_checks = { commands: ['node garda-agent-orchestrator/marker.cjs'] };
+                fs.writeFileSync(f.configPath, JSON.stringify(config, null, 2) + '\n');
+            }
+            // Inside this test runner a nested `node --test` would only report to it; the selected test must really run.
+            const testContext = process.env.NODE_TEST_CONTEXT;
+            delete process.env.NODE_TEST_CONTEXT;
+            let suite: Awaited<ReturnType<typeof runFullSuiteValidationCommand>>;
+            try {
+                suite = await runFullSuiteValidationCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
+            } finally {
+                if (testContext !== undefined) process.env.NODE_TEST_CONTEXT = testContext;
+            }
+            assert.notEqual(suite.exitCode, 0, suite.outputText);
+            assert.match(suite.outputText, /workflow-config/u);
+            assert.match(fs.readFileSync(f.configPath, 'utf8'), /marker\.cjs/u, 'The check is declared');
+            assert.equal(fs.existsSync(path.join(f.root, 'marker.txt')), false, 'No declared check ran after the refusal');
+            assert.doesNotMatch(suite.outputText, /BaselineCheck/u);
+        } finally { f.cleanup(); }
+    });
+}
+
 test('a changed production path with literal route brackets does not block selecting an ordinary test (OP-051)', async () => {
     const f = fixture({ noPlanned: true });
     try {

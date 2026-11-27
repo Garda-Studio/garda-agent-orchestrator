@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { assertWorkflowTransactionReadable } from './workflow-transaction-state';
 import { parseValidationReportFiles, type ValidationReportFile } from './validation-report-contract';
 import { normalizeTaskValidationConfigNames } from './task-validation-names';
+import { BASELINE_CHECKS_CONFIG_KEY, parseBaselineChecksSection } from './baseline-check-config';
 
 import { ensurePlainObject, normalizeBooleanLike, normalizeInteger } from '../schemas/shared';
 import {
@@ -80,6 +81,14 @@ export function loadFullSuiteValidationConfig(repoRoot: string): FullSuiteValida
         config.full_suite_validation,
         'workflow-config.full_suite_validation'
     ));
+}
+
+/** Literal project checks the operator declared for a baseline run at task entry; none when the section is absent. */
+export function loadDeclaredBaselineChecks(repoRoot: string): string[] {
+    const configPath = resolveWorkflowConfigPath(repoRoot);
+    assertWorkflowTransactionReadable(path.dirname(path.dirname(path.dirname(configPath))));
+    const section = readWorkflowConfig(configPath)?.[BASELINE_CHECKS_CONFIG_KEY];
+    return section === undefined ? [] : parseBaselineChecksSection(section).commands;
 }
 
 function readWorkflowConfig(configPath: string): Record<string, unknown> | undefined {

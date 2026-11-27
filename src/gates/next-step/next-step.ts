@@ -7,6 +7,7 @@ import { readPreflightRecordedFailureRecheck } from '../full-suite/recorded-out-
 import { resolvePendingCoherentScopeRoute } from './next-step-pending-coherent-scope';
 import { readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
 import { recordedOutOfScopeFollowUpViolations } from '../full-suite/recorded-out-of-scope-follow-ups';
+import { resolveBaselineCheckRoute } from './next-step-baseline-check-route';
 import { getChangedTestPaths, getExcludedTestPaths, formatFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
 import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_SELECTION } from '../full-suite/task-full-suite-config';
 import { taskTestProcessEvidenceViolations } from '../full-suite/task-test-execution-proof';
@@ -4325,7 +4326,8 @@ export function resolveNextStepDecisionRoute(
                 return null;
             }
             if (!scope) return null;
-            if (freshEntrySelfGuard ??= isGardaSelfGuardDenyAgentEntry(repoRoot)) {
+            freshEntrySelfGuard ??= isGardaSelfGuardDenyAgentEntry(repoRoot);
+            if (freshEntrySelfGuard) {
                 return { ...scope, command: `${cliPrefix} repair inspect --target-root "."`,
                     selfGuardGuidance: formatInstalledBundleMaintenanceGuidance(cliPrefix, taskId) };
             }
@@ -5597,6 +5599,13 @@ export function resolveNextStepDecisionRoute(
             route, readAttempt: () => readTimedOutIntermediateAttempt(repoRoot, taskId), cliPrefix, taskId, preflightCommandPath
         });
         return buildDecisionRouteResult(withTimedOutAttempt(validationDecision));
+    }
+    const baselineCheckRoute = fullSuiteNotRequiredForZeroDiffNoReviewableScope && resolveAuditedNoOpState().passed
+        ? null : resolveBaselineCheckRoute({ repoRoot, taskId, taskTestValidationCommand: fullSuiteCommand });
+    if (baselineCheckRoute) {
+        const testSelection = baselineCheckRoute.nextGate === 'full-suite-validation' && fullSuiteSelectionRequired
+            ? resolveTestSelectionRoute(selectionRouteOptions) : null;
+        return buildDecisionRouteResult(testSelection ?? baselineCheckRoute);
     }
 
     const reviewBoundaryDecisionRoute = resolveFirstActiveTaskLifecycleGate(

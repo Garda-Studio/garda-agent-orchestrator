@@ -1,5 +1,6 @@
 import { recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
 import { recordedOutOfScopeFollowUpViolations } from '../full-suite/recorded-out-of-scope-follow-ups';
+import { baselineCheckCompletionViolations } from '../full-suite/baseline-checks';
 import { resolveRestartTaskIntentFromPreflightPath } from '../review-context/review-context-task-criteria-binding';
 import * as path from 'node:path';
 import { taskValidationSemanticReviewViolations } from '../../core/task-validation-plan';
@@ -624,6 +625,8 @@ export function runCompletionGate(options: RunCompletionGateOptions) {
     });
     errors.push(...deferredFollowupEvidence.violations);
     errors.push(...recordedOutOfScopeFollowUpViolations(repoRoot, resolvedTaskId || ''));
+    // An audited zero-diff no-op task has no compile pass, so its declared checks are never evaluated.
+    if (compileGateRequired) errors.push(...baselineCheckCompletionViolations(repoRoot, resolvedTaskId || ''));
 
     // Plan metadata from task-mode evidence (informational, never blocks)
     const planEvidence = {

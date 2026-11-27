@@ -214,6 +214,7 @@ After an explicit decision, keep `CAND-001` with its decision reference and add 
 - When disabled (default), `task-test-validation` emits `SKIPPED` and `completion-gate` does not require the artifact.
 - `AUDIT_AND_WARN` policy with out-of-scope-only failures produces status `WARNED`, exits 0, and does not block completion. The warning is audited in the artifact and timeline.
 - `AUDIT_AND_BLOCK` policy with out-of-scope failures produces status `FAILED` and blocks completion.
+- Declared baseline checks: the operator opts literal project checks in with `garda workflow set --baseline-checks '["<check command>"]'` (stored as `baseline_checks.commands`; one executable with arguments, no shell operators, redirection or environment assignments). Every declared check must be green. Before `enter-task-mode` changes `TASK.md` it runs each check that was not already green at an earlier entry of the task; a red check stops the entry with the instruction to fix it first (separately) or remove it from `baseline_checks`, then enter again. `task-test-validation` runs each check again before the reviews: red fails the gate as this task's failure, and `next-step` routes the fix and then offers `task-test-validation` again. Review admission and completion need a green result of the latest compiled scope for every declared check until all required reviews passed; after that the checks are not evaluated again.
 ### Completion And Audit
 
 - Completion gate command must pass before `DONE`:

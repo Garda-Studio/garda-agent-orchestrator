@@ -20,7 +20,9 @@ const RESERVED_EVENT_PREFIXES = [
     'WORKFLOW_CONFIG_',
     'SKILL_',
     'INTERMEDIATE_COMMAND_',
-    'TEST_FIRST_'
+    'TEST_FIRST_',
+    // Declared baseline check results are written only by enter-task-mode and task-test-validation.
+    'BASELINE_CHECK_'
 ] as const;
 
 export function assertGenericTaskEventAdmission(eventType: unknown): void {

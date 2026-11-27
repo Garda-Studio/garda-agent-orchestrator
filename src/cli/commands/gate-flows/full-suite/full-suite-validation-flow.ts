@@ -7,6 +7,7 @@ import { inspectValidationCommand } from '../../../../core/validation-command-co
 import { readTaskTimelineJsonlEntries } from '../../../../gate-runtime/task-events';
 import { isPlainRecord } from '../../../../core/records';
 import { UNCONFIGURED_FULL_SUITE_VALIDATION_COMMAND } from '../../../../core/constants';
+import { loadDeclaredBaselineChecks } from '../../../../core/full-suite-validation-config';
 import { VALIDATION_REPO_ROOT_ENV, VALIDATION_TASK_ID_ENV } from '../../../../core/validation-output-retention';
 import * as gateHelpers from '../../../../gates/shared/helpers';
 import { redactSecretText } from '../../../../core/redaction';
@@ -61,6 +62,7 @@ import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_S
 import { startTaskTestExecutionProof, completeTaskTestExecutionProof, taskTestProcessEvidenceViolations } from '../../../../gates/full-suite/task-test-execution-proof';
 import { readReusableIntermediateTaskTestRun } from '../../../../gates/full-suite/task-test-intermediate-reuse';
 import { validateFullSuiteCommandContract } from './full-suite-command-contract';
+import { evaluateBaselineChecks } from '../../../../gates/full-suite/baseline-checks';
 import { buildWorkflowConfigWorkBlockedResult } from './full-suite-validation-workflow-config';
 import {
     clearFullSuiteValidationRunMarker,
@@ -68,7 +70,7 @@ import {
     writeFullSuiteValidationRunMarker
 } from '../../../../gates/full-suite/full-suite-validation-run-marker';
 import {
-    runFullSuiteValidationPreflightPipeline
+    runFullSuiteValidationPreflightPipeline, type FullSuiteValidationPreflightPipelineOutput
 } from './full-suite-validation-preflight-pipeline';
 
 export { shouldOmitSuccessfulFullSuiteOutput } from './full-suite-validation-output-retention';
@@ -145,9 +147,35 @@ function buildCompileReadinessBlockedResult(
     };
 }
 
+/**
+ * Task test validation, then the declared baseline checks on the current tree. A check that is this task's failure
+ * fails the gate even when the selected task tests passed; the result is recorded for next-step and completion.
+ */
 export async function runFullSuiteValidationCommand(
     options: FullSuiteValidationCommandOptions
 ): Promise<FullSuiteValidationCommandResult> {
+    const preflight = runFullSuiteValidationPreflightPipeline(options);
+    const { workflowConfigRefused, ...result } = await runSelectedTaskTestValidation(preflight);
+    // A refused workflow-config authority check stops before any declared command runs.
+    if (workflowConfigRefused) return result;
+    if (!preflight.timelineReadiness.compileEvidenceCurrent) {
+        if (result.exitCode !== 0 || !loadDeclaredBaselineChecks(preflight.repoRoot).length) return result;
+        return {
+            outputText: `${result.outputText}BaselineChecks: FAILED; run compile-gate before task test validation.\n`,
+            exitCode: EXIT_GATE_FAILURE
+        };
+    }
+    const checks = await evaluateBaselineChecks(preflight.repoRoot, preflight.taskId);
+    if (!checks.lines.length) return result;
+    return {
+        outputText: `${result.outputText}${checks.lines.join('\n')}\n`,
+        exitCode: result.exitCode === 0 && checks.failed ? EXIT_GATE_FAILURE : result.exitCode
+    };
+}
+
+async function runSelectedTaskTestValidation(
+    pipeline: FullSuiteValidationPreflightPipelineOutput
+): Promise<FullSuiteValidationCommandResult & { workflowConfigRefused?: true }> {
     const {
         repoRoot,
         taskId,
@@ -155,7 +183,7 @@ export async function runFullSuiteValidationCommand(
         cycleBinding,
         taskModeEvidence,
         timelineReadiness
-    } = runFullSuiteValidationPreflightPipeline(options);
+    } = pipeline;
 
     const taskConfig = loadTaskFullSuiteConfig(repoRoot, taskId);
     const executionPlan = taskConfig.selection.plan ?? taskConfig.selection.legacyPlan;
@@ -211,7 +239,8 @@ export async function runFullSuiteValidationCommand(
         });
         return {
             outputText: `${formatFullSuiteValidationResult(blockedResult)}\n`,
-            exitCode: EXIT_GATE_FAILURE
+            exitCode: EXIT_GATE_FAILURE,
+            workflowConfigRefused: true
         };
     }
 
@@ -766,9 +795,11 @@ export async function runFullSuiteValidationCommand(
                 timeout_policy: blockedResult.timeout_policy,
                 failure_evidence: blockedResult.failure_evidence
             });
+            // The final authority check refused (for example a selected test changed workflow config): no declared check runs.
             return {
                 outputText: `${formatFullSuiteValidationResult(blockedResult)}\n`,
-                exitCode: EXIT_GATE_FAILURE
+                exitCode: EXIT_GATE_FAILURE,
+                workflowConfigRefused: true
             };
         }
         // A reused run did not execute here; its gate time must not shorten the duration forecast.

@@ -28,7 +28,7 @@ import {
     routesIntactCycleElsewhere
 } from './gate-flows/support/out-of-order-gate-guard';
 import { buildCloseoutRecoveryFinalizationVerifier, captureCloseoutRecoverySnapshot, getCloseoutLinkageRecoveryProof, readCloseoutLinkageRecovery } from '../../gates/completion/completion-linkage-recovery';
-import { appendTaskEventAsync } from '../../gate-runtime/task-events';
+import { appendTaskEventAsync, assertValidTaskId } from '../../gate-runtime/task-events';
 import { withCompletionGateFinalizationLockAsync } from '../../gates/locks/finalization-lock';
 import {
     runBindRulePackToPreflightCommand,
@@ -111,23 +111,48 @@ export async function handleEnterTaskMode(gateArgv: string[]): Promise<void> {
         '--emit-metrics': { key: 'emitMetrics', type: 'boolean' },
         '--repo-root': { key: 'repoRoot', type: 'string' }
     };
-    return runGateCliHandler(gateArgv, defs, async (options: Parameters<typeof runEnterTaskModeCommand>[0]) => {
-        let result: ReturnType<typeof runEnterTaskModeCommand>;
-        try {
-            result = runEnterTaskModeCommand(options);
-        } catch (error: unknown) {
-            if (!(error instanceof TaskModePolicyEvidenceError)) throw error;
-            return { exitCode: EXIT_GATE_FAILURE, outputLines: ['TASK_MODE_ENTRY_REFUSED', error.message] };
-        }
-        if (result.exitCode === 0) {
-            const notes = await cleanupCompactAtTaskBoundary(path.resolve(String(options.repoRoot || '.')));
-            result.outputLines.push(...notes.filter(note => note.startsWith('Compact housekeeping pending:')));
-            await scheduleUpdateAvailabilityCheck(path.resolve(String(options.repoRoot || '.')));
-        }
-        return result;
-    }, {
+    return runGateCliHandler(gateArgv, defs, enterTaskModeWithBoundaryHousekeeping, {
         onCommandError: (error, { options }) => recordTaskModeProtectedManifestFailure(options, error)
     });
+}
+
+type EnterTaskModeGateOptions = Parameters<typeof runEnterTaskModeCommand>[0];
+
+async function enterTaskModeWithBoundaryHousekeeping(
+    options: EnterTaskModeGateOptions
+): Promise<ReturnType<typeof runEnterTaskModeCommand>> {
+    let result: ReturnType<typeof runEnterTaskModeCommand>;
+    const repoRoot = path.resolve(String(options.repoRoot || '.'));
+    const taskId = assertValidTaskId(String(options.taskId || '').trim());
+    // Declared baseline checks run before entry changes anything, the task queue status included; a red check stops entry.
+    const baselineChecks = await import('../../gates/full-suite/baseline-checks');
+    let prepared: Awaited<ReturnType<typeof baselineChecks.prepareTaskEntryBaselineChecks>>;
+    try {
+        prepared = await baselineChecks.prepareTaskEntryBaselineChecks(repoRoot, taskId);
+        const refusal = baselineChecks.refuseRedTaskEntryBaselineChecks(prepared);
+        if (refusal) return { exitCode: EXIT_GATE_FAILURE, startupReused: false, outputLines: refusal };
+    } catch (error: unknown) {
+        return { exitCode: EXIT_GATE_FAILURE, startupReused: false, outputLines: ['TASK_MODE_ENTRY_REFUSED',
+            `Declared baseline checks could not run before task-mode entry: ${error instanceof Error ? error.message : String(error)}`] };
+    }
+    try {
+        result = runEnterTaskModeCommand(options);
+    } catch (error: unknown) {
+        if (!(error instanceof TaskModePolicyEvidenceError)) throw error;
+        return { exitCode: EXIT_GATE_FAILURE, startupReused: false, outputLines: ['TASK_MODE_ENTRY_REFUSED', error.message] };
+    }
+    if (result.exitCode === 0) {
+        try {
+            result.outputLines.push(...baselineChecks.recordTaskEntryBaselineChecks(repoRoot, taskId, prepared));
+        } catch (error: unknown) {
+            // Entry already happened: an unrecorded green only means the next entry runs the check again.
+            result.outputLines.push(`BaselineChecks: green entry result not recorded (${error instanceof Error ? error.message : String(error)}).`);
+        }
+        const notes = await cleanupCompactAtTaskBoundary(repoRoot);
+        result.outputLines.push(...notes.filter(note => note.startsWith('Compact housekeeping pending:')));
+        await scheduleUpdateAvailabilityCheck(repoRoot);
+    }
+    return result;
 }
 
 export async function handleRecoverTaskModeProtectedManifest(gateArgv: string[]): Promise<void> {

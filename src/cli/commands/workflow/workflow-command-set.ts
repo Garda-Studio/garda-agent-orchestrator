@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parseValidationReportFiles } from '../../../core/validation-report-contract';
+import { BASELINE_CHECKS_CONFIG_KEY, parseBaselineCheckCommands } from '../../../core/baseline-check-config';
 import { approveProjectValidationContract, readValidationFile, validationDigest } from '../../../core/project-validation-identity';
 import { applyCompactSettingOptions } from '../../../core/compact/setting-definitions';
 import { withWorkflowConfigTransaction } from './workflow-command-transaction';
@@ -478,6 +479,15 @@ function handleSetLocked(
         validateWorkflowCompileGateCommand(command, nextFullSuiteValidation.command);
         nextCompileGate.command = command;
         changedFields.push('compile_gate.command');
+    }
+    if (options.baselineChecks !== undefined) {
+        if (typeof options.baselineChecks !== 'string' || Buffer.byteLength(options.baselineChecks) > 64 * 1024)
+            throw new Error('--baseline-checks requires a bounded JSON array of literal commands; use [] to clear it.');
+        let commands: unknown;
+        try { commands = JSON.parse(options.baselineChecks); }
+        catch { throw new Error('--baseline-checks requires a JSON array of literal commands; use [] to clear it.'); }
+        nextConfig[BASELINE_CHECKS_CONFIG_KEY] = { commands: parseBaselineCheckCommands(commands, '--baseline-checks') };
+        changedFields.push(`${BASELINE_CHECKS_CONFIG_KEY}.commands`);
     }
     if (typeof options.fullSuiteTimeoutMs === 'string') {
         nextFullSuiteValidation.timeout_ms = parseIntegerText(

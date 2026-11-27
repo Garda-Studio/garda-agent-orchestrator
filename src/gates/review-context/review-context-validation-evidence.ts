@@ -1,3 +1,4 @@
+import { baselineCheckReviewAdmissionViolations } from '../full-suite/baseline-checks';
 import * as fs from 'node:fs';
 import { getFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
 import { fullSuiteReportIdentity, type FullSuiteReportDeclarations } from './full-suite-report-identity';
@@ -395,7 +396,22 @@ function isCurrentCompiledDocsOnlyScope(
     }
 }
 
+/**
+ * Review admission: task test validation binding, plus a green result for every declared baseline check until all
+ * required reviews passed (also when the task test suite itself is disabled).
+ */
 export function getReviewContextFullSuiteValidationViolations(options: {
+    repoRoot: string;
+    taskId: string | null;
+    reviewType: string;
+    preflightPath: string;
+    preflightSha256: string | null;
+    reviewContext: Record<string, unknown> | null;
+}): string[] {
+    return [...baselineCheckReviewAdmissionViolations(options.repoRoot, options.taskId ?? ''), ...getFullSuiteBindingViolations(options)];
+}
+
+function getFullSuiteBindingViolations(options: {
     repoRoot: string;
     taskId: string | null;
     reviewType: string;

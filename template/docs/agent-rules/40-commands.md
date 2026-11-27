@@ -21,6 +21,12 @@ rows without asking the operator, then run the printed materialization command. 
 must be preserved and restored after all repair children reach DONE. Strict decomposition
 keeps its separate two-child minimum; AUDIT_AND_BLOCK keeps DONE blocked until resolution.
 
+Declared baseline checks (`workflow-config.json` `baseline_checks.commands`) are project checks no
+other gate runs, such as a plan or documentation validator. Each must be green. A check that is red before the
+task stops `enter-task-mode`: fix it first in separate work, or have the operator remove it from
+`baseline_checks`, then enter again. `task-test-validation` runs each check again before the reviews; red there is
+this task's failure to fix. Never skip a red declared check or judge it yourself. Follow `next-step`.
+
 <!-- garda:rule-section:preamble:end -->
 <!-- garda:rule-section:ad-hoc-vs-mandatory-gate-commands:start -->
 ### Ad-Hoc vs Mandatory Gate Commands

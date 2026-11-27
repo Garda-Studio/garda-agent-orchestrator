@@ -16,9 +16,10 @@ import { buildWindowsBatchCommandLine, spawnShellCommand } from '../../../src/co
 import { readValidationFile } from '../../../src/core/project-validation-identity';
 import { splitCommandLine } from '../../../src/core/command-line';
 import { handleGate } from '../../../src/cli/commands/gate-command';
-import { createWalkTemplate, walkTask, type WalkScenario } from './engine/navigator-walk';
+import { compareWalk, createWalkTemplate, walkTask, type WalkScenario } from './engine/navigator-walk';
 import { removeWalkDirectory } from './engine/walk-checkpoint';
 import { captureWalkOutput } from './engine/walk-output';
+import { baselineProjectCheckScenario } from './engine/walk-baseline-check-field-scenario';
 
 test('field OP-036: a generated coherent restart retains unchanged declared tests for selection',
     { timeout: 1_800_000, concurrency: false }, async () => {
@@ -90,6 +91,19 @@ test('field OP-036: a generated coherent restart retains unchanged declared test
         try {
             const result = await walkTask(template, scenario);
             assert.equal(result.outcome, 'done', `${result.detail}\n${result.steps.map(step => `${step.gate}:${step.exitCode}`).join(' > ')}`);
+        } finally {
+            removeWalkDirectory(template);
+        }
+    });
+
+test('field T-473: a declared project check red before the task stops entry, and a check the task breaks is routed to a fix',
+    { timeout: 7_200_000, concurrency: false }, async () => {
+        const template = await createWalkTemplate(path.resolve('.'));
+        try {
+            const scenario = baselineProjectCheckScenario();
+            const result = await walkTask(template, scenario);
+            assert.equal(result.outcome, 'done', `${result.detail}\n${result.steps.map(step => `${step.gate}:${step.exitCode}`).join(' > ')}`);
+            assert.deepEqual(compareWalk(scenario, result).map(finding => `${finding.id}: ${finding.summary}`), []);
         } finally {
             removeWalkDirectory(template);
         }

@@ -155,6 +155,7 @@ export const WORKFLOW_SET_DEFINITIONS = {
     ...WORKFLOW_SHARED_DEFINITIONS,
     '--full-suite': { key: 'fullSuiteAlias', type: 'string' },
     '--compile-gate-command': { key: 'compileGateCommand', type: 'string' },
+    '--baseline-checks': { key: 'baselineChecks', type: 'string' },
     '--full-suite-enabled': { key: 'fullSuiteEnabled', type: 'string' },
     '--full-suite-command': { key: 'fullSuiteCommand', type: 'string' },
     '--full-suite-report-files': { key: 'fullSuiteReportFiles', type: 'string' },

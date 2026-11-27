@@ -959,6 +959,23 @@ async function runStep(context: WalkContext, step: WalkStep, command: string): P
     }
 }
 
+/** HEAD without a subprocess per step: the ref file or packed-refs line, or the detached commit. */
+function readWalkHead(repoRoot: string): string {
+    try {
+        const gitDir = path.join(repoRoot, '.git');
+        const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
+        if (!head.startsWith('ref: ')) return head;
+        const ref = head.slice(5);
+        const refFile = path.join(gitDir, ref);
+        if (fs.existsSync(refFile)) return ref + '@' + fs.readFileSync(refFile, 'utf8').trim();
+        const packed = path.join(gitDir, 'packed-refs');
+        const line = fs.existsSync(packed) ? fs.readFileSync(packed, 'utf8').split(/\r?\n/u).find(entry => entry.endsWith(' ' + ref)) : undefined;
+        return ref + '@' + (line?.split(' ')[0] ?? '');
+    } catch {
+        return '';
+    }
+}
+
 async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint?: SweepInjection): Promise<{ outcome: WalkOutcome; detail: string }> {
     const { repoRoot, steps } = context;
     const seen = new Set<string>();
@@ -1218,7 +1235,9 @@ async function walkSteps(context: WalkContext, from = 0, stopAt = -1, checkpoint
         repeats = previous && previous.taskId === step.taskId && previous.gate === step.gate && previous.command === step.command ? repeats + 1 : 0;
         // A durable artifact can advance to telemetry recovery without changing workspace or events.
         // Selected source identity distinguishes that real transition; identical-route loops still fail.
-        const stateKey = [taskId, result.status, result.next_gate, step.routes?.join(','), command, workspaceSha256, taskEvents].join('|');
+        // A commit outside the task (an operator fix before a refused entry is retried) is a real state change too.
+        const head = readWalkHead(repoRoot);
+        const stateKey = [taskId, result.status, result.next_gate, step.routes?.join(','), command, workspaceSha256, taskEvents, head].join('|');
         if (seen.has(stateKey) || repeats >= MAX_SAME_COMMAND) {
             return { outcome: 'loop', detail: result.next_gate + ': ' + (previous?.output || result.reason || '') };
         }
