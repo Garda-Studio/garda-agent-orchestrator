@@ -19,6 +19,7 @@ import {
     migrateOptionalQualityChecksToBaseline,
     normalizeAutoBackupConfig,
     normalizeCompileGateConfig,
+    normalizeOptionalQualityCheckChangedFileRegexes,
     normalizeOptionalQualityCheckScopeCategories,
     normalizeOptionalQualityChecksConfig,
     normalizeOrchestratorWorkPolicyConfig,
@@ -324,12 +325,36 @@ export function handleSet(options: ParsedOptionsRecord): WorkflowSetResult {
     return result;
 }
 
+/**
+ * Each rule with its scope-category and changed-file regex lists in the form the runtime reads them: normalized,
+ * deduplicated and sorted. Those lists are sets, so the written file (always in that form) does not change a rule
+ * whose parsed lists hold the same entries in another order, as the shipped default lists them.
+ */
+function comparableOptionalQualityCheckRules(rules: unknown): unknown {
+    if (!Array.isArray(rules)) return rules;
+    return rules.map((rule) => {
+        if (!isPlainRecord(rule)) return rule;
+        const comparable: Record<string, unknown> = { ...rule };
+        for (const key of ['included_scope_categories', 'excluded_scope_categories'] as const) {
+            if (Array.isArray(comparable[key])) comparable[key] = normalizeOptionalQualityCheckScopeCategories(comparable[key]);
+        }
+        if (Array.isArray(comparable.included_changed_file_regexes)) {
+            comparable.included_changed_file_regexes = normalizeOptionalQualityCheckChangedFileRegexes(
+                comparable.included_changed_file_regexes
+            );
+        }
+        return comparable;
+    });
+}
+
 /** Every key of the optional-quality-checks block whose written value differs from the file as parsed. */
 function listChangedOptionalQualityChecksFields(parsed: unknown, written: unknown): string[] {
     const before = isPlainRecord(parsed) ? parsed : {};
     const after = isPlainRecord(written) ? written : {};
+    const comparable = (key: string, value: unknown): string =>
+        JSON.stringify((key === 'rules' ? comparableOptionalQualityCheckRules(value) : value) ?? null);
     return [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
-        .filter((key) => JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null))
+        .filter((key) => comparable(key, before[key]) !== comparable(key, after[key]))
         .map((key) => `optional_quality_checks.${key}`);
 }
 

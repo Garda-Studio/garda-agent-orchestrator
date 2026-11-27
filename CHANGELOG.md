@@ -2,6 +2,8 @@
 
 ## 1.4.4
 
+- `workflow set` no longer treats the shipped order of optional quality rule scope and changed-file regex lists as a rule change. A config with the default rules keeps no-op settings no-op and asks operator confirmation only for real mutations.
+
 - Translating or renaming a parent in TASK.md after a split no longer blocks child materialization or automatic parent completion when the last child finishes.
 
 - The Navigator routes validation audit problems to the operator before reclassification, including during documentation-delta inspection. After an audited contract readmission, test-first recovery offers a same-path classification refresh only before implementation and only when every classified and live changed path is a recognized test, including rename sources and deletions. Failed or interrupted classification returns to `classify-change`. `workflow set` names the physical line and defect in a malformed audit and preserves it for repair. Confirmed re-approval can recreate a missing audit. Validation inspection retries also track recipe and source identity changes. `workflow set` applies the same optional quality-checks baseline migration as update and identifies automatically written audit fields.
