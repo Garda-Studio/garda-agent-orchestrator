@@ -5,9 +5,11 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { handleCheckUpdate, handleUpdate } from '../../../src/cli/commands/update-command';
+import { resolveActiveTaskIds } from '../../../src/core/active-task-state';
 import { runCheckUpdate } from '../../../src/lifecycle/check-update';
 import { runContractMigrations } from '../../../src/lifecycle/contract-migrations';
 import { runUpdate } from '../../../src/lifecycle/update';
+import { assertNoActiveTasksBeforeUpdateApply } from '../../../src/lifecycle/update/active-task-preflight';
 import { planManualValidationSelector } from '../../../src/materialization/manual-validation-selector-migration';
 import { runReinit } from '../../../src/materialization/reinit';
 import { refreshMixedRule } from '../../../src/materialization/rule-refresh';
@@ -280,13 +282,87 @@ test('apply rechecks task state after source acquisition and before backing up t
 
 const finishTaskInstruction = /Finish task T-NEW \(or bring it to DONE \/ a terminal state\) on the current Garda version, then run update again[.]/u;
 
-function writeTaskQueue(targetRoot: string, status: 'IN_PROGRESS' | 'IN_REVIEW' | 'DONE'): void {
+function writeTaskQueue(targetRoot: string, status: 'IN_PROGRESS' | 'IN_REVIEW' | 'DONE', taskId = 'T-NEW'): void {
     fs.writeFileSync(path.join(targetRoot, 'TASK.md'), [
         '## Active Queue', '', '| ID | Status | Priority | Area | Title | Assignee | Updated | Profile | Notes |',
         '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-        `| T-NEW | ${status} | P1 | test | Review started | operator | 2026-11-26 | balanced | |`, ''
+        `| ${taskId} | ${status} | P1 | test | Review started | operator | 2026-11-26 | balanced | |`, ''
     ].join('\n'));
 }
+
+function writeUpdateTimeline(bundleRoot: string, taskId: string, timeline: string): void {
+    const events = path.join(bundleRoot, 'runtime/task-events');
+    fs.mkdirSync(events, { recursive: true });
+    fs.writeFileSync(path.join(events, `${taskId}.jsonl`), timeline + '\n');
+}
+
+test('update preflight respects operator closure while default discovery still protects the runtime', t => {
+    const w = workspace(t);
+    const queue = path.join(w.targetRoot, 'TASK.md');
+    writeTaskQueue(w.targetRoot, 'DONE', 'T-CLOSED-0');
+    const otherStatuses = ['BLOCKED', 'SPLIT_REQUIRED', 'DECOMPOSED'];
+    fs.appendFileSync(queue, otherStatuses.map((status, index) =>
+        `| T-CLOSED-${index + 1} | ${status} | P1 | test | Task | operator | 2026-11-26 | balanced | |\n`).join(''));
+    const taskIds = ['T-CLOSED-0', 'T-CLOSED-1', 'T-CLOSED-2', 'T-CLOSED-3'];
+    for (const taskId of taskIds) {
+        writeUpdateTimeline(w.bundleRoot, taskId, '{"event_type":"STATUS_CHANGED","details":{"new_status":"IN_PROGRESS"}}');
+    }
+
+    assert.deepEqual(resolveActiveTaskIds(w.targetRoot, w.bundleRoot), new Set(taskIds));
+    assert.doesNotThrow(() => assertNoActiveTasksBeforeUpdateApply(w.targetRoot, w.bundleRoot));
+
+    fs.writeFileSync(queue, fs.readFileSync(queue, 'utf8').replace('T-CLOSED-0', 't-closed-0'));
+    assert.doesNotThrow(() => assertNoActiveTasksBeforeUpdateApply(w.targetRoot, w.bundleRoot));
+});
+
+test('update preflight retains active timeline evidence when the queue has a malformed row', t => {
+    const w = workspace(t);
+    writeTaskQueue(w.targetRoot, 'DONE', 'T-CLOSED');
+    fs.appendFileSync(path.join(w.targetRoot, 'TASK.md'),
+        '| T-OPEN | IN_PROGRESS | P1 | test | Task | operator | 2026-11-26 | balanced | note | extra |\n');
+    writeUpdateTimeline(w.bundleRoot, 'T-CLOSED', '{"event_type":"STATUS_CHANGED","details":{"new_status":"IN_PROGRESS"}}');
+
+    assert.throws(() => assertNoActiveTasksBeforeUpdateApply(w.targetRoot, w.bundleRoot),
+        /Active task discovery is unknown.*TASK\.md line 6 has 10 cells instead of 9.*Finish task T-CLOSED/u);
+});
+
+test('update preflight identifies the lowercase active queue ID and line to correct', t => {
+    const w = workspace(t);
+    writeTaskQueue(w.targetRoot, 'IN_PROGRESS', 't-new');
+
+    assert.throws(() => assertNoActiveTasksBeforeUpdateApply(w.targetRoot, w.bundleRoot), (error: Error) => {
+        assert.match(error.message, /Active task discovery is unknown.*TASK\.md line 5.*"t-new".*Correct the task ID/u);
+        assert.doesNotMatch(error.message, /gate task-reset/u);
+        return true;
+    });
+});
+
+test('update preflight refuses open rows and unknown discovery and supplies reset guidance', t => {
+    const w = workspace(t);
+    const queue = path.join(w.targetRoot, 'TASK.md');
+    const preflight = () => assertNoActiveTasksBeforeUpdateApply(w.targetRoot, w.bundleRoot);
+    writeTaskQueue(w.targetRoot, 'DONE', 'T-CLOSED');
+    fs.appendFileSync(queue, '| T-REVIEW | IN_REVIEW | P1 | test | Review started | operator | 2026-11-26 | balanced | |\n'
+        + '| T-WORK | IN_PROGRESS | P1 | test | Work started | operator | 2026-11-26 | balanced | |\n');
+    writeUpdateTimeline(w.bundleRoot, 'T-REVIEW', '{"event_type":"COMPLETION_GATE_PASSED"}');
+    assert.throws(preflight, /workflow set --target-root "\." --task-reset-enabled true --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>".*gate task-reset --task-id "T-REVIEW" --reopen --confirm --repo-root "\.".*gate task-reset --task-id "T-WORK"/u);
+
+    writeTaskQueue(w.targetRoot, 'DONE', 'T-CLOSED');
+    writeUpdateTimeline(w.bundleRoot, 'T-CLOSED', '{"event_type":"STATUS_CHANGED","details":{"new_status":"IN_PROGRESS"}}');
+    fs.appendFileSync(queue, '| T-CLOSED | DONE | P1 | test | Duplicate row | operator | 2026-11-26 | balanced | |\n');
+    assert.throws(preflight, /Active task discovery is unknown.*TASK\.md queue is ambiguous.*Finish task T-CLOSED/u);
+
+    writeTaskQueue(w.targetRoot, 'DONE', 'T-CLOSED');
+    writeUpdateTimeline(w.bundleRoot, 'T-CLOSED', '{"event_type":"REVIEW_RECORDED"}');
+    assert.throws(preflight, /Update refused because the project has active tasks.*Finish task T-CLOSED/u);
+
+    writeUpdateTimeline(w.bundleRoot, 'T-CLOSED', 'not json');
+    assert.throws(preflight, /Active task discovery is unknown.*Cannot parse task events.*T-CLOSED/u);
+
+    fs.unlinkSync(queue);
+    fs.mkdirSync(queue);
+    assert.throws(preflight, /Active task discovery is unknown.*TASK\.md/u);
+});
 
 function snapshotWorkspace(targetRoot: string): Map<string, Buffer | null> {
     return new Map(fs.readdirSync(targetRoot, { recursive: true, withFileTypes: true }).map(entry => {

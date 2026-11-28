@@ -232,14 +232,14 @@ export function hasAuditedTaskResetEnablement(repoRoot: string, currentConfigSha
     return false;
 }
 
-function buildRemediationCommand(): string {
-    return 'garda workflow set --target-root "." --task-reset-enabled true --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"';
+export function buildTaskResetEnablementCommand(cliPrefix = 'garda'): string {
+    return `${cliPrefix} workflow set --target-root "." --task-reset-enabled true --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"`;
 }
 
 export function resolveTaskResetAvailability(repoRoot: string): TaskResetAvailability {
     const configPath = joinOrchestratorPath(repoRoot, path.join('live', 'config', 'workflow-config.json'));
     assertWorkflowTransactionReadable(path.dirname(path.dirname(path.dirname(configPath))));
-    const remediationCommand = buildRemediationCommand();
+    const remediationCommand = buildTaskResetEnablementCommand();
     if (!fileExists(configPath)) {
         return {
             enabled: false,

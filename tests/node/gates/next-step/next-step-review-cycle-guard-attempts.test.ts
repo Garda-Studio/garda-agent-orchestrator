@@ -9,6 +9,8 @@ import {
 import {
     readReviewCycleGuardAttempts
 } from '../../../../src/gates/next-step/next-step-review-cycle-guard-attempts';
+import { readReviewCycleGuardEvaluation } from '../../../../src/gates/next-step/next-step-review-cycle-guard-evaluation';
+import { buildReviewCycleOperatorBlock } from '../../../../src/gates/next-step/next-step-review-cycle-guard-operator-block';
 import { validateClosedReviewOutcome } from '../../../../src/gates/review-attempts/review-closed-cycle-facts';
 import { createReviewAttemptArtifactIndex } from '../../../../src/gates/review-attempts/review-attempt-artifact-index';
 import {
@@ -401,6 +403,21 @@ describe('gates/next-step review cycle guard attempts', () => {
         });
         assert.ok(text.includes('NextGate: review-cycle-attempt-guard'));
         assert.ok(text.includes('LatestFailedReview: review_type="security"'));
+        const markBlocked = result.review_cycle_block?.operator_choice_guidance
+            .find(guidance => guidance.startsWith('mark_blocked:')) ?? '';
+        assert.match(markBlocked, /if reset is disabled.*workflow set --target-root "\." --task-reset-enabled true --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>"/u);
+        assert.ok(markBlocked.endsWith(`gate task-reset --task-id "${TASK_ID}" --reopen --confirm --repo-root "."`));
+        assert.match(text, /mark_blocked:.*gate task-reset/u);
+
+        const { evaluation, latestFailedReview } = readReviewCycleGuardEvaluation(repoRoot, eventsRoot(repoRoot), TASK_ID);
+        const [cliPrefix] = result.navigator_command.split(' next-step ');
+        const custom = buildReviewCycleOperatorBlock(evaluation, latestFailedReview, {
+            cliPrefix, taskId: TASK_ID, repoRoot,
+            eventsRoot: path.join(repoRoot, 'custom events'), reviewsRoot: path.join(repoRoot, 'custom reviews')
+        });
+        assert.ok(custom.operator_choice_guidance.includes(
+            markBlocked + ' --events-root "custom events" --reviews-root "custom reviews"'
+        ));
     });
 
     it('blocks when the latest same-key review record fails after a later unique PASS key was inserted', () => {

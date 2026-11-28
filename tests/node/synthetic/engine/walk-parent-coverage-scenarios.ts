@@ -1,10 +1,11 @@
+import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { handleSet } from '../../../../src/cli/commands/workflow/workflow-command-set';
 import { runHumanCommitCommand } from '../../../../src/cli/commands/gates';
 import { parentRecordDigest, readParentRecord } from '../../../../src/gates/parent-audit/parent-audit-auth';
 import { readParentQueue } from '../../../../src/gates/parent-audit/parent-audit-contract';
-import type { ParentAuditOutput, ParentAuditResult, ParentReviewInput } from '../../../../src/gates/parent-audit/parent-audit-types';
+import type { ParentAuditOutput, ParentAuditResult, ParentCompletionContract, ParentReviewInput } from '../../../../src/gates/parent-audit/parent-audit-types';
 import { runGit } from '../../cli/commands/gate-test-helpers';
 import { COVERAGE_WALK_SCENARIOS } from './walk-coverage-scenarios';
 import type { WalkScenario } from './navigator-walk';
@@ -13,10 +14,11 @@ import { resolveTaskQueueTransactionLockPath } from '../../../../src/core/task-q
 const TASK = 'T-WALK';
 const BUNDLE = 'garda-agent-orchestrator';
 const LANES = ['code', 'security', 'performance', 'test'];
+const RENAMED_TITLE = 'Statusanzeige aktualisieren';
 
 /** Every child runs its real gates and publishes native SOURCE with the human-commit gate.
  * Operator consent and local commits here belong only to the disposable fixture. */
-function parentScenario(findings: boolean, loseChild = false): WalkScenario {
+function parentScenario(findings: boolean, loseChild = false, renameParent = false): WalkScenario {
     const strict = COVERAGE_WALK_SCENARIOS.find(scenario => scenario.id === 'coverage-strict-split')!;
     let currentTask = TASK;
     let linked = false;
@@ -52,11 +54,15 @@ function parentScenario(findings: boolean, loseChild = false): WalkScenario {
                 }
                 if (!linked) await strict.prepare?.(root, steps, run);
                 if (!linked && last?.effectResult?.gate === 'strict-decomposition-split-routing') {
-                    const file = path.join(root, 'TASK.md');
-                    const queue = fs.readFileSync(file, 'utf8').replace('Synthetic navigator walk.',
-                        'Decomposition source: orchestrator; child tasks: `T-WALK-1`, `T-WALK-2`.');
-                    fs.writeFileSync(file, queue + [1, 2].map(id =>
-                        `| ${TASK}-${id} | TODO | P1 | status-part-${id} | Implement independent status behavior part ${id} | synthetic | 2026-11-01 | strict | Child of ${TASK}. Required reviews: ${LANES.join(', ')}. |\n`).join(''));
+                    if (renameParent) {
+                        await run(['materialize-decomposition-children', '--task-id', TASK, '--repo-root', '.']);
+                    } else {
+                        const file = path.join(root, 'TASK.md');
+                        const queue = fs.readFileSync(file, 'utf8').replace('Synthetic navigator walk.',
+                            'Decomposition source: orchestrator; child tasks: `T-WALK-1`, `T-WALK-2`.');
+                        fs.writeFileSync(file, queue + [1, 2].map(id =>
+                            `| ${TASK}-${id} | TODO | P1 | status-part-${id} | Implement independent status behavior part ${id} | synthetic | 2026-11-01 | strict | Child of ${TASK}. Required reviews: ${LANES.join(', ')}. |\n`).join(''));
+                    }
                     linked = true;
                 }
                 if (last?.gate === 'parent-audit' && last.exitCode === 0 && last.command?.includes('--phase prepare')) {
@@ -96,7 +102,20 @@ function parentScenario(findings: boolean, loseChild = false): WalkScenario {
             }
         },
         act: async (root, gate) => {
-            if (gate === 'child-task' && currentTask === TASK) { currentTask = TASK + '-1'; return true; }
+            if (gate === 'child-task' && currentTask === TASK) {
+                if (renameParent) {
+                    const parent = readParentQueue(root).entries.get(TASK);
+                    const contract = readParentRecord<ParentCompletionContract>(root, TASK, 'contract');
+                    assert.ok(parent?.title && contract);
+                    assert.match(parent.status ?? '', /\bDECOMPOSED\b/u);
+                    assert.equal(parent.title, contract.title);
+                    const file = path.join(root, 'TASK.md');
+                    const queue = fs.readFileSync(file, 'utf8');
+                    fs.writeFileSync(file, queue.replace(`| ${contract.title} |`, `| ${RENAMED_TITLE} |`));
+                    assert.equal(readParentQueue(root).entries.get(TASK)?.title, RENAMED_TITLE);
+                }
+                currentTask = TASK + '-1'; return true;
+            }
             if (gate === 'next-step' && currentTask === TASK) {
                 const result = readParentRecord<ParentAuditResult>(root, TASK, 'result');
                 if (!result?.follow_up_task_id) throw new Error('Native aggregate result has no grouped follow-up.');
@@ -108,6 +127,21 @@ function parentScenario(findings: boolean, loseChild = false): WalkScenario {
                 implemented.add(currentTask); return true;
             }
             return false;
+        }
+    };
+}
+
+export function renamedParentFieldScenario(): WalkScenario {
+    return {
+        ...parentScenario(false, false, true), id: 'field-r144-renamed-parent-audit', enforceReviewExpectations: true,
+        disturbanceReason: '95eefe06: rename the parent TASK.md title after native decomposition freezes its completion contract.',
+        inspectResult: (root, result) => {
+            assert.equal(result.outcome, 'done', result.detail);
+            const queue = readParentQueue(root).entries;
+            assert.equal(queue.get(TASK)?.title, RENAMED_TITLE);
+            for (const taskId of [TASK, TASK + '-1', TASK + '-2']) assert.match(queue.get(taskId)?.status ?? '', /\bDONE\b/u, taskId);
+            assert.ok(result.steps.some(step => step.gate === 'parent-audit' && step.exitCode === 0));
+            assert.ok(result.events.some(event => event.type === 'DECOMPOSED_PARENT_COMPLETED'));
         }
     };
 }

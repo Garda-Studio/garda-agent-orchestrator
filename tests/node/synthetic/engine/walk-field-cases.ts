@@ -19,6 +19,9 @@ import { OP056_FIELD_CASE_IDS, T437_DOC_IMPACT_FLAG_MISMATCH_FIELD_CASE_ID, T437
 import { r144FieldCase } from './walk-field-r144-scenarios';
 import { decompositionFieldScenario, T212_FIELD_CASE_IDS } from './walk-decomposition-field-scenarios';
 import { fillQualityAnswers, NODE_WALK_FIXTURE } from './walk-fixture';
+import { renamedParentFieldScenario } from './walk-parent-coverage-scenarios';
+import { activeUpdateFieldScenario, closedTaskUpdateFieldScenario, draftUpdateFieldScenario,
+    reviewCycleMarkBlockedFieldScenario, workflowNoChangeScenario } from './walk-update-workflow-field-scenarios';
 export { FIELD_CASE_IDS, R144_FIELD_CASE_IDS } from './walk-field-case-ids';
 
 /** Pin the producer before the Maven attribution fix; never forge legacy references. */
@@ -47,6 +50,12 @@ export function fieldSpringScenario(id: string, modules: 1 | 2 = 2): WalkScenari
 }
 
 export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2): WalkScenario {
+    if (id === 'field-r144-renamed-parent-audit') return renamedParentFieldScenario();
+    if (id === 'field-r144-update-active-task') return activeUpdateFieldScenario();
+    if (id === 'field-r144-update-draft-status') return draftUpdateFieldScenario();
+    if (id === 'field-r144-workflow-set-no-change') return workflowNoChangeScenario();
+    if (id === 'field-r144-review-cycle-mark-blocked') return reviewCycleMarkBlockedFieldScenario();
+    if (id === 'field-r144-update-operator-closed-task') return closedTaskUpdateFieldScenario();
     if (id === 'field-onlinesample-op050-case-source') return onlineSampleCaseSourceScenario();
     if (id === T437_STALE_BASELINE_FIELD_CASE_ID) return staleQualityBaselineSelectionScenario();
     if (id === T437_DOC_IMPACT_FLAG_MISMATCH_FIELD_CASE_ID || id === T437_UNCHANGED_RECLASSIFICATION_FIELD_CASE_ID) return closeoutEvidenceMistakeScenario(id);

@@ -4,7 +4,8 @@ import { calibrationCounterBaseline } from './engine/walk-counter-history';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { T212_FIELD_CASE_IDS } from './engine/walk-decomposition-field-scenarios';
-import { FIELD_CASE_IDS, R144_FIELD_CASE_IDS, FIELD_CASE_SCENARIOS, FIELD_LEGACY_GARDA_COMMIT, FIELD_LEGACY_GARDA_TREE, FIELD_TWO_MODULE_COUNTER_STATE, fieldSpringScenario } from './engine/walk-field-cases';
+import { FIELD_CASE_IDS, R144_FIELD_CASE_IDS, FIELD_CASE_SCENARIOS, FIELD_LEGACY_GARDA_COMMIT, FIELD_LEGACY_GARDA_TREE, FIELD_TWO_MODULE_COUNTER_STATE, fieldCase, fieldSpringScenario } from './engine/walk-field-cases';
+import { R144_BACKFILL_FIELD_CASE_IDS } from './engine/walk-field-case-ids';
 import { walkRunPlan } from './engine/walk-plan';
 import { WALK_SCENARIOS } from './engine/walk-scenarios';
 import { OP056_FIELD_CASE_IDS } from './engine/walk-dead-end-field-scenarios';
@@ -109,8 +110,27 @@ test('field T-473: a declared project check red before the task stops entry, and
         }
     });
 
+async function checkFieldCase(id: typeof R144_BACKFILL_FIELD_CASE_IDS[number]): Promise<void> {
+    const template = await createWalkTemplate(path.resolve('.'));
+    try {
+        const scenario = fieldCase(id);
+        const result = await walkTask(template, scenario);
+        assert.deepEqual(compareWalk(scenario, result).map(finding => `${finding.id}: ${finding.summary}`), [],
+            `${result.detail}\n${result.steps.map(step => `${step.gate}:${step.exitCode}`).join(' > ')}`);
+    } finally {
+        removeWalkDirectory(template);
+    }
+}
+
+test('field-r144-renamed-parent-audit', () => checkFieldCase('field-r144-renamed-parent-audit'));
+test('field-r144-update-active-task', () => checkFieldCase('field-r144-update-active-task'));
+test('field-r144-update-draft-status', () => checkFieldCase('field-r144-update-draft-status'));
+test('field-r144-workflow-set-no-change', () => checkFieldCase('field-r144-workflow-set-no-change'));
+test('field-r144-review-cycle-mark-blocked', () => checkFieldCase('field-r144-review-cycle-mark-blocked'));
+test('field-r144-update-operator-closed-task', () => checkFieldCase('field-r144-update-operator-closed-task'));
+
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
-    assert.equal(FIELD_CASE_SCENARIOS.length, 14 + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length);
+    assert.equal(FIELD_CASE_SCENARIOS.length, 14 + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length + R144_BACKFILL_FIELD_CASE_IDS.length);
     assert.ok(!new Set<string>(FIELD_CASE_IDS).has('field-onlinesample-t006-6'));
     assert.match(FIELD_LEGACY_GARDA_COMMIT, /^[a-f0-9]{40}$/u);
     assert.match(FIELD_LEGACY_GARDA_TREE, /^[a-f0-9]{40}$/u);
@@ -154,7 +174,8 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
             assert.deepEqual(scenario.expectedModes, ['code:FULL', 'security:FULL', 'test:FULL']);
             continue;
         }
-        if ((T212_FIELD_CASE_IDS as readonly string[]).includes(scenario.id)) {
+        if ((T212_FIELD_CASE_IDS as readonly string[]).includes(scenario.id)
+            || (R144_BACKFILL_FIELD_CASE_IDS as readonly string[]).includes(scenario.id)) {
             assert.ok(scenario.inspectResult && scenario.disturbanceReason, scenario.id);
             assert.equal(Object.values(scenario.expectedReviews).reduce((sum, count) => sum + count, 0), scenario.expectedModes.length, scenario.id);
             continue;

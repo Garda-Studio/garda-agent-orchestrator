@@ -17,6 +17,10 @@ export const R144_FIELD_CASE_IDS = ['field-r144-lane-enable-keeps-passed-reviews
  */
 export const R144_KNOWN_GAP_IDS = ['field-r144-legacy-prefix-continue', 'field-r144-legacy-prefix-forged-launch'] as const;
 
+export const R144_BACKFILL_FIELD_CASE_IDS = ['field-r144-renamed-parent-audit', 'field-r144-update-active-task',
+    'field-r144-update-draft-status', 'field-r144-workflow-set-no-change',
+    'field-r144-review-cycle-mark-blocked', 'field-r144-update-operator-closed-task'] as const;
+
 /** Stable public selection: GARDA_SYNTHETIC_WALK_ONLY=field-cases. */
 export const FIELD_CASE_IDS = ['field-misleading-in-scope-refusal',
     'field-onlinesample-passed-delta-after-test-repair', 'field-project-command-reselection', 'field-cmd-call-argv', 'field-onlinesample-op035-follow-up-attribution', 'field-onlinesample-t006-7-1-audit-only',
@@ -29,4 +33,4 @@ export const FIELD_CASE_IDS = ['field-misleading-in-scope-refusal',
     // T-437: an agent mistake in a closeout evidence step on the unchanged reviewed tree is corrected by rerunning that step.
     'field-t437-doc-impact-flag-mismatch', 'field-t437-unchanged-reclassification-keeps-reviews', ...R144_FIELD_CASE_IDS,
     // T-212: a decomposition decision is checked against the work, and an authenticated split gets its rows from Garda.
-    ...T212_FIELD_CASE_IDS] as const;
+    ...T212_FIELD_CASE_IDS, ...R144_BACKFILL_FIELD_CASE_IDS] as const;

@@ -144,7 +144,13 @@
         "field-cases are permanent full/sweep scenarios with two own modules and independent result oracles",
         "field command argv keeps both module and test lists as exact tokens, including the Windows cmd entrypoint",
         "field CALL negative control: quoted caret and ampersand reach the real Windows child unchanged",
-        "selection input contract rejects traversal and junction escape before reading target bytes"
+        "selection input contract rejects traversal and junction escape before reading target bytes",
+        "field-r144-renamed-parent-audit",
+        "field-r144-update-active-task",
+        "field-r144-update-draft-status",
+        "field-r144-workflow-set-no-change",
+        "field-r144-review-cycle-mark-blocked",
+        "field-r144-update-operator-closed-task"
       ]
     },
     {
@@ -965,7 +971,13 @@
           "field-t212-decomposition-estimate-exceeded",
           "field-t212-materialized-decomposition-children",
           "field-t014-2-decision-before-implementation",
-          "field-t212-late-split-materialize"
+          "field-t212-late-split-materialize",
+          "field-r144-renamed-parent-audit",
+          "field-r144-update-active-task",
+          "field-r144-update-draft-status",
+          "field-r144-workflow-set-no-change",
+          "field-r144-review-cycle-mark-blocked",
+          "field-r144-update-operator-closed-task"
         ],
         "sweep": [
           "field-misleading-in-scope-refusal",
@@ -1000,7 +1012,13 @@
           "field-t212-decomposition-estimate-exceeded",
           "field-t212-materialized-decomposition-children",
           "field-t014-2-decision-before-implementation",
-          "field-t212-late-split-materialize"
+          "field-t212-late-split-materialize",
+          "field-r144-renamed-parent-audit",
+          "field-r144-update-active-task",
+          "field-r144-update-draft-status",
+          "field-r144-workflow-set-no-change",
+          "field-r144-review-cycle-mark-blocked",
+          "field-r144-update-operator-closed-task"
         ]
       },
       "inventoryPattern": "^field-",

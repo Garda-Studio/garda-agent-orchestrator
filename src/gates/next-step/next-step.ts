@@ -5051,7 +5051,8 @@ export function resolveNextStepDecisionRoute(
             }),
             buildOperatorBlock: () => buildReviewCycleOperatorBlock(
                 evaluation!,
-                latestFailedReview
+                latestFailedReview,
+                { cliPrefix, taskId, repoRoot, eventsRoot, reviewsRoot }
             ),
             materializeLatch: () => {
                 const guardDetails = {
@@ -5099,7 +5100,8 @@ export function resolveNextStepDecisionRoute(
                         guardKind: 'review_cycle',
                         guardReason: buildReviewCycleOperatorBlock(
                             evaluation!,
-                            latestFailedReview
+                            latestFailedReview,
+                            { cliPrefix, taskId, repoRoot, eventsRoot, reviewsRoot }
                         ).reason,
                         rawGuardSummary: evaluation!.summary_line,
                         preflightPath,

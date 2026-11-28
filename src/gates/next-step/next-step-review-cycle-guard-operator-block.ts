@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 
 import { redactSecretText } from '../../core/redaction';
+import { buildTaskResetEnablementCommand } from '../../core/task-reset-availability';
 import { writeReviewArtifactText } from '../../gate-runtime/review-artifacts';
 import {
     resolveBundleNameForTarget
@@ -17,6 +18,7 @@ import {
 import {
     normalizePath
 } from '../shared/helpers';
+import { resolveEventsRoot, resolveReviewsRoot } from '../task-audit/task-audit-summary-collectors';
 import {
     formatNextStepInlineList,
     formatNextStepInlineValue,
@@ -45,8 +47,7 @@ const REVIEW_CYCLE_OPERATOR_CHOICES = Object.freeze([
 const REVIEW_CYCLE_OPERATOR_CHOICE_GUIDANCE = Object.freeze([
     'allow_one_more_cycle: task-scoped one-shot runtime approval; writes runtime evidence only and does not edit workflow-config.json',
     'raise_limits: permanent repo-local workflow-config change through workflow set; requires separate operator approval and changes future runs',
-    'split_task/create_follow_up_tasks: decompose work into child or follow-up tasks instead of increasing limits',
-    'mark_blocked: stop the current task attempt and preserve the blocker'
+    'split_task/create_follow_up_tasks: decompose work into child or follow-up tasks instead of increasing limits'
 ]);
 
 const REVIEW_CYCLE_AUTO_SPLIT_TEMPLATE_PATH = 'template/docs/prompts/review-cycle-auto-split.md';
@@ -313,7 +314,10 @@ export function materializeReviewCycleAutoSplitPrompt(params: {
 
 export function buildReviewCycleOperatorBlock(
     evaluation: ReviewCycleGuardEvaluation,
-    latestFailedReview: NextStepReviewCycleLatestFailedReview | null
+    latestFailedReview: NextStepReviewCycleLatestFailedReview | null,
+    { cliPrefix, taskId, repoRoot, eventsRoot, reviewsRoot }: {
+        cliPrefix: string; taskId: string; repoRoot: string; eventsRoot: string; reviewsRoot: string;
+    }
 ): NextStepReviewCycleBlock {
     const countsByReviewType = Object.fromEntries(
         Object.entries(evaluation.counts_by_review_type)
@@ -340,6 +344,12 @@ export function buildReviewCycleOperatorBlock(
     const reason = autoSplitEnabled
         ? sanitizeReviewCycleAutoSplitSummary(evaluation)
         : evaluation.summary_line;
+    const resetRoots = [
+        path.relative(resolveEventsRoot(repoRoot), eventsRoot)
+            ? ` --events-root ${quoteCommandValue(toRepoDisplayPath(repoRoot, eventsRoot))}` : '',
+        path.relative(resolveReviewsRoot(repoRoot), reviewsRoot)
+            ? ` --reviews-root ${quoteCommandValue(toRepoDisplayPath(repoRoot, reviewsRoot))}` : ''
+    ].join('');
 
     return {
         kind: 'review_cycle_guard',
@@ -365,7 +375,12 @@ export function buildReviewCycleOperatorBlock(
         excluded_review_types: evaluation.excluded_review_types,
         latest_failed_review: latestFailedReview,
         choices: [...REVIEW_CYCLE_OPERATOR_CHOICES],
-        operator_choice_guidance: [...REVIEW_CYCLE_OPERATOR_CHOICE_GUIDANCE],
+        operator_choice_guidance: [
+            ...REVIEW_CYCLE_OPERATOR_CHOICE_GUIDANCE,
+            'mark_blocked: the operator records the blocker in the task notes and stops this attempt. From the project root, '
+                + `if reset is disabled, approve and run ${buildTaskResetEnablementCommand(cliPrefix)} with the UTC timestamp of approval. `
+                + `Then run ${cliPrefix} gate task-reset --task-id ${quoteCommandValue(taskId)} --reopen --confirm --repo-root "."${resetRoots}`
+        ],
         auto_split_prompt: null
     };
 }

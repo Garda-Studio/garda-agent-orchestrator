@@ -2,6 +2,10 @@
 
 ## 1.4.4
 
+- The review-cycle guard's `mark_blocked` guidance gives the operator the confirmed task-reset command and the audited command to enable reset when needed.
+
+- Update and rollback accept an operator-closed task with a terminal `TASK.md` row and a readable active timeline. Refusals for open tasks include the confirmed task-reset command and the audited command to enable reset.
+
 - `workflow set` no longer treats the shipped order of optional quality rule scope and changed-file regex lists as a rule change. A config with the default rules keeps no-op settings no-op and asks operator confirmation only for real mutations.
 
 - Translating or renaming a parent in TASK.md after a split no longer blocks child materialization or automatic parent completion when the last child finishes.

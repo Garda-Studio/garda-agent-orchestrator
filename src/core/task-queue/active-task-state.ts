@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { assertValidTaskId } from '../../gate-runtime/task-events-helpers';
+import { TASK_ID_ALLOWED_PATTERN, TASK_ID_MAX_LENGTH } from '../task-ids';
 import { assertCanonicalActiveTaskQueueIntegrity, parseCanonicalActiveTaskQueue } from '../task-md-table';
 import { isPlainRecord } from '../records';
 import { readTaskQueueStatusToken } from './task-queue-status';
@@ -10,6 +11,7 @@ import { readTaskQueueStatusToken } from './task-queue-status';
 export * from './task-queue-status';
 
 const ACTIVE_TASK_RUNTIME_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+const CASE_INSENSITIVE_TASK_ID_PATTERN = new RegExp(TASK_ID_ALLOWED_PATTERN.source, 'i');
 
 export function isTaskQueueActiveStatus(statusCell: string | null): boolean {
     const statusToken = readTaskQueueStatusToken(statusCell);
@@ -43,6 +45,7 @@ export function isTaskQueueTerminalStatus(statusCell: string | null): boolean {
 
 export interface RuntimeTaskState {
     activeTaskIds: Set<string>;
+    confirmedActiveTaskIds: Set<string>;
     ambiguousTaskIds: Set<string>;
     terminalTaskIds: Set<string>;
     staleRuntimeActiveTaskIds: Set<string>;
@@ -51,6 +54,7 @@ export interface RuntimeTaskState {
 export interface ResolveActiveTaskIdsOptions {
     includeAmbiguousRuntimeTasks?: boolean;
     includeStaleRuntimeActiveTasks?: boolean;
+    respectTerminalQueueStatus?: boolean;
     onDiscoveryError?: (error: unknown) => void;
 }
 
@@ -80,6 +84,8 @@ export function collectRuntimeTaskState(
     onDiscoveryError?: ResolveActiveTaskIdsOptions['onDiscoveryError']
 ): RuntimeTaskState {
     const activeTaskIds = new Set<string>();
+    const confirmedActiveTaskIds = new Set<string>();
+    const seenTimelineTaskIds = new Map<string, string>();
     const ambiguousTaskIds = new Set<string>();
     const terminalTaskIds = new Set<string>();
     const staleRuntimeActiveTaskIds = new Set<string>();
@@ -114,6 +120,15 @@ export function collectRuntimeTaskState(
                 taskId = assertValidTaskId(rawTaskId);
             } catch {
                 continue;
+            }
+
+            const taskIdKey = taskId.toLowerCase();
+            const priorTimelineTaskId = seenTimelineTaskIds.get(taskIdKey);
+            if (priorTimelineTaskId === undefined) {
+                seenTimelineTaskIds.set(taskIdKey, taskId);
+            } else {
+                // A queue ID cannot authoritatively identify one of two case-equivalent timelines.
+                confirmedActiveTaskIds.delete(priorTimelineTaskId);
             }
 
             const timelinePath = path.join(taskEventsDir, entry);
@@ -186,13 +201,14 @@ export function collectRuntimeTaskState(
             const hasFreshLifecycleRestart = withinRuntimeGrace && latestRestartSequence > latestTerminalSequence;
             if (parseFailed) {
                 activeTaskIds.add(taskId);
-            } else if (isTaskQueueActiveStatus(latestStatus || '')) {
+            } else if (isTaskQueueActiveStatus(latestStatus || '') || hasFreshLifecycleRestart) {
                 activeTaskIds.add(taskId);
+                if (priorTimelineTaskId === undefined) {
+                    confirmedActiveTaskIds.add(taskId);
+                }
                 if (!withinRuntimeGrace) {
                     staleRuntimeActiveTaskIds.add(taskId);
                 }
-            } else if (hasFreshLifecycleRestart) {
-                activeTaskIds.add(taskId);
             } else if (isTaskQueueTerminalStatus(latestStatus || '') || hasCompletionGatePass) {
                 terminalTaskIds.add(taskId);
             } else if (hasLifecycleEvidence) {
@@ -205,6 +221,7 @@ export function collectRuntimeTaskState(
 
     return {
         activeTaskIds,
+        confirmedActiveTaskIds,
         ambiguousTaskIds,
         terminalTaskIds,
         staleRuntimeActiveTaskIds
@@ -218,7 +235,12 @@ export function resolveActiveTaskIds(
     options: ResolveActiveTaskIdsOptions = {}
 ): Set<string> {
     const activeTaskIds = new Set<string>();
-    const { onDiscoveryError } = options;
+    const { respectTerminalQueueStatus } = options;
+    let discoveryFailed = false;
+    const onDiscoveryError = respectTerminalQueueStatus ? (error: unknown): void => {
+        discoveryFailed = true;
+        options.onDiscoveryError?.(error);
+    } : options.onDiscoveryError;
     const includeAmbiguousRuntimeTasks = options.includeAmbiguousRuntimeTasks ?? true;
     const includeStaleRuntimeActiveTasks = options.includeStaleRuntimeActiveTasks ?? true;
     for (const explicitTaskId of explicitTaskIds || []) {
@@ -230,9 +252,13 @@ export function resolveActiveTaskIds(
     }
 
     const runtimeTaskState = collectRuntimeTaskState(bundleRoot, onDiscoveryError);
-    const mergeRuntimeTaskIds = (includeAmbiguous: boolean): void => {
+    const mergeRuntimeTaskIds = (includeAmbiguous: boolean, terminalQueueIds?: ReadonlySet<string>): void => {
         for (const taskId of runtimeTaskState.activeTaskIds) {
             if (!includeStaleRuntimeActiveTasks && runtimeTaskState.staleRuntimeActiveTaskIds.has(taskId)) {
+                continue;
+            }
+            if (terminalQueueIds && runtimeTaskState.confirmedActiveTaskIds.has(taskId)
+                && terminalQueueIds.has(taskId.toLowerCase())) {
                 continue;
             }
             activeTaskIds.add(taskId);
@@ -244,7 +270,9 @@ export function resolveActiveTaskIds(
         }
     };
 
-    mergeRuntimeTaskIds(false);
+    if (!respectTerminalQueueStatus) {
+        mergeRuntimeTaskIds(false);
+    }
 
     const taskPath = path.join(targetRoot, TASK_QUEUE_FILENAME);
     let content: string | undefined;
@@ -276,29 +304,41 @@ export function resolveActiveTaskIds(
         }
     }
     const taskMdActiveTaskIds = new Set<string>();
+    const terminalQueueIds = respectTerminalQueueStatus ? new Set<string>() : undefined;
     for (const row of queue.rows) {
-        let taskId: string;
+        const { taskId } = row;
+        const isActive = isTaskQueueActiveStatus(row.status);
+        const hasLowercasePrefix = respectTerminalQueueStatus && taskId.startsWith('t-');
         try {
-            taskId = assertValidTaskId(row.taskId);
+            if (hasLowercasePrefix && isActive) {
+                throw new Error(`TASK.md line ${row.lineIndex + 1}: invalid active task ID ${JSON.stringify(taskId)}. `
+                    + `Correct the task ID before retrying (${taskPath})`);
+            }
+            // Keep accepting existing inactive rows with a lowercase prefix during update discovery.
+            if (!(hasLowercasePrefix && taskId.length <= TASK_ID_MAX_LENGTH && CASE_INSENSITIVE_TASK_ID_PATTERN.test(taskId))) {
+                assertValidTaskId(taskId);
+            }
         } catch (error) {
             onDiscoveryError?.(error);
             continue;
         }
 
-        // A status Garda does not know (for example a project's own DRAFT) is not an
-        // active task; only an unreadable queue or runtime state makes discovery unknown.
-        if (isTaskQueueActiveStatus(row.status)) {
+        // Project-specific statuses such as DRAFT do not count as active.
+        if (isActive) {
             taskMdActiveTaskIds.add(taskId);
+        } else if (terminalQueueIds && isTaskQueueTerminalStatus(row.status)) {
+            terminalQueueIds.add(taskId.toLowerCase());
         }
     }
 
     for (const taskId of taskMdActiveTaskIds) {
-        if (runtimeTaskState.terminalTaskIds.has(taskId) && !runtimeTaskState.activeTaskIds.has(taskId)) {
+        if (!respectTerminalQueueStatus
+            && runtimeTaskState.terminalTaskIds.has(taskId) && !runtimeTaskState.activeTaskIds.has(taskId)) {
             continue;
         }
         activeTaskIds.add(taskId);
     }
 
-    mergeRuntimeTaskIds(includeAmbiguousRuntimeTasks);
+    mergeRuntimeTaskIds(includeAmbiguousRuntimeTasks, discoveryFailed ? undefined : terminalQueueIds);
     return activeTaskIds;
 }
