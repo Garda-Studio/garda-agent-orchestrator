@@ -326,8 +326,13 @@ function readExistingInitConfigs(
 }
 
 export function hasAnyActiveTask(targetRoot: string, bundleRoot: string): boolean {
+    let discoveryFailed = false;
     try {
-        return resolveActiveTaskIds(targetRoot, bundleRoot).size > 0;
+        const activeTaskIds = resolveActiveTaskIds(targetRoot, bundleRoot, undefined, {
+            respectTerminalQueueStatus: true,
+            onDiscoveryError() { discoveryFailed = true; }
+        });
+        return discoveryFailed || activeTaskIds.size > 0;
     } catch {
         // An unreadable queue or runtime cannot prove that no task depends on the current config.
         return true;

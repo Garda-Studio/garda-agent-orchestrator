@@ -10,6 +10,7 @@ import {
 } from '../../../src/materialization/init';
 import { getProjectDiscovery } from '../../../src/materialization/project-discovery';
 import {
+    hasAnyActiveTask,
     MANAGED_CONFIG_NAMES,
     mergeProfilesConfigWithTemplate,
     runInitConfigStage
@@ -699,6 +700,50 @@ describe('init materialization stages', () => {
         } finally {
             fs.rmSync(workspace.projectRoot, { recursive: true, force: true });
         }
+    });
+
+    it('migrates paths and review capabilities after a terminal queue row closes a readable active timeline', (t) => {
+        const { projectRoot, bundleRoot, liveRoot, templateRoot } = createStageWorkspace(repoRoot);
+        t.after(() => fs.rmSync(projectRoot, { recursive: true, force: true }));
+        const init = () => runInit({ targetRoot: projectRoot, bundleRoot, sourceOfTruth: 'Codex' });
+        init();
+        const paths = path.join(liveRoot, 'config', 'paths.json');
+        const readJson = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
+        const legacyRuntimeRoots = ['src/', 'app/', 'apps/', 'backend/', 'frontend/', 'web/', 'api/', 'services/', 'packages/'];
+        fs.writeFileSync(paths, JSON.stringify({ ...readJson(paths), runtime_roots: legacyRuntimeRoots }));
+        const apiSkill = path.join(liveRoot, 'skills', 'api-contract-review');
+        fs.mkdirSync(apiSkill, { recursive: true });
+        fs.writeFileSync(path.join(apiSkill, 'SKILL.md'), '# API contract review\n');
+        const capabilities = path.join(liveRoot, 'config', 'review-capabilities.json');
+        assert.equal(readJson(capabilities).api, false);
+
+        const queue = path.join(projectRoot, 'TASK.md');
+        const writeQueue = (status: string) => fs.writeFileSync(queue, [
+            '## Active Queue', '',
+            '| ID | Status | Priority | Area | Title | Assignee | Updated | Profile | Notes |',
+            '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+            `| T-014 | ${status} | P1 | test | Example | operator | 2026-11-26 | balanced | |\n`
+        ].join('\n'));
+        writeQueue('🟨 IN_PROGRESS');
+        const events = path.join(bundleRoot, 'runtime', 'task-events');
+        fs.mkdirSync(events, { recursive: true });
+        const timeline = path.join(events, 'T-014.jsonl');
+        fs.writeFileSync(timeline, '{"event_type":"STATUS_CHANGED","details":{"new_status":"IN_PROGRESS"}}\n');
+        assert.equal(hasAnyActiveTask(projectRoot, bundleRoot), true);
+
+        writeQueue('🟩 DONE');
+        init();
+        assert.deepEqual(readJson(paths).runtime_roots, readJson(path.join(templateRoot, 'config', 'paths.json')).runtime_roots);
+        assert.equal(readJson(capabilities).api, true);
+
+        fs.appendFileSync(queue, '| T-014 | DONE | P1 | test | Duplicate | operator | 2026-11-26 | balanced | |\n');
+        assert.equal(hasAnyActiveTask(projectRoot, bundleRoot), true);
+
+        writeQueue('🟩 DONE');
+        fs.unlinkSync(timeline);
+        fs.rmdirSync(events);
+        fs.writeFileSync(events, 'Runtime task events cannot be discovered here.\n');
+        assert.equal(hasAnyActiveTask(projectRoot, bundleRoot), true);
     });
 
     it('preserves the workspace through the runInit dry-run contract', () => {

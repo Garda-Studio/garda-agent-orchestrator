@@ -5,6 +5,8 @@ import * as path from 'node:path';
 
 import { runInit } from '../../../src/materialization/init';
 import { getTaskModeRuleSectionMigrations } from '../../../src/materialization/rule-contracts';
+import { refreshMixedRule } from '../../../src/materialization/rule-refresh';
+import { readMarkedRuleSections, splitRuleSections } from '../../../src/materialization/rule-sections';
 import { runVerify } from '../../../src/validators/verify';
 import { NOT_EVERY_REQUEST_IS_A_TASK_RULE } from '../../../src/core/onboarding-contract';
 import { findRepoRoot, setupTestWorkspace, writeInitAnswers } from './install-workspace-builder';
@@ -88,6 +90,67 @@ describe('materialized rule verifier compatibility', () => {
                 assert.ok(content.includes(snippet), relativePath + ': ' + snippet);
             }
         }
+    });
+
+    it('verifies refreshed 1.2.0 commands and retains the project commands and selected skill pack', (t) => {
+        const w = setupTestWorkspace(repoRoot);
+        t.after(() => fs.rmSync(w.projectRoot, { recursive: true, force: true }));
+        const answersPath = writeInitAnswers(w.bundleRoot, {
+            AssistantLanguage: 'English', AssistantBrevity: 'concise', SourceOfTruth: 'Codex',
+            EnforceNoAutoCommit: 'false', ClaudeOrchestratorFullAccess: 'false', TokenEconomyEnabled: 'true',
+            CollectedVia: 'CLI_NONINTERACTIVE'
+        });
+        const initOptions = { targetRoot: w.projectRoot, bundleRoot: w.bundleRoot, sourceOfTruth: 'Codex' };
+        fs.writeFileSync(path.join(w.projectRoot, 'package.json'), JSON.stringify({
+            name: 'legacy-rule-contract-fixture', private: true, scripts: { build: 'node -e "process.exit(0)"' }
+        }));
+        runInit(initOptions);
+        const commandsPath = path.join(w.bundleRoot, 'live/docs/agent-rules/40-commands.md');
+        // The unmodified template comes from v1.2.0:template/docs/agent-rules/40-commands.md.
+        const historical = read('tests/node/fixtures/v1.2.0-40-commands.md');
+        const skillPack = 'node garda-agent-orchestrator/bin/garda.js skills add java-backend --target-root "."';
+        const compile = 'npm run compile -- --target app';
+        const test = 'npm run test:unit -- --pattern "$&"  ';
+        const projectNote = '\nRules:\n- The mobile release is built by the project release team.\n\n';
+        const before = historical
+            .replace('node garda-agent-orchestrator/bin/garda.js skills add node-backend --target-root "."', skillPack)
+            .replace('__COMPILE_GATE_COMMAND_UNCONFIGURED__\n', compile + '\n')
+            .replace('<project test command from garda-agent-orchestrator/live/project-discovery.md or workflow-config>\n'
+                + '<focused project test command>', () => test)
+            .replace('npm publish\n```\n\n', 'npm publish\n```\n' + projectNote);
+        fs.writeFileSync(commandsPath, before);
+        runInit(initOptions);
+
+        const verify = runVerify({ ...initOptions, initAnswersPath: answersPath });
+        assert.deepEqual(verify.violations.ruleFileViolations, []);
+        assert.deepEqual(verify.violations.commandsContractViolations, []);
+        const refreshed = fs.readFileSync(commandsPath, 'utf8');
+        const sections = readMarkedRuleSections(refreshed);
+        assert.ok(sections);
+        assert.ok(sections.some(section => section.id === 'agent-gates'));
+        const originalSkillPacks = splitRuleSections(before).find(section => section.id === 'skill-packs');
+        assert.equal(sections.find(section => section.id === 'skill-packs')?.body, originalSkillPacks?.content);
+        assert.ok(refreshed.includes('\n```bash\n' + compile + '\n```\n'));
+        assert.ok(refreshed.includes('\n```bash\n' + test + '\n```\n'));
+        assert.ok(refreshed.includes(projectNote));
+        runInit(initOptions);
+        assert.equal(fs.readFileSync(commandsPath, 'utf8'), refreshed);
+    });
+
+    it('preserves a commented-out build fence when refreshing 1.2.0 commands', () => {
+        const historical = read('tests/node/fixtures/v1.2.0-40-commands.md');
+        const disabledBuild = '<!-- Disabled by the project\n```bash\nnpm run android\n```\n-->\n';
+        const before = historical
+            .replace('skills add node-backend --target-root "."', 'skills add java-backend --target-root "."')
+            .replace('```bash\nnpm run build\nnpm pack\nnpm publish\n```\n', disabledBuild);
+        assert.ok(before.includes(disabledBuild));
+
+        const template = read('template/docs/agent-rules/40-commands.md');
+        const refreshed = refreshMixedRule(Buffer.from(before), template, '40-commands.md').content;
+        assert.ok(refreshed.includes(disabledBuild), 'the disabled build fence must stay inside its original comment');
+        const selector = readMarkedRuleSections(refreshed)?.find(section => section.id === 'manual-validation-evidence-selector');
+        assert.ok(selector);
+        assert.equal(refreshed.replace(selector.raw, ''), before);
     });
 
     it('passes native rule checks after real init and rejects incompatible shipped report wording', (t) => {

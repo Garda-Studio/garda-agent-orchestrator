@@ -2,6 +2,12 @@
 
 ## 1.4.4
 
+- Init and update apply pending path defaults and review capabilities after a terminal `TASK.md` row closes a readable active timeline. Open tasks and unknown task state still defer these changes.
+
+- Updating 1.2.0 commands refreshes the managed rule contract and adds the required appendix guidance while preserving project commands, the selected skill-pack example and project notes.
+
+- Install and update preserve an existing canonical `TASK.md` when the only proposed change is table formatting.
+
 - During coherent recovery, `next-step` reoffers classification after a failed preflight supersedes the previous artifact. Strict decomposition rechecks resume with the newly classified scope and current review counts.
 
 - The review-cycle guard's `mark_blocked` guidance gives the operator the confirmed task-reset command and the audited command to enable reset when needed.

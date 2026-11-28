@@ -2,7 +2,7 @@ import { LEGACY_RULE_SECTIONS } from './legacy-rule-sections';
 import { planManualValidationSelector } from './manual-validation-selector-migration';
 import {
     COMMAND_SLOT_TOKEN, commandSlot, readMarkedRuleSections, replaceProjectCommands,
-    splitRuleSections, type RuleSection
+    splitRuleSections, wrapRuleSection, type RuleSection
 } from './rule-sections';
 
 export const GARDA_OWNED_RULE_FILES = Object.freeze([
@@ -69,12 +69,19 @@ function migrateLegacySection(section: RuleSection, file: string, template: stri
     return null;
 }
 
-function hasCustomizedLegacySkillPacks(content: string): boolean {
-    const sections = splitRuleSections(content).filter(section => section.id === 'skill-packs');
-    if (sections.length !== 1) return true;
-    const current = sections[0].content.replace(/\r\n/gu, '\n');
+function classifyLegacySkillPacks(sections: readonly RuleSection[]): 'shipped' | 'selected' | 'customized' {
+    const skillPacks = sections.filter(section => section.id === 'skill-packs');
+    if (skillPacks.length !== 1) return 'customized';
+    const current = skillPacks[0].content.replace(/\r\n/gu, '\n').replace(/\n{1,2}$/u, '');
     const variants = LEGACY_RULE_SECTIONS['40-commands.md']?.['skill-packs'] || [];
-    return !variants.some(known => current === known || current === known + '\n' || current === known + '\n\n');
+    if (variants.includes(current)) return 'shipped';
+    // Older installations let the project select the pack in the shipped example.
+    // Allow only the pack ID to differ and keep the entire example byte-for-byte.
+    const withDefaultPack = current.replace(
+        /^((?:node garda-agent-orchestrator\/bin\/garda\.js|npx garda-agent-orchestrator) skills add )[a-z0-9][a-z0-9-]*( --target-root "\.")$/mu,
+        '$1node-backend$2'
+    );
+    return variants.includes(withDefaultPack) ? 'selected' : 'customized';
 }
 
 function hasUnmarkedSkillPacks(content: string): boolean {
@@ -90,9 +97,9 @@ function hasUnmarkedSkillPacks(content: string): boolean {
     return splitRuleSections(outside).some(section => section.id === 'skill-packs');
 }
 
-function hasLegacyProjectAdditions(content: string, template: string): boolean {
+function hasLegacyProjectAdditions(sections: readonly RuleSection[], template: string): boolean {
     const managed = new Set((readMarkedRuleSections(template) || []).map(section => section.id));
-    for (const section of splitRuleSections(content)) {
+    for (const section of sections) {
         if (!managed.has(section.id)) continue;
         const candidate = commandSlot(section, '40-commands.md').content;
         const variants = LEGACY_RULE_SECTIONS['40-commands.md']?.[section.id] || [];
@@ -130,30 +137,45 @@ export function refreshMixedRule(liveContent: string | Buffer, template: string,
     }
     const selector = file === '40-commands.md' ? planManualValidationSelector(liveContent, template) : null;
     if (selector?.status === 'blocked') return preserved(content, file, selector.reason);
-    if (file === '40-commands.md' && content.includes('<!-- garda:rule-section:') && hasUnmarkedSkillPacks(content)) {
+    const hasMarkers = content.includes('<!-- garda:rule-section:');
+    if (file === '40-commands.md' && hasMarkers && hasUnmarkedSkillPacks(content)) {
         if (selector?.status === 'insert') return insertedSelector(selector.content, file);
         const refreshedSelector = refreshSelectorInMixedLegacy(content, template, file);
         if (refreshedSelector) return refreshedSelector;
         return preserved(content, file, 'unmarked Skill Packs section');
     }
-    if (selector?.status === 'insert' && content.includes('<!-- garda:rule-section:')) {
+    if (selector?.status === 'insert' && hasMarkers) {
         const liveSkill = readMarkedRuleSections(content)?.find(section => section.id === 'skill-packs');
         const templateSkill = readMarkedRuleSections(template)?.find(section => section.id === 'skill-packs');
         if (liveSkill && (!templateSkill || liveSkill.raw !== templateSkill.raw)) return insertedSelector(selector.content, file);
     }
-    if (file === '40-commands.md' && !content.includes('<!-- garda:rule-section:') && hasCustomizedLegacySkillPacks(content)) {
-        if (selector?.status === 'insert') return insertedSelector(selector.content, file);
-        return preserved(content, file, 'customized Skill Packs section');
+    let retainLegacySkillPacks = false;
+    if (file === '40-commands.md' && !hasMarkers) {
+        // Comments can span headings, and the legacy matcher treats their contents as live text.
+        if (content.includes('<!--') || content.includes('-->')) {
+            if (selector?.status === 'insert') return insertedSelector(selector.content, file);
+            return preserved(content, file, 'HTML comment delimiters in legacy commands');
+        }
+        const sections = splitRuleSections(content);
+        const skillPacks = classifyLegacySkillPacks(sections);
+        if (skillPacks === 'customized') {
+            if (selector?.status === 'insert') return insertedSelector(selector.content, file);
+            return preserved(content, file, 'customized Skill Packs section');
+        }
+        retainLegacySkillPacks = skillPacks === 'selected';
+        // Pre-appendix commands need the full ownership-checked refresh to add both contracts.
+        if (selector?.status === 'insert'
+            && sections.some(section => section.id === 'optional-command-reference-appendix')
+            && hasLegacyProjectAdditions(sections, template)) {
+            return insertedSelector(selector.content, file);
+        }
     }
-    if (selector?.status === 'insert' && !content.includes('<!-- garda:rule-section:') && hasLegacyProjectAdditions(content, template)) {
-        return insertedSelector(selector.content, file);
-    }
-    const refreshed = refreshMixedRuleSections(content, template, file);
+    const refreshed = refreshMixedRuleSections(content, template, file, retainLegacySkillPacks);
     if (refreshed.warning && selector?.status === 'insert') return insertedSelector(selector.content, file);
     return refreshed;
 }
 
-function refreshMixedRuleSections(content: string, template: string, file: string): RuleRefreshResult {
+function refreshMixedRuleSections(content: string, template: string, file: string, retainLegacySkillPacks: boolean): RuleRefreshResult {
     const templateSections = readMarkedRuleSections(template);
     if (!templateSections?.length) return preserved(content, file, 'template ownership markers unavailable');
     const templates = new Map(templateSections.map(section => [section.id, section.raw]));
@@ -193,10 +215,12 @@ function refreshMixedRuleSections(content: string, template: string, file: strin
                 continue;
             }
             if (used.has(section.id)) return preserved(content, file, `duplicate Garda heading ${section.id}`);
-            const merged = migrateLegacySection(section, file, replacement);
+            const retainSection = retainLegacySkillPacks && section.id === 'skill-packs';
+            const merged = retainSection ? wrapRuleSection(section, file) : migrateLegacySection(section, file, replacement);
             if (merged === null) return preserved(content, file, `customized Garda heading ${section.id}`);
             refreshed += merged;
             used.add(section.id);
+            retainedSkillPacks ||= retainSection;
         }
     }
     for (const section of templateSections) {

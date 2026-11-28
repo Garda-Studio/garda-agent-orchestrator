@@ -5,6 +5,7 @@ import {
     formatActiveTaskQueueTable,
     parseCanonicalActiveTaskQueue
 } from '../../core/task-md-table';
+import { formatCanonicalTaskQueueStatusCell } from '../../core/task-queue/task-queue-status';
 import {
     extractManagedBlockFromContent,
     MANAGED_END,
@@ -230,10 +231,18 @@ export function buildTaskContentWithExistingQueue(templateContent: string, exist
         const prefix = blockStart > 0 ? existingContent.slice(0, blockStart) : '';
         const suffix = existingContent.slice(blockEnd);
         const nextContent = `${prefix}${nextBlock}${suffix}`;
-        return normalizeLineEndings(
+        const normalized = normalizeLineEndings(
             nextContent.endsWith(newline) ? nextContent : `${nextContent}${newline}`,
             newline
         );
+        if (normalized !== existingContent && normalized === formatActiveTaskQueueTable(existingContent)) {
+            const queue = parseCanonicalActiveTaskQueue(existingBlock);
+            if (queue.found && !queue.diagnostics?.length
+                && queue.rows.every(({ status }) => formatCanonicalTaskQueueStatusCell(status) === status)) {
+                return existingContent;
+            }
+        }
+        return normalized;
     }
 
     const existingQueueRange = getTaskQueueTableRange(existingContent);
