@@ -117,6 +117,18 @@ const WRITER_COVERAGE_EDGES = Object.freeze({
         edgeSourcePath: 'src/gate-runtime/timeline/task-events-io.ts',
         edgeMarker: 'beginRuntimeMutationGeneration('
     },
+    baselineCheckEntry: {
+        candidatePath: 'src/gates/full-suite/baseline-checks.ts',
+        ownerPath: 'src/gate-runtime/timeline/task-events-io.ts',
+        edgeSourcePath: 'src/gates/full-suite/baseline-checks.ts',
+        edgeMarker: "appendMandatoryTaskEvent(joinOrchestratorPath(repoRoot, ''), taskId, BASELINE_CHECK_RECORDED_EVENT,"
+    },
+    baselineCheckEvaluation: {
+        candidatePath: 'src/gates/full-suite/baseline-checks.ts',
+        ownerPath: 'src/gate-runtime/timeline/task-events-io.ts',
+        edgeSourcePath: 'src/gates/full-suite/baseline-checks.ts',
+        edgeMarker: "appendMandatoryTaskEvent(joinOrchestratorPath(repoRoot, ''), taskId, BASELINE_CHECK_EVALUATED_EVENT,"
+    },
     taskEventCanonicalAppend: {
         candidatePath: 'src/gate-runtime/timeline/task-events-io-write.ts',
         ownerPath: 'src/gate-runtime/timeline/task-events-io.ts',
@@ -402,6 +414,7 @@ const ROOT_WRITER_COVERAGE = Object.freeze({
     ],
     'task-events': [
         'taskEventWrite', 'taskEventCanonicalAppend', 'taskEventCadenceHeadWrite',
+        'baselineCheckEntry', 'baselineCheckEvaluation',
         'cleanupDirect', 'cleanupRemoval', 'cleanupStorage', 'dailyRetentionGc'
     ],
     backups: [
@@ -464,7 +477,10 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // and the authenticated coherent-scope receipt and its rollback stay in Git-private state.
 // The update guard adds a read-only preflight. Bundle apply checks it under the lifecycle lock
 // before starting the existing mutation journal. The 124-file surface retains the 31 writer edges.
-const BOUNDED_MUTATION_SURFACE_SHA256 = 'e87a82381dbd0ae382e380e284cd0d9f2eae1b2a8ef7f202d06af35ede1994fd';
+// T-473 audit: entry recording and validation evaluation append mandatory task events through
+// task-events-io.ts. The review, completion and navigation baseline checks are readers.
+// The bounded surface now includes the baseline writer (125 files and 33 journal edges).
+const BOUNDED_MUTATION_SURFACE_SHA256 = '86150fb15d6d0310a4d8db1c9550868acb03eaddfa29e5678ae2113cf6b39300';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',
@@ -531,6 +547,7 @@ function resolveBoundedMutationSurfaceRoots(repoRoot: string): string[] {
         path.join(repoRoot, 'src', 'gate-runtime', 'timeline', 'task-cadence-runtime.ts'),
         path.join(repoRoot, 'src', 'gate-runtime', 'timeline', 'task-events-io-write.ts'),
         path.join(repoRoot, 'src', 'gate-runtime', 'timeline', 'task-events-io.ts'),
+        path.join(repoRoot, 'src', 'gates', 'full-suite', 'baseline-checks.ts'),
         path.join(repoRoot, 'src', 'gates', 'review', 'review-copy-cleanup.ts'),
         path.join(repoRoot, 'src', 'lifecycle'),
         path.join(repoRoot, 'src', 'materialization', 'install'),
@@ -604,7 +621,7 @@ function discoverMutationCapableFiles(repoRoot: string): string[] {
     for (const [sourcePath, source] of sources) {
         const namespaceCalls = source.matchAll(/\bfs(?:\.promises)?\.([A-Za-z_$][\w$]*)\s*\(/gu);
         if ([...namespaceCalls].some((match) => !READ_ONLY_FS_OPERATIONS.has(match[1]))
-            || /\b(?:writeContainedFile|removeContainedPath)\s*\(/u.test(source)) {
+            || /\b(?:writeContainedFile|removeContainedPath|appendMandatoryTaskEvent)\s*\(/u.test(source)) {
             mutationCapablePaths.add(sourcePath);
             continue;
         }

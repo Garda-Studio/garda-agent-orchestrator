@@ -226,8 +226,9 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
                 assert.equal(after.effective_review_snapshot.inputs.task_intent, changedIntent);
                 intentChanged = true;
             }
-            if (entry.exerciseCloseoutRecovery && !recoveryExercised && last?.gate === 'record-review-result' && last.exitCode === 0
-                && last.command?.includes('--review-type "test"')) {
+            // Run the competing validation before review admission. A rebuilt suite without matching retained
+            // report evidence would invalidate reviews that had already bound the first suite.
+            if (entry.exerciseCloseoutRecovery && !recoveryExercised && last?.gate === 'full-suite-validation' && last.exitCode === 0) {
                 const probe = (args: string[]) => spawnSync(process.execPath, [require.resolve('../../../../src/cli/main'), 'gate', ...args],
                     { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
                 const wrong = probe(['matrix-invalid-command', '--task-id', 'T-WALK']);

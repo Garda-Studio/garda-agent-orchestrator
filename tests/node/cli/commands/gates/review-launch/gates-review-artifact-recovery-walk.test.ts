@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
-import { compareWalk, createWalkTemplate, walkTaskFamily, type WalkScenario, type WalkResult } from '../../../../synthetic/engine/navigator-walk';
+import { compareWalk, createWalkTemplate, walkTaskFamily, type WalkScenario } from '../../../../synthetic/engine/navigator-walk';
 import { WALK_SCENARIOS } from '../../../../synthetic/engine/walk-scenarios';
 import { removeWalkDirectory } from '../../../../synthetic/engine/walk-checkpoint';
 import type { SweepDisturbance } from '../../../../synthetic/engine/walk-sweep';
@@ -17,7 +17,8 @@ const cases = [
     { group: 'rebuilt-context', step: 19, gate: 'complete-reviewer-launch', file: 'code-review-context.json', repeat: 'code' },
     { group: 'prepared-context', step: 18, gate: 'record-reviewer-delegation-started', file: 'code-review-context.json' },
     { group: 'finished-context', step: 20, gate: 'record-review-result', file: 'code-review-context.json', repeat: 'code' },
-    { group: 'recompiled-task-evidence', step: 20, gate: 'record-review-result', file: 'compile-gate.json' },
+    // The rebuilt suite has no authenticated matching reports. Code saw the original suite and must review again.
+    { group: 'recompiled-task-evidence', step: 20, gate: 'record-review-result', file: 'compile-gate.json', repeat: 'code' },
     { group: 'lost-launch-control', step: 18, gate: 'record-reviewer-delegation-started', file: 'code-reviewer-launch.json',
         inputPath: 'garda-agent-orchestrator/runtime/tmp/reviews/T-WALK/code/reviewer-launch.json', operatorControl: true },
     { group: 'lost-launch-input', step: 18, gate: 'record-reviewer-delegation-started', file: 'code-reviewer-launch-input.json',
@@ -51,30 +52,38 @@ for (const kind of ['delete-artifact', 'corrupt-artifact'] as const) {
             }));
             const template = await createWalkTemplate(path.resolve('.'));
             try {
-                const results: WalkResult[] = [];
                 for (const step of new Set(cases.map(entry => entry.step))) {
-                    results.push(...await walkTaskFamily(template, baseline, variants.filter(variant => variant.injection?.step === step)));
-                    console.log(`${kind}: recovery family completed at step ${step}`);
-                }
-                for (const [index, entry] of cases.entries()) {
-                    await t.test(entry.group, () => {
-                        const variant = variants[index];
-                        const result = results.find(result => result.scenarioId === variant.id);
-                        assert.ok(result, variant.id);
-                        assert.equal(result.outcome, entry.operatorControl ? 'blocked' : 'done', variant.id + ': ' + result.detail.slice(0, 1200));
-                        assert.deepEqual(result.reviewsByLane, entry.operatorControl ? {} : { code: entry.repeat === 'code' ? 2 : 1, test: entry.repeat === 'test' ? 2 : 1 }, variant.id);
-                        assert.deepEqual(compareWalk(variant, result).map(finding => finding.id + ': ' + finding.summary), [], variant.id);
-                        if (!entry.operatorControl) {
-                            assert.ok(!result.steps.some(step => step.gate === 'review-cycle-attempt-guard'
-                                || /task-reset/u.test(step.command || '')), variant.id);
-                        }
-                        if (entry.operatorControl) assert.match(result.detail, /Ask the operator.*task-reset/u);
-                        const restarts = result.steps.filter(step => step.gate === 'restart-review-cycle');
-                        if (entry.group === 'prepared-context') {
-                            assert.equal(restarts.length, 0, variant.id + ': the authenticated context copy keeps the review attempt');
-                        } else if (entry.group === 'lost-launch-input' || entry.repeat || entry.freshAttempt) {
-                            assert.ok(restarts.length, variant.id);
-                            assert.ok(restarts.every(step => step.command?.includes('--review-evidence-only')), variant.id);
+                    await t.test(`checkpoint ${step}`, async checkpoint => {
+                        const results = await walkTaskFamily(template, baseline, variants.filter(variant => variant.injection?.step === step));
+                        console.log(`${kind}: recovery family completed at step ${step}`);
+                        for (const [index, entry] of cases.entries()) {
+                            if (entry.step !== step) continue;
+                            await checkpoint.test(entry.group, () => {
+                                const variant = variants[index];
+                                const result = results.find(result => result.scenarioId === variant.id);
+                                assert.ok(result, variant.id);
+                                assert.equal(result.outcome, entry.operatorControl ? 'blocked' : 'done', variant.id + ': ' + result.detail.slice(0, 1200));
+                                assert.deepEqual(result.reviewsByLane, entry.operatorControl ? {} : { code: entry.repeat === 'code' ? 2 : 1, test: entry.repeat === 'test' ? 2 : 1 }, variant.id);
+                                assert.deepEqual(compareWalk(variant, result).map(finding => finding.id + ': ' + finding.summary), [], variant.id);
+                                if (!entry.operatorControl) {
+                                    assert.ok(!result.steps.some(step => step.gate === 'review-cycle-attempt-guard'
+                                        || /task-reset/u.test(step.command || '')), variant.id);
+                                }
+                                if (entry.operatorControl) assert.match(result.detail, /Ask the operator.*task-reset/u);
+                                if (entry.group === 'recompiled-task-evidence') {
+                                    const rebuilt = result.steps.slice(entry.step + 1);
+                                    const compile = rebuilt.findIndex(step => step.gate === 'compile-gate' && step.exitCode === 0);
+                                    assert.ok(compile >= 0, variant.id);
+                                    assert.ok(rebuilt.slice(compile + 1).some(step => step.gate === 'full-suite-validation' && step.exitCode === 0), variant.id);
+                                }
+                                const restarts = result.steps.filter(step => step.gate === 'restart-review-cycle');
+                                if (entry.group === 'prepared-context') {
+                                    assert.equal(restarts.length, 0, variant.id + ': the authenticated context copy keeps the review attempt');
+                                } else if (entry.group === 'lost-launch-input' || entry.repeat || entry.freshAttempt) {
+                                    assert.ok(restarts.length, variant.id);
+                                    assert.ok(restarts.every(step => step.command?.includes('--review-evidence-only')), variant.id);
+                                }
+                            });
                         }
                     });
                 }
