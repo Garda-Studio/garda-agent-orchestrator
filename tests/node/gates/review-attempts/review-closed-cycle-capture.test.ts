@@ -221,7 +221,7 @@ test('Q5 native publisher rejects loaded reducer A after its executable becomes 
 });
 
 
-test('Q5 cold preflight summary survives boundary checklist reads in the next native navigation', t => {
+test('Q5 cold navigation with no reviews skips the preflight summary and keeps the checklist gate', t => {
     const f = unitTask(t);
     const fixtureModule = require.resolve('../../cli/commands/gates/review-cycle/gates-review-cycle-fixtures');
     const bootstrapModule = require.resolve('../../cli/commands/gate-test-repo-bootstrap');
@@ -256,9 +256,9 @@ test('Q5 cold preflight summary survives boundary checklist reads in the next na
     const navigated = spawnSync(process.execPath, ['-r', bootstrap, '-e', consumer],
         { encoding: 'utf8', timeout: 60_000, windowsHide: true });
     assert.equal(navigated.status, 0, navigated.stdout + navigated.stderr);
-    assert.deepEqual(JSON.parse(navigated.stdout), { nextGate: 'quality-checklist', accepted: 1, bindings: 13 },
-        'native checklist reads must preserve the producer code binding while checklist validation still blocks');
-    assert.deepEqual(fs.readFileSync(navigationPath), originalSummary, 'navigation must not rewrite a rejected or accepted summary');
+    assert.deepEqual(JSON.parse(navigated.stdout), { nextGate: 'quality-checklist', accepted: 0, bindings: 0 },
+        'verified empty review history needs no summary binding and checklist validation still blocks');
+    assert.deepEqual(fs.readFileSync(navigationPath), originalSummary, 'navigation leaves the published bytes intact');
 });
 
 test('Q5 cold navigation consumes the native producer outcome across processes', async t => {

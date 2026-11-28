@@ -4446,11 +4446,14 @@ export function resolveNextStepDecisionRoute(
         return buildDecisionRouteResult(startupDecision);
     }
 
+    const classifyChangePassed = isGatePassed(summary, 'classify-change');
+    // A failed classification can leave the superseded artifact on disk.
+    const currentPreflight = classifyChangePassed && !lostPreflight ? preflight : null;
     const strictDecompositionRequirement = buildStrictDecompositionDecisionRequirement({
         taskId,
         taskEntry,
         taskMode,
-        preflight,
+        preflight: currentPreflight,
         profileSummary,
         requiredReviewTypes
     });
@@ -4467,7 +4470,7 @@ export function resolveNextStepDecisionRoute(
             baseMissingArtifacts: resultBase.missingArtifacts,
             basePresentArtifacts: coreArtifacts.present,
             effects,
-            preflight: lostPreflight ? null : preflight,
+            preflight: currentPreflight,
             preflightPath,
             readFailedReviews: () => toStrictDecompositionFailedReviewState(strictDecompositionGuardRead),
             buildWipPreflightRefresh: (outputPath) => buildClassifyChangeCommand({
@@ -4516,7 +4519,7 @@ export function resolveNextStepDecisionRoute(
     // checkpoint. Otherwise classify-change refuses the frozen capability or the partial startup cycle.
     const classifyDecisionRoute = taskRequiredReviewSelectionStale ? taskMetadataValidationRoute : resolveClassifyDecisionRoute({
         preflightExists: Boolean(preflight) && !lostPreflight,
-        classifyChangePassed: isGatePassed(summary, 'classify-change'),
+        classifyChangePassed,
         readFailedGateRecovery: () => readFailedGateRecovery(
             repoRoot,
             eventsRoot,

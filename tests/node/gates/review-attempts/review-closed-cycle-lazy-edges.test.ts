@@ -25,9 +25,10 @@ test('cold native summary remains valid across boundary read ordering and checkl
     });
     const recorded = child('checklist', root);
     assert.ok(recorded.status, 'Native checklist must record its actual result');
-    await t.test('cold navigation accepts preflight summary after native checklist with source evidence', () => {
+    await t.test('native preflight summary still authenticates after cold checklist navigation', () => {
         const read = child('read', root);
         t.diagnostic(JSON.stringify({ route: read.result.next_gate, status: read.result.status, accepted: read.accepted, bindings: read.bindings }));
+        assert.equal(read.navigationBindings, 0, 'Verified empty review history skips the summary during navigation');
         assert.deepEqual({ accepted: read.accepted, bindings: read.bindings }, { accepted: 1, bindings: 13 });
         assert.equal(read.result.status, 'BLOCKED', 'Pending checklist validation must not be bypassed');
         assert.equal(read.result.next_gate, 'run-intermediate-command', 'Current native checklist still requires execution evidence');

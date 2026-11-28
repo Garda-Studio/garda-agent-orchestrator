@@ -2,6 +2,8 @@
 
 ## 1.4.4
 
+- During coherent recovery, `next-step` reoffers classification after a failed preflight supersedes the previous artifact. Strict decomposition rechecks resume with the newly classified scope and current review counts.
+
 - The review-cycle guard's `mark_blocked` guidance gives the operator the confirmed task-reset command and the audited command to enable reset when needed.
 
 - Update and rollback accept an operator-closed task with a terminal `TASK.md` row and a readable active timeline. Refusals for open tasks include the confirmed task-reset command and the audited command to enable reset.

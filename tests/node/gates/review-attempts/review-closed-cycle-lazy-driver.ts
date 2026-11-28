@@ -52,11 +52,20 @@ if (scenario === 'seed') {
     let measure!: NextStepMeasurement;
     const before = fs.readFileSync(navigation);
     let result: unknown;
-    withNextStepMeasurement(() => {
-        if (scenario === 'read') result = resolveNextStep({ repoRoot, taskId });
-        else result = withInvocationReadObservation(() => {
+    let navigationBindings: number | undefined;
+    withInvocationReadObservation(() => {
+        if (scenario === 'read') {
+            result = withNextStepMeasurement(() => resolveNextStep({ repoRoot, taskId }), value => {
+                navigationBindings = value.work['visit:closed-review-summary:binding'] ?? 0;
+            });
+        }
+        const guardRead = withNextStepMeasurement(() => {
             const guard = readCapturedClosedReviewGuard({ repoRoot, taskId,
                 eventsRoot: path.join(reviews, '../task-events'), config: readNormalizedReviewCycleGuardConfig(repoRoot) });
+            if (scenario === 'read') {
+                assert.ok(guard, 'Checklist navigation preserves the authenticated publication for its consumer');
+                return;
+            }
             if (scenario === 'order') {
                 assert.ok(guard, 'Read must first accept the current native publication');
                 const matrix = json(checklistPath).answers.find((answer: { rule_id: string }) => answer.rule_id === TRUST_BOUNDARY_ANALYSIS_RULE_ID).trust_boundary_matrix;
@@ -65,9 +74,10 @@ if (scenario === 'seed') {
                 return true;
             }
             assert.equal(guard, null, 'Missing receipts retain native fallback'); return null;
-        });
-    }, value => { measure = value; });
+        }, value => { measure = value; });
+        if (scenario !== 'read') result = guardRead;
+    });
     assert.deepEqual(fs.readFileSync(navigation), before, 'Read-only navigation must not rewrite the summary');
     emit({ result, accepted: measure.work['closed-review-summary:accepted'] || 0,
-        bindings: measure.work['visit:closed-review-summary:binding'] || 0 });
+        bindings: measure.work['visit:closed-review-summary:binding'] || 0, navigationBindings });
 }

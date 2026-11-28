@@ -480,7 +480,9 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // T-473 audit: entry recording and validation evaluation append mandatory task events through
 // task-events-io.ts. The review, completion and navigation baseline checks are readers.
 // The bounded surface now includes the baseline writer (125 files and 33 journal edges).
-const BOUNDED_MUTATION_SURFACE_SHA256 = '86150fb15d6d0310a4d8db1c9550868acb03eaddfa29e5678ae2113cf6b39300';
+// The terminal TASK.md update preflight reads the queue and timeline and formats reset guidance.
+// Bundle apply still owns the same journal boundary and the writer edges are unchanged.
+const BOUNDED_MUTATION_SURFACE_SHA256 = '5ef0b01c2576c2df8b12e4b34b2ca1a69010308bf98156f7a1290c613c82c88b';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',

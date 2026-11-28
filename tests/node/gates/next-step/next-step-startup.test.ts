@@ -25,6 +25,7 @@ import { buildDomainScopeFingerprints } from './next-step-test-support';
 import { createNextStepResolutionContext } from '../../../../src/gates/next-step/next-step-resolution-context';
 import { resolveNextStepFromCliOptions } from '../../../../src/gates/next-step/next-step';
 import { readFailedTaskModePublicationRecoveryRoute } from '../../../../src/gates/next-step/next-step-startup-routing';
+import { readStrictDecompositionTaskPlan } from '../../../../src/gates/task-mode/strict-decomposition-plan';
 import { readRulePackStageSha256 } from '../rule-pack/rule-pack-stage-digest';
 
 const TASK_ID = 'T-NEXT-1';
@@ -1276,6 +1277,38 @@ describe('gates/next-step startup routing', () => {
         assert.equal(stalePreflight.next_gate, 'classify-change', stalePreflight.reason);
         assert.match(stalePreflight.reason, /Preflight evidence is older than the latest TASK_MODE_ENTERED/);
         assert.ok(stalePreflight.commands[0].command.includes('--changed-file "src/app.ts"'));
+    });
+
+    it('retries classify-change after PREFLIGHT_FAILED supersedes an over-limit strict preflight', () => {
+        const repoRoot = makeTempRepo();
+        fs.writeFileSync(path.join(repoRoot, 'TASK.md'), [
+            '# TASK.md',
+            '',
+            '| ID | Status | Priority | Area | Title | Owner | Updated | Profile | Notes |',
+            '|---|---|---|---|---|---|---|---|---|',
+            `| ${TASK_ID} | IN_PROGRESS | P1 | shop | Show the order total | gpt-5.4 | 2026-06-17 | strict | Card: docs/order-total.md. |`,
+            ''
+        ].join('\n'), 'utf8');
+        fs.mkdirSync(path.join(repoRoot, 'docs'));
+        fs.writeFileSync(path.join(repoRoot, 'docs/order-total.md'), 'Scope: maximum two files (hard cap).\n', 'utf8');
+        assert.equal(readStrictDecompositionTaskPlan(repoRoot, TASK_ID).hard_file_cap, 2);
+        seedStartedTask(repoRoot, TASK_ID);
+        fs.writeFileSync(path.join(repoRoot, 'src/order.ts'), 'export const order = 1;\n', 'utf8');
+        const extraFile = 'src/extra.ts';
+        fs.writeFileSync(path.join(repoRoot, extraFile), 'export const extra = 1;\n', 'utf8');
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS }, {
+            changedFiles: ['src/app.ts', 'src/order.ts', extraFile]
+        });
+        const overLimit = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(overLimit.next_gate, 'record-strict-decomposition-decision', overLimit.reason);
+        assert.match(overLimit.reason, /changed_files_count=3/u);
+
+        appendEvent(repoRoot, TASK_ID, 'PREFLIGHT_FAILED', 'FAIL');
+        fs.unlinkSync(path.join(repoRoot, extraFile));
+
+        const retry = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(retry.next_gate, 'classify-change', retry.reason);
+        assert.match(retry.commands[0]?.command ?? '', /gate classify-change/u);
     });
 
     it('keeps stale preflight refresh scoped to planned files when dirty baseline contains older task files', () => {
