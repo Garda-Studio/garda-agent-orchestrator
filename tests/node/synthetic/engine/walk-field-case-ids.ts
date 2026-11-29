@@ -22,6 +22,7 @@ export const R144_BACKFILL_FIELD_CASE_IDS = ['field-r144-renamed-parent-audit', 
     'field-r144-review-cycle-mark-blocked', 'field-r144-update-operator-closed-task',
     'field-r144-test-failure-stale', 'field-r144-test-failure-own', 'field-r144-test-failure-outside',
     'field-r144-test-failure-superset', 'field-r144-test-failure-flaky',
+    'field-r144-test-failure-docs-only',
     'field-r144-update-legacy-built-in-profile'] as const;
 
 /** Stable public selection: GARDA_SYNTHETIC_WALK_ONLY=field-cases. */

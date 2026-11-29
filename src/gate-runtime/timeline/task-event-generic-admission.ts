@@ -22,7 +22,9 @@ const RESERVED_EVENT_PREFIXES = [
     'INTERMEDIATE_COMMAND_',
     'TEST_FIRST_',
     // Declared baseline check results are written only by enter-task-mode and task-test-validation.
-    'BASELINE_CHECK_'
+    'BASELINE_CHECK_',
+    // Recorded failure follow-ups and their recheck results are written only by materialize-review-follow-up-tasks.
+    'OUT_OF_SCOPE_FOLLOW_UP_'
 ] as const;
 
 export function assertGenericTaskEventAdmission(eventType: unknown): void {

@@ -499,12 +499,9 @@ function buildLifecycleGateHelpEntries(
             )
         },
         'full-suite-validation': {
-            ...createGateHelpEntry(
-                'Run the selected task tests and required regressions (when enabled). Select commands and targets for the current task; a new entry, re-entry or reset requires a fresh selection. Follow next-step for validation placement. It then runs each declared baseline check on the current tree: each must be green, and a red check fails the gate as a failure of this task. Reviews need a green result for every declared check until all required reviews passed; after that they are not evaluated again. With --recheck-recorded-failure it instead runs, once, a recorded failing command the task narrowed away from: a pass resolves that failure without a follow-up task, a fresh failure is materialized as one. Legacy full-suite-validation and --full-suite-* remain aliases; internal evidence identifiers stay unchanged.',
-                [
-                    `${cliPrefix} gate task-test-validation --task-id "${TASK_ID_PLACEHOLDER}" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --repo-root "."`,
-                    `${cliPrefix} gate task-test-validation --task-id "${TASK_ID_PLACEHOLDER}" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --recheck-recorded-failure --repo-root "."`
-                ],
+            ...createSingleUsageEntry(
+                'Run the selected task tests and required regressions (when enabled). Select commands and targets for the current task; a new entry, re-entry or reset requires a fresh selection. Follow next-step for validation placement. It then runs each declared baseline check on the current tree: each must be green, and a red check fails the gate as a failure of this task. Reviews need a green result for every declared check until all required reviews passed; after that they are not evaluated again. Legacy full-suite-validation and --full-suite-* remain aliases; internal evidence identifiers stay unchanged.',
+                `${cliPrefix} gate task-test-validation --task-id "${TASK_ID_PLACEHOLDER}" --preflight-path "${buildBundleRelativePath(bundleName, `runtime/reviews/${TASK_ID_PLACEHOLDER}-preflight.json`)}" --repo-root "."`,
                 true
             )
         },

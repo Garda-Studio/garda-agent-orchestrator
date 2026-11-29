@@ -100,7 +100,8 @@ export function readRecordedOutOfScopeFailures(repoRoot: string, taskId: string)
                         || stringSha256(JSON.stringify(value.artifact, null, 2) + '\n') !== value.artifact_sha256) {
                         throw new Error('Recorded out-of-scope failure is not bound to its authenticated task cycle and full-suite artifact.');
                     }
-                    if (source.command_executed === false) continue;
+                    // A run that never started (including an older build's pre-run refusal) is not a failure to follow up.
+                    if (!fullSuiteFailureExecuted(source)) continue;
                     recorded.set(value.failure_event_sha256, value as unknown as RecordedOutOfScopeFailure);
                 }
             }
@@ -109,73 +110,43 @@ export function readRecordedOutOfScopeFailures(repoRoot: string, taskId: string)
     }).value;
 }
 
-export const RECORDED_FAILURE_RECHECK_PASSED = 'RECORDED_FAILURE_RECHECK_PASSED';
-export const RECORDED_FAILURE_RECHECK_FAILED = 'RECORDED_FAILURE_RECHECK_FAILED';
+/** Written only by the materialize step (`materialize-review-follow-up-tasks --review-type recorded-out-of-scope`). */
+export const OUT_OF_SCOPE_FOLLOW_UP_MATERIALIZED = 'OUT_OF_SCOPE_FOLLOW_UP_MATERIALIZED';
 
-/** The one executed recheck of a recorded failing command, read from its authenticated gate event. */
-export interface RecordedFailureRecheckResult {
-    outcome: 'PASSED' | 'FAILED';
+export interface RecordedFailureResolvedOnRecheck {
+    record: RecordedOutOfScopeFailure;
+    /** The authenticated materialize event that reran the recorded command and saw it exit 0. */
     event_sha256: string;
-    command: string;
-    artifact_path: string;
-    artifact_sha256: string;
-    failing_tests: string[];
 }
 
-const RECHECKS = createInvocationReadMemoKey<Map<string, RecordedFailureRecheckResult>>('recorded-failure-rechecks');
-
-/**
- * Executed recheck results keyed by recorded failure event. A recheck that was refused or could not start
- * (NOT_EXECUTED), or whose inputs changed during the run (REJECTED), is not a result: its failure stays pending.
- */
-export function readRecordedFailureRecheckResults(repoRoot: string, taskId: string): Map<string, RecordedFailureRecheckResult> {
-    if (!taskId) return new Map();
-    return memoizeInvocationRead(RECHECKS, JSON.stringify([path.resolve(repoRoot), taskId]), () => {
-        const eventsRoot = joinOrchestratorPath(repoRoot, 'runtime/task-events');
-        const timeline = path.join(eventsRoot, `${taskId}.jsonl`);
-        return withTaskTimelineReadSnapshot(eventsRoot, taskId, () => {
-            const results = new Map<string, RecordedFailureRecheckResult>();
-            const entries = readTaskTimelineJsonlEntries(timeline).filter(entry => entry.record?.actor === 'gate'
-                && [RECORDED_FAILURE_RECHECK_PASSED, RECORDED_FAILURE_RECHECK_FAILED].includes(String(entry.record.event_type)));
-            if (!entries.length) return results;
-            if (inspectTaskEventFile(timeline, taskId).status !== 'PASS') throw new Error('Recorded failure rechecks have invalid task timeline integrity.');
-            for (const entry of entries) {
-                const details = entry.record!.details;
-                if (!isPlainRecord(details) || !Array.isArray(details.recorded_failure_event_sha256s)
-                    || typeof details.command !== 'string' || typeof details.artifact_path !== 'string'
-                    || typeof details.artifact_sha256 !== 'string') continue;
-                const outcome = details.recheck_outcome;
-                const passed = entry.record!.event_type === RECORDED_FAILURE_RECHECK_PASSED && entry.record!.outcome === 'PASS';
-                if (!(outcome === 'PASSED' && passed) && !(outcome === 'FAILED' && !passed && entry.record!.outcome === 'FAIL')) continue;
-                const refs = Array.isArray(details.out_of_scope_failure_refs)
-                    ? details.out_of_scope_failure_refs.filter((ref): ref is string => typeof ref === 'string') : [];
-                const result: RecordedFailureRecheckResult = { outcome: outcome as RecordedFailureRecheckResult['outcome'], event_sha256: stringSha256(entry.rawLine.trim())!,
-                    command: details.command, artifact_path: details.artifact_path, artifact_sha256: details.artifact_sha256,
-                    failing_tests: refs };
-                // One recheck per recorded failure: the first executed result is final.
-                for (const sha of details.recorded_failure_event_sha256s) {
-                    if (typeof sha === 'string' && !results.has(sha)) results.set(sha, result);
-                }
-            }
-            return results;
+/** Recorded failures whose command failed, then passed when the materialize step reran it: no follow-up row. */
+export function readRecordedFailuresResolvedOnRecheck(repoRoot: string, taskId: string): RecordedFailureResolvedOnRecheck[] {
+    const records = readRecordedOutOfScopeFailures(repoRoot, taskId);
+    if (!records.length) return [];
+    const eventsRoot = joinOrchestratorPath(repoRoot, 'runtime/task-events');
+    const timeline = path.join(eventsRoot, `${taskId}.jsonl`);
+    return withTaskTimelineReadSnapshot(eventsRoot, taskId, () => {
+        const entries = readTaskTimelineJsonlEntries(timeline).filter(entry => entry.record?.event_type === OUT_OF_SCOPE_FOLLOW_UP_MATERIALIZED
+            && entry.record.actor === 'gate' && entry.record.outcome === 'PASS' && isPlainRecord(entry.record.details)
+            && Array.isArray(entry.record.details.resolved_on_recheck));
+        if (!entries.length) return [];
+        if (inspectTaskEventFile(timeline, taskId).status !== 'PASS') throw new Error('Recorded failure rechecks have invalid task timeline integrity.');
+        return records.flatMap(record => {
+            const entry = entries.find(item => (item.record!.details as { resolved_on_recheck: unknown[] }).resolved_on_recheck.some(value =>
+                isPlainRecord(value) && value.failure_event_sha256 === record.failure_event_sha256
+                && value.command === record.command && value.exit_code === 0));
+            return entry ? [{ record, event_sha256: stringSha256(entry.rawLine.trim())! }] : [];
         });
-    }).value;
+    });
 }
 
 export function recordedOutOfScopeNotice(repoRoot: string, taskId: string): string {
-    const records = readRecordedOutOfScopeFailures(repoRoot, taskId);
-    const rechecks = readRecordedFailureRecheckResults(repoRoot, taskId);
-    const recheckOf = (record: RecordedOutOfScopeFailure) => {
-        const result = rechecks.get(record.failure_event_sha256);
-        return result?.command === record.command ? result : undefined;
-    };
-    const open = records.filter(record => recheckOf(record)?.outcome !== 'PASSED');
-    const passed = records.filter(record => recheckOf(record)?.outcome === 'PASSED');
-    const notices = open.length ? [`Task completed with recorded out-of-scope failures: ${[...new Set(open.flatMap(record => {
-        const failingTests = recheckOf(record)?.failing_tests ?? record.failing_tests;
-        return displayableFailureReferences(failingTests) ?? [`not attributed (command: ${record.command}; artifact: ${record.artifact_path})`];
-    }))].join(', ')}. See the recorded failure follow-up task and its authenticated full-suite evidence.`] : [];
-    if (passed.length) notices.push(`Recorded test failures that failed, then passed on recheck: ${passed.map(record =>
-        `'${record.command}' (failure event ${record.failure_event_sha256}; recheck event ${recheckOf(record)!.event_sha256})`).join(', ')}. No follow-up task is needed for them.`);
+    const resolved = readRecordedFailuresResolvedOnRecheck(repoRoot, taskId);
+    const open = readRecordedOutOfScopeFailures(repoRoot, taskId).filter(record =>
+        !resolved.some(item => item.record.failure_event_sha256 === record.failure_event_sha256));
+    const notices = open.length ? [`Task completed with recorded out-of-scope failures: ${[...new Set(open.flatMap(record =>
+        displayableFailureReferences(record.failing_tests) ?? [`not attributed (command: ${record.command}; artifact: ${record.artifact_path})`]))].join(', ')}. See the recorded failure follow-up task and its authenticated full-suite evidence.`] : [];
+    if (resolved.length) notices.push(`Recorded test failures that failed, then passed on recheck: ${resolved.map(({ record, event_sha256 }) =>
+        `'${record.command}' (failure event ${record.failure_event_sha256}; recheck event ${event_sha256})`).join(', ')}. No follow-up task is needed for them.`);
     return notices.join(' ');
 }

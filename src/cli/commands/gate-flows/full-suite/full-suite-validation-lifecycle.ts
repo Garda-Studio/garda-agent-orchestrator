@@ -9,7 +9,7 @@ import { isPlainRecord } from '../../../../core/records';
 import { LIFECYCLE_EVENT_TYPES } from '../../../../gate-runtime/lifecycle-events';
 import { appendTaskEventAsync, readTaskTimelineJsonlEntries } from '../../../../gate-runtime/task-events';
 import { fullSuiteArtifactSnapshotPath } from '../../../../gates/full-suite/full-suite-report-evidence';
-import { fullSuiteFailureExecuted, RECORDED_FAILURE_RECHECK_FAILED, RECORDED_FAILURE_RECHECK_PASSED } from '../../../../gates/full-suite/recorded-out-of-scope-failures';
+import { fullSuiteFailureExecuted } from '../../../../gates/full-suite/recorded-out-of-scope-failures';
 import * as gateHelpers from '../../../../gates/shared/helpers';
 
 type FullSuiteLifecycleStatus = 'PASSED' | 'FAILED' | 'WARNED' | 'SKIPPED';
@@ -40,14 +40,7 @@ function resolveFullSuiteValidationOutcome(status: FullSuiteLifecycleStatus): st
     return status === 'FAILED' ? 'FAIL' : status === 'WARNED' ? 'WARN' : status === 'SKIPPED' ? 'INFO' : 'PASS';
 }
 
-const RECORDED_FAILURE_RECHECK_EVENT_TYPES = new Set<string>([RECORDED_FAILURE_RECHECK_PASSED, RECORDED_FAILURE_RECHECK_FAILED]);
-
-/** A recheck of a recorded failing command: its own events, so the task's validation evidence stays untouched. */
-export interface RecordedFailureRecheckEmission {
-    failure_event_sha256s: string[];
-}
-
-function readLatestFullSuiteValidationTransactionId(eventsRoot: string, taskId: string, eventTypes = FULL_SUITE_VALIDATION_EVENT_TYPES): string | null {
+function readLatestFullSuiteValidationTransactionId(eventsRoot: string, taskId: string): string | null {
     const timelinePath = path.join(eventsRoot, `${taskId}.jsonl`);
     if (!fs.existsSync(timelinePath) || !fs.statSync(timelinePath).isFile()) {
         return null;
@@ -62,7 +55,7 @@ function readLatestFullSuiteValidationTransactionId(eventsRoot: string, taskId: 
         try {
             const parsed = JSON.parse(line) as Record<string, unknown>;
             const eventType = String(parsed.event_type || '').trim();
-            if (!eventTypes.has(eventType)) {
+            if (!FULL_SUITE_VALIDATION_EVENT_TYPES.has(eventType)) {
                 continue;
             }
             const details = parsed.details && typeof parsed.details === 'object'
@@ -120,8 +113,7 @@ function recoverPendingFullSuiteValidationArtifact(
     taskId: string,
     artifactPath: string,
     pendingArtifactPath: string,
-    pendingMetaPath: string,
-    eventTypes = FULL_SUITE_VALIDATION_EVENT_TYPES
+    pendingMetaPath: string
 ): void {
     const pendingArtifactExists = fs.existsSync(pendingArtifactPath);
     const pendingMetaExists = fs.existsSync(pendingMetaPath);
@@ -144,7 +136,7 @@ function recoverPendingFullSuiteValidationArtifact(
         return;
     }
 
-    const latestTransactionId = readLatestFullSuiteValidationTransactionId(eventsRoot, taskId, eventTypes);
+    const latestTransactionId = readLatestFullSuiteValidationTransactionId(eventsRoot, taskId);
     if (pendingTransactionId && latestTransactionId === pendingTransactionId) {
         promotePendingFullSuiteValidationArtifact(pendingArtifactPath, pendingMetaPath, artifactPath);
         return;
@@ -158,18 +150,14 @@ async function appendFullSuiteValidationLifecycleEvent(
     eventsRoot: string,
     taskId: string,
     status: FullSuiteLifecycleStatus,
-    details: Record<string, unknown>,
-    recheck?: RecordedFailureRecheckEmission
+    details: Record<string, unknown>
 ): Promise<void> {
-    const recheckPassed = details.recheck_outcome === 'PASSED';
-    const eventType = recheck ? (recheckPassed ? RECORDED_FAILURE_RECHECK_PASSED : RECORDED_FAILURE_RECHECK_FAILED)
-        : resolveFullSuiteValidationEventType(status);
     const result = await appendTaskEventAsync(
         repoRoot,
         taskId,
-        eventType,
-        recheck ? (recheckPassed ? 'PASS' : 'FAIL') : resolveFullSuiteValidationOutcome(status),
-        recheck ? `Recorded failure recheck ${String(details.recheck_outcome).toLowerCase()}.` : `Full-suite validation ${status.toLowerCase()}.`,
+        resolveFullSuiteValidationEventType(status),
+        resolveFullSuiteValidationOutcome(status),
+        `Full-suite validation ${status.toLowerCase()}.`,
         details,
         {
             actor: 'gate',
@@ -179,7 +167,7 @@ async function appendFullSuiteValidationLifecycleEvent(
     );
     if (!result || !result.integrity) {
         const warningText = result?.warnings.join(' | ') || 'task timeline append failed without diagnostics.';
-        throw new Error(`Mandatory lifecycle event '${eventType}' append failed: ${warningText}`);
+        throw new Error(`Mandatory lifecycle event '${resolveFullSuiteValidationEventType(status)}' append failed: ${warningText}`);
     }
 }
 
@@ -204,23 +192,18 @@ export async function writeArtifactThenEmitMandatoryFullSuiteEvent(
     artifactPath: string,
     status: FullSuiteLifecycleStatus,
     artifact: unknown,
-    details: Record<string, unknown>,
-    recheck?: RecordedFailureRecheckEmission
+    details: Record<string, unknown>
 ): Promise<void> {
     const pendingArtifactPath = `${artifactPath}.pending`;
     const pendingMetaPath = `${artifactPath}.pending.meta.json`;
-    recoverPendingFullSuiteValidationArtifact(eventsRoot, taskId, artifactPath, pendingArtifactPath, pendingMetaPath,
-        recheck ? RECORDED_FAILURE_RECHECK_EVENT_TYPES : FULL_SUITE_VALIDATION_EVENT_TYPES);
+    recoverPendingFullSuiteValidationArtifact(eventsRoot, taskId, artifactPath, pendingArtifactPath, pendingMetaPath);
     const refused = status === 'FAILED' && isPlainRecord(artifact) && artifact.command_executed === false;
-    if (refused && !recheck) preserveFailureBeforeRefusal(repoRoot, eventsRoot, taskId, artifactPath);
-    // An executed recheck is a result only when its inputs stayed current; a refusal or launch error is not.
-    const recheckDetails = recheck ? { recorded_failure_event_sha256s: [...recheck.failure_event_sha256s],
-        recheck_outcome: refused ? 'NOT_EXECUTED' : details.recheck_outcome ?? (status === 'PASSED' ? 'PASSED' : 'FAILED') } : {};
+    if (refused) preserveFailureBeforeRefusal(repoRoot, eventsRoot, taskId, artifactPath);
     const transactionId = randomUUID();
     const artifactBytes = `${JSON.stringify(redactSensitiveData(artifact), null, 2)}\n`;
     const artifactSha256 = validationDigest(artifactBytes);
     let snapshotWriteFailed = false;
-    if (!recheck && status === 'PASSED' && details.review_reuse_eligible !== false && isPlainRecord(artifact)
+    if (status === 'PASSED' && details.review_reuse_eligible !== false && isPlainRecord(artifact)
         && (Array.isArray(artifact.report_attempts) && artifact.report_attempts.length > 0
             || Array.isArray(artifact.task_test_execution_proof) && artifact.task_test_execution_proof.length > 0)) {
         try {
@@ -239,7 +222,6 @@ export async function writeArtifactThenEmitMandatoryFullSuiteEvent(
     try {
         await appendFullSuiteValidationLifecycleEvent(repoRoot, eventsRoot, taskId, status, {
             ...details,
-            ...recheckDetails,
             ...(refused ? { command_executed: false } : {}),
             ...(isPlainRecord(artifact) && artifact.report_attempts !== undefined ? { report_attempts: artifact.report_attempts } : {}),
             // Bind the published bytes to the authenticated event before promotion. This also lets
@@ -247,7 +229,7 @@ export async function writeArtifactThenEmitMandatoryFullSuiteEvent(
             artifact_sha256: artifactSha256,
             ...(snapshotWriteFailed ? { review_reuse_eligible: false } : {}),
             artifact_transaction_id: transactionId
-        }, recheck);
+        });
     } catch (error: unknown) {
         try {
             cleanupPendingFullSuiteValidationArtifact(pendingArtifactPath, pendingMetaPath);
@@ -261,10 +243,10 @@ export async function writeArtifactThenEmitMandatoryFullSuiteEvent(
     } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
         throw new Error(
-            `Mandatory lifecycle event '${recheck ? 'RECORDED_FAILURE_RECHECK' : resolveFullSuiteValidationEventType(status)}' was recorded, ` +
+            `Mandatory lifecycle event '${resolveFullSuiteValidationEventType(status)}' was recorded, ` +
             `but canonical artifact promotion failed: ${message}. ` +
             `Pending artifact retained at '${gateHelpers.normalizePath(pendingArtifactPath)}' for recovery on the next full-suite-validation run.`
         );
     }
-    if (!recheck) writeLatestFullSuiteValidationPointer(repoRoot, taskId, artifactPath, status, transactionId);
+    writeLatestFullSuiteValidationPointer(repoRoot, taskId, artifactPath, status, transactionId);
 }

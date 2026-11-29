@@ -46,6 +46,24 @@ function runBatchMaterializeReviewFollowUpTasksCommand(
     };
 }
 
+function rejectBatchOnlyOptions(options: ParsedOptionsRecord): void {
+    if (options.operatorConfirmedUnmaterializedLanes !== undefined || options.operatorConfirmed !== undefined
+        || options.operatorConfirmedAtUtc !== undefined) {
+        throw new Error('--operator-confirmed-unmaterialized-lanes and its operator confirmation apply only to the --review-types batch form.');
+    }
+}
+
+/** The gate entry point: the recorded-out-of-scope form reruns each recorded failing command once, so it is asynchronous. */
+export async function runMaterializeFollowUpTasksGateCommand(
+    options: ParsedOptionsRecord
+): Promise<ReviewFollowUpTaskCommandResult> {
+    if (options.reviewTypes === undefined && options.reviewType === 'recorded-out-of-scope') {
+        rejectBatchOnlyOptions(options);
+        return materializeRecordedOutOfScopeFollowUps(normalizePathValue(options.repoRoot || '.'), parseRequiredText(options.taskId, 'TaskId'));
+    }
+    return runMaterializeReviewFollowUpTasksCommand(options);
+}
+
 export function runMaterializeReviewFollowUpTasksCommand(
     options: ParsedOptionsRecord
 ): ReviewFollowUpTaskCommandResult {
@@ -53,12 +71,9 @@ export function runMaterializeReviewFollowUpTasksCommand(
     if (options.reviewTypes !== undefined) {
         return runBatchMaterializeReviewFollowUpTasksCommand(repoRoot, options);
     }
-    if (options.operatorConfirmedUnmaterializedLanes !== undefined || options.operatorConfirmed !== undefined
-        || options.operatorConfirmedAtUtc !== undefined) {
-        throw new Error('--operator-confirmed-unmaterialized-lanes and its operator confirmation apply only to the --review-types batch form.');
-    }
+    rejectBatchOnlyOptions(options);
     if (options.reviewType === 'recorded-out-of-scope') {
-        return materializeRecordedOutOfScopeFollowUps(repoRoot, parseRequiredText(options.taskId, 'TaskId'));
+        throw new Error('--review-type recorded-out-of-scope reruns recorded commands; run it through the gate command.');
     }
     const result = materializeReviewFindingsFollowUpTasks({
         repoRoot,

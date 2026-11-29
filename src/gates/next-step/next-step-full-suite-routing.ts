@@ -80,9 +80,7 @@ export interface NextStepFullSuiteValidationRoutingOptions {
     testSelectionDeclaration?: TaskValidationDeclaration;
     testSelectionMappingRequired?: readonly string[];
     outOfScopeFailure?: { refs: readonly string[]; repairCommand: string; narrowCommand?: string; narrowDeclaration?: TaskValidationDeclaration;
-        narrowMappingRequired?: readonly string[]; widenScopeCommand: string; restoredRepairValidationCommand?: string; followUpCommand?: string; referenceCommand?: string; failedCommand?: string;
-        /** The one recheck of a recorded failing command, offered after this task's own tests passed. */
-        recheckCommand?: string; recheckedCommand?: string } | null;
+        narrowMappingRequired?: readonly string[]; widenScopeCommand: string; restoredRepairValidationCommand?: string; followUpCommand?: string; referenceCommand?: string; failedCommand?: string } | null;
     timeoutForecastLine: string | null;
     command: string;
     runMarkerRecoveryCommand: string;
@@ -159,11 +157,10 @@ export function resolveOutOfScopeFullSuiteRoute(
     failure: NextStepFullSuiteValidationRoutingOptions['outOfScopeFailure']
 ): (NextStepFullSuiteValidationRoute & { status: 'BLOCKED'; nextGate: 'task-test-selection' | 'materialize-full-suite-repair-task' | 'full-suite-validation' | 'materialize-review-follow-up-tasks' }) | null {
     if (!failure) return null;
-    if (failure.recheckCommand && !failure.narrowCommand) return buildRecordedFailureRecheckRoute(failure.recheckCommand, failure.recheckedCommand);
     if (failure.followUpCommand && !failure.narrowCommand) {
         return { status: 'BLOCKED', nextGate: 'materialize-review-follow-up-tasks',
             title: 'Materialize the recorded broad failure follow-up.',
-            reason: 'The recorded failing command failed again on its recheck. Preserve the failed command and its fresh authenticated recheck artifact in a distinct grouped child follow-up; test attribution is optional.',
+            reason: 'The task selection retains its required tests. This step reruns the recorded failed command once: if it passes, no follow-up is needed; otherwise it preserves the failed command and authenticated artifact in a distinct grouped child follow-up; test attribution is optional.',
             commands: [buildCommand('Materialize recorded failure follow-up', failure.followUpCommand)] };
     }
     if (failure.restoredRepairValidationCommand) {
@@ -181,10 +178,10 @@ export function resolveOutOfScopeFullSuiteRoute(
         title: 'Narrow test selection to this task’s tests and regressions.',
         reason: `Failed command: ${redactSecretText(failure.failedCommand || 'see the task test artifact')}. Attributed tests (optional): ${failure.refs.join(', ') || 'not attributed'}. `
             + (failure.referenceCommand ? `Configured project command (reference to narrow from): ${redactSecretText(failure.referenceCommand)}. ` : '')
-            + 'Narrow your selection to your task’s tests and relevant regressions. The entire failed run is recorded with its command and authenticated task test artifact; no per-test attribution is required. Carried regression targets and current changed tests must remain selected. '
+            + 'Narrow your selection to your task’s tests and relevant regressions. The entire failed run is recorded in the grouped follow-up task with its command and authenticated task test artifact; no per-test attribution is required. Carried regression targets and current changed tests must remain selected. '
             + TASK_TEST_SELECTION_GUIDANCE + formatRequiredMappings(failure.narrowMappingRequired)
             + (failure.referenceCommand ? REFERENCE_COMMAND_GUIDANCE : '')
-            + 'After the narrowed selection passes, next-step reruns the failed command once as a recheck: if it passes, the failure is resolved without a follow-up; if it fails again, a grouped follow-up task is materialized from that fresh evidence. '
+            + 'After the narrowed selection is accepted, materialize the recorded failure follow-up: it reruns the failed command once, and a pass needs no follow-up task. '
             + 'For an alternative repair handoff: Declare one meaningful linked repair task in TASK.md for the task-owned failure, with independent Repair scope paths; '
             + 'declare more only when the repairs are independent. Garda-instructed repair rows are approved work: create them without asking the operator. '
             + 'Then run the printed materialization command to preserve parent WIP and execute the repair task(s). '
@@ -193,20 +190,10 @@ export function resolveOutOfScopeFullSuiteRoute(
             + `Operator-approved scope-upgrade command: ${failure.widenScopeCommand}`,
         commands: [...(failure.narrowCommand ? [buildSelectionAction('Narrow this task’s test selection and record outside failures',
             failure.narrowCommand, failure.narrowDeclaration)] : []),
+            ...(failure.followUpCommand ? [buildCommand('Materialize recorded failure follow-up after selection', failure.followUpCommand)] : []),
             buildCommand('Materialize the linked out-of-scope task test repair', failure.repairCommand),
             buildCommand('Widen scope after explicit operator approval', failure.widenScopeCommand)]
     };
-}
-
-/** A recorded failure is rechecked once before any follow-up; only a fresh failure becomes a follow-up task. */
-export function buildRecordedFailureRecheckRoute(command: string, recheckedCommand?: string): NextStepFullSuiteValidationRoute & {
-    status: 'BLOCKED'; nextGate: 'full-suite-validation' } {
-    return { status: 'BLOCKED', nextGate: 'full-suite-validation',
-        title: 'Recheck the recorded failing test command once before any follow-up.',
-        reason: `This task's own tests passed after it narrowed away from a failing command${recheckedCommand ? ` (${redactSecretText(recheckedCommand)})` : ''}. `
-            + 'Run that recorded command exactly once through task test validation. If it passes, the failure is resolved and no follow-up task is created; '
-            + 'if it fails again, the follow-up is materialized from that fresh evidence. A recheck that cannot run is not a pass: fix or refresh what it reports and run it again.',
-        commands: [buildCommand('Recheck the recorded failing command', command)] };
 }
 
 function formatRequiredMappings(paths?: readonly string[]): string {

@@ -1,5 +1,4 @@
-import { readRecordedFailureFollowUpState } from '../full-suite/recorded-out-of-scope-follow-ups';
-import { buildRecordedFailureRecheckRoute } from './next-step-full-suite-routing';
+import { recordedOutOfScopeFollowUpViolations } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { resolveRestartTaskIntent } from '../review-context/review-context-task-criteria-binding';
 import * as path from 'node:path';
 import { buildCoherentCycleRestartCommand } from '../completion/completion-reporting';
@@ -370,14 +369,8 @@ function resolveRecordedOutOfScopeFollowUpRoute(
     authorshipDefaults: Record<string, boolean>
 ): PostReviewRoute | null {
     const allRequiredReviewLanesSatisfied = Object.values(authorshipDefaults).every(Boolean);
-    const state = allRequiredReviewLanesSatisfied ? readRecordedFailureFollowUpState(options.repoRoot, options.taskId) : null;
-    // One recheck after this task's own tests passed; until then the closeout route runs them.
-    if (state?.recheck) {
-        return options.closeoutState.fullSuiteGatePassed ? buildRecordedFailureRecheckRoute(
-            `${options.cliPrefix} gate task-test-validation --task-id "${options.taskId}" --preflight-path "${options.preflightCommandPath}" --recheck-recorded-failure --repo-root "."`,
-            state.recheck.command) : null;
-    }
-    if (state?.failed.length) {
+    if (allRequiredReviewLanesSatisfied
+        && recordedOutOfScopeFollowUpViolations(options.repoRoot, options.taskId).length) {
         return { status: 'BLOCKED', nextGate: 'materialize-review-follow-up-tasks',
             title: 'Materialize recorded out-of-scope failures.',
             reason: 'Create and verify the recorded failure follow-up before closeout, independently of review lanes and review follow-up policy.',

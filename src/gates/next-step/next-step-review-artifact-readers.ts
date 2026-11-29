@@ -248,6 +248,8 @@ export interface ReviewOutputCorrectionHandoffEvidence {
     correctionAttestationSource: string | null;
     correctionArtifactPath?: string | null;
     originalReviewOutputPath?: string | null;
+    /** The review context the original launch was bound to; its self-check must open the same context. */
+    originalReviewContextPath?: string | null;
     legacyTransport?: string | null;
 }
 
@@ -2599,6 +2601,8 @@ export function readReviewArtifactState(
                         correctionAttestationSource: correctionAttestationSource || null,
                         correctionArtifactPath: normalizePath(correctionPath),
                         originalReviewOutputPath: originalOutputPath || null,
+                        originalReviewContextPath: originalLaunchIntact && isPlainRecord(originalLaunch)
+                            ? String(originalLaunch.review_context_path || '').trim() || null : null,
                         legacyTransport: legacyOriginalContinuation ? correction.artifact.recovery.selected_transport : null
                     };
                     failureReason = [

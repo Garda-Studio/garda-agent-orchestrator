@@ -3,7 +3,7 @@ import {
     normalizeCanonicalReviewSectionHeadings
 } from '../../../gates/completion/completion';
 import {
-    runMaterializeReviewFollowUpTasksCommand
+    runMaterializeFollowUpTasksGateCommand
 } from '../gate-flows/review/review-follow-up-task-flow';
 import {
     parseOptions
@@ -242,7 +242,7 @@ export async function handleMaterializeReviewFollowUpTasks(gateArgv: string[]): 
         '--reviews-root': { key: 'reviewsRoot', type: 'string' },
         '--repo-root': { key: 'repoRoot', type: 'string' }
     });
-    const result = runMaterializeReviewFollowUpTasksCommand(options);
+    const result = await runMaterializeFollowUpTasksGateCommand(options);
     process.stdout.write(`${result.outputLines.join('\n')}\n`);
     if (result.exitCode !== 0) {
         process.exitCode = result.exitCode;

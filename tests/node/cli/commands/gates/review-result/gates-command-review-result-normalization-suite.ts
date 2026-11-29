@@ -383,6 +383,7 @@ function rebindCompletedLaunchAttemptForTest(options: {
     launchArtifact.launch_input_mode = 'copy_paste_prompt';
     launchArtifact.launch_input_sha256 = copyPasteReviewerLaunchPromptSha256;
     launchArtifact.launch_input_copy_paste_reviewer_launch_prompt_sha256 = copyPasteReviewerLaunchPromptSha256;
+    launchArtifact.review_context_path = options.reviewContextPath.split(path.sep).join('/');
     launchArtifact.review_output_path = (
         options.reviewOutputPath || path.join(path.dirname(options.launchArtifactPath), 'review-output.md')
     ).replace(/\\/g, '/');
@@ -3578,6 +3579,9 @@ describe('gates command review result - normalization', () => {
                     rerunNavigator: record, compileGate: record, buildScopedDiff: record, buildReviewContext: record, recordResult: record } });
             assert.match(route?.reason || '', /obsolete transport instruction/u);
             assert.match(route?.reason || '', /record-review-result --check-only/u);
+            // The correction self-check opens the same review context as the original launch.
+            assert.ok(state.reviewOutputCorrectionHandoff?.originalReviewContextPath, 'the correction handoff keeps the launch-bound context');
+            assert.match(route?.reason || '', /record-review-result --check-only .*--review-context-path .*--review-output-path/u);
             assert.match(route?.reason || '', /record-review-output-correction-response/u);
             assert.match(route?.reason || '', /If your reviewer cannot be reached.*restart-review-cycle/su);
             const launchBytes = fs.readFileSync(fixture.launchArtifactPath);

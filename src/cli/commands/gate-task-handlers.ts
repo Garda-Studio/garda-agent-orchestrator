@@ -584,8 +584,7 @@ export async function handleFullSuiteValidation(gateArgv: string[]): Promise<voi
     const defs = {
         '--task-id': { key: 'taskId', type: 'string' },
         '--preflight-path': { key: 'preflightPath', type: 'string' },
-        '--repo-root': { key: 'repoRoot', type: 'string' },
-        '--recheck-recorded-failure': { key: 'recheckRecordedFailure', type: 'boolean' }
+        '--repo-root': { key: 'repoRoot', type: 'string' }
     };
     return runGateCliHandler(gateArgv, defs, runFullSuiteValidationCommand, {
         formatOutput: (result) => result.outputText,

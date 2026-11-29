@@ -544,17 +544,10 @@ describe('test selection at the test boundary', () => {
             narrowCommand: BASE_OPTIONS.testSelectionCommand, followUpCommand: 'materialize-follow-up',
             repairCommand: 'repair', widenScopeCommand: 'widen' });
         assert.equal(route!.nextGate, 'task-test-selection');
-        assert.match(route!.reason, /not attributed.*no per-test attribution is required.*reruns the failed command once as a recheck/u);
-        assert.deepEqual(route!.commands.slice(0, 2).map(item => item.command), [BASE_OPTIONS.testSelectionCommand, 'repair']);
+        assert.match(route!.reason, /not attributed.*no per-test attribution is required.*reruns the failed command once, and a pass needs no follow-up task/u);
+        assert.deepEqual(route!.commands.slice(0, 2).map(item => item.command), [BASE_OPTIONS.testSelectionCommand, 'materialize-follow-up']);
         assert.equal(resolveOutOfScopeFullSuiteRoute({ refs: [], followUpCommand: 'materialize-follow-up',
             repairCommand: 'repair', widenScopeCommand: 'widen' })!.nextGate, 'materialize-review-follow-up-tasks');
-        // A recorded failure is rechecked once through task test validation before any follow-up.
-        const recheck = resolveOutOfScopeFullSuiteRoute({ refs: [], followUpCommand: 'materialize-follow-up', recheckCommand: 'recheck',
-            recheckedCommand: projectCommand, repairCommand: 'repair', widenScopeCommand: 'widen' })!;
-        assert.equal(recheck.nextGate, 'full-suite-validation');
-        assert.deepEqual(recheck.commands.map(item => item.command), ['recheck']);
-        assert.ok(recheck.reason.includes(projectCommand));
-        assert.match(recheck.reason, /exactly once.*no follow-up task is created.*fresh evidence.*not a pass/u);
     });
 
     it('routes before-completion exclusions through the same executable selector', () => {

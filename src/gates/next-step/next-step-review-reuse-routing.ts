@@ -1,5 +1,5 @@
 import { buildBundleRelativePath } from '../../core/constants';
-import { quoteCommandValue } from '../../core/command-quoting';
+import { buildReviewerSelfCheckCommand, quoteCommandValue } from '../../core/command-quoting';
 import { REVIEW_REMEDIATION_IMPACT_ANALYSIS_TEMPLATE } from '../review-remediation/review-remediation-impact-template';
 import type {
     ReviewerResultRecoveryIdentityResolution
@@ -377,8 +377,7 @@ export function resolveFailedReviewRemediationRoute(
                 ` --attestation-source ${quoteCommandValue(handoff.correctionAttestationSource)} --repo-root "."`
             : null;
         const selfCheckCommand = handoff?.originalReviewOutputPath
-            ? `${prefix} gate record-review-result --check-only --task-id ${quoteCommandValue(options.taskId)}` +
-                ` --review-type ${quoteCommandValue(options.reviewType)}` +
+            ? buildReviewerSelfCheckCommand(prefix, options.taskId, options.reviewType, handoff.originalReviewContextPath ?? null) +
                 ` --review-output-path ${quoteCommandValue(handoff.originalReviewOutputPath)} --repo-root "."`
             : null;
         return {

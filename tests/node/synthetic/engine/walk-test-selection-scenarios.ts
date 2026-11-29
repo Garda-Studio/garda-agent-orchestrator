@@ -22,24 +22,27 @@ const TARGET = 'backend/application/src/test/java/example/StatusTest.java';
 const MODULE_COMMAND = `backend/mvnw${process.platform === 'win32' ? '.cmd' : ''} -f backend/pom.xml -pl application -am verify`;
 
 /**
- * Field cases of the 1.4.4 false out-of-scope follow-ups. A failure the task narrowed away from is rechecked once,
- * through the normal task test flow, before any follow-up: a pass resolves it, a fresh failure is materialized.
- * - stale (ExampleApp T-016): the run was refused before execution, so nothing is recorded and nothing is rechecked.
- * - own (OnlineSample T-029-F1): the task's own command failed, the agent narrowed and fixed it, the recheck passes.
- * - outside: a genuine unrelated failure fails again on recheck and becomes exactly one follow-up row.
+ * Field cases of the 1.4.4 false out-of-scope follow-ups. Before the materialize step creates a follow-up row for a
+ * failure the task narrowed away from, it reruns the recorded command once: a pass needs no row, anything else is a row.
+ * - stale (ExampleApp T-016): the run was refused before execution, so nothing is recorded and nothing reruns.
+ * - own (OnlineSample T-029-F1): the task's own command failed, the agent narrowed and fixed it, the rerun passes.
+ * - outside: a genuine unrelated failure fails again on the rerun and becomes exactly one follow-up row.
  * - superset (Opus H1): the own command failed, a second test changed, the superset is selected; no dead end.
- * - flaky: an unrelated test fails once and passes on recheck; no row, and the reports say so.
+ * - flaky: an unrelated test fails once and passes on the rerun; no row, and the reports say so.
+ * - docs-only: the genuine outside failure after the code change was reverted, so only documentation remains in scope;
+ *   the task still reaches DONE with one row and the materialize step runs once.
  */
-export function fieldTaskTestFailureScenario(kind: 'stale' | 'own' | 'outside' | 'superset' | 'flaky'): WalkScenario {
+export function fieldTaskTestFailureScenario(kind: 'stale' | 'own' | 'outside' | 'superset' | 'flaky' | 'docs-only'): WalkScenario {
     const target = 'tests/app.test.ts', outside = kind === 'flaky' ? 'tests/flaky.test.cjs' : 'tests/unrelated.test.cjs';
-    const added = 'tests/app-new.test.cjs', flakyFlag = '.git/flaky-outside-once';
+    const added = 'tests/app-new.test.cjs', flakyFlag = '.git/flaky-outside-once', docs = 'docs/guide.md';
+    const genuine = kind === 'outside' || kind === 'docs-only';
     const focused = `node --test ${target}`;
-    const project = kind === 'outside' || kind === 'flaky' ? `${focused} ${outside}` : focused;
+    const project = genuine || kind === 'flaky' ? `${focused} ${outside}` : focused;
     const narrowed = kind === 'superset' ? `node --test ${target} ${added}`
-        : kind === 'outside' || kind === 'flaky' ? focused : `node --test --test-reporter=tap ${target}`;
+        : genuine || kind === 'flaky' ? focused : `node --test --test-reporter=tap ${target}`;
     const red = 'test("changed regression", () => { throw new Error("task regression"); });';
     const ownFailure = kind === 'own' || kind === 'superset';
-    let failureSeen = false;
+    let failureSeen = false, scopeChanged = false;
     const timelineEvents = (root: string) => fs.readFileSync(path.join(root,
         'garda-agent-orchestrator/runtime/task-events/T-WALK.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line) as {
         event_type: string; outcome: string; details?: Record<string, unknown> });
@@ -47,25 +50,27 @@ export function fieldTaskTestFailureScenario(kind: 'stale' | 'own' | 'outside' |
         id: `field-r144-test-failure-${kind}`,
         disturbanceReason: {
             stale: 'ExampleApp T-016: a stale test selection is refused before execution and creates no follow-up.',
-            own: 'OnlineSample T-029-F1: the task’s own command fails, the agent narrows and fixes it, and the recheck passes.',
-            outside: 'A genuine unrelated test failure fails again on recheck and becomes one follow-up.',
+            own: 'OnlineSample T-029-F1: the task’s own command fails, the agent narrows and fixes it, and the rerun passes.',
+            outside: 'A genuine unrelated test failure fails again on the rerun and becomes one follow-up.',
             superset: 'Opus H1: the own command fails, a second test changes, and the superset selection must not dead-end.',
-            flaky: 'An unrelated test fails once and passes on recheck, so no follow-up is created.'
+            flaky: 'An unrelated test fails once and passes on the rerun, so no follow-up is created.',
+            'docs-only': 'Opus HIGH-1 A: the code change is reverted after narrowing, so only documentation remains in scope.'
         }[kind],
         fixture: { ...NODE_WALK_FIXTURE, projectTestCommand: project },
         get selectionTargets() { return kind === 'superset' && failureSeen ? [target, added] : [target]; },
         ...(kind === 'stale' ? {} : { reselectAfterFailure: true }),
         get testSelectionCommand() { return failureSeen ? narrowed : project; },
         fullSuitePlacement: 'after_compile_before_reviews',
-        edits: [{ path: target, append: ownFailure ? `\n${red}\n` : '// Task regression.\n' }],
-        expectedGates: ['task-test-selection', 'full-suite-validation', ...(kind === 'outside' ? ['materialize-review-follow-up-tasks'] : [])],
+        edits: [{ path: target, append: ownFailure ? `\n${red}\n` : '// Task regression.\n' },
+            ...(kind === 'docs-only' ? [{ path: docs, append: 'Task notes.\n' }] : [])],
+        expectedGates: ['task-test-selection', 'full-suite-validation', ...(kind === 'stale' ? [] : ['materialize-review-follow-up-tasks'])],
         expectedFailingGates: ['full-suite-validation'],
         expectedReviews: { test: 1 }, expectedModes: ['test:FULL'], enforceReviewExpectations: true,
-        ...(kind === 'outside' ? { expectedDoneGuidance: /Task completed with recorded out-of-scope failures: tests\/unrelated\.test\.cjs/u }
+        ...(genuine ? { expectedDoneGuidance: /Task completed with recorded out-of-scope failures: tests\/unrelated\.test\.cjs/u }
             : kind === 'stale' ? {} : { expectedDoneGuidance: /failed, then passed on recheck/u }),
         setup: root => {
-            failureSeen = false;
-            if (kind === 'outside') {
+            failureSeen = scopeChanged = false;
+            if (genuine) {
                 fs.writeFileSync(path.join(root, outside),
                     'require("node:test")("unrelated regression", () => { throw new Error("outside scope"); });\n');
             } else if (kind === 'flaky') {
@@ -85,6 +90,13 @@ export function fieldTaskTestFailureScenario(kind: 'stale' | 'own' | 'outside' |
         },
         prepare: async (root, steps) => {
             const last = steps.at(-1);
+            if (failureSeen && !scopeChanged && kind === 'docs-only' && last?.gate === 'task-test-selection' && last.exitCode === 0
+                && readRecordedOutOfScopeFailures(root, 'T-WALK').length) {
+                // The failure is recorded; now the code change is reverted and only documentation remains in scope.
+                assert.equal(runGit(root, ['checkout', '--', target]).status, 0);
+                scopeChanged = true;
+                return;
+            }
             if (failureSeen || last?.gate !== 'full-suite-validation' || !last.exitCode) return;
             const artifact = JSON.parse(fs.readFileSync(path.join(root,
                 'garda-agent-orchestrator/runtime/reviews/T-WALK-full-suite-validation.json'), 'utf8'));
@@ -109,27 +121,31 @@ export function fieldTaskTestFailureScenario(kind: 'stale' | 'own' | 'outside' |
             assert.ok(failureSeen, 'the first task test run must fail or be refused');
             const events = timelineEvents(root);
             const records = readRecordedOutOfScopeFailures(root, 'T-WALK');
-            const rechecks = events.filter(event => /^RECORDED_FAILURE_RECHECK_(?:PASSED|FAILED)$/u.test(event.event_type));
+            const materialized = events.filter(event => event.event_type === 'OUT_OF_SCOPE_FOLLOW_UP_MATERIALIZED');
+            const resolved = materialized.flatMap(event => Array.isArray(event.details?.resolved_on_recheck) ? event.details.resolved_on_recheck : []);
             const queue = fs.readFileSync(path.join(root, 'TASK.md'), 'utf8');
             const rows = (queue.match(/Resolve recorded out-of-scope test failures/gu) ?? []).length;
             if (kind === 'stale') {
                 assert.deepEqual(records, [], 'a refused run is not an executed failure');
-                assert.deepEqual(rechecks, [], 'nothing executed, so nothing is rechecked');
+                assert.deepEqual(materialized, [], 'nothing executed, so nothing reruns');
                 assert.equal(rows, 0);
                 return;
             }
+            if (kind === 'docs-only') assert.ok(scopeChanged, 'the scope change must happen after the failure is recorded');
             assert.deepEqual(records.map(record => [record.command, record.failing_tests]),
                 [[project, ownFailure ? [] : [outside]]], 'the executed failure the task narrowed away from is recorded');
-            assert.deepEqual(rechecks.map(event => [event.event_type, event.details?.recheck_outcome, event.details?.command,
-                event.details?.recorded_failure_event_sha256s]), [[kind === 'outside' ? 'RECORDED_FAILURE_RECHECK_FAILED' : 'RECORDED_FAILURE_RECHECK_PASSED',
-                kind === 'outside' ? 'FAILED' : 'PASSED', project, [records[0].failure_event_sha256]]], 'exactly one recheck of the recorded command');
+            assert.equal(result.steps.filter(step => step.gate === 'materialize-review-follow-up-tasks').length, 1,
+                'the materialize step runs once: no loop and no separate recheck step');
             assert.equal(events.filter(event => event.event_type === 'FULL_SUITE_VALIDATION_FAILED').length, 1,
-                'the recheck has its own events; the task test failure stays the only failed task run');
-            assert.equal(rows, kind === 'outside' ? 1 : 0);
-            if (kind === 'outside') {
-                assert.match(queue, /Failed again on recheck: Artifact: \S+recorded-failure-recheck-[0-9a-f]{16}\.json \(sha256 [0-9a-f]{64}\); Recheck event: [0-9a-f]{64}/u);
+                'the rerun writes no task test events; the task test failure stays the only failed task run');
+            assert.equal(rows, genuine ? 1 : 0);
+            if (genuine) {
+                assert.deepEqual(resolved, []);
+                assert.match(queue, /Resolve recorded out-of-scope test failures .*; Recheck: it exited 1/u);
                 return;
             }
+            assert.deepEqual(resolved, [{ failure_event_sha256: records[0].failure_event_sha256, command: project, exit_code: 0 }],
+                'exactly one rerun of the recorded command passed');
             const closeout = JSON.parse(fs.readFileSync(path.join(root, 'garda-agent-orchestrator/runtime/reviews/T-WALK-final-closeout.json'), 'utf8'));
             const report = formatFinalUserReport(closeout);
             assert.match(report, /failed, then passed on recheck \(failure event [0-9a-f]{64}; recheck event [0-9a-f]{64}\)/u, report);

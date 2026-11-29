@@ -6,7 +6,7 @@ import { readInvocationTextFile } from '../../core/invocation-file-observation';
 import { readPreflightRecordedFailureRecheck } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { resolvePendingCoherentScopeRoute } from './next-step-pending-coherent-scope';
 import { fullSuiteFailureExecuted, readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
-import { readRecordedFailureFollowUpState } from '../full-suite/recorded-out-of-scope-follow-ups';
+import { recordedOutOfScopeFollowUpViolations } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { resolveBaselineCheckRoute } from './next-step-baseline-check-route';
 import { getChangedTestPaths, getExcludedTestPaths, formatFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
 import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_SELECTION } from '../full-suite/task-full-suite-config';
@@ -5342,14 +5342,9 @@ export function resolveNextStepDecisionRoute(
         })();
     const recordedFailures = fullSuiteSelectionRequired && taskFullSuite.selection.status === 'current'
         ? readRecordedOutOfScopeFailures(repoRoot, taskId) : [];
-    const followUpState = recordedFailures.length && !selectionRouteOptions.testSelectionViolations.length
-        ? readRecordedFailureFollowUpState(repoRoot, taskId) : null;
-    // A recorded failure the task narrowed away from is rechecked once, after this task's own tests passed, and a
-    // follow-up is materialized only when that recheck fails again.
-    const pendingFailureRecheck = !!followUpState?.recheck && fullSuiteGatePassed;
-    const pendingFailureFollowUp = !!followUpState && !followUpState.recheck && followUpState.failed.length > 0;
+    const pendingFailureFollowUp = recordedFailures.length && !selectionRouteOptions.testSelectionViolations.length
+        && recordedOutOfScopeFollowUpViolations(repoRoot, taskId).length;
     const followUpCommand = `${cliPrefix} gate materialize-review-follow-up-tasks --task-id "${taskId}" --review-type recorded-out-of-scope --repo-root "."`;
-    const recheckCommand = `${cliPrefix} gate task-test-validation --task-id "${taskId}" --preflight-path "${preflightCommandPath}" --recheck-recorded-failure --repo-root "."`;
     // A failed project command (including old evidence without attribution) can be replaced by
     // a task selection. Once narrowed, a failure of the selected task tests needs normal repair.
     const broadFailure = failureArtifact?.status === 'FAILED' && fullSuiteCurrentArtifactMatchesCycleAndConfig
@@ -5358,9 +5353,9 @@ export function resolveNextStepDecisionRoute(
         && (failureArtifact.command === configuredTaskTestCommand
             || (!recordedFailures.length && (isBlockingOutOfScopeFullSuiteFailure(failureArtifact)
                 || failureArtifact.out_of_scope_failure_detected === true)));
-    const narrowedSelection = broadFailure && !pendingFailureFollowUp && !pendingFailureRecheck
+    const narrowedSelection = broadFailure && !pendingFailureFollowUp
         ? buildSelectionProposal(typeof failureArtifact?.command === 'string' ? failureArtifact.command : configuredTaskTestCommand) : null;
-    const outOfScopeFailure = pendingFailureFollowUp || pendingFailureRecheck || broadFailure
+    const outOfScopeFailure = pendingFailureFollowUp || broadFailure
         ? {
             refs: Array.isArray(failureArtifact?.out_of_scope_failure_refs)
                 ? failureArtifact.out_of_scope_failure_refs.map(String)
@@ -5369,7 +5364,6 @@ export function resolveNextStepDecisionRoute(
             ...(narrowedSelection ? { narrowCommand: narrowedSelection.command, narrowDeclaration: narrowedSelection.declaration,
                 narrowMappingRequired: narrowedSelection.mappingRequired } : {}),
             followUpCommand,
-            ...(pendingFailureRecheck ? { recheckCommand, recheckedCommand: followUpState!.recheck!.command } : {}),
             referenceCommand: configuredTaskTestCommand,
             failedCommand: typeof failureArtifact?.command === 'string' ? failureArtifact.command : undefined,
             ...(restoredOutOfScopeRepair ? { restoredRepairValidationCommand: fullSuiteCommand } : {}),

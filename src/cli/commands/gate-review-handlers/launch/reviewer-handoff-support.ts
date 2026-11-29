@@ -13,7 +13,7 @@ import {
     getSourceCliCommand,
     resolveBundleNameForTarget
 } from '../../../../core/constants';
-import { quoteCommandValue } from '../../../../core/command-quoting';
+import { buildReviewerSelfCheckCommand, quoteCommandValue } from '../../../../core/command-quoting';
 import {
     getProviderEntryById,
     normalizeProviderId
@@ -524,8 +524,8 @@ export function resolveReviewerDraftOutputPath(
 export function buildCopyPasteReviewerLaunchPrompt(options: ReviewerLaunchPromptOptions): string {
     // Both self-check modes must open the review context this launch is bound to,
     // including a context built with a non-default output path.
-    const selfCheck = `${buildReviewerHandoffCliPrefix(options.repoRoot)} gate record-review-result --check-only --task-id ${quoteRecordReviewResultCommandValue(options.taskId || '<task-id>')} --review-type ${quoteRecordReviewResultCommandValue(options.reviewType)}` +
-        ` --review-context-path ${quoteRecordReviewResultCommandValue(toRepoRelativeCommandPath(options.repoRoot, options.reviewContextPath))}`;
+    const selfCheck = buildReviewerSelfCheckCommand(buildReviewerHandoffCliPrefix(options.repoRoot), options.taskId || '<task-id>',
+        options.reviewType, toRepoRelativeCommandPath(options.repoRoot, options.reviewContextPath));
     const lines = [
         `You are the delegated ${options.reviewType} reviewer for this Garda task.`,
         buildReviewerCompletenessCheckNotice(options.executionProvider),

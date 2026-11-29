@@ -61,6 +61,7 @@ export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2)
     if (id === 'field-r144-test-failure-outside') return fieldTaskTestFailureScenario('outside');
     if (id === 'field-r144-test-failure-superset') return fieldTaskTestFailureScenario('superset');
     if (id === 'field-r144-test-failure-flaky') return fieldTaskTestFailureScenario('flaky');
+    if (id === 'field-r144-test-failure-docs-only') return fieldTaskTestFailureScenario('docs-only');
     if (id === 'field-r144-update-legacy-built-in-profile') return legacyBuiltInProfileUpdateFieldScenario();
     if (id === 'field-onlinesample-op050-case-source') return onlineSampleCaseSourceScenario();
     if (id === T437_STALE_BASELINE_FIELD_CASE_ID) return staleQualityBaselineSelectionScenario();

@@ -6,13 +6,13 @@
 
 - The navigator avoids rebuilding a legacy final report when post-DONE drift already blocks delivery. Plain-process benchmarks collect phase timings separately, and the CLI has deterministic loaded-file and subprocess budgets for startup and DONE.
 
-- Full-suite results whose command never started (a refusal before execution, or a runner that could not be resolved or launched) record `command_executed: false`, preserve any earlier failure evidence and create no follow-up or carried test obligation. A rejection after the run keeps its exit code and attribution and stays blocking.
-- Before a recorded out-of-scope failure becomes a follow-up task, `next-step` routes to one recheck of the recorded command through task test validation (`--recheck-recorded-failure`). A pass creates no row, and the final report and audit say the command failed, then passed on recheck. A fresh failure is materialized with the recheck evidence. A recheck that cannot run is not a pass.
+- Full-suite results whose command never started (a refusal before execution, or a runner that could not be resolved or launched) record `command_executed: false`, preserve any earlier failure evidence and create no follow-up or carried test obligation. A timeout retry that cannot start keeps the earlier attempt's executed outcome. A rejection after the run keeps its exit code and attribution and stays blocking.
+- Before it creates a follow-up row for a recorded out-of-scope failure, the materialize step reruns the recorded command once. A pass creates no row, and completion and the final report say the command failed, then passed on recheck. Any other result creates the row from the original evidence and adds the recheck result. Rerunning the step simply runs the command again.
 
 - Init and update fill in missing schema-2 remediation policies on built-in profiles. Doctor and status flag live profiles whose missing policy keeps remediation FULL-only. Existing task snapshots retain their original policy.
 
 - Delegated review launch prompts include the exact findings JSON template, including the current coverage ledger hash and the schema-defined review execution declaration.
-- Delegated reviewers must self-check their report before returning it. The read-only check accepts piped JSON when the draft path is unwritable, including after an authenticated launch completes. The printed check uses the review context bound to the launch and never creates files, including a canonical copy of a legacy context.
+- Delegated reviewers must self-check their report before returning it. The read-only check accepts piped JSON when the draft path is unwritable, including after an authenticated launch completes. The printed check, including the one in a correction handoff, uses the review context bound to the launch and never creates files, including a canonical copy of a legacy context.
 
 - Init and update apply pending path defaults and review capabilities after a terminal `TASK.md` row closes a readable active timeline. Open tasks and unknown task state still defer these changes.
 

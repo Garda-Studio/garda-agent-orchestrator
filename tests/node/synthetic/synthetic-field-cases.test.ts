@@ -133,6 +133,7 @@ test('field-r144-test-failure-own', () => checkFieldCase('field-r144-test-failur
 test('field-r144-test-failure-outside', () => checkFieldCase('field-r144-test-failure-outside'));
 test('field-r144-test-failure-superset', () => checkFieldCase('field-r144-test-failure-superset'));
 test('field-r144-test-failure-flaky', () => checkFieldCase('field-r144-test-failure-flaky'));
+test('field-r144-test-failure-docs-only', () => checkFieldCase('field-r144-test-failure-docs-only'));
 test('field-r144-update-legacy-built-in-profile', () => checkFieldCase('field-r144-update-legacy-built-in-profile'));
 
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {

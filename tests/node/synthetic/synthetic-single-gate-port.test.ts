@@ -476,17 +476,13 @@ test('field: a narrowed failure follow-up retains the real failing test file and
     args[args.indexOf('--task-test-command') + 1] = narrow;
     args[args.indexOf('--reason') + 1] = selectionReason;
     await run(root, args);
-    const recheck = await cli(root, ['gate', 'task-test-validation', '--task-id', TASK_ID, '--preflight-path',
-        `garda-agent-orchestrator/runtime/reviews/${TASK_ID}-preflight.json`, '--recheck-recorded-failure', '--repo-root', '.']);
-    assert.notEqual(recheck.exitCode, 0, recheck.text);
-    assert.match(recheck.text, /RECORDED_FAILURE_RECHECK_FAILED/u, recheck.text);
     await run(root, ['gate', 'materialize-review-follow-up-tasks', '--task-id', TASK_ID,
         '--review-type', 'recorded-out-of-scope']);
     const [failure] = readRecordedOutOfScopeFailures(root, TASK_ID);
     assert.deepEqual(failure.failing_tests, [outside]);
     assert.deepEqual(failure.artifact.out_of_scope_failed_tests, [{ file: outside, name: 'reports navigator mode failure' }]);
     assert.match(fs.readFileSync(path.join(root, 'TASK.md'), 'utf8'),
-        /Failing tests: tests\/unrelated\.test\.cjs#reports navigator mode failure; Failed again on recheck: .*Recheck test names: tests\/unrelated\.test\.cjs#reports navigator mode failure/u);
+        /Failing tests: tests\/unrelated\.test\.cjs#reports navigator mode failure/u);
 });
 
 test('field: pending scope with lost or unbound classification evidence states an executable operator reset', async t => {
