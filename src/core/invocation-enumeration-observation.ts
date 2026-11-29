@@ -3,17 +3,16 @@ import * as path from 'node:path';
 import { cloneFrozenJson } from './immutable-json';
 import { readInvocationPathObservation } from './invocation-file-observation';
 import { createInvocationReadMemoKey, memoizeInvocationRead, registerInvocationDependency } from './invocation-read-observation';
-import { observeDerivationInput, fingerprintObservationData, markDerivationNonCacheable } from './derivation-observation-recorder';
+import { withDerivationIoPermit, fingerprintObservationData } from './derivation-observation-recorder';
 import { countNextStepWork, describeProcessInputs } from './next-step-measurement';
 
 export interface InvocationNameFilter { prefix?: string; suffix?: string; sort?: boolean; }
 const ENUMERATIONS = createInvocationReadMemoKey<readonly string[]>('filtered-directory-enumerations');
 
-/** Exactly this name filter is replayable; arbitrary predicate closures are intentionally unsupported. */
+/** Only data-only name filters have a comparable final enumeration. */
 export function readInvocationFilteredDirectoryNames(directory: string, filter: InvocationNameFilter = {}): string[] {
     const described = describeProcessInputs(filter, kind => countNextStepWork('visit:enumeration_filter_' + kind));
     if (described.opaque) {
-        markDerivationNonCacheable('opaque-enumeration-filter');
         throw new Error('Recorded directory filters require data-only parameters.');
     }
     const options = cloneFrozenJson(filter);
@@ -36,7 +35,7 @@ export function readInvocationFilteredDirectoryNames(directory: string, filter: 
         return Object.freeze(names);
     };
     const names = memoizeInvocationRead(ENUMERATIONS, fingerprintObservationData(input), () => {
-        const original = observeDerivationInput('directory-enumeration', 1, input, read, fingerprintObservationData);
+        const original = withDerivationIoPermit(read);
         const expected = fingerprintObservationData(original);
         registerInvocationDependency(original, () => {
             if (fingerprintObservationData(read()) !== expected) throw new Error('Invocation filtered directory enumeration changed: ' + absolute);

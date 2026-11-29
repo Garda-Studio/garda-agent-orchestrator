@@ -33,20 +33,33 @@ function installLoadedSourceReceipts(): void {
     }
     if (!supportedStartup || Object.prototype.hasOwnProperty.call(globalThis, slot)) return;
     // Do not accept an arbitrary preinstalled _compile closure merely because its text is hashable.
-    // A fixed pristine child binds the same executable/runtime's native loader functions; no env is serialized.
-    const nativeLoaderScript = "const M=require('node:module'),C=require('node:crypto');const f=[M.prototype._compile,M.prototype.load,M._load,M._resolveFilename,M._extensions['.js'],M._extensions['.json']];process.stdout.write(JSON.stringify([process.versions,C.createHash('sha256').update(f.map(x=>Function.prototype.toString.call(x)).join('\\0')).digest('hex')]));";
-    const pristine = spawnSync(process.execPath, ['-e', nativeLoaderScript],
-        { encoding: 'utf8', timeout: 10000, maxBuffer: 65536, windowsHide: true });
-    if (pristine.error || pristine.status !== 0) return;
-    let expectedLoader: unknown;
-    try { expectedLoader = JSON.parse(pristine.stdout); } catch { return; }
-    if (!Array.isArray(expectedLoader) || expectedLoader.length !== 2
-        || JSON.stringify(expectedLoader[0]) !== JSON.stringify(process.versions)) return;
     const nativeModule = Module as unknown as { _load: LoaderFunction; _resolveFilename: LoaderFunction; _extensions: Record<string, LoaderFunction> };
     const actualLoader = createHash('sha256').update([previous, prototype.load, nativeModule._load,
         nativeModule._resolveFilename, nativeModule._extensions['.js'], nativeModule._extensions['.json']]
         .map(fn => Function.prototype.toString.call(fn)).join('\0')).digest('hex');
-    if (actualLoader !== expectedLoader[1]) return;
+    // Bind the verifier's primitives at the same early startup boundary as the loader.
+    const spawnPristine = spawnSync;
+    const { parse, stringify } = JSON;
+    const versions = stringify(process.versions);
+    const executable = process.execPath;
+    let pristineLoader: boolean | undefined;
+    function hasPristineLoader(): boolean {
+        if (pristineLoader !== undefined) return pristineLoader;
+        pristineLoader = false;
+        // The launcher observes sources immediately. Authenticate the original loader only
+        // when a consumer asks for a receipt, using the same fixed pristine child.
+        if (process.env.NODE_OPTIONS) return false;
+        const nativeLoaderScript = "const M=require('node:module'),C=require('node:crypto');const f=[M.prototype._compile,M.prototype.load,M._load,M._resolveFilename,M._extensions['.js'],M._extensions['.json']];process.stdout.write(JSON.stringify([process.versions,C.createHash('sha256').update(f.map(x=>Function.prototype.toString.call(x)).join('\\0')).digest('hex')]));";
+        try {
+            const pristine = spawnPristine(executable, ['-e', nativeLoaderScript],
+                { encoding: 'utf8', timeout: 10000, maxBuffer: 65536, windowsHide: true });
+            if (pristine.error || pristine.status !== 0) return false;
+            const expectedLoader: unknown = parse(pristine.stdout);
+            pristineLoader = Array.isArray(expectedLoader) && expectedLoader.length === 2
+                && stringify(expectedLoader[0]) === versions && expectedLoader[1] === actualLoader;
+        } catch { /* Receipts stay unavailable. */ }
+        return pristineLoader;
+    }
     // Bind both the actual executing installer (including admission logic) and its current bytes.
     // No self-read is claimed as proof of what Node compiled before this module began executing.
     let sha256: string;
@@ -77,7 +90,8 @@ function installLoadedSourceReceipts(): void {
     }
     prototype._compile = compile;
     nativeModule._extensions['.json'] = loadJson;
-    Object.defineProperty(globalThis, slot, { value: Object.freeze({ version: 1, read, file: __filename, sha256,
+    Object.defineProperty(globalThis, slot, { value: Object.freeze({ version: 1,
+        get read() { return hasPristineLoader() ? read : undefined; }, file: __filename, sha256,
         issuer: createHash('sha256').update(Function.prototype.toString.call(installLoadedSourceReceipts)
             + Function.prototype.toString.call(previous)).digest('hex') }),
         configurable: false, writable: false, enumerable: false });

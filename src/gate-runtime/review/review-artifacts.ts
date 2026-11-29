@@ -1,6 +1,7 @@
 import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead, registerInvocationDependency } from '../../core/invocation-read-observation';
 import { countNextStepWork } from '../../core/next-step-measurement';
 import { invocationExpectedStatMatches, readInvocationFileContent, readInvocationFileContentWithObservation } from '../../core/invocation-file-observation';
+import { readObservedNativeRealpath } from '../../core/paths';
 import { createHash } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as fs from 'node:fs';
@@ -628,13 +629,15 @@ function reviewArtifactPathLookupIsMissing(error: unknown): boolean {
     return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
-function resolveReviewArtifactCanonicalCandidatePath(filePath: string): string {
+function resolveReviewArtifactCanonicalCandidatePath(
+    filePath: string, realpath: (file: string) => string = fs.realpathSync.native
+): string {
     const resolvedPath = path.resolve(filePath);
     const missingSegments: string[] = [];
     let existingAncestor = resolvedPath;
     while (true) {
         try {
-            return path.resolve(fs.realpathSync.native(existingAncestor), ...missingSegments);
+            return path.resolve(realpath(existingAncestor), ...missingSegments);
         } catch (error: unknown) {
             if (!reviewArtifactPathLookupIsMissing(error)) {
                 return resolvedPath;
@@ -777,7 +780,7 @@ export function withReviewArtifactReadSnapshot<T>(
     options: ReviewArtifactLockOptions = {}
 ): T {
     const rootPath = path.resolve(reviewsDir);
-    const realRootPath = resolveReviewArtifactCanonicalCandidatePath(rootPath);
+    const realRootPath = resolveReviewArtifactCanonicalCandidatePath(rootPath, readObservedNativeRealpath);
     const snapshotKey = normalizeReviewArtifactReadSnapshotKey(realRootPath);
     const existing = inProcessReviewArtifactReadSnapshots.get(snapshotKey);
     if (existing) {
@@ -876,13 +879,14 @@ function invalidateReviewArtifactReadSnapshotRoute(lexicalRootKey: string): void
 
 function refreshReviewArtifactReadSnapshotRoute(
     lexicalRootKey: string,
-    route: ReviewArtifactReadSnapshotRoute
+    route: ReviewArtifactReadSnapshotRoute,
+    realpath?: (file: string) => string
 ): void {
     if (route.invalid) {
         return;
     }
     const currentCanonicalRootKey = normalizeReviewArtifactReadSnapshotKey(
-        resolveReviewArtifactCanonicalCandidatePath(route.lexicalRootPath)
+        resolveReviewArtifactCanonicalCandidatePath(route.lexicalRootPath, realpath)
     );
     if (currentCanonicalRootKey !== route.canonicalRootKey) {
         route.invalid = true;
@@ -892,7 +896,7 @@ function refreshReviewArtifactReadSnapshotRoute(
 
 function findReviewArtifactReadSnapshot(filePath: string): ReviewArtifactReadSnapshotMatch | null {
     const resolvedPath = path.resolve(filePath);
-    const canonicalPath = resolveReviewArtifactCanonicalCandidatePath(resolvedPath);
+    const canonicalPath = resolveReviewArtifactCanonicalCandidatePath(resolvedPath, readObservedNativeRealpath);
     const lexicalCandidatePath = normalizeReviewArtifactReadSnapshotKey(resolvedPath);
     const canonicalCandidatePath = normalizeReviewArtifactReadSnapshotKey(canonicalPath);
     let bestCanonicalMatch: ReviewArtifactReadSnapshotState | null = null;
@@ -907,7 +911,7 @@ function findReviewArtifactReadSnapshot(filePath: string): ReviewArtifactReadSna
             if (!isPathInsideReviewArtifactSnapshot(lexicalCandidatePath, lexicalRootKey)) {
                 continue;
             }
-            refreshReviewArtifactReadSnapshotRoute(lexicalRootKey, route);
+            refreshReviewArtifactReadSnapshotRoute(lexicalRootKey, route, readObservedNativeRealpath);
             const relativePath = path.relative(route.lexicalRootPath, resolvedPath);
             const routeCacheKey = normalizeReviewArtifactReadSnapshotKey(
                 path.resolve(route.canonicalRootPath, relativePath)
@@ -948,7 +952,7 @@ function findReviewArtifactReadSnapshot(filePath: string): ReviewArtifactReadSna
         return bestLexicalMatch;
     }
     const lexicalRootPath = resolveLexicalRootForCanonicalMatch(resolvedPath);
-    const canonicalLexicalRootPath = resolveReviewArtifactCanonicalCandidatePath(lexicalRootPath);
+    const canonicalLexicalRootPath = resolveReviewArtifactCanonicalCandidatePath(lexicalRootPath, readObservedNativeRealpath);
     registerReviewArtifactReadSnapshotRoute(
         bestCanonicalMatch,
         lexicalRootPath,
@@ -1268,6 +1272,18 @@ export function readReviewArtifactFileSha256(filePath: string): string | null {
 }
 
 export function readReviewArtifactJsonSnapshot(filePath: string): ReviewArtifactJsonReadSnapshot {
+    const snapshot = readReviewArtifactParsedSnapshot(filePath);
+    return { ...snapshot, value: snapshot.valid ? cloneFrozenReviewArtifactJson(snapshot.value) : null };
+}
+
+/** Internal navigation readers can share the immutable projection of already checked bytes. */
+export function readObservedReviewArtifactJsonSnapshot(filePath: string): ReviewArtifactJsonReadSnapshot {
+    return isInvocationReadObservationActive()
+        ? readReviewArtifactParsedSnapshot(filePath)
+        : readReviewArtifactJsonSnapshot(filePath);
+}
+
+function readReviewArtifactParsedSnapshot(filePath: string): ReviewArtifactJsonReadSnapshot {
     const fileSnapshot = readReviewArtifactCanonicalSnapshot(filePath);
     if (!fileSnapshot.active || !fileSnapshot.valid || !fileSnapshot.content) {
         return {
@@ -1282,13 +1298,14 @@ export function readReviewArtifactJsonSnapshot(filePath: string): ReviewArtifact
         countNextStepWork('artifact_json_parse:' + filePath);
         try {
             parsed = { valid: true, value: freezeReviewArtifactJson(JSON.parse(fileSnapshot.content.toString('utf8')) as unknown) };
+            if (parsed.value !== null && typeof parsed.value === 'object') frozenReviewArtifactProjections.add(parsed.value);
         } catch {
             parsed = { valid: false, value: null };
         }
         parsedReviewArtifactPayloads.set(fileSnapshot.content, parsed);
     }
     return { active: true, sha256: fileSnapshot.sha256, valid: parsed.valid,
-        value: parsed.valid ? cloneFrozenReviewArtifactJson(parsed.value) : null };
+        value: parsed.value };
 }
 
 export function readReviewArtifactJsonFile(filePath: string): unknown {

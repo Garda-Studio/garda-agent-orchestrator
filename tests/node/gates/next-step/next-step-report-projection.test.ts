@@ -150,6 +150,13 @@ test('Q7 real active, required-review, DONE and drift routes preserve complete n
             assert.equal(done.result.status, 'DONE', 'formerly accepted valid materialized report stays accepted without ledger');
             assert.ok((done.work['report_projection:closeout'] || 0) > 0, 'exact-match fallback is preserved, not silently waived');
             assert.equal(done.work.terminal_legacy_without_materialized_result || 0, 0);
+            const edited = retained.find(entry => entry.file === path.join(fixture.repoRoot, fixture.files[0]))!;
+            fs.appendFileSync(edited.file, '\nexport const legacyReportDrift = true;\n');
+            const drift = assertEquivalent(fixture);
+            assert.equal(drift.result.next_gate, 'post-done-drift');
+            assert.equal(drift.result.final_report, null);
+            assertNoReportHistory(drift.work);
+            fs.writeFileSync(edited.file, edited.bytes);
             const originalCloseout = fs.readFileSync(file.json, 'utf8');
             const tamperedCloseout = { ...JSON.parse(originalCloseout), q7_tampered_report: true };
             fs.writeFileSync(file.json, JSON.stringify(tamperedCloseout, null, 2) + '\n');

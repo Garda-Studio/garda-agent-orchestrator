@@ -9,7 +9,7 @@ import { collectGitChangeClassificationSnapshot } from '../../../src/core/git-ch
 import { tryReadSmallInvocationGitBatch, withInvocationGitReadObservation } from '../../../src/core/invocation-git-observation';
 import { withInvocationReadObservation } from '../../../src/core/invocation-read-observation';
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../src/core/next-step-measurement';
-import { captureInvocationMemoTrace, installDerivationIoGuard, replayDerivationObservations } from '../../../src/core/derivation-observation-recorder';
+import { withClosedDerivationIoGuard } from '../../../src/core/derivation-observation-recorder';
 
 function fixture(t: TestContext, content = 'before\n'): string {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-small-blob-'));
@@ -98,18 +98,13 @@ test('incomplete optional Git content is discarded before the original checked r
     } finally { native.execFileSync = original; }
 });
 
-test('accepted and declined small Git probes remain recorded and replayable without native guard exceptions', t => {
-    installDerivationIoGuard();
+test('accepted and declined small Git probes work inside the native I/O guard', t => {
     for (const [content, accepted] of [['small\n', true], ['x'.repeat(2 * 1024 * 1024), false]] as const) {
         const root = fixture(t, content);
         const objectId = runGit(root, ['ls-files', '--stage']).split(/\s/u)[1];
         withInvocationGitReadObservation(() => withInvocationReadObservation(() => {
-            const captured = captureInvocationMemoTrace(() => tryReadSmallInvocationGitBatch(root, [objectId], 5000, () => true));
-            assert.equal(captured.outcome.returned, true);
-            if (captured.outcome.returned) assert.equal(Buffer.isBuffer(captured.outcome.value), accepted);
-            assert.deepEqual(captured.trace.nonCacheableReasons, []);
-            assert.equal(captured.trace.observations.length, 1);
-            assert.equal(replayDerivationObservations(captured.trace), true);
+            const result = withClosedDerivationIoGuard(() => tryReadSmallInvocationGitBatch(root, [objectId], 5000, () => true));
+            assert.equal(Buffer.isBuffer(result), accepted);
         }));
     }
 });

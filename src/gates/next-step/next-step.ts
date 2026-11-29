@@ -257,7 +257,7 @@ import {
     buildForcedSourceCheckoutRuntimeBuildCommand,
     detectSourceCheckoutRuntimeStaleness,
     type SourceCheckoutRuntimeStalenessResult
-} from '../../validators';
+} from '../../validators/workspace-layout';
 import {
     buildDefaultReviewScratchCommandPath
 } from '../review/review-scratch-paths';
@@ -4054,7 +4054,8 @@ export function resolveNextStepDecisionRoute(
                 && summary.point_in_time_snapshot.stale_reason === 'owner_dead';
             const taskAuditCommand = `${cliPrefix} gate task-audit-summary --task-id "${taskId}" --repo-root "."`;
             const finalReport = groupedCloseoutPending || repairInterruptedGroupedCloseout ? null
-                : readReadyFinalReportSummary(repoRoot, reviewsRoot, taskId, summary, eventsRoot, groupedCompletion?.eventSha256);
+                : readReadyFinalReportSummary(repoRoot, reviewsRoot, taskId, summary, eventsRoot, groupedCompletion?.eventSha256,
+                    postDoneDrift.blocked);
             completedCloseoutDecisionRoute = groupedCloseoutPending && summary.status !== 'PASS'
                 ? resolveGroupedFollowUpAuditBlockedRoute(summary.final_report_contract.blocker) : repairInterruptedGroupedCloseout ? {
                 status: 'READY', nextGate: 'task-audit-summary', title: 'Resume the interrupted grouped final audit.',

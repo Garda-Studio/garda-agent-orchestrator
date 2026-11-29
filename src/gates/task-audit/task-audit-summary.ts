@@ -46,7 +46,7 @@ import {
 } from '../../core/review-execution-policy';
 import { resolveCompiledReviewDependencyGraphFromPreflight } from '../../core/review-dependency-graph';
 import { normalizeReviewCycleGuardConfig } from '../../core/review-cycle-guard';
-import { getTaskCycleStatusSnapshot, readTaskCommitGuard, type TaskCycleStatusSnapshot } from '../../validators';
+import { getTaskCycleStatusSnapshot, readTaskCommitGuard, type TaskCycleStatusSnapshot } from '../../validators/status';
 import {
     buildUnavailableRequiredReviewTrustSummary,
     type EvidenceArtifact,
@@ -91,8 +91,7 @@ import {
     type WorkspaceSnapshotRequest
 } from '../workspace/workspace-snapshot-cache';
 import { getTaskOwnedPreflightScopeFromPreflight } from '../workspace/dirty-worktree-protection';
-import { getNoOpEvidence } from '../task-mode';
-import { getCurrentNoOpEventSha256 } from '../task-mode/no-op';
+import { getCurrentNoOpEventSha256, getNoOpEvidence } from '../task-mode/no-op';
 import { getTaskModeEvidence } from '../task-mode/task-mode-evidence';
 import {
     collectEvidenceArtifacts,

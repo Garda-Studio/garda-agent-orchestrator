@@ -30,6 +30,7 @@ test('next-step benchmark validates inputs and reports stable process timings', 
         "const counterPath = path.join(__dirname, '..', 'counter.txt');",
         "const count = (Number(fs.existsSync(counterPath) ? fs.readFileSync(counterPath, 'utf8') : 0) + 1);",
         "fs.writeFileSync(counterPath, String(count));",
+        "fs.appendFileSync(path.join(__dirname, '..', 'timing.txt'), (process.env.GARDA_NEXT_STEP_TIMING || 'plain') + '\\n');",
         "if (process.env.BENCHMARK_FAIL_CHILD === '1' && count === 2) {",
         "    const output = process.env.BENCHMARK_FAIL_STDOUT_ONLY === '1' ? process.stdout : process.stderr;",
         "    output.write('synthetic next-step failure\\n');",
@@ -47,6 +48,7 @@ test('next-step benchmark validates inputs and reports stable process timings', 
             encoding: 'utf8',
             env: {
                 ...process.env,
+                GARDA_NEXT_STEP_TIMING: '1',
                 BENCHMARK_CHANGE_OUTPUT: changeOutput ? '1' : '0',
                 BENCHMARK_FAIL_CHILD: failChild ? '1' : '0',
                 BENCHMARK_FAIL_STDOUT_ONLY: stdoutOnly ? '1' : '0'
@@ -78,7 +80,9 @@ test('next-step benchmark validates inputs and reports stable process timings', 
     assert.equal(report.output_equivalent, true);
     assert.equal(report.normalized_output_sha256, createHash('sha256')
         .update(JSON.stringify({ next_gate: 'stable', marker: 'same' })).digest('hex'));
-    assert.equal(fs.readFileSync(counterPath, 'utf8'), '6');
+    assert.equal(fs.readFileSync(counterPath, 'utf8'), '7');
+    assert.deepEqual(fs.readFileSync(path.join(fixtureRoot, 'timing.txt'), 'utf8').trimEnd().split('\n'),
+        [...Array<string>(6).fill('plain'), '1']);
 
     fs.writeFileSync(counterPath, '0');
     const changed = run('6', true);
@@ -122,7 +126,7 @@ test('next-step benchmark accepts the real CLI output contract', { timeout: real
         output_equivalent: boolean;
     };
     const measured = JSON.parse(run.stdout) as { phase_samples: Array<{ phases_ms: Record<string, number>; work: Record<string, number> }> };
-    assert.equal(measured.phase_samples.length, 6);
+    assert.equal(measured.phase_samples.length, 1);
     for (const sample of measured.phase_samples) {
         assert.ok(sample.phases_ms.total >= 0);
         assert.equal(sample.work.audit, 1);

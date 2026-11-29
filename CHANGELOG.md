@@ -2,6 +2,10 @@
 
 ## 1.4.4
 
+- `next-step` defers the pristine loader check until it needs source receipts and loads advisory update and gate help dependencies on demand. Read-only navigation shares review artifact paths and immutable checked JSON within the invocation, with native final freshness checks.
+
+- The navigator avoids rebuilding a legacy final report when post-DONE drift already blocks delivery. Plain-process benchmarks collect phase timings separately, and the CLI has deterministic loaded-file and subprocess budgets for startup and DONE.
+
 - Full-suite refusals before execution preserve any earlier failure evidence they would replace and create no follow-up or carried test obligation. Commands targeting only the task's own test files must pass before closeout. Opaque and mixed failures remain eligible for follow-up.
 
 - Init and update fill in missing schema-2 remediation policies on built-in profiles. Doctor and status flag live profiles whose missing policy keeps remediation FULL-only. Existing task snapshots retain their original policy.

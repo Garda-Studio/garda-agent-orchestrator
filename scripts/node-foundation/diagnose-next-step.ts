@@ -8,12 +8,12 @@ const MARKER = 'GARDA_NEXT_STEP_TIMING ';
 const MAX_DIAGNOSTIC_BYTES = 64 * 1024 * 1024;
 export interface DiagnosticOptions {
     repoRoot: string; taskId: string; outputDir: string; launcher?: string;
-    label?: string; repeat?: number; timeoutMs?: number; cpuProfile?: boolean;
+    label?: string; repeat?: number; timeoutMs?: number; cpuProfile?: boolean; plain?: boolean;
 }
 export interface DiagnosticRecord {
     schema_version: 1; record_id: string; index: number; task_id: string; label: string; started_utc: string;
     command: string[]; cwd: string; node_version: string; node_executable: string; node_platform: string; node_arch: string; node_options_present: boolean;
-    cpu_profile: boolean; wall_ms: number; core_ms: number | null; outside_core_ms: number | null;
+    cpu_profile: boolean; plain?: boolean; wall_ms: number; core_ms: number | null; outside_core_ms: number | null;
     native_exit_code: number | null; signal: string | null; process_error: string | null; timed_out: boolean;
     next_gate: string | null; status: string | null; review_lane: string | null;
     timing: Record<string, unknown> | null; issues: string[];
@@ -80,6 +80,7 @@ export function parseTiming(text: string): { timing: Record<string, unknown> | n
 function writeJson(file: string, value: unknown): void { fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' }); }
 
 export function runDiagnostics(options: DiagnosticOptions): { runDir: string; records: DiagnosticRecord[]; exitCode: number } {
+    if (options.plain && options.cpuProfile) throw new Error('Plain diagnostics cannot include a CPU profile.');
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(options.taskId)) throw new Error('Invalid task ID.');
     const repeat = boundedInteger(options.repeat ?? 1, 100, 'repeat');
     const timeout = boundedInteger(options.timeoutMs ?? 120_000, 3_600_000, 'timeout-ms');
@@ -112,7 +113,9 @@ export function runDiagnostics(options: DiagnosticOptions): { runDir: string; re
         const startedUtc = new Date().toISOString(), started = performance.now();
         let child: ReturnType<typeof spawnSync>;
         let wall: number;
-        const childEnvironment = { ...process.env, GARDA_NEXT_STEP_TIMING: '1' };
+        const childEnvironment = { ...process.env };
+        if (options.plain) delete childEnvironment.GARDA_NEXT_STEP_TIMING;
+        else childEnvironment.GARDA_NEXT_STEP_TIMING = '1';
         try {
             child = spawnSync(process.execPath, args, { cwd: repoRoot, shell: false, windowsHide: true,
                 env: childEnvironment, stdio: ['ignore', out, err], timeout, killSignal: 'SIGKILL' });
@@ -122,10 +125,12 @@ export function runDiagnostics(options: DiagnosticOptions): { runDir: string; re
         if (JSON.stringify(runtimeBefore) !== JSON.stringify(runtimeAfter)) issues.push('runtime_descriptor_changed');
         let timing: Record<string, unknown> | null = null, nextGate: string | null = null;
         let status: string | null = null, reviewLane: string | null = null, stateSha256: string | null = null;
-        try {
-            const parsed = parseTiming(readDiagnosticText(stderrFile)); timing = parsed.timing;
-            if (parsed.issue) issues.push(parsed.issue);
-        } catch { issues.push('stderr_unparseable_raw_retained'); }
+        if (!options.plain) {
+            try {
+                const parsed = parseTiming(readDiagnosticText(stderrFile)); timing = parsed.timing;
+                if (parsed.issue) issues.push(parsed.issue);
+            } catch { issues.push('stderr_unparseable_raw_retained'); }
+        }
         try {
             const result: unknown = JSON.parse(readDiagnosticText(stdoutFile));
             if (!record(result) || result.task_id !== options.taskId || typeof result.status !== 'string'
@@ -148,7 +153,7 @@ export function runDiagnostics(options: DiagnosticOptions): { runDir: string; re
             label: options.label ?? '', started_utc: startedUtc, command: [process.execPath, ...args], cwd: repoRoot,
             node_version: process.version, node_executable: fs.realpathSync.native(process.execPath), node_platform: process.platform,
             node_arch: process.arch, node_options_present: !!process.env.NODE_OPTIONS,
-            cpu_profile: !!profile, wall_ms: wall, core_ms: core, outside_core_ms: core === null ? null : wall - core,
+            cpu_profile: !!profile, plain: !!options.plain, wall_ms: wall, core_ms: core, outside_core_ms: core === null ? null : wall - core,
             native_exit_code: child.status, signal: child.signal, process_error: child.error?.message ?? null,
             timed_out: (child.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT',
             next_gate: nextGate, status, review_lane: reviewLane, timing, issues,
@@ -175,7 +180,8 @@ function sampleIssues(sample: DiagnosticRecord): string[] {
     const issues = [...sample.issues];
     if (sample.native_exit_code !== 0) issues.push('native_command_failed');
     if (sample.signal || sample.process_error || sample.timed_out) issues.push('incomplete_process');
-    if (sample.core_ms === null) issues.push('missing_core');
+    if (sample.core_ms === null && !sample.plain) issues.push('missing_core');
+    if (sample.plain && (sample.core_ms !== null || sample.cpu_profile)) issues.push('plain_sample_has_instrumentation');
     if (!Number.isFinite(sample.wall_ms) || sample.wall_ms < 0
         || sample.core_ms !== null && (!Number.isFinite(sample.core_ms) || sample.core_ms < 0)) issues.push('invalid_durations');
     if (sample.core_ms !== null && sample.core_ms > sample.wall_ms) issues.push('core_exceeds_process_wall');
@@ -193,7 +199,7 @@ export function summarizeDiagnostics(samples: DiagnosticRecord[]) {
         if (rejected.includes(sample)) continue;
         const key = JSON.stringify([sample.cwd, sample.task_id, sample.label, sample.next_gate, sample.status,
             sample.review_lane, sample.runtime_descriptor_sha256, sample.node_version, sample.node_executable, sample.node_platform, sample.node_arch, sample.cpu_profile,
-            sample.environment_sha256, sample.runner_sha256, sample.navigator_state_sha256]);
+            sample.environment_sha256, sample.runner_sha256, sample.navigator_state_sha256, !!sample.plain]);
         const group = groups.get(key) ?? []; group.push(sample); groups.set(key, group);
     }
     return { schema_version: 1, recorded_count: samples.length, duplicate_count: suppliedCount - samples.length, rejected_count: rejected.length,
@@ -204,7 +210,7 @@ export function summarizeDiagnostics(samples: DiagnosticRecord[]) {
             repo_root: group[0].cwd, node_version: group[0].node_version, node_executable: group[0].node_executable,
             node_platform: group[0].node_platform, node_arch: group[0].node_arch, navigator_state_sha256: group[0].navigator_state_sha256,
             first_wall_ms: group[0].wall_ms, wall: statistics(group.map(sample => sample.wall_ms)),
-            core: statistics(group.map(sample => sample.core_ms!)) })) };
+            core: group[0].plain ? null : statistics(group.map(sample => sample.core_ms!)) })) };
 }
 
 export function createDiagnosticSession(options: Omit<DiagnosticOptions, 'taskId'>): string {
@@ -248,6 +254,7 @@ export function readDiagnosticRecords(input: string): DiagnosticRecord[] {
                 || typeof value.wall_ms !== 'number' || !Number.isFinite(value.wall_ms) || value.wall_ms < 0
                 || !(value.core_ms === null || typeof value.core_ms === 'number' && Number.isFinite(value.core_ms) && value.core_ms >= 0)
                 || typeof value.cpu_profile !== 'boolean' || typeof value.task_id !== 'string'
+                || value.plain !== undefined && typeof value.plain !== 'boolean'
                 || typeof value.cwd !== 'string' || typeof value.runtime_descriptor_sha256 !== 'string'
                 || typeof value.timed_out !== 'boolean' || !['signal', 'process_error', 'status', 'next_gate', 'review_lane'].every(key => value[key] === null || typeof value[key] === 'string')
                 || !(value.native_exit_code === null || typeof value.native_exit_code === 'number' && Number.isSafeInteger(value.native_exit_code) && value.native_exit_code >= 0)
@@ -273,21 +280,22 @@ export function diagnosticMain(args: string[]): number {
     }
     const sessionMode = args[0] === 'init-session';
     if (sessionMode) args = args.slice(1);
-    const values = new Map<string, string>(); let cpuProfile = false;
+    const values = new Map<string, string>(); let cpuProfile = false, plain = false;
     if (args.includes('--help')) {
-        console.log('Developer-only: [init-session] --repo-root PATH [--task-id ID] --output-dir OUTSIDE_REPO [--launcher FILE] [--label TEXT] [--repeat 1..100] [--timeout-ms N] [--cpu-profile]\nRead retained logs: summarize --input SESSION_OR_RUN [--input OTHER]');
+        console.log('Developer-only: [init-session] --repo-root PATH [--task-id ID] --output-dir OUTSIDE_REPO [--launcher FILE] [--label TEXT] [--repeat 1..100] [--timeout-ms N] [--cpu-profile | --plain]\nRead retained logs: summarize --input SESSION_OR_RUN [--input OTHER]');
         return 0;
     }
     for (let i = 0; i < args.length; i++) {
         const name = args[i];
         if (name === '--cpu-profile' && !cpuProfile) { cpuProfile = true; continue; }
+        if (name === '--plain' && !plain) { plain = true; continue; }
         if (!['--repo-root', '--task-id', '--output-dir', '--launcher', '--label', '--repeat', '--timeout-ms'].includes(name)
             || values.has(name) || args[i+1] === undefined || args[i+1].startsWith('--')) throw new Error('Unknown, duplicate or incomplete option: ' + name);
         values.set(name, args[++i]);
     }
     for (const name of ['--repo-root', ...(sessionMode ? [] : ['--task-id']), '--output-dir']) if (!values.get(name)) throw new Error('Required option: ' + name);
     if (sessionMode) {
-        if (cpuProfile || values.has('--repeat') || values.has('--task-id')) throw new Error('Session task/profile/repeat must be selected at invocation time.');
+        if (cpuProfile || plain || values.has('--repeat') || values.has('--task-id')) throw new Error('Session task/profile/repeat must be selected at invocation time.');
         console.log(createDiagnosticSession({ repoRoot: values.get('--repo-root')!, outputDir: values.get('--output-dir')!,
             launcher: values.get('--launcher'), label: values.get('--label'),
             timeoutMs: values.has('--timeout-ms') ? boundedInteger(Number(values.get('--timeout-ms')), 3_600_000, 'timeout-ms') : undefined }));
@@ -296,7 +304,7 @@ export function diagnosticMain(args: string[]): number {
     const result = runDiagnostics({ repoRoot: values.get('--repo-root')!, taskId: values.get('--task-id')!,
         outputDir: values.get('--output-dir')!, launcher: values.get('--launcher'), label: values.get('--label'),
         repeat: values.has('--repeat') ? Number(values.get('--repeat')) : undefined,
-        timeoutMs: values.has('--timeout-ms') ? Number(values.get('--timeout-ms')) : undefined, cpuProfile });
+        timeoutMs: values.has('--timeout-ms') ? Number(values.get('--timeout-ms')) : undefined, cpuProfile, plain });
     const last = result.records.at(-1);
     if (last) process.stdout.write(readDiagnosticText(last.stdout_file));
     console.error('Developer next-step diagnostics: ' + result.runDir);

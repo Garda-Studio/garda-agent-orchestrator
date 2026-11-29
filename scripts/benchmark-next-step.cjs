@@ -17,17 +17,19 @@ if (!taskId || !Number.isInteger(sampleCount) || sampleCount < 6 || sampleCount 
 
 const cliPath = path.resolve(__dirname, '..', 'bin', 'garda.js');
 const durationsMs = [];
-const phaseSamples = [];
 let expectedOutput = null;
 let route = null;
-for (let index = 0; index < sampleCount; index += 1) {
+function runSample(index, phases) {
+    const env = { ...process.env };
+    delete env.GARDA_NEXT_STEP_TIMING;
+    if (index === 0) env.NODE_DISABLE_COMPILE_CACHE = '1';
+    if (phases) env.GARDA_NEXT_STEP_TIMING = '1';
     const startedAt = process.hrtime.bigint();
     const run = spawnSync(process.execPath, [
         cliPath, 'next-step', taskId, '--repo-root', repoRoot, '--as-json'
     ], {
         cwd: repoRoot,
-        env: { ...process.env, GARDA_NEXT_STEP_TIMING: '1',
-            ...(index === 0 ? { NODE_DISABLE_COMPILE_CACHE: '1' } : {}) },
+        env,
         encoding: 'utf8',
         maxBuffer: 16 * 1024 * 1024
     });
@@ -39,8 +41,6 @@ for (let index = 0; index < sampleCount; index += 1) {
             + String(run.error || '') + run.stderr + run.stdout);
         process.exit(run.status || 1);
     }
-    const timingLine = run.stderr.split(/\r?\n/u).find(line => line.startsWith('GARDA_NEXT_STEP_TIMING '));
-    phaseSamples.push(timingLine ? JSON.parse(timingLine.slice('GARDA_NEXT_STEP_TIMING '.length)) : null);
     const parsed = JSON.parse(run.stdout);
     const { generated_utc: _generatedUtc, ...stableOutput } = parsed;
     const normalizedOutput = JSON.stringify(stableOutput);
@@ -51,8 +51,15 @@ for (let index = 0; index < sampleCount; index += 1) {
     }
     expectedOutput = normalizedOutput;
     route = parsed.next_gate;
-    durationsMs.push(Math.round(durationMs));
+    return { durationMs: Math.round(durationMs), stderr: run.stderr };
 }
+for (let index = 0; index < sampleCount; index += 1) {
+    durationsMs.push(runSample(index, false).durationMs);
+}
+const timingMarker = 'GARDA_NEXT_STEP_TIMING ';
+const phasePass = runSample(sampleCount, true);
+const timingLine = phasePass.stderr.split(/\r?\n/u).find(line => line.startsWith(timingMarker));
+const phaseSamples = [timingLine ? JSON.parse(timingLine.slice(timingMarker.length)) : null];
 
 const laterSamples = durationsMs.slice(1).sort((left, right) => left - right);
 const medianIndex = Math.floor(laterSamples.length / 2);
@@ -68,7 +75,7 @@ const result = {
     cold_process_ms: durationsMs[0],
     warm_process_median_ms: medianMs,
     phase_samples: phaseSamples,
-    phase_note: 'Inclusive phases overlap; cold disables Node compile cache, not OS caches.',
+    phase_note: 'A separate process collects overlapping phases. Wall samples are plain. The cold sample disables only the Node compile cache.',
     subsequent_ms: durationsMs.slice(1),
     subsequent_median_ms: medianMs,
     subsequent_range_ms: [laterSamples[0], laterSamples[laterSamples.length - 1]],

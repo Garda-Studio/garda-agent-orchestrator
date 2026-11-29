@@ -8,7 +8,7 @@ import { getWindowsSystemDirectory } from '../../../src/core/windows-native-envi
 import { assertInvocationDependenciesCurrent, registerInvocationDependency, withInvocationReadObservation } from '../../../src/core/invocation-read-observation';
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../src/core/next-step-measurement';
 import { inspectTrustedWindowsWriteAuthority, inspectTrustedWindowsDirectoryFilePair } from '../../../src/gate-runtime/timeline/windows-acl-authority';
-import { captureInvocationMemoTrace, installDerivationIoGuard, replayDerivationObservations } from '../../../src/core/derivation-observation-recorder';
+import { withClosedDerivationIoGuard } from '../../../src/core/derivation-observation-recorder';
 import { parseAclEntries } from '../../../src/gate-runtime/timeline/windows-acl-batch';
 import { taskTimelineAwareFileExists, withTaskTimelineFileReadSnapshot, readTaskTimelineTextFile, readTaskTimelineBoundedJsonlTail } from '../../../src/gate-runtime/timeline/task-timeline-read-snapshot';
 
@@ -169,18 +169,12 @@ test('batched ACLs reject object replacement with unchanged content and permissi
     }), /Invocation Windows ACL observation changed/);
 });
 
-test('a paired observation remains recorded and replay rejects either changed ACL', windowsOnly, t => {
-    installDerivationIoGuard();
+test('a paired observation works inside the native I/O guard and rejects either changed ACL at exit', windowsOnly, t => {
     const files = fixture(t), parent = path.dirname(files[0]);
     for (const target of [parent, files[0]]) {
         try { assert.throws(() => withInvocationReadObservation(() => {
-            const captured = captureInvocationMemoTrace(() => inspectTrustedWindowsDirectoryFilePair(parent, files[0]));
-            assert.equal(captured.outcome.returned, true);
-            assert.deepEqual(captured.trace.nonCacheableReasons, []);
-            assert.equal(captured.trace.observations.length, 2);
-            assert.equal(replayDerivationObservations(captured.trace), true);
+            withClosedDerivationIoGuard(() => inspectTrustedWindowsDirectoryFilePair(parent, files[0]));
             icacls([target, '/grant', '*S-1-1-0:(R)']);
-            assert.equal(replayDerivationObservations(captured.trace), false);
         }), /Invocation Windows ACL observation changed/);
         } finally { icacls([target, '/remove:g', '*S-1-1-0']); }
     }

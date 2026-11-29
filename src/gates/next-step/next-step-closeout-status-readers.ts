@@ -235,7 +235,8 @@ export function readReadyFinalReportSummary(
     taskId: string,
     summary: TaskAuditSummaryResult,
     eventsRoot = joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events')),
-    groupedCompletionEventSha256?: string
+    groupedCompletionEventSha256?: string,
+    postDoneDriftBlocked = false
 ): NextStepFinalReportSummary | null {
     const closeoutJsonPath = path.join(reviewsRoot, `${taskId}-final-closeout.json`);
     const closeoutMarkdownPath = path.join(reviewsRoot, `${taskId}-final-closeout.md`);
@@ -291,6 +292,9 @@ export function readReadyFinalReportSummary(
     if (materializedLedgerMatch) {
         canonicalCloseout = closeout as unknown as TaskAuditSummaryResult['final_closeout'];
     } else {
+        // The drift route refuses final report delivery regardless of the legacy
+        // comparison. Only a route that can deliver it needs the full reconstruction.
+        if (postDoneDriftBlocked) return null;
         // Preserve exact-summary alternative for materialized records without a valid ledger.
         // It consumes the full current comparison by contract, not an A6 waiver.
         const generatedUtc = typeof closeout.generated_utc === 'string' ? closeout.generated_utc : '';

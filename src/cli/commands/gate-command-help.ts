@@ -775,16 +775,13 @@ export function buildTaskIdSyntaxRemediationMessage(
     gateArgv: readonly string[],
     repoRoot = process.cwd()
 ): string | null {
+    const mistake = getTaskIdSyntaxMistake(gateArgv);
+    if (!mistake || (gateName === 'next-step' && mistake.kind === 'positional')) {
+        return null;
+    }
     const resolvedRepoRoot = resolveGateHelpRepoRoot(repoRoot);
     const entry = getGateHelpEntries(resolvedRepoRoot)[gateName];
     if (!entry || !entry.taskIdRemediation) {
-        return null;
-    }
-    const mistake = getTaskIdSyntaxMistake(gateArgv);
-    if (!mistake) {
-        return null;
-    }
-    if (gateName === 'next-step' && mistake.kind === 'positional') {
         return null;
     }
     const mistakenToken = mistake.kind === 'flag'

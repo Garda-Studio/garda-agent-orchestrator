@@ -22,6 +22,10 @@ Run the single command suggested by Garda normally, then call this wrapper again
 
 For a selected slow call, add `--cpu-profile`. This records Node's CPU profile in the external session. Profiling changes overhead; profiled and unprofiled observations are never pooled.
 
+For plain process timings, invoke the recorder directly with `--repo-root`,
+`--task-id`, `--output-dir`, and `--plain`. The child runs without
+`GARDA_NEXT_STEP_TIMING` and records wall time only. Use a separate run for phases.
+
 The session can record several tasks. Each invocation gets a unique run directory, and every sample retains task, caller label, actual route/review lane, result hash, exact argv, timestamps, native exit/signal/timeout, stdout/stderr, full timing JSON and runtime descriptors. Direct use supports `--repeat 1..100` and `--timeout-ms`; normal live-task use records one invocation at a time. Every repetition starts a fresh Node process; the first is not guaranteed to have cold OS caches.
 
 ## Record gates and other task commands too

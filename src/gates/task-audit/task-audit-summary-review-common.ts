@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { isPlainRecord } from '../../core/records';
 import {
     readReviewArtifactFileSnapshot,
-    readReviewArtifactJsonSnapshot
+    readObservedReviewArtifactJsonSnapshot
 } from '../../gate-runtime/review-artifacts';
 import { resolveEffectiveReviewLaneSetOrLegacy } from '../../policy/effective-review-lane-set';
 import { fileSha256 } from '../shared/helpers';
@@ -109,7 +109,7 @@ export function getCanonicalReviewContextPath(reviewsRoot: string, taskId: strin
 }
 
 export function safeReadJson(filePath: string): Record<string, unknown> | null {
-    const snapshot = readReviewArtifactJsonSnapshot(filePath);
+    const snapshot = readObservedReviewArtifactJsonSnapshot(filePath);
     if (snapshot.active) {
         return snapshot.valid ? snapshot.value as Record<string, unknown> : null;
     }

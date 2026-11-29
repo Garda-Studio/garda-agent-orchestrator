@@ -1,4 +1,4 @@
-import { executeClosedObservationPlan, unwrapObservationCapture } from '../../core/derivation-observation-recorder';
+import { executeClosedObservationPlan } from '../../core/derivation-observation-recorder';
 import { describeProcessInputs } from '../../core/next-step-measurement';
 import * as fs from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -51,5 +51,5 @@ export function readReviewValidationBytes(filePath: string): Buffer {
 export function parseObservedQualityArtifactJson(filePath: string, bytes: Buffer, sha256: string): unknown {
     if (!isInvocationReadObservationActive()) return JSON.parse(bytes.toString('utf8')) as unknown;
     const plan = { operation: 'quality-artifact-json' as const, path: filePath, text: bytes.toString('utf8'), sha256 };
-    return cloneJson(unwrapObservationCapture(executeClosedObservationPlan(plan)));
+    return cloneJson(executeClosedObservationPlan(plan));
 }

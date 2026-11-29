@@ -97,6 +97,9 @@ jobs:
       - name: Build staged node-foundation test graph
         run: npm run build:node-foundation
 
+      - name: Plain next-step startup and DONE budgets
+        run: node --test .node-build/tests/node/cli/next-step-cli-plain.test.js
+
       - name: Pack and install smoke test
         run: node --test .node-build/tests/node/packaging/pack-smoke.test.js
 

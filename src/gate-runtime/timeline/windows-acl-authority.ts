@@ -3,7 +3,7 @@ import { aclObjectIdentity, sameAclObject, aclEvidenceBytes, captureAclPairEvide
 import { WINDOWS_ACL_OBSERVATION_BUDGET_MS, WINDOWS_ACL_SID_TIMEOUT_MS, windowsAclNativeTimeout, WindowsAclEvidenceUnavailableError, isWindowsAclEvidenceUnavailable } from './windows-acl-batch';
 import { countNextStepWork } from '../../core/next-step-measurement';
 import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead, registerInvocationDependency } from '../../core/invocation-read-observation';
-import { observeDerivationInput, fingerprintObservationData, markDerivationNonCacheable } from '../../core/derivation-observation-recorder';
+import { withDerivationIoPermit, fingerprintObservationData } from '../../core/derivation-observation-recorder';
 import * as childProcess from 'node:child_process';
 import * as path from 'node:path';
 import { getWindowsNativeEnvironment, getWindowsSystemDirectory, WINDOWS_NATIVE_POWERSHELL_BOOTSTRAP } from '../../core/windows-native-environment';
@@ -190,18 +190,12 @@ function inspectInvocationWindowsWriteAuthority(filePath: string, grouped?: (dea
         memoizeInvocationRead(OBSERVED_ACL_PATHS, '', () => new Set<string>()).value.add(memoId);
         let environmentSha256: string | null = null;
         try { environmentSha256 = fingerprintObservationData(process.env); }
-        catch { markDerivationNonCacheable('opaque-acl-environment'); }
+        catch { /* Opaque environments have no comparable descriptor. */ }
         let original: WindowsAclObservation;
         try {
-            original = observeDerivationInput('acl-verdict', 1, { path: absolute, platform: process.platform, environmentSha256 },
-                () => inspectAclObservation(absolute, 'initial', grouped), value => fingerprintObservationData({
-                trusted: value.trusted, outputSha256: value.outputSha256, fallbackDescriptor: value.fallbackDescriptor, principalWitness: value.principalWitness,
-                identity: { dev: String(value.identity.dev), ino: String(value.identity.ino), mode: String(value.identity.mode),
-                    birthtimeNs: String(value.identity.birthtimeNs), realPath: value.identity.realPath }
-            }), () => inspectAclObservation(absolute, 'final'));
+            original = withDerivationIoPermit(() => inspectAclObservation(absolute, 'initial', grouped));
         } catch (error: unknown) {
             if (isWindowsAclEvidenceUnavailable(error)) {
-                markDerivationNonCacheable('windows-acl-evidence-unavailable');
                 // Compatibility readers may catch read errors. They must not publish a
                 // missing/legacy result after failing to acquire the authority evidence.
                 registerInvocationDependency(error, () => { throw error; });

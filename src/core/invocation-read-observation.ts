@@ -1,7 +1,6 @@
 import { measureNextStepPhase } from './next-step-measurement';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { types } from 'node:util';
-import { captureInvocationMemoTrace, replayInvocationMemoTrace, type ObservationTrace } from './derivation-observation-recorder';
 
 const invocationReadMemoKeyBrand: unique symbol = Symbol('invocation-read-memo-key');
 
@@ -10,7 +9,7 @@ export interface InvocationReadMemoKey<T> {
     readonly [invocationReadMemoKeyBrand]: (value: T) => T;
 }
 
-type InvocationReadMemoEntry = ({ readonly value: unknown } | { readonly error: unknown }) & { readonly trace: ObservationTrace };
+type InvocationReadMemoEntry = { readonly value: unknown } | { readonly error: unknown };
 
 interface InvocationReadObservation {
     readonly dependencies: Map<object, () => void>;
@@ -78,13 +77,10 @@ export function memoizeInvocationRead<T>(
     let values = observation.memoized.get(key.token);
     if (!values) { values = new Map(); observation.memoized.set(key.token, values); }
     if (!values.has(memoId)) {
-        const captured = captureInvocationMemoTrace(build);
-        values.set(memoId, captured.outcome.returned
-            ? { value: captured.outcome.value, trace: captured.trace }
-            : { error: captured.outcome.error, trace: captured.trace });
+        try { values.set(memoId, { value: build() }); }
+        catch (error: unknown) { values.set(memoId, { error }); }
     }
     const entry = values.get(memoId)!;
-    replayInvocationMemoTrace(entry.trace);
     if ('error' in entry) throw entry.error;
     return { active: true, value: entry.value as T };
 }

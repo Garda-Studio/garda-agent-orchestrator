@@ -1,10 +1,8 @@
 import * as path from 'node:path';
 import { splitCommandLine } from '../../core/command-line';
-import { getAllShimmedGateNames } from '../../compat/shim-registry';
 import { taskValidationGateName } from '../../core/task-validation-names';
 import { EXIT_GATE_FAILURE } from '../exit-codes';
 import { findInvalidDefaultPreflight, InvalidPreflightError, MissingPreflightError } from './gate-reset-preflight';
-import { buildGateCommandBase } from './gate-flows/task-mode/task-mode-command-format';
 
 import {
     buildGateCommandOverviewText,
@@ -68,6 +66,7 @@ export async function handleGate(commandArgv: string[]): Promise<void> {
         console.log(buildGateCommandOverviewText());
         console.log('');
         console.log('Available gates:');
+        const { getAllShimmedGateNames } = await import('../../compat/shim-registry');
         for (const name of getAllShimmedGateNames().sort()) {
             console.log(`  ${name === 'full-suite-validation' ? 'task-test-validation (alias: full-suite-validation)' : name}`);
         }
@@ -102,6 +101,7 @@ export async function handleGate(commandArgv: string[]): Promise<void> {
         if (!(error instanceof MissingPreflightError) && !(error instanceof InvalidPreflightError)) throw error;
         const preflightError = error;
         const marker = `${gateName.toUpperCase().replace(/-/gu, '_')}_REFUSED`;
+        const { buildGateCommandBase } = await import('./gate-flows/task-mode/task-mode-command-format');
         const command = buildGateCommandBase(preflightError.repoRoot, preflightError.taskId || '<task-id>', 'next-step').join(' ');
         process.stdout.write([
             marker,

@@ -56,6 +56,20 @@ function setEnvironment(t: TestContext, key: string, value: string): void {
     t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
 }
 
+test('plain diagnostics clear inherited phase collection and summarize wall time alone', t => {
+    const f = fixture(t, RESULT_SCRIPT);
+    setEnvironment(t, 'GARDA_NEXT_STEP_TIMING', '1');
+    const run = runDiagnostics({ ...f.options, plain: true });
+    assert.equal(run.exitCode, 0);
+    const sample = run.records[0];
+    assert.equal(JSON.parse(fs.readFileSync(sample.stdout_file, 'utf8')).received.timing, undefined);
+    assert.equal(sample.core_ms, null);
+    const summary = summarizeDiagnostics(readDiagnosticRecords(run.runDir));
+    assert.equal(summary.rejected_count, 0);
+    assert.equal(summary.groups[0].wall.count, 1);
+    assert.equal(summary.groups[0].core, null);
+});
+
 test('records repeated real navigator processes with literal arguments, inherited environment and separate raw output', t => {
     const f = fixture(t), before = repositoryContents(f.repoRoot);
     setEnvironment(t, 'GARDA_DIAGNOSTIC_TEST_TOKEN', 'literal & token');

@@ -1,7 +1,7 @@
 import { countNextStepWork } from '../../core/next-step-measurement';
 import { observedInvocationValue, readInvocationFileContent, readInvocationPathObservation } from '../../core/invocation-file-observation';
 import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead, registerInvocationDependency } from '../../core/invocation-read-observation';
-import { fingerprintObservationData, observeDerivationInput } from '../../core/derivation-observation-recorder';
+import { fingerprintObservationData, withDerivationIoPermit } from '../../core/derivation-observation-recorder';
 import { readNativeRealpath } from '../../core/paths';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -1051,8 +1051,7 @@ export function currentProcessOwnsReviewTransactionLock(reviewsDir: string): boo
                 metadata_status: inspection.metadata.metadata_status,
                 ownerHostMatchesCurrent: inspection.ownerHostMatchesCurrent, ownerAlive: inspection.ownerAlive
             } : false);
-        const inspection = observeDerivationInput('review-transaction-ownership', 1, { path: lockPath },
-            () => inspectReviewTransactionOwnership(lockPath), fingerprint);
+        const inspection = withDerivationIoPermit(() => inspectReviewTransactionOwnership(lockPath));
         const originalFingerprint = fingerprint(inspection);
         registerInvocationDependency(inspection, () => {
             if (fingerprint(inspectReviewTransactionOwnership(lockPath)) !== originalFingerprint) {

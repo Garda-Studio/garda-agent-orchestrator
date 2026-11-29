@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { observeDerivationInput, fingerprintObservationData, markDerivationNonCacheable } from './derivation-observation-recorder';
+import { withDerivationIoPermit } from './derivation-observation-recorder';
 import { countNextStepWork } from './next-step-measurement';
 import { observedInvocationValue, readInvocationPathObservation, type InvocationObservedValue } from './invocation-file-observation';
 import { createInvocationReadMemoKey, isInvocationReadObservationActive, memoizeInvocationRead, registerInvocationDependency } from './invocation-read-observation';
@@ -26,19 +26,16 @@ export function readNativeRealpath(pathValue: string): string {
     if (process.platform === 'win32' && 'value' in pathObservation.stat && pathObservation.stat.value.isFile()) {
         return observedInvocationValue(pathObservation.realPath);
     }
+    return readObservedNativeRealpath(pathValue);
+}
+
+/** Native lookup for callers that already own their separate path and identity checks. */
+export function readObservedNativeRealpath(pathValue: string): string {
+    if (!isInvocationReadObservationActive()) return fs.realpathSync.native(pathValue);
+    const resolved = path.resolve(pathValue);
     const observation = memoizeInvocationRead(NATIVE_REALPATH_OBSERVATIONS, resolved, () => {
         countNextStepWork('native_realpath_observation:' + resolved);
-        const original = observeDerivationInput('native-realpath', 1, { path: resolved },
-            () => captureNativeRealpath(pathValue), result => {
-                if ('value' in result) return fingerprintObservationData({ value: result.value });
-                const code = result.error && typeof result.error === 'object'
-                    ? Object.getOwnPropertyDescriptor(result.error, 'code') : null;
-                if (!code || !('value' in code) || typeof code.value !== 'string') {
-                    markDerivationNonCacheable('opaque-native-realpath-error');
-                    return fingerprintObservationData({ error: null });
-                }
-                return fingerprintObservationData({ error: code.value });
-            });
+        const original = withDerivationIoPermit(() => captureNativeRealpath(pathValue));
         registerInvocationDependency(original, () => {
             countNextStepWork('native_realpath_final_validation:' + resolved);
             const current = captureNativeRealpath(pathValue);

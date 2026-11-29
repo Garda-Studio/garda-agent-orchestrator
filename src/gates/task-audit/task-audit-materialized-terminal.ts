@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { writeFileAtomically } from '../../core/filesystem';
-import { readInvocationFileContent } from '../../core/invocation-file-observation';
+import { readInvocationFileContent, readInvocationPathObservation } from '../../core/invocation-file-observation';
 import { createInvocationReadMemoKey, memoizeInvocationRead, registerInvocationDependency, isInvocationReadObservationActive } from '../../core/invocation-read-observation';
 import { countNextStepWork, describeProcessInputs } from '../../core/next-step-measurement';
 import { getAgentReportMessages } from '../../cli/commands/cli-agent-report';
@@ -148,13 +148,22 @@ export function publishMaterializedTerminalProjection(summary: TaskAuditSummaryR
 }
 const READS = createInvocationReadMemoKey<MaterializedTerminalRead | null>('materialized-terminal-projection-v1');
 export function readMaterializedTerminalProjection(repoRoot: string, jsonPath: string, taskId: string): MaterializedTerminalRead | null {
+    let files: ReturnType<typeof paths>;
+    try {
+        files = paths(jsonPath);
+        const observation = readInvocationPathObservation(files.projection);
+        // An observed absence already selects the native fallback. A later
+        // appearance invalidates the invocation like any other changed input.
+        if (observation && 'error' in observation.stat
+            && (observation.stat.error as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+    } catch { return null; }
     let rendererBinding: RendererSemanticsBinding;
     try { rendererBinding = rendererSemanticsBinding(); } catch { return null; }
     const semantics = rendererBinding.sha256;
     const key = JSON.stringify([path.resolve(repoRoot), path.resolve(jsonPath), taskId, VERSION, semantics]);
     const retained = memoizeInvocationRead(READS, key, () => {
         try {
-            const files = paths(jsonPath), auth = resolveClosedReviewAuthentication(repoRoot, false);
+            const auth = resolveClosedReviewAuthentication(repoRoot, false);
             const bytes = readClosedReviewBytes(path.dirname(files.json), files.projection, LIMIT);
             if (!bytes) return null;
             const envelope = parseCounted(bytes) as ProjectionEnvelope;
