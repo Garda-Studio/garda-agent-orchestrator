@@ -191,6 +191,9 @@ function lateRecordedFailure(): WalkScenario {
         execute: async (root, step) => {
             if (!injected && step.gate === 'full-suite-validation') {
                 fs.writeFileSync(path.join(root, '.git/walk-fail-full-suite'), 'Fail the selected broad attempt.'); injected = true;
+            } else if (narrowed && step.command?.includes('--recheck-recorded-failure')) {
+                // The broad failure is genuine: it fails again on its one recheck.
+                fs.writeFileSync(path.join(root, '.git/walk-fail-full-suite'), 'Fail the recheck of the broad attempt.');
             }
             return false;
         },

@@ -73,7 +73,7 @@ test('P4/T-441 §8.1–4: real old PASS remains authenticated and readable witho
 });
 
 for (const baseline of BASELINES) {
-    test(`P4/T-441 §8.3,6: ${baseline} broad FAILED narrows without attribution or a broad rerun`, { timeout: 180_000 }, () => {
+    test(`P4/T-441 §8.3,6: ${baseline} broad FAILED narrows without attribution and is rechecked once before its follow-up`, { timeout: 180_000 }, () => {
         const project = createProject(root, baseline === BASELINES[0] ? old : tagged, 'broad-failed');
         prepare(project);
         // 9cc56c65 predates mandatory selections and cannot admit this opaque broad runner.
@@ -113,18 +113,23 @@ for (const baseline of BASELINES) {
         assert.equal(executions.length, 1, 'narrowing must not run the broad command again');
         const after = fs.readFileSync(path.join(project.root, BUNDLE, `runtime/task-events/${TASK}.jsonl`));
         assert.deepEqual(after.subarray(0, timelineBefore.length), timelineBefore);
-        succeeds(gate(project, 'materialize-review-follow-up-tasks', ['--review-type', 'recorded-out-of-scope'], candidate.readerCli));
-        const children = parseCanonicalActiveTaskQueue(fs.readFileSync(path.join(project.root, 'TASK.md'), 'utf8')).rows
-            .filter(row => row.notes.includes('out_of_scope_follow_up=grouped') && row.notes.includes(`out_of_scope_parent=${TASK}`));
-        assert.equal(children.length, 1, 'one grouped follow-up must retain the original unattributed failure');
-        assert.match(children[0].notes, /Tests: not attributed/u);
-        assert.ok(children[0].notes.includes(digest(artifactBytes)));
         const narrowedNext = navigate(project, candidate.readerCli);
         assert.equal(narrowedNext.next_gate, 'full-suite-validation', routeText(narrowedNext));
         succeeds(gate(project, 'full-suite-validation', ['--preflight-path', PREFLIGHT], candidate.readerCli));
         assert.equal(ownRunCount(project), 2, 'narrow validation must execute only the own-test command');
         assert.deepEqual(readRecordedOutOfScopeFailures(project.root, TASK)[0].artifact, artifact,
             'a narrow PASS must not turn the retained broad failure into PASS');
+        // Before any follow-up, the recorded broad command runs exactly once more; it still fails.
+        const recheck = gate(project, 'task-test-validation', ['--preflight-path', PREFLIGHT, '--recheck-recorded-failure'], candidate.readerCli);
+        assert.notEqual(recheck.code, 0, recheck.output);
+        assert.equal(ownRunCount(project), 3, 'the recheck reruns the recorded broad command once');
+        succeeds(gate(project, 'materialize-review-follow-up-tasks', ['--review-type', 'recorded-out-of-scope'], candidate.readerCli));
+        const children = parseCanonicalActiveTaskQueue(fs.readFileSync(path.join(project.root, 'TASK.md'), 'utf8')).rows
+            .filter(row => row.notes.includes('out_of_scope_follow_up=grouped') && row.notes.includes(`out_of_scope_parent=${TASK}`));
+        assert.equal(children.length, 1, 'one grouped follow-up must retain the original unattributed failure');
+        assert.match(children[0].notes, /Tests: not attributed/u);
+        assert.ok(children[0].notes.includes(digest(artifactBytes)));
+        assert.match(children[0].notes, /Failed again on recheck: Artifact: /u);
         if (previousSelectionLine) {
             const previousSelection = JSON.parse(previousSelectionLine) as { integrity: { event_sha256: string }; details: { task_test_selection_authority: unknown } };
             const replacement = events(project).filter(event => event.event_type === 'TASK_TEST_SELECTION_RECORDED').at(-1)!;

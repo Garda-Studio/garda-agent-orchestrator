@@ -157,6 +157,7 @@ function fixture(options: { rename?: boolean; maven?: boolean; polyglot?: boolea
             ...(plan ? ['--task-test-plan', JSON.stringify(plan)] : [])]),
         compile: () => cli(['gate', 'compile-gate', '--task-id', TASK, '--preflight-path', preflightPath]),
         run: (pass = true) => cli(['gate', 'full-suite-validation', '--task-id', TASK, '--preflight-path', preflightPath], pass),
+        recheck: () => cli(['gate', 'task-test-validation', '--task-id', TASK, '--preflight-path', preflightPath, '--recheck-recorded-failure'], false),
         cleanup: () => {
             process.chdir(previous);
             try { removeTempRepoWithRetry(root); }
@@ -167,7 +168,7 @@ function fixture(options: { rename?: boolean; maven?: boolean; polyglot?: boolea
         } };
 }
 
-function assertConsumers(f: ReturnType<typeof fixture>) {
+function assertConsumers(f: ReturnType<typeof fixture>, recheckPending = false) {
     const evidence = quiet(() => buildFullSuiteValidationEvidence({ repoRoot: f.root, taskId: TASK, reviewType: 'test',
         preflightPath: f.preflightPath, preflightSha256: fileSha256(f.preflightPath) }));
     assert.equal(evidence?.cycle_binding_valid, true, JSON.stringify(evidence));
@@ -181,7 +182,9 @@ function assertConsumers(f: ReturnType<typeof fixture>) {
         fullSuiteNotRequiredForDocsOnly: false, errors });
     assert.deepEqual(errors, []);
     const route = quiet(() => resolveNextStep({ repoRoot: f.root, taskId: TASK }));
-    assert.notEqual(route.next_gate, 'full-suite-validation', JSON.stringify(route));
+    // After a narrowed pass, the only remaining test run is the one recheck of the recorded broad failure.
+    if (recheckPending) assert.match(route.commands[0]?.command ?? '', /task-test-validation .*--recheck-recorded-failure/u, JSON.stringify(route));
+    else assert.notEqual(route.next_gate, 'full-suite-validation', JSON.stringify(route));
     assert.notEqual(route.next_gate, 'task-test-selection', JSON.stringify(route));
     return artifact;
 }
@@ -215,7 +218,8 @@ test('Spring multi-module Maven narrows a failed broad run without output attrib
             reason: 'The reactor command declares both task tests before narrowing the unrelated broad failure.' })) });
         assert.notEqual((await f.run(false)).exitCode, 0);
         const command = `backend/mvnw${process.platform === 'win32' ? '.cmd' : ''} -f backend/pom.xml -pl a,b -am -Dtest=A,B -Dsurefire.failIfNoSpecifiedTests=false test`;
-        await f.select(command); await f.run(); assertConsumers(f);
+        await f.select(command); await f.run(); assertConsumers(f, true);
+        assert.notEqual((await f.recheck()).exitCode, 0, 'the recorded broad command fails again on its one recheck');
         await f.cli(['gate', 'materialize-review-follow-up-tasks', '--task-id', TASK, '--review-type', 'recorded-out-of-scope']);
         assert.match(fs.readFileSync(path.join(f.root, 'TASK.md'), 'utf8'), /out_of_scope_follow_up=grouped.*not attributed/u);
         const entries = readTaskTimelineJsonlEntries(path.join(f.bundle, `runtime/task-events/${TASK}.jsonl`));
@@ -346,6 +350,7 @@ for (const rename of [false, true]) test(`universal-fallbacks dependency: comple
         await f.select(`${f.testCommandPrefix} --broad ${f.targets.join(' ')}`);
         assert.notEqual((await f.run(false)).exitCode, 0);
         await f.select(own); await f.run(); reached.add('full-suite-validation');
+        assert.notEqual((await f.recheck()).exitCode, 0, 'the recorded broad command fails again on its one recheck');
         await f.cli(['gate', 'materialize-review-follow-up-tasks', '--task-id', TASK, '--review-type', 'recorded-out-of-scope']);
         reached.add('materialize-review-follow-up-tasks');
         const matrix = [{ boundary_id: 'TB-OPAQUE', boundary: 'Declared task assertions to native process evidence',

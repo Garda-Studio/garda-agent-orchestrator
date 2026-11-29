@@ -9,6 +9,7 @@ import {
 import type { TaskCycleBindingSnapshot } from '../task-events-summary/task-events-summary';
 import { getCurrentNoOpEventSha256, getNoOpEvidence } from '../task-mode/no-op';
 import { isFullSuiteNotRequiredForZeroDiffNoReviewableScope } from '../full-suite/full-suite-validation-results';
+import { readRecordedFailureFollowUpState } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { buildDomainScopeFingerprints } from '../scope/domain-scope-fingerprints';
 import { buildScopeContentFingerprint } from '../compile/compile-gate';
 import {
@@ -473,6 +474,11 @@ export function buildFinalCloseoutArtifact(input: BuildFinalCloseoutArtifactInpu
     const knownNonBlockingSignals = collectKnownNonBlockingSignals({
         projectMemory
     });
+    // A recorded failure that passed on its one recheck needs no follow-up; the report names both authenticated events.
+    for (const { record, recheck } of readRecordedFailureFollowUpState(input.repoRoot, input.taskId)?.passed ?? []) {
+        knownNonBlockingSignals.push({ id: `recorded_failure_passed_on_recheck:${record.failure_event_sha256}`, source: 'recorded-failure-recheck',
+            action_required: false, summary: `Test command '${record.command}' failed, then passed on recheck (failure event ${record.failure_event_sha256}; recheck event ${recheck.event_sha256}); no follow-up task.` });
+    }
     const fullSuiteTimeoutSummary = buildFullSuiteTimeoutSummary(input.fullSuiteValidation);
     const workflowConfigAuditSummary = buildWorkflowConfigAuditSummary(input);
     const noOpEvidence = !input.currentCycle

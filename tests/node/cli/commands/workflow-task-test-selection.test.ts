@@ -1,4 +1,4 @@
-import { readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../../../../src/gates/full-suite/recorded-out-of-scope-failures';
+import { fullSuiteFailureExecuted, readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../../../../src/gates/full-suite/recorded-out-of-scope-failures';
 import { materializeRecordedOutOfScopeFollowUps, readRecordedFailureRecheck, recordedOutOfScopeFollowUpViolations } from '../../../../src/gates/full-suite/recorded-out-of-scope-follow-ups';
 import { formatCompletionGateResult } from '../../../../src/gates/completion/completion-reporting';
 import test from 'node:test';
@@ -31,7 +31,7 @@ import { loadTaskFullSuiteConfig } from '../../../../src/gates/full-suite/task-f
 import { taskTestExecutionProofSatisfied } from '../../../../src/gates/full-suite/task-test-execution-proof';
 import { resolveNextStep } from '../../../../src/gates/next-step/next-step';
 import { buildFullSuiteValidationEvidence } from '../../../../src/gates/review-context/review-context-validation-evidence';
-import { fileSha256 } from '../../../../src/gate-runtime/hash';
+import { fileSha256, stringSha256 } from '../../../../src/gate-runtime/hash';
 import { fullSuiteArtifactSnapshotPath } from '../../../../src/gates/full-suite/full-suite-report-evidence';
 import { collectFullSuiteValidationEvidence } from '../../../../src/gates/completion/completion-full-suite-evidence';
 import { collectOrderedTimelineEvents } from '../../../../src/gates/completion/completion-evidence';
@@ -56,7 +56,7 @@ function capture<T>(run: () => T): T {
     try { return run(); } finally { console.log = log; }
 }
 
-function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolean; heldOwner?: boolean; noPlanned?: boolean; disableQuality?: boolean; unrelatedFailure?: boolean; mutateSelectionDuringFailure?: boolean; afterCompile?: boolean; broadConfigured?: boolean; suppressTestReview?: boolean; baselineVersion?: string } = {}) {
+function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolean; heldOwner?: boolean; noPlanned?: boolean; disableQuality?: boolean; unrelatedFailure?: boolean; flakyUnrelated?: boolean; mutateSelectionDuringFailure?: boolean; afterCompile?: boolean; broadConfigured?: boolean; suppressTestReview?: boolean; baselineVersion?: string } = {}) {
     const root = createTempRepo();
     const bundle = path.join(root, 'garda-agent-orchestrator');
     const configPath = path.join(bundle, 'live/config/workflow-config.json');
@@ -69,7 +69,11 @@ function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolea
     for (const target of [TARGET, SECOND_TARGET]) {
         fs.writeFileSync(path.join(root, target), "const test = require('node:test'); const assert = require('node:assert/strict'); test('widget', () => assert.equal(1, 1));\n");
     }
-    if (options.unrelatedFailure) {
+    if (options.flakyUnrelated) {
+        // Fails only while the flag exists and removes it: the unrelated failure happens once.
+        fs.writeFileSync(path.join(root, SECOND_TARGET), "const fs = require('node:fs'); require('node:test').test('ModuleBoundaryTest', () => { "
+            + "if (fs.existsSync('.git/flaky-once')) { fs.unlinkSync('.git/flaky-once'); throw new Error('module debt'); } });\n");
+    } else if (options.unrelatedFailure) {
         const mutation = options.mutateSelectionDuringFailure
             ? `require('node:fs').appendFileSync('${TARGET}', '// edited during suite\\n');` : '';
         fs.writeFileSync(path.join(root, SECOND_TARGET),
@@ -560,6 +564,14 @@ async function nativeSuite(input: Parameters<typeof runFullSuiteValidationComman
     finally { if (context !== undefined) process.env.NODE_TEST_CONTEXT = context; }
 }
 
+/** The one recheck of the recorded failing command; the fixture's unrelated test still fails. */
+async function recheckFailsAgain(f: { root: string }, preflightPath: string) {
+    const recheck = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath, recheckRecordedFailure: true });
+    assert.notEqual(recheck.exitCode, 0, recheck.outputText);
+    assert.match(recheck.outputText, /RECORDED_FAILURE_RECHECK_FAILED/u);
+    return recheck;
+}
+
 test('authenticated legacy selection projects facts and fresh execution records the common process contract without rewriting history', async () => {
     const f = fixture({ disableQuality: true, noPlanned: true, afterCompile: true });
     try {
@@ -730,6 +742,8 @@ test('post-run freshness rejection keeps outside failure evidence through a subs
         assert.equal(artifact.command_executed, undefined);
         assert.deepEqual(artifact.out_of_scope_failure_refs, [SECOND_TARGET]);
         assert.match(artifact.violations.join('\n'), /changed after selection/u);
+        assert.equal(artifact.task_test_validation_plan?.descriptor?.invocations?.[0]?.executable, 'node',
+            'a follow-up of this executed run must still reconstruct its mappings');
         const refused = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
         assert.notEqual(refused.exitCode, 0);
         assert.equal(JSON.parse(fs.readFileSync(artifactPath, 'utf8')).command_executed, false);
@@ -760,8 +774,9 @@ test('broad outside failure can be narrowed, remains authenticated after narrow 
         assert.ok(!route.commands[0].command.includes(command));
         assert.match(route.commands[0].command, /<command that runs only this task's tests and required regressions>/u);
         assert.ok(route.commands[0].command.includes(TARGET));
-        assert.equal(route.commands.length, 4);
-        assert.match(route.commands[1].command, /materialize-review-follow-up-tasks.*recorded-out-of-scope/u);
+        assert.equal(route.commands.length, 3);
+        assert.ok(!route.commands.some(entry => entry.command.includes('materialize-review-follow-up-tasks')), route.reason);
+        assert.match(route.reason, /reruns the failed command once as a recheck/u);
         assert.ok(select(f.root));
         const records = readRecordedOutOfScopeFailures(f.root, TASK_ID);
         assert.equal(records.length, 1);
@@ -769,14 +784,34 @@ test('broad outside failure can be narrowed, remains authenticated after narrow 
         assert.deepEqual(records[0].failing_tests, [SECOND_TARGET]);
         assert.equal(records[0].task_mode_entry_sha256.length, 64);
         assert.equal(records[0].artifact_sha256.length, 64);
-        assert.equal(resolveNextStep({ repoRoot: f.root, taskId: TASK_ID }).next_gate, 'materialize-review-follow-up-tasks');
-        assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 0);
+        // The task's own narrowed tests run first; the recorded command is rechecked only after they pass.
+        assert.equal(resolveNextStep({ repoRoot: f.root, taskId: TASK_ID }).next_gate, 'full-suite-validation');
+        assert.match(recordedOutOfScopeFollowUpViolations(f.root, TASK_ID).join('\n'), /needs one recheck/u);
+        const early = materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID);
+        assert.equal(early.exitCode, 1);
+        assert.match(early.outputLines.join('\n'), /has not been rechecked yet/u);
         const narrow = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
         assert.equal(narrow.exitCode, 0, narrow.outputText);
         assert.equal(loadTaskFullSuiteConfig(f.root, TASK_ID).selection.status, 'current');
+        const recheckRoute = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
+        assert.equal(recheckRoute.next_gate, 'full-suite-validation', recheckRoute.reason);
+        assert.match(recheckRoute.commands[0].command, /task-test-validation .*--recheck-recorded-failure/u);
+        const recheck = await recheckFailsAgain(f, preflightPath);
+        assert.match(recheck.outputText, new RegExp(SECOND_TARGET.replace(/[.]/gu, '\\.'), 'u'));
+        const rechecks = readTaskTimelineJsonlEntries(f.timeline).filter(entry => entry.record?.event_type === 'RECORDED_FAILURE_RECHECK_FAILED');
+        assert.equal(rechecks.length, 1);
+        assert.equal((rechecks[0].record!.details as Record<string, unknown>).recheck_outcome, 'FAILED');
+        assert.equal(readTaskTimelineJsonlEntries(f.timeline).filter(entry => entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED').length, 1,
+            'the recheck keeps its own events');
+        assert.equal(JSON.parse(fs.readFileSync(path.join(f.bundle, 'runtime/reviews', TASK_ID + '-full-suite-validation.json'), 'utf8')).status, 'PASSED',
+            'the recheck leaves the task\'s own validation artifact untouched');
+        assert.equal(resolveNextStep({ repoRoot: f.root, taskId: TASK_ID }).next_gate, 'materialize-review-follow-up-tasks');
         assert.deepEqual(readRecordedOutOfScopeFailures(f.root, TASK_ID), records);
-        assert.equal(recordedOutOfScopeFollowUpViolations(f.root, TASK_ID).length, 0);
+        assert.equal(recordedOutOfScopeFollowUpViolations(f.root, TASK_ID).length, 1);
         assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 0);
+        assert.match(fs.readFileSync(path.join(f.root, 'TASK.md'), 'utf8'), /Failed again on recheck: Artifact: .*recorded-failure-recheck-/u);
+        assert.equal((await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath, recheckRecordedFailure: true })).exitCode, 0,
+            'a recorded failure is rechecked only once');
         assert.deepEqual(recordedOutOfScopeFollowUpViolations(f.root, TASK_ID), []);
         assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 0);
         const queuePath = path.join(f.root, 'TASK.md');
@@ -789,6 +824,102 @@ test('broad outside failure can be narrowed, remains authenticated after narrow 
             recorded_out_of_scope_failures_notice: recordedOutOfScopeNotice(f.root, TASK_ID) });
         assert.match(text, /Task completed with recorded out-of-scope failures/);
         assert.ok(text.includes(SECOND_TARGET));
+    } finally { f.cleanup(); }
+});
+
+test('a recorded failure that passes on its one recheck needs no follow-up; a recheck that cannot run stays pending', async () => {
+    const f = fixture({ noPlanned: true, disableQuality: true, flakyUnrelated: true });
+    try {
+        fs.writeFileSync(path.join(f.root, '.git/flaky-once'), '');
+        const { preflightPath, command } = await runBroadFailure(f);
+        assert.ok(select(f.root));
+        const [record] = readRecordedOutOfScopeFailures(f.root, TASK_ID);
+        assert.deepEqual(record.failing_tests, [SECOND_TARGET]);
+        const narrow = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
+        assert.equal(narrow.exitCode, 0, narrow.outputText);
+        // The selection expires before the recheck: the recheck is refused before it runs, which is not a pass.
+        const targetBytes = fs.readFileSync(path.join(f.root, TARGET));
+        fs.appendFileSync(path.join(f.root, TARGET), '// edited after the narrowed run\n');
+        const refused = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath, recheckRecordedFailure: true });
+        assert.notEqual(refused.exitCode, 0, refused.outputText);
+        assert.match(refused.outputText, /RECORDED_FAILURE_RECHECK_NOT_EXECUTED/u);
+        const refusal = readTaskTimelineJsonlEntries(f.timeline).filter(entry => entry.record?.event_type === 'RECORDED_FAILURE_RECHECK_FAILED');
+        assert.deepEqual(refusal.map(entry => [(entry.record!.details as Record<string, unknown>).recheck_outcome,
+            (entry.record!.details as Record<string, unknown>).command_executed]), [['NOT_EXECUTED', false]]);
+        assert.match(recordedOutOfScopeFollowUpViolations(f.root, TASK_ID).join('\n'), /needs one recheck/u);
+        assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 1);
+        fs.writeFileSync(path.join(f.root, TARGET), targetBytes);
+        // The unrelated test was flaky: it passes on the recheck.
+        assert.ok(!fs.existsSync(path.join(f.root, '.git/flaky-once')));
+        assert.equal(resolveNextStep({ repoRoot: f.root, taskId: TASK_ID }).next_gate, 'full-suite-validation');
+        const passed = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath, recheckRecordedFailure: true });
+        assert.equal(passed.exitCode, 0, passed.outputText);
+        assert.match(passed.outputText, /RECORDED_FAILURE_RECHECK_PASSED: .* failed, then passed on recheck/u);
+        assert.deepEqual(recordedOutOfScopeFollowUpViolations(f.root, TASK_ID), []);
+        const materialized = materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID);
+        assert.equal(materialized.exitCode, 0);
+        assert.match(materialized.outputLines.join('\n'), /RECORDED_OUT_OF_SCOPE_FOLLOW_UP_NOT_REQUIRED[\s\S]*RECORDED_FAILURE_PASSED_ON_RECHECK/u);
+        assert.doesNotMatch(fs.readFileSync(path.join(f.root, 'TASK.md'), 'utf8'), /Resolve recorded out-of-scope test failures/u);
+        const recheckEvent = readTaskTimelineJsonlEntries(f.timeline).find(entry => entry.record?.event_type === 'RECORDED_FAILURE_RECHECK_PASSED')!;
+        const notice = recordedOutOfScopeNotice(f.root, TASK_ID);
+        assert.match(notice, /failed, then passed on recheck/u);
+        assert.ok(notice.includes(command) && notice.includes(record.failure_event_sha256)
+            && notice.includes(stringSha256(recheckEvent.rawLine.trim())!), notice);
+        assert.doesNotMatch(notice, /Task completed with recorded out-of-scope failures/u);
+        assert.notEqual(resolveNextStep({ repoRoot: f.root, taskId: TASK_ID }).next_gate, 'materialize-review-follow-up-tasks');
+    } finally { f.cleanup(); }
+});
+
+test('a refusal from an older build is not an executed failure and creates no record or carried target', async () => {
+    const f = fixture({ noPlanned: true, disableQuality: true });
+    try {
+        prepareChangedTestPreflight(f);
+        const command = `node --test ${TARGET}`;
+        assert.ok(select(f.root, { command }));
+        // The older build refused before spawning: no exit code, no output and no command_executed field.
+        appendMandatoryTaskEvent(f.bundle, TASK_ID, 'FULL_SUITE_VALIDATION_FAILED', 'FAIL', 'Older Garda refusal.', {
+            status: 'FAILED', enabled: true, command, exit_code: null, timed_out: false,
+            artifact_path: path.join(f.bundle, 'runtime/reviews', `${TASK_ID}-full-suite-validation.json`),
+            violations: [`Selected target '${TARGET}' changed after selection. Refresh preflight and select current own tests again.`]
+        }, { actor: 'gate' });
+        assert.ok(select(f.root, { command: `node --test --test-reporter=tap ${TARGET}` }));
+        assert.deepEqual(readRecordedOutOfScopeFailures(f.root, TASK_ID), []);
+        assert.deepEqual(recordedOutOfScopeFollowUpViolations(f.root, TASK_ID), []);
+    } finally { f.cleanup(); }
+});
+
+test('a runner that cannot be started records no executed failure', async () => {
+    const f = fixture({ noPlanned: true, disableQuality: true });
+    try {
+        const preflightPath = prepareChangedTestPreflight(f);
+        assert.ok(select(f.root));
+        assert.equal(capture(() => loadPostPreflightRulePack(f.root, TASK_ID, preflightPath)).exitCode, 0);
+        const compile = await runCompileGateCommand({ repoRoot: f.root, taskId: TASK_ID, preflightPath, emitMetrics: false });
+        assert.equal(compile.exitCode, 0, compile.outputLines.join('\n'));
+        const pathKey = Object.keys(process.env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH';
+        const savedPath = process.env[pathKey];
+        const execPath = process.execPath;
+        // Keep Git resolvable for Garda's own checks; only the test runner cannot be resolved.
+        const exe = process.platform === 'win32' ? '.exe' : '';
+        const gitDir = String(savedPath).split(path.delimiter)
+            .find(dir => dir && fs.existsSync(path.join(dir, 'git' + exe)) && !fs.existsSync(path.join(dir, 'node' + exe)));
+        assert.ok(gitDir, 'a PATH directory with Git and without Node is required');
+        process.env[pathKey] = gitDir;
+        let failed;
+        try {
+            Object.defineProperty(process, 'execPath', { value: path.join(f.root, 'no-runner-here', 'node'), configurable: true });
+            failed = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
+        } finally {
+            Object.defineProperty(process, 'execPath', { value: execPath, configurable: true });
+            process.env[pathKey] = savedPath;
+        }
+        assert.notEqual(failed.exitCode, 0, failed.outputText);
+        const event = [...readTaskTimelineJsonlEntries(f.timeline)].reverse().find(entry => entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED')!;
+        const details = event.record!.details as Record<string, unknown>;
+        assert.equal(details.command_executed, false, failed.outputText);
+        assert.equal(fullSuiteFailureExecuted(details), false);
+        assert.ok(select(f.root, { command: `node --test --test-reporter=tap ${TARGET}` }));
+        assert.deepEqual(readRecordedOutOfScopeFailures(f.root, TASK_ID), []);
     } finally { f.cleanup(); }
 });
 
@@ -832,6 +963,11 @@ for (const format of ['old-format', 'old event with artifact refs', 'Maven noise
             const attributed = format === 'legacy noisy refs' || format === 'old event with artifact refs';
             assert.equal(record.attribution, attributed ? 'attributed' : 'not attributed');
             assert.deepEqual(record.failing_tests, artifact.out_of_scope_failure_refs ?? []);
+            const narrowRoute = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
+            assert.equal(narrowRoute.next_gate, 'full-suite-validation', narrowRoute.reason);
+            const run = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
+            assert.equal(run.exitCode, 0, run.outputText);
+            await recheckFailsAgain(f, preflightPath);
             assert.equal(resolveNextStep({ repoRoot: f.root, taskId: TASK_ID }).next_gate, 'materialize-review-follow-up-tasks');
             assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 0);
             assert.deepEqual(recordedOutOfScopeFollowUpViolations(f.root, TASK_ID), []);
@@ -880,10 +1016,6 @@ for (const format of ['old-format', 'old event with artifact refs', 'Maven noise
                 assert.ok(readTaskTimelineJsonlEntries(f.timeline).some(entry => entry.rawLine === retainedFailureEvent));
                 assert.doesNotMatch(recordedOutOfScopeNotice(f.root, TASK_ID), /14:19:54|java\.lang\.RuntimeException/u);
             }
-            const narrowRoute = resolveNextStep({ repoRoot: f.root, taskId: TASK_ID });
-            assert.equal(narrowRoute.next_gate, 'full-suite-validation', narrowRoute.reason);
-            const run = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
-            assert.equal(run.exitCode, 0, run.outputText);
             const passed = JSON.parse(fs.readFileSync(artifactPath, 'utf8'));
             const errors: string[] = [];
             const evidence = collectFullSuiteValidationEvidence({ enabled: true, required: true,
@@ -904,8 +1036,9 @@ for (const format of ['old-format', 'old event with artifact refs', 'Maven noise
 test('a narrowed failing run belongs to the task and cannot drop its required targets', async () => {
     const f = fixture({ noPlanned: true, disableQuality: true, unrelatedFailure: true, afterCompile: true });
     try {
-        await runBroadFailure(f);
+        const broad = await runBroadFailure(f);
         select(f.root);
+        await recheckFailsAgain(f, broad.preflightPath);
         assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 0);
         fs.writeFileSync(path.join(f.root, TARGET), "require('node:test').test('own failure', () => { throw new Error('fix this task'); });\n");
         const preflightPath = classifyCurrent(f);
@@ -941,6 +1074,7 @@ test('a recorded child receives opaque mappings and support from its authenticat
         const suite = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
         assert.notEqual(suite.exitCode, 0, suite.outputText);
         select(f.root);
+        await recheckFailsAgain(f, preflightPath);
         assert.equal(materializeRecordedOutOfScopeFollowUps(f.root, TASK_ID).exitCode, 0);
         assert.deepEqual(readRecordedFailureRecheck(f.root, TASK_ID + '-1'), { command, targets: [TARGET], declaration });
     } finally { f.cleanup(); }
@@ -961,8 +1095,9 @@ test('workflow explain describes task-scoped selection and conditional confirmat
 test('recorded outside failures refuse parent, unrelated, ambiguous and non-grouped follow-up bindings even with signed events', async () => {
     const f = fixture({ noPlanned: true, disableQuality: true, unrelatedFailure: true });
     try {
-        await runBroadFailure(f);
+        const broad = await runBroadFailure(f);
         select(f.root);
+        await recheckFailsAgain(f, broad.preflightPath);
         const record = readRecordedOutOfScopeFailures(f.root, TASK_ID)[0];
         assert.ok(record);
         const taskPath = path.join(f.root, 'TASK.md');

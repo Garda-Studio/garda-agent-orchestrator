@@ -1,5 +1,5 @@
 import { matchesRecordedFailureRecheck, readPreflightRecordedFailureRecheck } from '../../../gates/full-suite/recorded-out-of-scope-follow-ups';
-import { isOwnTestCommand, readRecordedOutOfScopeFailures, type RecordedOutOfScopeFailure } from '../../../gates/full-suite/recorded-out-of-scope-failures';
+import { fullSuiteFailureExecuted, readRecordedOutOfScopeFailures, type RecordedOutOfScopeFailure } from '../../../gates/full-suite/recorded-out-of-scope-failures';
 import { fullSuiteArtifactSnapshotPath } from '../../../gates/full-suite/full-suite-report-evidence';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -298,7 +298,7 @@ function unresolvedOutOfScopeCommand(roots: WorkflowCommandRoots, taskId: string
     for (const entry of readTaskTimelineJsonlEntries(timeline)) {
         const details = entry.record?.details;
         if (entry.record?.actor !== 'gate' || !isPlainRecord(details) || typeof details.command !== 'string') continue;
-        if (entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED' && details.command_executed !== false) {
+        if (entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED' && fullSuiteFailureExecuted(details)) {
             blocked = details.command;
             blockedEvent = stringSha256(entry.rawLine.trim()) || '';
         } else if (['FULL_SUITE_VALIDATION_PASSED', 'FULL_SUITE_VALIDATION_WARNED'].includes(String(entry.record?.event_type))
@@ -401,7 +401,7 @@ export function resolveTaskTestSelectionAuthority(
             selectedIdentity = validationDigest(legacyAuthority);
             selected = { ...legacyAuthority, command: current.full_suite_validation.command } as unknown as TaskTestSelectionAuthority;
         } else if (entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED' && entry.record.actor === 'gate'
-            && entry.record.outcome === 'FAIL' && details.command_executed !== false && typeof details.command === 'string') {
+            && entry.record.outcome === 'FAIL' && fullSuiteFailureExecuted(details) && typeof details.command === 'string') {
             requiredByCommand.set(details.command, [...new Set([...(requiredByCommand.get(details.command) ?? []),
                 ...(selected?.targets?.map(target => target.path) ?? [])])]);
         } else if (['FULL_SUITE_VALIDATION_PASSED', 'FULL_SUITE_VALIDATION_WARNED'].includes(String(entry.record?.event_type))
@@ -420,7 +420,7 @@ export function resolveTaskTestSelectionAuthority(
     if (blockedCommand && command !== blockedCommand) {
         const failure = [...entries].reverse().find(entry => entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED'
             && isPlainRecord(entry.record.details) && entry.record.details.command === blockedCommand
-            && entry.record.details.command_executed !== false);
+            && fullSuiteFailureExecuted(entry.record.details));
         const details = failure?.record?.details;
         if (failure?.record?.actor !== 'gate' || failure.record.outcome !== 'FAIL'
             || !isPlainRecord(details) || typeof details.artifact_path !== 'string'
@@ -448,11 +448,6 @@ export function resolveTaskTestSelectionAuthority(
         const artifact: unknown = JSON.parse(artifactFile.bytes.toString('utf8'));
         if (!isPlainRecord(artifact) || artifact.status !== 'FAILED' || !isPlainRecord(artifact.cycle_binding) || artifact.cycle_binding.task_id !== taskId || artifact.command !== blockedCommand
             || !isDeepStrictEqual(artifact.cycle_binding, details.cycle_binding)) fail('invalid failed full-suite artifact binding.');
-        const previousChangedTests = isPlainRecord(previousAuthority) && Array.isArray(previousAuthority.changed_tests)
-            ? previousAuthority.changed_tests.filter((test): test is string => typeof test === 'string') : [];
-        if (isOwnTestCommand(root, blockedCommand, [...previousTargets, ...previousChangedTests])) {
-            fail(`the task's own test command '${blockedCommand}' must pass before selecting a different command.`);
-        }
         // Attribution is optional information, never authority to discard a required target.
         // Older events may omit it even when their authenticated artifact contains it.
         const optionalRefs = details.out_of_scope_failure_refs ?? artifact.out_of_scope_failure_refs;
@@ -465,7 +460,7 @@ export function resolveTaskTestSelectionAuthority(
     if (!blockedCommand) {
         const latest = [...entries].reverse().find(entry => entry.record?.actor === 'gate' && ['FULL_SUITE_VALIDATION_FAILED', 'FULL_SUITE_VALIDATION_PASSED',
             'FULL_SUITE_VALIDATION_WARNED'].includes(String(entry.record.event_type))
-            && (!isPlainRecord(entry.record.details) || entry.record.details.command_executed !== false));
+            && (entry.record.event_type !== 'FULL_SUITE_VALIDATION_FAILED' || fullSuiteFailureExecuted(entry.record.details)));
         if (latest?.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED') {
             const previous = [...entries.slice(0, entries.indexOf(latest))].reverse()
                 .find(entry => entry.record?.event_type === 'TASK_TEST_SELECTION_RECORDED' && entry.record.actor === 'task-selection-command');

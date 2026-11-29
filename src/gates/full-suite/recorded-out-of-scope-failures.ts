@@ -3,7 +3,6 @@ import { isDeepStrictEqual } from 'node:util';
 import { createInvocationReadMemoKey, memoizeInvocationRead } from '../../core/invocation-read-observation';
 import { joinOrchestratorPath } from '../../core/orchestrator-paths';
 import { isPlainRecord } from '../../core/records';
-import { inspectValidationCommand } from '../../core/validation-command-contract';
 import { inspectTaskEventFile, readTaskTimelineJsonlEntries, withTaskTimelineReadSnapshot } from '../../gate-runtime/task-events';
 import { stringSha256 } from '../../gate-runtime/hash';
 
@@ -33,36 +32,16 @@ export function recordedFailureTestNames(artifact: Record<string, unknown>, refs
             ? [`${test.file}#${test.name}`] : []))];
 }
 
-/** Exclude only invocations whose argv proves exhaustive targeting of owned files. */
-export function isOwnTestCommand(repoRoot: string, command: string, ownPaths: readonly string[]): boolean {
-    const descriptor = inspectValidationCommand(command, 'test', { allowConjunction: true }).descriptor;
-    const pathKey = (file: string) => {
-        const absolute = path.resolve(repoRoot, file.replace(/\\/gu, '/'));
-        return process.platform === 'win32' ? absolute.toLowerCase() : absolute;
-    };
-    const own = new Set(ownPaths.map(pathKey));
-    return !!descriptor?.invocations.length && descriptor.invocations.every(({ executable, argv }) => {
-        const runner = path.posix.basename(executable.replace(/\\/gu, '/')).replace(/\.exe$/iu, '');
-        let targets: string[];
-        switch (runner) {
-            case 'node':
-            case 'nodejs':
-                targets = argv[0] === '--test'
-                    ? argv.slice(1).filter(arg => !/^--test-reporter=[\w-]+$/u.test(arg))
-                    : argv.length === 1 ? argv : [];
-                break;
-            case 'pytest':
-                targets = argv;
-                break;
-            case 'jest':
-                targets = argv[0] === '--runTestsByPath' ? argv.slice(1) : [];
-                break;
-            default:
-                return false;
-        }
-        return targets.length > 0 && targets.every(target => !/^-/u.test(target)
-            && !/[*?\[\]{}]/u.test(target) && own.has(pathKey(target)));
-    });
+/**
+ * A failed task test result observed a test process. A run that never spawned (a pre-run refusal, or a runner that
+ * could not be resolved or started) carries an explicit authenticated `command_executed: false`. Refusals recorded by
+ * older builds keep their authenticated pre-spawn shape: no exit code, no timeout and no retained output. Every other
+ * failure, including an ambiguous historical one, counts as executed.
+ */
+export function fullSuiteFailureExecuted(details: unknown): boolean {
+    if (!isPlainRecord(details) || details.command_executed === false) return false;
+    return details.command_executed !== undefined || details.exit_code !== null || details.timed_out === true
+        || (details.output_artifact_path !== undefined && details.output_artifact_path !== null);
 }
 
 export interface RecordedOutOfScopeFailure {
@@ -130,9 +109,73 @@ export function readRecordedOutOfScopeFailures(repoRoot: string, taskId: string)
     }).value;
 }
 
-export function recordedOutOfScopeNotice(repoRoot: string, taskId: string): string {
-    const records = readRecordedOutOfScopeFailures(repoRoot, taskId);
-    return records.length ? `Task completed with recorded out-of-scope failures: ${[...new Set(records.flatMap(record =>
-        displayableFailureReferences(record.failing_tests) ?? [`not attributed (command: ${record.command}; artifact: ${record.artifact_path})`]))].join(', ')}. See the recorded failure follow-up task and its authenticated full-suite evidence.` : '';
+export const RECORDED_FAILURE_RECHECK_PASSED = 'RECORDED_FAILURE_RECHECK_PASSED';
+export const RECORDED_FAILURE_RECHECK_FAILED = 'RECORDED_FAILURE_RECHECK_FAILED';
+
+/** The one executed recheck of a recorded failing command, read from its authenticated gate event. */
+export interface RecordedFailureRecheckResult {
+    outcome: 'PASSED' | 'FAILED';
+    event_sha256: string;
+    command: string;
+    artifact_path: string;
+    artifact_sha256: string;
+    failing_tests: string[];
 }
 
+const RECHECKS = createInvocationReadMemoKey<Map<string, RecordedFailureRecheckResult>>('recorded-failure-rechecks');
+
+/**
+ * Executed recheck results keyed by recorded failure event. A recheck that was refused or could not start
+ * (NOT_EXECUTED), or whose inputs changed during the run (REJECTED), is not a result: its failure stays pending.
+ */
+export function readRecordedFailureRecheckResults(repoRoot: string, taskId: string): Map<string, RecordedFailureRecheckResult> {
+    if (!taskId) return new Map();
+    return memoizeInvocationRead(RECHECKS, JSON.stringify([path.resolve(repoRoot), taskId]), () => {
+        const eventsRoot = joinOrchestratorPath(repoRoot, 'runtime/task-events');
+        const timeline = path.join(eventsRoot, `${taskId}.jsonl`);
+        return withTaskTimelineReadSnapshot(eventsRoot, taskId, () => {
+            const results = new Map<string, RecordedFailureRecheckResult>();
+            const entries = readTaskTimelineJsonlEntries(timeline).filter(entry => entry.record?.actor === 'gate'
+                && [RECORDED_FAILURE_RECHECK_PASSED, RECORDED_FAILURE_RECHECK_FAILED].includes(String(entry.record.event_type)));
+            if (!entries.length) return results;
+            if (inspectTaskEventFile(timeline, taskId).status !== 'PASS') throw new Error('Recorded failure rechecks have invalid task timeline integrity.');
+            for (const entry of entries) {
+                const details = entry.record!.details;
+                if (!isPlainRecord(details) || !Array.isArray(details.recorded_failure_event_sha256s)
+                    || typeof details.command !== 'string' || typeof details.artifact_path !== 'string'
+                    || typeof details.artifact_sha256 !== 'string') continue;
+                const outcome = details.recheck_outcome;
+                const passed = entry.record!.event_type === RECORDED_FAILURE_RECHECK_PASSED && entry.record!.outcome === 'PASS';
+                if (!(outcome === 'PASSED' && passed) && !(outcome === 'FAILED' && !passed && entry.record!.outcome === 'FAIL')) continue;
+                const refs = Array.isArray(details.out_of_scope_failure_refs)
+                    ? details.out_of_scope_failure_refs.filter((ref): ref is string => typeof ref === 'string') : [];
+                const result: RecordedFailureRecheckResult = { outcome: outcome as RecordedFailureRecheckResult['outcome'], event_sha256: stringSha256(entry.rawLine.trim())!,
+                    command: details.command, artifact_path: details.artifact_path, artifact_sha256: details.artifact_sha256,
+                    failing_tests: refs };
+                // One recheck per recorded failure: the first executed result is final.
+                for (const sha of details.recorded_failure_event_sha256s) {
+                    if (typeof sha === 'string' && !results.has(sha)) results.set(sha, result);
+                }
+            }
+            return results;
+        });
+    }).value;
+}
+
+export function recordedOutOfScopeNotice(repoRoot: string, taskId: string): string {
+    const records = readRecordedOutOfScopeFailures(repoRoot, taskId);
+    const rechecks = readRecordedFailureRecheckResults(repoRoot, taskId);
+    const recheckOf = (record: RecordedOutOfScopeFailure) => {
+        const result = rechecks.get(record.failure_event_sha256);
+        return result?.command === record.command ? result : undefined;
+    };
+    const open = records.filter(record => recheckOf(record)?.outcome !== 'PASSED');
+    const passed = records.filter(record => recheckOf(record)?.outcome === 'PASSED');
+    const notices = open.length ? [`Task completed with recorded out-of-scope failures: ${[...new Set(open.flatMap(record => {
+        const failingTests = recheckOf(record)?.failing_tests ?? record.failing_tests;
+        return displayableFailureReferences(failingTests) ?? [`not attributed (command: ${record.command}; artifact: ${record.artifact_path})`];
+    }))].join(', ')}. See the recorded failure follow-up task and its authenticated full-suite evidence.`] : [];
+    if (passed.length) notices.push(`Recorded test failures that failed, then passed on recheck: ${passed.map(record =>
+        `'${record.command}' (failure event ${record.failure_event_sha256}; recheck event ${recheckOf(record)!.event_sha256})`).join(', ')}. No follow-up task is needed for them.`);
+    return notices.join(' ');
+}
