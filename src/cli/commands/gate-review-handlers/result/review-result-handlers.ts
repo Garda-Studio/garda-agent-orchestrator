@@ -3838,8 +3838,9 @@ async function handleRecordReviewResultWithDependencies(
                     || !invocation || isCompletedReviewerLaunchAttemptConsumed(events, launch)
                     || getArtifactStringField(launch, 'task_id') !== taskId || getArtifactStringField(launch, 'review_type') !== reviewType
                     || getArtifactStringField(launch, 'review_context_sha256').toLowerCase() !== contextSha256
-                    || normalizeArtifactPathForComparison(getArtifactStringField(launch, 'review_output_path'))
-                        !== normalizeArtifactPathForComparison(output.reviewOutputSourcePath || '')) {
+                    || (output.reviewOutputMode === 'path'
+                        && normalizeArtifactPathForComparison(getArtifactStringField(launch, 'review_output_path'))
+                            !== normalizeArtifactPathForComparison(output.reviewOutputSourcePath || ''))) {
                     throw new Error('Reviewer self-check requires the intact, unconsumed completed launch and its matching invocation.');
                 }
             } else {

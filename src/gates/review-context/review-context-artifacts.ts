@@ -383,7 +383,7 @@ function buildReviewerOutputTemplateMarkdown(
         'Complete every coverage entry, including native case_resolution when present. An active finding belongs in exactly one severity array and must reference its coverage obligations.',
         'Return exactly one JSON object. Do not wrap it in Markdown fences or append prose outside the JSON object.',
         'Do not add review verdict, pass/fail, status, downstream disposition, profile strictness, or remediation policy fields.',
-        'Required last step: run the exact `record-review-result --check-only` command from the reviewer launch handoff against ReviewOutputPath. Fix its diagnostics and rerun until it passes before returning the JSON. This check records nothing.',
+        'Required last step: run the exact `record-review-result --check-only` command from the reviewer launch handoff using ReviewOutputPath when writable or piping the complete JSON to stdin otherwise. Fix its diagnostics and rerun until it passes before returning the JSON. This check records nothing.',
         '',
         buildReviewerFindingsOutputTemplateJson(
             buildFindingsOnlyTemplateOptions(reviewType, coverageContract, reviewExecutionContract)

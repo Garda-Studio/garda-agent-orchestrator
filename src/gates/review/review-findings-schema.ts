@@ -6,7 +6,7 @@ import { readCurrentNativeFocusedObservation } from './focused-intermediate-evid
 import { parseFocusedCommandSyntax } from './review-focused-command-tokenizer';
 import { parseMissingFocusedValidationMarkerTargets, isContainedFocusedTarget } from './missing-focused-validation-marker';
 import { parseMavenFocusedCommand, resolveMavenFocusedTargets } from './review-focused-command-maven';
-import { getNativeCaseResolutionViolations, type NativeCaseResolution } from './native-case-semantics';
+import { getNativeCaseResolutionViolations, nativeCaseResolutionJsonSchema, type NativeCaseResolution } from './native-case-semantics';
 
 import {
     hasReviewerInlineInterpreterOption,
@@ -57,42 +57,6 @@ const REVIEW_FINDINGS_FORBIDDEN_DECISION_KEYS = new Set([
     'status',
     'verdict'
 ]);
-
-const REPORT_KEYS = new Set([
-    'schema_version',
-    'task_id',
-    'review_type',
-    'review_context_sha256',
-    'tree_state_sha256',
-    'validation_notes',
-    'coverage_ledger',
-    'review_execution',
-    'findings',
-    'residual_risks',
-    'reviewer_notes'
-]);
-const VALIDATION_NOTE_KEYS = new Set([
-    'id',
-    'topic',
-    'note',
-    'evidence',
-    'command',
-    'command_outcome',
-    'diagnostics',
-    'finding_ids'
-]);
-const COVERAGE_LEDGER_KEYS = new Set(['coverage_contract_sha256', 'entries']);
-const COVERAGE_ENTRY_KEYS = new Set(['obligation_id', 'evidence', 'finding_ids', 'case_resolution']);
-const REVIEW_EXECUTION_KEYS = new Set([
-    'mode',
-    'contract_sha256',
-    'covered_delta_targets',
-    'inspected_prior_finding_ids'
-]);
-const FINDINGS_KEYS = new Set(['critical', 'high', 'medium', 'low']);
-const FINDING_KEYS = new Set(['id', 'title', 'description', 'evidence', 'coverage_obligation_ids']);
-const RESIDUAL_RISK_KEYS = new Set(['id', 'description', 'evidence']);
-const EVIDENCE_KEYS = new Set(['location', 'observation']);
 
 export type ReviewFindingsSeverity = 'critical' | 'high' | 'medium' | 'low';
 export type ReviewFocusedCommandOutcome = 'passed' | 'failed' | 'unavailable' | 'prohibited';
@@ -221,7 +185,7 @@ export const reviewFindingsReportJsonSchema = {
             items: { $ref: '#/definitions/residual_risk' }
         },
         reviewer_notes: { type: 'array', items: { type: 'string' } }
-    },
+    } satisfies Record<keyof ReviewFindingsReport, unknown>,
     definitions: {
         evidence: {
             type: 'object',
@@ -230,7 +194,7 @@ export const reviewFindingsReportJsonSchema = {
             properties: {
                 location: { type: 'string', minLength: 1 },
                 observation: { type: 'string', minLength: 1 }
-            }
+            } satisfies Record<keyof ReviewFindingsEvidence, unknown>
         },
         validation_note: {
             type: 'object',
@@ -253,7 +217,7 @@ export const reviewFindingsReportJsonSchema = {
                     items: { type: 'string', pattern: '^F-\\d{3}$' },
                     uniqueItems: true
                 }
-            }
+            } satisfies Record<keyof ReviewFindingsValidationNote, unknown>
         },
         coverage_ledger: {
             type: 'object',
@@ -265,7 +229,7 @@ export const reviewFindingsReportJsonSchema = {
                     type: 'array',
                     items: { $ref: '#/definitions/coverage_entry' }
                 }
-            }
+            } satisfies Record<keyof ReviewFindingsCoverageLedger, unknown>
         },
         coverage_entry: {
             type: 'object',
@@ -283,21 +247,9 @@ export const reviewFindingsReportJsonSchema = {
                     items: { type: 'string', pattern: '^F-\\d{3}$' }
                 },
                 case_resolution: { $ref: '#/definitions/case_resolution' }
-            }
+            } satisfies Record<keyof ReviewFindingsCoverageLedgerEntry, unknown>
         },
-        case_resolution: {
-            type: 'object', additionalProperties: false,
-            required: ['binding_sha256', 'execution_sha256', 'output_sha256', 'outcome', 'evidence_quote', 'reasoning'],
-            properties: {
-                binding_sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
-                execution_sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
-                output_sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
-                outcome: { type: 'string', enum: ['PASSED', 'FAILED', 'SKIPPED', 'UNRESOLVED'] },
-                failure_kind: { type: 'string', enum: ['ASSERTION', 'PROCESS', 'DEPENDENCY', 'UNKNOWN'] },
-                evidence_quote: { type: 'string', maxLength: 4096 },
-                reasoning: { type: 'string', minLength: 1, maxLength: 8192 }
-            }
-        },
+        case_resolution: nativeCaseResolutionJsonSchema,
         review_execution: {
             type: 'object',
             additionalProperties: false,
@@ -320,7 +272,7 @@ export const reviewFindingsReportJsonSchema = {
                     items: { type: 'string', pattern: '^F-\\d{3}$' },
                     uniqueItems: true
                 }
-            }
+            } satisfies Record<keyof ReviewerRemediationCoverageDeclaration, unknown>
         },
         findings_by_severity: {
             type: 'object',
@@ -343,7 +295,7 @@ export const reviewFindingsReportJsonSchema = {
                     type: 'array',
                     items: { $ref: '#/definitions/finding' }
                 }
-            }
+            } satisfies Record<keyof ReviewFindingsBySeverity, unknown>
         },
         finding: {
             type: 'object',
@@ -363,7 +315,7 @@ export const reviewFindingsReportJsonSchema = {
                     minItems: 1,
                     items: { type: 'string', minLength: 1 }
                 }
-            }
+            } satisfies Record<keyof ReviewFinding, unknown>
         },
         residual_risk: {
             type: 'object',
@@ -377,10 +329,20 @@ export const reviewFindingsReportJsonSchema = {
                     minItems: 1,
                     items: { $ref: '#/definitions/evidence' }
                 }
-            }
+            } satisfies Record<keyof ReviewResidualRisk, unknown>
         }
     }
 } as const;
+
+const REPORT_KEYS = new Set(Object.keys(reviewFindingsReportJsonSchema.properties));
+const EVIDENCE_KEYS = new Set(Object.keys(reviewFindingsReportJsonSchema.definitions.evidence.properties));
+const VALIDATION_NOTE_KEYS = new Set(Object.keys(reviewFindingsReportJsonSchema.definitions.validation_note.properties));
+const COVERAGE_LEDGER_KEYS = new Set(Object.keys(reviewFindingsReportJsonSchema.definitions.coverage_ledger.properties));
+const COVERAGE_ENTRY_KEYS = new Set(Object.keys(reviewFindingsReportJsonSchema.definitions.coverage_entry.properties));
+const REVIEW_EXECUTION_KEYS = new Set(Object.keys(reviewFindingsReportJsonSchema.definitions.review_execution.properties));
+const FINDINGS_KEYS = new Set(Object.keys(reviewFindingsReportJsonSchema.definitions.findings_by_severity.properties));
+const FINDING_KEYS = new Set(Object.keys(reviewFindingsReportJsonSchema.definitions.finding.properties));
+const RESIDUAL_RISK_KEYS = new Set(Object.keys(reviewFindingsReportJsonSchema.definitions.residual_risk.properties));
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return Boolean(value) && typeof value === 'object' && !Array.isArray(value);

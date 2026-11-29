@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { it } from 'node:test';
+import * as gateReviewHandlers from '../../../../../../src/cli/commands/gate-review-handlers';
 import { readReviewOutputCorrectionArtifact } from '../../../../../../src/gates/review/review-output-correction';
 import {
     createTempRepo, seedPromptBoundReviewFixture, prepareReviewerLaunchForTest,
@@ -144,4 +145,56 @@ it('self-checks a custom launch path before and after resolving its planned revi
     } finally {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     }
+});
+
+it('self-checks piped JSON without writing any repository or runtime state after launch completion', async (t) => {
+    const repoRoot = createTempRepo(t);
+    const taskId = 'T-STDIN-SELF-CHECK';
+    const controllerId = '/root/unit-stdin-self-check';
+    const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId, provider: 'Codex' });
+    const { launchArtifactPath, reviewerIdentity } = fixture;
+    await prepareReviewerLaunchForTest({ repoRoot, taskId, reviewerIdentity, launchArtifactPath });
+    await recordReviewerDelegationStartedForTest({ repoRoot, taskId, reviewerIdentity, launchArtifactPath,
+        controllerInvocationId: controllerId, attestationSource: 'collaboration.spawn_agent' });
+    const commonArgs = ['--task-id', taskId, '--review-type', 'code', '--repo-root', repoRoot];
+    const complete = await runCliWithCapturedOutput([
+        'gate', 'complete-reviewer-launch', ...commonArgs,
+        '--reviewer-execution-mode', 'delegated_subagent', '--reviewer-identity', reviewerIdentity,
+        '--reviewer-launch-artifact-path', launchArtifactPath, '--controller-invocation-id', controllerId,
+        '--attestation-source', 'collaboration.spawn_agent', ...launchArtifactInputArgsForTest(launchArtifactPath),
+        '--fork-context', 'false', '--record-invocation'
+    ], { cwd: repoRoot });
+    assert.equal(complete.exitCode, 0, complete.errors.join('\n'));
+
+    const handlers = gateReviewHandlers as { readReviewOutputFromStdin: () => Promise<string> };
+    const originalReader = handlers.readReviewOutputFromStdin;
+    t.after(() => { handlers.readReviewOutputFromStdin = originalReader; });
+    const report = buildNoFindingsJsonReviewReport(fixture.reviewContextPath, taskId);
+    handlers.readReviewOutputFromStdin = async () => JSON.stringify(report);
+    const wrongPath = path.join(repoRoot, 'unbound-review.json');
+    fs.writeFileSync(wrongPath, JSON.stringify(report));
+    const snapshot = () => fs.readdirSync(repoRoot, { recursive: true, withFileTypes: true }).map(entry => {
+        const filePath = path.join(entry.parentPath, entry.name);
+        const stat = fs.lstatSync(filePath);
+        return [path.relative(repoRoot, filePath), stat.mtimeMs, stat.ctimeMs,
+            stat.isFile() ? fs.readFileSync(filePath).toString('base64') : null];
+    }).sort(([left], [right]) => String(left).localeCompare(String(right)));
+    const before = snapshot();
+
+    const checkArgs = ['gate', 'record-review-result', '--check-only', ...commonArgs];
+    const check = await runCliWithCapturedOutput([...checkArgs, '--review-output-stdin'], { cwd: repoRoot });
+    assert.equal(check.exitCode, 0, check.errors.join('\n'));
+    assert.match(check.logs.join('\n'), /REVIEW_OUTPUT_SELF_CHECK_PASSED/u);
+    assert.deepEqual(snapshot(), before);
+
+    report.unexpected = true;
+    const invalid = await runCliWithCapturedOutput([...checkArgs, '--review-output-stdin'], { cwd: repoRoot });
+    assert.notEqual(invalid.exitCode, 0);
+    assert.match(invalid.errors.join('\n'), /unknown field 'unexpected'/u);
+    assert.deepEqual(snapshot(), before);
+
+    const unbound = await runCliWithCapturedOutput([...checkArgs, '--review-output-path', wrongPath], { cwd: repoRoot });
+    assert.notEqual(unbound.exitCode, 0);
+    assert.match(unbound.errors.join('\n'), /intact, unconsumed completed launch/u);
+    assert.deepEqual(snapshot(), before);
 });

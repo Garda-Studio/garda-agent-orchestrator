@@ -576,10 +576,18 @@ async function seedPromptBoundReviewFixture(options: {
     provider?: string;
     reviewerIdentity?: string;
     requireRefactorReview?: boolean;
+    taskCriterion?: string;
 }) {
     const provider = options.provider || 'Codex';
     const reviewerIdentity = options.reviewerIdentity || `agent:${options.taskId}-reviewer`;
     seedTaskQueue(options.repoRoot, options.taskId);
+    if (options.taskCriterion) {
+        const queuePath = path.join(options.repoRoot, 'TASK.md');
+        const cardLink = `[${options.taskId}](task-card.md#${options.taskId.toLowerCase()})`;
+        fs.writeFileSync(queuePath, `${fs.readFileSync(queuePath, 'utf8')}\n\n${cardLink}\n`, 'utf8');
+        fs.writeFileSync(path.join(options.repoRoot, 'task-card.md'),
+            `# ${options.taskId}\n\n## Acceptance Criteria\n\n- ${options.taskCriterion}\n`, 'utf8');
+    }
     seedInitAnswers(options.repoRoot, provider);
     initializeGitRepo(options.repoRoot);
     fs.writeFileSync(path.join(options.repoRoot, 'src', 'app.ts'), 'const promptBoundValue = 2;\n', 'utf8');

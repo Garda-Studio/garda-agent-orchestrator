@@ -2,8 +2,12 @@ import { LOST_LAUNCH_CONTROL_RECOVERY } from '../../../../gates/review/review-ar
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { sha256RedactedJsonPayload } from '../../../../core/redaction';
 import { getTaskModeEvidence } from '../../../../gates/task-mode/task-mode';
 import { assertFreshReviewPolicyInputs } from '../../../../gates/required-reviews/required-reviews-check-contracts';
+import type { ReviewCoverageContract } from '../../../../gates/review/review-coverage-ledger';
+import type { ReviewRemediationReviewContract } from '../../../../gates/review-remediation/review-remediation-review-contract';
+import { buildReviewerFindingsOutputTemplateJson } from '../../../../gates/review/reviewer-findings-prompt-contract';
 import {
     buildReviewReceiptReviewerProvenance,
     assertReviewLifecycleGuard,
@@ -489,6 +493,14 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
     const promptPath = promptBinding.promptPath;
     const scopedDiffHandoffPaths = getReviewerScopedDiffHandoffPaths(repoRoot, parsedReviewContext);
     const reviewTreeStateSha256 = getReviewTreeStateSha256(parsedReviewContext);
+    const reportTemplateJson = buildReviewerFindingsOutputTemplateJson({
+        taskId,
+        reviewType,
+        reviewContextSha256: contextSha256,
+        treeStateSha256: reviewTreeStateSha256 || '',
+        coverageContract: parsedReviewContext.coverage_contract as ReviewCoverageContract | undefined,
+        reviewExecutionContract: parsedReviewContext.review_execution as ReviewRemediationReviewContract
+    });
     const reviewTreeStateSummary = getReviewTreeStateLaunchSummary(parsedReviewContext);
     const providerLaunch = resolveProviderLaunchMetadata(runtimeIdentity);
     const reviewerPromptSha256 = promptBinding.reviewerPromptSha256;
@@ -705,8 +717,6 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
             executionProvider: providerLaunch.provider,
             taskId,
             reviewType,
-            reviewContextSha256: contextSha256,
-            reviewTreeStateSha256: reviewTreeStateSha256 || null,
             rolePromptPath: handoffBindings.rolePromptPath
                 ? toReviewerHandoffAbsolutePath(repoRoot, handoffBindings.rolePromptPath)
                 : null,
@@ -720,7 +730,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
             evidenceManifestPath: toReviewerHandoffAbsolutePath(repoRoot, handoffBindings.evidenceManifestPath),
             evidenceManifestSha256: handoffBindings.evidenceManifestSha256,
             reviewOutputPath: toReviewerHandoffAbsolutePath(repoRoot, reviewOutputPath),
-            reviewExecutionBindings
+            reportTemplateJson
         });
         const copyPasteReviewerLaunchPromptSha256 = stringSha256(copyPasteReviewerLaunchPrompt);
         const launchPreparedAtUtc = getStringField(
@@ -904,7 +914,6 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
             );
         const expectedReviewerLaunchInputArtifact = buildReviewerLaunchInputHandoffArtifact({
             repoRoot: toReviewerHandoffAbsolutePath(repoRoot, repoRoot),
-            executionProvider: providerLaunch.provider,
             taskId,
             reviewerLaunchAttemptId,
             reviewType,
@@ -931,13 +940,14 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
             reviewOutputAttemptSha256,
             reviewTreeStateSha256: reviewTreeStateSha256 || null,
             reviewExecutionBindings,
+            copyPasteReviewerLaunchPrompt,
             copyPasteReviewerLaunchPromptSha256,
             preparedLaunchEventSha256,
             preparedLaunchEventTaskSequence,
             reviewLaneArtifactEvidence,
             localTrustBoundary: LOCAL_REVIEWER_LAUNCH_TRUST_BOUNDARY
         });
-        const expectedLaunchInputArtifactSha256 = stringSha256(`${JSON.stringify(expectedReviewerLaunchInputArtifact, null, 2)}\n`);
+        const expectedLaunchInputArtifactSha256 = sha256RedactedJsonPayload(expectedReviewerLaunchInputArtifact);
         const preparedLaunchCommands = buildPreparedReviewerLaunchCommandSet({
             repoRoot,
             taskId,
@@ -946,7 +956,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
             launchArtifactPath,
             launchInputArtifactPath,
             launchInputArtifactSha256: expectedLaunchInputArtifactSha256,
-            copyPasteReviewerLaunchPromptSha256: stringSha256(copyPasteReviewerLaunchPrompt)
+            copyPasteReviewerLaunchPromptSha256
         });
         const collectPreparedMismatches = (
             artifact: Record<string, unknown>,
@@ -970,7 +980,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
                 evidenceManifestSha256: handoffBindings.evidenceManifestSha256,
                 reviewOutputPath,
                 copyPasteReviewerLaunchPrompt,
-                copyPasteReviewerLaunchPromptSha256: stringSha256(copyPasteReviewerLaunchPrompt),
+                copyPasteReviewerLaunchPromptSha256,
                 reviewTreeStateSha256: reviewTreeStateSha256 || null,
                 launchBindingSha256,
                 reviewerLaunchInputArtifactSha256: expectedLaunchInputArtifactSha256,
@@ -1203,7 +1213,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
             console.log(`ReviewerLaunchInputArtifactPath: ${toReviewerHandoffAbsolutePath(repoRoot, launchInputArtifactPath)}`);
             console.log(`ReviewerLaunchInputArtifactSha256: ${existingLaunchInputArtifactSha256}`);
             printReviewerLaunchHandoffLines();
-            console.log(`CopyPasteReviewerLaunchPromptSha256: ${stringSha256(copyPasteReviewerLaunchPrompt)}`);
+            console.log(`CopyPasteReviewerLaunchPromptSha256: ${copyPasteReviewerLaunchPromptSha256}`);
             console.log('LaunchInputCliFlagHelp: for launch_artifact_path mode, pass ReviewerLaunchInputArtifactSha256 to --launch-input-sha256; launch_input_sha256 and launch_input_artifact_sha256 are artifact JSON fields, not CLI flags.');
             console.log('AttestationState: prepared');
             console.log('SupersededLaunchArtifact: none');
@@ -1275,8 +1285,6 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         executionProvider: providerLaunch.provider,
         taskId,
         reviewType,
-        reviewContextSha256: contextSha256,
-        reviewTreeStateSha256: reviewTreeStateSha256 || null,
         rolePromptPath: handoffBindings.rolePromptPath
             ? toReviewerHandoffAbsolutePath(repoRoot, handoffBindings.rolePromptPath)
             : null,
@@ -1290,7 +1298,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         evidenceManifestPath: toReviewerHandoffAbsolutePath(repoRoot, handoffBindings.evidenceManifestPath),
         evidenceManifestSha256: handoffBindings.evidenceManifestSha256,
         reviewOutputPath: toReviewerHandoffAbsolutePath(repoRoot, reviewOutputPath),
-        reviewExecutionBindings
+        reportTemplateJson
     });
     const copyPasteReviewerLaunchPromptSha256 = stringSha256(copyPasteReviewerLaunchPrompt);
     const launchPreparedAtUtc = new Date().toISOString();
@@ -1427,7 +1435,6 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
     writeReviewArtifactJson(launchArtifactPath, preparedArtifactWithEvent);
     const reviewerLaunchInputArtifact = buildReviewerLaunchInputHandoffArtifact({
         repoRoot: toReviewerHandoffAbsolutePath(repoRoot, repoRoot),
-        executionProvider: providerLaunch.provider,
         taskId,
         reviewerLaunchAttemptId,
         reviewType,
@@ -1454,6 +1461,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         reviewOutputAttemptSha256,
         reviewTreeStateSha256: reviewTreeStateSha256 || null,
         reviewExecutionBindings,
+        copyPasteReviewerLaunchPrompt,
         copyPasteReviewerLaunchPromptSha256,
         preparedLaunchEventSha256,
         preparedLaunchEventTaskSequence,

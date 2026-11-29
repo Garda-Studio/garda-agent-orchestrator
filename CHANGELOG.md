@@ -2,6 +2,9 @@
 
 ## 1.4.4
 
+- Delegated review launch prompts include the exact findings JSON template, including the current coverage ledger hash and the schema-defined review execution declaration.
+- Delegated reviewers must self-check their report before returning it. The read-only check accepts piped JSON when the draft path is unwritable, including after an authenticated launch completes.
+
 - Init and update apply pending path defaults and review capabilities after a terminal `TASK.md` row closes a readable active timeline. Open tasks and unknown task state still defer these changes.
 
 - Updating 1.2.0 commands refreshes the managed rule contract and adds the required appendix guidance while preserving project commands, the selected skill-pack example and project notes.

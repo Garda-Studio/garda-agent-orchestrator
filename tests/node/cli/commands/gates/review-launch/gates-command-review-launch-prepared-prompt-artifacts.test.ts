@@ -17,6 +17,7 @@ import {
     type ReviewerLaunchPromptOptions
 } from '../../../../../../src/cli/commands/gate-review-handlers/launch/reviewer-handoff-support';
 import { buildReviewerTerminalContractLines } from '../../../../../../src/gates/review/reviewer-execution-contract';
+import { buildReviewerFindingsOutputTemplateJson } from '../../../../../../src/gates/review/reviewer-findings-prompt-contract';
 
 function buildPromptOptions(executionProvider: string, reviewType = 'code'): ReviewerLaunchPromptOptions {
     return {
@@ -24,8 +25,6 @@ function buildPromptOptions(executionProvider: string, reviewType = 'code'): Rev
         executionProvider,
         taskId: 'T-provider-notice',
         reviewType,
-        reviewContextSha256: '1'.repeat(64),
-        reviewTreeStateSha256: '2'.repeat(64),
         rolePromptPath: 'D:/repo/role-prompt.md',
         rolePromptSha256: '3'.repeat(64),
         reviewerPromptPath: 'D:/repo/reviewer-prompt.md',
@@ -36,7 +35,10 @@ function buildPromptOptions(executionProvider: string, reviewType = 'code'): Rev
         outputTemplateSha256: '6'.repeat(64),
         evidenceManifestPath: 'D:/repo/evidence-manifest.json',
         evidenceManifestSha256: '7'.repeat(64),
-        reviewOutputPath: 'D:/repo/review-output.json'
+        reviewOutputPath: 'D:/repo/review-output.json',
+        reportTemplateJson: buildReviewerFindingsOutputTemplateJson({
+            taskId: 'T-provider-notice', reviewType, reviewContextSha256: '1'.repeat(64), treeStateSha256: '2'.repeat(64)
+        })
     };
 }
 
@@ -67,6 +69,7 @@ describe('cli/commands/gates review launch prepared prompt artifacts', () => {
         assert.ok(prompt.includes('Reviewer-only boundary: you are not the main orchestrating agent for TASK.md.'));
         assert.ok(prompt.includes('Do not run Garda workflow gates or record results'));
         assert.ok(prompt.includes('gate record-review-result --check-only'));
+        assert.match(prompt, /Required last step if ReviewOutputPath is not writable:.*--review-output-stdin/u);
         assert.ok(prompt.includes('Do not launch another reviewer or subagent'));
         assert.ok(prompt.includes('Only read the artifacts named in this handoff and write the completed review JSON to the single ReviewOutputPath'));
         assert.ok(prompt.includes('Missing prior focused execution evidence is not by itself a finding or residual risk'));

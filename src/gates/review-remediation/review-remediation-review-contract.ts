@@ -336,12 +336,6 @@ const REVIEW_CONTRACT_RECONCILIATION_KEYS = [
     'resolvable_finding_ids',
     'resolvable_finding_ids_sha256'
 ] as const;
-const REVIEWER_REMEDIATION_COVERAGE_KEYS = [
-    'contract_sha256',
-    'covered_delta_targets',
-    'inspected_prior_finding_ids',
-    'mode'
-] as const;
 
 function hasExactKeys(value: Record<string, unknown>, expectedKeys: readonly string[]): boolean {
     return JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...expectedKeys].sort());
@@ -1224,6 +1218,17 @@ export function getReviewRemediationReviewContractViolations(
     return violations;
 }
 
+export function buildReviewerRemediationCoverageDeclaration(
+    contract: ReviewRemediationReviewContract
+): ReviewerRemediationCoverageDeclaration {
+    return {
+        mode: contract.mode,
+        contract_sha256: contract.contract_sha256,
+        covered_delta_targets: contract.delta?.required_delta_targets ?? [],
+        inspected_prior_finding_ids: contract.finding_reconciliation.resolvable_finding_ids
+    };
+}
+
 export function getReviewerRemediationCoverageViolations(
     declaration: unknown,
     contract: ReviewRemediationReviewContract
@@ -1232,15 +1237,16 @@ export function getReviewerRemediationCoverageViolations(
         return ['review_execution evidence declaration is required.'];
     }
     const violations: string[] = [];
-    if (!hasExactKeys(declaration, REVIEWER_REMEDIATION_COVERAGE_KEYS)) {
+    const expected = buildReviewerRemediationCoverageDeclaration(contract);
+    if (!hasExactKeys(declaration, Object.keys(expected))) {
         violations.push(
             'review_execution evidence declaration must contain exactly the canonical fields.'
         );
     }
-    if (declaration.mode !== contract.mode) {
-        violations.push(`review_execution evidence mode must be '${contract.mode}'.`);
+    if (declaration.mode !== expected.mode) {
+        violations.push(`review_execution evidence mode must be '${expected.mode}'.`);
     }
-    if (declaration.contract_sha256 !== contract.contract_sha256) {
+    if (declaration.contract_sha256 !== expected.contract_sha256) {
         violations.push('review_execution evidence contract_sha256 does not match the launch contract.');
     }
     const rawCoveredTargets = Array.isArray(declaration.covered_delta_targets)
@@ -1253,8 +1259,7 @@ export function getReviewerRemediationCoverageViolations(
             'review_execution evidence covered_delta_targets must be a present, canonical, duplicate-free string array.'
         );
     }
-    const expectedTargets = contract.delta?.required_delta_targets ?? [];
-    if (JSON.stringify(coveredTargets) !== JSON.stringify(expectedTargets)) {
+    if (JSON.stringify(coveredTargets) !== JSON.stringify(expected.covered_delta_targets)) {
         violations.push('review_execution evidence must exhaust every assigned delta target exactly once.');
     }
     const rawInspectedFindingIds = Array.isArray(declaration.inspected_prior_finding_ids)
@@ -1270,7 +1275,7 @@ export function getReviewerRemediationCoverageViolations(
             'review_execution evidence inspected_prior_finding_ids must be a present, canonical, duplicate-free string array.'
         );
     }
-    if (JSON.stringify(inspectedFindingIds) !== JSON.stringify(contract.finding_reconciliation.resolvable_finding_ids)) {
+    if (JSON.stringify(inspectedFindingIds) !== JSON.stringify(expected.inspected_prior_finding_ids)) {
         violations.push(
             'review_execution evidence may inspect only, and must exhaust, prior findings covered by the current delta.'
         );

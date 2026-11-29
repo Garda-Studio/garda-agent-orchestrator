@@ -48,14 +48,11 @@ import { UPDATE_CHECK_OPT_OUT_ENV } from '../../../../src/lifecycle/update-avail
 import { REVIEW_LANES, type StandFinding } from '../../../../scripts/node-foundation/synthetic/model';
 import type { DiagnosticRecord } from '../../../../scripts/node-foundation/diagnose-next-step';
 import { initializeGitRepo, runGit } from '../../cli/commands/gate-test-helpers';
-import { validationDigest } from '../../../../src/core/project-validation-identity';
 import { readProjectValidationAuthority } from '../../../../src/core/project-validation-authority';
-import { retainedNativeCaseOutput } from '../../../../src/gates/review/native-case-semantics';
+import { retainedNativeCaseOutput, type NativeCaseResolution } from '../../../../src/gates/review/native-case-semantics';
 import type { ReviewCoverageContract } from '../../../../src/gates/review/review-coverage-ledger';
-import {
-    buildFailedJsonReviewReport,
-    buildNoFindingsJsonReviewReport
-} from '../../cli/commands/gates/review-result/gates-command-review-result-fixtures';
+import type { ReviewFinding, ReviewFindingsReport } from '../../../../src/gates/review/review-findings-schema';
+import { readReviewerReportTemplate } from '../../cli/commands/gates/review-launch/reviewer-report-from-prompt';
 
 const { installRecordedWorkObserver, installLoadedFileObserver } = require(path.resolve('tests/node/synthetic/engine/walk-recorded-work-observer.cjs'));
 installRecordedWorkObserver(recordedMemo, recordedMeasurement);
@@ -537,10 +534,8 @@ function citeEvidenceDomain(report: Record<string, unknown>, contextPath: string
 }
 
 /** A reviewer confirms the focused test run itself: the ledger entry cites the test and quotes its output. */
-function resolveValidationCases(repoRoot: string, report: Record<string, unknown>, contextPath: string, fixture: WalkFixtureDescriptor): void {
-    const ledger = report.coverage_ledger as { entries: Array<{ obligation_id: string; evidence: Array<{ location: string }>; case_resolution?: unknown }> };
-    const context = JSON.parse(fs.readFileSync(contextPath, 'utf8')) as { coverage_contract: ReviewCoverageContract };
-    for (const obligation of context.coverage_contract.obligations) {
+function resolveValidationCases(repoRoot: string, report: ReviewFindingsReport, coverage: ReviewCoverageContract, fixture: WalkFixtureDescriptor): void {
+    for (const obligation of coverage.obligations) {
         const binding = obligation.validation_binding;
         if (!binding) continue;
         const execution = binding.case_execution;
@@ -551,38 +546,62 @@ function resolveValidationCases(repoRoot: string, report: Record<string, unknown
         const quote = (execution.expected_failure ? fixture.failedCaseQuote : fixture.passedCaseQuote)?.(
             repoRoot, binding.source_identity.path, binding.selector, output);
         if (!quote) throw new Error('No retained assertion quotation for ' + binding.selector);
-        const entry = ledger.entries.find(item => item.obligation_id === obligation.id);
-        if (!entry) throw new Error('Modeled reviewer omitted ' + obligation.id);
-        entry.case_resolution = { binding_sha256: validationDigest(binding), execution_sha256: execution.record_sha256,
-            output_sha256: execution.output_sha256,
-            ...(execution.expected_failure ? { outcome: 'FAILED', failure_kind: 'ASSERTION' } : { outcome: 'PASSED' }), evidence_quote: quote,
-            reasoning: fixture.caseReasoning ?? 'The fixture source and retained execution establish the selected case result: ' + fixture.id + '.' };
+        const entry = report.coverage_ledger.entries.find(item => item.obligation_id === obligation.id);
+        if (!entry?.case_resolution) throw new Error('Reviewer prompt omitted the case resolution for ' + obligation.id);
+        const resolution: Partial<NativeCaseResolution> = execution.expected_failure
+            ? { outcome: 'FAILED', failure_kind: 'ASSERTION' } : { outcome: 'PASSED' };
+        Object.assign(entry.case_resolution, resolution, {
+            evidence_quote: quote,
+            reasoning: fixture.caseReasoning ?? 'The fixture source and retained execution establish the selected case result: ' + fixture.id + '.'
+        });
         entry.evidence[0].location = binding.source_identity.path + ':1';
     }
 }
 
 export function writeReviewerReport(repoRoot: string, command: string, lane: string, content: 'failed' | 'clean' | 'broken', scenario?: WalkScenario): void {
     const launchPath = path.resolve(repoRoot, argumentValue(command, '--reviewer-launch-artifact-path'));
-    const launch = JSON.parse(fs.readFileSync(launchPath, 'utf8')) as { review_output_path?: string };
+    const prompt = readReviewerLaunchPrompt(launchPath);
     const taskId = argumentValue(command, '--task-id') || WALK_TASK_ID;
     const contextPath = reviewContextPath(repoRoot, lane, taskId);
+    const context = JSON.parse(fs.readFileSync(contextPath, 'utf8')) as {
+        coverage_contract: ReviewCoverageContract;
+        task_scope: { changed_files: string[] };
+    };
     const fixtureObservations = scenario?.fixture?.inspectReviewEvidence?.(repoRoot, taskId, lane) ?? [];
-    const build = content === 'failed' ? buildFailedJsonReviewReport : buildNoFindingsJsonReviewReport;
-    const report = build(contextPath, taskId, lane);
-    if (fixtureObservations.length) (report.validation_notes as Array<{ note: string }>)[0].note += ' ' + fixtureObservations.join('; ');
-    if (content === 'failed') {
-        const findings = report.findings as { high: Array<Record<string, unknown>>; low: Array<Record<string, unknown>> };
-        if (scenario?.findingDescription) {
-            findings.high[0].title = scenario.findingDescription;
-            findings.high[0].description = scenario.findingDescription;
-            const evidence = findings.high[0].evidence as Array<{ observation: string }>;
-            evidence[0].observation = scenario.findingDescription;
-        }
-        if (scenario?.findingSeverity === 'low') { findings.low = findings.high; findings.high = []; }
+    const template = readReviewerReportTemplate(prompt);
+    const report = template as unknown as ReviewFindingsReport;
+    const defaultFile = context.task_scope.changed_files[0] || 'src/app.ts';
+    const note = report.validation_notes[0];
+    note.note = `Reviewed the complete assigned ${lane} scope and generated coverage obligations for verdict-free findings JSON ingestion.`;
+    if (fixtureObservations.length) note.note += ' ' + fixtureObservations.join('; ');
+    for (const evidence of note.evidence) {
+        evidence.location = defaultFile + ':1';
+        evidence.observation = 'Validated concrete source behavior and receipt materialization for the assigned review contract.';
     }
-    citeEvidenceDomain(report, contextPath);
-    resolveValidationCases(repoRoot, report, contextPath, scenario?.fixture ?? NODE_WALK_FIXTURE);
-    const outputPath = path.resolve(repoRoot, String(launch.review_output_path || ''));
+    for (const entry of report.coverage_ledger.entries) {
+        const obligation = context.coverage_contract.obligations.find(item => item.id === entry.obligation_id);
+        if (!obligation) throw new Error('Reviewer prompt named an unknown obligation: ' + entry.obligation_id);
+        entry.evidence[0].location = (obligation.kind === 'file' ? obligation.target : defaultFile) + ':1';
+        entry.evidence[0].observation = `Verified concrete ${obligation.kind} behavior for ${obligation.target} against the assigned review contract.`;
+    }
+    if (content === 'failed') {
+        const example = report.reviewer_notes.map(line => /^Active finding object shape: (\{.+\})\./u.exec(line)?.[1]).find(Boolean);
+        if (!example) throw new Error('Reviewer prompt omitted the active finding shape.');
+        const finding = JSON.parse(example) as ReviewFinding;
+        const obligation = report.coverage_ledger.entries[0];
+        finding.title = scenario?.findingDescription ?? 'Fixture active finding';
+        finding.description = scenario?.findingDescription ?? 'The fixture intentionally records a failed verdict-free JSON review result.';
+        finding.evidence[0].location = defaultFile + ':1';
+        finding.evidence[0].observation = scenario?.findingDescription ?? 'Active finding evidence is bound to the changed source file.';
+        finding.coverage_obligation_ids[0] = obligation.obligation_id;
+        obligation.finding_ids.push(finding.id);
+        report.findings[scenario?.findingSeverity === 'low' ? 'low' : 'high'].push(finding);
+    }
+    report.reviewer_notes.splice(0, report.reviewer_notes.length, 'No legacy verdict token is present in this JSON output.');
+    citeEvidenceDomain(template, contextPath);
+    resolveValidationCases(repoRoot, report, context.coverage_contract, scenario?.fixture ?? NODE_WALK_FIXTURE);
+    const outputPath = /^Write the draft review JSON to ReviewOutputPath when writable: (.+)$/mu.exec(prompt)?.[1];
+    if (!outputPath) throw new Error('Reviewer prompt omitted ReviewOutputPath.');
     // Preserve the context's file obligations, including document targets in a mixed review domain.
     writeTextFile(outputPath, content === 'broken' ? 'not a review report\n' : JSON.stringify(report, null, 2) + '\n');
     // The file is written on the stand's clock, not on the machine's.
@@ -829,19 +848,17 @@ function completeReviewer(context: WalkContext, command: string, lane: string): 
     context.pendingReviewFailure = context.fixPending ? { reviewType: lane, attempt } : undefined;
 }
 
+function readReviewerLaunchPrompt(launchPath: string): string {
+    const launch = JSON.parse(fs.readFileSync(launchPath, 'utf8')) as { reviewer_launch_input_artifact_path: string };
+    const handoffPath = path.resolve(path.dirname(launchPath), launch.reviewer_launch_input_artifact_path);
+    const handoff = JSON.parse(fs.readFileSync(handoffPath, 'utf8')) as { copy_paste_reviewer_launch_prompt: unknown };
+    if (typeof handoff.copy_paste_reviewer_launch_prompt !== 'string') throw new Error('Missing reviewer launch prompt: ' + handoffPath);
+    return handoff.copy_paste_reviewer_launch_prompt;
+}
+
 /** The reviewer prompt's own required last step: the exact read-only self-check printed in its launch handoff. */
 export function reviewerSelfCheckCommand(launchPath: string): string | null {
-    const directory = path.dirname(launchPath);
-    const candidates = [launchPath, ...fs.existsSync(directory) ? fs.readdirSync(directory)
-        .filter(name => name.endsWith('.json')).sort().map(name => path.join(directory, name)) : []];
-    for (const file of [...new Set(candidates)]) {
-        let prompt: unknown;
-        try { prompt = (JSON.parse(fs.readFileSync(file, 'utf8')) as { copy_paste_reviewer_launch_prompt?: unknown }).copy_paste_reviewer_launch_prompt; }
-        catch { continue; }
-        const line = typeof prompt === 'string' ? /^Required last step, from the repository root: (.+)$/mu.exec(prompt)?.[1]?.trim() : undefined;
-        if (line) return line;
-    }
-    return null;
+    return /^Required last step, from the repository root: (.+)$/mu.exec(readReviewerLaunchPrompt(launchPath))?.[1]?.trim() ?? null;
 }
 
 /**
