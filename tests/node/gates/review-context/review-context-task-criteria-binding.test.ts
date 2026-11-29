@@ -181,9 +181,11 @@ test('task criteria: enabling or disabling a review lane for an unchanged scope 
         assert.equal(hasTaskCriteriaChanged(enabled, disabled), false, `disabling the ${lane} lane`);
     }
     const untriggered = lanes({ code: true }, {});
-    for (const lane of ['security', 'api', 'performance', 'refactor']) {
-        assert.equal(hasTaskCriteriaChanged(untriggered, lanes({ code: true }, { [lane]: true })), true,
-            `a new ${lane} trigger is a changed verification obligation`);
+    assert.equal(hasTaskCriteriaChanged(untriggered, lanes({ code: true }, { security: true })), true,
+        'a new security trigger is a changed verification obligation for every review');
+    for (const lane of ['api', 'performance', 'refactor']) {
+        assert.equal(hasTaskCriteriaChanged(untriggered, lanes({ code: true }, { [lane]: true })), false,
+            `a new ${lane} trigger only adds that lane through the required reviews`);
     }
     assert.equal(hasTaskCriteriaChanged(untriggered, lanes({ code: true, api: true }, {})), false,
         'a lane forced by review policy alone is not a task criterion');

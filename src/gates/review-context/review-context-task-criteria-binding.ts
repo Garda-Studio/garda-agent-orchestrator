@@ -34,8 +34,12 @@ export interface TaskCriteriaBinding {
     task_intent_sha256: string;
     /** Only an authenticated operator-confirmed change makes intent a task criterion. */
     operator_task_intent: OperatorTaskIntent | null;
-    /** Scope-derived obligations remain criteria independently of agent descriptions and lane policy. */
-    scope_review_requirements: { security: boolean; api: boolean; performance: boolean; refactor: boolean; trust_boundary_analysis: boolean };
+    /**
+     * Scope-derived obligations that change what every review must check remain criteria independently of agent
+     * descriptions and lane policy. A lane the scope newly requires (api, performance, refactor) is not one: the
+     * required reviews launch it, and passed reviews are kept.
+     */
+    scope_review_requirements: { security: boolean; trust_boundary_analysis: boolean };
     task_plan: { path: string; declared_sha256: string; content_sha256: string | null } | null;
     /** The linked task-card section: its path and the sha256 of its whitespace-normalized text. */
     task_card: { path: string; section_sha256: string } | null;
@@ -69,9 +73,6 @@ function scopeReviewRequirements(preflight?: Record<string, unknown> | null): Ta
     const security = scope.security === true || triggers.protected_control_plane_changed === true;
     return {
         security,
-        api: scope.api === true,
-        performance: scope.performance === true,
-        refactor: scope.refactor === true,
         trust_boundary_analysis: assessTrustBoundaryAnalysisApplicability({ ...preflight,
             triggers: { ...triggers, security, security_intent: false } }).required
     };
@@ -208,7 +209,7 @@ export function readTaskCriteriaBinding(value: unknown): TaskCriteriaBinding | n
             || value.operator_task_intent.task_intent_sha256 !== taskIntentSha256(value.task_id, value.operator_task_intent.task_intent)
             || !/^[a-f0-9]{64}$/u.test(String(value.operator_task_intent.event_sha256 || ''))))
         || !isRecord(value.scope_review_requirements)
-        || !['security', 'api', 'performance', 'refactor', 'trust_boundary_analysis']
+        || !['security', 'trust_boundary_analysis']
             .every(key => typeof (value.scope_review_requirements as Record<string, unknown>)[key] === 'boolean')
         || !Array.isArray(value.task_rows)
         || !Array.isArray(value.task_operator_decisions) || typeof value.sha256 !== 'string') return null;

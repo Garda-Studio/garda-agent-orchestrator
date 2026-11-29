@@ -9,6 +9,8 @@
 - Full-suite results whose command never started (a refusal before execution, or a runner that could not be resolved or launched) record `command_executed: false`, preserve any earlier failure evidence and create no follow-up or carried test obligation. A timeout retry that cannot start keeps the earlier attempt's executed outcome. A rejection after the run keeps its exit code and attribution and stays blocking.
 - Before it creates a follow-up row for a recorded out-of-scope failure, the materialize step reruns the recorded command once. A pass creates no row, and completion and the final report say the command failed, then passed on recheck. Any other result creates the row from the original evidence and adds the recheck result. Rerunning the step simply runs the command again.
 
+- An API, performance or refactor review that a change's scope newly requires runs once on its own; it no longer counts as a task criteria change that repeats every passed review in FULL. A newly required security or trust-boundary obligation still repeats every review.
+
 - Init and update fill in missing schema-2 remediation policies on built-in profiles. Doctor and status flag live profiles whose missing policy keeps remediation FULL-only. Existing task snapshots retain their original policy.
 
 - Delegated review launch prompts include the exact findings JSON template, including the current coverage ledger hash and the schema-defined review execution declaration.

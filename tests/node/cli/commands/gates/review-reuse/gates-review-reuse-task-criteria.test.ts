@@ -295,14 +295,14 @@ describe('cli/commands/gates - review reuse after an approved review-lane policy
         assert.deepEqual(result.reviewedContextViolations, []);
     });
 
-    it('still repeats the review when the scope gains a lane trigger', async () => {
+    it('keeps the passed code review when the scope gains an api trigger', async () => {
+        // The newly required api lane runs on its own through the required reviews; it is not a criteria change.
         const result = await rebuildAfterTaskQueueEdit('T-lane-triggered', (text) => text, {
             reviewType: 'code', priorPreflight: { ...lanePreflight({}), triggers: { ...LANE_TRIGGERS, api: false } },
             currentPreflight: lanePreflight({ api: true })
         });
-        assert.equal(result.build.reusedReviewEvidence, false, result.build.outputLines.join('\n'));
-        assert.equal(result.reviewedContextViolations.length, 1);
-        assert.match(result.reviewedContextViolations[0], /Every review repeats in FULL/u);
+        assert.equal(result.build.reusedReviewEvidence, true, result.build.outputLines.join('\n'));
+        assert.deepEqual(result.reviewedContextViolations, []);
     });
 
     it('still repeats the review when the requirements text changes together with the lane', async () => {

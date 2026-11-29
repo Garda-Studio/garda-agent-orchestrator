@@ -74,8 +74,12 @@ export function stackCompactReviewScenario(manifest: StackManifest, family: 'rev
     // The 241-line source edit exceeds the 120-line API-change performance threshold;
     // this is the first performance review, while unchanged API review is reused.
     if (lanes.includes('api')) largeRepeats.splice(largeRepeats.findIndex(mode => mode.startsWith('test:')), 0, 'performance:FULL');
+    // Operator decision (1.4.4): the case also deletes the task test artifact. A rebuilt run without report evidence
+    // has no comparable identity, so the strict reuse check repeats every other passed review once in FULL as well.
+    const lostRepeats = new Map(lost.modes.slice(lanes.length).map(mode => [mode.split(':')[0], mode]));
+    const lostModes = [...lanes.map(lane => lane + ':FULL'), ...lanes.map(lane => lostRepeats.get(lane) ?? lane + ':FULL')];
     const modes = family === 'review-edit' ? [...small.modes, ...largeRepeats]
-        : family === 'lost-evidence' ? lost.modes : reset.modes;
+        : family === 'lost-evidence' ? lostModes : reset.modes;
     const scenario: WalkScenario = { ...base, id: `stack-${manifest.id}-${family}`, ...expectations(modes),
         enforceReviewExpectations: true,
         progressBoundary: () => String(phase),
