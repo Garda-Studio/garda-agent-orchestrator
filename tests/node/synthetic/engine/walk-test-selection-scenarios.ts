@@ -397,7 +397,8 @@ export function recordedFailureRecheckScenario(): WalkScenario {
         expectedDoneGuidance: undefined,
         expectedReviews: { test: 1 },
         expectedModes: ['test:FULL'],
-        execute: async (root, step) => currentTask === child && executeLegacyLiteralSelection(root, step),
+        // OnlineSample selected the parent's tests literally too, so the child recheck has no symbolic mapping to carry.
+        execute: async (root, step) => executeLegacyLiteralSelection(root, step),
         get testSelectionCommand() { return currentTask === child || !narrowed ? command : 'node --test tests/app.test.ts'; },
         setup: root => {
             fs.writeFileSync(path.join(root, unrelated),

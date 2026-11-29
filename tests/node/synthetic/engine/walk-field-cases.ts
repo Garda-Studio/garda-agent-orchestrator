@@ -42,7 +42,10 @@ export function fieldSpringScenario(id: string, modules: 1 | 2 = 2): WalkScenari
     if (id === 'field-cmd-call-argv') manifest.technologies[0].allArgv.splice(-1, 0, '-Dstand.literal=left^&right');
     const base = stackScenario(manifest, 6, 'generic', false, stackInvocations(manifest, modules === 1 ? 6 : 3));
     base.id = id;
-    base.fixture!.files = Object.fromEntries(Object.entries(base.fixture!.files).map(([file, bytes]) => [rename(file), rename(bytes)]));
+    // The renamed suite targets already carry their case markers; append each marker to its renamed project source.
+    const files: Record<string, string> = {};
+    for (const [file, bytes] of Object.entries(base.fixture!.files)) files[rename(file)] = (files[rename(file)] ?? '') + rename(bytes);
+    base.fixture!.files = files;
     // Registered field cases select both tests; the one-module form is the independent calibration control.
     if (modules === 2) base.counterState = FIELD_TWO_MODULE_COUNTER_STATE;
     base.reselectAfterFailure = true;
@@ -123,7 +126,15 @@ export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2)
             const selectedArgv = ['workflow', 'set', '--task-id', 'T-WALK', '--full-suite-command', base.fixture!.projectTestCommand,
                     ...base.selectionTargets!.flatMap(target => ['--focused-required-test-path', target]),
                     '--reason', 'T-WALK selection verifies the changed task modules with ' + base.selectionTargets!.join(', '), '--target-root', root, '--json'];
+            // The historical producer only knew its own quality baseline: show it that baseline while it selects,
+            // then restore the exact config bytes (its selection does not write the config).
+            const configPath = path.join(root, 'garda-agent-orchestrator/live/config/workflow-config.json');
+            const configBytes = fs.readFileSync(configPath);
+            const config = JSON.parse(configBytes.toString('utf8'));
+            config.optional_quality_checks.baseline_version = '2026-07-21.t969';
+            fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
             const selected = command(process.execPath, [old.readerCli, ...selectedArgv], root);
+            fs.writeFileSync(configPath, configBytes);
             assert.equal(selected.code, 0, selected.output); legacySelected = true;
             step.command = [process.execPath, old.readerCli, ...selectedArgv].map(arg => JSON.stringify(arg)).join(' ');
             step.exitCode = selected.code; step.output = selected.output;
