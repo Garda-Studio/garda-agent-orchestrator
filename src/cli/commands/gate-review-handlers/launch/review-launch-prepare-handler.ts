@@ -729,6 +729,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
             outputTemplateSha256: handoffBindings.outputTemplateSha256,
             evidenceManifestPath: toReviewerHandoffAbsolutePath(repoRoot, handoffBindings.evidenceManifestPath),
             evidenceManifestSha256: handoffBindings.evidenceManifestSha256,
+            reviewContextPath: toReviewerHandoffAbsolutePath(repoRoot, contextPath),
             reviewOutputPath: toReviewerHandoffAbsolutePath(repoRoot, reviewOutputPath),
             reportTemplateJson
         });
@@ -1297,6 +1298,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         outputTemplateSha256: handoffBindings.outputTemplateSha256,
         evidenceManifestPath: toReviewerHandoffAbsolutePath(repoRoot, handoffBindings.evidenceManifestPath),
         evidenceManifestSha256: handoffBindings.evidenceManifestSha256,
+        reviewContextPath: toReviewerHandoffAbsolutePath(repoRoot, contextPath),
         reviewOutputPath: toReviewerHandoffAbsolutePath(repoRoot, reviewOutputPath),
         reportTemplateJson
     });

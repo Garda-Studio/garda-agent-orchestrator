@@ -3795,7 +3795,8 @@ async function handleRecordReviewResultWithDependencies(
         const paths = dependencies.resolveCanonicalReviewPaths(
             repoRoot, taskId, reviewType,
             options.preflightPath || gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'reviews', `${taskId}-preflight.json`)),
-            options.reviewContextPath
+            options.reviewContextPath,
+            { readOnly: true }
         );
         const output = await resolveReviewOutputInput(options, repoRoot, path.dirname(paths.preflightPath),
             taskId, reviewType, dependencies.readReviewOutputFromStdin);

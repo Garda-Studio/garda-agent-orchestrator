@@ -577,6 +577,7 @@ async function seedPromptBoundReviewFixture(options: {
     reviewerIdentity?: string;
     requireRefactorReview?: boolean;
     taskCriterion?: string;
+    reviewContextFileName?: string;
 }) {
     const provider = options.provider || 'Codex';
     const reviewerIdentity = options.reviewerIdentity || `agent:${options.taskId}-reviewer`;
@@ -618,7 +619,7 @@ async function seedPromptBoundReviewFixture(options: {
     prepareCurrentReviewPhase(options.repoRoot, options.taskId, preflightPath, provider);
 
     const reviewsRoot = getReviewsRoot(options.repoRoot);
-    const reviewContextPath = path.join(reviewsRoot, `${options.taskId}-code-review-context.json`);
+    const reviewContextPath = path.join(reviewsRoot, options.reviewContextFileName || `${options.taskId}-code-review-context.json`);
     buildReviewContext({
         reviewType: 'code',
         depth: 2,
@@ -646,7 +647,8 @@ async function seedPromptBoundReviewFixture(options: {
         '--review-type', 'code',
         '--repo-root', options.repoRoot,
         '--reviewer-execution-mode', 'delegated_subagent',
-        '--reviewer-identity', reviewerIdentity
+        '--reviewer-identity', reviewerIdentity,
+        ...(options.reviewContextFileName ? ['--review-context-path', reviewContextPath] : [])
     ], { cwd: options.repoRoot });
     assert.equal(routing.exitCode, 0, routing.errors.join('\n'));
 
@@ -670,6 +672,7 @@ async function prepareReviewerLaunchForTest(options: {
     reviewType?: string;
     reviewerIdentity: string;
     launchArtifactPath: string;
+    reviewContextPath?: string;
 }): Promise<void> {
     const prepare = await runCliWithCapturedOutput([
         'gate',
@@ -679,7 +682,8 @@ async function prepareReviewerLaunchForTest(options: {
         '--repo-root', options.repoRoot,
         '--reviewer-execution-mode', 'delegated_subagent',
         '--reviewer-identity', options.reviewerIdentity,
-        '--reviewer-launch-artifact-path', options.launchArtifactPath
+        '--reviewer-launch-artifact-path', options.launchArtifactPath,
+        ...(options.reviewContextPath ? ['--review-context-path', options.reviewContextPath] : [])
     ], { cwd: options.repoRoot });
     assert.equal(prepare.exitCode, 0, prepare.errors.join('\n'));
 }

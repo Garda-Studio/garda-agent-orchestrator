@@ -4,7 +4,10 @@ import * as path from 'node:path';
 
 import * as gateHelpers from '../../../../gates/shared/helpers';
 import { normalizePath } from '../../../../gates/shared/helpers';
-import { resolveCanonicalReviewContextPath } from '../../../../gates/review-context/review-context-paths';
+import {
+    getLegacyDefaultReviewContextPath,
+    resolveCanonicalReviewContextPath
+} from '../../../../gates/review-context/review-context-paths';
 import {
     resolveDefaultReviewScratchPath
 } from '../../../../gates/review/review-scratch-paths';
@@ -33,7 +36,8 @@ export function resolveCanonicalReviewPaths(
     taskId: string,
     reviewType: string,
     preflightPathValue: unknown,
-    reviewContextPathValue: unknown
+    reviewContextPathValue: unknown,
+    lookupOptions: { readOnly?: boolean } = {}
 ): ResolvedCanonicalReviewPaths {
     const canonicalPreflightPath = gateHelpers.joinOrchestratorPath(
         repoRoot,
@@ -63,9 +67,18 @@ export function resolveCanonicalReviewPaths(
         taskId,
         reviewType,
         explicitPath: reviewContextPathValue ? String(reviewContextPathValue) : '',
-        repoRoot
+        repoRoot,
+        materializeLegacyCopy: lookupOptions.readOnly !== true
     });
     if (!fs.existsSync(contextPath) || !fs.statSync(contextPath).isFile()) {
+        const legacyContextPath = getLegacyDefaultReviewContextPath(reviewsRoot, taskId, reviewType);
+        if (lookupOptions.readOnly === true && fs.existsSync(legacyContextPath) && fs.statSync(legacyContextPath).isFile()) {
+            throw new Error(
+                `Review context artifact not found: ${normalizePath(contextPath)}. ` +
+                `Only the legacy context ${normalizePath(legacyContextPath)} exists, and this read-only check does not create the canonical copy. ` +
+                'Report this to the orchestrator: the canonical review context must be restored through next-step before the check can run.'
+            );
+        }
         throw new Error(`Review context artifact not found: ${normalizePath(contextPath)}. Run next-step to recover through fresh ordered reviews; do not reconstruct authenticated context by hand.`);
     }
 

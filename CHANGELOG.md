@@ -11,7 +11,7 @@
 - Init and update fill in missing schema-2 remediation policies on built-in profiles. Doctor and status flag live profiles whose missing policy keeps remediation FULL-only. Existing task snapshots retain their original policy.
 
 - Delegated review launch prompts include the exact findings JSON template, including the current coverage ledger hash and the schema-defined review execution declaration.
-- Delegated reviewers must self-check their report before returning it. The read-only check accepts piped JSON when the draft path is unwritable, including after an authenticated launch completes.
+- Delegated reviewers must self-check their report before returning it. The read-only check accepts piped JSON when the draft path is unwritable, including after an authenticated launch completes. The printed check uses the review context bound to the launch and never creates files, including a canonical copy of a legacy context.
 
 - Init and update apply pending path defaults and review capabilities after a terminal `TASK.md` row closes a readable active timeline. Open tasks and unknown task state still defer these changes.
 

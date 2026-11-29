@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { it, type TestContext } from 'node:test';
 import { splitCommandLine } from '../../../../../../src/core/command-line';
 import {
@@ -10,11 +11,25 @@ import {
 } from './gates-command-review-launch-fixtures';
 import { readReviewerReportTemplate } from './reviewer-report-from-prompt';
 
-async function checkReportFromPreparedPrompt(t: TestContext, taskCriterion?: string): Promise<void> {
+async function checkReportFromPreparedPrompt(
+    t: TestContext,
+    taskCriterion?: string,
+    reviewContextFileName?: string
+): Promise<void> {
     const repoRoot = createTempRepo(t);
     const taskId = 'T-PROMPT-REPORT';
-    const { launchArtifactPath, reviewerIdentity } = await seedPromptBoundReviewFixture({ repoRoot, taskId, taskCriterion });
-    await prepareReviewerLaunchForTest({ repoRoot, taskId, reviewerIdentity, launchArtifactPath });
+    const { launchArtifactPath, reviewerIdentity, reviewContextPath, reviewsRoot } = await seedPromptBoundReviewFixture({
+        repoRoot, taskId, taskCriterion, reviewContextFileName
+    });
+    await prepareReviewerLaunchForTest({
+        repoRoot, taskId, reviewerIdentity, launchArtifactPath,
+        ...(reviewContextFileName ? { reviewContextPath } : {})
+    });
+    if (reviewContextFileName) {
+        // The launch is bound to the custom context; no default context may satisfy the self-check.
+        assert.equal(fs.existsSync(path.join(reviewsRoot, `${taskId}-code-review-context.json`)), false);
+        assert.equal(fs.existsSync(path.join(reviewsRoot, `${taskId}-code-context.json`)), false);
+    }
     const handoff = reviewerLaunchInputArtifactForTest(launchArtifactPath);
     const { copy_paste_reviewer_launch_prompt: prompt, copy_paste_reviewer_launch_prompt_sha256: promptSha256 }
         = JSON.parse(fs.readFileSync(handoff.path, 'utf8')) as {
@@ -70,4 +85,8 @@ it('accepts a report authored solely from the prepared launch prompt template', 
 
 it('prepares a launch and accepts its report when a task criterion resembles a secret', async (t) => {
     await checkReportFromPreparedPrompt(t, 'Verify the example Authorization: Bearer test-fixture-value is handled.');
+});
+
+it('prints a self-check bound to a non-default review context path for both output modes', async (t) => {
+    await checkReportFromPreparedPrompt(t, undefined, 'T-PROMPT-REPORT-code-custom-review-context.json');
 });

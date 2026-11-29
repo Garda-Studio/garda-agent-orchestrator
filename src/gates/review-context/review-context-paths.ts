@@ -22,8 +22,8 @@ export function getLegacyDefaultReviewContextPath(reviewsRoot: string, taskId: s
     return path.join(reviewsRoot, `${taskId}-${normalizedReviewType}-context.json`);
 }
 
-function materializeCanonicalCopyFromLegacy(canonicalPath: string, legacyPath: string): string {
-    if (!isFile(canonicalPath) && isFile(legacyPath)) {
+function materializeCanonicalCopyFromLegacy(canonicalPath: string, legacyPath: string, materialize: boolean): string {
+    if (materialize && !isFile(canonicalPath) && isFile(legacyPath)) {
         fs.mkdirSync(path.dirname(canonicalPath), { recursive: true });
         fs.copyFileSync(legacyPath, canonicalPath);
     }
@@ -55,7 +55,10 @@ export function resolveCanonicalReviewContextPath(options: {
     reviewType: string;
     explicitPath?: string | null | undefined;
     repoRoot?: string | null | undefined;
+    /** false: read-only lookup that never copies a legacy context to the canonical path. */
+    materializeLegacyCopy?: boolean;
 }): string {
+    const materialize = options.materializeLegacyCopy !== false;
     const canonicalPath = getCanonicalReviewContextPath(options.reviewsRoot, options.taskId, options.reviewType);
     const legacyPath = getLegacyDefaultReviewContextPath(options.reviewsRoot, options.taskId, options.reviewType);
     const rawExplicitPath = String(options.explicitPath || '').trim();
@@ -79,7 +82,7 @@ export function resolveCanonicalReviewContextPath(options: {
                 repoRoot: options.repoRoot,
                 allowMissing: true
             });
-            return materializeCanonicalCopyFromLegacy(safeCanonicalPath, safeLegacyPath);
+            return materializeCanonicalCopyFromLegacy(safeCanonicalPath, safeLegacyPath, materialize);
         }
         return assertReviewContextPathRealpathSafe({
             candidatePath: canonicalPath,
@@ -109,7 +112,7 @@ export function resolveCanonicalReviewContextPath(options: {
             repoRoot: options.repoRoot,
             allowMissing: true
         });
-        return materializeCanonicalCopyFromLegacy(safeCanonicalPath, safeExplicitPath);
+        return materializeCanonicalCopyFromLegacy(safeCanonicalPath, safeExplicitPath, materialize);
     }
     return safeExplicitPath;
 }

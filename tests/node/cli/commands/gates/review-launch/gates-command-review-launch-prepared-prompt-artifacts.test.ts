@@ -35,6 +35,7 @@ function buildPromptOptions(executionProvider: string, reviewType = 'code'): Rev
         outputTemplateSha256: '6'.repeat(64),
         evidenceManifestPath: 'D:/repo/evidence-manifest.json',
         evidenceManifestSha256: '7'.repeat(64),
+        reviewContextPath: 'D:/repo/review-context.json',
         reviewOutputPath: 'D:/repo/review-output.json',
         reportTemplateJson: buildReviewerFindingsOutputTemplateJson({
             taskId: 'T-provider-notice', reviewType, reviewContextSha256: '1'.repeat(64), treeStateSha256: '2'.repeat(64)

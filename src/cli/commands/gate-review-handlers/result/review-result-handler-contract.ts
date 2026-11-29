@@ -119,7 +119,8 @@ export interface ReviewResultHandlersDependencies {
         taskId: string,
         reviewType: string,
         preflightPathValue: unknown,
-        reviewContextPathValue: unknown
+        reviewContextPathValue: unknown,
+        lookupOptions?: { readOnly?: boolean }
     ) => ResolvedCanonicalReviewPaths;
     reviewContextRequiresPassValidationNotes: (contextPath: string, repoRoot: string) => boolean;
 }

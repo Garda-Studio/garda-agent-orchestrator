@@ -198,3 +198,33 @@ it('self-checks piped JSON without writing any repository or runtime state after
     assert.match(unbound.errors.join('\n'), /intact, unconsumed completed launch/u);
     assert.deepEqual(snapshot(), before);
 });
+
+it('self-checks a legacy-only review context without creating the canonical copy', async (t) => {
+    const repoRoot = createTempRepo(t);
+    const taskId = 'T-LEGACY-SELF-CHECK';
+    const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId, provider: 'Claude' });
+    const { launchArtifactPath, reviewerIdentity } = fixture;
+    await prepareReviewerLaunchForTest({ repoRoot, taskId, reviewerIdentity, launchArtifactPath });
+    const launch = JSON.parse(fs.readFileSync(launchArtifactPath, 'utf8')) as Record<string, unknown>;
+    const outputPath = String(launch.review_output_path);
+    fs.writeFileSync(outputPath, JSON.stringify(buildNoFindingsJsonReviewReport(fixture.reviewContextPath, taskId)));
+    // An upgraded project that still holds only the legacy <task>-<lane>-context.json.
+    const legacyContextPath = path.join(fixture.reviewsRoot, `${taskId}-code-context.json`);
+    fs.renameSync(fixture.reviewContextPath, legacyContextPath);
+    const snapshot = () => fs.readdirSync(repoRoot, { recursive: true, withFileTypes: true }).map(entry => {
+        const filePath = path.join(entry.parentPath, entry.name);
+        const stat = fs.lstatSync(filePath);
+        return [path.relative(repoRoot, filePath), stat.mtimeMs,
+            stat.isFile() ? fs.readFileSync(filePath).toString('base64') : null];
+    }).sort(([left], [right]) => String(left).localeCompare(String(right)));
+    const before = snapshot();
+    const args = ['gate', 'record-review-result', '--check-only', '--task-id', taskId, '--review-type', 'code',
+        '--review-output-path', outputPath, '--repo-root', repoRoot];
+    for (const contextArgs of [[], ['--review-context-path', legacyContextPath], ['--review-context-path', fixture.reviewContextPath]]) {
+        const check = await runCliWithCapturedOutput([...args, ...contextArgs], { cwd: repoRoot });
+        assert.notEqual(check.exitCode, 0, contextArgs.join(' '));
+        assert.match(check.errors.join('\n'), /Review context artifact not found: .*does not create the canonical copy/su);
+        assert.equal(fs.existsSync(fixture.reviewContextPath), false);
+        assert.deepEqual(snapshot(), before);
+    }
+});
