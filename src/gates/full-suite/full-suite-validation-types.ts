@@ -156,6 +156,7 @@ export interface FullSuiteValidationResult {
     command: string;
     placement?: FullSuiteValidationPlacement;
     exit_code: number | null;
+    command_executed?: false;
     timed_out: boolean;
     output_artifact_path: string | null;
     output_retention?: RawOutputRetentionEvidence | null;

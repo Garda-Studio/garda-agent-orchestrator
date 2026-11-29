@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { recordedFailureRecheckScenario } from './walk-test-selection-scenarios';
+import { fieldTaskTestFailureScenario, recordedFailureRecheckScenario } from './walk-test-selection-scenarios';
 import { preservedDeltaFieldScenario } from './walk-preserved-delta-field-scenarios';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -20,7 +20,7 @@ import { r144FieldCase } from './walk-field-r144-scenarios';
 import { decompositionFieldScenario, T212_FIELD_CASE_IDS } from './walk-decomposition-field-scenarios';
 import { fillQualityAnswers, NODE_WALK_FIXTURE } from './walk-fixture';
 import { renamedParentFieldScenario } from './walk-parent-coverage-scenarios';
-import { activeUpdateFieldScenario, closedTaskUpdateFieldScenario, draftUpdateFieldScenario,
+import { activeUpdateFieldScenario, closedTaskUpdateFieldScenario, draftUpdateFieldScenario, legacyBuiltInProfileUpdateFieldScenario,
     reviewCycleMarkBlockedFieldScenario, workflowNoChangeScenario } from './walk-update-workflow-field-scenarios';
 export { FIELD_CASE_IDS, R144_FIELD_CASE_IDS } from './walk-field-case-ids';
 
@@ -56,6 +56,10 @@ export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2)
     if (id === 'field-r144-workflow-set-no-change') return workflowNoChangeScenario();
     if (id === 'field-r144-review-cycle-mark-blocked') return reviewCycleMarkBlockedFieldScenario();
     if (id === 'field-r144-update-operator-closed-task') return closedTaskUpdateFieldScenario();
+    if (id === 'field-r144-test-failure-stale') return fieldTaskTestFailureScenario('stale');
+    if (id === 'field-r144-test-failure-own') return fieldTaskTestFailureScenario('own');
+    if (id === 'field-r144-test-failure-outside') return fieldTaskTestFailureScenario('outside');
+    if (id === 'field-r144-update-legacy-built-in-profile') return legacyBuiltInProfileUpdateFieldScenario();
     if (id === 'field-onlinesample-op050-case-source') return onlineSampleCaseSourceScenario();
     if (id === T437_STALE_BASELINE_FIELD_CASE_ID) return staleQualityBaselineSelectionScenario();
     if (id === T437_DOC_IMPACT_FLAG_MISMATCH_FIELD_CASE_ID || id === T437_UNCHANGED_RECLASSIFICATION_FIELD_CASE_ID) return closeoutEvidenceMistakeScenario(id);

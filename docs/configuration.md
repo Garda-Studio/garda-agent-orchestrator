@@ -179,7 +179,7 @@ installation, or update application. Manual `garda check-update` and `garda upda
 | `skills-headlines.json` | Compact task-start optional-skill selection surface with installed skill headlines and pack summaries | No, generated from live skill/pack manifests |
 
 `garda.config.json` is rewritten from the bundled template during init/reinit/update, so stale local edits do not become the long-term source of truth.
-The editable live configs above are merged forward during init/reinit/update: existing live values are preserved and ordinary missing template keys are filled in. The guarded `profiles.json` remediation-mode policy is the exception: omission is preserved for an existing profile so a legacy workspace cannot acquire DELTA behavior without explicit migration.
+Init, reinit and update merge the editable live configs forward. Existing live values are preserved and missing template keys are filled in. Built-in profiles that omit the `profiles.json` remediation-mode policy receive the current schema-2 default. User profiles retain the omission.
 
 ## Validation
 
@@ -498,15 +498,16 @@ registered in `review-catalog.json`.
 Profile validation and effective-policy resolution reject syntactically valid but unregistered lane IDs. Remove a lane from `delta_eligible_review_types`
 to force only that lane to FULL; an empty array disables DELTA for every lane. Existing schema-2 allowlists are
 preserved so explicit removals remain stable. Valid schema-1 policies are upgraded
-once during init. An unresolved schema-1 policy and a profile with no policy both keep legacy FULL-only behavior.
+once during init. An unresolved schema-1 policy and a live profile with no policy both use legacy FULL-only behavior.
 
 The first review for every lane remains `FULL`. Eligible remediation may use
 `DELTA` only while the immutable task snapshot, exhaustive baseline lineage,
 scope membership, findings reconciliation, and bounded risk checks remain
-valid. Missing policy is not defaulted during init/update of an existing
-profile: it is preserved as a visible legacy `FULL`-only state. To migrate,
-create a current profile or add the exact schema-valid policy explicitly before
-starting the next task. Existing task snapshots never change retroactively.
+valid. Doctor warns about live profiles that omit the policy, and status warns
+when the active profile omits it. Run init or update to restore the current
+default on a built-in profile. For a user profile, add a schema-2 policy before
+starting the next task to enable eligible DELTA reviews. Existing tasks retain
+the profile snapshot locked at entry.
 
 After a failed review, Garda repeats a review only when the fix reached it:
 

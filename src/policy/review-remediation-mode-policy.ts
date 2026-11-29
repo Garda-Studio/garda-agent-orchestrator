@@ -151,6 +151,12 @@ const LEGACY_FALLBACK_DIAGNOSTIC =
 const LEGACY_PROFILE_FALLBACK_DIAGNOSTIC =
     'is missing review_remediation_mode_policy; remediation reviews remain FULL-only until an explicit compatible policy is configured.';
 
+export function missingReviewRemediationModePolicyWarning(profileName: string, builtIn: boolean): string {
+    const fix = builtIn ? 'Run garda update or garda init to apply the built-in defaults.'
+        : 'Add a schema-2 review_remediation_mode_policy to this user profile to enable eligible DELTA reviews.';
+    return `Profile '${profileName}' is FULL-only because review_remediation_mode_policy is missing. ${fix}`;
+}
+
 const LEGACY_SCHEMA_FALLBACK_DIAGNOSTIC =
     'uses review_remediation_mode_policy schema version 1; remediation reviews remain FULL-only until init migrates the policy to schema version 2.';
 

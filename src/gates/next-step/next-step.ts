@@ -5,7 +5,7 @@ import { readGroupedCompletionMarker } from '../review/review-follow-up-lineage'
 import { readInvocationTextFile } from '../../core/invocation-file-observation';
 import { readPreflightRecordedFailureRecheck } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { resolvePendingCoherentScopeRoute } from './next-step-pending-coherent-scope';
-import { readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
+import { isOwnTestCommand, readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
 import { recordedOutOfScopeFollowUpViolations } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { resolveBaselineCheckRoute } from './next-step-baseline-check-route';
 import { getChangedTestPaths, getExcludedTestPaths, formatFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
@@ -5290,7 +5290,13 @@ export function resolveNextStepDecisionRoute(
     }
     const changedTestsScope = Array.isArray(preflight?.changed_files) ? preflight.changed_files.map(String) : [];
     const fullSuiteSelectionRequired = fullSuiteConfig.enabled && !fullSuiteNotRequiredForCurrentScope;
-    const previousSelection = taskFullSuite.selection.status === 'stale' ? taskFullSuite.selection.previousSelection : undefined;
+    const failureArtifact = readinessArtifacts.fullSuiteValidation;
+    const refusedSelection = taskFullSuite.selection.status === 'stale' && failureArtifact?.command_executed === false;
+    const carriedTargets = refusedSelection
+        ? taskFullSuite.selection.targets.filter(target => fs.existsSync(path.join(repoRoot, target)))
+        : taskFullSuite.selection.targets;
+    const previousSelection = taskFullSuite.selection.status === 'stale' && carriedTargets.length === taskFullSuite.selection.targets.length
+        ? taskFullSuite.selection.previousSelection : undefined;
     const selectedPlan = taskFullSuite.selection.plan ?? previousSelection?.plan;
     const changedTests = fullSuiteSelectionRequired ? getChangedTestPaths(repoRoot, changedTestsScope,
         selectedPlan?.targets.map(target => target.path), selectedPlan?.support.map(item => item.path)) : [];
@@ -5307,7 +5313,7 @@ export function resolveNextStepDecisionRoute(
     // earlier authenticated selection still covers every changed test, offer it for an explicit re-confirmation.
     const buildSelectionProposal = (narrowFrom?: string) => {
         const recordedCommand = narrowFrom ? undefined : recordedFailureRecheck?.command;
-        const proposal = buildTaskTestSelectionPrefill({ changedTests, carriedTargets: taskFullSuite.selection.targets,
+        const proposal = buildTaskTestSelectionPrefill({ changedTests, carriedTargets,
             recordedTargets: recordedFailureRecheck?.targets ?? [], selectedPlan, previous: previousSelection, recordedCommand,
             recordedDeclaration: narrowFrom ? undefined : recordedFailureRecheck?.declaration, narrowFrom });
         const declaration = proposal.declaration ?? (proposal.mappingRequired.length ? { targets: [] } : undefined);
@@ -5331,7 +5337,6 @@ export function resolveNextStepDecisionRoute(
         && taskFullSuite.selection.command === configuredTaskTestCommand;
     const fullSuiteRepairTaskCommand =
         `${cliPrefix} gate materialize-full-suite-repair-task --task-id "${taskId}" --preflight-path "${preflightCommandPath}" --full-suite-artifact-path "${toRepoDisplayPath(repoRoot, readinessArtifacts.paths.fullSuiteValidationPath)}" --repo-root "."`;
-    const failureArtifact = readinessArtifacts.fullSuiteValidation;
     const restoredOutOfScopeRepair = failureArtifact && fullSuiteCurrentArtifactMatchesCycleAndConfig
         && isBlockingOutOfScopeFullSuiteFailure(failureArtifact) && (() => {
             const latchEvidence = readSplitRequiredLatchEvidence({ reviewsRoot, eventsRoot, taskId });
@@ -5348,6 +5353,9 @@ export function resolveNextStepDecisionRoute(
     // a task selection. Once narrowed, a failure of the selected task tests needs normal repair.
     const broadFailure = failureArtifact?.status === 'FAILED' && fullSuiteCurrentArtifactMatchesCycleAndConfig
         && !fullSuiteTimeoutRepairTaskMaterialized
+        && failureArtifact.command_executed !== false
+        && !(typeof failureArtifact.command === 'string'
+            && isOwnTestCommand(repoRoot, failureArtifact.command, [...changedTests, ...taskFullSuite.selection.targets]))
         && (failureArtifact.command === configuredTaskTestCommand
             || (!recordedFailures.length && (isBlockingOutOfScopeFullSuiteFailure(failureArtifact)
                 || failureArtifact.out_of_scope_failure_detected === true)));

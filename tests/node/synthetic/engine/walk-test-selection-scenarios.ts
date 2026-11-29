@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { readRecordedOutOfScopeFailures } from '../../../../src/gates/full-suite/recorded-out-of-scope-failures';
@@ -19,6 +20,96 @@ import { NODE_WALK_FIXTURE } from './walk-fixture';
 const CONFIG = 'garda-agent-orchestrator/live/config/workflow-config.json';
 const TARGET = 'backend/application/src/test/java/example/StatusTest.java';
 const MODULE_COMMAND = `backend/mvnw${process.platform === 'win32' ? '.cmd' : ''} -f backend/pom.xml -pl application -am verify`;
+
+export function fieldTaskTestFailureScenario(kind: 'stale' | 'own' | 'outside'): WalkScenario {
+    const target = 'tests/app.test.ts', unrelated = 'tests/unrelated.test.cjs';
+    const focused = `node --test ${target}`;
+    const project = kind === 'outside' ? `${focused} ${unrelated}` : focused;
+    const alternate = 'node --test --test-reporter=tap';
+    const red = 'test("changed regression", () => { throw new Error("task regression"); });';
+    let staleInjected = false, staleSeen = false, executedFailure = false;
+    let retargetResult: { status: number | null; stdout: string; stderr: string } | undefined;
+    const selectionAfterStale = kind === 'outside' ? `${alternate} ${target} ${unrelated}` : `${alternate} ${target}`;
+    return {
+        id: `field-r144-test-failure-${kind}`,
+        disturbanceReason: kind === 'own' ? 'OnlineSample T-029-F1: the project command runs the task’s own changed test.'
+            : kind === 'outside' ? 'ExampleApp T-016 control: retain the actual unrelated test failure after a stale selection.'
+                : 'ExampleApp T-016: a stale test selection stops before execution and creates no follow-up.',
+        fixture: { ...NODE_WALK_FIXTURE, projectTestCommand: project },
+        selectionTargets: [target],
+        ...(kind === 'outside' ? { reselectAfterFailure: true } : {}),
+        get testSelectionCommand() {
+            if (executedFailure) return focused;
+            return staleSeen ? selectionAfterStale : project;
+        },
+        fullSuitePlacement: 'after_compile_before_reviews',
+        edits: [{ path: target, append: kind === 'own' ? `\n${red}\n` : '// Task regression.\n' }],
+        expectedGates: ['task-test-selection', 'full-suite-validation',
+            ...(kind === 'outside' ? ['materialize-review-follow-up-tasks'] : [])],
+        expectedFailingGates: ['full-suite-validation'],
+        expectedReviews: { test: 1 }, expectedModes: ['test:FULL'], enforceReviewExpectations: true,
+        setup: root => {
+            staleInjected = staleSeen = executedFailure = false;
+            retargetResult = undefined;
+            if (kind !== 'outside') return;
+            fs.writeFileSync(path.join(root, unrelated),
+                'require("node:test")("unrelated regression", () => { throw new Error("outside scope"); });\n');
+            assert.equal(runGit(root, ['add', unrelated]).status, 0);
+            assert.equal(runGit(root, ['commit', '-qm', 'Seed a real unrelated test failure']).status, 0);
+        },
+        execute: async (root, step) => {
+            if (kind !== 'own' && !staleInjected && step.gate === 'full-suite-validation') {
+                staleInjected = true;
+                fs.appendFileSync(path.join(root, target), '// Target edited after selection.\n');
+            }
+            if (kind === 'own' && executedFailure && !retargetResult && step.gate === 'task-test-selection' && step.command) {
+                const [, ...args] = splitCommandLine(step.command);
+                const commandIndex = args.findIndex(arg => arg === '--task-test-command' || arg === '--full-suite-command') + 1;
+                assert.ok(commandIndex > 0);
+                args[commandIndex] = `${alternate} ${target}`;
+                retargetResult = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
+            }
+            return false;
+        },
+        prepare: async (root, steps) => {
+            const last = steps.at(-1);
+            if (last?.gate !== 'full-suite-validation' || !last.exitCode) return;
+            const artifact = JSON.parse(fs.readFileSync(path.join(root,
+                'garda-agent-orchestrator/runtime/reviews/T-WALK-full-suite-validation.json'), 'utf8'));
+            if (!staleSeen && kind !== 'own') {
+                assert.equal(artifact.exit_code, null);
+                assert.match(artifact.violations.join('\n'), /changed after selection/u);
+                staleSeen = true;
+                return;
+            }
+            assert.equal(artifact.exit_code, 1);
+            assert.equal(artifact.out_of_scope_failure_detected, kind === 'outside');
+            if (kind === 'own') {
+                const file = path.join(root, target);
+                fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(red, 'test("changed regression", () => undefined);'));
+            }
+            executedFailure = true;
+        },
+        inspectResult: (root, result) => {
+            assert.equal(result.outcome, 'done', result.detail);
+            const firstFailure = result.steps.findIndex(step => step.gate === 'full-suite-validation' && step.exitCode !== 0);
+            assert.ok(firstFailure >= 0);
+            assert.ok(result.steps.slice(firstFailure + 1).some(step => step.gate === 'task-test-selection' && step.exitCode === 0));
+            assert.ok(result.steps.slice(firstFailure + 1).some(step => step.gate === 'full-suite-validation' && step.exitCode === 0));
+            assert.equal(staleSeen, kind !== 'own');
+            assert.equal(executedFailure, kind !== 'stale');
+            const records = readRecordedOutOfScopeFailures(root, 'T-WALK');
+            assert.deepEqual(records.map(record => [record.command, record.failing_tests]),
+                kind === 'outside' ? [[selectionAfterStale, [unrelated]]] : []);
+            const queue = fs.readFileSync(path.join(root, 'TASK.md'), 'utf8');
+            assert.equal((queue.match(/Resolve recorded out-of-scope test failures/gu) ?? []).length, kind === 'outside' ? 1 : 0);
+            if (kind === 'own') {
+                assert.equal(retargetResult?.status, 1, retargetResult?.stderr || retargetResult?.stdout);
+                assert.match((retargetResult?.stdout ?? '') + (retargetResult?.stderr ?? ''), /own test command .* must pass/u);
+            }
+        }
+    };
+}
 
 function outOfScopeRepairScenario(): WalkScenario {
     const parent = 'T-WALK', child = parent + '-F1', repairPath = 'src/module-boundary.cjs';

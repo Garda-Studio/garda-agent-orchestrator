@@ -3,11 +3,11 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 import { writeContainedFile } from '../../../../core/contained-filesystem';
-import { validationDigest } from '../../../../core/project-validation-identity';
+import { readValidationFile, validationDigest } from '../../../../core/project-validation-identity';
 import { redactSensitiveData } from '../../../../core/redaction';
 import { isPlainRecord } from '../../../../core/records';
 import { LIFECYCLE_EVENT_TYPES } from '../../../../gate-runtime/lifecycle-events';
-import { appendTaskEventAsync } from '../../../../gate-runtime/task-events';
+import { appendTaskEventAsync, readTaskTimelineJsonlEntries } from '../../../../gate-runtime/task-events';
 import { fullSuiteArtifactSnapshotPath } from '../../../../gates/full-suite/full-suite-report-evidence';
 import * as gateHelpers from '../../../../gates/shared/helpers';
 
@@ -170,6 +170,20 @@ async function appendFullSuiteValidationLifecycleEvent(
     }
 }
 
+function preserveFailureBeforeRefusal(repoRoot: string, eventsRoot: string, taskId: string, artifactPath: string): void {
+    if (!fs.existsSync(artifactPath)) return;
+    const latest = [...readTaskTimelineJsonlEntries(path.join(eventsRoot, `${taskId}.jsonl`))].reverse().find(entry =>
+        entry.record?.actor === 'gate' && FULL_SUITE_VALIDATION_EVENT_TYPES.has(String(entry.record.event_type)))?.record;
+    const details = latest?.details;
+    if (latest?.event_type !== LIFECYCLE_EVENT_TYPES.FULL_SUITE_VALIDATION_FAILED || latest.outcome !== 'FAIL'
+        || !isPlainRecord(details) || details.command_executed === false
+        || typeof details.artifact_path !== 'string' || path.resolve(repoRoot, details.artifact_path) !== artifactPath) return;
+    const prior = readValidationFile(repoRoot, gateHelpers.normalizePath(path.relative(repoRoot, artifactPath)), 8 * 1024 * 1024);
+    if (prior.identity.sha256 === details.artifact_sha256) {
+        writeContainedFile(repoRoot, fullSuiteArtifactSnapshotPath(artifactPath, prior.identity.sha256), prior.bytes);
+    }
+}
+
 export async function writeArtifactThenEmitMandatoryFullSuiteEvent(
     repoRoot: string,
     eventsRoot: string,
@@ -182,6 +196,8 @@ export async function writeArtifactThenEmitMandatoryFullSuiteEvent(
     const pendingArtifactPath = `${artifactPath}.pending`;
     const pendingMetaPath = `${artifactPath}.pending.meta.json`;
     recoverPendingFullSuiteValidationArtifact(eventsRoot, taskId, artifactPath, pendingArtifactPath, pendingMetaPath);
+    const refused = status === 'FAILED' && isPlainRecord(artifact) && artifact.command_executed === false;
+    if (refused) preserveFailureBeforeRefusal(repoRoot, eventsRoot, taskId, artifactPath);
     const transactionId = randomUUID();
     const artifactBytes = `${JSON.stringify(redactSensitiveData(artifact), null, 2)}\n`;
     const artifactSha256 = validationDigest(artifactBytes);
@@ -205,6 +221,7 @@ export async function writeArtifactThenEmitMandatoryFullSuiteEvent(
     try {
         await appendFullSuiteValidationLifecycleEvent(repoRoot, eventsRoot, taskId, status, {
             ...details,
+            ...(refused ? { command_executed: false } : {}),
             ...(isPlainRecord(artifact) && artifact.report_attempts !== undefined ? { report_attempts: artifact.report_attempts } : {}),
             // Bind the published bytes to the authenticated event before promotion. This also lets
             // consumers distinguish a genuine rebuilt result from an edited mutable artifact.

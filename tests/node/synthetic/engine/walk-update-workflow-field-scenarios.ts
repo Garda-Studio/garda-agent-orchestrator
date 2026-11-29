@@ -57,6 +57,41 @@ function assertApplied(root: string): void {
     assert.ok(fs.readdirSync(path.join(root, BUNDLE, 'runtime/bundle-backups')).length > 0);
 }
 
+export function legacyBuiltInProfileUpdateFieldScenario(): WalkScenario {
+    const profilesFile = 'live/config/profiles.json';
+    const policy = 'review_remediation_mode_policy';
+    const readProfiles = (root: string) => JSON.parse(fs.readFileSync(path.join(root, BUNDLE, profilesFile), 'utf8'));
+    return {
+        ...IDLE_WALK,
+        id: 'field-r144-update-legacy-built-in-profile',
+        disturbanceReason: 'ExampleApp 1.2.0 upgrade: balanced remains FULL-only by omission after update.',
+        setup: root => {
+            seedUpdate(root);
+            const profiles = readProfiles(root);
+            delete profiles.built_in_profiles.balanced[policy];
+            profiles.user_profiles.custom = structuredClone(profiles.built_in_profiles.balanced);
+            fs.writeFileSync(path.join(root, BUNDLE, profilesFile), JSON.stringify(profiles, null, 2) + '\n');
+        },
+        inspectResult: (root, result) => {
+            assert.equal(result.outcome, 'blocked', result.detail);
+            const cli = path.join(root, BUNDLE, 'bin/garda.js');
+            const doctorBefore = runCli(root, [cli, 'doctor', '--compact']).output;
+            const statusBefore = runCli(root, [cli, 'status', '--compact']).output;
+            assertApplied(root);
+            const profiles = readProfiles(root);
+            const migrated = profiles.built_in_profiles.balanced[policy];
+            assert.equal(migrated?.schema_version, 2, 'Update must populate the legacy built-in profile policy');
+            assert.ok(migrated.delta_eligible_review_types.includes('test'));
+            assert.equal(profiles.user_profiles.custom[policy], undefined);
+            assert.match(doctorBefore, /Warning: Profile 'balanced' is FULL-only .*Run garda update/u);
+            assert.match(statusBefore, /Warning: Profile 'balanced' is FULL-only .*Run garda update/u);
+            const doctorAfter = runCli(root, [cli, 'doctor', '--compact']).output;
+            assert.doesNotMatch(doctorAfter, /Warning: Profile 'balanced'/u);
+            assert.match(doctorAfter, /Warning: Profile 'custom' is FULL-only .*Add a schema-2/u);
+        }
+    };
+}
+
 /** Cover every project entry, including the installed bundle and its ignored runtime backups. */
 function projectDigest(root: string): string {
     const hash = createHash('sha256');

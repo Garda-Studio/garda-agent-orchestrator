@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createInvocationReadMemoKey, memoizeInvocationRead } from '../../core/invocation-read-observation';
 import { joinOrchestratorPath } from '../../core/orchestrator-paths';
 import { isPlainRecord } from '../../core/records';
+import { inspectValidationCommand } from '../../core/validation-command-contract';
 import { inspectTaskEventFile, readTaskTimelineJsonlEntries, withTaskTimelineReadSnapshot } from '../../gate-runtime/task-events';
 import { stringSha256 } from '../../gate-runtime/hash';
 
@@ -30,6 +31,38 @@ export function recordedFailureTestNames(artifact: Record<string, unknown>, refs
         && refs.includes(test.file) && typeof test.name === 'string' && test.name.length > 0 && test.name.length <= 512
         && !/[\u0000-\u001f\u007f]/u.test(test.name)
             ? [`${test.file}#${test.name}`] : []))];
+}
+
+/** Exclude only invocations whose argv proves exhaustive targeting of owned files. */
+export function isOwnTestCommand(repoRoot: string, command: string, ownPaths: readonly string[]): boolean {
+    const descriptor = inspectValidationCommand(command, 'test', { allowConjunction: true }).descriptor;
+    const pathKey = (file: string) => {
+        const absolute = path.resolve(repoRoot, file.replace(/\\/gu, '/'));
+        return process.platform === 'win32' ? absolute.toLowerCase() : absolute;
+    };
+    const own = new Set(ownPaths.map(pathKey));
+    return !!descriptor?.invocations.length && descriptor.invocations.every(({ executable, argv }) => {
+        const runner = path.posix.basename(executable.replace(/\\/gu, '/')).replace(/\.exe$/iu, '');
+        let targets: string[];
+        switch (runner) {
+            case 'node':
+            case 'nodejs':
+                targets = argv[0] === '--test'
+                    ? argv.slice(1).filter(arg => !/^--test-reporter=[\w-]+$/u.test(arg))
+                    : argv.length === 1 ? argv : [];
+                break;
+            case 'pytest':
+                targets = argv;
+                break;
+            case 'jest':
+                targets = argv[0] === '--runTestsByPath' ? argv.slice(1) : [];
+                break;
+            default:
+                return false;
+        }
+        return targets.length > 0 && targets.every(target => !/^-/u.test(target)
+            && !/[*?\[\]{}]/u.test(target) && own.has(pathKey(target)));
+    });
 }
 
 export interface RecordedOutOfScopeFailure {
@@ -88,6 +121,7 @@ export function readRecordedOutOfScopeFailures(repoRoot: string, taskId: string)
                         || stringSha256(JSON.stringify(value.artifact, null, 2) + '\n') !== value.artifact_sha256) {
                         throw new Error('Recorded out-of-scope failure is not bound to its authenticated task cycle and full-suite artifact.');
                     }
+                    if (source.command_executed === false) continue;
                     recorded.set(value.failure_event_sha256, value as unknown as RecordedOutOfScopeFailure);
                 }
             }

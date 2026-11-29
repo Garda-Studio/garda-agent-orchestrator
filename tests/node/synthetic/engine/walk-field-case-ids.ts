@@ -19,7 +19,9 @@ export const R144_KNOWN_GAP_IDS = ['field-r144-legacy-prefix-continue', 'field-r
 
 export const R144_BACKFILL_FIELD_CASE_IDS = ['field-r144-renamed-parent-audit', 'field-r144-update-active-task',
     'field-r144-update-draft-status', 'field-r144-workflow-set-no-change',
-    'field-r144-review-cycle-mark-blocked', 'field-r144-update-operator-closed-task'] as const;
+    'field-r144-review-cycle-mark-blocked', 'field-r144-update-operator-closed-task',
+    'field-r144-test-failure-stale', 'field-r144-test-failure-own', 'field-r144-test-failure-outside',
+    'field-r144-update-legacy-built-in-profile'] as const;
 
 /** Stable public selection: GARDA_SYNTHETIC_WALK_ONLY=field-cases. */
 export const FIELD_CASE_IDS = ['field-misleading-in-scope-refusal',

@@ -134,6 +134,7 @@ function buildCompileReadinessBlockedResult(
         command: config.command,
         placement: config.placement,
         exit_code: null,
+        command_executed: false,
         timed_out: false,
         output_artifact_path: null,
         compact_summary: ['Full-suite validation requires current compile evidence.'],
@@ -224,6 +225,7 @@ async function runSelectedTaskTestValidation(
             workflowConfigViolations,
             workflowConfigChanges.scan_error
         );
+        blockedResult.command_executed = false;
         await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot, eventsRoot, taskId, artifactPath, blockedResult.status, blockedResult, {
             status: blockedResult.status,
             enabled: blockedResult.enabled,
@@ -371,6 +373,7 @@ async function runSelectedTaskTestValidation(
             command: config.command,
             placement: config.placement,
             exit_code: null,
+            command_executed: false as const,
             timed_out: false,
             output_artifact_path: null,
             compact_summary: ['Full-suite validation command is not configured.'],
@@ -414,6 +417,7 @@ async function runSelectedTaskTestValidation(
             command: config.command,
             placement: config.placement,
             exit_code: null,
+            command_executed: false as const,
             timed_out: false,
             output_artifact_path: null,
             compact_summary: ['Full-suite validation command violates the direct argv execution contract.'],
@@ -746,6 +750,10 @@ async function runSelectedTaskTestValidation(
                 postWorkflowConfigViolations,
                 postWorkflowConfigChanges.scan_error
             );
+            blockedResult.exit_code = result.exit_code;
+            blockedResult.out_of_scope_failure_detected = result.out_of_scope_failure_detected;
+            blockedResult.out_of_scope_failure_refs = result.out_of_scope_failure_refs;
+            blockedResult.out_of_scope_failed_tests = result.out_of_scope_failed_tests;
             blockedResult.command_provenance = commandContract.provenance;
             if (result.task_test_process_evidence) blockedResult.task_test_process_evidence = result.task_test_process_evidence;
             if (result.report_attempts) blockedResult.report_attempts = result.report_attempts;
@@ -788,6 +796,8 @@ async function runSelectedTaskTestValidation(
                 duration_history_comparison: blockedResult.duration_history_comparison,
                 timeout_forecast: blockedResult.timeout_forecast,
                 cycle_binding: blockedResult.cycle_binding,
+                out_of_scope_failure_detected: blockedResult.out_of_scope_failure_detected,
+                out_of_scope_failure_refs: blockedResult.out_of_scope_failure_refs,
                 violations: blockedResult.violations,
                 warnings: blockedResult.warnings,
                 output_telemetry: blockedResult.output_telemetry,

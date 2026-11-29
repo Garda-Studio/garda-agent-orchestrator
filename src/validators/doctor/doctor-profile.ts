@@ -1,6 +1,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pathExists } from '../../core/filesystem';
+import { isPlainRecord } from '../../core/records';
+import { missingReviewRemediationModePolicyWarning } from '../../policy/review-remediation-mode-policy';
 import { getBundlePath } from '../workspace-layout';
 
 export interface ProfileHealthEvidence {
@@ -11,12 +13,14 @@ export interface ProfileHealthEvidence {
     config_exists: boolean;
     profile_count: number;
     violations: string[];
+    warnings?: string[];
 }
 
 export function checkProfileHealth(targetRoot: string): ProfileHealthEvidence {
     const bundlePath = getBundlePath(targetRoot);
     const configPath = path.join(bundlePath, 'live', 'config', 'profiles.json');
     const violations: string[] = [];
+    const warnings: string[] = [];
     let activeProfile: string | null = null;
     let profileSource: 'built_in' | 'user' | null = null;
     let profileCount = 0;
@@ -35,6 +39,13 @@ export function checkProfileHealth(targetRoot: string): ProfileHealthEvidence {
         const user = raw.user_profiles && typeof raw.user_profiles === 'object' && !Array.isArray(raw.user_profiles)
             ? raw.user_profiles as Record<string, unknown> : {};
         profileCount = Object.keys(builtIn).length + Object.keys(user).length;
+        for (const [group, builtInProfile] of [[builtIn, true], [user, false]] as const) {
+            for (const [name, profile] of Object.entries(group)) {
+                if (isPlainRecord(profile) && profile.review_remediation_mode_policy === undefined) {
+                    warnings.push(missingReviewRemediationModePolicyWarning(name, builtInProfile));
+                }
+            }
+        }
 
         if (typeof raw.active_profile !== 'string' || !raw.active_profile.trim()) {
             violations.push('Profiles config has no active_profile set.');
@@ -63,7 +74,8 @@ export function checkProfileHealth(targetRoot: string): ProfileHealthEvidence {
         config_path: configPath.replace(/\\/g, '/'),
         config_exists: configExists,
         profile_count: profileCount,
-        violations
+        violations,
+        ...(warnings.length ? { warnings } : {})
     };
 }
 

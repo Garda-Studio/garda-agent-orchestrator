@@ -291,6 +291,7 @@ export function formatStatusSnapshot(snapshot: StatusSnapshot, options?: { headi
             `policy_id=${remediation.policyId || 'invalid'}, ` +
             `delta_eligible=[${remediation.deltaEligibleReviewTypes.join(',') || 'none'}]`
         );
+        if (remediation.legacyFullOnly) lines.push(...remediation.diagnostics.map(warning => 'Warning: ' + warning));
     }
     if (snapshot.mandatoryFullSuiteEnabled !== null) {
         lines.push(`MandatoryFullSuite: ${snapshot.mandatoryFullSuiteEnabled ? 'enabled' : 'disabled'}`);
@@ -353,7 +354,9 @@ export function formatStatusSnapshotCompact(snapshot: StatusSnapshot): string {
     const toxinSuffix = snapshot.toxinMetricsSummary && snapshot.toxinMetricsSummary.warnings.length > 0
         ? ` | toxin_warnings=${snapshot.toxinMetricsSummary.warnings.length}`
         : '';
-    return `GARDA_STATUS: ready | source=${snapshot.sourceOfTruth || 'n/a'}${profileSuffix}${remediationSuffix}${toxinSuffix}`;
+    const remediation = snapshot.reviewRemediationModePolicy;
+    return [`GARDA_STATUS: ready | source=${snapshot.sourceOfTruth || 'n/a'}${profileSuffix}${remediationSuffix}${toxinSuffix}`,
+        ...(remediation?.legacyFullOnly ? remediation.diagnostics.map(warning => 'Warning: ' + warning) : [])].join('\n');
 }
 
 export function formatStatusSnapshotJson(snapshot: StatusSnapshot): string {

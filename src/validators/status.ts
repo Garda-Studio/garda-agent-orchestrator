@@ -34,6 +34,7 @@ import { formatFullSuitePerformanceGuidance } from '../gates/full-suite/full-sui
 import { getWorkflowConfigPath, isConfiguredCompileGateCommand } from '../core/workflow-config';
 import { readLatestScopeBudgetStatus } from '../core/scope-budget-status';
 import {
+    missingReviewRemediationModePolicyWarning,
     resolveReviewRemediationModePolicyFromProfile,
     summarizeReviewRemediationModePolicy
 } from '../policy/review-remediation-mode-policy';
@@ -548,7 +549,9 @@ function readReviewRemediationModePolicyStatus(
             legacyFullOnly: summary.legacy_full_only,
             policyId: summary.policy_id,
             deltaEligibleReviewTypes: [...summary.delta_eligible_review_types],
-            diagnostics: [...summary.diagnostics]
+            diagnostics: entry.review_remediation_mode_policy === undefined
+                ? [missingReviewRemediationModePolicyWarning(activeProfile, Object.hasOwn(builtIn, activeProfile))]
+                : [...summary.diagnostics]
         };
     } catch (error: unknown) {
         return {

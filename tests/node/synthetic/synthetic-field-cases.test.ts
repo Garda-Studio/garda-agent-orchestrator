@@ -111,9 +111,9 @@ test('field T-473: a declared project check red before the task stops entry, and
     });
 
 async function checkFieldCase(id: typeof R144_BACKFILL_FIELD_CASE_IDS[number]): Promise<void> {
-    const template = await createWalkTemplate(path.resolve('.'));
+    const scenario = fieldCase(id);
+    const template = await createWalkTemplate(path.resolve('.'), scenario.fixture);
     try {
-        const scenario = fieldCase(id);
         const result = await walkTask(template, scenario);
         assert.deepEqual(compareWalk(scenario, result).map(finding => `${finding.id}: ${finding.summary}`), [],
             `${result.detail}\n${result.steps.map(step => `${step.gate}:${step.exitCode}`).join(' > ')}`);
@@ -128,6 +128,10 @@ test('field-r144-update-draft-status', () => checkFieldCase('field-r144-update-d
 test('field-r144-workflow-set-no-change', () => checkFieldCase('field-r144-workflow-set-no-change'));
 test('field-r144-review-cycle-mark-blocked', () => checkFieldCase('field-r144-review-cycle-mark-blocked'));
 test('field-r144-update-operator-closed-task', () => checkFieldCase('field-r144-update-operator-closed-task'));
+test('field-r144-test-failure-stale', () => checkFieldCase('field-r144-test-failure-stale'));
+test('field-r144-test-failure-own', () => checkFieldCase('field-r144-test-failure-own'));
+test('field-r144-test-failure-outside', () => checkFieldCase('field-r144-test-failure-outside'));
+test('field-r144-update-legacy-built-in-profile', () => checkFieldCase('field-r144-update-legacy-built-in-profile'));
 
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
     assert.equal(FIELD_CASE_SCENARIOS.length, 14 + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length + R144_BACKFILL_FIELD_CASE_IDS.length);

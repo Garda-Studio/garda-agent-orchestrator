@@ -2,6 +2,10 @@
 
 ## 1.4.4
 
+- Full-suite refusals before execution preserve any earlier failure evidence they would replace and create no follow-up or carried test obligation. Commands targeting only the task's own test files must pass before closeout. Opaque and mixed failures remain eligible for follow-up.
+
+- Init and update fill in missing schema-2 remediation policies on built-in profiles. Doctor and status flag live profiles whose missing policy keeps remediation FULL-only. Existing task snapshots retain their original policy.
+
 - Init and update apply pending path defaults and review capabilities after a terminal `TASK.md` row closes a readable active timeline. Open tasks and unknown task state still defer these changes.
 
 - Updating 1.2.0 commands refreshes the managed rule contract and adds the required appendix guidance while preserving project commands, the selected skill-pack example and project notes.

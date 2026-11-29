@@ -1,5 +1,6 @@
 import { matchesRecordedFailureRecheck, readPreflightRecordedFailureRecheck } from '../../../gates/full-suite/recorded-out-of-scope-follow-ups';
-import { readRecordedOutOfScopeFailures, type RecordedOutOfScopeFailure } from '../../../gates/full-suite/recorded-out-of-scope-failures';
+import { isOwnTestCommand, readRecordedOutOfScopeFailures, type RecordedOutOfScopeFailure } from '../../../gates/full-suite/recorded-out-of-scope-failures';
+import { fullSuiteArtifactSnapshotPath } from '../../../gates/full-suite/full-suite-report-evidence';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -297,7 +298,7 @@ function unresolvedOutOfScopeCommand(roots: WorkflowCommandRoots, taskId: string
     for (const entry of readTaskTimelineJsonlEntries(timeline)) {
         const details = entry.record?.details;
         if (entry.record?.actor !== 'gate' || !isPlainRecord(details) || typeof details.command !== 'string') continue;
-        if (entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED') {
+        if (entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED' && details.command_executed !== false) {
             blocked = details.command;
             blockedEvent = stringSha256(entry.rawLine.trim()) || '';
         } else if (['FULL_SUITE_VALIDATION_PASSED', 'FULL_SUITE_VALIDATION_WARNED'].includes(String(entry.record?.event_type))
@@ -400,7 +401,7 @@ export function resolveTaskTestSelectionAuthority(
             selectedIdentity = validationDigest(legacyAuthority);
             selected = { ...legacyAuthority, command: current.full_suite_validation.command } as unknown as TaskTestSelectionAuthority;
         } else if (entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED' && entry.record.actor === 'gate'
-            && entry.record.outcome === 'FAIL' && typeof details.command === 'string') {
+            && entry.record.outcome === 'FAIL' && details.command_executed !== false && typeof details.command === 'string') {
             requiredByCommand.set(details.command, [...new Set([...(requiredByCommand.get(details.command) ?? []),
                 ...(selected?.targets?.map(target => target.path) ?? [])])]);
         } else if (['FULL_SUITE_VALIDATION_PASSED', 'FULL_SUITE_VALIDATION_WARNED'].includes(String(entry.record?.event_type))
@@ -417,12 +418,13 @@ export function resolveTaskTestSelectionAuthority(
     const blockedCommand = unresolvedOutOfScopeCommand(roots, taskId);
     let recordedFailures = readRecordedOutOfScopeFailures(root, taskId);
     if (blockedCommand && command !== blockedCommand) {
-        const entries = readTaskTimelineJsonlEntries(path.join(roots.bundleRoot, 'runtime/task-events', `${taskId}.jsonl`));
         const failure = [...entries].reverse().find(entry => entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED'
-            && isPlainRecord(entry.record.details) && entry.record.details.command === blockedCommand);
+            && isPlainRecord(entry.record.details) && entry.record.details.command === blockedCommand
+            && entry.record.details.command_executed !== false);
         const details = failure?.record?.details;
         if (failure?.record?.actor !== 'gate' || failure.record.outcome !== 'FAIL'
-            || !isPlainRecord(details) || typeof details.artifact_path !== 'string') {
+            || !isPlainRecord(details) || typeof details.artifact_path !== 'string'
+            || typeof details.artifact_sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(details.artifact_sha256)) {
             fail(`the unresolved failure of '${blockedCommand}' lacks authenticated failure artifact evidence.`);
         }
         const failureIndex = entries.indexOf(failure!);
@@ -436,11 +438,21 @@ export function resolveTaskTestSelectionAuthority(
             ? previousAuthority.targets.flatMap(target => isPlainRecord(target) && typeof target.path === 'string' ? [target.path] : []) : [];
         // Explicit regression relationships survive narrowing as well as current changed tests.
         validateTargets(command, [...new Set([...allTargets, ...previousTargets, ...supportPaths])], root, declaration);
-        const artifactFile = readValidationFile(root, normalizePath(path.relative(root, details.artifact_path)), 8 * 1024 * 1024);
+        const artifactPath = normalizePath(path.relative(root, details.artifact_path));
+        let artifactFile = readValidationFile(root, artifactPath, 8 * 1024 * 1024);
+        if (artifactFile.identity.sha256 !== details.artifact_sha256) {
+            const snapshotPath = normalizePath(fullSuiteArtifactSnapshotPath(artifactPath, details.artifact_sha256));
+            if (fs.existsSync(path.join(root, snapshotPath))) artifactFile = readValidationFile(root, snapshotPath, 8 * 1024 * 1024);
+        }
         if (artifactFile.identity.sha256 !== details.artifact_sha256) fail('the failed full-suite artifact differs from its authenticated event.');
         const artifact: unknown = JSON.parse(artifactFile.bytes.toString('utf8'));
         if (!isPlainRecord(artifact) || artifact.status !== 'FAILED' || !isPlainRecord(artifact.cycle_binding) || artifact.cycle_binding.task_id !== taskId || artifact.command !== blockedCommand
             || !isDeepStrictEqual(artifact.cycle_binding, details.cycle_binding)) fail('invalid failed full-suite artifact binding.');
+        const previousChangedTests = isPlainRecord(previousAuthority) && Array.isArray(previousAuthority.changed_tests)
+            ? previousAuthority.changed_tests.filter((test): test is string => typeof test === 'string') : [];
+        if (isOwnTestCommand(root, blockedCommand, [...previousTargets, ...previousChangedTests])) {
+            fail(`the task's own test command '${blockedCommand}' must pass before selecting a different command.`);
+        }
         // Attribution is optional information, never authority to discard a required target.
         // Older events may omit it even when their authenticated artifact contains it.
         const optionalRefs = details.out_of_scope_failure_refs ?? artifact.out_of_scope_failure_refs;
@@ -451,9 +463,9 @@ export function resolveTaskTestSelectionAuthority(
             artifact_path: details.artifact_path, artifact_sha256: artifactFile.identity.sha256, artifact }];
     }
     if (!blockedCommand) {
-        const entries = readTaskTimelineJsonlEntries(path.join(roots.bundleRoot, 'runtime/task-events', `${taskId}.jsonl`));
         const latest = [...entries].reverse().find(entry => entry.record?.actor === 'gate' && ['FULL_SUITE_VALIDATION_FAILED', 'FULL_SUITE_VALIDATION_PASSED',
-            'FULL_SUITE_VALIDATION_WARNED'].includes(String(entry.record.event_type)));
+            'FULL_SUITE_VALIDATION_WARNED'].includes(String(entry.record.event_type))
+            && (!isPlainRecord(entry.record.details) || entry.record.details.command_executed !== false));
         if (latest?.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED') {
             const previous = [...entries.slice(0, entries.indexOf(latest))].reverse()
                 .find(entry => entry.record?.event_type === 'TASK_TEST_SELECTION_RECORDED' && entry.record.actor === 'task-selection-command');

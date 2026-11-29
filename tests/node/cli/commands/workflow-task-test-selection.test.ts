@@ -32,6 +32,7 @@ import { taskTestExecutionProofSatisfied } from '../../../../src/gates/full-suit
 import { resolveNextStep } from '../../../../src/gates/next-step/next-step';
 import { buildFullSuiteValidationEvidence } from '../../../../src/gates/review-context/review-context-validation-evidence';
 import { fileSha256 } from '../../../../src/gate-runtime/hash';
+import { fullSuiteArtifactSnapshotPath } from '../../../../src/gates/full-suite/full-suite-report-evidence';
 import { collectFullSuiteValidationEvidence } from '../../../../src/gates/completion/completion-full-suite-evidence';
 import { collectOrderedTimelineEvents } from '../../../../src/gates/completion/completion-evidence';
 import { buildReportTaskDetail } from '../../../../src/reports/report-data/task-detail';
@@ -55,7 +56,7 @@ function capture<T>(run: () => T): T {
     try { return run(); } finally { console.log = log; }
 }
 
-function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolean; heldOwner?: boolean; noPlanned?: boolean; disableQuality?: boolean; unrelatedFailure?: boolean; afterCompile?: boolean; broadConfigured?: boolean; suppressTestReview?: boolean; baselineVersion?: string } = {}) {
+function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolean; heldOwner?: boolean; noPlanned?: boolean; disableQuality?: boolean; unrelatedFailure?: boolean; mutateSelectionDuringFailure?: boolean; afterCompile?: boolean; broadConfigured?: boolean; suppressTestReview?: boolean; baselineVersion?: string } = {}) {
     const root = createTempRepo();
     const bundle = path.join(root, 'garda-agent-orchestrator');
     const configPath = path.join(bundle, 'live/config/workflow-config.json');
@@ -68,7 +69,12 @@ function fixture(options: { prompt?: boolean; legacy?: boolean; enabled?: boolea
     for (const target of [TARGET, SECOND_TARGET]) {
         fs.writeFileSync(path.join(root, target), "const test = require('node:test'); const assert = require('node:assert/strict'); test('widget', () => assert.equal(1, 1));\n");
     }
-    if (options.unrelatedFailure) fs.writeFileSync(path.join(root, SECOND_TARGET), "require('node:test').test('ModuleBoundaryTest', () => { throw new Error('module debt'); });\n");
+    if (options.unrelatedFailure) {
+        const mutation = options.mutateSelectionDuringFailure
+            ? `require('node:fs').appendFileSync('${TARGET}', '// edited during suite\\n');` : '';
+        fs.writeFileSync(path.join(root, SECOND_TARGET),
+            `require('node:test').test('ModuleBoundaryTest', () => { ${mutation} throw new Error('module debt'); });\n`);
+    }
     fs.writeFileSync(path.join(root, 'TASK.md'), '# Tasks\n\n## Active Queue\n\n'
         + '| ID | Status | Priority | Area | Title | Owner | Updated | Profile | Notes |\n'
         + '| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n'
@@ -711,6 +717,39 @@ async function runBroadFailure(f: ReturnType<typeof fixture>, includeRegression 
     assert.notEqual(suite.exitCode, 0, suite.outputText);
     return { preflightPath, command };
 }
+
+test('post-run freshness rejection keeps outside failure evidence through a subsequent pre-run refusal', async () => {
+    const f = fixture({ noPlanned: true, disableQuality: true, unrelatedFailure: true, mutateSelectionDuringFailure: true });
+    try {
+        const { preflightPath, command } = await runBroadFailure(f);
+        const artifactPath = path.join(f.bundle, 'runtime/reviews', `${TASK_ID}-full-suite-validation.json`);
+        const original = fs.readFileSync(artifactPath, 'utf8');
+        const digest = fileSha256(artifactPath)!;
+        const artifact = JSON.parse(original);
+        assert.equal(artifact.exit_code, 1);
+        assert.equal(artifact.command_executed, undefined);
+        assert.deepEqual(artifact.out_of_scope_failure_refs, [SECOND_TARGET]);
+        assert.match(artifact.violations.join('\n'), /changed after selection/u);
+        const refused = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
+        assert.notEqual(refused.exitCode, 0);
+        assert.equal(JSON.parse(fs.readFileSync(artifactPath, 'utf8')).command_executed, false);
+        const failures = readTaskTimelineJsonlEntries(f.timeline)
+            .filter(entry => entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED')
+            .map(entry => entry.record!.details as Record<string, unknown>);
+        assert.deepEqual(failures.map(details => [details?.exit_code, details?.command_executed]), [[1, undefined], [null, false]]);
+        assert.deepEqual(failures[0]?.out_of_scope_failure_refs, [SECOND_TARGET]);
+        const snapshot = fullSuiteArtifactSnapshotPath(artifactPath, digest);
+        assert.equal(fs.readFileSync(snapshot, 'utf8'), original);
+        classifyCurrent(f);
+        fs.appendFileSync(snapshot, ' ');
+        assert.throws(() => select(f.root), /differs from its authenticated event/u);
+        fs.writeFileSync(snapshot, original);
+        assert.ok(select(f.root));
+        const records = readRecordedOutOfScopeFailures(f.root, TASK_ID);
+        assert.deepEqual(records.map(record => [record.command, record.artifact_sha256, record.failing_tests]),
+            [[command, digest, [SECOND_TARGET]]]);
+    } finally { f.cleanup(); }
+});
 
 test('broad outside failure can be narrowed, remains authenticated after narrow PASS, and is visible in completion', async () => {
     const f = fixture({ noPlanned: true, disableQuality: true, unrelatedFailure: true });

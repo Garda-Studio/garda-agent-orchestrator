@@ -105,7 +105,8 @@ describe('init destination containment', () => {
 });
 
 describe('profile config materialization migration', () => {
-    it('preserves legacy remediation policy omission while applying explicit policy to fresh profiles', () => {
+    it('backfills legacy built-in profiles and preserves omission for user profiles', () => {
+        const currentPolicy = buildDefaultReviewRemediationModePolicy();
         const template = {
             version: 1,
             active_profile: 'balanced',
@@ -113,7 +114,7 @@ describe('profile config materialization migration', () => {
                 balanced: {
                     description: 'Balanced',
                     depth: 2,
-                    review_remediation_mode_policy: { policy_id: 'conservative_review_remediation_mode_v1' }
+                    review_remediation_mode_policy: currentPolicy
                 }
             },
             user_profiles: {}
@@ -123,17 +124,16 @@ describe('profile config materialization migration', () => {
         legacyBuiltIns.BALANCED = legacyBuiltIns.balanced;
         delete legacyBuiltIns.balanced;
         delete legacyBuiltIns.BALANCED.review_remediation_mode_policy;
+        legacy.user_profiles = { custom: { description: 'Custom', depth: 2 } };
 
         const migrated = mergeProfilesConfigWithTemplate(template, legacy, {
             allowedReviewTypeIds: ['architecture-boundary']
         });
-        assert.equal(
-            Object.hasOwn(
-                (migrated.built_in_profiles as Record<string, Record<string, unknown>>).balanced,
-                'review_remediation_mode_policy'
-            ),
-            false
-        );
+        assert.deepEqual((migrated.built_in_profiles as Record<string, Record<string, unknown>>)
+            .balanced.review_remediation_mode_policy, {
+            ...currentPolicy, delta_eligible_review_types: ['architecture-boundary', ...currentPolicy.delta_eligible_review_types].sort()
+        });
+        assert.equal(Object.hasOwn((migrated.user_profiles as Record<string, object>).custom, 'review_remediation_mode_policy'), false);
         const fresh = mergeProfilesConfigWithTemplate(template, null);
         assert.equal(
             ((fresh.built_in_profiles as Record<string, Record<string, unknown>>)

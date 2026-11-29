@@ -610,10 +610,12 @@ export function formatDoctorResult(result: DoctorResult): string {
                 lines.push('  ProfileSource: ' + result.profileHealthEvidence.profile_source);
             }
             lines.push('  ProfileCount: ' + result.profileHealthEvidence.profile_count);
-            lines.push('  Status: ' + (result.profileHealthEvidence.passed ? 'HEALTHY' : 'DEGRADED'));
+            const { passed, warnings } = result.profileHealthEvidence;
+            lines.push('  Status: ' + (passed ? (warnings?.length ? 'WARNING' : 'HEALTHY') : 'DEGRADED'));
             for (const pv of result.profileHealthEvidence.violations) {
                 lines.push('  - ' + pv);
             }
+            lines.push(...(warnings ?? []).map(warning => '  Warning: ' + warning));
         } else {
             lines.push('  Status: NOT_CONFIGURED');
         }
@@ -644,7 +646,8 @@ export function formatDoctorResultCompact(result: DoctorResult): string {
     const profileSuffix = result.profileHealthEvidence && result.profileHealthEvidence.active_profile
         ? ` | profile=${result.profileHealthEvidence.active_profile}`
         : '';
-    return `Doctor: PASSED | verify=PASSED | manifest=${manifestStatus}${profileSuffix}`;
+    return [`Doctor: PASSED | verify=PASSED | manifest=${manifestStatus}${profileSuffix}`,
+        ...(result.profileHealthEvidence?.warnings ?? []).map(warning => 'Warning: ' + warning)].join('\n');
 }
 
 export function formatDoctorResultJson(result: DoctorResult): string {
