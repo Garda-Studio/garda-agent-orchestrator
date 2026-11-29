@@ -540,13 +540,14 @@ describe('gates/next-step', () => {
 
 
 
-        assert.equal(result.next_gate, 'materialize-review-follow-up-tasks');
+        // The narrowed selection runs first; the recorded failing command is rechecked once after it passes.
+        assert.equal(result.next_gate, 'full-suite-validation', result.reason);
 
-        assert.match(result.title, /recorded broad failure follow-up/);
+        assert.ok(result.commands[0].command.includes('gate task-test-validation'));
 
-        assert.ok(result.commands[0].command.includes('materialize-review-follow-up-tasks'));
+        assert.ok(!result.commands.some(command => command.command.includes('materialize-review-follow-up-tasks')));
 
-        assert.ok(result.commands[0].command.includes('--review-type recorded-out-of-scope'));
+        assert.ok(!result.commands[0].command.includes('--recheck-recorded-failure'));
 
         assert.ok(!result.commands[0].command.includes('implementation'));
 
@@ -2322,13 +2323,13 @@ describe('gates/next-step', () => {
 
 
 
-        assert.equal(result.next_gate, 'materialize-review-follow-up-tasks');
+        assert.equal(result.next_gate, 'full-suite-validation', result.reason);
 
         assert.equal(result.review.next_review_type, 'test', result.reason);
 
-        assert.match(result.title, /recorded broad failure follow-up/);
+        assert.ok(result.commands[0].command.includes('gate task-test-validation'));
 
-        assert.ok(result.commands[0].command.includes('materialize-review-follow-up-tasks'));
+        assert.ok(!result.commands.some(command => command.command.includes('materialize-review-follow-up-tasks')));
 
         assert.ok(!result.commands[0].command.includes('--review-type "test"'));
 

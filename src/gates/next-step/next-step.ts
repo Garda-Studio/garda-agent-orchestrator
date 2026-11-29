@@ -5,8 +5,8 @@ import { readGroupedCompletionMarker } from '../review/review-follow-up-lineage'
 import { readInvocationTextFile } from '../../core/invocation-file-observation';
 import { readPreflightRecordedFailureRecheck } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { resolvePendingCoherentScopeRoute } from './next-step-pending-coherent-scope';
-import { isOwnTestCommand, readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
-import { recordedOutOfScopeFollowUpViolations } from '../full-suite/recorded-out-of-scope-follow-ups';
+import { fullSuiteFailureExecuted, readRecordedOutOfScopeFailures, recordedOutOfScopeNotice } from '../full-suite/recorded-out-of-scope-failures';
+import { readRecordedFailureFollowUpState } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { resolveBaselineCheckRoute } from './next-step-baseline-check-route';
 import { getChangedTestPaths, getExcludedTestPaths, formatFullSuiteTestSelectionViolations } from '../full-suite/full-suite-test-selection';
 import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_SELECTION } from '../full-suite/task-full-suite-config';
@@ -5291,13 +5291,7 @@ export function resolveNextStepDecisionRoute(
     }
     const changedTestsScope = Array.isArray(preflight?.changed_files) ? preflight.changed_files.map(String) : [];
     const fullSuiteSelectionRequired = fullSuiteConfig.enabled && !fullSuiteNotRequiredForCurrentScope;
-    const failureArtifact = readinessArtifacts.fullSuiteValidation;
-    const refusedSelection = taskFullSuite.selection.status === 'stale' && failureArtifact?.command_executed === false;
-    const carriedTargets = refusedSelection
-        ? taskFullSuite.selection.targets.filter(target => fs.existsSync(path.join(repoRoot, target)))
-        : taskFullSuite.selection.targets;
-    const previousSelection = taskFullSuite.selection.status === 'stale' && carriedTargets.length === taskFullSuite.selection.targets.length
-        ? taskFullSuite.selection.previousSelection : undefined;
+    const previousSelection = taskFullSuite.selection.status === 'stale' ? taskFullSuite.selection.previousSelection : undefined;
     const selectedPlan = taskFullSuite.selection.plan ?? previousSelection?.plan;
     const changedTests = fullSuiteSelectionRequired ? getChangedTestPaths(repoRoot, changedTestsScope,
         selectedPlan?.targets.map(target => target.path), selectedPlan?.support.map(item => item.path)) : [];
@@ -5314,7 +5308,7 @@ export function resolveNextStepDecisionRoute(
     // earlier authenticated selection still covers every changed test, offer it for an explicit re-confirmation.
     const buildSelectionProposal = (narrowFrom?: string) => {
         const recordedCommand = narrowFrom ? undefined : recordedFailureRecheck?.command;
-        const proposal = buildTaskTestSelectionPrefill({ changedTests, carriedTargets,
+        const proposal = buildTaskTestSelectionPrefill({ changedTests, carriedTargets: taskFullSuite.selection.targets,
             recordedTargets: recordedFailureRecheck?.targets ?? [], selectedPlan, previous: previousSelection, recordedCommand,
             recordedDeclaration: narrowFrom ? undefined : recordedFailureRecheck?.declaration, narrowFrom });
         const declaration = proposal.declaration ?? (proposal.mappingRequired.length ? { targets: [] } : undefined);
@@ -5338,6 +5332,7 @@ export function resolveNextStepDecisionRoute(
         && taskFullSuite.selection.command === configuredTaskTestCommand;
     const fullSuiteRepairTaskCommand =
         `${cliPrefix} gate materialize-full-suite-repair-task --task-id "${taskId}" --preflight-path "${preflightCommandPath}" --full-suite-artifact-path "${toRepoDisplayPath(repoRoot, readinessArtifacts.paths.fullSuiteValidationPath)}" --repo-root "."`;
+    const failureArtifact = readinessArtifacts.fullSuiteValidation;
     const restoredOutOfScopeRepair = failureArtifact && fullSuiteCurrentArtifactMatchesCycleAndConfig
         && isBlockingOutOfScopeFullSuiteFailure(failureArtifact) && (() => {
             const latchEvidence = readSplitRequiredLatchEvidence({ reviewsRoot, eventsRoot, taskId });
@@ -5347,22 +5342,25 @@ export function resolveNextStepDecisionRoute(
         })();
     const recordedFailures = fullSuiteSelectionRequired && taskFullSuite.selection.status === 'current'
         ? readRecordedOutOfScopeFailures(repoRoot, taskId) : [];
-    const pendingFailureFollowUp = recordedFailures.length && !selectionRouteOptions.testSelectionViolations.length
-        && recordedOutOfScopeFollowUpViolations(repoRoot, taskId).length;
+    const followUpState = recordedFailures.length && !selectionRouteOptions.testSelectionViolations.length
+        ? readRecordedFailureFollowUpState(repoRoot, taskId) : null;
+    // A recorded failure the task narrowed away from is rechecked once, after this task's own tests passed, and a
+    // follow-up is materialized only when that recheck fails again.
+    const pendingFailureRecheck = !!followUpState?.recheck && fullSuiteGatePassed;
+    const pendingFailureFollowUp = !!followUpState && !followUpState.recheck && followUpState.failed.length > 0;
     const followUpCommand = `${cliPrefix} gate materialize-review-follow-up-tasks --task-id "${taskId}" --review-type recorded-out-of-scope --repo-root "."`;
+    const recheckCommand = `${cliPrefix} gate task-test-validation --task-id "${taskId}" --preflight-path "${preflightCommandPath}" --recheck-recorded-failure --repo-root "."`;
     // A failed project command (including old evidence without attribution) can be replaced by
     // a task selection. Once narrowed, a failure of the selected task tests needs normal repair.
     const broadFailure = failureArtifact?.status === 'FAILED' && fullSuiteCurrentArtifactMatchesCycleAndConfig
         && !fullSuiteTimeoutRepairTaskMaterialized
-        && failureArtifact.command_executed !== false
-        && !(typeof failureArtifact.command === 'string'
-            && isOwnTestCommand(repoRoot, failureArtifact.command, [...changedTests, ...taskFullSuite.selection.targets]))
+        && fullSuiteFailureExecuted(failureArtifact)
         && (failureArtifact.command === configuredTaskTestCommand
             || (!recordedFailures.length && (isBlockingOutOfScopeFullSuiteFailure(failureArtifact)
                 || failureArtifact.out_of_scope_failure_detected === true)));
-    const narrowedSelection = broadFailure && !pendingFailureFollowUp
+    const narrowedSelection = broadFailure && !pendingFailureFollowUp && !pendingFailureRecheck
         ? buildSelectionProposal(typeof failureArtifact?.command === 'string' ? failureArtifact.command : configuredTaskTestCommand) : null;
-    const outOfScopeFailure = pendingFailureFollowUp || broadFailure
+    const outOfScopeFailure = pendingFailureFollowUp || pendingFailureRecheck || broadFailure
         ? {
             refs: Array.isArray(failureArtifact?.out_of_scope_failure_refs)
                 ? failureArtifact.out_of_scope_failure_refs.map(String)
@@ -5371,6 +5369,7 @@ export function resolveNextStepDecisionRoute(
             ...(narrowedSelection ? { narrowCommand: narrowedSelection.command, narrowDeclaration: narrowedSelection.declaration,
                 narrowMappingRequired: narrowedSelection.mappingRequired } : {}),
             followUpCommand,
+            ...(pendingFailureRecheck ? { recheckCommand, recheckedCommand: followUpState!.recheck!.command } : {}),
             referenceCommand: configuredTaskTestCommand,
             failedCommand: typeof failureArtifact?.command === 'string' ? failureArtifact.command : undefined,
             ...(restoredOutOfScopeRepair ? { restoredRepairValidationCommand: fullSuiteCommand } : {}),

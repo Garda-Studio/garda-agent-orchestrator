@@ -49,6 +49,8 @@ import {
     tryReadRebindableFullSuiteValidationArtifact
 } from './full-suite-validation-cycle-binding';
 import { writeArtifactThenEmitMandatoryFullSuiteEvent } from './full-suite-validation-lifecycle';
+import { readPendingRecordedFailureRecheck, type PendingRecordedFailureRecheck } from '../../../../gates/full-suite/recorded-out-of-scope-follow-ups';
+import { readRecordedFailureRecheckResults } from '../../../../gates/full-suite/recorded-out-of-scope-failures';
 import {
     normalizeSuccessfulFullSuiteOutputRetention,
     shouldOmitSuccessfulFullSuiteOutput
@@ -156,6 +158,7 @@ export async function runFullSuiteValidationCommand(
     options: FullSuiteValidationCommandOptions
 ): Promise<FullSuiteValidationCommandResult> {
     const preflight = runFullSuiteValidationPreflightPipeline(options);
+    if (options.recheckRecordedFailure === true) return runRecordedFailureRecheck(preflight);
     const { workflowConfigRefused, ...result } = await runSelectedTaskTestValidation(preflight);
     // A refused workflow-config authority check stops before any declared command runs.
     if (workflowConfigRefused) return result;
@@ -174,8 +177,31 @@ export async function runFullSuiteValidationCommand(
     };
 }
 
-async function runSelectedTaskTestValidation(
+/**
+ * Run a recorded failing command the task narrowed away from exactly once through this flow, with its authenticated
+ * mappings and the same command contract, freshness and attribution. The result has its own artifact and events, so
+ * the task's own validation evidence stays untouched. Only an executed run with current inputs is a recheck result.
+ */
+async function runRecordedFailureRecheck(
     pipeline: FullSuiteValidationPreflightPipelineOutput
+): Promise<FullSuiteValidationCommandResult> {
+    const recheck = readPendingRecordedFailureRecheck(pipeline.repoRoot, pipeline.taskId);
+    if (!recheck) {
+        return { outputText: 'RECORDED_FAILURE_RECHECK_NOT_REQUIRED: no recorded failing command awaits its recheck.\n', exitCode: 0 };
+    }
+    const { outputText } = await runSelectedTaskTestValidation(pipeline, recheck);
+    const result = readRecordedFailureRecheckResults(pipeline.repoRoot, pipeline.taskId).get(recheck.failure_event_sha256s[0]);
+    const summary = result?.outcome === 'PASSED'
+        ? `RECORDED_FAILURE_RECHECK_PASSED: '${recheck.command}' failed, then passed on recheck; no follow-up task is needed.`
+        : result?.outcome === 'FAILED'
+            ? `RECORDED_FAILURE_RECHECK_FAILED: '${recheck.command}' failed again; run next-step to materialize its follow-up from this fresh evidence.`
+            : `RECORDED_FAILURE_RECHECK_NOT_EXECUTED: '${recheck.command}' did not produce a current result, which is not a pass. Fix or refresh the reported cause, then run next-step; the recheck is still required.`;
+    return { outputText: `${outputText}${summary}\n`, exitCode: result?.outcome === 'PASSED' ? 0 : EXIT_GATE_FAILURE };
+}
+
+async function runSelectedTaskTestValidation(
+    pipeline: FullSuiteValidationPreflightPipelineOutput,
+    recheck?: PendingRecordedFailureRecheck
 ): Promise<FullSuiteValidationCommandResult & { workflowConfigRefused?: true }> {
     const {
         repoRoot,
@@ -187,12 +213,16 @@ async function runSelectedTaskTestValidation(
     } = pipeline;
 
     const taskConfig = loadTaskFullSuiteConfig(repoRoot, taskId);
-    const executionPlan = taskConfig.selection.plan ?? taskConfig.selection.legacyPlan;
-    const config = taskConfig.config;
+    const executionPlan = recheck ? recheck.plan ?? undefined : taskConfig.selection.plan ?? taskConfig.selection.legacyPlan;
+    const config = recheck ? { ...taskConfig.config, command: recheck.command } : taskConfig.config;
+    const recheckId = recheck ? recheck.failure_event_sha256s[0].slice(0, 16) : null;
     const reviewsRoot = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'reviews'));
     const eventsRoot = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events'));
     fs.mkdirSync(reviewsRoot, { recursive: true });
-    const artifactPath = path.join(reviewsRoot, `${taskId}-full-suite-validation.json`);
+    const artifactPath = path.join(reviewsRoot, recheck ? `${taskId}-recorded-failure-recheck-${recheckId}.json` : `${taskId}-full-suite-validation.json`);
+    const emission = recheck ? { failure_event_sha256s: recheck.failure_event_sha256s } : undefined;
+    const emit = (status: Parameters<typeof writeArtifactThenEmitMandatoryFullSuiteEvent>[4], artifact: unknown, details: Record<string, unknown>) =>
+        writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot, eventsRoot, taskId, artifactPath, status, artifact, details, emission);
     const timelineEntries = readTaskTimelineJsonlEntries(path.join(eventsRoot, `${taskId}.jsonl`));
     const defaultOutputPath = path.join(reviewsRoot, `${taskId}-full-suite-output.log`);
     const retainedFailureOutput = timelineEntries.some(entry => entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED'
@@ -200,8 +230,8 @@ async function runSelectedTaskTestValidation(
         && typeof entry.record.details.output_artifact_path === 'string'
         && path.resolve(repoRoot, entry.record.details.output_artifact_path) === defaultOutputPath);
     // A retained failure still owns its raw bytes. Neither execution nor PASS cleanup may overwrite them.
-    const outputArtifactPath = retainedFailureOutput
-        ? path.join(reviewsRoot, `${taskId}-full-suite-output-${randomUUID()}.log`) : defaultOutputPath;
+    const outputArtifactPath = recheck ? path.join(reviewsRoot, `${taskId}-recorded-failure-recheck-${recheckId}-output-${randomUUID()}.log`)
+        : retainedFailureOutput ? path.join(reviewsRoot, `${taskId}-full-suite-output-${randomUUID()}.log`) : defaultOutputPath;
     const changedFiles = Array.isArray(preflight.changed_files)
         ? preflight.changed_files.map((entry) => String(entry || '').trim()).filter(Boolean)
         : [];
@@ -226,7 +256,7 @@ async function runSelectedTaskTestValidation(
             workflowConfigChanges.scan_error
         );
         blockedResult.command_executed = false;
-        await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot, eventsRoot, taskId, artifactPath, blockedResult.status, blockedResult, {
+        await emit(blockedResult.status, blockedResult, {
             status: blockedResult.status,
             enabled: blockedResult.enabled,
             command: blockedResult.command,
@@ -246,9 +276,50 @@ async function runSelectedTaskTestValidation(
         };
     }
 
+    if (recheck && (taskConfig.selection.status !== 'current' || !config.enabled
+        || isFullSuiteNotRequiredForDocsOnlyScope(preflight) || isFullSuiteNotRequiredForZeroDiffNoReviewableScope(preflight))) {
+        const refusedResult = {
+            status: 'FAILED' as const,
+            enabled: config.enabled,
+            command: config.command,
+            placement: config.placement,
+            exit_code: null,
+            command_executed: false as const,
+            timed_out: false,
+            output_artifact_path: null,
+            compact_summary: ['The recorded failure recheck did not run.'],
+            failure_chunks: [],
+            out_of_scope_failure_policy: config.out_of_scope_failure_policy,
+            out_of_scope_failure_detected: false,
+            out_of_scope_audit_verdict: 'NOT_APPLICABLE' as const,
+            violations: [taskConfig.selection.status !== 'current'
+                ? `${taskConfig.selection.reason || STALE_TASK_TEST_SELECTION} The recorded failure recheck runs after this task's own current selection.`
+                : 'Task test validation is not required for the current scope, so the recorded failure recheck cannot run.'],
+            warnings: [],
+            cycle_binding: cycleBinding
+        };
+        await emit(refusedResult.status, refusedResult, {
+            status: refusedResult.status,
+            enabled: refusedResult.enabled,
+            command: refusedResult.command,
+            placement: refusedResult.placement,
+            exit_code: refusedResult.exit_code,
+            timed_out: refusedResult.timed_out,
+            preflight_path: cycleBinding.preflight_path,
+            artifact_path: gateHelpers.normalizePath(artifactPath),
+            cycle_binding: refusedResult.cycle_binding,
+            violations: refusedResult.violations,
+            warnings: refusedResult.warnings
+        });
+        return {
+            outputText: `${formatFullSuiteValidationResult(refusedResult)}\n`,
+            exitCode: EXIT_GATE_FAILURE
+        };
+    }
+
     if (!config.enabled) {
         const skippedResult = buildSkippedResult(config, cycleBinding);
-        await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot, eventsRoot, taskId, artifactPath, skippedResult.status, skippedResult, {
+        await emit(skippedResult.status, skippedResult, {
             status: skippedResult.status,
             enabled: skippedResult.enabled,
             command: skippedResult.command,
@@ -267,7 +338,7 @@ async function runSelectedTaskTestValidation(
 
     if (isFullSuiteNotRequiredForDocsOnlyScope(preflight)) {
         const skippedResult = buildDocsOnlyNotRequiredResult(config, cycleBinding);
-        await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot, eventsRoot, taskId, artifactPath, skippedResult.status, skippedResult, {
+        await emit(skippedResult.status, skippedResult, {
             status: skippedResult.status,
             enabled: skippedResult.enabled,
             command: skippedResult.command,
@@ -286,7 +357,7 @@ async function runSelectedTaskTestValidation(
 
     if (isFullSuiteNotRequiredForZeroDiffNoReviewableScope(preflight)) {
         const skippedResult = buildZeroDiffNoReviewableNotRequiredResult(config, cycleBinding);
-        await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot, eventsRoot, taskId, artifactPath, skippedResult.status, skippedResult, {
+        await emit(skippedResult.status, skippedResult, {
             status: skippedResult.status,
             enabled: skippedResult.enabled,
             command: skippedResult.command,
@@ -307,11 +378,12 @@ async function runSelectedTaskTestValidation(
     const commandContract = commandIsUnconfigured
         ? null
         : validateFullSuiteCommandContract(config.command);
-    if (commandContract && taskConfig.selection.status === 'current') {
+    if (commandContract && taskConfig.selection.status === 'current' && !recheck) {
         commandContract.provenance.source = 'task_scoped_test_selection';
     }
     if (commandContract?.supported) {
-        const selectionViolations = taskConfig.selection.status === 'stale' ? [taskConfig.selection.reason || STALE_TASK_TEST_SELECTION]
+        // A recheck reruns the recorded command, not this task's selection; the selection itself is current.
+        const selectionViolations = recheck ? [] : taskConfig.selection.status === 'stale' ? [taskConfig.selection.reason || STALE_TASK_TEST_SELECTION]
             : taskConfig.selection.status === 'missing' ? [MISSING_TASK_TEST_SELECTION]
             : executionPlan ? [] : getFullSuiteTestSelectionViolations(repoRoot, config.command, changedFiles);
         if (selectionViolations.length) {
@@ -320,7 +392,7 @@ async function runSelectedTaskTestValidation(
             commandContract.provenance.validation_status = 'REJECTED';
         }
     }
-    const reboundResult = commandContract?.supported === true
+    const reboundResult = !recheck && commandContract?.supported === true
         && timelineReadiness.compileEvidenceCurrent
         ? tryReadRebindableFullSuiteValidationArtifact({
             artifactPath,
@@ -341,7 +413,7 @@ async function runSelectedTaskTestValidation(
         && !taskTestProcessEvidenceViolations(taskConfig.selection.plan, reboundResult, taskConfig.selection.legacyPlan).length) {
         const retainedReboundResult = normalizeSuccessfulFullSuiteOutputRetention(repoRoot, outputArtifactPath, reboundResult);
         retainedReboundResult.command_provenance = commandContract.provenance;
-        await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot, eventsRoot, taskId, artifactPath, retainedReboundResult.status, retainedReboundResult, {
+        await emit(retainedReboundResult.status, retainedReboundResult, {
             status: retainedReboundResult.status,
             enabled: retainedReboundResult.enabled,
             command: retainedReboundResult.command,
@@ -387,7 +459,7 @@ async function runSelectedTaskTestValidation(
             warnings: [],
             cycle_binding: cycleBinding
         };
-        await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot, eventsRoot, taskId, artifactPath, unconfiguredResult.status, unconfiguredResult, {
+        await emit(unconfiguredResult.status, unconfiguredResult, {
             status: unconfiguredResult.status,
             enabled: unconfiguredResult.enabled,
             command: unconfiguredResult.command,
@@ -430,11 +502,7 @@ async function runSelectedTaskTestValidation(
             command_provenance: commandContract.provenance,
             cycle_binding: cycleBinding
         };
-        await writeArtifactThenEmitMandatoryFullSuiteEvent(
-            repoRoot,
-            eventsRoot,
-            taskId,
-            artifactPath,
+        await emit(
             invalidCommandResult.status,
             invalidCommandResult,
             {
@@ -463,11 +531,7 @@ async function runSelectedTaskTestValidation(
             cycleBinding,
             timelineReadiness.violations
         );
-        await writeArtifactThenEmitMandatoryFullSuiteEvent(
-            repoRoot,
-            eventsRoot,
-            taskId,
-            artifactPath,
+        await emit(
             readinessBlockedResult.status,
             readinessBlockedResult,
             {
@@ -507,8 +571,9 @@ async function runSelectedTaskTestValidation(
     const adapterFindings: string[] = [];
     let taskProof: ReturnType<typeof completeTaskTestExecutionProof> = { reports: [], violations: [] };
     let processEvidence: TaskValidationProcess[] = [];
+    let launchFailed = false;
     // A passing intermediate run of exactly this selection is its execution; any mismatch runs the command.
-    const reusedRun = taskConfig.selection.status === 'current' && !config.report_files?.length
+    const reusedRun = !recheck && taskConfig.selection.status === 'current' && !config.report_files?.length
         ? readReusableIntermediateTaskTestRun({ repoRoot, taskId, reviewsRoot, eventsRoot, command: config.command,
             plan: taskConfig.selection.plan, preflightPath: cycleBinding.preflight_path,
             preflightSha256: cycleBinding.preflight_sha256, compileGateTimestamp: cycleBinding.compile_gate_timestamp })
@@ -532,8 +597,10 @@ async function runSelectedTaskTestValidation(
         } else for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
             let reportStart: Awaited<ReturnType<typeof startFullSuiteReports>> = null;
             const reportExecutionIds: string[] = [];
+            let failingChildObserved = false;
+            launchFailed = false;
             try {
-                const proofStart = startTaskTestExecutionProof(repoRoot, config.command, taskConfig.selection.targets);
+                const proofStart = startTaskTestExecutionProof(repoRoot, config.command, recheck ? recheck.targets : taskConfig.selection.targets);
                 try { reportStart = await startFullSuiteReports({ repoRoot, taskId, reviewsRoot, eventsRoot, command: config.command,
                     declarations: config.report_files, attempt, changedFiles }); }
                 catch (error) {
@@ -561,6 +628,7 @@ async function runSelectedTaskTestValidation(
                         onExit: (started_at, completed_at) => { processWindow = { started_at, completed_at }; }
                     });
                     if (processWindow) reportExecutionIds.push(executionId);
+                    if (processWindow && (outcome.exitCode !== 0 || outcome.timedOut || outcome.cancelled)) failingChildObserved = true;
                     const scope = validationDigest([cycleBinding.scope_binding, executionPlan]);
                     processEvidence.push({ execution_id: executionId, invocation: index, ...invocation,
                         cwd: executionPlan?.binding?.workspace_root ?? repoRoot,
@@ -587,6 +655,7 @@ async function runSelectedTaskTestValidation(
                 ];
             } catch (error: unknown) {
                 const message = error instanceof Error ? error.message : String(error);
+                launchFailed = !failingChildObserved;
                 commandExitCode = EXIT_GENERAL_FAILURE;
                 timedOut = false;
                 cancelled = false;
@@ -648,6 +717,7 @@ async function runSelectedTaskTestValidation(
             repoRoot
         );
         result.command_provenance = commandContract.provenance;
+        if (launchFailed) result.command_executed = false;
         if (executionPlan && (commandExitCode !== 0 || timedOut || cancelled)) {
             result.status = 'FAILED';
             if (!result.violations.length) result.violations.push('The selected task test process failed, timed out or was cancelled. Fix the task tests or retain a broad failure through audited narrowing.');
@@ -710,7 +780,8 @@ async function runSelectedTaskTestValidation(
         }
         fs.writeFileSync(outputArtifactPath, rawOutputText, 'utf8');
         result.output_retention = buildRawOutputRetentionEvidence(rawOutputText, true);
-        result.failure_evidence = persistFullSuiteFailureEvidence({
+        // A recheck keeps its evidence in its own artifact; the task's failure evidence directory stays intact.
+        result.failure_evidence = recheck ? null : persistFullSuiteFailureEvidence({
             repoRoot,
             reviewsRoot,
             taskId,
@@ -735,12 +806,18 @@ async function runSelectedTaskTestValidation(
         });
         if (taskConfig.selection.status === 'current') {
             const after = loadTaskFullSuiteConfig(repoRoot, taskId);
+            const recheckAfter = recheck ? readPendingRecordedFailureRecheck(repoRoot, taskId) : null;
             if (result.task_test_process_evidence) {
-                const scopeAfter = validationDigest([cycleBinding.scope_binding, after.selection.plan ?? after.selection.legacyPlan]);
+                const scopeAfter = validationDigest([cycleBinding.scope_binding,
+                    recheck ? recheckAfter?.plan ?? undefined : after.selection.plan ?? after.selection.legacyPlan]);
                 for (const process of result.task_test_process_evidence.invocations) process.scope_after = scopeAfter;
             }
-            if (after.selection.status !== 'current' || after.config.command !== config.command) {
+            if (after.selection.status !== 'current' || after.config.command !== taskConfig.config.command) {
                 postWorkflowConfigViolations.push(after.selection.reason || STALE_TASK_TEST_SELECTION);
+            }
+            if (recheck && (recheckAfter?.command !== recheck.command
+                || validationDigest([recheckAfter.plan]) !== validationDigest([recheck.plan]))) {
+                postWorkflowConfigViolations.push('The recorded failure recheck inputs changed during the run. Rerun the recheck on a stable tree.');
             }
         }
         if (postWorkflowConfigViolations.length > 0) {
@@ -754,6 +831,9 @@ async function runSelectedTaskTestValidation(
             blockedResult.out_of_scope_failure_detected = result.out_of_scope_failure_detected;
             blockedResult.out_of_scope_failure_refs = result.out_of_scope_failure_refs;
             blockedResult.out_of_scope_failed_tests = result.out_of_scope_failed_tests;
+            if (result.command_executed === false) blockedResult.command_executed = false;
+            // A follow-up of this executed run must still reconstruct its target and support mappings.
+            if (result.task_test_validation_plan) blockedResult.task_test_validation_plan = result.task_test_validation_plan;
             blockedResult.command_provenance = commandContract.provenance;
             if (result.task_test_process_evidence) blockedResult.task_test_process_evidence = result.task_test_process_evidence;
             if (result.report_attempts) blockedResult.report_attempts = result.report_attempts;
@@ -761,14 +841,14 @@ async function runSelectedTaskTestValidation(
             blockedResult.output_retention = buildRawOutputRetentionEvidence(rawOutputText, true);
             blockedResult.duration_ms = durationMs;
             blockedResult.duration_history_comparison = buildFullSuiteDurationHistoryComparison(repoRoot, config, durationMs);
-            blockedResult.failure_evidence = persistFullSuiteFailureEvidence({
+            blockedResult.failure_evidence = recheck ? null : persistFullSuiteFailureEvidence({
                 repoRoot,
                 reviewsRoot,
                 taskId,
                 result: blockedResult,
                 outputLines
             });
-            if (blockedResult.status !== 'SKIPPED') {
+            if (blockedResult.status !== 'SKIPPED' && !recheck) {
                 recordFullSuiteValidationDuration(repoRoot, config, {
                     timestamp_utc: new Date().toISOString(),
                     task_id: taskId,
@@ -782,7 +862,7 @@ async function runSelectedTaskTestValidation(
             }
             blockedResult.timeout_forecast = buildFullSuiteTimeoutForecast(repoRoot, config);
             blockedResult.output_telemetry = buildFullSuiteValidationOutputTelemetry(outputLines, blockedResult);
-            await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot, eventsRoot, taskId, artifactPath, blockedResult.status, blockedResult, {
+            await emit(blockedResult.status, blockedResult, {
                 status: blockedResult.status,
                 enabled: blockedResult.enabled,
                 command: blockedResult.command,
@@ -798,6 +878,7 @@ async function runSelectedTaskTestValidation(
                 cycle_binding: blockedResult.cycle_binding,
                 out_of_scope_failure_detected: blockedResult.out_of_scope_failure_detected,
                 out_of_scope_failure_refs: blockedResult.out_of_scope_failure_refs,
+                ...(recheck ? { recheck_outcome: 'REJECTED' } : {}),
                 violations: blockedResult.violations,
                 warnings: blockedResult.warnings,
                 output_telemetry: blockedResult.output_telemetry,
@@ -813,7 +894,7 @@ async function runSelectedTaskTestValidation(
             };
         }
         // A reused run did not execute here; its gate time must not shorten the duration forecast.
-        if (result.status !== 'SKIPPED' && !reusedRun) {
+        if (result.status !== 'SKIPPED' && !reusedRun && !recheck) {
             result.duration_history_comparison = buildFullSuiteDurationHistoryComparison(repoRoot, config, durationMs);
             recordFullSuiteValidationDuration(repoRoot, config, {
                 timestamp_utc: new Date().toISOString(),
@@ -833,7 +914,7 @@ async function runSelectedTaskTestValidation(
         }
         result.timeout_forecast = buildFullSuiteTimeoutForecast(repoRoot, config);
         result.output_telemetry = buildFullSuiteValidationOutputTelemetry(outputLines, result);
-        await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot, eventsRoot, taskId, artifactPath, result.status, result, {
+        await emit(result.status, result, {
             status: result.status,
             enabled: result.enabled,
             command: result.command,

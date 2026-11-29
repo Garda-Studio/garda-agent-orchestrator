@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as path from 'node:path';
-import { displayableFailureReferences, isOwnTestCommand, recordedFailureAttributionText } from '../../../../src/gates/full-suite/recorded-out-of-scope-failures';
+import { displayableFailureReferences, fullSuiteFailureExecuted, recordedFailureAttributionText } from '../../../../src/gates/full-suite/recorded-out-of-scope-failures';
 
 test('opaque legacy references and mixed lists are never displayed as confirmed failing tests', () => {
     for (const refs of [[], ['14:19:54.151'], ['java.lang.RuntimeException'], ['org.apache.maven.plugins'],
@@ -22,16 +21,22 @@ test('relative references remain informational and technology independent withou
     assert.equal(JSON.stringify(refs), before);
 });
 
-test('only exhaustive literal commands for task-owned files are treated as own-test commands', () => {
-    const root = process.cwd();
-    const own = 'docs/development/validate-plan.test.mjs', otherOwn = 'tests/widget.test.cjs';
-    for (const command of [
-        `node --test ${own} ${otherOwn}`,
-        `node --test --test-reporter=tap ./${own}`,
-        `node --test "${path.resolve(root, own).replace(/\\/gu, '/')}" && node ${otherOwn}`
-    ]) assert.equal(isOwnTestCommand(root, command, [own, otherOwn]), true, command);
-    for (const command of [
-        'npm test', 'node --test', 'node --test "tests/*.test.cjs"', `node scripts/broad.cjs ${own}`,
-        `node --test ${own} tests/outside.test.js`, `node --test ${own} && npm test`
-    ]) assert.equal(isOwnTestCommand(root, command, [own, otherOwn]), false, command);
+test('only a failure that observed a test process is an executed failure', () => {
+    const output = 'garda-agent-orchestrator/runtime/reviews/T-1-full-suite-output.log';
+    for (const details of [
+        { exit_code: 1, timed_out: false, output_artifact_path: output },
+        { exit_code: 1, timed_out: false, command_executed: undefined },
+        { exit_code: null, timed_out: true, output_artifact_path: output },
+        // An older post-run freshness rejection dropped the exit code but retained the run's output.
+        { exit_code: null, timed_out: false, output_artifact_path: output },
+        { exit_code: 0, timed_out: false, output_artifact_path: output }
+    ]) assert.equal(fullSuiteFailureExecuted(details), true, JSON.stringify(details));
+    for (const details of [
+        { exit_code: null, timed_out: false, command_executed: false },
+        { exit_code: 1, timed_out: false, output_artifact_path: output, command_executed: false },
+        // Older pre-run refusals: no exit code, no timeout and no retained output.
+        { exit_code: null, timed_out: false },
+        { exit_code: null, timed_out: false, output_artifact_path: null },
+        null, 'FAILED'
+    ]) assert.equal(fullSuiteFailureExecuted(details), false, JSON.stringify(details));
 });

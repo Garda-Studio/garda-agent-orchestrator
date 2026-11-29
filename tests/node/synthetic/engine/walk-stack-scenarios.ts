@@ -157,7 +157,8 @@ export function stackScenario(manifest: StackManifest, archetype: number, mode: 
             if (archetype === 4) assert.equal(executions.length, 0, 'Docs-only has no compile or test subprocess');
             else {
                 assert.ok(executions.some(record => record.purpose === 'compile'), 'Compile applicability must be real');
-                assert.equal(executions.filter(record => record.purpose === 'broad').length, archetype === 6 ? 1 : 0, 'Only A6 has one deliberate broad attempt');
+                // A6 has one deliberate broad attempt and its one recheck before the follow-up.
+                assert.equal(executions.filter(record => record.purpose === 'broad').length, archetype === 6 ? 2 : 0, 'Only A6 has one deliberate broad attempt and one recheck');
             }
             if (archetype === 5 || archetype === 7) {
                 assert.ok(executions.some(record => record.purpose === 'own' && record.exitCode !== 0));
