@@ -56,6 +56,20 @@ export interface NativeCaseResolution {
     evidence_quote: string; reasoning: string;
 }
 
+export const nativeCaseResolutionJsonSchema = {
+    type: 'object', additionalProperties: false,
+    required: ['binding_sha256', 'execution_sha256', 'output_sha256', 'outcome', 'evidence_quote', 'reasoning'],
+    properties: {
+        binding_sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        execution_sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        output_sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        outcome: { type: 'string', enum: ['PASSED', 'FAILED', 'SKIPPED', 'UNRESOLVED'] },
+        failure_kind: { type: 'string', enum: ['ASSERTION', 'PROCESS', 'DEPENDENCY', 'UNKNOWN'] },
+        evidence_quote: { type: 'string', maxLength: MAX_QUOTE_CHARS },
+        reasoning: { type: 'string', minLength: 1, maxLength: MAX_REASON_CHARS }
+    } satisfies Record<keyof NativeCaseResolution, unknown>
+} as const;
+
 /** Retain semantic facts actually accepted by an authenticated independent PASS. This never supplies
  * current process evidence: the caller must first authenticate the latest matching successful run.
  */
@@ -290,8 +304,8 @@ function withinCharacterLimit(value: string, maximum: number): boolean {
 }
 
 function resolutionShape(value: unknown): value is NativeCaseResolution {
-    if (!isPlainRecord(value) || Object.keys(value).some(key => !['binding_sha256', 'execution_sha256',
-        'output_sha256', 'outcome', 'failure_kind', 'evidence_quote', 'reasoning'].includes(key))) return false;
+    if (!isPlainRecord(value)
+        || Object.keys(value).some(key => !Object.hasOwn(nativeCaseResolutionJsonSchema.properties, key))) return false;
     return ['binding_sha256', 'execution_sha256', 'output_sha256'].every(key =>
         typeof value[key] === 'string' && HASH.test(value[key] as string))
         && typeof value.outcome === 'string'
