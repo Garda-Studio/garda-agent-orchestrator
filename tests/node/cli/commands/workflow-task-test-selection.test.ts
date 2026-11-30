@@ -786,11 +786,15 @@ test('broad outside failure can be narrowed, remains authenticated after narrow 
         assert.equal(records[0].task_mode_entry_sha256.length, 64);
         assert.equal(records[0].artifact_sha256.length, 64);
         assert.equal(resolveNextStep({ repoRoot: f.root, taskId: TASK_ID }).next_gate, 'materialize-review-follow-up-tasks');
+        // A later unrelated row must not pull the child to the end of the queue.
+        fs.appendFileSync(path.join(f.root, 'TASK.md'), '| T-LATER-1 | TODO | P2 | app | Unrelated later task | fixture | 2026-10-07 | balanced | Later row. |\n');
         // The materialize step reruns the recorded command once; the unrelated test still fails, so the row is created.
         const materialized = await materialize(f.root);
         assert.equal(materialized.exitCode, 0, materialized.outputLines.join('\n'));
         const rows = parseCanonicalActiveTaskQueue(fs.readFileSync(path.join(f.root, 'TASK.md'), 'utf8')).rows;
         assert.equal(rows.find(row => row.notes.includes('out_of_scope_follow_up=grouped'))?.status, '⬜ DRAFT');
+        assert.deepEqual(rows.map(row => row.taskId).slice(rows.findIndex(row => row.taskId === TASK_ID), rows.findIndex(row => row.taskId === TASK_ID) + 3),
+            [TASK_ID, `${TASK_ID}-1`, 'T-LATER-1'], 'the follow-up row sits right under its parent');
         assert.match(fs.readFileSync(path.join(f.root, 'TASK.md'), 'utf8'), /; Recheck: it exited 1/u);
         const narrow = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
         assert.equal(narrow.exitCode, 0, narrow.outputText);

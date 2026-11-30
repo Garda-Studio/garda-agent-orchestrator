@@ -258,7 +258,9 @@ export async function materializeRecordedOutOfScopeFollowUps(repoRoot: string, t
                 }).join('; ');
             const evidence = normalizePath(path.relative(repoRoot, joinOrchestratorPath(repoRoot, `runtime/task-events/${taskId}.jsonl`)));
             const row = `| ${child} | ⬜ DRAFT | P1 | tests | Resolve recorded out-of-scope test failures | unassigned | ${new Date().toISOString().slice(0, 10)} | ${parent.profile} | ${notes}; Evidence: ${evidence} (authenticated selection records retain commands, failing tests and full-suite artifacts). |`;
-            lines.splice(queue.rows.at(-1)!.lineIndex + 1, 0, row);
+            // Keep the child next to its parent: after the parent row and its existing derived rows.
+            const family = queue.rows.filter(item => item.taskId === taskId || item.taskId.startsWith(`${taskId}-`));
+            lines.splice((family.at(-1) ?? queue.rows.at(-1)!).lineIndex + 1, 0, row);
             bindings.push(...missing.map(record => ({ failure_event_sha256: record.failure_event_sha256, task_id: child })));
         }
         if (missing.length || refreshed.size) {

@@ -3,6 +3,7 @@
 ## 1.4.4
 
 - Recorded out-of-scope test failure follow-ups are created as `⬜ DRAFT`. Garda blocks draft task entry until the operator changes the status to `TODO`.
+- A recorded out-of-scope failure follow-up row is inserted right under its parent task and the parent's existing follow-up rows, not at the end of the queue.
 
 - The navigator identifies operator-only recovery when review correction or parent decomposition evidence is damaged, or an approved workflow-config update requires a task reset. While the recorded task-test owner PID is alive, it keeps the full-suite gate blocked and shows the read-only task reopen preview.
 
