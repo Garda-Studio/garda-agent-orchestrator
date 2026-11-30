@@ -278,7 +278,9 @@ function failCarriedTargets(error: unknown): never {
 function validateRelevance(taskId: string, reason: string, targets: string[], taskFiles: string[], declaration: TaskValidationDeclaration = {}): void {
     if (reason.length < 20 || !reason.includes(taskId) || /<[^>]+>/u.test(reason)
         || !/\b(?:asserts|covers|exercises|guards|validates|verifies)\b/iu.test(reason)) {
-        fail('--reason must explain which current task behavior the selected tests cover.');
+        fail(`--reason must explain which current task behavior the selected tests cover: at least 20 characters, the task ID '${taskId}', `
+            + 'one of the verbs asserts, covers, exercises, guards, validates or verifies, and no <placeholders>. '
+            + `Example: "${taskId}: <test path> verifies <changed file path>" with the real repository-relative paths.`);
     }
     for (const target of targets) {
         if (taskFiles.includes(target)) continue;
@@ -286,7 +288,13 @@ function validateRelevance(taskId: string, reason: string, targets: string[], ta
         const justified = explanations.flatMap(explanation => explanation.split(/[;\n]/u)).some(clause => clause.includes(target)
             && taskFiles.some(file => clause.includes(file))
             && /\b(?:asserts|covers|exercises|guards|validates|verifies)\b/iu.test(clause));
-        if (!justified) fail(`unchanged regression target '${target}' needs an explicit relationship to a declared or current changed task file in --reason.`);
+        if (!justified) {
+            const example = taskFiles.length ? `"${taskId}: ${target} verifies ${taskFiles[0]}"` : `"${taskId}: ${target} verifies <changed file path>"`;
+            fail(`unchanged regression target '${target}' needs an explicit relationship to a declared or current changed task file in --reason: `
+                + 'one clause (text between semicolons or line breaks) must contain the full repository-relative target path, the full path of a changed task file, '
+                + `and one of the verbs asserts, covers, exercises, guards, validates or verifies. Example clause: ${example}`
+                + (taskFiles.length ? `. Changed task files: ${taskFiles.join(', ')}.` : '.'));
+        }
     }
 }
 

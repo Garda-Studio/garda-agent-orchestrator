@@ -1625,9 +1625,12 @@ test('selector rejects empty authority, unrelated and linked targets, no-op inte
             `node --test /tmp/${TARGET}`, `node --test ../${TARGET}`]) {
             assert.throws(() => select(f.root, { command }), /rejected/i, command);
         }
-        assert.throws(() => select(f.root, { reason: 'because it is available' }), /--reason/i);
+        // The refusal must say how to fix the reason, not only that it is wrong.
+        assert.throws(() => select(f.root, { reason: 'because it is available' }), /--reason.*task ID .*verifies.*Example:/is);
         assert.throws(() => select(f.root, { reason: `${TASK_ID} verifies <task behavior and regression relationships>` }), /--reason/i);
-        assert.throws(() => select(f.root, { command: `node --test ${SECOND_TARGET}`, targets: [SECOND_TARGET] }), /explicit relationship/i);
+        assert.throws(() => select(f.root, { command: `node --test ${SECOND_TARGET}`, targets: [SECOND_TARGET] }),
+            (error: Error) => /explicit relationship/i.test(error.message) && /one clause/u.test(error.message)
+                && error.message.includes(`Example clause: "${TASK_ID}: ${SECOND_TARGET} verifies `));
         assert.throws(() => select(f.root, { targets: [TARGET, TARGET] }), /duplicate/i);
         assert.throws(() => select(f.root, { targets: [SOURCE], command: `node --test ${SOURCE}` }), /product code.*test target/i);
         const link = path.join(f.root, 'tests/linked.test.js');
