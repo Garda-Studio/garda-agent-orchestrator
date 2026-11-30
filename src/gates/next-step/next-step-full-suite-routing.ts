@@ -18,6 +18,7 @@ import type {
     NextStepCommand,
     NextStepStatus
 } from './';
+import type { NextStepRouteDecision } from './next-step-progress-invariant';
 
 export interface NextStepFullSuiteValidationRoute {
     status: NextStepStatus;
@@ -25,6 +26,7 @@ export interface NextStepFullSuiteValidationRoute {
     title: string;
     reason: string;
     commands: NextStepCommand[];
+    decision?: NextStepRouteDecision;
 }
 
 export interface InterruptedFullSuiteValidationRunRouteInput {
@@ -534,6 +536,7 @@ export function buildInterruptedRunRecoveryRoute(
         return {
             status: 'BLOCKED',
             nextGate: 'full-suite-validation',
+            ...(!gateStateUnknown ? { decision: 'operator' as const } : {}),
             title: gateStateUnknown
                 ? 'Inspect unverifiable task test validation process state.'
                 : 'Wait for active task test validation run.',

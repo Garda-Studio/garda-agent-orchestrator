@@ -368,16 +368,7 @@ export function resolvePendingOptionalSkillDecisionRoute(
 export function resolveFullSuiteDecisionRoute(
     options: NextStepFullSuiteValidationRoutingOptions
 ): NextStepDecisionRoutePayload | null {
-    const route = resolveNextStepFullSuiteValidationRoute(options);
-    return route
-        ? {
-            status: route.status,
-            nextGate: route.nextGate,
-            title: route.title,
-            reason: route.reason,
-            commands: route.commands
-        }
-        : null;
+    return resolveNextStepFullSuiteValidationRoute(options);
 }
 
 export function resolveDelegatedReviewDecisionRoute(

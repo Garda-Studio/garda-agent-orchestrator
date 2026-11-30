@@ -2,6 +2,8 @@
 
 ## 1.4.4
 
+- The navigator identifies operator-only recovery when review correction or parent decomposition evidence is damaged, or an approved workflow-config update requires a task reset. While the recorded task-test owner PID is alive, it keeps the full-suite gate blocked and shows the read-only task reopen preview.
+
 - `next-step` defers the pristine loader check until it needs source receipts and loads advisory update and gate help dependencies on demand. Read-only navigation shares review artifact paths and immutable checked JSON within the invocation, with native final freshness checks.
 
 - The navigator avoids rebuilding a legacy final report when post-DONE drift already blocks delivery. Plain-process benchmarks collect phase timings separately, and the CLI has deterministic loaded-file and subprocess budgets for startup and DONE.

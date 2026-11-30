@@ -125,6 +125,19 @@ test('manual grouping plans automatic completion without launching an aggregate 
     assert.equal(effects.pendingPlan()!.effects[0].kind, 'complete-accepted-parent');
 });
 
+test('parent acceptance with dirty source and no unstarted child requires an operator decision', async () => {
+    const fixture = await parentFixture({ origin: 'manual', enabled: true });
+    registerParentCompletionContract(fixture.root, PARENT_ID);
+    fs.writeFileSync(path.join(fixture.root, 'unrelated.txt'), 'Preserve unrelated work.\n');
+    const queue = readParentQueue(fixture.root);
+    const route = resolveParentAuditNavigation({ repoRoot: fixture.root, taskId: PARENT_ID, taskEntry: queue.entries.get(PARENT_ID)!,
+        taskEntries: queue.entries, cliPrefix: 'node bin/garda.js', eventsRoot: fixture.bundle + '/runtime/task-events' });
+    assert.equal(route?.status, 'BLOCKED');
+    assert.match(route?.reason ?? '', /Parent acceptance requires clean Git source/u);
+    assert.equal(route?.decision, 'operator');
+    assert.deepEqual(route?.commands, []);
+});
+
 for (const change of ['title', 'profile', 'child graph'] as const) {
     test(`last child finalization checks the frozen parent after a ${change} edit`, async (t) => {
         const fixture = await parentFixture({ pendingLastChild: true });
@@ -193,6 +206,7 @@ test('accepted parent publication refuses an obstructed task-queue lock without 
     assertNextStepEffectExecutionComplete(effects, plan);
     assert.equal(refused!.status, 'BLOCKED');
     assert.equal(refused!.nextGate, 'task-status-sync');
+    assert.equal(refused!.decision, 'operator');
     assert.match(refused!.reason, /status publication failed.*task-queue lock.*rerun next-step/iu);
     assert.deepEqual(fs.readFileSync(path.join(fixture.root, 'TASK.md')), before);
     assert.equal(readParentEvents(fixture.root, PARENT_ID).some(event => event.event_type === 'DECOMPOSED_PARENT_COMPLETED'), false);

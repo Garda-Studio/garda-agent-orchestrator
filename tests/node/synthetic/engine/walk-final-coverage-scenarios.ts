@@ -54,14 +54,25 @@ function splitFault(kind: 'status-write' | 'legacy-wip' | 'unaccepted-children')
 
 function failedReviewRecompile(scoped: boolean): WalkScenario {
     const lane = scoped ? 'security' : 'code', lanes = scoped ? ['code', 'security', 'test'] : ['code', 'test'];
+    const loseCompile = lostCompileEvidence([{ after: last => last?.gate === 'record-review-result'
+        && !!last.command?.includes('--review-type "' + lane + '"') }]);
     return { id: 'coverage-failed-review-recompile' + (scoped ? '-lost-scoped' : ''), edits: EDITS,
         failures: { [lane]: 1 }, requiredLanes: lanes,
-        disturbanceReason: 'Lose the compile report after a failed ' + lane + ' review; compile as next-step names and approve one more review cycle'
-            + (scoped ? ', then lose its native scoped metadata.' : '.'),
-        expectedReviews: Object.fromEntries(lanes.map(type => [type, type === lane ? 2 : 1])),
-        expectedModes: lanes.flatMap(type => type === lane ? [type + ':FULL', type + ':FULL'] : [type + ':FULL']),
-        prepare: lostCompileEvidence([{ after: last => last?.gate === 'record-review-result' && !!last.command?.includes('--review-type "' + lane + '"'),
-            then: scoped ? root => fs.unlinkSync(path.join(root, REVIEWS, 'T-WALK-security-scoped.json')) : undefined }])
+        findingDescription: 'The status renderer omits the status prefix from its response.',
+        fix: [{ path: 'src/app.ts', replace: { before: 'return "ready";', after: 'return "status: ready";' }, append: '' }],
+        disturbanceReason: 'Lose the compile report after a failed ' + lane + ' review, then fix the finding and recompile'
+            + (scoped ? ' before losing native scoped metadata.' : '.'),
+        expectedReviews: scoped ? { code: 2, security: 2, test: 1 } : { code: 2, test: 1 },
+        expectedModes: scoped ? ['code:FULL', 'security:FULL', 'code:DELTA', 'security:DELTA', 'test:FULL']
+            : ['code:FULL', 'code:DELTA', 'test:FULL'],
+        prepare: async (root, steps, run) => {
+            await loseCompile(root, steps, run);
+            const last = steps.at(-1);
+            if (scoped && last?.gate === 'restart-review-cycle' && last.exitCode === 0
+                && steps.filter(step => step.gate === 'restart-review-cycle' && step.exitCode === 0).length === 1) {
+                fs.unlinkSync(path.join(root, REVIEWS, 'T-WALK-security-scoped.json'));
+            }
+        }
     };
 }
 

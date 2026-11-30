@@ -59,7 +59,8 @@ export const COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
         disturbanceReason: 'A source checkout has generated JavaScript older than its TypeScript source.',
         prepare: async (root, steps) => {
             if (steps.at(-1)?.gate !== 'shell-smoke-preflight') return;
-            write(root, 'bin/garda.js', '#!/usr/bin/env node\n');
+            // Keep source/bundle launcher parity so native dispatch reaches the runtime freshness check.
+            write(root, 'bin/garda.js', fs.readFileSync(path.join(root, BUNDLE, 'bin/garda.js'), 'utf8'));
             write(root, 'src/index.ts', 'export {};\n');
             write(root, 'dist/src/index.js', 'module.exports = {};\n');
             write(root, 'dist/src/app.js', 'exports.value = 1;\n');

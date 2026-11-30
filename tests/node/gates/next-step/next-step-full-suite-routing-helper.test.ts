@@ -363,6 +363,7 @@ describe('next-step full-suite route helper', () => {
         });
 
         assert.equal(route?.nextGate, 'full-suite-validation');
+        assert.equal(route?.decision, 'operator');
         assert.equal(route?.title, 'Wait for active task test validation run.');
         assert.match(route?.reason || '', /Do not start a second task test run/);
         assert.equal(route?.commands[0]?.command, BASE_OPTIONS.navigatorCommand);
@@ -390,6 +391,7 @@ describe('next-step full-suite route helper', () => {
         });
 
         assert.match(route?.title || '', /unverifiable task test validation process state/u);
+        assert.equal(route?.decision, undefined);
         assert.match(route?.reason || '', /Do not start a second task test run or clear this marker/u);
         assert.equal(route?.commands[0]?.command, BASE_OPTIONS.runMarkerRecoveryCommand);
     });

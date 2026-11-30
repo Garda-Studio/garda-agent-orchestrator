@@ -598,7 +598,8 @@ function resolveCloseoutDecisionRoute(
         nextGate: route.nextGate,
         title: route.title,
         reason: route.reason,
-        commands: route.commands
+        commands: route.commands,
+        ...(route.decision ? { decision: route.decision } : {})
     };
 }
 

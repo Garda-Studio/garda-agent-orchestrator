@@ -3756,10 +3756,11 @@ export function resolveNextStepDecisionRoute(
                 ? {
                     status: 'BLOCKED',
                     nextGate: 'task-reset',
+                    decision: 'operator',
                     title: 'Reset stale task mode after an operator workflow-config update.',
                     reason:
                         `The current workspace contains operator-approved workflow-config updates outside this task's ownership: ${protectedScopeList}. ` +
-                        'Reset the stale lifecycle evidence for rerun, then rerun next-step to enter task mode against the approved config baseline.',
+                        'Ask the operator to reset the stale lifecycle evidence for rerun, then rerun next-step to enter task mode against the approved config baseline.',
                     commands: [
                         buildCommand(
                             'Reset task for fresh workflow-config baseline',
@@ -6032,6 +6033,7 @@ export function resolveNextStepDecisionRoute(
                 && state.reviewOutputCorrectionPackageRecorded !== true) {
                 return {
                     status: 'BLOCKED', nextGate: 'task-reset',
+                    decision: 'operator',
                     title: 'Ask the operator to reset the task after corrupt review-output correction evidence.',
                     reason: `The review-output correction package is corrupt or unauthenticated: ${state.reviewOutputCorrectionArtifactPath}. `
                         + 'Preserve the rejected output, correction package and diagnostics for audit. Ask the operator to enable and perform audited task-reset, '
@@ -6798,7 +6800,8 @@ export function resolveNextStepDecisionRoute(
         nextGate: postReviewDecision.nextGate,
         title: postReviewDecision.title,
         reason: postReviewDecision.reason + (postReviewDecision.status === 'DONE' ? ' ' + recordedOutOfScopeNotice(repoRoot, taskId) : ''),
-        commands: postReviewDecision.commands
+        commands: postReviewDecision.commands,
+        decision: postReviewDecision.decision
     });
 
     });

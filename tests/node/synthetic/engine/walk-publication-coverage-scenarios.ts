@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import type { WalkScenario } from './navigator-walk';
 import { NativeWalkOwner } from './walk-native-owner';
 import { interruptPublication } from './walk-publication-interrupt';
+import { legacySourceRoute } from './walk-legacy-task-contract';
 
 function publication(kind: 'delegation-start' | 'launch-complete' | 'correction-transport'): WalkScenario {
     let owner: NativeWalkOwner | undefined;
@@ -25,7 +26,8 @@ function publication(kind: 'delegation-start' | 'launch-complete' | 'correction-
         expectedReviews: correction ? { code: 2, test: 1 } : { code: 1, test: 1 },
         expectedModes: correction ? ['code:FULL', 'code:FULL', 'test:FULL'] : ['code:FULL', 'test:FULL'],
         // After the original session is closed, recovery must restart the affected review in FULL.
-        expectedRoutes: correction ? ['src/gates/next-step/next-step-review-reuse-routing.ts:237:16']
+        expectedRoutes: correction ? [legacySourceRoute('src/gates/next-step/next-step-review-reuse-routing.ts',
+            'review-output correction cannot safely continue')]
             : ['src/gates/next-step/next-step-review-readiness-routing.ts:'
             + (kind === 'delegation-start' ? '181:20' : '208:20')],
         ...(correction ? { disturbances: [{ kind: 'invalid-report-shape' as const, lane: 'code' }],

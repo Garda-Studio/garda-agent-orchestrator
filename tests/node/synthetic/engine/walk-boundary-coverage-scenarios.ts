@@ -51,7 +51,7 @@ function compileRevertedProtectedDrift(): WalkScenario {
             manifest.name = 'garda-agent-orchestrator';
             fs.writeFileSync(file, JSON.stringify(manifest));
             fs.mkdirSync(path.join(root, 'bin'), { recursive: true });
-            fs.writeFileSync(path.join(root, 'bin/garda.js'), 'require("../garda-agent-orchestrator/bin/garda.js");\n');
+            fs.writeFileSync(path.join(root, 'bin/garda.js'), 'void require("../garda-agent-orchestrator/bin/garda.js").main();\n');
             fs.mkdirSync(path.join(root, 'src/gates'), { recursive: true });
             fs.writeFileSync(path.join(root, 'src/gates/inherited.ts'), 'export {};\n');
             if (runGit(root, ['add', 'package.json', 'bin/garda.js', 'src/gates']).status !== 0

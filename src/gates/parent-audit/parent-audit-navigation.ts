@@ -59,7 +59,7 @@ export function resolveParentAuditNavigation(options: {
                 `Cannot read native parent decision '${path.relative(root, file)}': its JSON is corrupt or the file is unreadable. `
                     + 'Restore its original authenticated bytes, or ask the operator to repair/reset the parent task. '
                     + 'Do not regenerate decomposition evidence or qualify child SOURCE from unauthenticated data.', null),
-                status: 'BLOCKED' as const };
+                status: 'BLOCKED' as const, decision: 'operator' };
         }
         if (source.source === 'manual-agent' || source.source === 'manual-operator' || hasBoundParentCompletionPolicy(root, taskId)) {
             if (!fs.existsSync(path.join(root, '.git'))) return { ...route('Restore native parent SOURCE prerequisites.',
@@ -79,7 +79,7 @@ export function resolveParentAuditNavigation(options: {
         if (requiresParentCompletionContract(root, taskId, entry?.notes ?? null)) return {
             ...route('Restore native parent decomposition evidence.',
                 'The recorded parent requires an explicit completion contract; restore its native split evidence before registration and SOURCE qualification.', null),
-            status: 'BLOCKED' as const
+            status: 'BLOCKED' as const, decision: 'operator'
         };
         return null;
     }
@@ -91,7 +91,7 @@ export function resolveParentAuditNavigation(options: {
             // A reopen is appropriate only with a missing or empty task history.
             try { return readParentEvents(root, id).length === 0; } catch { return false; }
         });
-        if (!unstartedChild) return blocked;
+        if (!unstartedChild) return { ...blocked, decision: 'operator' };
         const child = quoteCommandValue(unstartedChild);
         const reopen = `${cliPrefix} gate task-reset --task-id ${child} --reopen`;
         return {
@@ -128,7 +128,7 @@ export function resolveParentAuditNavigation(options: {
                 `Authenticated child SOURCE and aggregate acceptance remain required. Parent status publication failed: ${publicationFailure}. `
                     + 'Repair TASK.md permissions or its task-queue lock, then rerun next-step to retry authenticated publication. '
                     + 'Do not hand-edit status cells or skip parent acceptance.', null),
-                status: 'BLOCKED' as const, nextGate: 'task-status-sync' };
+                status: 'BLOCKED' as const, nextGate: 'task-status-sync', decision: 'operator' };
             return route('Complete accepted parent.', 'All required child SOURCE and aggregate correction obligations are accepted.', null);
         }
         return null;

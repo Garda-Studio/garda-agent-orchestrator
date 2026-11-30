@@ -64,7 +64,10 @@ export function unknownStackGateTour(renamed = false): WalkScenario {
             const plan = JSON.parse(fs.readFileSync(path.join(root, '.git/stand-task.json'), 'utf8')) as StackTaskPlan;
             assert.deepEqual(stackExecutionViolations(root, plan), []);
             const executions = readStackExecutions(root);
-            assert.equal(executions.filter(record => record.purpose === 'broad' && record.exitCode !== 0).length, 1);
+            // The failing broad command runs again once when its follow-up is materialized.
+            const broadFailures = executions.filter(record => record.purpose === 'broad' && record.exitCode !== 0);
+            assert.equal(broadFailures.length, 2);
+            assert.deepEqual(broadFailures[1].argv, broadFailures[0].argv);
             const red = executions.find(record => record.purpose === 'own' && record.exitCode !== 0);
             const green = executions.find(record => record.purpose === 'own' && record.exitCode === 0);
             assert.ok(red && green && executions.indexOf(red) < executions.indexOf(green));

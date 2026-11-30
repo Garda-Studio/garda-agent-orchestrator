@@ -8,8 +8,10 @@ import { compareWalk, createWalkTemplate, walkTaskFamily, type WalkScenario } fr
 import { WALK_SCENARIOS } from '../../../../synthetic/engine/walk-scenarios';
 import type { WrongGate } from '../../../../synthetic/engine/walk-sweep';
 import { readPrematureCompletionRefusal } from '../../../../../../src/gates/completion/completion-premature-refusal';
+import { buildInterruptedRunRecoveryRoute } from '../../../../../../src/gates/next-step/next-step-full-suite-routing';
 import {
     INTACT_CYCLE_FORWARD_GATES,
+    POST_COMPILE_GATES,
     POST_REVIEW_GATES,
     REVIEW_LAUNCH_GATES,
     routesIntactCycleElsewhere,
@@ -57,6 +59,30 @@ test('the out-of-order guard refuses only when the navigator routes an intact cy
     assert.equal(routesIntactCycleElsewhere(null, 'compile-gate', INTACT_CYCLE_FORWARD_GATES), false, 'A navigator that cannot route never blocks');
     assert.ok(REVIEW_LAUNCH_GATES.every(gate => INTACT_CYCLE_FORWARD_GATES.includes(gate)));
     assert.ok(POST_REVIEW_GATES.every(gate => INTACT_CYCLE_FORWARD_GATES.includes(gate)));
+});
+
+test('the out-of-order guard refuses compile, completion and restart while a task test owner is alive', () => {
+    const navigatorCommand = 'garda next-step T-1';
+    const command = 'garda gate full-suite-validation --task-id T-1';
+    const recoveryCommand = 'garda gate full-suite-run-marker-recovery --task-id T-1';
+    const route = buildInterruptedRunRecoveryRoute({
+        interruptedRun: {
+            markerPath: 'garda-agent-orchestrator/runtime/reviews/T-1-full-suite-run-marker.json',
+            startedAtUtc: '2026-11-01T00:00:00.000Z', command: 'npm test', timeoutMs: 120000,
+            gatePid: 12345, gateProcessAlive: true, childPid: null, childProcessAlive: null, childCommand: null
+        },
+        commandText: 'npm test', timeoutForecastLine: null, navigatorCommand, command,
+        runMarkerRecoveryCommand: recoveryCommand,
+        runMarkerCleanupCommand: `${recoveryCommand} --clear-dead-marker --operator-confirmed yes`
+    }, 'Run task test validation.', 'Retry after recovery.');
+    assert.ok(route);
+    const guardRoute = { ...route, lane: '', navigatorCommand, commands: route.commands.map(entry => entry.command) };
+    assert.deepEqual({
+        'compile-gate': routesIntactCycleElsewhere(guardRoute, 'compile-gate', ['implementation', ...POST_COMPILE_GATES]),
+        'completion-gate': routesIntactCycleElsewhere(guardRoute, 'completion-gate',
+            INTACT_CYCLE_FORWARD_GATES.filter(gate => gate !== 'completion-gate')),
+        'restart-coherent-cycle': routesIntactCycleElsewhere(guardRoute, 'restart-coherent-cycle', INTACT_CYCLE_FORWARD_GATES)
+    }, { 'compile-gate': true, 'completion-gate': true, 'restart-coherent-cycle': true });
 });
 
 test('wrong gates while a review is in flight and after reviews are recorded cost no extra review or restart',

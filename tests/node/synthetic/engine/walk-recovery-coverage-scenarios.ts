@@ -90,9 +90,9 @@ export const RECOVERY_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
     { ...family('coverage-review-follow-ups'), id: 'coverage-lost-follow-up-scope',
         disturbanceReason: 'Remove the native grouped follow-up evidence after completing its parent.',
         expectedGates: [], expectedBlockedGate: 'follow-up-scope-evidence', expectedGuidance: /authenticated.*follow-up|follow-up.*authenticated/iu,
-        inspectTask: steps => steps.some(step => step.gate === 'completion-gate' && step.exitCode === 0) ? TASK + '-F1' : TASK,
+        inspectTask: steps => steps.some(step => step.gate === 'task-audit-summary' && step.exitCode === 0) ? TASK + '-F1' : TASK,
         prepare: async (root, steps) => {
-            if (steps.at(-1)?.gate !== 'completion-gate' || steps.at(-1)?.exitCode !== 0) return;
+            if (steps.at(-1)?.gate !== 'task-audit-summary' || steps.at(-1)?.exitCode !== 0) return;
             for (const argv of [['add', 'src/app.ts', 'tests/app.test.ts'], ['commit', '-qm', 'Complete isolated parent before its native follow-up']]) {
                 const run = runGit(root, argv); if (run.status !== 0) throw new Error(run.stderr);
             }
