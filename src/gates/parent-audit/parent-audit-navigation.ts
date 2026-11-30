@@ -141,7 +141,7 @@ export function resolveParentAuditNavigation(options: {
         const blocked = { ...route('Resolve original parent failures.',
             'Automatic completion preserves actual pre-split failures. Accepted children must provide native resolution; failed original validations require a correction before completion.', null), status: 'BLOCKED' as const };
         const failed = validations.findIndex(item => item?.status === 'FAILED');
-        if (failed < 0) return blocked;
+        if (failed < 0) return { ...blocked, decision: 'operator' };
         const output = path.relative(root, validations[failed]!.output_path!);
         return {
             ...blocked, decision: 'operator' as const,

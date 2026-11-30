@@ -672,6 +672,22 @@ describe('gates/next-step startup routing', () => {
         assert.ok(text.includes('AfterCommand: follow a current next action'));
     });
 
+    it('blocks a draft task without offering a start command', () => {
+        const repoRoot = makeTempRepo();
+        const queuePath = path.join(repoRoot, 'TASK.md');
+        const queue = fs.readFileSync(queuePath, 'utf8');
+        for (const status of ['DRAFT', '⬜ DRAFT', '⬜️ DRAFT']) {
+            fs.writeFileSync(queuePath, queue.replace('| TODO |', `| ${status} |`));
+            const result = withProviderEnv({ GARDA_EXECUTION_PROVIDER: 'Codex' }, () => (
+                resolveNextStep({ taskId: TASK_ID, repoRoot })
+            ));
+            assert.equal(result.status, 'BLOCKED');
+            assert.ok(result.reason.startsWith(`Task ${TASK_ID} is a draft; the operator must change its status to TODO before it can start.`), result.reason);
+            assert.equal(result.route_decision, 'operator');
+            assert.deepEqual(result.commands.map(command => command.label), [SAFE_EXIT_LABEL]);
+        }
+    });
+
     it('blocks malformed task required-review metadata before printing classify-change', () => {
         const repoRoot = makeTempRepo();
         fs.writeFileSync(path.join(repoRoot, 'TASK.md'), [

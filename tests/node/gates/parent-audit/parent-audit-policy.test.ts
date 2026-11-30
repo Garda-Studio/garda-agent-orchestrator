@@ -7,7 +7,8 @@ import { runParentValidation, readParentValidations } from '../../../../src/gate
 import { inspectParentCompletion } from '../../../../src/gates/parent-audit/parent-audit-state';
 import { materializeSplitRequiredLatch } from '../../../../src/gates/next-step/next-step-split-required-latch';
 import { resolveParentCompletionPolicy, parseParentCompletionPolicy, readParentAuditEnabled } from '../../../../src/core/parent-completion-policy';
-import { registerParentCompletionContract, readParentCompletionContract, registerParentAtDecomposition } from '../../../../src/gates/parent-audit/parent-audit-contract';
+import { registerParentCompletionContract, readParentCompletionContract, registerParentAtDecomposition, readParentQueue } from '../../../../src/gates/parent-audit/parent-audit-contract';
+import { resolveParentAuditNavigation } from '../../../../src/gates/parent-audit/parent-audit-navigation';
 import { resolveLocalCommitAvailability } from '../../../../src/core/auth/local-commit-availability';
 import { appendMandatoryTaskEvent } from '../../../../src/gate-runtime/task-events';
 import { serializeTaskPlan } from '../../../../src/schemas/task-plan';
@@ -29,6 +30,10 @@ test('automatic parent completion requires the originally failed review lane in 
         childReviews: [{ reviewType: 'code', passed: true }] });
     registerParentCompletionContract(fixture.root, PARENT_ID);
     assert.equal(inspectParentCompletion(fixture.root, PARENT_ID)!.ready, false);
+    const queue = readParentQueue(fixture.root);
+    assert.equal(resolveParentAuditNavigation({ repoRoot: fixture.root, taskId: PARENT_ID,
+        taskEntry: queue.entries.get(PARENT_ID)!, taskEntries: queue.entries, cliPrefix: 'node bin/garda.js',
+        eventsRoot: path.join(fixture.bundle, 'runtime/task-events') })?.decision, 'operator');
 });
 
 test('successful recording of a failed child review cannot resolve the parent failure', async () => {

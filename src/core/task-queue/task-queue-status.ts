@@ -12,6 +12,12 @@ export function normalizeTaskQueueStatusCell(statusCell: string | null): string 
     return String(statusCell || '').trim().toUpperCase();
 }
 
+export function readTaskQueueDraftStartRefusal(taskId: string, statusCell: string | null): string | null {
+    return /^(?:⬜️?\s*)?DRAFT$/u.test(normalizeTaskQueueStatusCell(statusCell))
+        ? `Task ${taskId} is a draft; the operator must change its status to TODO before it can start.`
+        : null;
+}
+
 export function readTaskQueueStatusToken(statusCell: string | null): string | null {
     const normalized = normalizeTaskQueueStatusCell(statusCell);
     for (const [status, marker] of Object.entries(TASK_QUEUE_STATUS_MARKERS)) {

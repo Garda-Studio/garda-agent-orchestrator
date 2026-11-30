@@ -141,7 +141,7 @@ export function fieldTaskTestFailureScenario(kind: 'stale' | 'own' | 'outside' |
             assert.equal(rows, genuine ? 1 : 0);
             if (genuine) {
                 assert.deepEqual(resolved, []);
-                assert.match(queue, /Resolve recorded out-of-scope test failures .*; Recheck: it exited 1/u);
+                assert.match(queue, /\| ⬜ DRAFT\s*\|.*Resolve recorded out-of-scope test failures .*; Recheck: it exited 1/u);
                 return;
             }
             assert.deepEqual(resolved, [{ failure_event_sha256: records[0].failure_event_sha256, command: project, exit_code: 0 }],
@@ -294,7 +294,7 @@ function narrowingScenario(profile: 'balanced' | 'fast' | 'strict', unattributed
                 }
                 if (last?.gate === 'materialize-review-follow-up-tasks' && last.exitCode === 0) {
                     const queue = fs.readFileSync(path.join(root, 'TASK.md'), 'utf8');
-                    assert.match(queue, /T-WALK-1.*Resolve recorded out-of-scope test failures/u);
+                    assert.match(queue, /\| T-WALK-1\s*\| ⬜ DRAFT\s*\|.*Resolve recorded out-of-scope test failures/u);
                     const record = readRecordedOutOfScopeFailures(root, 'T-WALK')[0];
                     assert.deepEqual(record.failing_tests, unattributed ? [] : ['tests/unrelated.test.cjs']);
                     if (unattributed) {
@@ -430,6 +430,12 @@ export function recordedFailureRecheckScenario(): WalkScenario {
             assert.equal(runGit(root, ['add', LEGACY_TASK_TARGET]).status, 0);
             assert.equal(await runHumanCommitCommand(['--task-id', parent, '-m', 'test: accept parent regression'], { cwd: root }), 0);
             fs.unlinkSync(path.join(root, flag));
+            const queuePath = path.join(root, 'TASK.md');
+            const queue = fs.readFileSync(queuePath, 'utf8');
+            const draftCell = /(\| T-WALK-1\s*\| )⬜ DRAFT/u;
+            assert.match(queue, draftCell);
+            // The operator promotes the real failure after accepting the parent.
+            fs.writeFileSync(queuePath, queue.replace(draftCell, '$1🟦 TODO'));
             currentTask = child;
         },
         inspectResult: (root, result) => {

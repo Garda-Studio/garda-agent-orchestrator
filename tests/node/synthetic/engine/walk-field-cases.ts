@@ -177,7 +177,7 @@ export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2)
                     'The actual old producer must reproduce the noisy reference list');
                 const task = fs.readFileSync(path.join(root, 'TASK.md'), 'utf8');
                 const child = task.split(/\r?\n/u).find(line => line.includes('out_of_scope_follow_up=grouped'))!;
-                assert.ok(child); assert.match(child, /Tests: not attributed/u);
+                assert.match(child, /\| ⬜ DRAFT\s*\|.*Tests: not attributed/u);
                 assert.doesNotMatch(child, /Failing tests:|RuntimeException|14:19|org\.apache\.maven\.plugins/u);
             } else assert.equal(failures[0].attribution, 'not attributed');
             const own = readStackExecutions(root).filter(item => item.purpose === 'own');

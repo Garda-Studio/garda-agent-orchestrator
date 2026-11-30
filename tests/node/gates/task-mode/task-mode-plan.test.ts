@@ -906,6 +906,34 @@ test('runEnterTaskModeCommand without --plan-path produces plan: null', () => {
     }
 });
 
+test('runEnterTaskModeCommand refuses draft rows and still enters TODO and DONE rows', () => {
+    for (const status of ['TODO', 'DONE', 'DRAFT', '⬜ DRAFT', '⬜️ DRAFT']) {
+        const repoRoot = makeTempDir();
+        try {
+            const taskId = 'T-099';
+            fs.writeFileSync(path.join(repoRoot, 'TASK.md'), [
+                '| ID | Status | Priority | Area | Title | Owner | Updated | Profile | Notes |',
+                '|---|---|---|---|---|---|---|---|---|',
+                `| ${taskId} | ${status} | P1 | tests | Check task entry | unassigned | 2026-11-30 | | - |`,
+                ''
+            ].join('\n'));
+            const result = runEnterTaskModeWithDefaultRouting({
+                repoRoot, taskId, entryMode: 'EXPLICIT_TASK_EXECUTION', requestedDepth: 2, effectiveDepth: 2,
+                taskSummary: 'Check task entry', emitMetrics: false
+            });
+            if (status.endsWith('DRAFT')) {
+                assert.equal(result.exitCode, EXIT_GATE_FAILURE, status);
+                assert.ok(result.outputLines.includes(`Task ${taskId} is a draft; the operator must change its status to TODO before it can start.`));
+                assert.equal(fs.existsSync(path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'task-events', `${taskId}.jsonl`)), false);
+            } else {
+                assert.equal(result.exitCode, 0, result.outputLines.join('\n'));
+            }
+        } finally {
+            cleanupDir(repoRoot);
+        }
+    }
+});
+
 test('runEnterTaskModeCommand does not infer runtime provider from SourceOfTruth', () => {
     const tmpDir = makeTempDir();
     try {

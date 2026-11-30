@@ -143,7 +143,7 @@ export function resolveNextStepFullSuiteValidationRoute(
 function withTaskTestReselection(
     route: NextStepFullSuiteValidationRoute | null, options: NextStepFullSuiteValidationRoutingOptions
 ): NextStepFullSuiteValidationRoute | null {
-    if (!route || route.nextGate !== 'full-suite-validation' || !options.testSelectionReselectCommand) return route;
+    if (!route || route.nextGate !== 'full-suite-validation' || route.decision === 'operator' || !options.testSelectionReselectCommand) return route;
     return {
         ...route,
         reason: route.reason + ' The current task selection is the configured project-wide command. If this task has its own '

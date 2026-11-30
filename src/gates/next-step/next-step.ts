@@ -265,6 +265,7 @@ import {
     buildTaskQueueStatusContract,
     type TaskQueueStatusContract
 } from '../../core/task-queue-status-contract';
+import { readTaskQueueDraftStartRefusal } from '../../core/task-queue/task-queue-status';
 import {
     isTaskQueueActiveStatus,
     isTaskQueueDoneStatus,
@@ -3520,6 +3521,11 @@ export function resolveNextStepDecisionRoute(
         ? readTaskTimelineIntegrityRoute(taskEventsPath, taskId, cliPrefix) : null;
     if (timelineIntegrityRoute) {
         return buildRouteResult({ ...resultBase, ...timelineIntegrityRoute });
+    }
+    const draftRefusal = readTaskQueueDraftStartRefusal(taskId, taskEntry?.status ?? null);
+    if (draftRefusal) {
+        return buildRouteResult({ ...resultBase, status: 'BLOCKED', nextGate: null, decision: 'operator',
+            title: 'Wait for the operator to promote the draft.', reason: draftRefusal, commands: [] });
     }
     if (taskMode) {
         const modeEntry = readInvocationVerifiedEventIndex(taskEventsPath, taskId)?.byType.TASK_MODE_ENTERED?.at(-1);

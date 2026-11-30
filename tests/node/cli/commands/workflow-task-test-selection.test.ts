@@ -789,6 +789,8 @@ test('broad outside failure can be narrowed, remains authenticated after narrow 
         // The materialize step reruns the recorded command once; the unrelated test still fails, so the row is created.
         const materialized = await materialize(f.root);
         assert.equal(materialized.exitCode, 0, materialized.outputLines.join('\n'));
+        const rows = parseCanonicalActiveTaskQueue(fs.readFileSync(path.join(f.root, 'TASK.md'), 'utf8')).rows;
+        assert.equal(rows.find(row => row.notes.includes('out_of_scope_follow_up=grouped'))?.status, '⬜ DRAFT');
         assert.match(fs.readFileSync(path.join(f.root, 'TASK.md'), 'utf8'), /; Recheck: it exited 1/u);
         const narrow = await nativeSuite({ repoRoot: f.root, taskId: TASK_ID, preflightPath });
         assert.equal(narrow.exitCode, 0, narrow.outputText);

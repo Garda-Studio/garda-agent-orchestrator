@@ -59,6 +59,7 @@ import {
 import { loadFullSuiteValidationConfig } from '../../../../core/full-suite-validation-config';
 import { resolveReviewFollowUpTaskClosurePolicy } from '../../../../core/review-follow-up-task-closure-policy';
 import { readTaskQueueEntries } from '../../../../core/task-queue-read';
+import { readTaskQueueDraftStartRefusal } from '../../../../core/task-queue/task-queue-status';
 import { withTaskPlanMutationLock } from '../../../../core/task-plan-save';
 import {
     readImplementationTaskMode,
@@ -75,6 +76,7 @@ import {
     parseBooleanOption
 } from '../../../gate-cli/gates-parser';
 import { requireResolvedPath } from '../../shared-command-utils';
+import { EXIT_GATE_FAILURE } from '../../../exit-codes';
 import {
     getErrorMessage,
     resolveOrchestratorRoot,
@@ -450,6 +452,10 @@ function runEnterTaskModeWithOwnershipLock(
 
     const taskQueueEntries = readTaskQueueEntries(repoRoot);
     const taskQueueEntry = taskQueueEntries.get(taskId);
+    const draftRefusal = readTaskQueueDraftStartRefusal(taskId, taskQueueEntry?.status ?? null);
+    if (draftRefusal) {
+        return { exitCode: EXIT_GATE_FAILURE, startupReused: false, outputLines: ['TASK_MODE_ENTRY_REFUSED', draftRefusal] };
+    }
     const taskQueueMetadata = readTaskQueueMetadata(repoRoot, taskId, taskQueueEntries);
 
     const activeTaskApproval = resolveActiveTaskEntryApproval({

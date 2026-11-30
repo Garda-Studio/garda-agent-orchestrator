@@ -347,6 +347,7 @@ describe('next-step full-suite route helper', () => {
             ...BASE_OPTIONS,
             placement: 'after_compile_before_reviews',
             nextReviewType: 'code',
+            testSelectionReselectCommand: BASE_OPTIONS.testSelectionCommand,
             interruptedRun: {
                 markerPath: 'garda-agent-orchestrator/runtime/reviews/T-123-full-suite-run-marker.json',
                 startedAtUtc: '2026-06-07T01:02:03.000Z',
@@ -367,6 +368,7 @@ describe('next-step full-suite route helper', () => {
         assert.equal(route?.title, 'Wait for active task test validation run.');
         assert.match(route?.reason || '', /Do not start a second task test run/);
         assert.equal(route?.commands[0]?.command, BASE_OPTIONS.navigatorCommand);
+        assert.equal(route?.commands.length, 1);
     });
 
     it('blocks cleanup when the recorded gate process cannot be verified', () => {
