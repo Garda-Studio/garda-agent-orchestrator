@@ -289,7 +289,7 @@ Use compact command protocol from \`40-commands.md\`: first \`scan\`, then \`ins
 - Keep downstream rule-pack evidence current via \`${gate} load-rule-pack ...\`; bridge execution is invalid without recorded rule-file loading.
 - Reviewer preparation must run \`${gate} build-review-context --review-type "<review-type>" ...\` before findings-result capture; completion for code-changing tasks validates the resulting review-skill telemetry.
 - Downstream \`test\` review must wait for current-cycle accepted findings receipts with findings-satisfied state from required upstream non-\`test\` reviews; on pure test-scope reruns, materialize reusable upstream \`code\` review evidence first.
-- On \`${reviewSkillBridgeHost.providerLabel}\`, spawn reviewer helper tasks via \`task\` tool with \`agent_type="general-purpose"\` and isolated context; same-agent self-review is invalid on this delegation-capable provider. ${REVIEWER_SESSION_REUSE_BOUNDARY_INSTRUCTION}
+- On \`${reviewSkillBridgeHost.providerLabel}\`, spawn reviewer helper tasks via \`task\` tool with \`agent_type="general-purpose"\` and isolated context, never a built-in specialized agent such as \`code-review\`, which ignores the Garda reviewer report contract; same-agent self-review is invalid on this delegation-capable provider. ${REVIEWER_SESSION_REUSE_BOUNDARY_INSTRUCTION}
 - ${REVIEWER_CLEANUP_AFTER_RECEIPT_INSTRUCTION}
 - Honor specialist skills added after initialization under \`${resolveBundleName()}/live/skills/**\`.
 - Record review routing and outcomes only through the review gates; \`log-task-event\` cannot emit reviewer provenance events.

@@ -281,7 +281,7 @@ After an explicit decision, keep `CAND-001` with its decision reference and add 
   - Claude Code: use Agent tool/sub-agents with `fork_context=false`.
   - Gemini: use delegated reviewer sub-agents with isolated context.
   - Qwen: use delegated reviewer sub-agents with isolated context.
-  - GitHub Copilot CLI: use `task` tool with `agent_type="general-purpose"` (one reviewer per isolated task run).
+  - GitHub Copilot CLI: use `task` tool with `agent_type="general-purpose"` (one reviewer per isolated task run; never a built-in specialized agent such as `code-review`, which ignores the Garda reviewer report contract).
   - Windsurf: use delegated reviewer sub-agents with isolated context.
   - Junie: use delegated reviewer sub-agents with isolated context.
   - Antigravity: use delegated reviewer sub-agents with isolated context.

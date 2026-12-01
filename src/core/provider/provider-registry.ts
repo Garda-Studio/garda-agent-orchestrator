@@ -288,7 +288,7 @@ const PROVIDER_ENTRIES: readonly ProviderEntry[] = deepFreeze([
         reviewerLaunchLabel: 'GitHub Copilot CLI',
         entrypointFile: '.github/copilot-instructions.md',
         reviewerCapabilityTier: 'delegation_required',
-        delegatedReviewerLaunchInstruction: 'launch clean-context reviewers via `task` tool with `agent_type=\"general-purpose\"` (one reviewer per isolated task run).',
+        delegatedReviewerLaunchInstruction: 'launch clean-context reviewers via `task` tool with `agent_type=\"general-purpose\"` (one reviewer per isolated task run; never a built-in specialized agent such as `code-review`, which ignores the Garda reviewer report contract).',
         bridge: {
             orchestratorRelativePath: '.github/agents/orchestrator.md',
             managedDirectoryRelativePath: '.github/agents',

@@ -90,6 +90,13 @@ describe('provider-registry: internal consistency', () => {
         }
     });
 
+    it('GitHub Copilot reviewer launch guidance forbids built-in specialized agents', () => {
+        // Field case: a built-in `code-review` agent answered in one line and forced a full reviewer relaunch.
+        const instruction = getProviderEntryById('GitHubCopilot')?.delegatedReviewerLaunchInstruction ?? '';
+        assert.ok(instruction.includes('agent_type=\"general-purpose\"'), instruction);
+        assert.match(instruction, /never a built-in specialized agent such as `code-review`/u);
+    });
+
     it('Codex reviewer launch guidance names the real subagent handoff contract', () => {
         const codex = getProviderEntryById('Codex');
         assert.ok(codex);

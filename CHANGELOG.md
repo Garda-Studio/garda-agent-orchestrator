@@ -5,6 +5,7 @@
 - Recorded out-of-scope test failure follow-ups are created as `⬜ DRAFT`. Garda blocks draft task entry until the operator changes the status to `TODO`.
 - A recorded out-of-scope failure follow-up row is inserted right under its parent task and the parent's existing follow-up rows, not at the end of the queue.
 - A refused task-test selection reason now says exactly what it needs: for an unchanged test, one clause with the full test path, the full path of a changed task file and a verb such as `verifies`, with a ready example built from the task's own paths.
+- GitHub Copilot reviewer launch guidance now forbids built-in specialized agents such as `code-review`; they ignore the Garda reviewer report contract and force a full reviewer relaunch.
 
 - The navigator identifies operator-only recovery when review correction or parent decomposition evidence is damaged, or an approved workflow-config update requires a task reset. While the recorded task-test owner PID is alive, it keeps the full-suite gate blocked and shows the read-only task reopen preview.
 
