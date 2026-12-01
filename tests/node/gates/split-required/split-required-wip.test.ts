@@ -939,6 +939,47 @@ describe('split-required WIP capture and restore', () => {
         assert.equal(readFile(repoRoot, 'src/b.ts'), 'export const b = 1;\n');
     });
 
+    it('previews restore of hundreds of long untracked paths without passing them on the git command line', () => {
+        const repoRoot = makeRepo();
+        writeFile(repoRoot, 'src/a.ts', 'export const a = 2;\n');
+        const cacheFiles = Array.from({ length: 400 }, (_, index) => (
+            `garda-agent-orchestrator/runtime/tmp/.review-context-cache/${TASK_ID}/${String(index).padStart(64, '0')}`
+        ));
+        for (const relativePath of cacheFiles) writeFile(repoRoot, relativePath, '{}\n');
+
+        const captured = capture(repoRoot, ['src/a.ts']);
+        assert.equal(captured.status, 'CAPTURED', captured.violations.join('\n'));
+        assert.ok(captured.manifest_path);
+        assert.equal(captured.untracked_files.length, cacheFiles.length);
+
+        const dryRun = restoreSplitRequiredWip({
+            repoRoot,
+            taskId: TASK_ID,
+            manifestPath: captured.manifest_path,
+            dryRun: true,
+            includePaths: ['src/a.ts']
+        });
+        assert.equal(dryRun.status, 'DRY_RUN_OK', dryRun.violations.join('\n'));
+    });
+
+    it('keeps an ignored linked task card in place while suspending the rest of the task WIP', () => {
+        const repoRoot = makeRepo();
+        writeFile(repoRoot, '.gitignore', 'garda-agent-orchestrator/runtime/\n/docs/tasks/\n');
+        writeFile(repoRoot, 'TASK.md', readFile(repoRoot, 'TASK.md')
+            .replace(`| ${TASK_ID} |`, `| [${TASK_ID}](docs/tasks/phase.md#${TASK_ID.toLowerCase()}) |`));
+        runGit(repoRoot, ['add', '.']);
+        runGit(repoRoot, ['commit', '-m', 'link task card']);
+        const card = `## ${TASK_ID}\n\n### Acceptance criteria\n- Edited by the task.\n`;
+        writeFile(repoRoot, 'docs/tasks/phase.md', card);
+        writeFile(repoRoot, 'src/a.ts', 'export const a = 2;\n');
+
+        const captured = capture(repoRoot, ['src/a.ts', 'docs/tasks/phase.md']);
+        assert.equal(captured.status, 'CAPTURED', captured.violations.join('\n'));
+        assert.deepEqual(captured.untracked_files, []);
+        assert.equal(readFile(repoRoot, 'docs/tasks/phase.md'), card);
+        assert.equal(readFile(repoRoot, 'src/a.ts'), 'export const a = 1;\n');
+    });
+
     it('restores disjoint tracked subsets sequentially and rejects drift in an earlier subset', () => {
         const repoRoot = makeRepo();
         writeFile(repoRoot, 'src/a.ts', 'export const a = 2;\n');

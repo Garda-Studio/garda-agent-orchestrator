@@ -1927,14 +1927,16 @@ function indexEntriesEqual(
 }
 
 function validateCapturedUntrackedIndex(repoRoot: string, manifest: SplitRequiredWipManifest): string[] {
-    const paths = manifest.untracked_files.map(entry => normalizeGitPath(entry.path));
-    if (paths.length === 0) return [];
-    const args = ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', ...paths];
+    const paths = new Set(manifest.untracked_files.map(entry => normalizeGitPath(entry.path)));
+    if (paths.size === 0) return [];
+    // Read the whole index rather than pass every path: hundreds of paths exceed the Windows command-line limit.
+    const args = ['ls-files', '--stage', '-z'];
     const result = runGitStatus(repoRoot, args);
     if (result.status !== 0) return [gitFailureMessage(args, result)];
-    return result.stdout.split('\0').filter(Boolean).map(entry => (
-        'captured untracked file has an index entry: ' + entry.slice(entry.indexOf('\t') + 1)
-    ));
+    return result.stdout.split('\0').filter(Boolean)
+        .map(entry => entry.slice(entry.indexOf('\t') + 1))
+        .filter(indexedPath => paths.has(normalizeGitPath(indexedPath)))
+        .map(indexedPath => 'captured untracked file has an index entry: ' + indexedPath);
 }
 
 export function validateSequentialRestoreWorkspace(

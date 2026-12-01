@@ -6,6 +6,7 @@ import * as path from 'node:path';
 
 import { TASK_QUEUE_FILENAME } from '../../core/orchestration-constants';
 import { splitNulList } from '../../core/git-helpers';
+import { readReviewTaskCard } from '../review-context/review-context-task-card';
 import {
     readWipGitTreeEntries as readGitTreeEntriesForPaths,
     runWipGit as runGit,
@@ -1081,10 +1082,12 @@ export function captureAndSuspendSplitRequiredWip(params: {
         true
     );
     const ignoredRuntimeArtifacts = scopedUntrackedFiles.filter(isIgnoredRuntimeArtifactPath);
+    // The linked task card is workflow input, not task output: suspending an untracked card hides it from the navigator.
+    const taskCardPath = readReviewTaskCard(repoRoot, taskId)?.path ?? null;
     const capturedUntrackedFiles = [...new Set([
         ...collectRuntimeTmpTaskOwnedUntrackedFiles(repoRoot, taskId),
         ...scopedUntrackedFiles.filter((relativePath) => !isIgnoredRuntimeArtifactPath(relativePath))
-    ])].sort();
+    ])].filter((relativePath) => relativePath !== taskCardPath).sort();
     const capturePlan = planCaptureLocation(repoRoot, taskId);
     let prepared: PreparedSplitRequiredWipCapture | null = null;
     try {
