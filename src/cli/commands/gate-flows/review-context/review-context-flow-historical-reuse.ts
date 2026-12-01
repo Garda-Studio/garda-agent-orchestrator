@@ -412,6 +412,8 @@ export async function tryReuseReviewEvidence(options: {
     const hasCurrentCodeScope = codeScopeFingerprint.non_test_changed_files.length > 0;
     const hasCurrentReviewScope = reviewScopeFingerprint.review_relevant_changed_files.length > 0;
     const currentReviewContext = JSON.parse(fs.readFileSync(options.reviewContextPath, 'utf8')) as Record<string, unknown>;
+    const currentSuite = currentReviewContext.full_suite_validation;
+    const currentSuiteRequired = isRecord(currentSuite) && currentSuite.required_for_review === true;
     const currentReviewContextSha256 = String(gateHelpers.fileSha256(options.reviewContextPath) || '').trim().toLowerCase() || null;
     const currentReviewTreeStateSha256 = getReviewTreeStateSha256FromContext(currentReviewContext);
     const currentContextReuseSha256 = String(computeReviewContextReuseHash(currentReviewContext) || '').trim().toLowerCase() || null;
@@ -480,7 +482,8 @@ export async function tryReuseReviewEvidence(options: {
                 } catch { /* Invalid context cannot prove execution evidence. */ }
             }
         }
-        if (hasSuiteReportEvidence(currentReviewContext) || hasSuiteReportEvidence(reviewedContext)) {
+        if ((!reviewedContext && currentSuiteRequired)
+            || hasSuiteReportEvidence(currentReviewContext) || hasSuiteReportEvidence(reviewedContext)) {
             const violation = baselineCheckReviewAdmissionViolations(options.repoRoot, options.taskId)[0]
                 || (hasHistoricalFullSuitePass(options.repoRoot, options.taskId, reviewedContext,
                     evidence.historicalReviewerProvenance.task_sequence)

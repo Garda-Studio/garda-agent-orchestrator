@@ -249,6 +249,12 @@ export function hasHistoricalFullSuitePass(repoRoot: string, taskId: string, rev
             || artifact.command !== suite.command || artifact.placement !== suite.placement
             || artifact.exit_code !== suite.exit_code || artifact.timed_out !== suite.timed_out
             || !isDeepStrictEqual(artifact.cycle_binding, cycle)) return false;
+        if ((artifact.report_attempts !== undefined || artifact.task_test_execution_proof !== undefined)
+            && executedFullSuiteResultIdentity(repoRoot, artifact, {
+                command: artifact.command,
+                targets: artifact.task_test_validation_plan?.targets.map(target => target.path) ?? [],
+                reportFiles: loadFullSuiteValidationConfig(repoRoot).report_files ?? []
+            }) === null) return false;
     } catch {
         return false;
     }

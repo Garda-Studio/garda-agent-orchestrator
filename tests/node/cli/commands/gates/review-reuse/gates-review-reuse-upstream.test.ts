@@ -92,7 +92,7 @@ import type { ReviewCoverageContract } from '../../../../../../src/gates/review/
 import { buildDeclaredReviewCoverageContract } from '../../../../../../src/gates/review-context/review-context-coverage';
 import { getReviewContextFullSuiteValidationViolations } from '../../../../../../src/gates/review-context/review-context-validation-evidence';
 import { writeArtifactThenEmitMandatoryFullSuiteEvent } from '../../../../../../src/cli/commands/gate-flows/full-suite/full-suite-validation-lifecycle';
-import { fullSuiteArtifactSnapshotPath } from '../../../../../../src/gates/full-suite/full-suite-report-evidence';
+import { completeFullSuiteReports, fullSuiteArtifactSnapshotPath, startFullSuiteReports } from '../../../../../../src/gates/full-suite/full-suite-report-evidence';
 import { sha256RedactedJsonPayload } from '../../../../../../src/core/redaction';
 
 
@@ -394,18 +394,20 @@ function addBalancedLowFindingToReusableCodeReview(
     });
 }
 
-function enablePreReviewFullSuite(repoRoot: string): void {
+function enablePreReviewFullSuite(repoRoot: string, reportFiles?: { path: string; max_bytes: number }[]): void {
     const workflowConfigPath = path.join(repoRoot, 'garda-agent-orchestrator', 'live', 'config', 'workflow-config.json');
     const workflowConfig = JSON.parse(fs.readFileSync(workflowConfigPath, 'utf8')) as {
         full_suite_validation: {
             enabled: boolean;
             command: string;
             placement: string;
+            report_files?: typeof reportFiles;
         };
     };
     workflowConfig.full_suite_validation.enabled = true;
     workflowConfig.full_suite_validation.command = 'npm test';
     workflowConfig.full_suite_validation.placement = 'after_compile_before_reviews';
+    if (reportFiles) workflowConfig.full_suite_validation.report_files = reportFiles;
     fs.writeFileSync(workflowConfigPath, `${JSON.stringify(workflowConfig, null, 2)}\n`, 'utf8');
 }
 
@@ -422,7 +424,8 @@ function capturedSuiteRun(repoRoot: string, taskId: string, report: string, extr
     const reports = { 'reports/junit.xml': report, ...extraReports };
     fs.rmSync(path.join(repoRoot, 'reports'), { recursive: true, force: true });
     fs.mkdirSync(path.join(repoRoot, 'reports'), { recursive: true });
-    const tick = () => { const until = Date.now() + 3; while (Date.now() < until) { /* move past the anchor clock */ } };
+    // Keep filesystem timestamps inside the synthetic process window on Windows.
+    const tick = () => { const until = Date.now() + 20; while (Date.now() < until) { /* advance the fixture clock */ } };
     const start = prepareValidationReportCapture(repoRoot, Object.keys(reports).map(path => ({ path, max_bytes: 65536 })),
         { evidenceDirectory: 'garda-agent-orchestrator/runtime/fixture-report-evidence' })!;
     tick();
@@ -438,7 +441,7 @@ function capturedSuiteRun(repoRoot: string, taskId: string, report: string, extr
     tick();
     invocation.completed_at = new Date().toISOString();
     const capture = completeValidationReportCapture(repoRoot, start, [invocation.execution_id])!;
-    assert.equal(capture.violations.length, Object.values(reports).filter(content => content === null).length);
+    assert.equal(capture.violations.length, Object.values(reports).filter(content => content === null).length, capture.violations.join('\n'));
     return { ...process, task_test_execution_proof: [capture] };
 }
 
@@ -1602,6 +1605,67 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
             outputPath: contextPath, repoRoot });
         assert.equal(afterReplay.reusedReviewEvidence, true, afterReplay.outputLines.join('\n'));
     });
+
+    for (const unavailable of ['deleted report', 'changed report', 'missing reviewed context'] as const) {
+        it(`refuses historical suite reuse with ${unavailable}`, async t => {
+            const repoRoot = createTempRepo(t);
+            const taskId = 'T-904a-unavailable-suite-evidence';
+            const reports = [{ path: 'reports/junit.xml', max_bytes: 65536 }];
+            seedTaskQueue(repoRoot, taskId);
+            seedInitAnswers(repoRoot, 'Qwen');
+            enablePreReviewFullSuite(repoRoot, reports);
+            runEnterTaskMode({ repoRoot, taskId, taskSummary: 'Require retained historical suite evidence' });
+            const preflightPath = writePreflight(repoRoot, taskId, {
+                changed_files: ['src/app.ts'], metrics: { changed_lines_total: 3 },
+                required_reviews: { code: true, db: false, security: false, refactor: false, api: false,
+                    test: false, performance: false, infra: false, dependency: false }
+            });
+            writeCompilePassEvidence(repoRoot, taskId, preflightPath);
+            const reviewsRoot = getReviewsRoot(repoRoot);
+            const eventsRoot = path.join(getOrchestratorRoot(repoRoot), 'runtime', 'task-events');
+            const publishSuite = async (revision: string) => {
+                const started = await startFullSuiteReports({ repoRoot, taskId, reviewsRoot, eventsRoot,
+                    command: 'npm test', declarations: reports, attempt: 1, changedFiles: ['src/app.ts'] });
+                const execution = capturedSuiteRun(repoRoot, taskId, junitReport('1'));
+                const process = execution.task_test_process_evidence as TaskValidationProcessEvidence;
+                const report = completeFullSuiteReports(started, process.invocations.map(invocation => invocation.execution_id));
+                assert.ok(report);
+                assert.deepEqual(report.violations, []);
+                const suitePath = writeFullSuitePassEvidence(repoRoot, taskId, preflightPath, revision,
+                    { ...execution, report_attempts: [report] });
+                const suite = JSON.parse(fs.readFileSync(suitePath, 'utf8')) as Record<string, unknown>;
+                await writeArtifactThenEmitMandatoryFullSuiteEvent(repoRoot, eventsRoot, taskId, suitePath, 'PASSED', suite, {
+                    command: suite.command, exit_code: suite.exit_code, timed_out: suite.timed_out,
+                    artifact_path: suitePath.replace(/\\/g, '/'), cycle_binding: suite.cycle_binding
+                });
+                return { suitePath, report };
+            };
+            const { suitePath, report } = await publishSuite('original');
+            const contextPath = path.join(reviewsRoot, `${taskId}-code-review-context.json`);
+            seedReusableReviewEvidence(repoRoot, taskId, 'code', 'REVIEW PASSED', preflightPath, contextPath, 'agent:code-reviewer');
+            const context = JSON.parse(fs.readFileSync(contextPath, 'utf8'));
+            assert.deepEqual(context.full_suite_validation.report_attempts, [report]);
+            writeCompilePassEvidence(repoRoot, taskId, preflightPath);
+            const retainedReportPath = path.join(repoRoot, report.output_path);
+            if (unavailable === 'missing reviewed context') {
+                fs.unlinkSync(suitePath);
+                const contextSha256 = sha256File(contextPath);
+                const cache = path.join(getOrchestratorRoot(repoRoot), 'runtime', 'tmp', '.review-context-cache');
+                fs.rmSync(path.join(cache, taskId, contextSha256), { force: true });
+                fs.rmSync(path.join(cache, contextSha256), { force: true });
+                fs.appendFileSync(contextPath, ' '); // Keep the live context parseable but invalidate its authenticated digest.
+            } else {
+                await publishSuite('current');
+                if (unavailable === 'deleted report') fs.unlinkSync(retainedReportPath);
+                else fs.appendFileSync(retainedReportPath, ' ');
+            }
+            const result = await runBuildReviewContextCommand({ reviewType: 'code', depth: '2', preflightPath,
+                outputPath: contextPath, repoRoot });
+            assert.equal(result.reusedReviewEvidence, false, result.outputLines.join('\n'));
+            assert.match(result.outputLines.find(line => line.startsWith('ReviewReuseReason:')) ?? '',
+                /original full-suite snapshot does not prove a valid PASS/u);
+        });
+    }
 
     it('publishes a passing suite and falls back to a fresh review when its reuse snapshot cannot be written', async t => {
         const repoRoot = createTempRepo(t);
