@@ -1466,7 +1466,7 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
-    it('keeps an authenticated passed review only when the rebuilt suite captured the same report bytes', async t => {
+    it('checks rebuilt suite bytes for the current review and the original snapshot for historical reuse', async t => {
         const repoRoot = createTempRepo(t);
         const taskId = 'T-904a-rebuilt-suite';
         seedTaskQueue(repoRoot, taskId);
@@ -1578,17 +1578,29 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
         assert.equal(rebuiltContext.reusedReviewEvidence, false, rebuiltContext.outputLines.join('\n'));
         assert.notEqual(fs.readFileSync(contextPath, 'utf8'), originalContext);
 
-        // A compile replay must not let historical rematerialization bypass the report check.
+        // The current-cycle check still rejects the old context after a different suite run.
         fs.writeFileSync(contextPath, originalContext, 'utf8');
         writeCompilePassEvidence(repoRoot, taskId, preflightPath);
         writeFullSuitePassEvidence(repoRoot, taskId, preflightPath, 'changed-report',
             capturedSuiteRun(repoRoot, taskId, junitReport('9')));
         await emitRebuilt(JSON.parse(fs.readFileSync(suitePath, 'utf8')) as Record<string, unknown>);
+        assert.match(getReviewContextFullSuiteValidationViolations(suiteOptions).join(' '), /sha256 does not match/u);
+
+        const originalEvidence = suiteOptions.reviewContext.full_suite_validation as { artifact_sha256: string };
+        const snapshotPath = fullSuiteArtifactSnapshotPath(suitePath, originalEvidence.artifact_sha256);
+        const snapshot = fs.readFileSync(snapshotPath);
+        fs.appendFileSync(snapshotPath, ' ');
+        const damaged = await runBuildReviewContextCommand({ reviewType: 'code', depth: '2', preflightPath,
+            outputPath: contextPath, repoRoot });
+        assert.equal(damaged.reusedReviewEvidence, false, damaged.outputLines.join('\n'));
+        assert.match(damaged.outputLines.find(line => line.startsWith('ReviewReuseReason:')) ?? '',
+            /original full-suite snapshot does not prove a valid PASS/u);
+
+        fs.writeFileSync(snapshotPath, snapshot);
+        fs.writeFileSync(contextPath, originalContext, 'utf8');
         const afterReplay = await runBuildReviewContextCommand({ reviewType: 'code', depth: '2', preflightPath,
             outputPath: contextPath, repoRoot });
-        assert.equal(afterReplay.reusedReviewEvidence, false, afterReplay.outputLines.join('\n'));
-        assert.match(afterReplay.outputLines.find(line => line.startsWith('ReviewReuseReason:')) ?? '',
-            /context full-suite artifact sha256 does not match/u);
+        assert.equal(afterReplay.reusedReviewEvidence, true, afterReplay.outputLines.join('\n'));
     });
 
     it('publishes a passing suite and falls back to a fresh review when its reuse snapshot cannot be written', async t => {

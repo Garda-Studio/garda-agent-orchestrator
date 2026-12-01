@@ -217,6 +217,57 @@ function matchesContextReportEvidence(context: Record<string, unknown>, reportEv
         && isDeepStrictEqual(context.task_test_adapter_reports, reportEvidence.task_test_adapter_reports);
 }
 
+function readMatchingFullSuiteSnapshot(repoRoot: string, artifactPath: string, sha256: string,
+    context: Record<string, unknown>): FullSuiteValidationResult | null {
+    const snapshotPath = fullSuiteArtifactSnapshotPath(artifactPath, sha256);
+    const snapshot = readValidationFile(repoRoot, normalizePath(path.relative(repoRoot, snapshotPath)));
+    if (snapshot.identity.sha256 !== sha256) return null;
+    const artifact = JSON.parse(snapshot.bytes.toString('utf8')) as FullSuiteValidationResult;
+    return matchesContextReportEvidence(context, {
+        report_attempts: artifact.report_attempts,
+        task_test_process_evidence: artifact.task_test_process_evidence,
+        task_test_adapter_reports: artifact.task_test_execution_proof
+    }) ? artifact : null;
+}
+
+/** The context digest comes from the original authenticated review receipt. */
+export function hasHistoricalFullSuitePass(repoRoot: string, taskId: string, reviewedContext: Record<string, unknown> | null,
+    invocationSequence: number): boolean {
+    const suite = asPlainRecord(reviewedContext?.full_suite_validation);
+    const artifactPath = joinOrchestratorPath(repoRoot, path.join('runtime', 'reviews', `${taskId}-full-suite-validation.json`));
+    const sha256 = normalizeEvidenceSha256(suite?.artifact_sha256);
+    const cycle = asPlainRecord(suite?.cycle_binding);
+    if (!suite || suite.required_for_review !== true || suite.available !== true || suite.enabled !== true
+        || suite.status !== 'PASSED' || suite.exit_code !== 0 || suite.timed_out !== false
+        || suite.artifact_freshness !== 'current' || suite.cycle_binding_valid !== true
+        || !sha256 || normalizeNullablePath(suite.artifact_path) !== normalizePath(artifactPath)
+        || !normalizeNullableString(suite.command) || !normalizeFullSuiteValidationPlacementEvidence(suite.placement)
+        || cycle?.task_id !== taskId) return false;
+    try {
+        const artifact = readMatchingFullSuiteSnapshot(repoRoot, artifactPath, sha256, suite);
+        if (!artifact || artifact.status !== suite.status || artifact.enabled !== suite.enabled
+            || artifact.command !== suite.command || artifact.placement !== suite.placement
+            || artifact.exit_code !== suite.exit_code || artifact.timed_out !== suite.timed_out
+            || !isDeepStrictEqual(artifact.cycle_binding, cycle)) return false;
+    } catch {
+        return false;
+    }
+
+    const timelinePath = joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${taskId}.jsonl`));
+    let authenticated = false;
+    const inspection = inspectTaskEventFile(timelinePath, taskId, { onIntegrityEvent: event => {
+        const details = asPlainRecord(event.details);
+        if (event.event_type === 'FULL_SUITE_VALIDATION_PASSED' && event.actor === 'gate' && event.outcome === 'PASS'
+            && Number(asPlainRecord(event.integrity)?.task_sequence) < invocationSequence
+            && details?.artifact_sha256 === sha256 && normalizeNullablePath(details.artifact_path) === normalizePath(artifactPath)
+            && details.command === suite.command && details.exit_code === 0 && details.timed_out === false
+            && isDeepStrictEqual(details.cycle_binding, cycle)) {
+            authenticated = details.review_reuse_eligible !== false;
+        }
+    } });
+    return authenticated && (inspection.status === 'PASS' || inspection.status === 'PASS_WITH_LEGACY_PREFIX');
+}
+
 /**
  * Accept a rebuilt passing suite only when the gate published it and every declared report matches the reviewed bytes.
  */
@@ -290,17 +341,10 @@ function isEquivalentRebuiltFullSuite(options: {
     if (!authenticated) return false;
 
     try {
-        const snapshotPath = fullSuiteArtifactSnapshotPath(current.artifact_path, previous.artifact_sha256);
-        const snapshot = readValidationFile(repoRoot, normalizePath(path.relative(repoRoot, snapshotPath)));
+        const previousArtifact = readMatchingFullSuiteSnapshot(repoRoot, current.artifact_path, previous.artifact_sha256, previousContext);
+        if (!previousArtifact) return false;
         const currentFile = readValidationFile(repoRoot, normalizePath(path.relative(repoRoot, current.artifact_path)));
-        if (snapshot.identity.sha256 !== previous.artifact_sha256
-            || currentFile.identity.sha256 !== current.artifact_sha256) return false;
-        const previousArtifact = JSON.parse(snapshot.bytes.toString('utf8')) as FullSuiteValidationResult;
-        if (!matchesContextReportEvidence(previousContext, {
-            report_attempts: previousArtifact.report_attempts,
-            task_test_process_evidence: previousArtifact.task_test_process_evidence,
-            task_test_adapter_reports: previousArtifact.task_test_execution_proof
-        })) return false;
+        if (currentFile.identity.sha256 !== current.artifact_sha256) return false;
         const currentArtifact = JSON.parse(currentFile.bytes.toString('utf8')) as FullSuiteValidationResult;
         const before = executedFullSuiteResultIdentity(repoRoot, previousArtifact, reportDeclarations);
         const after = executedFullSuiteResultIdentity(repoRoot, currentArtifact, reportDeclarations);

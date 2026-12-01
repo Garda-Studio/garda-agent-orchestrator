@@ -39,7 +39,8 @@ test('the five T-022-2 audit controls encode scope, changed intent, first review
 
 test('one common review matrix instantiates every row on every stack and all four dependency modes', () => {
     const cells = commonReviewMatrixCells();
-    assert.equal(cells.length, COMMON_REVIEW_MATRIX.length * STACK_MANIFESTS.length * MATRIX_MODES.length);
+    assert.equal(cells.filter(cell => !cell.stackMode).length, COMMON_REVIEW_MATRIX.length * STACK_MANIFESTS.length * MATRIX_MODES.length);
+    assert.equal(cells.filter(cell => cell.stackMode === 'auto').length, 6);
     assert.equal(new Set(cells.map(cell => cell.id)).size, cells.length);
     for (const row of COMMON_REVIEW_MATRIX) for (const mode of MATRIX_MODES) {
         const contracts = STACK_MANIFESTS.map(stack => nativeReviewMatrixScenario(stack, row, mode));

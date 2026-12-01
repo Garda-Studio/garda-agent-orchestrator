@@ -93,7 +93,7 @@ async function run() {
             const { nativeReviewMatrixScenario } = require(path.join(build, 'tests/node/synthetic/engine/review-matrix-native.js'));
             const { STACK_MANIFESTS } = require(path.join(build, 'tests/node/synthetic/engine/walk-stack-fixtures.js'));
             const entry = matrix.COMMON_REVIEW_MATRIX.find(row => row.id === cell.row);
-            const scenario = nativeReviewMatrixScenario(STACK_MANIFESTS.find(stack => stack.id === cell.stack), entry, cell.mode);
+            const scenario = nativeReviewMatrixScenario(STACK_MANIFESTS.find(stack => stack.id === cell.stack), entry, cell.mode, cell.stackMode);
             const judged = { id: result.id, outcome: retained.result.outcome,
                 launches: retained.result.reviews.map(review => review.lane + ':' + review.mode), nativeSteps: retained.result.steps.length,
                 findings: engine.compareWalk(scenario, retained.result).map(finding => finding.id + ': ' + finding.summary) };
@@ -135,7 +135,7 @@ async function run() {
     try {
         for (const cell of selected) {
             const entry = matrix.COMMON_REVIEW_MATRIX.find(row => row.id === cell.row);
-            const scenario = nativeReviewMatrixScenario(STACK_MANIFESTS.find(stack => stack.id === cell.stack), entry, cell.mode);
+            const scenario = nativeReviewMatrixScenario(STACK_MANIFESTS.find(stack => stack.id === cell.stack), entry, cell.mode, cell.stackMode);
             const inspect = scenario.inspectResult;
             scenario.inspectResult = async (repoRoot, result) => {
                 const retain = () => {

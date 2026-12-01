@@ -2,7 +2,8 @@ import * as fs from 'node:fs';
 import type { ReviewRemediationReviewContractValidationAuthority } from '../../../../gates/review-remediation/review-remediation-review-contract';
 import * as path from 'node:path';
 import { findLostReviewGateEvidence, readPreservedReviewContextCopy } from '../../../../gates/review/review-artifact-recovery';
-import { getReviewContextFullSuiteValidationViolations } from '../../../../gates/review-context/review-context-validation-evidence';
+import { hasHistoricalFullSuitePass } from '../../../../gates/review-context/review-context-validation-evidence';
+import { baselineCheckReviewAdmissionViolations } from '../../../../gates/full-suite/baseline-checks';
 import { stringSha256 } from '../../../../gate-runtime/hash';
 
 import { matchAnyRegex } from '../../../../gate-runtime/text-utils';
@@ -466,8 +467,7 @@ export async function tryReuseReviewEvidence(options: {
         const evidence = validation.evidence;
         // A rematerialized receipt still represents the original review. Check the suite that reviewer saw.
         let reviewedContext: Record<string, unknown> | null = null;
-        const currentSuite = currentReviewContext.full_suite_validation;
-        if (isRecord(currentSuite) && currentSuite.required_for_review === true && evidence.expectedContextSha256) {
+        if (evidence.expectedContextSha256) {
             const previousText = options.previousReviewContextText;
             const reviewedText = previousText && stringSha256(previousText) === evidence.expectedContextSha256
                 ? previousText : readPreservedReviewContextCopy({ repoRoot: options.repoRoot, taskId: options.taskId,
@@ -481,11 +481,10 @@ export async function tryReuseReviewEvidence(options: {
             }
         }
         if (hasSuiteReportEvidence(currentReviewContext) || hasSuiteReportEvidence(reviewedContext)) {
-            const violation = getReviewContextFullSuiteValidationViolations({
-                repoRoot: options.repoRoot, taskId: options.taskId, reviewType: options.reviewType,
-                preflightPath: options.preflightPath, preflightSha256: currentPreflightHash,
-                reviewContext: reviewedContext
-            })[0];
+            const violation = baselineCheckReviewAdmissionViolations(options.repoRoot, options.taskId)[0]
+                || (hasHistoricalFullSuitePass(options.repoRoot, options.taskId, reviewedContext,
+                    evidence.historicalReviewerProvenance.task_sequence)
+                    ? null : 'original full-suite snapshot does not prove a valid PASS for this review');
             if (violation) {
                 suiteBindingRejected = true;
                 candidateRejections.push(`${candidate.sourceDescription}: ${violation}`);

@@ -1,5 +1,5 @@
 import type { WalkScenario } from './navigator-walk';
-import { STACK_MANIFESTS } from './walk-stack-fixtures';
+import { STACK_MANIFESTS, type StackMode } from './walk-stack-fixtures';
 
 export const MATRIX_MODES = ['strict_sequential', 'parallel_all', 'test_after_code', 'code_first_optional'] as const;
 export const MATRIX_LANES = ['code', 'db', 'security', 'refactor', 'api', 'performance', 'infra', 'dependency', 'test'] as const;
@@ -100,15 +100,20 @@ export const COMMON_REVIEW_MATRIX: readonly ReviewMatrixRow[] = [
         [], ['test:FULL'], { reportFault: 'unreachable' })
 ];
 
-export function matrixScenarioId(stack: string, rowId: string, mode: MatrixMode): string {
-    return 'review-matrix-' + stack + '--' + rowId + '--' + mode;
+export function matrixScenarioId(stack: string, rowId: string, mode: MatrixMode, stackMode: StackMode = 'generic'): string {
+    return 'review-matrix-' + stack + '--' + rowId + '--' + mode + (stackMode === 'auto' ? '--auto' : '');
 }
-export interface MatrixCell { id: string; stack: string; row: string; mode: MatrixMode }
+export interface MatrixCell { id: string; stack: string; row: string; mode: MatrixMode; stackMode?: StackMode }
 export function commonReviewMatrixCells(): MatrixCell[] {
-    return STACK_MANIFESTS.flatMap(stack => COMMON_REVIEW_MATRIX.flatMap(entry => MATRIX_MODES.map(mode =>
+    const generic = STACK_MANIFESTS.flatMap(stack => COMMON_REVIEW_MATRIX.flatMap(entry => MATRIX_MODES.map(mode =>
         ({ id: matrixScenarioId(stack.id, entry.id, mode), stack: stack.id, row: entry.id, mode }))));
+    const reports = ['spring-maven', 'polyglot-maven-ts'].flatMap(stack =>
+        ['test-small-test', 'audit-s4-structural-test-28', 'passed-delta-then-test'].map((row): MatrixCell => ({
+            id: matrixScenarioId(stack, row, 'strict_sequential', 'auto'), stack, row, mode: 'strict_sequential', stackMode: 'auto'
+        })));
+    return [...generic, ...reports];
 }
-/** Partitions distribute complete cells only. The final reducer still requires the entire Cartesian product. */
+/** Partitions distribute complete cells only. The final reducer still requires the entire inventory. */
 export function selectCommonReviewCells(cells: readonly MatrixCell[], shard: { index: number; total: number },
     partition: { index: number; total: number } = { index: 1, total: 1 }): MatrixCell[] {
     for (const [selection, maximum] of [[shard, 128], [partition, 24]] as const)

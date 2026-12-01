@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { type WalkEdit, type WalkScenario } from './navigator-walk';
 import { MATRIX_LANES, matrixLaunchContract, matrixScenarioId, type MatrixMode, type ReviewMatrixRow } from './common-review-matrix';
 import { stackScenario } from './walk-stack-scenarios';
-import { stackCommand, stackInvocations, type StackManifest } from './walk-stack-fixtures';
+import { stackCommand, stackInvocations, type StackManifest, type StackMode } from './walk-stack-fixtures';
 import { inspectPreservedDeltaAuthority } from './walk-preserved-delta-field-scenarios';
 import { NativeWalkOwner, waitForOwner } from './walk-native-owner';
 
@@ -113,9 +113,15 @@ export async function assertNativeCompletedCommit(root: string, exerciseRecovery
     assert.equal(events.find(event => event.event_type === 'TASK_SOURCE_COMMIT_ACCEPTED')?.details?.commit_sha, head);
 }
 
-export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMatrixRow, mode: MatrixMode): WalkScenario {
+export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMatrixRow, mode: MatrixMode,
+    stackMode: StackMode = 'generic'): WalkScenario {
     const manifest = commonMatrixManifest(input), invocations = stackInvocations(manifest, 3);
-    const base = stackScenario(manifest, 3, 'generic', false, invocations), fixture = base.fixture!;
+    const base = stackScenario(manifest, 3, stackMode, false, invocations), fixture = base.fixture!;
+    if (stackMode === 'auto') {
+        // Model the run timestamp in Surefire/JUnit XML so a repeat run produces fresh evidence.
+        fixture.files['.stand/runner.cjs'] = fixture.files['.stand/runner.cjs'].replace(
+            '<testsuite tests="1"', `<testsuite timestamp="' + new Date().toISOString() + '" tests="1"`);
+    }
     if (manifest.id === 'rust') fixture.files = Object.fromEntries(Object.entries(fixture.files)
         .map(([file, bytes]) => [file.replaceAll('_contract.rs', '_case.rs'), bytes.replaceAll('_contract.rs', '_case.rs')]));
     const suite = manifest.suites[0], comment = suite.comment;
@@ -176,7 +182,7 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
         const at = initial.indexOf(lane);
         return [lane, at > 0 && entry.graph === 'chain' ? [initial[at - 1]] : at > 0 && entry.graph === 'fanout' ? ['code'] : []];
     })) } : undefined;
-    const scenario: WalkScenario = { ...base, id: matrixScenarioId(manifest.id, entry.id, mode), mode,
+    const scenario: WalkScenario = { ...base, id: matrixScenarioId(manifest.id, entry.id, mode, stackMode), mode,
         taskTitle: 'Common review transition: ' + entry.id, taskNotes: 'Acceptance: ' + entry.rule,
         get testSelectionCommand() { return invocations.map(invocation => invocation.command).join(' && '); },
         requiredLanes: entry.required, edits: [...base.edits, ...extraEdits,
@@ -210,6 +216,10 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
         prepare: async (root, steps, run) => {
             await base.prepare?.(root, steps, run);
             const last = steps.at(-1), reviewsRoot = path.join(root, 'garda-agent-orchestrator/runtime/reviews');
+            if (stackMode === 'auto' && last?.gate === 'full-suite-validation' && last.exitCode === 0) {
+                const suiteArtifact = JSON.parse(fs.readFileSync(path.join(reviewsRoot, 'T-WALK-full-suite-validation.json'), 'utf8'));
+                assert.ok(suiteArtifact.task_test_execution_proof?.length, 'The suite must retain adapter report evidence');
+            }
             if (entry.changeIntentAfterSecurityPass && !intentChanged && last?.gate === 'record-review-result' && last.exitCode === 0
                 && last.command?.includes('--review-type "security"')) {
                 const before = JSON.parse(fs.readFileSync(path.join(reviewsRoot, 'T-WALK-preflight.json'), 'utf8'));
