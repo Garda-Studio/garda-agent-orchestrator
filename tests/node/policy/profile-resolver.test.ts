@@ -552,13 +552,14 @@ test('shipped template profiles and review capabilities use profile-driven revie
         infra: 'auto',
         dependency: 'auto'
     });
+    // New projects send MEDIUM findings to follow-ups; the balanced preset itself is unchanged for existing projects.
     assert.deepEqual(profiles.built_in_profiles.balanced.review_finding_policy, {
         schema_version: 1,
-        policy_id: 'balanced',
+        policy_id: 'custom',
         findings: {
             critical: 'fix_now',
             high: 'fix_now',
-            medium: 'fix_now',
+            medium: 'create_follow_up',
             low: 'create_follow_up'
         },
         residual_risk: 'create_follow_up'

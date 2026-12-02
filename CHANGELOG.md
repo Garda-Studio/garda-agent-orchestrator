@@ -2,6 +2,7 @@
 
 ## 1.4.4
 
+- New projects send MEDIUM review findings to follow-up tasks in the `balanced` profile. Existing projects keep their saved policy; use `profile policy apply` to change it, or set `--medium fix_now` to fix MEDIUM findings at once.
 - Task-test selection no longer counts another task the operator closed in `TASK.md` as active while its timeline is still open, matching update discovery.
 - Review remediation preserves eligible reviews for report-writing test suites by verifying the passing suite evidence each original reviewer saw.
 - Recorded out-of-scope test failure follow-ups are created as `⬜ DRAFT`. Garda blocks draft task entry until the operator changes the status to `TODO`.
