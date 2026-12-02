@@ -1529,6 +1529,24 @@ test('current task selection preserves an approved disjoint held owner and binds
     } finally { f.cleanup(); }
 });
 
+test('selection ignores a sibling the operator closed in TASK.md while its timeline stays open', () => {
+    const f = fixture();
+    try {
+        const taskPath = path.join(f.root, 'TASK.md');
+        fs.appendFileSync(taskPath, `| ${HELD_TASK_ID} | TODO | P1 | app | Sibling task | fixture | 2026-10-07 | balanced | fixture |\n`);
+        const sibling = capture(() => runEnterTaskMode({ repoRoot: f.root, taskId: HELD_TASK_ID,
+            entryMode: 'EXPLICIT_TASK_EXECUTION', requestedDepth: '2', taskSummary: 'Sibling task closed by the operator.',
+            plannedChangedFiles: [HELD_SOURCE, HELD_TARGET], allowedActiveTasks: [TASK_ID], operatorConfirmed: 'yes',
+            operatorConfirmedAtUtc: new Date().toISOString() }));
+        assert.equal(sibling.exitCode, 0, sibling.outputLines.join('\n'));
+        assert.throws(() => select(f.root), /selection rejected/i);
+        fs.writeFileSync(taskPath, fs.readFileSync(taskPath, 'utf8').split('\n')
+            .map(line => line.startsWith(`| ${HELD_TASK_ID} |`) ? line.replace(/\| [^|]* \| P1/u, '| 🟩 DONE | P1') : line).join('\n'));
+        const result = select(f.root);
+        assert.ok(result && result.action === 'set' && result.changed);
+    } finally { f.cleanup(); }
+});
+
 test('held-owner selection rejects orphan runtime owners and physical scope overlap before writes', () => {
     for (const mutation of ['orphan', 'overlap'] as const) {
         const f = fixture({ heldOwner: true });

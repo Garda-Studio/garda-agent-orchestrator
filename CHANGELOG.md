@@ -2,6 +2,7 @@
 
 ## 1.4.4
 
+- Task-test selection no longer counts another task the operator closed in `TASK.md` as active while its timeline is still open, matching update discovery.
 - Review remediation preserves eligible reviews for report-writing test suites by verifying the passing suite evidence each original reviewer saw.
 - Recorded out-of-scope test failure follow-ups are created as `⬜ DRAFT`. Garda blocks draft task entry until the operator changes the status to `TODO`.
 - A recorded out-of-scope failure follow-up row is inserted right under its parent task and the parent's existing follow-up rows, not at the end of the queue.

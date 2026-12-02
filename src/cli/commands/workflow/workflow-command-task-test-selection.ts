@@ -9,7 +9,7 @@ import { buildTaskValidationPlan, parseTaskValidationDeclaration, type TaskValid
 import { validationDigest } from '../../../core/project-validation-identity';
 import { joinOrchestratorPath, normalizePath } from '../../../core/orchestrator-paths';
 import { parseCanonicalActiveTaskQueue } from '../../../core/task-md-table';
-import { isTaskQueueActiveStatus, resolveActiveTaskIds } from '../../../core/task-queue/active-task-state';
+import { isTaskQueueActiveStatus, isTaskQueueTerminalStatus, resolveActiveTaskIds } from '../../../core/task-queue/active-task-state';
 import { appendMandatoryTaskEvent, assertValidTaskId, inspectTaskEventFile, readTaskTimelineJsonlEntries, withTaskTimelineReadSnapshot, type TaskTimelineJsonlEntry } from '../../../gate-runtime/task-events';
 import { stringSha256 } from '../../../gate-runtime/hash';
 import { getTaskModeEvidence } from '../../../gates/task-mode/task-mode';
@@ -118,6 +118,10 @@ function readCurrentTask(roots: WorkflowCommandRoots, taskId: string, requireAct
     const activeIds = resolveActiveTaskIds(roots.targetRoot, roots.bundleRoot, [], {
         includeAmbiguousRuntimeTasks: false, includeStaleRuntimeActiveTasks: false
     });
+    // Another task the operator closed in TASK.md is not active, as in update discovery.
+    for (const row of queue.rows) {
+        if (row.taskId !== taskId && isTaskQueueTerminalStatus(row.status)) activeIds.delete(row.taskId);
+    }
     const owners = findOtherActiveImplementationOwners(roots.targetRoot, taskId);
     if (!queue.found || rows.length !== 1 || !isTaskQueueActiveStatus(rows[0].status)
         || !activeIds.has(taskId) || activeIds.size !== owners.length + 1
