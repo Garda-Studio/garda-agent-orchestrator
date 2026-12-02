@@ -136,7 +136,7 @@ test('findings closure rejects foreign citations while permitting its unchanged 
     const template = JSON.parse(buildReviewerFindingsOutputTemplateJson({ taskId, reviewType: 'test',
         reviewContextSha256: hash, treeStateSha256: hash, coverageContract: contract, reviewExecutionContract: execution }));
     const validationEntry = template.coverage_ledger.entries.find((entry: { obligation_id: string }) => entry.obligation_id.startsWith('VALIDATION-'));
-    assert.equal(validationEntry.evidence[0].location, 'RootSuite:<line>');
+    assert.equal(validationEntry.evidence[0].location, '<validation-source>:<line>');
     template.validation_notes[0] = { id: 'N-001', topic: 'complete-scope-sweep', note: 'Inspected exact declared target and assigned source.',
         evidence: [{ location: 'src/domain/catalog.ts:1', observation: 'Assigned source remains bound.' }] };
     template.coverage_ledger.entries = outputFor(contract).coverage_ledger.entries;
