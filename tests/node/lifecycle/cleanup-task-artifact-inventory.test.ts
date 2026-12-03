@@ -110,7 +110,7 @@ describe('task-owned artifact inventory and purge', () => {
                 '| T-GC-ART | DONE | P1 | test | Healthy filename owner | test | 2026-10-02 | strict | |',
                 ''
             ].join('\n'));
-            seedHealthyDoneTaskArtifacts({ bundleRoot: bundle, taskId: 'T-GC-ART', ageDays: 45 });
+            const { reviewPaths } = seedHealthyDoneTaskArtifacts({ bundleRoot: bundle, taskId: 'T-GC-ART', ageDays: 45 });
             const ambiguous = [
                 writeFile(runtime, 'reviews/T-GC-ART-task-plan.json', JSON.stringify({ task_id: 'T-OTHER' })),
                 writeFile(runtime, 'reviews/T-GC-ART-quality-checklist.json', '{invalid-json'),
@@ -146,7 +146,8 @@ describe('task-owned artifact inventory and purge', () => {
             assert.equal(fs.statSync(shared).nlink, 3);
             assert.deepEqual(gc.storagePolicyResult?.removed, []);
             assert.deepEqual(gc.storagePolicyResult?.compressed, []);
-            assert.deepEqual(gc.storagePolicyResult?.preserved.sort(), ambiguous.map((file) => path.basename(file)).sort());
+            const preserved = [...ambiguous, ...reviewPaths].map(file => path.basename(file)).sort();
+            assert.deepEqual(gc.storagePolicyResult?.preserved.sort(), preserved);
 
             const matching = writeFile(runtime, 'reviews/T-GC-VALID-task-plan.json', JSON.stringify({ task_id: 'T-GC-VALID' }));
             const legacy = writeFile(runtime, 'reviews/T-GC-VALID-quality-checklist.json', '{}');
@@ -155,7 +156,7 @@ describe('task-owned artifact inventory and purge', () => {
             const valid = [matching, legacy, matchingMarkdown, legacyMarkdown];
             for (const file of valid) fs.utimesSync(file, aged, aged);
             const stored = applyStoragePolicy(path.join(runtime, 'reviews'), policy, new Set(), runtime);
-            assert.deepEqual(stored.preserved.sort(), ambiguous.map((file) => path.basename(file)).sort());
+            assert.deepEqual(stored.preserved.sort(), preserved);
             assert.deepEqual([...stored.removed, ...stored.compressed].sort(), valid.map((file) => path.basename(file)).sort());
             assert.deepEqual(valid.map((file) => fs.existsSync(file)), Array(4).fill(false));
             assert.deepEqual(valid.map((file) => fs.existsSync(`${file}.gz`)), Array(4).fill(retentionMode === 'full'));
@@ -337,12 +338,13 @@ describe('task-owned artifact inventory and purge', () => {
         assert.equal(fs.statSync(shared).nlink, 2);
     });
 
-    it('inventories compressed historical files, canonical JSON plans and immutable review copies', () => {
+    it('inventories disposable history and keeps compressed final reports', () => {
         const selected = seedReviewArtifacts(SELECTED_TASK);
         const compressed = writeFile(runtime, `reviews/${SELECTED_TASK}-final-user-report.md.gz`, zlib.gzipSync('report\n'));
         const immutable = writeFile(runtime, `reviews/${SELECTED_TASK}-code-artifact-${'a'.repeat(64)}.md`, '# Immutable review\n');
         const inventory = collectTaskRuntimePurgeCandidates(runtime, SELECTED_TASK);
-        assert.deepEqual(inventory.map((item) => item.path).sort(), [...selected, compressed, immutable].sort());
+        assert.deepEqual(inventory.map((item) => item.path).sort(), [...selected.slice(1), immutable].sort());
+        assert.ok(fs.existsSync(compressed));
         assert.ok(inventory.every((item) => item.taskId === SELECTED_TASK));
         assert.ok(inventory.every((item) => item.sizeBytes === fs.statSync(item.path).size));
     });
@@ -469,7 +471,7 @@ describe('task-owned artifact inventory and purge', () => {
         const parent = writeFile(runtime, 'reviews/T-991-1-quality-checklist.json', JSON.stringify({ task_id: 'T-991-1' }));
         const childInventory = collectTaskRuntimePurgeInventory(runtime, new Set(['T-991-1']));
         assert.equal(childInventory.some((item) => item.path === parent), false);
-        assert.equal(childInventory.filter((item) => item.taskId === SELECTED_TASK).length, HISTORICAL_ARTIFACTS.length);
+        assert.equal(childInventory.filter((item) => item.taskId === SELECTED_TASK).length, HISTORICAL_ARTIFACTS.length - 1);
         assert.equal(collectTaskRuntimePurgeInventory(runtime, new Set([SELECTED_TASK])).some((item) => item.taskId === SELECTED_TASK), false);
     });
 
@@ -529,8 +531,8 @@ describe('task-owned artifact inventory and purge', () => {
         const result = runTaskRuntimePurge({ targetRoot: root, bundleRoot: bundle, taskId: SELECTED_TASK, confirm: true });
         assert.equal(result.result, 'SUCCESS');
         assert.deepEqual(result.errors, []);
-        for (const file of [...selected, selectedCompact]) assert.equal(fs.existsSync(file), false, file);
-        for (const file of [...survivors, survivorCompact, memory]) {
+        for (const file of [...selected.slice(1), selectedCompact]) assert.equal(fs.existsSync(file), false, file);
+        for (const file of [selected[0], ...survivors, survivorCompact, memory]) {
             assert.equal(fs.existsSync(file), true, file);
             assert.equal(createHash('sha256').update(fs.readFileSync(file)).digest('hex'), before[path.relative(root, file)]);
         }

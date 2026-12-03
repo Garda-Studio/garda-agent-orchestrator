@@ -402,12 +402,12 @@ export const RUNTIME_CLEANUP_OWNERSHIP_ENTRIES = Object.freeze([
         candidateCategory: 'task-ledger',
         collectorKey: 'task-ledger-files',
         taskLocator: 'Canonical task-id ledger JSON file name.',
-        taskPurgeMode: 'delete-owned-artifacts',
+        taskPurgeMode: 'exclude-from-task-purge',
         retentionMode: 'task-age-or-count',
         sharedSideEffects: [],
         notes: [
             'Task ledgers are lightweight terminal evidence derived for one task.',
-            'If a task is purged, its ledger should disappear with the rest of the task-owned runtime artifacts.'
+            'Retain the ledger during compaction, GC and task purge.'
         ],
         examples: [
             'runtime/task-ledger/<task-id>.json'

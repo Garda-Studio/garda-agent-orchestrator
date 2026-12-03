@@ -187,9 +187,11 @@ function formatFullSuiteEvidenceReference(
 }
 
 function executedFullSuiteResultIdentity(repoRoot: string, artifact: Partial<FullSuiteValidationResult>,
-    declarations: FullSuiteReportDeclarations): unknown {
+    declarations: FullSuiteReportDeclarations, allowProcessOnly = false): unknown {
     const processEvidence = artifact.task_test_process_evidence;
-    const reports = fullSuiteReportIdentity(repoRoot, declarations, { attempts: artifact.report_attempts,
+    const processOnly = allowProcessOnly && !declarations.reportFiles.length && artifact.report_attempts === undefined
+        && artifact.task_test_execution_proof === undefined && !!artifact.task_test_validation_plan && !!processEvidence?.invocations.length;
+    const reports = processOnly ? new Map() : fullSuiteReportIdentity(repoRoot, declarations, { attempts: artifact.report_attempts,
         adapterCaptures: artifact.task_test_execution_proof, process: processEvidence });
     if (reports === null) return null;
     return {
@@ -275,7 +277,7 @@ export function hasHistoricalFullSuitePass(repoRoot: string, taskId: string, rev
 }
 
 /**
- * Accept a rebuilt passing suite only when the gate published it and every declared report matches the reviewed bytes.
+ * Compare authenticated executions. For suites without reports, the recorded review context binds the original process proof.
  */
 function isEquivalentRebuiltFullSuite(options: {
     repoRoot: string;
@@ -315,6 +317,7 @@ function isEquivalentRebuiltFullSuite(options: {
     }
     let latest: Readonly<Record<string, unknown>> | null = null;
     let previousNativeResult = false;
+    let recordedReview: Record<string, unknown> | null = null;
     const inspection = inspectTaskEventFile(timelinePath, taskId, {
         onIntegrityEvent: event => {
             if (/^FULL_SUITE_VALIDATION_(?:PASSED|WARNED|FAILED|SKIPPED)$/u.test(String(event.event_type))) {
@@ -327,6 +330,11 @@ function isEquivalentRebuiltFullSuite(options: {
                 && details.command === previous.command && details.exit_code === 0 && details.timed_out === false
                 && isDeepStrictEqual(details.cycle_binding, previous.cycle_binding)) {
                 previousNativeResult = details.review_reuse_eligible !== false;
+            }
+            if (previousNativeResult && event.event_type === 'REVIEW_RECORDED' && event.actor === 'gate'
+                && details?.review_type === previous.review_type
+                && asPlainRecord(latest?.details)?.artifact_sha256 === previous.artifact_sha256) {
+                recordedReview = event.outcome === 'PASS' ? details : null;
             }
         }
     });
@@ -347,13 +355,28 @@ function isEquivalentRebuiltFullSuite(options: {
     if (!authenticated) return false;
 
     try {
-        const previousArtifact = readMatchingFullSuiteSnapshot(repoRoot, current.artifact_path, previous.artifact_sha256, previousContext);
-        if (!previousArtifact) return false;
         const currentFile = readValidationFile(repoRoot, normalizePath(path.relative(repoRoot, current.artifact_path)));
         if (currentFile.identity.sha256 !== current.artifact_sha256) return false;
         const currentArtifact = JSON.parse(currentFile.bytes.toString('utf8')) as FullSuiteValidationResult;
-        const before = executedFullSuiteResultIdentity(repoRoot, previousArtifact, reportDeclarations);
-        const after = executedFullSuiteResultIdentity(repoRoot, currentArtifact, reportDeclarations);
+        let previousArtifact: Partial<FullSuiteValidationResult> | null;
+        const recorded = recordedReview as Record<string, unknown> | null;
+        const reviewedPath = normalizeNullablePath(recorded?.review_context_path);
+        const processOnly = sameCycle && !reportDeclarations.reportFiles.length && previousContext.report_attempts === undefined
+            && previousContext.task_test_adapter_reports === undefined && !!reviewedPath;
+        if (processOnly) {
+            const reviewed = readValidationFile(repoRoot, normalizePath(path.relative(repoRoot, path.resolve(repoRoot, reviewedPath))));
+            if (reviewed.identity.sha256 !== recorded?.review_context_sha256
+                || !isDeepStrictEqual(JSON.parse(reviewed.bytes.toString('utf8')).full_suite_validation, previousContext)) return false;
+            previousArtifact = {
+                task_test_validation_plan: previousContext.validation_plan as TaskValidationPlan,
+                task_test_process_evidence: previousContext.task_test_process_evidence as TaskValidationProcessEvidence
+            };
+        } else {
+            previousArtifact = readMatchingFullSuiteSnapshot(repoRoot, current.artifact_path, previous.artifact_sha256, previousContext);
+        }
+        if (!previousArtifact) return false;
+        const before = executedFullSuiteResultIdentity(repoRoot, previousArtifact, reportDeclarations, processOnly);
+        const after = executedFullSuiteResultIdentity(repoRoot, currentArtifact, reportDeclarations, processOnly);
         return before !== null && after !== null && isDeepStrictEqual(before, after);
     } catch {
         return false;

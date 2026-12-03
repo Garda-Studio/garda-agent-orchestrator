@@ -8,9 +8,14 @@
     "-task-mode.json",
     "-preflight.json",
     "-compile-gate.json",
+    "-review-gate.json",
     "-completion-gate.json",
     "-rule-pack.json",
-    "-handshake.json"
+    "-handshake.json",
+    "-receipt.json",
+    "-final-closeout.json",
+    "-final-closeout.md",
+    "-final-user-report.md"
   ],
-  "privacy_notice": "Mode 'none' deletes review artifacts after task completion, reducing forensic reproducibility. Mode 'summary' keeps only gate receipts and strips detailed diff/context artifacts. Mode 'full' preserves everything subject to age/count retention."
+  "privacy_notice": "Every cleanup mode keeps gate and review receipts and final reports. The 'none' and 'summary' modes remove eligible disposable review evidence after task completion. The 'full' mode can compress eligible disposable review evidence."
 }

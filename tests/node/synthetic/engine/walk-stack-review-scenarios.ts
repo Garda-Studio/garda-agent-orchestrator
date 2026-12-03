@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { REVIEW_LANES } from '../../../../scripts/node-foundation/synthetic/model';
 import { taskValidationProcessViolations, type TaskValidationPlan, type TaskValidationProcessEvidence } from '../../../../src/core/task-validation-plan';
 import { reviewEconomyBound, SWEEP_EDITS, type EconomyFacts } from './walk-economy';
 import type { WalkResult, WalkScenario, WalkStep } from './navigator-walk';
@@ -67,29 +66,26 @@ export function stackCompactReviewScenario(manifest: StackManifest, family: 'rev
     const lanes = base.expectedModes.map(mode => mode.split(':')[0]);
     const small = stackReviewExpectation(['edit-production'], {}, lanes);
     const large = stackReviewExpectation(['edit-production-large'], {}, lanes);
-    const dependencies = Object.fromEntries(REVIEW_LANES.map(lane => [lane, lane === 'test' ? ['security'] : []]));
-    const lost = stackReviewExpectation(['delete-artifact:' + REVIEWS + 'T-WALK-security-receipt.json'], dependencies, lanes);
+    const suitePath = REVIEWS + 'T-WALK-full-suite-validation.json';
+    const lost = stackReviewExpectation(['delete-artifact:' + suitePath], {}, lanes);
     const reset = stackReviewExpectation(['reset-task'], {}, lanes);
     const largeRepeats = large.modes.slice(lanes.length);
     // The 241-line source edit exceeds the 120-line API-change performance threshold;
     // this is the first performance review, while unchanged API review is reused.
     if (lanes.includes('api')) largeRepeats.splice(largeRepeats.findIndex(mode => mode.startsWith('test:')), 0, 'performance:FULL');
-    // Operator decision (1.4.4): the case also deletes the task test artifact. A rebuilt run without report evidence
-    // has no comparable identity, so the strict reuse check repeats every other passed review once in FULL as well.
-    const lostRepeats = new Map(lost.modes.slice(lanes.length).map(mode => [mode.split(':')[0], mode]));
-    const lostModes = [...lanes.map(lane => lane + ':FULL'), ...lanes.map(lane => lostRepeats.get(lane) ?? lane + ':FULL')];
+    // Operator decision (2026-12-03): losing task-test evidence preserves every passed review.
     const modes = family === 'review-edit' ? [...small.modes, ...largeRepeats]
-        : family === 'lost-evidence' ? lostModes : reset.modes;
+        : family === 'lost-evidence' ? lost.modes : reset.modes;
+    let suiteBeforeLoss: Buffer | undefined;
     const scenario: WalkScenario = { ...base, id: `stack-${manifest.id}-${family}`, ...expectations(modes),
         enforceReviewExpectations: true,
         progressBoundary: () => String(phase),
-        ...(family === 'lost-evidence' ? { dependencyGraph: { preparation_order: [...REVIEW_LANES], dependencies } } : {}),
         disturbanceReason: 'Stack review rules: ' + family,
-        expectedFailingGates: family === 'lost-evidence' ? ['required-reviews-check'] : [],
+        expectedFailingGates: [],
         ...(family === 'reset-and-wrong-gate' ? { injection: { seed: Number(process.env.GARDA_SYNTHETIC_SEED ?? 0x6a726461), baseline: base.id, step: -1,
             gate: 'required-reviews-check', checkpoint: {}, disturbances: [{ kind: 'reset-task' },
                 { kind: 'wrong-gate', gate: 'completion-gate' }] } } : {}),
-        configure: root => { phase = 0; executionFloor = 0; newEntryChecked = false; base.configure?.(root); },
+        configure: root => { phase = 0; executionFloor = 0; newEntryChecked = false; suiteBeforeLoss = undefined; base.configure?.(root); },
         prepare: async (root, steps, run) => {
             await base.prepare?.(root, steps, run);
             if (family === 'reset-and-wrong-gate') {
@@ -105,10 +101,8 @@ export function stackCompactReviewScenario(manifest: StackManifest, family: 'rev
                 const suite = manifest.suites[0];
                 applyStackEdits(root, [{ path: suite.source, append: (suite.comment + ' post-review code change\n').repeat(phase ? 241 : 1) }]);
             } else {
-                // Remove the receipt, not just an optional runner report. Native recovery must mint a fresh review.
-                fs.unlinkSync(path.join(root, REVIEWS, 'T-WALK-security-receipt.json'));
-                // Rebuild task validation as well; every declared technology must execute again.
-                fs.unlinkSync(path.join(root, REVIEWS, 'T-WALK-full-suite-validation.json'));
+                suiteBeforeLoss = fs.readFileSync(path.join(root, suitePath));
+                fs.unlinkSync(path.join(root, suitePath));
             }
             phase++;
         },
@@ -136,8 +130,11 @@ export function stackCompactReviewScenario(manifest: StackManifest, family: 'rev
                 assert.equal(result.events.filter(event => event.type === 'REVIEW_CYCLE_RESTARTED').length, 0, 'Wrong gate adds no review cycle');
             } else {
                 assert.equal(phase, family === 'review-edit' ? 2 : 1, 'Every post-review fault fired');
-                for (const technology of new Set(manifest.technologies.map(tech => tech.id))) {
-                    assert.ok(readStackExecutions(root).slice(executionFloor).some(record => record.purpose === 'own'
+                const executions = readStackExecutions(root).slice(executionFloor);
+                if (suiteBeforeLoss && !executions.length) {
+                    assert.deepEqual(fs.readFileSync(path.join(root, suitePath)), suiteBeforeLoss, 'Restored authenticated validation');
+                } else for (const technology of new Set(manifest.technologies.map(tech => tech.id))) {
+                    assert.ok(executions.some(record => record.purpose === 'own'
                         && record.technology === technology && record.exitCode === 0), 'Rebuilt validation: ' + technology);
                 }
             }

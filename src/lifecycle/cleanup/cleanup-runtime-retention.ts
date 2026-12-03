@@ -28,6 +28,7 @@ import {
 import type { CleanupItem } from './cleanup-types';
 import type { RuntimeCleanupCollectorKey, RuntimeCleanupStandardPaths } from './runtime-cleanup-ownership';
 import { hasConsistentReviewArtifactTaskId } from './cleanup-review-artifact-ownership';
+import { isRetainedReviewArtifact, loadStoragePolicy } from './cleanup-storage-policy';
 
 export interface RuntimeRetentionCandidateSelection {
     previewCandidates: CleanupItem[];
@@ -71,16 +72,9 @@ interface TaskScopedCollectorContext {
 
 type TaskScopedArtifactCollector = (context: TaskScopedCollectorContext) => CleanupItem[];
 
-function isRuntimeRetentionCompactionCandidate(
-    item: CleanupItem,
-    compactableLedgerTaskIds: ReadonlySet<string>
-): boolean {
-    return Boolean(
-        item.taskId
-        && compactableLedgerTaskIds.has(item.taskId)
-        && item.category !== 'task-ledger'
-        && isRuntimeCleanupTaskPurgeDeletionCategory(item.category)
-    );
+function isTaskRuntimeDeletionCandidate(item: CleanupItem, gateReceiptSuffixes: string[]): boolean {
+    return isRuntimeCleanupTaskPurgeDeletionCategory(item.category)
+        && (item.category !== 'reviews' || !isRetainedReviewArtifact(path.basename(item.path), gateReceiptSuffixes));
 }
 
 function parseMarkdownWorkingPlanTaskId(fileName: string): string | null {
@@ -489,8 +483,9 @@ export function collectTaskRuntimePurgeInventory(
     activeTaskIds: ReadonlySet<string> = new Set<string>(),
     taskIdFilter?: ReadonlySet<string>
 ): CleanupItem[] {
+    const { gateReceiptSuffixes } = loadStoragePolicy(path.dirname(runtimeDir));
     return collectTaskScopedArtifactInventory(runtimeDir, activeTaskIds, taskIdFilter)
-        .filter((item) => item.taskId && isRuntimeCleanupTaskPurgeDeletionCategory(item.category))
+        .filter((item) => item.taskId && isTaskRuntimeDeletionCandidate(item, gateReceiptSuffixes))
         .map((item) => ({ ...item, reason: 'task-runtime-purge' }));
 }
 
@@ -657,7 +652,8 @@ export function collectRuntimeRetentionCandidates(
     targetRoot: string,
     bundleRoot: string,
     activeTaskIds: ReadonlySet<string>,
-    options: RuntimeRetentionSelectionOptions = {}
+    options: RuntimeRetentionSelectionOptions = {},
+    gateReceiptSuffixes = loadStoragePolicy(bundleRoot).gateReceiptSuffixes
 ): RuntimeRetentionCandidateSelection {
     const runtimeDir = path.join(bundleRoot, 'runtime');
     const maxEligibleTasks = normalizePositiveIntegerLimit(options.maxEligibleTasks);
@@ -706,7 +702,8 @@ export function collectRuntimeRetentionCandidates(
         selectedTaskIds,
         boundedTaskIds,
         compactionCandidates: previewCandidates
-            .filter((item) => isRuntimeRetentionCompactionCandidate(item, compactableLedgerTaskIds))
+            .filter((item) => item.taskId && compactableLedgerTaskIds.has(item.taskId)
+                && isTaskRuntimeDeletionCandidate(item, gateReceiptSuffixes))
             .map((item) => ({
                 ...item,
                 reason: 'ledger-compaction',

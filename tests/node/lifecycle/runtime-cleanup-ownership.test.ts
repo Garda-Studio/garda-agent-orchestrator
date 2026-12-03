@@ -66,10 +66,10 @@ describe('runtime cleanup ownership contract', () => {
         assert.ok(sharedState.length > 0, 'expected shared or mixed ownership entries');
 
         for (const entry of taskScoped) {
-            assert.notEqual(
-                entry.taskPurgeMode,
-                'exclude-from-task-purge',
-                `task-scoped entry '${entry.id}' must be purgeable`
+            assert.equal(
+                entry.taskPurgeMode === 'exclude-from-task-purge',
+                entry.id === 'task-ledger-files',
+                `task-scoped purge exclusion for '${entry.id}'`
             );
             assert.match(
                 entry.retentionMode,
@@ -125,7 +125,6 @@ describe('runtime cleanup ownership contract', () => {
             'task-events',
             'plans',
             'project-memory',
-            'task-ledger',
             'tmp'
         ]);
         assert.deepEqual(

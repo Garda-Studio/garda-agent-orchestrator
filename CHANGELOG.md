@@ -2,6 +2,8 @@
 
 ## 1.4.4
 
+- Losing the task-test result after reviews restores authenticated evidence when available or reruns the task tests. Equivalent results on unchanged sources preserve passed reviews.
+- Runtime compaction, purge and GC retain review and gate receipts, final closeout and user reports, and the task ledger (T-186).
 - `next-step` at DONE reads the empty planned scope from the verified completion timeline instead of reopening the task-mode artifact, which removes extra Windows ACL probes.
 - Task-test validation and selection refuse out-of-order repeats when the current review cycle is intact.
 - Documentation edits preserve passed reviews when re-executed task validation produces the same results.

@@ -148,6 +148,8 @@ describe('applyStoragePolicy', () => {
     it('mode none removes non-receipt artifacts but preserves gate receipts', () => {
         createArtifact('T-001-task-mode.json');
         createArtifact('T-001-preflight.json');
+        createArtifact('T-001-code-receipt.json');
+        createArtifact('T-001-final-user-report.md');
         createArtifact('T-001-code-review-context.json');
         createArtifact('T-001-scoped.diff');
 
@@ -162,11 +164,13 @@ describe('applyStoragePolicy', () => {
         const result = applyStoragePolicy(reviewsDir, policy, new Set());
         assert.ok(result.preserved.includes('T-001-task-mode.json'));
         assert.ok(result.preserved.includes('T-001-preflight.json'));
+        assert.ok(result.preserved.includes('T-001-code-receipt.json'));
+        assert.ok(result.preserved.includes('T-001-final-user-report.md'));
         assert.ok(result.removed.includes('T-001-code-review-context.json'));
         assert.ok(result.removed.includes('T-001-scoped.diff'), '.diff artifacts should be removed in none mode');
     });
 
-    it('mode none with preserve_gate_receipts=false removes everything', () => {
+    it('mode none with preserve_gate_receipts=false still preserves gate receipts', () => {
         createArtifact('T-002-task-mode.json');
         createArtifact('T-002-code-review-context.json');
 
@@ -179,9 +183,9 @@ describe('applyStoragePolicy', () => {
         };
 
         const result = applyStoragePolicy(reviewsDir, policy, new Set());
-        assert.ok(result.removed.includes('T-002-task-mode.json'));
+        assert.ok(result.preserved.includes('T-002-task-mode.json'));
         assert.ok(result.removed.includes('T-002-code-review-context.json'));
-        assert.equal(result.preserved.length, 0);
+        assert.equal(result.preserved.length, 1);
     });
 
     it('mode summary keeps only gate receipts', () => {
@@ -221,10 +225,10 @@ describe('applyStoragePolicy', () => {
         };
 
         const result = applyStoragePolicy(reviewsDir, policy, new Set());
-        assert.ok(result.compressed.includes('T-004-task-mode.json'));
+        assert.ok(result.preserved.includes('T-004-task-mode.json'));
         assert.ok(result.compressed.includes('T-004-code-review-context.json'));
         assert.ok(result.preserved.includes('T-004-recent.json'));
-        assert.ok(fs.existsSync(path.join(reviewsDir, 'T-004-task-mode.json.gz')));
+        assert.ok(fs.existsSync(path.join(reviewsDir, 'T-004-task-mode.json')));
     });
 
     it('does not apply destructive storage policy through a linked reviews directory outside runtime root', () => {
@@ -382,11 +386,16 @@ describe('runGc with storage policy', () => {
             ageDays: 45
         });
         const activeEventPath = createTaskEventFile(eventsDir, 'T-001');
+        const activeContext = path.join(reviewsDir, 'T-001-code-review-context.json');
+        const inactiveContext = path.join(reviewsDir, 'T-002-code-review-context.json');
+        for (const context of [activeContext, inactiveContext]) fs.writeFileSync(context, '{}');
 
         const past = daysAgo(45);
         for (const entryPath of [
             ...activeReviewPaths,
-            activeEventPath
+            activeEventPath,
+            activeContext,
+            inactiveContext
         ]) {
             fs.utimesSync(entryPath, past, past);
         }
@@ -408,7 +417,10 @@ describe('runGc with storage policy', () => {
         assert.ok(result.storagePolicyResult, 'storage policy should run in confirm mode');
         assert.ok(result.storagePolicyResult!.preserved.includes('T-001-task-mode.json'));
         assert.equal(fs.existsSync(path.join(reviewsDir, 'T-001-task-mode.json')), true, 'active review artifact should survive gc');
-        assert.equal(fs.existsSync(path.join(reviewsDir, 'T-002-task-mode.json')), false, 'inactive review artifact should be removed');
+        assert.ok(compactableDone.reviewPaths.every(file => fs.existsSync(file)));
+        assert.ok(fs.existsSync(compactableDone.ledgerPath));
+        assert.ok(fs.existsSync(activeContext));
+        assert.equal(fs.existsSync(inactiveContext), false);
         assert.equal(fs.existsSync(activeEventPath), true, 'active task timeline should survive gc');
         assert.equal(fs.existsSync(compactableDone.timelinePath), false, 'inactive task timeline should be removed by gc');
     });
@@ -701,6 +713,12 @@ describe('runGc with storage policy', () => {
         seedHealthyDoneTaskArtifacts({ bundleRoot, taskId: 'T-801', ageDays: 45 });
 
         const reviewsDir = path.join(runtimeDir, 'reviews');
+        const aged = daysAgo(45);
+        for (const taskId of ['T-800', 'T-801']) {
+            const file = path.join(reviewsDir, `${taskId}-code-review-context.json`);
+            fs.writeFileSync(file, '{}');
+            fs.utimesSync(file, aged, aged);
+        }
         const result = runGc({
             targetRoot: tmpDir,
             bundleRoot,
@@ -722,9 +740,9 @@ describe('runGc with storage policy', () => {
             result.runtimeRetentionPreview?.tasks.map((task) => `${task.task_id}:${task.eligible_now}`),
             ['T-800:true', 'T-801:true']
         );
-        assert.equal(fs.existsSync(path.join(reviewsDir, 'T-800-task-mode.json')), false);
+        assert.equal(fs.existsSync(path.join(reviewsDir, 'T-800-code-review-context.json')), false);
         assert.equal(
-            fs.existsSync(path.join(reviewsDir, 'T-801-task-mode.json')),
+            fs.existsSync(path.join(reviewsDir, 'T-801-code-review-context.json')),
             true,
             'bounded maintenance must protect eligible healthy DONE tasks outside the selected limit'
         );
@@ -843,11 +861,16 @@ describe('cleanup invalidates reviews index', () => {
         const reviewsDir = path.join(runtimeDir, 'reviews');
         fs.mkdirSync(reviewsDir, { recursive: true });
         for (let i = 1; i <= 5; i++) {
+            const taskId = `T-${String(i).padStart(3, '0')}`;
             seedHealthyDoneTaskArtifacts({
                 bundleRoot,
-                taskId: `T-${String(i).padStart(3, '0')}`,
+                taskId,
                 ageDays: 45
             });
+            const context = path.join(reviewsDir, `${taskId}-code-review-context.json`);
+            fs.writeFileSync(context, '{}');
+            const aged = daysAgo(45);
+            fs.utimesSync(context, aged, aged);
         }
 
         // Create index file

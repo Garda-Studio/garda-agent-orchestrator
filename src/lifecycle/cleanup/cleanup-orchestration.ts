@@ -441,13 +441,19 @@ function runGcUnjournaled(options: GcOptions): GcResult {
         : null;
 
     const runtimeDir = path.join(bundleRoot, 'runtime');
+    const configuredStoragePolicy = loadStoragePolicy(bundleRoot);
+    const storagePolicy = options.storagePolicy ? {
+        ...options.storagePolicy,
+        gateReceiptSuffixes: [...configuredStoragePolicy.gateReceiptSuffixes, ...options.storagePolicy.gateReceiptSuffixes]
+    } : configuredStoragePolicy;
     const now = options.now ?? new Date();
     const activeTaskIds = resolveActiveTaskIds(targetRoot, bundleRoot, options.activeTaskIds);
     const runtimeRetentionCandidates = collectRuntimeRetentionCandidates(
         targetRoot,
         bundleRoot,
         activeTaskIds,
-        buildRuntimeRetentionSelectionOptions(bundleRoot, now, options.runtimeRetentionTaskLimit, options.runtimeRetentionSelection)
+        buildRuntimeRetentionSelectionOptions(bundleRoot, now, options.runtimeRetentionTaskLimit, options.runtimeRetentionSelection),
+        storagePolicy.gateReceiptSuffixes
     );
     const standardCandidates = runtimeRetentionOnly
         ? [...runtimeRetentionCandidates.compactionCandidates]
@@ -508,7 +514,6 @@ function runGcUnjournaled(options: GcOptions): GcResult {
     const shouldApplyStoragePolicy = !filterCategories || filterCategories.has('reviews');
     let storagePolicyResult: GcResult['storagePolicyResult'];
     if (shouldApplyStoragePolicy && confirm) {
-        const storagePolicy = options.storagePolicy ?? loadStoragePolicy(bundleRoot);
         const retentionPolicyConfig = loadRuntimeRetentionPolicy(bundleRoot);
         const protectedReviewTaskIds = new Set(activeTaskIds);
         const forensicCompressionTaskIds = new Set<string>();
@@ -541,7 +546,8 @@ function runGcUnjournaled(options: GcOptions): GcResult {
         const forensicCompressionResult = applyForensicCompressionPolicy(
             path.join(runtimeDir, 'reviews'),
             forensicCompressionTaskIds,
-            runtimeDir
+            runtimeDir,
+            storagePolicy.gateReceiptSuffixes
         );
         const forensicCompressed = new Set(forensicCompressionResult.compressed);
         storagePolicyResult.preserved = storagePolicyResult.preserved.filter((entry) => !forensicCompressed.has(entry));

@@ -1,14 +1,19 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 
 import { writeContainedFile } from '../../../../core/contained-filesystem';
 import { readValidationFile, validationDigest } from '../../../../core/project-validation-identity';
 import { redactSensitiveData } from '../../../../core/redaction';
 import { isPlainRecord } from '../../../../core/records';
 import { LIFECYCLE_EVENT_TYPES } from '../../../../gate-runtime/lifecycle-events';
-import { appendTaskEventAsync, readTaskTimelineJsonlEntries } from '../../../../gate-runtime/task-events';
-import { fullSuiteArtifactSnapshotPath } from '../../../../gates/full-suite/full-suite-report-evidence';
+import { appendTaskEventAsync, inspectTaskEventFile, readTaskTimelineJsonlEntries } from '../../../../gate-runtime/task-events';
+import { fullSuiteArtifactSnapshotPath, inspectFullSuiteReports } from '../../../../gates/full-suite/full-suite-report-evidence';
+import { taskTestProcessEvidenceViolations } from '../../../../gates/full-suite/task-test-execution-proof';
+import { fullSuiteReportIdentity } from '../../../../gates/review-context/full-suite-report-identity';
+import type { FullSuiteValidationCycleBinding, FullSuiteValidationResult } from '../../../../gates/full-suite/full-suite-validation-types';
+import type { loadTaskFullSuiteConfig } from '../../../../gates/full-suite/task-full-suite-config';
 import { fullSuiteFailureExecuted } from '../../../../gates/full-suite/recorded-out-of-scope-failures';
 import * as gateHelpers from '../../../../gates/shared/helpers';
 
@@ -26,6 +31,54 @@ const LATEST_FULL_SUITE_VALIDATION_POINTER_PATH = path.join(
     'metrics',
     'full-suite-validation-latest.json'
 );
+
+/** Restore exact published bytes under the existing suite runner's ownership. */
+export function restoreRetainedFullSuitePass(options: {
+    repoRoot: string;
+    timelinePath: string;
+    taskId: string;
+    artifactPath: string;
+    cycleBinding: FullSuiteValidationCycleBinding;
+    taskConfig: ReturnType<typeof loadTaskFullSuiteConfig>;
+}): FullSuiteValidationResult | null {
+    const { repoRoot, timelinePath, taskId, artifactPath, cycleBinding, taskConfig } = options;
+    const { config, selection } = taskConfig;
+    let pass: Readonly<Record<string, unknown>> | undefined;
+    const inspection = inspectTaskEventFile(timelinePath, taskId, { onIntegrityEvent: event => {
+        if (FULL_SUITE_VALIDATION_EVENT_TYPES.has(String(event.event_type))) {
+            pass = event.event_type === 'FULL_SUITE_VALIDATION_PASSED' && event.actor === 'gate' && event.outcome === 'PASS'
+                && isPlainRecord(event.details) ? event.details : undefined;
+        }
+    } });
+    const details = pass as Readonly<Record<string, unknown>> | undefined;
+    const sha256 = details?.artifact_sha256;
+    if (inspection.status !== 'PASS' || typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(sha256)
+        || details?.review_reuse_eligible === false || details?.command !== config.command
+        || gateHelpers.normalizePath(details?.artifact_path) !== gateHelpers.normalizePath(artifactPath)
+        || !isDeepStrictEqual(details?.cycle_binding, cycleBinding) || gateHelpers.fileSha256(artifactPath) === sha256) return null;
+
+    try {
+        const snapshotPath = fullSuiteArtifactSnapshotPath(artifactPath, sha256);
+        const snapshot = readValidationFile(repoRoot, gateHelpers.normalizePath(path.relative(repoRoot, snapshotPath)));
+        if (snapshot.identity.sha256 !== sha256) return null;
+        const result = JSON.parse(snapshot.bytes.toString('utf8')) as FullSuiteValidationResult;
+        if (result.status !== 'PASSED' || result.enabled !== true || result.command !== config.command
+            || result.placement !== config.placement || result.exit_code !== 0 || result.timed_out !== false
+            || !isDeepStrictEqual(result.cycle_binding, cycleBinding)
+            || taskTestProcessEvidenceViolations(selection.plan, result, selection.legacyPlan).length) return null;
+        const reportFiles = config.report_files ?? [];
+        inspectFullSuiteReports({ repoRoot, taskId, reviewsRoot: path.dirname(artifactPath),
+            artifact: result as unknown as Record<string, unknown>, declarations: reportFiles });
+        if ((reportFiles.length || result.report_attempts !== undefined || result.task_test_execution_proof !== undefined)
+            && fullSuiteReportIdentity(repoRoot, { command: config.command, targets: selection.targets, reportFiles }, {
+                attempts: result.report_attempts, adapterCaptures: result.task_test_execution_proof, process: result.task_test_process_evidence
+            }) === null) return null;
+        writeContainedFile(repoRoot, artifactPath, snapshot.bytes);
+        return result;
+    } catch {
+        return null;
+    }
+}
 
 function resolveFullSuiteValidationEventType(status: FullSuiteLifecycleStatus): string {
     return {

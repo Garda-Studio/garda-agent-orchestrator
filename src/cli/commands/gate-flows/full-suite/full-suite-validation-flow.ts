@@ -49,7 +49,7 @@ import {
 import {
     tryReadRebindableFullSuiteValidationArtifact
 } from './full-suite-validation-cycle-binding';
-import { writeArtifactThenEmitMandatoryFullSuiteEvent } from './full-suite-validation-lifecycle';
+import { restoreRetainedFullSuitePass, writeArtifactThenEmitMandatoryFullSuiteEvent } from './full-suite-validation-lifecycle';
 import {
     normalizeSuccessfulFullSuiteOutputRetention,
     shouldOmitSuccessfulFullSuiteOutput
@@ -197,7 +197,8 @@ async function runSelectedTaskTestValidation(
     const eventsRoot = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events'));
     fs.mkdirSync(reviewsRoot, { recursive: true });
     const artifactPath = path.join(reviewsRoot, `${taskId}-full-suite-validation.json`);
-    const timelineEntries = readTaskTimelineJsonlEntries(path.join(eventsRoot, `${taskId}.jsonl`));
+    const timelinePath = path.join(eventsRoot, `${taskId}.jsonl`);
+    const timelineEntries = readTaskTimelineJsonlEntries(timelinePath);
     const defaultOutputPath = path.join(reviewsRoot, `${taskId}-full-suite-output.log`);
     const retainedFailureOutput = timelineEntries.some(entry => entry.record?.event_type === 'FULL_SUITE_VALIDATION_FAILED'
         && entry.record.outcome === 'FAIL' && entry.record.actor === 'gate' && isPlainRecord(entry.record.details)
@@ -336,8 +337,8 @@ async function runSelectedTaskTestValidation(
         })
         : null;
     // A mutable old artifact cannot promote itself into new authenticated execution authority.
-    const retainedNative = reboundResult ? [...timelineEntries].reverse()
-        .find(entry => /^FULL_SUITE_VALIDATION_(?:PASSED|WARNED|FAILED|SKIPPED)$/u.test(String(entry.record?.event_type)))?.record : null;
+    const retainedNative = [...timelineEntries].reverse()
+        .find(entry => /^FULL_SUITE_VALIDATION_(?:PASSED|WARNED|FAILED|SKIPPED)$/u.test(String(entry.record?.event_type)))?.record;
     const retainedDetails = isPlainRecord(retainedNative?.details) ? retainedNative.details : null;
     if (reboundResult && commandContract && retainedNative?.actor === 'gate'
         && retainedDetails?.artifact_sha256 === gateHelpers.fileSha256(artifactPath)
@@ -530,6 +531,13 @@ async function runSelectedTaskTestValidation(
         cycleBinding
     });
     try {
+        if (retainedNative?.event_type === 'FULL_SUITE_VALIDATION_PASSED') {
+            const restored = restoreRetainedFullSuitePass({ repoRoot, timelinePath, taskId, artifactPath, cycleBinding, taskConfig });
+            if (restored) return {
+                outputText: `${formatFullSuiteValidationResult(restored)}\nRestored authenticated task-test results.\n`,
+                exitCode: 0
+            };
+        }
         if (reusedRun) {
             const scope = validationDigest([cycleBinding.scope_binding, executionPlan]);
             processEvidence = [{ ...reusedRun.process, scope_before: scope, scope_after: scope }];

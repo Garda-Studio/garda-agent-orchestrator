@@ -159,7 +159,10 @@ describe('runCleanup', () => {
             ageDays: 45
         });
         const lowercaseActiveReviewPath = path.join(reviewsDir, 't-001-preflight.json');
+        const activeContext = path.join(reviewsDir, 'T-001-code-review-context.json');
+        const inactiveContext = path.join(reviewsDir, 'T-002-code-review-context.json');
         fs.writeFileSync(lowercaseActiveReviewPath, JSON.stringify({ task_id: 't-001' }), 'utf8');
+        for (const context of [activeContext, inactiveContext]) fs.writeFileSync(context, '{}');
         const activeEventPath = createTaskEventFile(eventsDir, 'T-001');
         const activeCachePath = path.join(eventsDir, 'T-001.completeness.json');
         fs.writeFileSync(activeCachePath, '{}', 'utf8');
@@ -168,6 +171,8 @@ describe('runCleanup', () => {
         for (const entryPath of [
             ...activeReviewPaths,
             lowercaseActiveReviewPath,
+            activeContext,
+            inactiveContext,
             activeEventPath,
             activeCachePath,
         ]) {
@@ -182,14 +187,14 @@ describe('runCleanup', () => {
         });
 
         assert.ok(result.removed.some((item) => item.path.endsWith('T-002.jsonl')));
-        assert.ok(result.removed.some((item) => item.path.endsWith('T-002-task-mode.json')));
-        assert.ok(result.removed.some((item) => item.path.endsWith('T-002-final-closeout.json')));
+        assert.ok(result.removed.some((item) => item.path === inactiveContext));
+        assert.ok(compactableDone.reviewPaths.every(file => fs.existsSync(file)));
         assert.equal(fs.existsSync(activeEventPath), true, 'active task timeline should be preserved');
         assert.equal(fs.existsSync(activeCachePath), true, 'active task completeness cache should be preserved');
         assert.equal(fs.existsSync(path.join(reviewsDir, 'T-001-task-mode.json')), true, 'active task review artifacts should be preserved');
         assert.equal(fs.existsSync(lowercaseActiveReviewPath), true, 'active task lowercase review artifacts should be preserved');
+        assert.ok(fs.existsSync(activeContext));
         assert.equal(fs.existsSync(compactableDone.timelinePath), false, 'eligible DONE task timeline should be compacted');
-        assert.equal(fs.existsSync(path.join(reviewsDir, 'T-002-task-mode.json')), false, 'inactive task review artifacts should be removed');
     });
 
     it('keeps latest runtime-retention tasks by artifact mtime instead of lexical task id order', () => {
@@ -507,9 +512,9 @@ describe('runCleanup', () => {
 
         assert.equal(fs.existsSync(path.join(reviewsDir, 'T-001-task-mode.json')), true, 'runtime-active task review artifacts should survive stale TASK.md state');
         assert.equal(fs.existsSync(activeEventPath), true, 'runtime-active task timeline should survive stale TASK.md state');
-        assert.equal(fs.existsSync(path.join(reviewsDir, 'T-002-task-mode.json')), false, 'terminal runtime task review artifacts should still be eligible for cleanup');
+        assert.ok(compactableDone.reviewPaths.every(file => fs.existsSync(file)));
         assert.equal(fs.existsSync(compactableDone.timelinePath), false, 'terminal runtime task timeline should still be eligible for cleanup');
-        assert.ok(result.removed.some((item) => item.path.endsWith('T-002-task-mode.json')));
+        assert.ok(result.removed.some((item) => item.path === compactableDone.timelinePath));
     });
 
     it('builds a runtime retention preview for eligible cleanup candidates', () => {
@@ -667,9 +672,9 @@ describe('runCleanup', () => {
 
         assert.equal(fs.existsSync(path.join(reviewsDir, 'T-001-task-mode.json')), true, 'fresh lifecycle restart should preserve recovered task artifacts');
         assert.equal(fs.existsSync(restartedEventPath), true, 'fresh lifecycle restart should preserve recovered task timeline');
-        assert.equal(fs.existsSync(path.join(reviewsDir, 'T-002-task-mode.json')), false, 'older terminal task should still be eligible for cleanup');
+        assert.ok(compactableDone.reviewPaths.every(file => fs.existsSync(file)));
         assert.equal(fs.existsSync(compactableDone.timelinePath), false, 'older terminal task timeline should still be eligible for cleanup');
-        assert.ok(result.removed.some((item) => item.path.endsWith('T-002-task-mode.json')));
+        assert.ok(result.removed.some((item) => item.path === compactableDone.timelinePath));
     });
 
     it('does not let stale active TASK.md rows block compaction for verified healthy DONE tasks', () => {
@@ -695,9 +700,9 @@ describe('runCleanup', () => {
             retentionPolicy: { maxAgeDays: 30, maxReviews: 0, maxTaskEvents: 0 }
         });
 
-        assert.equal(fs.existsSync(path.join(reviewsDir, 'T-001-task-mode.json')), false, 'verified healthy DONE evidence should override stale active TASK.md rows');
+        assert.ok(compactableDone.reviewPaths.every(file => fs.existsSync(file)));
         assert.equal(fs.existsSync(compactableDone.timelinePath), false, 'verified healthy DONE timeline should still compact');
-        assert.ok(result.removed.some((item) => item.path.endsWith('T-001-task-mode.json')));
+        assert.ok(result.removed.some((item) => item.path === compactableDone.timelinePath));
     });
 
     it('prunes aggregate log when over maxAggregateLines', () => {

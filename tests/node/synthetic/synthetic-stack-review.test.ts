@@ -130,9 +130,12 @@ test('deep wrong gates cover every legacy gate/checkpoint; policy changes cover 
     const policy = unknown.filter(scenario => scenario.id.startsWith('deep-stack-unknown-quartz-policy-change-'));
     assert.equal(policy.length, 4);
     assert.ok(policy.some(scenario => scenario.injection?.gate === 'record-review-result' && scenario.injection.checkpoint?.lane === 'code'));
+});
+
+test('compact task-test evidence loss expects one review per lane and no failing gates', () => {
     for (const scenario of STACK_COMPACT_REVIEW_SCENARIOS.filter(scenario => scenario.id.endsWith('-lost-evidence'))) {
-        assert.ok(scenario.dependencyGraph!.preparation_order.includes('db'));
-        assert.deepEqual(scenario.dependencyGraph!.dependencies.test, ['security']);
+        assert.ok(Object.values(scenario.expectedReviews).every(count => count === 1), scenario.id);
+        assert.deepEqual(scenario.expectedFailingGates, [], scenario.id);
     }
 });
 

@@ -26,9 +26,14 @@ const DEFAULT_STORAGE_POLICY: ReviewArtifactStoragePolicy = {
         '-task-mode.json',
         '-preflight.json',
         '-compile-gate.json',
+        '-review-gate.json',
         '-completion-gate.json',
         '-rule-pack.json',
-        '-handshake.json'
+        '-handshake.json',
+        '-receipt.json',
+        '-final-closeout.json',
+        '-final-closeout.md',
+        '-final-user-report.md'
     ]
 };
 
@@ -100,6 +105,12 @@ export function isGateReceipt(fileName: string, suffixes: string[]): boolean {
     return suffixes.some((suffix) => fileName.endsWith(suffix));
 }
 
+export function isRetainedReviewArtifact(fileName: string, gateReceiptSuffixes: string[] = []): boolean {
+    const name = fileName.replace(/\.gz$/u, '');
+    return isGateReceipt(name, DEFAULT_STORAGE_POLICY.gateReceiptSuffixes)
+        || isGateReceipt(name, gateReceiptSuffixes);
+}
+
 export function compressFileGzip(filePath: string): string {
     const compressedPath = `${filePath}.gz`;
     const tmpPath = `${compressedPath}.tmp`;
@@ -141,7 +152,8 @@ function buildEmptyStoragePolicyResult(retentionMode: ReviewArtifactRetentionMod
 export function applyForensicCompressionPolicy(
     reviewsDir: string,
     forensicTaskIds: ReadonlySet<string>,
-    runtimeRoot = path.dirname(reviewsDir)
+    runtimeRoot = path.dirname(reviewsDir),
+    gateReceiptSuffixes?: string[]
 ): StoragePolicyResult {
     const result = buildEmptyStoragePolicyResult('full');
     if (forensicTaskIds.size === 0) return result;
@@ -171,6 +183,7 @@ export function applyForensicCompressionPolicy(
             entry.endsWith('.gz')
             || !indexedEntry
             || !isHeavyForensicReviewArtifact(entry, indexedEntry.artifactType)
+            || isRetainedReviewArtifact(entry, gateReceiptSuffixes)
         ) continue;
 
         if (!forensicTaskIds.has(indexedEntry.taskId)) continue;
@@ -275,32 +288,17 @@ export function applyStoragePolicy(
             continue;
         }
 
-        const receipt = isGateReceipt(entry, policy.gateReceiptSuffixes);
-
-        if (policy.retentionMode === 'none') {
-            if (policy.preserveGateReceipts && receipt) {
-                result.preserved.push(entry);
-            } else {
-                try {
-                    fs.unlinkSync(safeFilePath);
-                    result.removed.push(entry);
-                } catch {
-                    result.preserved.push(entry);
-                }
-            }
+        if (isRetainedReviewArtifact(entry, policy.gateReceiptSuffixes)) {
+            result.preserved.push(entry);
             continue;
         }
 
-        if (policy.retentionMode === 'summary') {
-            if (receipt) {
+        if (policy.retentionMode === 'none' || policy.retentionMode === 'summary') {
+            try {
+                fs.unlinkSync(safeFilePath);
+                result.removed.push(entry);
+            } catch {
                 result.preserved.push(entry);
-            } else {
-                try {
-                    fs.unlinkSync(safeFilePath);
-                    result.removed.push(entry);
-                } catch {
-                    result.preserved.push(entry);
-                }
             }
             continue;
         }
