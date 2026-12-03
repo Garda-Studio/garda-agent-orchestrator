@@ -19,14 +19,9 @@
 - Validate edge-case handling remained intact after extraction or renaming.
 - Validate no silent behavior drift in exception handling or transaction flow.
 
-## Checklist Row Template
-```text
-| rule_id | status | evidence |
-|---------|--------|----------|
-| REF-BEHAVIOR-PRESERVATION | PASS | backend/.../OrderService.java:88 |
-```
-
 ## Refactor Rule IDs
+Cite applicable rule IDs in findings.
+
 - `REF-BEHAVIOR-PRESERVATION`
 - `REF-CONTRACT-COMPATIBILITY`
 - `REF-SIMPLICITY`

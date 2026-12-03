@@ -15,14 +15,9 @@
 - Validate migration or release-note evidence for breaking changes.
 - Validate operational impact for transitive upgrades in production paths.
 
-## Checklist Row Template
-```text
-| rule_id | status | evidence |
-|---------|--------|----------|
-| DEP-MAJOR-UPGRADE | PASS | package.json:18 |
-```
-
 ## Dependency Rule IDs
+Cite applicable rule IDs in findings.
+
 - `DEP-MAJOR-UPGRADE`
 - `DEP-LOCKFILE-DETERMINISM`
 - `DEP-SUPPLY-CHAIN-PROVENANCE`

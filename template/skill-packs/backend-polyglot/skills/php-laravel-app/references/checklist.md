@@ -8,8 +8,8 @@
 
 ## HTTP Boundaries & Security
 
-- [ ] Verify middleware ordering in Kernel (or `bootstrap/app.php`): auth, throttle, CORS, and trusted proxies are in the intended groups.
-- [ ] Confirm authorization uses `Policy` or `Gate`; no hand-rolled access checks are scattered through controllers.
+- [ ] Verify auth, throttle, CORS and trusted proxies in `bootstrap/app.php` for the Laravel 11+ streamlined structure, or the existing HTTP kernel in apps that retain it.
+- [ ] Confirm authorization uses policies or gates. Verify policy discovery or explicit `Gate::policy()` registration.
 - [ ] Ensure mass-assignment protection exists: models define `$fillable` or `$guarded`; no raw `$request->all()` into `create()` or `update()`.
 
 ## Data & Queues

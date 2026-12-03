@@ -2,6 +2,17 @@
 
 ## 1.4.4
 
+- Baseline reviewer skills point to the generated handoff for shared review instructions and retain their review lenses and standalone advice.
+- Baseline checklists cite applicable rule IDs in findings and omit PASS/FAIL output examples.
+- Security review covers OWASP Top 10:2025 risks including injection, SSRF, unsafe deserialization, cryptographic failures, misconfiguration, and mishandled exceptions.
+- Next.js guidance covers current App Router caching, Node.js Proxy, async request APIs, runtime configuration, and React Server Components security updates.
+- Prisma review covers v7 configuration, generated client imports, driver adapters, connection pooling, and config-based skill discovery.
+- SvelteKit guidance recognizes Date and other devalue types in server load data and transport hooks for custom types.
+- ASP.NET Core guidance places routing before CORS, authentication, and authorization and clarifies where endpoint rate limiting runs.
+- Angular guidance uses the stable zoneless provider and accounts for the Angular 21 default.
+- Laravel guidance uses the streamlined Laravel 11 middleware and policy setup and accounts for upgraded applications that retain their HTTP kernel.
+- Vue guidance targets Vue 3, Pinia, return-value navigation guards, and Vite environment variable conventions.
+
 - `next-step` at DONE reads the empty planned scope from the verified completion timeline instead of reopening the task-mode artifact, which removes extra Windows ACL probes.
 - Task-test validation and selection refuse out-of-order repeats when the current review cycle is intact.
 - Documentation edits preserve passed reviews when re-executed task validation produces the same results.

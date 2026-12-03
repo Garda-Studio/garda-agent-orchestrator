@@ -8,7 +8,8 @@
 
 ## Pipeline & Contracts
 
-- [ ] Verify middleware pipeline order: exception handler -> HTTPS -> CORS -> auth -> authz -> rate limit -> routing.
+- [ ] Exception handling precedes the middleware it protects. Routing precedes CORS, authentication and authorization, which run before endpoint execution.
+- [ ] Endpoint-specific rate limiting runs after routing and before endpoint execution. Identity-based limiters run after authentication.
 - [ ] Check that `[Authorize]` or `RequireAuthorization()` is applied per endpoint; no resources are left unprotected by accident.
 - [ ] Confirm global exception handling maps errors to status codes without leaking internals.
 

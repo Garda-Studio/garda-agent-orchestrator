@@ -39,7 +39,9 @@
 
 - [ ] `prisma generate` has been run after the latest schema change.
 - [ ] CI pipeline runs `prisma generate` before build and test steps.
-- [ ] No mismatch between `schema.prisma` and the generated client (`@prisma/client` is up to date).
+- [ ] Generated client matches the schema and runtime imports use the configured output path. For v7, verify the `prisma-client` generator and explicit `output`.
+- [ ] Prisma v7 CLI configuration resolves the schema, migrations and datasource through `prisma.config.ts` with environment variables supplied explicitly.
+- [ ] Prisma v7 direct connections use the correct driver adapter. The driver's pool size and timeouts meet workload and deployment requirements.
 - [ ] `prisma db pull` used only for initial import; ongoing changes flow from schema-first migrations.
 
 ## Raw SQL & Escape Hatches

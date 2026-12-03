@@ -38,12 +38,11 @@
 - [ ] `storeToRefs()` is used when destructuring store state.
 - [ ] Derived state is a getter, not duplicated in state.
 - [ ] Async actions handle errors explicitly; failures are not silently swallowed.
-- [ ] Store state is not mutated outside of actions (if `strict` mode is intended).
 
 ## Router
 
 - [ ] Non-critical views use lazy loading: `() => import('...')`.
-- [ ] Navigation guards handle auth, permissions, and redirect logic without heavy sync work.
+- [ ] Navigation guards return the expected allow, cancel or redirect result and keep synchronous work small.
 - [ ] Named routes or typed route objects are preferred over raw path strings.
 - [ ] `<router-link>` is used instead of programmatic `router.push` for static navigation.
 - [ ] Route meta fields are typed and validated in guards.
@@ -73,8 +72,8 @@
 
 ## Build & Environment
 
-- [ ] `vite.config.*` / `vue.config.*` alias resolution and proxy settings are correct.
-- [ ] Environment variables follow `VITE_` (Vite) or `VUE_APP_` (Vue CLI) prefix convention.
+- [ ] Vite alias resolution and proxy settings are correct where Vite is used.
+- [ ] Vite client variables use `VITE_` or the project's configured public prefix.
 - [ ] Secrets and API keys are not exposed via client-prefixed env vars.
 - [ ] `vue-tsc` or `tsc` type-check passes without errors.
 - [ ] Lint and test commands pass before completion.

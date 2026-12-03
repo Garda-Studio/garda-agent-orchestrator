@@ -4,6 +4,7 @@
 
 - [ ] Architecture style identified (standalone / NgModule / hybrid).
 - [ ] `main.ts` bootstrap matches the architecture style (`bootstrapApplication` vs `bootstrapModule`).
+- [ ] Template updates notify Angular in the configured change detection mode. Angular 21+ defaults to zoneless.
 - [ ] Standalone components declare only the imports they actually use—no bulk module imports.
 - [ ] NgModule `declarations`, `imports`, and `exports` are minimal and correctly scoped.
 - [ ] No component is declared in more than one module.

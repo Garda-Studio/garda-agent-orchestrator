@@ -40,15 +40,14 @@ function assertFindingsOnlyInstructions(skillRoot: string) {
     const manifest = readBaselineSkillManifest(skillRoot);
     assert.match(manifest.summary, /findings-only/iu);
     assert.doesNotMatch(manifest.summary, /verdict|pass\/fail/iu);
-    assert.match(instructions, /sole instruction and output-format authority/u);
-    assert.match(instructions, /only permitted write is the exact `ReviewOutputPath`/u);
-    assert.match(instructions, /every coverage-ledger obligation/u);
-    assert.match(instructions, /F-000/u);
+    assert.match(instructions, /^For mandatory reviews, follow the generated reviewer handoff/mu);
+    assert.doesNotMatch(instructions, /^## (?:Generated Findings-Only Handoff|Required Inputs|Scope And Compact Evidence|Evidence And Findings|Exhaustive Review Contract|(?:Focused )?Validation Boundary|Standalone Advice|Review Selection)$/mu);
     assert.match(instructions, /advisory/u);
     assert.doesNotMatch(instructions, /REVIEW PASSED|REVIEW FAILED|## Verdict|## Deferred Findings|Justification:|docs\/reviews\/TEMPLATE\.md|historical audit-only guidance/u);
     assert.doesNotMatch(instructions, /Config source:|exact verdict token|Produce final .*verdict/u);
     for (const reference of manifest.references) {
-        assert.ok(fs.existsSync(path.join(skillRoot, 'references', reference)));
+        const checklist = fs.readFileSync(path.join(skillRoot, 'references', reference), 'utf8');
+        assert.doesNotMatch(checklist, /Checklist Row Template|\|\s*(?:PASS|FAIL|PASS\/FAIL)\s*\|/iu);
     }
 }
 
@@ -79,7 +78,12 @@ function assertGeneratedHandoff(reviewType: string, skillRoot: string, bundleRoo
     });
     assert.equal(handoff.reviewerHandoff.role_prompt.selected_skill.skill_sha256, skillHash);
     assert.match(handoff.rolePromptArtifactText, /generated prompt and output-template artifacts are the sole output-format authority/u);
-    assert.match(handoff.promptTemplateArtifactText, /F-000/u);
+    assert.match(handoff.promptTemplateArtifactText, /Use only this prompt template as instructions/u);
+    assert.match(handoff.rolePromptArtifactText, /inspect only the authenticated scope and write exactly one review JSON object to ReviewOutputPath when writable/u);
+    assert.match(handoff.rolePromptArtifactText, /Never launch a reviewer, subagent, or descendant agent, and never mutate source files, task state, reviewer control evidence/u);
+    assert.match(handoff.rolePromptArtifactText, /Complete every generated coverage ledger obligation with concrete changed-file path:line evidence/u);
+    assert.match(handoff.rolePromptArtifactText, /re-sweep the complete current assigned scope/u);
+    assert.match(handoff.promptTemplateArtifactText, /Use reserved id `F-000` only after a real focused attempt is unavailable or prohibited/u);
     const jsonFormStart = handoff.outputTemplateArtifactText.indexOf('\n{');
     assert.notEqual(jsonFormStart, -1);
     const output = JSON.parse(handoff.outputTemplateArtifactText.slice(jsonFormStart + 1));
@@ -91,7 +95,7 @@ function assertGeneratedHandoff(reviewType: string, skillRoot: string, bundleRoo
     }
 }
 
-for (const reviewType of ['code', 'db']) {
+for (const reviewType of ['code', 'db', 'dependency', 'refactor', 'security', 'test']) {
     test(`${reviewType} reviewer materializes findings-only instructions compatible with its generated handoff`, context => {
         const { bundleRoot, skillRoot } = materializeReviewerSkill(context, reviewType);
         assertFindingsOnlyInstructions(skillRoot);

@@ -24,7 +24,7 @@ metadata:
 ## Core Workflow
 
 1. Identify the hosting model and API style: determine whether the project uses controllers (`[ApiController]`) or minimal APIs (`app.MapGet/MapPost`), and locate the composition root (`Program.cs` or `Startup.cs`).
-2. Respect the middleware pipeline order: exception handler → HTTPS redirection → CORS → authentication → authorization → rate limiting → custom middleware → endpoint routing. Inserting middleware out of order silently breaks auth or error handling.
+2. Verify middleware ordering. A typical explicit pipeline is exception handling → HSTS when applicable → HTTPS redirection → `UseRouting` → CORS → authentication → authorization → endpoint execution. Place endpoint-specific rate limiting after routing and before endpoint execution. Run authentication before limiters that use identity. Place custom middleware according to what it needs to inspect or wrap. See the [ASP.NET Core middleware order](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-10.0#middleware-order).
 3. Register services through DI with correct lifetimes: use `Scoped` for per-request work (DbContext, unit-of-work), `Singleton` for thread-safe caches/options, `Transient` for stateless helpers. Never capture a `Scoped` service inside a `Singleton`.
 4. Validate requests at the entry boundary: use `FluentValidation`, `DataAnnotations`, or minimal-API filters/`IEndpointFilter` before business logic executes. Return `ProblemDetails` (RFC 9457) for all 4xx/5xx responses.
 5. Keep auth and authz boundaries explicit: apply `[Authorize]` or `RequireAuthorization()` per-endpoint, define policies in one place, and never rely on middleware ordering alone to protect resources.
@@ -50,5 +50,5 @@ metadata:
 - Do not discard `CancellationToken` parameters; always forward them to async I/O.
 - Do not return raw exception messages or stack traces to API consumers.
 - Do not use `IServiceProvider.GetService` for runtime resolution when constructor injection is possible.
-- Do not add middleware after `UseRouting`/`UseEndpoints` unless its position is intentional and documented.
+- Place middleware that requires endpoint metadata between routing and endpoint execution.
 - Treat EF Core migrations, middleware reordering, auth policy changes, and NuGet major-version upgrades as high-risk.

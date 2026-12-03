@@ -6,7 +6,7 @@
 - [ ] New routes use the correct router's file conventions (`page.tsx` vs `pages/*.tsx`).
 - [ ] Dynamic segments (`[slug]`, `[...catchAll]`, `[[...optional]]`) are validated and typed.
 - [ ] Parallel routes (`@slot`) and intercepting routes (`(.)`, `(..)`) do not shadow existing routes.
-- [ ] `middleware.ts` matcher config covers intended paths without redirect loops.
+- [ ] Proxy or legacy middleware matcher covers intended paths without redirect loops.
 
 ## Server & Client Components
 
@@ -17,9 +17,10 @@
 
 ## Data Fetching & Caching
 
-- [ ] Every `fetch()` call declares caching intent (`cache`, `no-store`, `next: { revalidate }`) explicitly.
-- [ ] Segment-level configs (`export const dynamic`, `export const revalidate`, `export const fetchCache`) are intentional and non-conflicting.
-- [ ] `revalidatePath` / `revalidateTag` calls in server actions and route handlers invalidate the correct scope.
+- [ ] App Router fetch and route prerendering behavior match the installed Next.js version.
+- [ ] With Cache Components enabled, `"use cache"`, `cacheLife`, `cacheTag` and `Suspense` boundaries match the data's freshness and visibility requirements. Otherwise check the effective fetch and segment settings.
+- [ ] Revalidation targets the correct paths or tags. When a Server Action needs immediate read-your-own-writes, check `updateTag`.
+- [ ] App Router request APIs and request props are accessed asynchronously in Next.js 16.
 - [ ] Pages Router: `getServerSideProps` / `getStaticProps` / `getStaticPaths` return shapes match page props.
 - [ ] `generateStaticParams` covers expected slugs for statically generated dynamic routes.
 
@@ -30,9 +31,10 @@
 - [ ] Route handlers (`route.ts`) return correct status codes and set appropriate headers.
 - [ ] `POST` / `PUT` / `DELETE` handlers confirm CSRF-safe invocation context.
 
-## Middleware
+## Proxy and Middleware
 
-- [ ] Middleware does not perform heavy computation, database calls, or Node-only API usage.
+- [ ] Proxy is lightweight and Node.js-compatible. Existing middleware matches its configured runtime.
+- [ ] Protected server handlers, actions and data access enforce authorization independently.
 - [ ] Redirects and rewrites do not create loops or break existing routes.
 - [ ] Matcher patterns are specific; avoid overly broad `/(.*)`-style matchers.
 
@@ -46,7 +48,7 @@
 
 - [ ] Secrets (API keys, DB URLs, tokens) never use the `NEXT_PUBLIC_` prefix.
 - [ ] Client-needed values use `NEXT_PUBLIC_` and are available at build time.
-- [ ] `env` entries in `next.config.*` do not accidentally expose server-side values.
+- [ ] `env` entries in `next.config.*` contain only public values. Next.js 16 uses environment variables in place of legacy runtime config.
 
 ## Rendering & Deployment
 
@@ -55,3 +57,5 @@
 - [ ] Static exports do not reference APIs that require a running server (`revalidate`, route handlers).
 - [ ] Image domains / `remotePatterns` in `next.config.*` include all referenced external image hosts.
 - [ ] Build produces no unexpected warnings about dynamic usage in static-intended pages.
+- [ ] Bundler configuration matches the selected bundler (Turbopack by default in Next.js 16).
+- [ ] Resolved Next.js and relevant React Server Components packages include applicable security fixes.
