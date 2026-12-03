@@ -32,17 +32,29 @@ it('previews one exact child without mutation or claiming full erasure authority
     fs.mkdirSync(reviews, { recursive: true });
     const payload = '# T-901-1 report\n';
     fs.writeFileSync(path.join(reviews, 'T-901-1-final-user-report.md'), payload);
+    const receipt = '{"task_id":"T-901-1"}';
+    const ledger = '{"task_id":"T-901-1","queue_status":"DONE"}';
+    artifact(root, 'reviews/T-901-1-compile-gate.json', receipt);
+    artifact(root, 'task-ledger/T-901-1.json', ledger);
+    const before = treeSnapshot(root);
     assert.equal(typeof api.previewTaskErasure, 'function', 'exact task-erasure preview backend must be exported');
     const result = api.previewTaskErasure!({ targetRoot: root, taskIds: ['T-901-1'] });
     assert.equal(result.status, 'READY');
     assert.deepEqual(result.task_ids, ['T-901-1']);
-    assert.equal(result.file_count, 1);
-    assert.equal(result.total_bytes, Buffer.byteLength(payload));
+    assert.deepEqual(result.items.map(item => item.path), [
+        'garda-agent-orchestrator/runtime/reviews/T-901-1-compile-gate.json',
+        'garda-agent-orchestrator/runtime/reviews/T-901-1-final-user-report.md',
+        'garda-agent-orchestrator/runtime/task-ledger/T-901-1.json'
+    ]);
+    assert.ok(result.items.every(item => item.task_id === 'T-901-1'));
+    assert.equal(result.file_count, 3);
+    assert.equal(result.total_bytes, Buffer.byteLength(payload + receipt + ledger));
     assert.equal(result.mutation_authorized, false);
     assert.equal(result.full_erasure_complete, false);
     assert.ok(result.domain.excluded_local_domains.includes('internal-recovery-copies'));
     assert.equal(fs.readFileSync(path.join(root, 'TASK.md'), 'utf8'), queue);
     assert.equal(fs.readFileSync(path.join(reviews, 'T-901-1-final-user-report.md'), 'utf8'), payload);
+    assert.equal(treeSnapshot(root), before);
 });
 
 function fixture(t: TestContext, rows = [{ taskId: 'T-901', status: 'DONE', notes: '' }]): string {

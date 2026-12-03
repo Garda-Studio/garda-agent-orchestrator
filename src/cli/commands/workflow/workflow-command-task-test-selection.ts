@@ -320,6 +320,11 @@ function unresolvedOutOfScopeCommand(roots: WorkflowCommandRoots, taskId: string
     return blocked && recorded.some(record => record.failure_event_sha256 === blockedEvent) ? null : blocked;
 }
 
+/** Load the replay guard for selection and bind its edge before code identity capture. */
+export function loadTaskTestSelectionReplayGuard(): typeof import('../gate-flows/support/out-of-order-gate-guard') {
+    return require('../gate-flows/support/out-of-order-gate-guard');
+}
+
 export function resolveTaskTestSelectionAuthority(
     options: ParsedOptionsRecord, roots: WorkflowCommandRoots,
     current: WorkflowFileConfigData, next: WorkflowFileConfigData, requestedFields: readonly string[]
@@ -345,7 +350,7 @@ export function resolveTaskTestSelectionAuthority(
     }
     const taskId = assertValidTaskId(options.taskId);
     // Selection readers are used by navigation and terminal rendering; only the selector needs the replay guard.
-    const { readOutOfOrderTaskTestRefusal } = require('../gate-flows/support/out-of-order-gate-guard') as typeof import('../gate-flows/support/out-of-order-gate-guard');
+    const { readOutOfOrderTaskTestRefusal } = loadTaskTestSelectionReplayGuard();
     const refusal = readOutOfOrderTaskTestRefusal(root, taskId, 'task-test-selection');
     if (refusal) fail(refusal);
     let declaration: TaskValidationDeclaration = {};

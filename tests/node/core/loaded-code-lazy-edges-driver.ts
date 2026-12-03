@@ -63,8 +63,8 @@ const ownerFile = path.join(runtimeRoot, owner[0] + '.js');
 const resolve = createRequire(ownerFile);
 const roots = arrays[0].map(id => resolve.resolve(id));
 for (const root of roots) require(root);
-function closure(): Map<string, NodeModule> {
-    const found = new Map<string, NodeModule>(), pending = [...roots];
+function closure(rootFiles: readonly string[] = roots): Map<string, NodeModule> {
+    const found = new Map<string, NodeModule>(), pending = [...rootFiles];
     while (pending.length) {
         const file = pending.pop()!; if (found.has(file)) continue;
         const module = require.cache[file]; assert.ok(module); found.set(file, module);
@@ -74,10 +74,14 @@ function closure(): Map<string, NodeModule> {
 }
 // Preserve the existing preparation baseline, including its intentional SQLite closure.
 prepareClosedObservationPlanModules(); prepareRuntimeMutationGenerationCode(); prepareTaskEventSummaryCode();
-const before = [...closure().keys()].sort();
+// Load the replay guard from this test so its navigator dependencies are in the expected
+// closure without establishing the application edge that preparation must provide.
+const replayGuard = require.resolve('../../../src/cli/commands/gate-flows/support/out-of-order-gate-guard');
+require(replayGuard);
+const expected = [...closure([...roots, replayGuard]).keys()].sort();
 prepareLoadedCodeLazyEdges();
 const modules = closure();
-assert.deepEqual([...modules.keys()].sort(), before, 'Pins may add edges, never new closure modules');
+assert.deepEqual([...modules.keys()].sort(), expected, 'Pins may add edges and the fixed replay guard closure only');
 const missing: string[] = [];
 let checked = 0;
 for (const [file, module] of modules) {

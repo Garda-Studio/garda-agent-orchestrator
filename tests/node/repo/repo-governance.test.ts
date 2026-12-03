@@ -42,6 +42,7 @@ test('reviewer skills keep generated handoffs reviewer-only', () => {
         'template/skills/dependency-review/SKILL.md',
         'template/skills/refactor-review/SKILL.md',
         'template/skills/security-review/SKILL.md',
+        'template/skills/test-review/SKILL.md',
         'template/skill-packs/devops-k8s/skills/devops-k8s/SKILL.md',
         'template/skill-packs/quality-architecture/skills/api-contract-review/SKILL.md',
         'template/skill-packs/quality-architecture/skills/performance-review/SKILL.md',
@@ -548,7 +549,6 @@ test('reviewer session contract stays synced across rule-pack guidance files', (
 });
 
 const GENERATED_HANDOFF_AUTHORITY_SNIPPETS = [
-    '## Generated Findings-Only Handoff',
     'sole instruction and output-format authority',
     'Never modify source files, control artifacts, or task state',
     'never launch another agent',
@@ -559,6 +559,8 @@ const GENERATED_HANDOFF_AUTHORITY_SNIPPETS = [
 ] as const;
 
 function assertGeneratedHandoffAuthority(content: string, label: string): void {
+    const handoff = /^(?:## Generated Findings-Only Handoff$|For mandatory reviews, follow the generated reviewer handoff\b)/mu.exec(content);
+    assert.ok(handoff, `${label} must introduce the generated findings-only handoff`);
     for (const snippet of GENERATED_HANDOFF_AUTHORITY_SNIPPETS) {
         const sentenceCaseSnippet = snippet.replace(/^do\b/u, 'Do');
         assert.ok(content.includes(snippet) || content.includes(sentenceCaseSnippet),
@@ -571,7 +573,7 @@ function assertGeneratedHandoffAuthority(content: string, label: string): void {
         );
     }
     assert.ok(
-        content.indexOf('## Generated Findings-Only Handoff') < content.indexOf('## Core Workflow')
+        handoff.index < content.indexOf('## Core Workflow')
             || !content.includes('## Core Workflow'),
         `${label} must establish the generated contract before workflow guidance`
     );
@@ -584,6 +586,7 @@ test('reviewer skill templates make generated findings-only handoff authoritativ
         'template/skills/security-review/SKILL.md',
         'template/skills/refactor-review/SKILL.md',
         'template/skills/dependency-review/SKILL.md',
+        'template/skills/test-review/SKILL.md',
         'template/skill-packs/quality-architecture/skills/api-contract-review/SKILL.md',
         'template/skill-packs/quality-architecture/skills/testing-strategy/SKILL.md',
         'template/skill-packs/quality-architecture/skills/performance-review/SKILL.md',
@@ -606,6 +609,9 @@ test('generated handoff governance accepts sentence case without obsolete recipe
     const content = readRepoFile('template/skills/code-review/SKILL.md');
     assert.doesNotMatch(content, /historical audit-only guidance and never applies to generated or other new review cycles/iu);
     assertGeneratedHandoffAuthority(content, 'current code-review');
+    assert.throws(() => assertGeneratedHandoffAuthority(
+        content.replace('For mandatory reviews, follow the generated reviewer handoff', ''), 'missing handoff pointer'
+    ), /must introduce the generated findings-only handoff/u);
     const lowerCaseDirective = content.replace('Do not add verdict,', 'do not add verdict,');
     assert.notEqual(lowerCaseDirective, content);
     assertGeneratedHandoffAuthority(lowerCaseDirective, 'lower-case directive');

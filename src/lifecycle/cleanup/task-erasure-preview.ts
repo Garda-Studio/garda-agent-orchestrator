@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { buildExactTaskIdReferencePattern, parseTaskIdJsonlFileName } from '../../core/task-ids';
 import { isTaskQueueActiveStatus, isTaskQueueTerminalStatus } from '../../core/task-queue/active-task-state';
 import { inspectTaskEventFile, readTaskTimelineFileSnapshot, withTaskTimelineReadSnapshot } from '../../gate-runtime/task-events';
-import { collectTaskRuntimePurgeInventory } from './cleanup-runtime-retention';
+import { collectTaskScopedArtifactInventory } from './cleanup-runtime-retention';
 import { previewRetiredWipCleanup, type RetiredWipCleanupPreview } from './cleanup-wip-preview';
 import { WIP_CLEANUP_LIMITS, wipCleanupSha256 } from './cleanup-wip-ownership';
 import { listRuntimeCleanupSideEffectActionsForRemovedCategories } from './runtime-cleanup-ownership';
@@ -93,7 +93,7 @@ function readWip(snapshot: TaskErasureReadSnapshot, runtime: string, taskIds: st
 }
 
 function inventory(snapshot: TaskErasureReadSnapshot, runtime: string, taskIds: string[], queueIds: string[], blockers: TaskErasureBlocker[]): TaskErasureFilePreview[] {
-    const candidates = collectTaskRuntimePurgeInventory(runtime, new Set(), new Set(taskIds));
+    const candidates = collectTaskScopedArtifactInventory(runtime, new Set(), new Set(taskIds));
     const owners = new Map<string, { taskId: string; category: string }>();
     const ownedUnits: string[] = [], longestQueueIds = [...queueIds].sort((a, b) => b.length - a.length);
     for (const candidate of candidates) {
@@ -118,7 +118,7 @@ function inventory(snapshot: TaskErasureReadSnapshot, runtime: string, taskIds: 
         if (!covered && (namedOwner && taskIds.includes(namedOwner)
             || taskIds.some(id => buildExactTaskIdReferencePattern(id).test(rel)))) {
             blockers.push({ code: 'UNRESOLVED_ARTIFACT', task_id: null,
-                detail: `Selected-task trace is outside the current purge ownership contract: ${relative(snapshot.root, file)}. Preserve it for an explicit owner.` });
+                detail: `Selected-task trace is outside the registered task ownership contract: ${relative(snapshot.root, file)}. Preserve it for an explicit owner.` });
         }
     }
     return [...owners.entries()].sort(([a], [b]) => a.localeCompare(b, 'en')).map(([file, owner]) => {

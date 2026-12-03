@@ -17,7 +17,9 @@ metadata:
 
 Use this skill to inspect concrete security changes for exploitability, authorization integrity and sensitive-data exposure.
 
-For mandatory reviews, follow the generated reviewer handoff for scope, evidence, validation and findings-only output.
+For mandatory reviews, follow the generated reviewer handoff (role-prompt, prompt-template, reviewer-prompt, output-template, and evidence-manifest) as the sole instruction and output-format authority. Never modify source files, control artifacts, or task state, and never launch another agent. The only permitted write is the exact `ReviewOutputPath`.
+
+Return exactly one findings-only JSON object using the generated template and complete every coverage-ledger obligation. Do not add verdict, pass/fail, status, downstream disposition, or remediation fields.
 
 Use the supplied rule snapshot and scope metadata. Do not independently load task-lifecycle rules, task state, commands or token-economy configuration. Keep observations concise and within any output budget supplied in the handoff.
 

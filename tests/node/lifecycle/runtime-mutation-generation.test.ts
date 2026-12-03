@@ -325,7 +325,7 @@ const NON_CANONICAL_MUTATION_CAPABILITIES = Object.freeze({
         boundary: 'read-only transitive bounded recovery snapshot reads; mutation entrypoints are classified separately'
     },
     'src/lifecycle/cleanup/task-erasure-preview.ts': {
-        sourceMarker: 'collectTaskRuntimePurgeInventory(',
+        sourceMarker: 'collectTaskScopedArtifactInventory(',
         boundary: 'read-only transitive task-erasure inventory preview without mutation; mutation entrypoints are classified separately'
     },
     'src/lifecycle/rollback/rollback-destination-scope.ts': {
@@ -510,7 +510,7 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // still delegate to task-events-io.ts. Cleanup changes only the retention policy and candidate
 // selection for existing journaled removal and compression paths. The seal covers
 // 126 bounded files, 63 mutation candidates and 36 journal edges.
-const BOUNDED_MUTATION_SURFACE_SHA256 = '37d6e7f132a4a42299d8dbc297660632aaa91f0c5bc9a3c72017dc6251f1dbef';
+const BOUNDED_MUTATION_SURFACE_SHA256 = 'c1877722f8df55e30e6ae0af70636e07ede0933b22c06889070df93191799dd0';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',

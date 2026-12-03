@@ -187,11 +187,13 @@ function createHealthyDoneRetentionCandidate(
     bundleRoot: string,
     taskId: string,
     artifactTime: Date = new Date('2026-01-01T00:00:00.000Z')
-): { finalCloseoutPath: string; timelinePath: string } {
+): { finalCloseoutPath: string; reviewContextPath: string; timelinePath: string } {
     const reviewsDir = path.join(bundleRoot, 'runtime', 'reviews');
     fs.mkdirSync(reviewsDir, { recursive: true });
     const finalCloseoutPath = path.join(reviewsDir, `${taskId}-final-closeout.json`);
     fs.writeFileSync(finalCloseoutPath, JSON.stringify({ task_id: taskId, status: 'READY' }), 'utf8');
+    const reviewContextPath = path.join(reviewsDir, `${taskId}-code-review-context.json`);
+    fs.writeFileSync(reviewContextPath, JSON.stringify({ task_id: taskId }), 'utf8');
 
     appendTaskEvent(bundleRoot, taskId, 'TASK_MODE_ENTERED', 'PASS', 'Task mode entered.', {}, { passThru: true });
     appendTaskEvent(bundleRoot, taskId, 'STATUS_CHANGED', 'PASS', 'Task status changed.', {
@@ -204,10 +206,10 @@ function createHealthyDoneRetentionCandidate(
 
     const timelinePath = path.join(bundleRoot, 'runtime', 'task-events', `${taskId}.jsonl`);
     const ledgerPath = path.join(bundleRoot, 'runtime', 'task-ledger', `${taskId}.json`);
-    for (const candidatePath of [finalCloseoutPath, timelinePath, ledgerPath]) {
+    for (const candidatePath of [finalCloseoutPath, reviewContextPath, timelinePath, ledgerPath]) {
         fs.utimesSync(candidatePath, artifactTime, artifactTime);
     }
-    return { finalCloseoutPath, timelinePath };
+    return { finalCloseoutPath, reviewContextPath, timelinePath };
 }
 
 describe('daily retention maintenance', () => {
@@ -414,7 +416,8 @@ describe('daily retention maintenance', () => {
                 });
                 assert.equal(result.status, preview ? 'DRY_RUN' : 'SUCCESS');
                 assert.equal(result.dry_run, preview);
-                assert.equal(fs.existsSync(candidate.finalCloseoutPath), preview);
+                assert.equal(fs.existsSync(candidate.reviewContextPath), preview);
+                assert.equal(fs.existsSync(candidate.finalCloseoutPath), true);
                 assert.equal(fs.existsSync(path.join(workspace.bundleRoot, 'runtime/task-ledger/T-700.json')), true);
                 assert.equal(fs.existsSync(unrelatedScratch), true, 'daily cleanup remains retention-only');
             } finally {
@@ -786,10 +789,13 @@ describe('daily retention maintenance', () => {
             assert.equal(result.gc_result?.selected_task_limit, 1);
             assert.equal(result.gc_result?.eligible_now_count, 2);
             assert.ok((result.gc_result?.removed_count ?? 0) > 0);
-            assert.equal(fs.existsSync(selectedCandidate.finalCloseoutPath), false,
+            assert.equal(fs.existsSync(selectedCandidate.reviewContextPath), false,
                 'selected daily retention task should compact heavy review evidence');
-            assert.equal(fs.existsSync(deferredCandidate.finalCloseoutPath), true,
+            assert.equal(fs.existsSync(selectedCandidate.finalCloseoutPath), true,
+                'selected daily retention task must keep the final closeout');
+            assert.equal(fs.existsSync(deferredCandidate.reviewContextPath), true,
                 'task outside max_tasks_per_run window must remain untouched for a later pass');
+            assert.equal(fs.existsSync(deferredCandidate.finalCloseoutPath), true);
             assert.equal(fs.existsSync(deferredCandidate.timelinePath), true,
                 'daily maintenance must not compact task-event evidence outside the selected task set');
         } finally {

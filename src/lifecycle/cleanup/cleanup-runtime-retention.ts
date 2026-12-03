@@ -458,7 +458,7 @@ const TASK_SCOPED_ARTIFACT_COLLECTORS = Object.freeze({
         collectTaskTmpArtifactsInventory(standardPaths.tmpDir, activeTaskIds, taskIdFilter)
 } satisfies Record<RuntimeCleanupCollectorKey, TaskScopedArtifactCollector>);
 
-function collectTaskScopedArtifactInventory(
+export function collectTaskScopedArtifactInventory(
     runtimeDir: string,
     activeTaskIds: ReadonlySet<string>,
     taskIdFilter?: ReadonlySet<string>
