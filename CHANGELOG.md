@@ -2,6 +2,11 @@
 
 ## 1.4.4
 
+- Task-test validation and selection refuse out-of-order repeats when the current review cycle is intact.
+- Documentation edits preserve passed reviews when re-executed task validation produces the same results.
+- Test file names alone no longer change security review requirements or reopen domain reviewers after a test-only fix.
+- Jest snapshots in test scope follow the shared test support review rules.
+
 - A profile without its own follow-up task setting now creates review follow-up tasks with the `balanced` profile instead of one level lighter, so a follow-up that needs a security review is not lowered to `fast`.
 - New projects send MEDIUM review findings to follow-up tasks in the `balanced` profile. Existing projects keep their saved policy; use `profile policy apply` to change it, or set `--medium fix_now` to fix MEDIUM findings at once.
 - Task-test selection no longer counts another task the operator closed in `TASK.md` as active while its timeline is still open, matching update discovery.

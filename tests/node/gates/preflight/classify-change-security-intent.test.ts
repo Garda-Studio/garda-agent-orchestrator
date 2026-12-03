@@ -32,6 +32,16 @@ function classifyRuntimeIntent(
 }
 
 describe('security review task-intent classification', () => {
+    it('does not let a security-named test change the task security requirement', () => {
+        const source = 'src/workflow/recovery.ts';
+        const test = 'tests/security/guard.test.ts';
+        const classify = (files: string[]) => classifyRuntimeIntent('Handle an empty result', defaultCapabilities, files);
+        assert.equal(classify([source, test]).scope_review_requirements?.security, false);
+        assert.equal(classify([source, test]).required_reviews.security, false);
+        assert.equal(classify([test]).scope_review_requirements?.security, false);
+        assert.equal(classify([source, 'src/security/guard.ts', test]).scope_review_requirements?.security, true);
+    });
+
     it('keeps explicit security review intent on unfamiliar source outside runtime roots', () => {
         const result = classifyRuntimeIntent(
             'Require security review for trust boundary validation',

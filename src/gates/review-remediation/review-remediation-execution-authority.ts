@@ -382,6 +382,25 @@ function readAuthenticatedRestartLane(options: {
     };
 }
 
+export function isDocumentFixPreservingReview(options: {
+    reviewsRoot: string; taskId: string; reviewType: string; preflightSha256: string; reviewTreeSha256: string;
+}): boolean {
+    const timeline = path.resolve(options.reviewsRoot, '../task-events', options.taskId + '.jsonl');
+    let restart: AuthenticatedRestartLane | null = null;
+    const inspection = inspectTaskEventFile(timeline, options.taskId, { onIntegrityEvent: event => {
+        if (RESTART_CHAIN_BOUNDARY_EVENT_TYPES.has(String(event.event_type))) restart = null;
+        if (event.event_type === 'REVIEW_CYCLE_RESTARTED') {
+            restart = readAuthenticatedRestartLane({ ...options, event, index: taskEventSequence(event) });
+        }
+    } });
+    const retained = restart as AuthenticatedRestartLane | null;
+    if (!inspection.status.startsWith('PASS') || retained?.classification.source !== 'delta'
+        || !retained.classification.delta.documents_only) return false;
+    return resolveFixPreservedTreeStateSha256s({ ...options,
+        authoritativeDecision: retained.decision as unknown as ReviewRemediationReviewContractValidationAuthority['authoritativeDecision'],
+        authoritativeClassification: retained.classification }).includes(options.reviewTreeSha256);
+}
+
 function isEvidenceOnlyClassification(classification: ReviewRemediationDecisionClassification): boolean {
     return classification.source === 'runtime_fix' && isPlainRecord(classification.classification)
         && classification.classification.category === 'review_evidence_only';

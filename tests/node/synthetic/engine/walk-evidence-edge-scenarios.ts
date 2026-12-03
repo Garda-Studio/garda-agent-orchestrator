@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { runGit } from '../../cli/commands/gate-test-helpers';
@@ -25,13 +26,13 @@ const RECIPE_FIXTURE = { ...RECIPE_BASE,
         negative_paths: [{ kind: 'replaced', scenario: 'status', expected_behavior: 'Preserve the ready status.',
             evidence_files: ['tests/app.test.ts#status'] }] }] };
 
-function configureDeclaredRecipe(root: string): void {
+function configureDeclaredRecipe(root: string, resultFormat: 'opaque' | 'tap' = 'opaque', maxAttempts = 1): void {
     const declaration = { schema_version: 1, recipes: [{ id: 'stand-status', purpose: 'test', executable: process.execPath,
         argv: ['--test', '--test-reporter=tap', 'tests/app.test.ts'], cwd: '.', environment: {},
         inputs: [{ path: 'tests/app.test.ts', role: 'test' }],
         targets: [{ id: 'status', source: 'tests/app.test.ts', selector: 'status' }],
         // The declared opaque path requires the modeled reviewer to resolve the actual selected case.
-        required_capabilities: [], result_format: 'opaque', timeout_ms: 5000, max_attempts: 1,
+        required_capabilities: [], result_format: resultFormat, timeout_ms: 5000, max_attempts: maxAttempts,
         max_output_bytes: 32768, max_input_bytes: 65536 }] };
     fs.writeFileSync(path.join(root, 'recipes.json'), JSON.stringify(declaration));
     if (runGit(root, ['add', 'recipes.json']).status !== 0
@@ -78,6 +79,29 @@ export const EVIDENCE_EDGE_WALK_SCENARIOS: readonly WalkScenario[] = [
             if (last?.gate === 'run-intermediate-command' && last.command?.includes('--recipe-id')
                 && (last.exitCode !== 0 || !/PROJECT_VALIDATION_PROCESS_PASSED[\s\S]*ResultStatus: UNRESOLVED[\s\S]*ExitCode: 0/u.test(last.output || '')))
                 throw new Error('Opaque recipe execution must pass while independent case semantics remain unresolved.');
+        }
+    },
+    {
+        ...CLEAN, id: 'coverage-declared-recipe-docs-after-pass',
+        configure: root => configureDeclaredRecipe(root, 'tap', 2),
+        fixture: RECIPE_FIXTURE, selectionTargets: ['tests/app.test.ts'],
+        edits: [...CLEAN.edits, { path: 'docs/guide.md', append: 'Status workflow notes.\n' }],
+        expectedGates: ['run-intermediate-command'], enforceReviewExpectations: true,
+        disturbanceReason: 'Documentation changes after both reviewers pass with declared TAP validation.',
+        prepare: async (root, steps) => {
+            if (!steps.length) handleSet({ targetRoot: root, projectValidationContract: 'recipes.json',
+                operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString(), json: true });
+            const last = steps.at(-1);
+            if (last?.gate === 'record-review-result' && last.exitCode === 0 && last.command?.includes('--review-type "test"')
+                && steps.filter(step => step.gate === 'record-review-result' && step.command?.includes('--review-type "test"')).length === 1) {
+                fs.appendFileSync(path.join(root, 'docs/guide.md'), 'Describe the existing status behavior.\n');
+            }
+        },
+        inspectResult: (_root, result) => {
+            if (result.outcome === 'done') {
+                assert.equal(result.events.filter(event => event.type === 'PROJECT_VALIDATION_RESULTS_EVALUATED'
+                    && event.details.status === 'PASSED').length, 2, 'The same declared recipe must pass before and after the docs edit');
+            }
         }
     },
     {

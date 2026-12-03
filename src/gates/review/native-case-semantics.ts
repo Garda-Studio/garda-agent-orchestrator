@@ -4,6 +4,7 @@ import { projectExpectedRedExecutions, type ExpectedRedEvidenceOptions } from '.
 import type { TrustBoundarySourceEvidence } from '../../core/trust-boundary-analysis';
 import { caseSourceCorrection, containsCaseIdentifier, MAX_BOUNDARY_SOURCE_REFERENCES, readBoundarySources } from '../../core/trust-boundary-source-evidence';
 import { readValidationFile, validationDigest } from '../../core/project-validation-identity';
+import type { ValidationAttempt } from '../../core/project-validation-contract';
 import { MAX_RETAINED_VALIDATION_OUTPUT_BYTES, readRetainedValidationReports } from '../../core/validation-report-evidence';
 import type { ValidationReportEvidenceBinding } from '../../core/validation-report-contract';
 import { isPlainRecord } from '../../core/records';
@@ -17,6 +18,7 @@ import { iterateRemediationOriginCandidates } from '../review-remediation/review
 import { collectRemediationLaneHistory } from '../review-remediation/review-remediation-scope-review-types';
 import { validateReviewRemediationBaselineArtifact } from '../review-remediation/review-remediation-baseline';
 import { resolveFailedReviewTaskCriteriaChange } from '../review-remediation/review-remediation-task-criteria';
+import { isDocumentFixPreservingReview } from '../review-remediation/review-remediation-execution-authority';
 import { readInvocationVerifiedEventIndex } from '../../gate-runtime/timeline/task-events-integrity';
 import { readTaskTimelineValidationJsonLinesCompatible } from '../../gate-runtime/timeline/task-events-helpers';
 import { selectVerifiedEvents } from '../../gate-runtime/timeline/task-verified-event-index';
@@ -70,18 +72,20 @@ export const nativeCaseResolutionJsonSchema = {
     } satisfies Record<keyof NativeCaseResolution, unknown>
 } as const;
 
-/** Retain semantic facts actually accepted by an authenticated independent PASS. This never supplies
- * current process evidence: the caller must first authenticate the latest matching successful run.
- */
-function readReviewedSemanticBindings(repoRoot: string, taskId: string, reviewTypes: string[], taskIntent: string): QualityValidationObligation[] {
+type ReviewedSemanticBindingOptions = Pick<NativeCaseObligationOptions,
+    'repoRoot' | 'taskId' | 'preflightPath' | 'preflightSha256' | 'scopeContentSha256'>;
+
+/** Callers authenticate current execution before looking up the reviewed semantic binding. */
+function readReviewedSemanticBindings(options: ReviewedSemanticBindingOptions, reviewTypes: string[], taskIntent: string,
+    acceptsBinding = (binding: Record<string, unknown>) => isPlainRecord(binding.case_execution) && !binding.case_execution.expected_failure) {
+    if (!reviewTypes.length) return { bindings: [], preservesDocuments: false };
+    const { repoRoot, taskId } = options;
     const candidates = iterateRemediationOriginCandidates({ repoRoot, taskId, requiredReviewTypes: reviewTypes,
         mayIncludeBaseline: baseline => {
             const coverage = isPlainRecord(baseline) && isPlainRecord(baseline.origin_coverage_contract)
                 ? baseline.origin_coverage_contract : null;
             return Array.isArray(coverage?.obligations) && coverage.obligations.some(obligation =>
-                isPlainRecord(obligation) && isPlainRecord(obligation.validation_binding)
-                && isPlainRecord(obligation.validation_binding.case_execution)
-                && !obligation.validation_binding.case_execution.expected_failure);
+                isPlainRecord(obligation) && isPlainRecord(obligation.validation_binding) && acceptsBinding(obligation.validation_binding));
         } });
     const history = collectRemediationLaneHistory({ repoRoot, taskId });
     for (const candidate of candidates) {
@@ -93,12 +97,52 @@ function readReviewedSemanticBindings(repoRoot: string, taskId: string, reviewTy
             expectedArtifactSha256: hash, expectedTaskId: taskId, expectedReviewType: candidate.reviewType });
         if (!baseline.valid || !baseline.artifact || resolveFailedReviewTaskCriteriaChange({ repoRoot, taskId,
             baseline: baseline.artifact, baselineSha256: hash, currentTaskIntent: taskIntent }) !== false) continue;
-        const bindings = baseline.artifact.origin_coverage_contract?.obligations.flatMap(obligation =>
-            obligation.validation_binding?.case_execution && !obligation.validation_binding.case_execution.expected_failure
-                ? [obligation.validation_binding] : []) ?? [];
-        if (bindings.length) return bindings;
+        const bindings = baseline.artifact.origin_coverage_contract?.obligations.flatMap(({ validation_binding: binding }) =>
+            isPlainRecord(binding) && acceptsBinding(binding) ? [binding] : []) ?? [];
+        if (bindings.length) return { bindings, preservesDocuments: bindings.some(binding =>
+            binding.case_execution?.scope_content_sha256 !== options.scopeContentSha256)
+            && isDocumentFixPreservingReview({ taskId, reviewType: candidate.reviewType,
+                reviewsRoot: path.dirname(options.preflightPath), preflightSha256: options.preflightSha256,
+                reviewTreeSha256: baseline.artifact.bindings.tree.review_tree_state_sha256 }) };
     }
-    return [];
+    return { bindings: [], preservesDocuments: false };
+}
+
+function retainedRecipeSemantics(repoRoot: string, taskId: string, binding: QualityValidationObligation) {
+    if (!binding.attempt_id || !binding.result_sha256) return null;
+    const directory = `${validationPaths(repoRoot, taskId).attempts}/${binding.attempt_id}`;
+    const resultFile = readValidationFile(repoRoot, directory + '/result.json');
+    if (resultFile.identity.sha256 !== binding.result_sha256) return null;
+    const result: unknown = JSON.parse(resultFile.bytes.toString('utf8'));
+    if (!isPlainRecord(result) || result.expected_failure !== false) return null;
+    const attemptFile = readValidationFile(repoRoot, directory + '/attempt.json');
+    if (attemptFile.identity.sha256 !== result.attempt_sha256) return null;
+    const attempt = JSON.parse(attemptFile.bytes.toString('utf8')) as ValidationAttempt;
+    if (attempt.snapshot.snapshot_sha256 !== binding.snapshot_sha256) return null;
+    const { authority_sha256, recipe, tool, inputs } = attempt.snapshot;
+    return validationDigest({ authority_sha256, recipe, tool, inputs, status: result.status, cases: result.cases,
+        output: binding.case_execution ? retainedNativeCaseOutput(repoRoot, binding.case_execution).text : null });
+}
+
+export function retainDocumentRecipeObligations(options: ReviewedSemanticBindingOptions & {
+    reviewType: string; taskIntent: string; obligations: QualityValidationObligation[];
+}): QualityValidationObligation[] {
+    if (!options.obligations.length) return options.obligations;
+    const reviewed = readReviewedSemanticBindings(options, [options.reviewType], options.taskIntent,
+        binding => binding.recipe_id !== 'native-task-command' && binding.execution === 'OBSERVED');
+    if (!reviewed.preservesDocuments) return options.obligations;
+    return options.obligations.map(current => {
+        const previous = reviewed.bindings.find(binding => binding.recipe_id === current.recipe_id
+            && binding.target_id === current.target_id && binding.selector === current.selector
+            && binding.result_status === current.result_status && current.execution === 'OBSERVED'
+            && validationDigest(binding.source_identity) === validationDigest(current.source_identity));
+        if (!previous) return current;
+        try {
+            const previousResult = retainedRecipeSemantics(options.repoRoot, options.taskId, previous);
+            return previousResult && previousResult === retainedRecipeSemantics(options.repoRoot, options.taskId, current)
+                ? structuredClone(previous) : current;
+        } catch { return current; }
+    });
 }
 
 interface NativeCaseObligationOptions {
@@ -186,7 +230,7 @@ function projectNativeCaseObligations(options: NativeCaseObligationOptions,
         references: options.sources.map(source => ({ filePath: source.source_identity.path, caseId: source.case_id })),
         expectedSources: [...new Map(options.sources.map(source => [source.source_identity.path, source.source_identity])).values()] });
     if (violations.length) throw new Error(violations.join(' '));
-    let reviewedBindings: QualityValidationObligation[] | undefined;
+    let reviewedBindings: ReturnType<typeof readReviewedSemanticBindings> | undefined;
     const obligations = options.sources.map(reference => {
         const file = reference.source_identity.path;
         const { identity, text } = sources.get(file)!;
@@ -234,12 +278,15 @@ function projectNativeCaseObligations(options: NativeCaseObligationOptions,
                 .map(event => String(event.details?.review_type ?? '')).filter(Boolean))];
             const preflight = JSON.parse(readValidationFile(options.repoRoot,
                 path.relative(options.repoRoot, options.preflightPath).replace(/\\/gu, '/')).bytes.toString('utf8'));
-            reviewedBindings = reviewTypes.length ? readReviewedSemanticBindings(options.repoRoot, options.taskId,
-                reviewTypes, String(preflight.effective_review_snapshot?.inputs?.task_intent ?? preflight.task_intent ?? '')) : [];
+            reviewedBindings = readReviewedSemanticBindings(options, reviewTypes,
+                String(preflight.effective_review_snapshot?.inputs?.task_intent ?? preflight.task_intent ?? ''));
         }
-        const reviewed = reviewedBindings?.find(binding => binding.target_id === source.case_id
+        const reviewed = reviewedBindings?.bindings.find(binding => binding.target_id === source.case_id
             && validationDigest(binding.source_identity) === validationDigest(source.source_identity)
-            && binding.case_execution?.scope_content_sha256 === options.scopeContentSha256
+            && (binding.case_execution?.scope_content_sha256 === options.scopeContentSha256
+                || reviewedBindings?.preservesDocuments && events.some(event =>
+                    event.integrity?.task_sequence === binding.case_execution?.event_task_sequence
+                    && event.details.command === latest.command))
             && (!requiredCommand || events.some(event => event.integrity?.task_sequence === binding.case_execution?.event_task_sequence
                 && intermediateInvocationIdentity(event.details?.command) === requiredCommand)));
         if (reviewed?.case_execution) {
@@ -248,7 +295,7 @@ function projectNativeCaseObligations(options: NativeCaseObligationOptions,
                 path.resolve(options.repoRoot, execution.record_path)).replace(/\\/gu, '/'), MAX_CONTROL_BYTES);
             if (retained.identity.sha256 !== execution.record_sha256)
                 throw new Error('Retained reviewed execution record changed.');
-            retainedNativeCaseOutput(options.repoRoot, execution);
+            const reviewedOutput = retainedNativeCaseOutput(options.repoRoot, execution);
             const record = JSON.parse(retained.bytes.toString('utf8')) as Record<string, unknown>;
             if (record.selected_case_binding !== undefined) {
                 assertCurrentIntermediateSelection(options.repoRoot, record.selected_case_binding, []);
@@ -259,7 +306,12 @@ function projectNativeCaseObligations(options: NativeCaseObligationOptions,
             } else {
                 validateCaseIdentifier();
             }
-            return structuredClone(reviewed);
+            if (execution.scope_content_sha256 === options.scopeContentSha256
+                || reviewedOutput.text === retainedNativeCaseOutput(options.repoRoot, {
+                    ...execution, output_path: latest.output_artifact_path, output_sha256: latest.output_artifact_sha256,
+                    output_size_bytes: latest.output_artifact_size_bytes, output_encoding: latest.output_encoding ?? 'utf8',
+                    report_evidence: latest.report_evidence
+                }).text) return structuredClone(reviewed);
         }
         // A successful rerun proves current execution, but does not invalidate an independent review
         // of the same unchanged source/case. Keep its retained semantic evidence, after checking latest.

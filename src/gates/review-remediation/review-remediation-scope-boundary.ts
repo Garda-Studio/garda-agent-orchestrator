@@ -9,21 +9,26 @@ const DEPENDENCY_MANIFEST_PATTERNS = DEFAULT_DEPENDENCY_TRIGGER_REGEXES.map((pat
 const SOURCE_E2E_FOLDER = /(?:^|\/)(?:src|lib|app|internal|pkg|cmd|Sources|scripts|bin)\/(?:[^/]+\/)*e2e\//iu;
 const DEFAULT_E2E_ROOT_PATTERN = '(^|/)e2e/';
 const TEST_CODE_EXTENSION_PATTERN = new RegExp(`\\.${CODE_EXTENSION_GROUP}$`, 'iu');
+export const JEST_SNAPSHOT_PATTERN = /(^|\/)__snapshots__\/([^/]+)\.snap$/iu;
 
-/** A package name such as src/test/.../api is insufficient to treat test source edits as contract edits. */
+export function isRemediationTestCode(entry: ReviewRemediationFileDelta): boolean {
+    return (entry.category === 'leaf_test' || entry.category === 'structural_test')
+        && entry.current_status === 'text' && TEST_CODE_EXTENSION_PATTERN.test(entry.path)
+        && !isReviewRemediationFixtureDataPath(entry.path)
+        && (entry.operation === 'added' && entry.baseline_status === 'missing'
+            || entry.operation === 'modified' && entry.baseline_status === 'text' && entry.baseline_mode === entry.current_mode);
+}
+
+/** A domain name in a test path does not establish a product boundary. */
 export function collectReviewRemediationDeltaBoundarySignals(options: {
     changedFiles: readonly string[];
     preflight?: unknown;
     fileDeltas: readonly ReviewRemediationFileDelta[];
 }) {
     const { changedFiles, fileDeltas, preflight } = options;
-    const ignoreApiPackagePathSignal = changedFiles.length > 0 && fileDeltas.length === changedFiles.length
-        && fileDeltas.every((entry) => changedFiles.includes(entry.path)
-            && (entry.category === 'leaf_test' || entry.category === 'structural_test')
-            && entry.operation === 'modified' && entry.baseline_status === 'text' && entry.current_status === 'text'
-            && entry.baseline_mode === entry.current_mode && TEST_CODE_EXTENSION_PATTERN.test(entry.path)
-            && !isReviewRemediationFixtureDataPath(entry.path));
-    return collectReviewRemediationProtectedBoundarySignals({ changedFiles, preflight, ignoreApiPackagePathSignal });
+    if (changedFiles.length > 0 && fileDeltas.length === changedFiles.length
+        && changedFiles.every(file => fileDeltas.some(entry => entry.path === file && isRemediationTestCode(entry)))) return [];
+    return collectReviewRemediationProtectedBoundarySignals({ changedFiles, preflight });
 }
 
 export function isReviewRemediationFixtureDataPath(filePath: string): boolean {
@@ -57,7 +62,10 @@ export function isTestLikeRemediationPath(relativePath: string, testTriggerRegex
     // Real test roots, file names, explicit roles and additional project patterns still establish test scope.
     const patterns = SOURCE_E2E_FOLDER.test(normalized)
         ? testTriggerRegexes.filter((pattern) => pattern !== DEFAULT_E2E_ROOT_PATTERN) : testTriggerRegexes;
-    return isTestScopePath(normalized, patterns, fileRoles)
+    const snapshotTest = normalized.replace(JEST_SNAPSHOT_PATTERN, '$1$2');
+    return (isTestScopePath(normalized, patterns, fileRoles)
+        || snapshotTest !== normalized && !declaredFileRole(normalized, fileRoles)
+        && isTestScopePath(snapshotTest, patterns, fileRoles))
         && !isReviewRemediationDependencyManifestPath(relativePath, fileRoles);
 }
 

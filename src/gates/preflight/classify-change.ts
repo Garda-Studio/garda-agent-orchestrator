@@ -283,6 +283,19 @@ export function classifyChange(options: ClassifyChangeOptions): ClassifyChangeRe
     const reviewTriggerFiles = uiI18nCompanionScope.reviewTriggerSuppressionEligible
         ? uiI18nCompanionScope.reviewTriggerFiles
         : normalizedFiles;
+    const scopeCategoryOptions = {
+        fileRoles: classificationConfig.file_roles,
+        declaredTestPaths: options.declaredTestPaths,
+        ordinaryDocPaths: classificationConfig.ordinary_doc_paths,
+        protectedControlPlaneRoots: classificationConfig.protected_control_plane_roots,
+        testTriggerRegexes: classificationConfig.test_trigger_regexes,
+        sqlOrMigrationRegexes: classificationConfig.sql_or_migration_regexes,
+        dbTriggerRegexes: classificationConfig.db_trigger_regexes,
+        securityTriggerRegexes: classificationConfig.security_trigger_regexes,
+        apiTriggerRegexes: classificationConfig.api_trigger_regexes,
+        dependencyTriggerRegexes: classificationConfig.dependency_trigger_regexes
+    };
+    const isTestFile = (file: string) => classifyScopeCategory([file], codeLike, runtimeRoots, scopeCategoryOptions).category === 'test-only';
     const pathTriggers = detectPathTriggers({
         normalizedFiles: reviewTriggerFiles,
         repoRoot: options.repoRoot,
@@ -291,6 +304,7 @@ export function classifyChange(options: ClassifyChangeOptions): ClassifyChangeRe
         classificationConfig,
         callbacks: {
             testMatch,
+            isTestFile,
             testPathPrefix,
             matchesConfiguredRoot,
             isProtectedControlPlaneDocumentationSurfacePath,
@@ -309,23 +323,11 @@ export function classifyChange(options: ClassifyChangeOptions): ClassifyChangeRe
         ? uiI18nCompanionScope.effectiveChangedLinesTotal
         : changedLinesTotal;
 
-    const scopeCategoryOptions = {
-        fileRoles: classificationConfig.file_roles,
-        declaredTestPaths: options.declaredTestPaths,
-        ordinaryDocPaths: classificationConfig.ordinary_doc_paths,
-        protectedControlPlaneRoots: classificationConfig.protected_control_plane_roots,
-        testTriggerRegexes: classificationConfig.test_trigger_regexes,
-        sqlOrMigrationRegexes: classificationConfig.sql_or_migration_regexes,
-        dbTriggerRegexes: classificationConfig.db_trigger_regexes,
-        securityTriggerRegexes: classificationConfig.security_trigger_regexes,
-        apiTriggerRegexes: classificationConfig.api_trigger_regexes,
-        dependencyTriggerRegexes: classificationConfig.dependency_trigger_regexes
-    };
     const rawScopeClassification = classifyScopeCategory(normalizedFiles, codeLike, runtimeRoots, scopeCategoryOptions);
     const testTriggered = pathTriggers.testTriggered || reviewTriggerFiles.some((file) => (
         (options.declaredTestPaths?.includes(file)
             || isTestScopePath(file, [], classificationConfig.file_roles))
-        && classifyScopeCategory([file], codeLike, runtimeRoots, scopeCategoryOptions).category === 'test-only'
+        && isTestFile(file)
     ));
     const reviewableCodeChanged = reviewTriggerFiles.some((file) => (
         classifyScopeCategory([file], codeLike, runtimeRoots, scopeCategoryOptions).category === 'code'

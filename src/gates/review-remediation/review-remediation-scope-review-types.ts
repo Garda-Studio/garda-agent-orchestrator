@@ -26,7 +26,7 @@ import { isSafeOrdinaryDocumentationPath } from '../preflight/classify-change-do
 import { isOrchestratorSourceCheckout } from '../shared/helpers';
 import { resolveRemediationTaskRoleConfig, reviewRemediationDeltaInternals, type ReviewRemediationDeltaClassification, type ReviewRemediationFileDelta } from './review-remediation-delta';
 import { collectReviewRemediationChangedLineEvidence } from './review-remediation-readable-diff';
-import { collectReviewRemediationDeltaBoundarySignals } from './review-remediation-scope-boundary';
+import { collectReviewRemediationDeltaBoundarySignals, isRemediationTestCode } from './review-remediation-scope-boundary';
 
 const TRIGGERED_REVIEW_TYPES = ['db', 'security', 'refactor', 'api', 'performance', 'infra', 'dependency', 'test'];
 
@@ -110,6 +110,9 @@ export function collectReviewRemediationScopeReviewTypes(options: {
     scopeCategory?: string;
 }): string[] {
     const { triggers, fileDeltas } = options;
+    if (fileDeltas.length && fileDeltas.every(isRemediationTestCode)) {
+        return fileDeltas.some(entry => entry.category === 'structural_test') ? ['refactor', 'test'] : ['test'];
+    }
     const lanes = TRIGGERED_REVIEW_TYPES.filter((lane) => triggers[lane] === true);
     if (options.repoRoot && fileDeltas.length) {
         const catalog = readReviewCatalogConfigFile(joinOrchestratorPath(options.repoRoot, 'live/config/review-catalog.json'), {
@@ -190,14 +193,14 @@ export function getReviewRemediationScopeReviewTypesViolations(options: {
             entry.operation === 'added' && entry.category === 'leaf_test');
         const signalInputs = { changedFiles: files, preflight: { triggers }, fileDeltas };
         const signals = collectReviewRemediationDeltaBoundarySignals(signalInputs);
-        // Previously recorded conservative assessments remain valid with their original API owner.
-        if (delta.mode_policy_assessment?.protected_boundary_signals?.includes('api_contract') && !signals.includes('api_contract')
-            && collectReviewRemediationProtectedBoundarySignals(signalInputs).includes('api_contract')) {
-            signals.push('api_contract');
-        }
+        // Previously recorded conservative assessments can still carry path signals attributable to the fix.
+        const recordedSignals = delta.mode_policy_assessment?.protected_boundary_signals ?? [];
+        const conservativeSignals = collectReviewRemediationProtectedBoundarySignals(signalInputs);
+        signals.push(...recordedSignals.filter(signal => !signals.includes(signal) && conservativeSignals.includes(signal)));
         if (changedLineEvidence.redactedChangedLine) signals.push('secret');
         const owners = [...new Set(newTestsOnly ? [] : signals.flatMap((signal) => PROTECTED_BOUNDARY_SIGNAL_OWNERS[signal] ?? []))].sort();
-        const expected = [...new Set([...owners, ...collectReviewRemediationScopeReviewTypes({
+        const legacySecurityWord = securityWord && fileDeltas.every(isRemediationTestCode) && recorded.includes('security');
+        const expected = [...new Set([...owners, ...(legacySecurityWord ? ['security'] : []), ...collectReviewRemediationScopeReviewTypes({
             repoRoot: options.repoRoot, triggers, fileDeltas, securityWord, scopeCategory: classification?.scope_category
         })])].sort();
         return JSON.stringify(expected) === JSON.stringify(recorded)

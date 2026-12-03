@@ -10,6 +10,7 @@ interface MatchConfiguredRootOptions {
 
 export interface PathDetectionCallbacks {
     testMatch(pathValue: string, regexes: string[]): boolean;
+    isTestFile(pathValue: string): boolean;
     testPathPrefix(pathValue: string, prefixes: string[]): boolean;
     matchesConfiguredRoot(pathValue: string, roots: string[], options?: MatchConfiguredRootOptions): boolean;
     isProtectedControlPlaneDocumentationSurfacePath(pathValue: string, config: ResolvedClassificationConfig): boolean;
@@ -114,8 +115,9 @@ export function detectPathTriggers(input: PathDetectionInput): PathDetectionResu
                 : 'project_db_evidence_without_db_changed_scope'
         )
         : null;
-    const securityTriggered = normalizedFiles.some((p: string) => callbacks.testMatch(p, classificationConfig.security_trigger_regexes)
-        || (nameTokenCodeFile(p) && matchesTriggerNameTokens(p, classificationConfig.security_trigger_name_tokens)));
+    const securityTriggered = normalizedFiles.some((p: string) => (callbacks.testMatch(p, classificationConfig.security_trigger_regexes)
+        || (nameTokenCodeFile(p) && matchesTriggerNameTokens(p, classificationConfig.security_trigger_name_tokens)))
+        && !callbacks.isTestFile(p));
     const apiTriggeredFiles = normalizedFiles.filter((p: string) => callbacks.testMatch(p, classificationConfig.api_trigger_regexes));
     const apiTriggered = apiTriggeredFiles.length > 0;
     const dependencyTriggered = normalizedFiles.some((p: string) => callbacks.testMatch(p, classificationConfig.dependency_trigger_regexes));

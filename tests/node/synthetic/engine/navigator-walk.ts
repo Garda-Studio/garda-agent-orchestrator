@@ -399,7 +399,7 @@ function applyEdits(repoRoot: string, edits: readonly WalkEdit[]): void {
     }
 }
 
-async function runCommand(command: string): Promise<{ exitCode: number; output: string; threw?: boolean }> {
+export async function runCommand(command: string): Promise<{ exitCode: number; output: string; threw?: boolean }> {
     const argv = splitCommandLine(command);
     if (process.env.GARDA_SYNTHETIC_WALK_DIAGNOSTICS) {
         const index = argv.findIndex(value => ['workflow', 'gate', 'next-step'].includes(value));
@@ -539,6 +539,10 @@ function resolveValidationCases(repoRoot: string, report: ReviewFindingsReport, 
         const binding = obligation.validation_binding;
         if (!binding) continue;
         const execution = binding.case_execution;
+        const entry = report.coverage_ledger.entries.find(item => item.obligation_id === obligation.id);
+        if (!entry) throw new Error('Reviewer prompt omitted the validation obligation ' + obligation.id);
+        entry.evidence[0].location = binding.source_identity.path + ':1';
+        if (binding.execution === 'OBSERVED' && binding.result_status === 'PASSED' && !execution) continue;
         if (binding.execution !== 'OBSERVED' || !execution) throw new Error('No genuine current execution for ' + obligation.id);
         // Native task commands retain UTF-8; recipes retain authenticated base64 stream envelopes.
         // Both must quote their actual selected case, never infer PASS from process exit alone.
@@ -546,15 +550,13 @@ function resolveValidationCases(repoRoot: string, report: ReviewFindingsReport, 
         const quote = (execution.expected_failure ? fixture.failedCaseQuote : fixture.passedCaseQuote)?.(
             repoRoot, binding.source_identity.path, binding.selector, output);
         if (!quote) throw new Error('No retained assertion quotation for ' + binding.selector);
-        const entry = report.coverage_ledger.entries.find(item => item.obligation_id === obligation.id);
-        if (!entry?.case_resolution) throw new Error('Reviewer prompt omitted the case resolution for ' + obligation.id);
+        if (!entry.case_resolution) throw new Error('Reviewer prompt omitted the case resolution for ' + obligation.id);
         const resolution: Partial<NativeCaseResolution> = execution.expected_failure
             ? { outcome: 'FAILED', failure_kind: 'ASSERTION' } : { outcome: 'PASSED' };
         Object.assign(entry.case_resolution, resolution, {
             evidence_quote: quote,
             reasoning: fixture.caseReasoning ?? 'The fixture source and retained execution establish the selected case result: ' + fixture.id + '.'
         });
-        entry.evidence[0].location = binding.source_identity.path + ':1';
     }
 }
 

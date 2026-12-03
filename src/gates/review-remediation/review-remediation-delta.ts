@@ -29,7 +29,8 @@ import {
     type ReviewRemediationProtectedBoundarySignal
 } from '../../policy/review-remediation-mode-policy';
 import { normalizePath } from '../shared/helpers';
-import { isReviewRemediationDependencyManifestPath, isReviewRemediationFixtureDataPath, isTestLikeRemediationPath } from './review-remediation-scope-boundary';
+import { isReviewRemediationDependencyManifestPath, isReviewRemediationFixtureDataPath, isTestLikeRemediationPath,
+    JEST_SNAPSHOT_PATTERN } from './review-remediation-scope-boundary';
 import { buildReviewRemediationFindingScope } from './review-remediation-finding-scope';
 import {
     buildReviewRemediationDeltaBase,
@@ -335,7 +336,8 @@ function categorizeFile(options: {
     if (role === 'source') return { category: 'production', reason: 'path has an explicit source role' };
     const testLike = isTestLikeRemediationPath(options.filePath, options.testPathRegexes, options.fileRoles);
     const testCode = testLike && CODE_FILE_PATTERN.test(options.filePath);
-    if (role !== 'test' && GENERATED_PATH_PATTERN.test(options.filePath)) {
+    const testSnapshot = testLike && JEST_SNAPSHOT_PATTERN.test(options.filePath);
+    if (role !== 'test' && !testSnapshot && GENERATED_PATH_PATTERN.test(options.filePath)) {
         return { category: 'generated_churn', reason: 'path is a generated or snapshot artifact' };
     }
     // What a folder means depends on what contains it: a test folder owns everything below it.
@@ -386,13 +388,13 @@ function categorizeFile(options: {
     const feature = FEATURE_CONTENT_PATTERN.exec(options.filePath);
     const unconfirmedFeatureHelper = feature !== null && (/(?:^|\/)features\/(?:support|steps)\//iu.test(options.filePath)
         || !FEATURE_TEST_CONTEXT_PATTERN.test(feature[1]));
-    if (isSharedTestHelper(options.filePath, options.structuralPatterns,
+    if (testSnapshot || isSharedTestHelper(options.filePath, options.structuralPatterns,
         testLike || namesStructuralTestCode(options.filePath),
         !testLike && (unconfirmedFeatureHelper || FEATURE_TEST_NAME_COLLISION_PATTERN.test(options.filePath)
             || AMBIGUOUS_TEST_LAYOUT_PATTERN.test(options.filePath)))) {
         return {
             category: 'shared_test_helper_or_harness',
-            reason: 'path matches the frozen shared test helper or harness policy'
+            reason: testSnapshot ? 'path is a Jest snapshot in test scope' : 'path matches the frozen shared test helper or harness policy'
         };
     }
     // A test file in a `config` package (`tests/config/test_parser.py`) is an ordinary test.

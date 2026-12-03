@@ -21,6 +21,15 @@ function categoryOf(filePath: string, operation: 'modified' | 'added' = 'modifie
     }).category;
 }
 
+test('Jest snapshots in test context are test support; other snapshot paths stay generated', () => {
+    assert.equal(categoryOf('tests/__snapshots__/orders.test.ts.snap'), 'shared_test_helper_or_harness');
+    assert.equal(categoryOf('tests/__snapshots__/orders.test.ts.snap', 'added'), 'leaf_test');
+    assert.equal(categoryOf('src/__snapshots__/orders.test.ts.snap'), 'shared_test_helper_or_harness');
+    assert.equal(categoryOf('src/__snapshots__/orders.ts.snap'), 'generated_churn');
+    assert.equal(categoryOf('src/order.snap'), 'generated_churn');
+    assert.equal(categoryOf('tests/generated/order.min.js'), 'generated_churn');
+});
+
 test('production features and source directories remain production when modified or added', () => {
     for (const file of [
         'features/support/SupportChat.tsx', 'features/support/api/tickets.ts', 'features/steps/Checkout.vue',

@@ -180,7 +180,8 @@ export interface ReviewRemediationReviewContractValidationAuthority {
  * Receipt trees kept through the current fix and consecutive authenticated decisions whose trees link up.
  */
 export function resolveFixPreservedTreeStateSha256s(
-    authority: ReviewRemediationReviewContractValidationAuthority | null
+    authority: Pick<ReviewRemediationReviewContractValidationAuthority,
+        'taskId' | 'reviewType' | 'authoritativeDecision' | 'authoritativeClassification'> | null
 ): string[] {
     const decision = authority?.authoritativeDecision;
     const classification = authority?.authoritativeClassification;

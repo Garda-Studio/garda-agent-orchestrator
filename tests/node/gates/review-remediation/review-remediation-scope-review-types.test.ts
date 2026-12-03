@@ -322,6 +322,28 @@ test('file categories keep source-root test helpers and declared tests out of co
         securityWord: false, fileDeltas: [] }), ['code', 'test']);
 });
 
+test('security and database names in leaf test fixes do not reach domain reviewers', () => {
+    for (const [file, lane] of [['tests/security/guard.test.ts', 'security'],
+        ['src/test/java/example/repositories/OrderRepositoryTest.java', 'db']]) {
+        const check = (changedFile: string, category: 'leaf_test' | 'production', operation: 'modified' | 'added') =>
+            resolveRuntimeReviewRemediationModeGuards({ remediationDeltaFiles: [changedFile], remediationDeltaClassified: true,
+                remediationDeltaTriggers: { triggers: { [lane]: true, test: true } }, remediationDeltaSecurityWord: true,
+                remediationFileDeltas: [{ path: changedFile, category, operation, reason: 'One-line edit',
+                    baseline_status: operation === 'added' ? 'missing' : 'text', current_status: 'text',
+                    baseline_mode: operation === 'added' ? null : 0o100644, current_mode: 0o100644,
+                    baseline_content_sha256: null, current_content_sha256: null, baseline_line_count: 0, current_line_count: 1,
+                    additions: 1, deletions: 0, changed_lines: 1 }] });
+        for (const operation of ['modified', 'added'] as const) {
+            const testFix = check(file, 'leaf_test', operation);
+            assert.deepEqual(testFix.protectedBoundarySignals, [], file);
+            assert.deepEqual(testFix.scopeReviewTypes, ['test'], file);
+        }
+        const productionFix = check(lane === 'db' ? 'src/db/orders.ts' : 'src/security/guard.ts', 'production', 'modified');
+        assert.ok(productionFix.protectedBoundarySignals.includes(lane === 'db' ? 'database' : 'security'));
+        assert.ok(productionFix.scopeReviewTypes?.includes(lane));
+    }
+});
+
 for (const contractFile of [null, 'catalog/src/main/java/catalog/api/PublicationController.java',
     'catalog/src/test/resources/openapi.json']) test('authenticated API scope for Java test repair with ' + (contractFile ?? 'tests only'), () => {
     const repoRoot = createTempRepo();

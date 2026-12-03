@@ -24,6 +24,7 @@ import { isSafeOrdinaryDocumentationPath } from '../../../gates/preflight/classi
 import { buildScopeContentFingerprint } from '../../../gates/compile/compile-gate';
 import { createTaskTestScopeMatcher } from '../../../core/file-role-bindings';
 import { validateFullSuiteCommandContract } from '../gate-flows/full-suite/full-suite-command-contract';
+import { readOutOfOrderTaskTestRefusal } from '../gate-flows/support/out-of-order-gate-guard';
 import { readValidationFile } from '../../../core/project-validation-identity';
 import { isPlainRecord } from '../../../core/records';
 import { pathListSha256 } from '../../../gates/shared/canonical-path-list';
@@ -344,6 +345,8 @@ export function resolveTaskTestSelectionAuthority(
         fail('the enabled test gate must be preserved.');
     }
     const taskId = assertValidTaskId(options.taskId);
+    const refusal = readOutOfOrderTaskTestRefusal(root, taskId, 'task-test-selection');
+    if (refusal) fail(refusal);
     let declaration: TaskValidationDeclaration = {};
     let declarationInput: { path: string; sha256: string } | undefined;
     if (options.taskTestPlan !== undefined) {

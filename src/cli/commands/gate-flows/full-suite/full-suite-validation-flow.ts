@@ -41,6 +41,7 @@ import {
 } from '../../../../gates/workflow-config/workflow-config-work';
 import { executeCommandAsync } from '../../../gate-cli/gates-subprocess';
 import { EXIT_GATE_FAILURE, EXIT_GENERAL_FAILURE } from '../../../exit-codes';
+import { readOutOfOrderTaskTestRefusal } from '../support/out-of-order-gate-guard';
 import {
     type FullSuiteValidationCommandOptions,
     type FullSuiteValidationCommandResult
@@ -155,6 +156,9 @@ function buildCompileReadinessBlockedResult(
 export async function runFullSuiteValidationCommand(
     options: FullSuiteValidationCommandOptions
 ): Promise<FullSuiteValidationCommandResult> {
+    const taskId = String(options.taskId || '').trim();
+    const refusal = taskId && readOutOfOrderTaskTestRefusal(path.resolve(String(options.repoRoot || '.')), taskId, 'task-test-validation');
+    if (refusal) return { outputText: refusal + '\n', exitCode: EXIT_GATE_FAILURE };
     const preflight = runFullSuiteValidationPreflightPipeline(options);
     const { workflowConfigRefused, ...result } = await runSelectedTaskTestValidation(preflight);
     // A refused workflow-config authority check stops before any declared command runs.

@@ -5,7 +5,7 @@ import { REVIEW_LANES } from '../../../../scripts/node-foundation/synthetic/mode
 import { taskValidationProcessViolations, type TaskValidationPlan, type TaskValidationProcessEvidence } from '../../../../src/core/task-validation-plan';
 import { reviewEconomyBound, SWEEP_EDITS, type EconomyFacts } from './walk-economy';
 import type { WalkResult, WalkScenario, WalkStep } from './navigator-walk';
-import { STACK_FIXTURE_ROOT, STACK_MANIFESTS, readStackExecutions, type StackManifest } from './walk-stack-fixtures';
+import { STACK_FIXTURE_ROOT, STACK_MANIFESTS, readStackExecutions, stackCommand, stackInvocations, type StackManifest } from './walk-stack-fixtures';
 import { applyStackEdits, stackScenario } from './walk-stack-scenarios';
 import { legacySourceRoute } from './walk-legacy-task-contract';
 import { mutateSweepFile, WRONG_GATES, WRONG_GATE_CHECKPOINTS, type ArtifactKind, type SweepDisturbance } from './walk-sweep';
@@ -148,6 +148,111 @@ export function stackCompactReviewScenario(manifest: StackManifest, family: 'rev
 
 export const STACK_COMPACT_REVIEW_SCENARIOS = STACK_MANIFESTS.flatMap(manifest =>
     (['review-edit', 'lost-evidence', 'reset-and-wrong-gate'] as const).map(family => stackCompactReviewScenario(manifest, family)));
+
+export const POST_PASS_REVIEW_SCENARIOS = (['suite-rerun', 'selection-reconfirm', 'docs', 'security-path-test',
+    'security-named-test-added', 'snapshot'] as const).map((change): WalkScenario => {
+    const manifest = structuredClone(STACK_MANIFESTS.find(entry => entry.id === 'node')!);
+    const suite = manifest.suites[0];
+    const initialTest = suite.target;
+    if (change === 'security-path-test') {
+        suite.target = 'tests/security/guard.test.ts';
+        for (const tech of manifest.technologies) {
+            tech.firstArgv = tech.firstArgv.map(arg => arg === initialTest ? suite.target : arg);
+            tech.allArgv = tech.allArgv.map(arg => arg === initialTest ? suite.target : arg);
+        }
+    }
+    const archetype = change === 'security-named-test-added' ? 1 : 8;
+    const invocations = stackInvocations(manifest, archetype);
+    const base = stackScenario(manifest, archetype, 'generic', false, invocations);
+    const fixture = base.fixture!;
+    const modes = [...base.expectedModes];
+    if (change === 'security-path-test' || change === 'security-named-test-added') modes.push('test:DELTA');
+    if (change === 'snapshot') modes.push('refactor:DELTA', 'test:DELTA');
+    const edits = {
+        docs: { path: 'docs/guide.md', append: 'Describe the existing behavior.\n' },
+        'security-path-test': { path: suite.target, append: '// Exercise the existing guard.\n' },
+        'security-named-test-added': { path: 'tests/security/guard.test.ts', append: '// STAND_CASE_A1 task-contract\n' },
+        snapshot: { path: 'packages/orders/test/__snapshots__/service.test.ts.snap', append: 'exports[`order empty`] = `0`;\n' }
+    };
+    if (change === 'security-path-test') {
+        fixture.files[suite.target] += fixture.files[initialTest].replace('../src/', '../../packages/orders/src/');
+        delete fixture.files[initialTest];
+    }
+    if (change === 'snapshot') {
+        fixture.files[edits.snapshot.path] = 'exports[`order`] = `41`;\n';
+        fixture.taskTestSupport = [{ path: edits.snapshot.path, role: 'fixture', targets: [initialTest] }];
+    }
+    if (change === 'security-named-test-added') {
+        manifest.suites.push({ ...suite, id: 'security-guard', target: edits[change].path });
+        fixture.files['.stand-fixture.json'] = JSON.stringify(manifest);
+    }
+    let fired = false;
+    const initialInvocation = { ...invocations[0] };
+    const initialTargets = [...base.selectionTargets!];
+    return { ...base, id: `stack-node-${change}-after-pass`, ...expectations(modes), enforceReviewExpectations: true,
+        disturbanceReason: `Post-review ${change}`,
+        get testSelectionCommand() { return base.testSelectionCommand; },
+        edits: [...base.edits, ...(change === 'docs' ? [{ ...edits.docs, append: 'Task notes.\n' }]
+            : change === 'snapshot' ? [{ ...edits.snapshot, append: 'exports[`order total`] = `42`;\n' }] : [])],
+        configure: root => {
+            fired = false;
+            Object.assign(invocations[0], initialInvocation);
+            base.selectionTargets!.splice(0, base.selectionTargets!.length, ...initialTargets);
+            fixture.taskTestInvocations = invocations.map(invocation => ({ command: invocation.command, targets: invocation.targets }));
+            base.configure?.(root);
+        },
+        prepare: async (root, steps) => {
+            if (fired || !justRecorded(steps)) return;
+            fired = true;
+            for (const mode of base.expectedModes) assert.equal(recorded(steps, mode.split(':')[0]), 1);
+            if (change !== 'suite-rerun' && change !== 'selection-reconfirm') {
+                const edit = edits[change];
+                fs.mkdirSync(path.join(root, path.dirname(edit.path)), { recursive: true });
+                applyStackEdits(root, [edit]);
+                if (change === 'security-named-test-added') {
+                    const invocation = invocations[0];
+                    const argv = [...initialInvocation.argv, edit.path];
+                    const targets = [...initialInvocation.targets, edit.path];
+                    Object.assign(invocation, { argv, targets, command: stackCommand(manifest.technologies[0], argv) });
+                    base.selectionTargets!.push(edit.path);
+                    fixture.taskTestInvocations = [{ command: invocation.command, targets }];
+                    const planFile = path.join(root, '.git/stand-task.json');
+                    fs.writeFileSync(planFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(planFile, 'utf8')), invocations }));
+                    // The prior execution used the earlier target set.
+                    const log = path.join(root, '.git/stand-invocations.jsonl');
+                    fs.renameSync(log, path.join(root, '.git/stand-invocations-before-new-test.jsonl'));
+                }
+                return;
+            }
+            const step = steps.find(entry => entry.gate === (change === 'suite-rerun' ? 'full-suite-validation' : 'task-test-selection')
+                && entry.exitCode === 0);
+            assert.ok(step?.command);
+            const { runCommand } = require('./navigator-walk') as typeof import('./navigator-walk');
+            const timeline = path.join(root, BUNDLE, 'runtime/task-events/T-WALK.jsonl');
+            const suiteResult = path.join(root, REVIEWS, 'T-WALK-full-suite-validation.json');
+            const before = fs.readFileSync(timeline);
+            const validation = fs.readFileSync(suiteResult);
+            const commands = [step.command];
+            if (change === 'selection-reconfirm') {
+                const changedCommand = step.command.replace('--test-reporter=tap', '--test-reporter=spec');
+                assert.notEqual(changedCommand, step.command);
+                commands.push(changedCommand);
+            }
+            for (const command of commands) {
+                const result = await runCommand(command);
+                (steps.at(-1)!.preparation ??= []).push({ command, output: result.output });
+                assert.notEqual(result.exitCode, 0, 'The out-of-order command must be refused');
+                assert.match(result.output, /out of order.*Nothing was changed/u);
+                assert.deepEqual(fs.readFileSync(timeline), before);
+                assert.deepEqual(fs.readFileSync(suiteResult), validation);
+            }
+        },
+        inspectResult: (root, result) => {
+            base.inspectResult?.(root, result);
+            if (result.outcome === 'done') assert.ok(fired, 'The disturbance ran after all initial reviews passed');
+        }
+    };
+});
 
 interface RotationCatalog { multiModule: string[]; multiTechnology: string[] }
 export interface PermanentReviewCase { stack: string; family: StackReviewFamily }

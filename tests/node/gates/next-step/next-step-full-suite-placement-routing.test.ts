@@ -2729,7 +2729,7 @@ describe('gates/next-step', () => {
 
         writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
 
-        seedCompilePass(repoRoot, TASK_ID);
+        seedCompilePassEvidence(repoRoot, TASK_ID, undefined, { testSelection: false });
 
         writeJson(path.join(reviewsRoot(repoRoot), `${TASK_ID}-review-gate.json`), { task_id: TASK_ID, status: 'PASSED' });
 
@@ -2738,6 +2738,7 @@ describe('gates/next-step', () => {
         appendEvent(repoRoot, TASK_ID, 'REVIEW_GATE_PASSED');
 
         appendEvent(repoRoot, TASK_ID, 'DOC_IMPACT_ASSESSED');
+        seedConfiguredTaskTestSelection(repoRoot, TASK_ID);
 
 
 

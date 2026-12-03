@@ -486,7 +486,6 @@ function booleanRecord(value: unknown): Record<string, unknown> {
 export function collectReviewRemediationProtectedBoundarySignals(options: {
     changedFiles: readonly string[];
     preflight?: unknown;
-    ignoreApiPackagePathSignal?: boolean;
 }): ReviewRemediationProtectedBoundarySignal[] {
     const signals = new Set<ReviewRemediationProtectedBoundarySignal>();
     const preflight = booleanRecord(options.preflight);
@@ -506,10 +505,8 @@ export function collectReviewRemediationProtectedBoundarySignals(options: {
     }
     for (const rawPath of options.changedFiles) {
         const filePath = normalizePath(rawPath);
-        const apiSignalPath = options.ignoreApiPackagePathSignal
-            ? filePath.split('/').filter((segment) => segment.toLowerCase() !== 'api').join('/') : filePath;
         for (const entry of DENY_ONLY_PATH_SIGNALS) {
-            if (entry.pattern.test(entry.signal === 'api_contract' ? apiSignalPath : filePath)) {
+            if (entry.pattern.test(filePath)) {
                 signals.add(entry.signal);
             }
         }
