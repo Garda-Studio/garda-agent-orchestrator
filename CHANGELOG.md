@@ -2,6 +2,7 @@
 
 ## 1.4.4
 
+- `next-step` at DONE reads the empty planned scope from the verified completion timeline instead of reopening the task-mode artifact, which removes extra Windows ACL probes.
 - Task-test validation and selection refuse out-of-order repeats when the current review cycle is intact.
 - Documentation edits preserve passed reviews when re-executed task validation produces the same results.
 - Test file names alone no longer change security review requirements or reopen domain reviewers after a test-only fix.
