@@ -388,9 +388,10 @@ export function isDocumentFixPreservingReview(options: {
     const timeline = path.resolve(options.reviewsRoot, '../task-events', options.taskId + '.jsonl');
     let restart: AuthenticatedRestartLane | null = null;
     const inspection = inspectTaskEventFile(timeline, options.taskId, { onIntegrityEvent: event => {
-        if (RESTART_CHAIN_BOUNDARY_EVENT_TYPES.has(String(event.event_type))) restart = null;
+        if (RESTART_CHAIN_BOUNDARY_EVENT_TYPES.has(String(event.event_type))
+            || event.event_type === 'COHERENT_CYCLE_RESTARTED') restart = null;
         if (event.event_type === 'REVIEW_CYCLE_RESTARTED') {
-            restart = readAuthenticatedRestartLane({ ...options, event, index: taskEventSequence(event) });
+            restart = event.actor === 'orchestrator' ? readAuthenticatedRestartLane({ ...options, event, index: taskEventSequence(event) }) : null;
         }
     } });
     const retained = restart as AuthenticatedRestartLane | null;

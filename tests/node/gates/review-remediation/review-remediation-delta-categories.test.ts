@@ -7,7 +7,7 @@ const structuralPatterns = reviewRemediationDeltaInternals.compilePatterns(
     DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_structural_path_regexes, 'structural test path regexes'
 );
 
-function categoryOf(filePath: string, operation: 'modified' | 'added' = 'modified'): string {
+function categoryOf(filePath: string, operation: 'modified' | 'added' = 'modified', fileRoles?: Readonly<Record<string, 'source' | 'test'>>): string {
     return reviewRemediationDeltaInternals.categorizeFile({
         filePath,
         operation,
@@ -15,6 +15,7 @@ function categoryOf(filePath: string, operation: 'modified' | 'added' = 'modifie
         lineDeltaUnavailableReason: null,
         baselineStatus: 'text',
         currentStatus: 'text',
+        fileRoles,
         testPathRegexes: DEFAULT_REVIEW_TRIGGER_POLICY.test_path_regexes,
         structuralPatterns,
         structuralThreshold: DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_changed_lines_threshold
@@ -23,9 +24,11 @@ function categoryOf(filePath: string, operation: 'modified' | 'added' = 'modifie
 
 test('Jest snapshots in test context are test support; other snapshot paths stay generated', () => {
     assert.equal(categoryOf('tests/__snapshots__/orders.test.ts.snap'), 'shared_test_helper_or_harness');
-    assert.equal(categoryOf('tests/__snapshots__/orders.test.ts.snap', 'added'), 'leaf_test');
+    assert.equal(categoryOf('tests/__snapshots__/orders.test.ts.snap', 'added'), 'shared_test_helper_or_harness');
     assert.equal(categoryOf('src/__snapshots__/orders.test.ts.snap'), 'shared_test_helper_or_harness');
     assert.equal(categoryOf('src/__snapshots__/orders.ts.snap'), 'generated_churn');
+    assert.equal(categoryOf('generated/tests/__snapshots__/orders.test.ts.snap'), 'generated_churn');
+    assert.equal(categoryOf('tests/__snapshots__/orders.test.ts.snap', 'modified', { 'tests/orders.test.ts': 'source' }), 'generated_churn');
     assert.equal(categoryOf('src/order.snap'), 'generated_churn');
     assert.equal(categoryOf('tests/generated/order.min.js'), 'generated_churn');
 });

@@ -95,7 +95,9 @@ export function formatOutOfOrderRefusal(gate: string, taskId: string, route: Nav
 export function readOutOfOrderTaskTestRefusal(repoRoot: string, taskId: string, gate: 'task-test-validation' | 'task-test-selection'): string | null {
     const route = readNavigatorRoute(repoRoot, taskId);
     const routedGate = gate === 'task-test-validation' ? 'full-suite-validation' : gate;
-    return routesIntactCycleElsewhere(route, routedGate, [...REVIEW_LAUNCH_GATES, ...POST_REVIEW_GATES])
-        ? formatOutOfOrderRefusal(gate, taskId, route, 'The current test evidence is still bound to the review cycle.')
-        : null;
+    if (!routesIntactCycleElsewhere(route, routedGate, [...REVIEW_LAUNCH_GATES, ...POST_REVIEW_GATES])) return null;
+    const namesRequestedAction = gate === 'task-test-validation' ? routeNamesGate(route, gate)
+        : route.commands.some(command => /\bworkflow\s+set\s+.*--task-test-command(?:\s|=)/u.test(command));
+    return namesRequestedAction ? null
+        : formatOutOfOrderRefusal(gate, taskId, route, 'The current test evidence is still bound to the review cycle.');
 }

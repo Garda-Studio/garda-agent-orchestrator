@@ -67,6 +67,20 @@ export function isTestScopePath(file: string, testRegexes: readonly string[], bi
     });
 }
 
+const SOURCE_E2E_FOLDER = /(?:^|\/)(?:src|lib|app|internal|pkg|cmd|Sources|scripts|bin)\/(?:[^/]+\/)*e2e\//iu;
+
+/** A nested e2e directory in a source tree needs a separate test convention or role. */
+export function isReviewTestScopePath(file: string, testRegexes: readonly string[], bindings?: FileRoleBindings): boolean {
+    const patterns = SOURCE_E2E_FOLDER.test(file) ? testRegexes.filter(pattern => pattern !== '(^|/)e2e/') : testRegexes;
+    return isTestScopePath(file, patterns, bindings);
+}
+
+/** A test directory alone is insufficient evidence for suppressing a domain review. */
+export function hasReviewTestFileName(file: string, testRegexes: readonly string[]): boolean {
+    const name = file.replace(/\\/gu, '/').split('/').pop() ?? '';
+    return isTestScopePath(name, testRegexes) || /[a-z0-9](?:Tests?|Spec)\.(?:java|kt|groovy|scala|cs)$/u.test(name);
+}
+
 /** Task declarations supplement project hints without rewriting global classification. */
 export function createTaskTestScopeMatcher(testRegexes: readonly string[], bindings: FileRoleBindings | undefined,
     targets: readonly string[], support: readonly string[] = []): (file: string) => boolean {

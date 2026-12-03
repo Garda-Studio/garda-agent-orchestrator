@@ -1,6 +1,6 @@
 import { matchAnyRegex } from '../../gate-runtime/text-utils';
 import { testPathPrefix } from '../shared/helpers';
-import { declaredFileRole, type FileRoleBindings } from '../../core/file-role-bindings';
+import { declaredFileRole, isReviewTestScopePath, type FileRoleBindings } from '../../core/file-role-bindings';
 import { matchesConfiguredRoot, type ResolvedClassificationConfig } from './classify-change-config';
 import {
     isAuditOnlyPath,
@@ -102,10 +102,7 @@ export function classifyScopeCategory(
             continue;
         }
         const isDeclaredTest = options.declaredTestPaths?.includes(file);
-        const isTest = isDeclaredTest || matchAnyRegex(file, options.testTriggerRegexes || [], {
-            skipInvalidRegex: true,
-            caseInsensitive: true
-        });
+        const isTest = isReviewTestScopePath(file, options.testTriggerRegexes || []);
         const isConfig = isConfigLikePath(file);
         const isAudit = isAuditOnlyPath(file);
         const isProtectedControlPlane = testPathPrefix(file, options.protectedControlPlaneRoots || []);

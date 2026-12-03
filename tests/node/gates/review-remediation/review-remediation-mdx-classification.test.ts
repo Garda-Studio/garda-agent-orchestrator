@@ -48,6 +48,18 @@ test('MDX pages remain in remediation scope while ordinary documentation stays o
         assert.deepEqual(delta.changed_files, ['pages/blog.mdx', 'src/index.ts']);
         assert.equal(delta.scope.membership_unchanged, false);
         assert.equal(delta.full_review_required, true);
+
+        for (const [file, contents] of [['docs/code.mdx', 'export const value = 1;\n'],
+            ['docs/tool.md', '#!/usr/bin/env bash\n']]) {
+            fs.mkdirSync(path.join(repoRoot, 'docs'), { recursive: true });
+            fs.writeFileSync(path.join(repoRoot, file), contents);
+            const executable = classifyReviewRemediationDelta({ repoRoot, taskId, reviewType: 'code',
+                baselineArtifactPath: baseline.baseline.artifact_path, baselineArtifactSha256: baseline.baseline.artifact_sha256,
+                currentChangedFiles: ['src/index.ts', file], isOrdinaryDocument });
+            assert.equal(executable.documents_only, false);
+            assert.ok(executable.changed_files.includes(file), file);
+            assert.equal(executable.full_review_required, true, file);
+        }
     } finally {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     }

@@ -110,10 +110,10 @@ export function collectReviewRemediationScopeReviewTypes(options: {
     scopeCategory?: string;
 }): string[] {
     const { triggers, fileDeltas } = options;
-    if (fileDeltas.length && fileDeltas.every(isRemediationTestCode)) {
-        return fileDeltas.some(entry => entry.category === 'structural_test') ? ['refactor', 'test'] : ['test'];
-    }
-    const lanes = TRIGGERED_REVIEW_TYPES.filter((lane) => triggers[lane] === true);
+    const testOnly = fileDeltas.length > 0 && fileDeltas.every(isRemediationTestCode);
+    const lanes = testOnly ? ['test', ...TRIGGERED_REVIEW_TYPES.filter(lane =>
+        ['infra', 'dependency', 'security'].includes(lane) && triggers[lane] === true)]
+        : TRIGGERED_REVIEW_TYPES.filter(lane => triggers[lane] === true);
     if (options.repoRoot && fileDeltas.length) {
         const catalog = readReviewCatalogConfigFile(joinOrchestratorPath(options.repoRoot, 'live/config/review-catalog.json'), {
             knownSkillIds: collectKnownReviewSkillIds(readSkillsHeadlinesIfPresent(joinOrchestratorPath(options.repoRoot, ''))?.payload.skills)
@@ -135,9 +135,6 @@ export function collectReviewRemediationScopeReviewTypes(options: {
     if (fileDeltas.length ? productionChanged : options.productionChanged || triggers.runtime_code_changed === true) lanes.push('code', 'test');
     if (fileDeltas.some((entry) => entry.category === 'structural_test' || entry.category === 'shared_test_helper_or_harness')) {
         lanes.push('refactor', 'test');
-    }
-    if (fileDeltas.length && fileDeltas.every((entry) => entry.operation === 'added' && entry.category === 'leaf_test')) {
-        return [...new Set([...lanes.filter((lane) => lane === 'test'), 'test'])].sort();
     }
     if (options.securityWord) lanes.push('security');
     return [...new Set(lanes)].sort();
@@ -189,18 +186,15 @@ export function getReviewRemediationScopeReviewTypesViolations(options: {
                 || delta.category !== reviewRemediationDeltaInternals.aggregateFileCategories(fileDeltas))) {
             return ['remediation task-role categories do not match independently classified fix paths.'];
         }
-        const newTestsOnly = fileDeltas.length && fileDeltas.every((entry) =>
-            entry.operation === 'added' && entry.category === 'leaf_test');
-        const signalInputs = { changedFiles: files, preflight: { triggers }, fileDeltas };
+        const signalInputs = { changedFiles: files, preflight: { triggers }, fileDeltas, securityWord };
         const signals = collectReviewRemediationDeltaBoundarySignals(signalInputs);
         // Previously recorded conservative assessments can still carry path signals attributable to the fix.
         const recordedSignals = delta.mode_policy_assessment?.protected_boundary_signals ?? [];
         const conservativeSignals = collectReviewRemediationProtectedBoundarySignals(signalInputs);
         signals.push(...recordedSignals.filter(signal => !signals.includes(signal) && conservativeSignals.includes(signal)));
         if (changedLineEvidence.redactedChangedLine) signals.push('secret');
-        const owners = [...new Set(newTestsOnly ? [] : signals.flatMap((signal) => PROTECTED_BOUNDARY_SIGNAL_OWNERS[signal] ?? []))].sort();
-        const legacySecurityWord = securityWord && fileDeltas.every(isRemediationTestCode) && recorded.includes('security');
-        const expected = [...new Set([...owners, ...(legacySecurityWord ? ['security'] : []), ...collectReviewRemediationScopeReviewTypes({
+        const owners = [...new Set(signals.flatMap((signal) => PROTECTED_BOUNDARY_SIGNAL_OWNERS[signal] ?? []))].sort();
+        const expected = [...new Set([...owners, ...collectReviewRemediationScopeReviewTypes({
             repoRoot: options.repoRoot, triggers, fileDeltas, securityWord, scopeCategory: classification?.scope_category
         })])].sort();
         return JSON.stringify(expected) === JSON.stringify(recorded)

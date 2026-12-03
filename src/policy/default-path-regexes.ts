@@ -144,6 +144,9 @@ export const DEFAULT_DB_TRIGGER_REGEXES: readonly string[] = Object.freeze([
     DEFAULT_DB_AMBIENT_SIGNAL_REGEX
 ]);
 
+export const DEFAULT_SECURITY_TRIGGER_REGEX =
+    '(^|/)(auth|security|oauth|jwt|token|rbac|acl|keycloak|okta|saml|openid|mfa|crypt|encryption|certificate|secret|vault|webhook|payment|checkout|billing)(/|\\.|$)';
+
 export const DEFAULT_API_TRIGGER_REGEXES: readonly string[] = Object.freeze([
     '(^|/)(controllers?|routes?|handlers?|endpoints?|graphql)(/|\\.|$)',
     `(Controller|Handler|Endpoint|Router|Routes)[^/]*\\.${CODE_EXTENSION_GROUP}$`,

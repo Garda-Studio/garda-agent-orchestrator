@@ -286,7 +286,7 @@ function projectNativeCaseObligations(options: NativeCaseObligationOptions,
             && (binding.case_execution?.scope_content_sha256 === options.scopeContentSha256
                 || reviewedBindings?.preservesDocuments && events.some(event =>
                     event.integrity?.task_sequence === binding.case_execution?.event_task_sequence
-                    && event.details.command === latest.command))
+                    && event.details.command === latest.command && event.details.command_source === latest.command_source))
             && (!requiredCommand || events.some(event => event.integrity?.task_sequence === binding.case_execution?.event_task_sequence
                 && intermediateInvocationIdentity(event.details?.command) === requiredCommand)));
         if (reviewed?.case_execution) {

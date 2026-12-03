@@ -171,7 +171,7 @@ export interface ClassifyReviewRemediationDeltaOptions {
     uncertainCrossFileImpact?: boolean;
 }
 
-const GENERATED_PATH_PATTERN = /(?:^|\/)(?:\.node-build|\.scripts-build|generated|__generated__|snapshots?)(?:\/|$)|\.snap$|[._]generated\.[^/]+$|\.(?:pb|pb\.gw|g|designer|freezed|min)\.[^/]+$|_pb2(?:_grpc)?\.pyi?$|_pb\.(?:js|d\.ts)$|(?:^|\/)zz_generated[^/]*$|\.gen\.[^/]+$|_gen\.go$/iu;
+const GENERATED_PATH_PATTERN = /(?:^|\/)(?:\.node-build|\.scripts-build|generated|__generated__|snapshots?)(?:\/|$)|[._]generated\.[^/]+$|\.(?:pb|pb\.gw|g|designer|freezed|min)\.[^/]+$|_pb2(?:_grpc)?\.pyi?$|_pb\.(?:js|d\.ts)$|(?:^|\/)zz_generated[^/]*$|\.gen\.[^/]+$|_gen\.go$/iu;
 // Third-party code, at any depth outside test folders: a test file inside it is not a test of this project.
 const VENDORED_PATH_PATTERN = /(?:^|\/)(?:vendor|third[-_]?party|node_modules|Pods|DerivedData|__pycache__|\.gradle|\.next|\.nuxt)\//iu;
 const BUILD_OUTPUT_PATH_PATTERN = /(?:^|\/)(?:gen|obj|target|build|_build|out|coverage|dist)\//iu;
@@ -337,7 +337,7 @@ function categorizeFile(options: {
     const testLike = isTestLikeRemediationPath(options.filePath, options.testPathRegexes, options.fileRoles);
     const testCode = testLike && CODE_FILE_PATTERN.test(options.filePath);
     const testSnapshot = testLike && JEST_SNAPSHOT_PATTERN.test(options.filePath);
-    if (role !== 'test' && !testSnapshot && GENERATED_PATH_PATTERN.test(options.filePath)) {
+    if (role !== 'test' && (GENERATED_PATH_PATTERN.test(options.filePath) || !testSnapshot && /\.snap$/iu.test(options.filePath))) {
         return { category: 'generated_churn', reason: 'path is a generated or snapshot artifact' };
     }
     // What a folder means depends on what contains it: a test folder owns everything below it.
@@ -380,7 +380,7 @@ function categorizeFile(options: {
     if (configuration && !testLike && !namesStructuralTestCode(folder)) {
         return { category: 'global', reason: 'path is runtime or tool configuration' };
     }
-    if (testLike && options.operation === 'added') {
+    if (testLike && !testSnapshot && options.operation === 'added') {
         return { category: 'leaf_test', reason: 'new test files reach only the test review' };
     }
     // A feature named support or steps remains production even when it contains
@@ -559,6 +559,15 @@ function documentLineEvidenceExempt(
         || currentEntry.line_analysis === 'line_count_limit_exceeded';
 }
 
+function isOrdinaryDocumentRevision(entry: ReviewRemediationDeltaBaseEntry): boolean {
+    if (entry.status === 'missing') return true;
+    if (entry.status !== 'text' || ((entry.mode ?? 0) & 0o111) !== 0 || entry.redaction_applied
+        || entry.redacted_lines?.[0]?.replace(/^\uFEFF/u, '').startsWith('#!')) return false;
+    // MDX can execute ESM, JSX and expressions in otherwise ordinary documentation directories.
+    return !/\.mdx$/iu.test(entry.path) || entry.redacted_lines !== null && entry.redacted_lines.every(line =>
+        !/[{}]|<[A-Za-z/>]|^\s*(?:import|export)\b/u.test(line.replace(/^\uFEFF/u, '')));
+}
+
 function classifyFromBaseline(options: {
     fileRoles?: FileRoleBindings;
     repoRoot: string;
@@ -655,8 +664,7 @@ function classifyFromBaseline(options: {
         }
         const operation = currentOnlyMissing ? 'deleted' : getOperation(baselineEntry, currentEntry);
         const document = isDocument(filePath)
-            && ['text', 'missing'].includes(baselineEntry.status)
-            && ['text', 'missing'].includes(currentEntry.status)
+            && isOrdinaryDocumentRevision(baselineEntry) && isOrdinaryDocumentRevision(currentEntry)
             && documentLineEvidenceExempt(baselineEntry, currentEntry)
             && !(operation === 'modified' && baselineEntry.mode !== currentEntry.mode);
         const lineDelta = currentOnlyMissing
@@ -670,7 +678,8 @@ function classifyFromBaseline(options: {
             : buildReviewRemediationLineDelta(baselineEntry, currentEntry, document ? documentComparisonBudget : lineComparisonBudget);
         const classification = currentOnlyMissing
             ? { category: 'ambiguous' as const, reason: lineDelta.unavailableReason as string }
-            : document ? { category: 'production' as const, reason: 'path is a document' } : categorizeFile({
+            : document ? { category: 'production' as const, reason: 'path is a document' }
+            : isDocument(filePath) ? { category: 'global' as const, reason: 'document revision requires review' } : categorizeFile({
             filePath,
             operation,
             changedLines: lineDelta.changedLines,
@@ -708,7 +717,9 @@ function classifyFromBaseline(options: {
         if (lineDelta.readableLines) {
             readableDiffFiles.push({ path: filePath, lines: lineDelta.readableLines });
         }
-        const addedTest = operation === 'added' && classification.category === 'leaf_test' && currentEntry.status === 'text'
+        const addedTest = operation === 'added' && currentEntry.status === 'text'
+            && (classification.category === 'leaf_test'
+                || classification.category === 'shared_test_helper_or_harness' && JEST_SNAPSHOT_PATTERN.test(filePath))
             && isTestLikeRemediationPath(filePath, options.testPathRegexes, options.fileRoles);
         if (operation !== 'modified' && !addedTest) {
             fullReviewReasons.push(`${filePath}: ${operation} paths require FULL review`);
@@ -863,8 +874,7 @@ export function classifyReviewRemediationDelta(
         baselineValidation.artifact, options.currentChangedFiles);
     const changedLineEvidence = delta.documents_only ? { lines: [], redactedChangedLine: false }
         : collectReviewRemediationChangedLineEvidence(delta.readable_diff);
-    const secretChanged = changedLineEvidence.redactedChangedLine && !delta.file_deltas.every((entry) =>
-        entry.operation === 'added' && entry.category === 'leaf_test');
+    const secretChanged = changedLineEvidence.redactedChangedLine;
     const modeGuards = options.resolveModeGuards
         ? options.resolveModeGuards(
             delta.documents_only ? [] : delta.changed_files,

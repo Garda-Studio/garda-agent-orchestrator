@@ -1,7 +1,7 @@
 import { buildReviewExecutionPolicySummaryLine } from '../../core/review-execution-policy';
 import type { RecordedFailureRecheck } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { readOperatorTaskIntent } from '../review-context/review-context-task-intent';
-import { declaredFileRole, isTestScopePath } from '../../core/file-role-bindings';
+import { declaredFileRole, hasReviewTestFileName, isTestScopePath } from '../../core/file-role-bindings';
 import { matchAnyRegex } from '../../gate-runtime/text-utils';
 import {
     buildGeneratedRuntimeArtifactHygieneWarnings,
@@ -305,6 +305,9 @@ export function classifyChange(options: ClassifyChangeOptions): ClassifyChangeRe
         callbacks: {
             testMatch,
             isTestFile,
+            hasIndependentTestEvidence: file => isTestFile(file) && (options.declaredTestPaths?.includes(file)
+                || declaredFileRole(file, classificationConfig.file_roles) === 'test'
+                || hasReviewTestFileName(file, classificationConfig.test_trigger_regexes)),
             testPathPrefix,
             matchesConfiguredRoot,
             isProtectedControlPlaneDocumentationSurfacePath,

@@ -1,19 +1,19 @@
 import { normalizePath } from '../shared/helpers';
-import { declaredFileRole, isTestScopePath, type FileRoleBindings } from '../../core/file-role-bindings';
-import { CODE_EXTENSION_GROUP, DEFAULT_DEPENDENCY_TRIGGER_REGEXES } from '../../policy/default-path-regexes';
+import { declaredFileRole, hasReviewTestFileName, isReviewTestScopePath, type FileRoleBindings } from '../../core/file-role-bindings';
+import { isPlainRecord } from '../../core/records';
+import { CODE_EXTENSION_GROUP, DEFAULT_DEPENDENCY_TRIGGER_REGEXES, DEFAULT_TEST_PATH_REGEXES } from '../../policy/default-path-regexes';
 import { collectReviewRemediationProtectedBoundarySignals } from '../../policy/review-remediation-mode-policy';
 import type { ReviewRemediationFileDelta } from './review-remediation-delta';
 
 const FIXTURE_DATA_PATTERN = /(?:^|\/)(?:__fixtures__|fixtures?|testdata)\/|(?:^|\/)tests?\/(?:[^/]+\/)*?(?:data|resources)\//iu;
 const DEPENDENCY_MANIFEST_PATTERNS = DEFAULT_DEPENDENCY_TRIGGER_REGEXES.map((pattern) => new RegExp(pattern, 'iu'));
-const SOURCE_E2E_FOLDER = /(?:^|\/)(?:src|lib|app|internal|pkg|cmd|Sources|scripts|bin)\/(?:[^/]+\/)*e2e\//iu;
-const DEFAULT_E2E_ROOT_PATTERN = '(^|/)e2e/';
 const TEST_CODE_EXTENSION_PATTERN = new RegExp(`\\.${CODE_EXTENSION_GROUP}$`, 'iu');
 export const JEST_SNAPSHOT_PATTERN = /(^|\/)__snapshots__\/([^/]+)\.snap$/iu;
 
 export function isRemediationTestCode(entry: ReviewRemediationFileDelta): boolean {
     return (entry.category === 'leaf_test' || entry.category === 'structural_test')
         && entry.current_status === 'text' && TEST_CODE_EXTENSION_PATTERN.test(entry.path)
+        && hasReviewTestFileName(entry.path, DEFAULT_TEST_PATH_REGEXES)
         && !isReviewRemediationFixtureDataPath(entry.path)
         && (entry.operation === 'added' && entry.baseline_status === 'missing'
             || entry.operation === 'modified' && entry.baseline_status === 'text' && entry.baseline_mode === entry.current_mode);
@@ -24,11 +24,15 @@ export function collectReviewRemediationDeltaBoundarySignals(options: {
     changedFiles: readonly string[];
     preflight?: unknown;
     fileDeltas: readonly ReviewRemediationFileDelta[];
+    securityWord?: boolean;
 }) {
     const { changedFiles, fileDeltas, preflight } = options;
-    if (changedFiles.length > 0 && fileDeltas.length === changedFiles.length
-        && changedFiles.every(file => fileDeltas.some(entry => entry.path === file && isRemediationTestCode(entry)))) return [];
-    return collectReviewRemediationProtectedBoundarySignals({ changedFiles, preflight });
+    const signals = collectReviewRemediationProtectedBoundarySignals({ changedFiles, preflight });
+    const testOnly = changedFiles.length > 0 && fileDeltas.length === changedFiles.length
+        && changedFiles.every(file => fileDeltas.some(entry => entry.path === file && isRemediationTestCode(entry)));
+    const securityTriggered = isPlainRecord(preflight) && isPlainRecord(preflight.triggers) && preflight.triggers.security === true;
+    return testOnly ? signals.filter(signal => !['api_contract', 'database'].includes(signal)
+        && (options.securityWord || securityTriggered || !['auth_or_permission', 'security'].includes(signal))) : signals;
 }
 
 export function isReviewRemediationFixtureDataPath(filePath: string): boolean {
@@ -58,14 +62,11 @@ export function normalizeReviewRemediationChangedFiles(values: readonly unknown[
 
 export function isTestLikeRemediationPath(relativePath: string, testTriggerRegexes: readonly string[], fileRoles?: FileRoleBindings): boolean {
     const normalized = normalizePath(relativePath);
-    // The historical default matches every e2e directory, including production modules below a source root.
-    // Real test roots, file names, explicit roles and additional project patterns still establish test scope.
-    const patterns = SOURCE_E2E_FOLDER.test(normalized)
-        ? testTriggerRegexes.filter((pattern) => pattern !== DEFAULT_E2E_ROOT_PATTERN) : testTriggerRegexes;
     const snapshotTest = normalized.replace(JEST_SNAPSHOT_PATTERN, '$1$2');
-    return (isTestScopePath(normalized, patterns, fileRoles)
+    if (snapshotTest !== normalized && declaredFileRole(snapshotTest, fileRoles) === 'source') return false;
+    return (isReviewTestScopePath(normalized, testTriggerRegexes, fileRoles)
         || snapshotTest !== normalized && !declaredFileRole(normalized, fileRoles)
-        && isTestScopePath(snapshotTest, patterns, fileRoles))
+        && isReviewTestScopePath(snapshotTest, testTriggerRegexes, fileRoles))
         && !isReviewRemediationDependencyManifestPath(relativePath, fileRoles);
 }
 

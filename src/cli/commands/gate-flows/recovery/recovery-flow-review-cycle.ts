@@ -234,6 +234,7 @@ export function resolveRuntimeReviewRemediationModeGuards(options: {
     const protectedBoundarySignals = collectReviewRemediationDeltaBoundarySignals({
         changedFiles: options.remediationDeltaFiles,
         preflight: options.remediationDeltaTriggers,
+        securityWord: options.remediationDeltaSecurityWord,
         fileDeltas: options.remediationDeltaClassified === true ? options.remediationFileDeltas ?? [] : []
     });
     if (options.remediationDeltaSecretChanged && !protectedBoundarySignals.includes('secret')) {
@@ -451,11 +452,6 @@ export function resolveRuntimeDecisionInputs(options: {
                     linkedTaskCardChanged,
                     taskCriteriaBindingRecorded
                 });
-                if (deltaTriggers.classified) {
-                    if (fileDeltas.length && fileDeltas.every((entry) => entry.operation === 'added' && entry.category === 'leaf_test')) {
-                        deltaModeGuards.protectedBoundarySignals = [];
-                    }
-                }
                 return deltaModeGuards;
             };
             let delta = classifyReviewRemediationDelta({

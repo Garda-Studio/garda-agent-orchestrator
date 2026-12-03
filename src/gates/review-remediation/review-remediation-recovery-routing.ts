@@ -604,8 +604,7 @@ export function resolveAuthoritativeReviewRemediationDecision(
                     policy: modePolicyResolution.policy,
                     legacyFallback: modePolicyResolution.legacy_fallback,
                     expectedProtectedBoundarySignals: collectReviewRemediationDeltaBoundarySignals({
-                        changedFiles: delta.documents_only || delta.file_deltas.every((entry) =>
-                            entry.operation === 'added' && entry.category === 'leaf_test') ? [] : delta.changed_files,
+                        changedFiles: delta.documents_only ? [] : delta.changed_files,
                         fileDeltas: delta.file_deltas
                     }),
                     reviewType: delta.review_type,

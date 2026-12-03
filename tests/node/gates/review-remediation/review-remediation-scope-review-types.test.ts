@@ -140,6 +140,9 @@ for (const signal of ['path:app', 'paths:app', 'trigger:runtime-code-changed', '
             triggers: { runtime_code_changed: reached }, securityWord: false });
         assert.ok(collect(true).includes('custom-quality'));
         if (signal.startsWith('trigger:')) assert.equal(collect(false).includes('custom-quality'), false);
+        const testDelta: ReviewRemediationFileDelta = { ...delta.file_deltas[0], path: 'tests/app.test.ts', category: 'leaf_test' };
+        assert.ok(collectReviewRemediationScopeReviewTypes({ repoRoot, fileDeltas: [testDelta],
+            triggers: { runtime_code_changed: true }, securityWord: false }).includes('custom-quality'));
         delta.mode_policy_assessment!.scope_review_types = ['code', 'custom-quality', 'test'];
         delta.mode_policy_assessment!.full_review_types = [];
         assert.deepEqual(getReviewRemediationScopeReviewTypesViolations({ repoRoot, delta, profilePolicySnapshot }), []);
@@ -325,9 +328,10 @@ test('file categories keep source-root test helpers and declared tests out of co
 test('security and database names in leaf test fixes do not reach domain reviewers', () => {
     for (const [file, lane] of [['tests/security/guard.test.ts', 'security'],
         ['src/test/java/example/repositories/OrderRepositoryTest.java', 'db']]) {
-        const check = (changedFile: string, category: 'leaf_test' | 'production', operation: 'modified' | 'added') =>
+        const check = (changedFile: string, category: 'leaf_test' | 'production', operation: 'modified' | 'added', securityWord = false) =>
             resolveRuntimeReviewRemediationModeGuards({ remediationDeltaFiles: [changedFile], remediationDeltaClassified: true,
-                remediationDeltaTriggers: { triggers: { [lane]: true, test: true } }, remediationDeltaSecurityWord: true,
+                remediationDeltaTriggers: { triggers: { [lane]: category === 'production' || lane === 'db', test: true } },
+                remediationDeltaSecurityWord: securityWord,
                 remediationFileDeltas: [{ path: changedFile, category, operation, reason: 'One-line edit',
                     baseline_status: operation === 'added' ? 'missing' : 'text', current_status: 'text',
                     baseline_mode: operation === 'added' ? null : 0o100644, current_mode: 0o100644,
@@ -337,10 +341,41 @@ test('security and database names in leaf test fixes do not reach domain reviewe
             const testFix = check(file, 'leaf_test', operation);
             assert.deepEqual(testFix.protectedBoundarySignals, [], file);
             assert.deepEqual(testFix.scopeReviewTypes, ['test'], file);
+            assert.deepEqual(check(file, 'leaf_test', operation, true).scopeReviewTypes, ['security', 'test'], file);
+            assert.deepEqual(check('tests/secrets/guard.test.ts', 'leaf_test', operation).protectedBoundarySignals, ['secret']);
         }
         const productionFix = check(lane === 'db' ? 'src/db/orders.ts' : 'src/security/guard.ts', 'production', 'modified');
         assert.ok(productionFix.protectedBoundarySignals.includes(lane === 'db' ? 'database' : 'security'));
         assert.ok(productionFix.scopeReviewTypes?.includes(lane));
+    }
+    const ambiguous = 'tests/db/repository.ts';
+    const fix = collectReviewRemediationScopeReviewTypes({ triggers: { db: true, test: true }, securityWord: false,
+        fileDeltas: [{ path: ambiguous, category: 'leaf_test', operation: 'modified', baseline_status: 'text',
+            current_status: 'text', baseline_mode: 0o100644, current_mode: 0o100644 } as ReviewRemediationFileDelta] });
+    assert.deepEqual(fix, ['db', 'test']);
+});
+
+test('a redacted changed line keeps security review required in a newly added test', () => {
+    const repoRoot = createTempRepo();
+    try {
+        const preflightPath = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews/T-NEW-SECRET-preflight.json');
+        fs.mkdirSync(path.dirname(preflightPath), { recursive: true });
+        fs.writeFileSync(preflightPath, '{}\n');
+        const modePolicy = buildDefaultReviewRemediationModePolicy();
+        const existing = 'tests/existing.test.ts';
+        const added = 'tests/added.test.ts';
+        const baseline = buildLeafTestDeltaClassification({ repoRoot, taskId: 'T-NEW-SECRET', reviewType: 'test', changedFile: existing,
+            preflightPath, preflightSha256: fileSha256(preflightPath)!, profilePolicySnapshot: { review_remediation_mode_policy: modePolicy } });
+        fs.writeFileSync(path.join(repoRoot, existing), 'assert.equal(actual, expected);\n');
+        fs.writeFileSync(path.join(repoRoot, added), 'const password = "test-password-fixture";\n');
+        const delta = classifyReviewRemediationDelta({ repoRoot, taskId: 'T-NEW-SECRET', reviewType: 'test', modePolicy,
+            baselineArtifactPath: baseline.baseline.artifact_path, baselineArtifactSha256: baseline.baseline.artifact_sha256,
+            currentChangedFiles: [existing, added] });
+        assert.deepEqual(delta.changed_files, [added]);
+        assert.deepEqual(delta.mode_policy_assessment?.protected_boundary_signals, ['secret']);
+        assert.deepEqual(delta.mode_policy_assessment?.full_review_types, ['security']);
+    } finally {
+        fs.rmSync(repoRoot, { recursive: true, force: true });
     }
 });
 

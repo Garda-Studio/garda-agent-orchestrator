@@ -40,6 +40,7 @@ describe('security review task-intent classification', () => {
         assert.equal(classify([source, test]).required_reviews.security, false);
         assert.equal(classify([test]).scope_review_requirements?.security, false);
         assert.equal(classify([source, 'src/security/guard.ts', test]).scope_review_requirements?.security, true);
+        assert.equal(classify([source, 'tests/security/guard.ts']).scope_review_requirements?.security, true);
     });
 
     it('keeps explicit security review intent on unfamiliar source outside runtime roots', () => {
@@ -313,6 +314,21 @@ describe('security review task-intent classification', () => {
             'explicit_security_follow_up_prefix',
             'authorization_boundary_remediation'
         ]);
+        assert.equal(result.required_reviews.security, true);
+    });
+
+    it('keeps production code under an e2e-named source directory in security scope', () => {
+        const result = classifyRuntimeIntent('Refresh the implementation', defaultCapabilities,
+            ['src/e2e/security/authorization.ts', 'tests/security/guard.test.ts']);
+        assert.equal(result.scope_category, 'mixed');
+        assert.equal(result.scope_review_requirements?.security, true);
+        assert.equal(result.required_reviews.security, true);
+    });
+
+    it('honors an explicit project security pattern even in a conventional test path', () => {
+        const result = classifyChange({ normalizedFiles: ['tests/runtime-policy.ts'], reviewCapabilities: defaultCapabilities,
+            classificationConfig: makeConfig({ security_trigger_regexes: ['^tests/runtime-policy\\.ts$'] }) });
+        assert.equal(result.scope_category, 'test-only');
         assert.equal(result.required_reviews.security, true);
     });
 

@@ -31,7 +31,8 @@ import {
     DEFAULT_DEPENDENCY_TRIGGER_REGEXES,
     DEFAULT_INFRA_TRIGGER_REGEXES,
     DEFAULT_PERFORMANCE_TRIGGER_REGEXES,
-    DEFAULT_RUNTIME_ROOTS
+    DEFAULT_RUNTIME_ROOTS,
+    DEFAULT_SECURITY_TRIGGER_REGEX
 } from '../../policy/default-path-regexes';
 import { resolveGateExecutionPath } from '../isolation/isolation-sandbox';
 import {
@@ -153,9 +154,7 @@ export function getDefaultClassificationConfig(repoRoot: string): Classification
         test_refactor_changed_lines_threshold: DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_changed_lines_threshold,
         triggers: {
             db: [...DEFAULT_DB_TRIGGER_REGEXES],
-            security: [
-                '(^|/)(auth|security|oauth|jwt|token|rbac|acl|keycloak|okta|saml|openid|mfa|crypt|encryption|certificate|secret|vault|webhook|payment|checkout|billing)(/|\\.|$)'
-            ],
+            security: [DEFAULT_SECURITY_TRIGGER_REGEX],
             api: [...DEFAULT_API_TRIGGER_REGEXES],
             dependency: [...DEFAULT_DEPENDENCY_TRIGGER_REGEXES],
             infra: [...DEFAULT_INFRA_TRIGGER_REGEXES],
