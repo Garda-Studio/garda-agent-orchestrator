@@ -143,9 +143,7 @@ async function runInteractiveSetup(repoRoot: string, workspaceRoot: string, answ
     const selectValues = [
         answers.assistantBrevity,
         answers.sourceOfTruth,
-        answers.enforceNoAutoCommit ? 'true' : 'false',
-        answers.claudeOrchestratorFullAccess ? 'true' : 'false',
-        answers.tokenEconomyEnabled ? 'true' : 'false'
+        answers.enforceNoAutoCommit ? 'true' : 'false'
     ];
     let selectIndex = 0;
     const packageJson = readJson(path.join(repoRoot, 'package.json'));
@@ -171,7 +169,11 @@ async function runInteractiveSetup(repoRoot: string, workspaceRoot: string, answ
     try {
         const { handleSetup } = require(setupPath);
         await handleSetup(
-            ['--target-root', workspaceRoot, '--skip-verify', '--skip-manifest-validation'],
+            [
+                '--target-root', workspaceRoot, '--skip-verify', '--skip-manifest-validation',
+                '--claude-full-access', String(answers.claudeOrchestratorFullAccess),
+                '--token-economy-enabled', String(answers.tokenEconomyEnabled)
+            ],
             packageJson,
             repoRoot
         );
@@ -224,9 +226,7 @@ describe('full local lifecycle', () => {
                 'Set communication language',
                 'Set default response brevity',
                 'Set primary source-of-truth entrypoint',
-                'Set no-auto-commit guard mode',
-                'Allow Claude Code to run Garda, git diff/log and grep without asking each time (skip if you do not use Claude Code)',
-                'Set default token economy mode'
+                'Set no-auto-commit guard mode'
             ]);
 
             const persistedAnswers = readJson(initAnswersPath);

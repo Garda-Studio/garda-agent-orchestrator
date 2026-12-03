@@ -970,11 +970,18 @@ describe('buildQwenSettingsContent', () => {
 
 describe('buildClaudeLocalSettingsContent', () => {
     it('adds orchestrator allow entries when enabled', () => {
-        const result = buildClaudeLocalSettingsContent(null, true);
+        const existing = JSON.stringify({ permissions: { allow: ['Bash(git status:*)'] } });
+        const result = buildClaudeLocalSettingsContent(existing, true);
         assert.equal(result!.needsUpdate, true);
         const parsed = JSON.parse(result.content);
-        assert.ok(parsed.permissions.allow.length > 0);
-        assert.ok(parsed.permissions.allow.some((e: string) => e.includes('bin/garda.js')));
+        assert.deepEqual(parsed.permissions.allow, [
+            'Bash(git status:*)',
+            'Bash(node garda-agent-orchestrator/bin/garda.js *)',
+            'Bash(npx garda-agent-orchestrator *)',
+            'Bash(git diff *)',
+            'Bash(git log *)',
+            'Bash(grep -n *)'
+        ]);
     });
 
     it('does not add entries when disabled', () => {
@@ -1026,9 +1033,11 @@ describe('buildGitignoreEntries', () => {
         assert.ok(!entries.includes('.antigravity/rules.md'));
     });
 
-    it('adds .claude/ when claude access enabled', () => {
+    it('ignores only the local Claude settings when Claude access is enabled', () => {
         const entries = buildGitignoreEntries(['CLAUDE.md'], [], true);
-        assert.ok(entries.includes('.claude/'));
+        assert.ok(entries.includes('.claude/settings.local.json'));
+        assert.ok(!entries.includes('.claude/'));
+        assert.ok(!entries.includes('.claude/settings.json'));
     });
 
     it('includes provider gitignore entries', () => {
@@ -1083,6 +1092,12 @@ describe('managed gitignore block sync', () => {
         assert.ok(result.changed);
         assert.equal((result.content.match(/# garda-agent-orchestrator managed ignores/g) || []).length, 1);
         assert.ok(result.content.includes('node_modules/'));
+    });
+
+    it('replaces the legacy managed Claude directory ignore with the local settings ignore', () => {
+        const content = '# garda-agent-orchestrator managed ignores\n.claude/\nAGENTS.md\n\ncoverage/\n';
+        const result = syncManagedGitignoreBlockInContent(content, ['.claude/settings.local.json', 'AGENTS.md'], true);
+        assert.equal(result.content, content.replace('.claude/', '.claude/settings.local.json'));
     });
 
     it('preserves a root-anchored control path without adding its bare variant', () => {

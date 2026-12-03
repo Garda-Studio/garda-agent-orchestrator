@@ -5,6 +5,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { handleInit } from '../../../../src/cli/commands/workspace-command';
+import { handleReinit } from '../../../../src/cli/commands/workspace/workspace-maintenance-command';
+import type { PromptSingleSelectConfig } from '../../../../src/cli/commands/cli-helpers';
 
 function findRepoRoot(startDir: string): string {
     let current = path.resolve(startDir);
@@ -63,13 +65,59 @@ test('handleInit forwards init-answer gitignore options into standalone init mat
         handleInit(['--target-root', projectRoot], { name: 'garda-agent-orchestrator', version: '1.0.0' });
         const gitignore = fs.readFileSync(path.join(projectRoot, '.gitignore'), 'utf8');
         assert.ok(!gitignore.includes('.review-temp/'));
-        assert.ok(gitignore.includes('.claude/'));
+        const gitignoreEntries = gitignore.split(/\r?\n/);
+        assert.ok(gitignoreEntries.includes('.claude/settings.local.json'));
+        assert.ok(!gitignoreEntries.includes('.claude/'));
+        assert.ok(!gitignoreEntries.includes('.claude/settings.json'));
         assert.ok(gitignore.includes('AGENTS.md'));
         assert.ok(!gitignore.includes('GEMINI.md'));
     } finally {
         console.log = originalConsoleLog;
         fs.rmSync(projectRoot, { recursive: true, force: true });
     }
+});
+
+test('interactive reinit prompts for saved Claude agent files and keeps the token-economy answer', async (context) => {
+    const { projectRoot, bundleRoot } = setupWorkspace(findRepoRoot(__dirname));
+    context.after(() => fs.rmSync(projectRoot, { recursive: true, force: true }));
+    const answersPath = path.join(bundleRoot, 'runtime', 'init-answers.json');
+    fs.writeFileSync(answersPath, JSON.stringify({
+        AssistantLanguage: 'English',
+        AssistantBrevity: 'concise',
+        SourceOfTruth: 'Codex',
+        EnforceNoAutoCommit: 'false',
+        ClaudeOrchestratorFullAccess: 'true',
+        TokenEconomyEnabled: 'false',
+        ProviderMinimalism: 'true',
+        CollectedVia: 'CLI_NONINTERACTIVE',
+        ActiveAgentFiles: 'AGENTS.md, CLAUDE.md'
+    }));
+    const cliHelpers = require('../../../../src/cli/commands/cli-helpers');
+    const questions: string[] = [];
+    context.mock.method(console, 'log', () => undefined);
+    context.mock.method(cliHelpers, 'supportsInteractivePrompts', () => true);
+    context.mock.method(cliHelpers, 'promptTextInput', async (_title: string, defaultValue: string) => defaultValue);
+    context.mock.method(cliHelpers, 'promptSingleSelect', async (prompt: PromptSingleSelectConfig) => {
+        questions.push(prompt.title);
+        return prompt.defaultValue;
+    });
+
+    const packageJson = { name: 'garda-agent-orchestrator', version: '1.4.4' };
+    handleInit(['--target-root', projectRoot], packageJson);
+    await handleReinit(['--target-root', projectRoot, '--skip-verify', '--skip-manifest-validation'], packageJson);
+
+    assert.deepEqual(questions, [
+        'Set default response brevity',
+        'Set primary source-of-truth entrypoint',
+        'Set no-auto-commit guard mode',
+        'Allow Claude Code to run Garda, git diff/log and grep without asking each time?',
+        'Set provider entrypoint minimalism mode'
+    ]);
+    const savedAnswers = JSON.parse(fs.readFileSync(answersPath, 'utf8'));
+    assert.equal(savedAnswers.ClaudeOrchestratorFullAccess, 'true');
+    assert.equal(savedAnswers.TokenEconomyEnabled, 'false');
+    const tokenConfig = JSON.parse(fs.readFileSync(path.join(bundleRoot, 'live', 'config', 'token-economy.json'), 'utf8'));
+    assert.equal(tokenConfig.enabled, false);
 });
 
 test('handleInit materializes strict_sequential review_execution_policy when bundle exists but live version does not', () => {

@@ -160,17 +160,28 @@ export const INSTALL_BACKUP_CANDIDATE_PATHS = Object.freeze([
     '.github/agents/infra-review.md', '.github/agents/dependency-review.md'
 ]);
 
-export function getClaudeOrchestratorAllowEntries(): readonly string[] {
-    return Object.freeze([
-    `Bash(${getNodeBundleCliCommand()} *:*)`,
-    `Bash(cd * && ${getNodeBundleCliCommand()} *:*)`,
-    'Bash(npx garda-agent-orchestrator *:*)',
-    'Bash(cd * && npx garda-agent-orchestrator *:*)',
-    'Bash(cd * && git diff *:*)',
-    'Bash(cd * && git log *:*)',
-    'Bash(grep -n * | head * && echo * && grep -n * | head *:*)',
-    'Bash(cd * && grep -n * | head * && echo * && grep -n * | head *:*)'
-    ]);
+export function getClaudeOrchestratorAllowEntries(includeLegacy = false): readonly string[] {
+    const nodeCli = getNodeBundleCliCommand();
+    const entries = [
+        `Bash(${nodeCli} *)`,
+        'Bash(npx garda-agent-orchestrator *)',
+        'Bash(git diff *)',
+        'Bash(git log *)',
+        'Bash(grep -n *)'
+    ];
+    if (includeLegacy) {
+        entries.push(
+            `Bash(${nodeCli} *:*)`,
+            `Bash(cd * && ${nodeCli} *:*)`,
+            'Bash(npx garda-agent-orchestrator *:*)',
+            'Bash(cd * && npx garda-agent-orchestrator *:*)',
+            'Bash(cd * && git diff *:*)',
+            'Bash(cd * && git log *:*)',
+            'Bash(grep -n * | head * && echo * && grep -n * | head *:*)',
+            'Bash(cd * && grep -n * | head * && echo * && grep -n * | head *:*)'
+        );
+    }
+    return Object.freeze(entries);
 }
 
 function getEntrypointRuleLinks(): readonly (readonly [string, string])[] {

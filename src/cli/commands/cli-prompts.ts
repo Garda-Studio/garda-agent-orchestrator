@@ -1,6 +1,29 @@
 import * as readline from 'node:readline';
+import { DEFAULT_AGENTS_MD_SOURCE_OF_TRUTH, SOURCE_OF_TRUTH_VALUES } from '../../core/constants';
 import { green, red, yellow } from './cli-colors';
 import type { PromptSingleSelectConfig, PromptSingleSelectOption } from './cli-types';
+
+export function sourceOfTruthPrompt(defaultValue: string): PromptSingleSelectConfig {
+    const label = (value: string) => value === DEFAULT_AGENTS_MD_SOURCE_OF_TRUTH ? `${value} (AGENTS.md)` : value;
+    return {
+        title: 'Set primary source-of-truth entrypoint',
+        defaultLabel: label(defaultValue),
+        defaultValue,
+        options: SOURCE_OF_TRUTH_VALUES.map(value => ({ value, label: label(value) }))
+    };
+}
+
+export function claudeOrchestratorAccessPrompt(enabled: boolean): PromptSingleSelectConfig {
+    return {
+        title: 'Allow Claude Code to run Garda, git diff/log and grep without asking each time?',
+        defaultLabel: enabled ? 'Yes' : 'No',
+        defaultValue: enabled ? 'true' : 'false',
+        options: [
+            { label: 'No', value: 'false' },
+            { label: 'Yes', value: 'true' }
+        ]
+    };
+}
 
 export function supportsInteractivePrompts(): boolean {
     return Boolean(process.stdin && process.stdout && process.stdin.isTTY && process.stdout.isTTY);

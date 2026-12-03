@@ -2,8 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
     DEFAULT_ASSISTANT_LANGUAGE,
-    DEFAULT_SOURCE_OF_TRUTH,
-    SOURCE_OF_TRUTH_VALUES
+    DEFAULT_SOURCE_OF_TRUTH
 } from '../../core/constants';
 import { quoteCommandValue } from '../../core/command-quoting';
 import {
@@ -19,6 +18,7 @@ import { getNodeBundleCliCommand } from '../../materialization/command-constants
 import { getStatusSnapshot } from '../../validators/status';
 import { readActiveProfileHint } from '../../validators/task-command';
 import { buildAgentReportBlock, getAgentReportMessages } from './cli-format-output';
+import { claudeOrchestratorAccessPrompt, sourceOfTruthPrompt } from './cli-prompts';
 import {
     acquireSourceRoot,
     bold,
@@ -119,35 +119,25 @@ interface SetupAnswers {
     sourceOfTruth: string;
     enforceNoAutoCommit: boolean | string;
     claudeOrchestratorFullAccess: boolean | string;
-    tokenEconomyEnabled: boolean | string;
+    tokenEconomyEnabled: boolean;
     providerMinimalism: boolean | string;
     activeAgentFiles: string | null;
 }
 
-function resolveSetupActiveAgentFiles(
-    sourceOfTruth: string,
-    explicitActiveAgentFiles: string | null | undefined,
-    fallbackActiveAgentFiles?: unknown
-): string | null {
-    const candidateActiveAgentFiles = explicitActiveAgentFiles === undefined
-        ? fallbackActiveAgentFiles
-        : explicitActiveAgentFiles;
-    return normalizeActiveAgentFiles(candidateActiveAgentFiles ?? null, sourceOfTruth);
+function readSetupInitAnswers(targetRoot: string, initAnswersPath: string): Record<string, unknown> {
+    const resolvedInitAnswersPath = resolvePathInsideRoot(targetRoot, initAnswersPath, 'InitAnswersPath', { allowMissing: true });
+    return readOptionalJsonFile(resolvedInitAnswersPath) || {};
 }
 
 export function getSetupAnswerDefaults(targetRoot: string, initAnswersPath: string, options: SetupOptions): SetupAnswers {
-    const resolvedInitAnswersPath = resolvePathInsideRoot(targetRoot, initAnswersPath, 'InitAnswersPath', { allowMissing: true });
-    const existingAnswers = readOptionalJsonFile(resolvedInitAnswersPath) || {};
+    return buildSetupAnswerDefaults(readSetupInitAnswers(targetRoot, initAnswersPath), options);
+}
+
+function buildSetupAnswerDefaults(existingAnswers: Record<string, unknown>, options: SetupOptions): SetupAnswers {
     const sourceOfTruth = tryNormalizeSourceOfTruth(
         options.sourceOfTruth ?? getInitAnswerValue(existingAnswers, 'SourceOfTruth'),
         DEFAULT_SOURCE_OF_TRUTH
     );
-    const activeAgentFiles = resolveSetupActiveAgentFiles(
-        sourceOfTruth,
-        options.activeAgentFiles,
-        getInitAnswerValue(existingAnswers, 'ActiveAgentFiles')
-    );
-
     return {
         assistantLanguage:
             parseOptionalText(options.assistantLanguage)
@@ -174,7 +164,9 @@ export function getSetupAnswerDefaults(targetRoot: string, initAnswersPath: stri
             options.providerMinimalism ?? getInitAnswerValue(existingAnswers, 'ProviderMinimalism'),
             true
         ),
-        activeAgentFiles
+        activeAgentFiles: normalizeActiveAgentFiles(
+            options.activeAgentFiles ?? getInitAnswerValue(existingAnswers, 'ActiveAgentFiles'), sourceOfTruth
+        )
     };
 }
 
@@ -183,7 +175,8 @@ export async function collectSetupAnswersInteractively(
     initAnswersPath: string,
     options: SetupOptions
 ): Promise<SetupAnswers> {
-    const defaults = getSetupAnswerDefaults(targetRoot, initAnswersPath, options);
+    const existingAnswers = readSetupInitAnswers(targetRoot, initAnswersPath);
+    const defaults = buildSetupAnswerDefaults(existingAnswers, options);
 
     const assistantLanguage = await promptTextInput('Set communication language', defaults.assistantLanguage);
     const assistantBrevity = await promptSingleSelect({
@@ -195,12 +188,7 @@ export async function collectSetupAnswersInteractively(
             { label: 'detailed', value: 'detailed' }
         ]
     });
-    const sourceOfTruth = await promptSingleSelect({
-        title: 'Set primary source-of-truth entrypoint',
-        defaultLabel: defaults.sourceOfTruth,
-        defaultValue: defaults.sourceOfTruth,
-        options: [...SOURCE_OF_TRUTH_VALUES].map(function (v) { return { label: v, value: v }; })
-    });
+    const sourceOfTruth = await promptSingleSelect(sourceOfTruthPrompt(defaults.sourceOfTruth));
     const enforceNoAutoCommit = await promptSingleSelect({
         title: 'Set no-auto-commit guard mode',
         defaultLabel: defaults.enforceNoAutoCommit ? 'Yes' : 'No',
@@ -210,34 +198,22 @@ export async function collectSetupAnswersInteractively(
             { label: 'Yes', value: 'true' }
         ]
     });
-    const claudeOrchestratorFullAccess = await promptSingleSelect({
-        title: 'Allow Claude Code to run Garda, git diff/log and grep without asking each time (skip if you do not use Claude Code)',
-        defaultLabel: defaults.claudeOrchestratorFullAccess ? 'Yes' : 'No',
-        defaultValue: defaults.claudeOrchestratorFullAccess ? 'true' : 'false',
-        options: [
-            { label: 'No', value: 'false' },
-            { label: 'Yes', value: 'true' }
-        ]
-    });
-    const tokenEconomyEnabled = await promptSingleSelect({
-        title: 'Set default token economy mode',
-        defaultLabel: defaults.tokenEconomyEnabled ? 'Yes' : 'No',
-        defaultValue: defaults.tokenEconomyEnabled ? 'true' : 'false',
-        options: [
-            { label: 'No', value: 'false' },
-            { label: 'Yes', value: 'true' }
-        ]
-    });
-
-    const activeAgentFiles = resolveSetupActiveAgentFiles(sourceOfTruth, options.activeAgentFiles);
-
+    const activeAgentFiles = normalizeActiveAgentFiles(
+        options.activeAgentFiles ?? getInitAnswerValue(existingAnswers, 'ActiveAgentFiles'), sourceOfTruth
+    );
+    let claudeOrchestratorFullAccess = defaults.claudeOrchestratorFullAccess;
+    if (getActiveAgentEntrypointFiles(activeAgentFiles, sourceOfTruth).includes('CLAUDE.md')) {
+        claudeOrchestratorFullAccess = await promptSingleSelect(
+            claudeOrchestratorAccessPrompt(defaults.claudeOrchestratorFullAccess === true)
+        );
+    }
     return {
         assistantLanguage,
         assistantBrevity,
         sourceOfTruth,
         enforceNoAutoCommit,
         claudeOrchestratorFullAccess,
-        tokenEconomyEnabled,
+        tokenEconomyEnabled: defaults.tokenEconomyEnabled,
         providerMinimalism: defaults.providerMinimalism,
         activeAgentFiles
     };
@@ -314,7 +290,7 @@ export function buildSetupStepsText(
     interactiveSetup: boolean
 ): string {
     const subtitle = canUseInteractivePrompts
-        ? 'You will be asked 6 control questions.'
+        ? 'Answer the setup questions for your workspace.'
         : interactiveSetup
             ? 'Interactive prompts are unavailable in this terminal. Falling back to script-managed setup.'
             : 'Running in non-interactive mode with provided/default answers.';
@@ -353,7 +329,7 @@ export async function handleSetup(
         packageJson,
         'Primary setup',
         canUseInteractivePrompts
-            ? 'You will be asked 6 control questions.'
+            ? 'Answer the setup questions for your workspace.'
             : interactiveSetup
                 ? 'Interactive prompts are unavailable in this terminal. Falling back to script-managed setup.'
                 : 'Running in non-interactive mode with provided/default answers.',
@@ -410,12 +386,9 @@ export async function handleSetup(
         const sourceOfTruth = normalizeSourceOfTruth(resolvedAnswers.sourceOfTruth);
         const enforceNoAutoCommit = String(resolvedAnswers.enforceNoAutoCommit) === 'true';
         const claudeOrchestratorFullAccess = String(resolvedAnswers.claudeOrchestratorFullAccess) === 'true';
-        const tokenEconomyEnabled = String(resolvedAnswers.tokenEconomyEnabled) === 'true';
+        const tokenEconomyEnabled = resolvedAnswers.tokenEconomyEnabled;
         const providerMinimalism = String(resolvedAnswers.providerMinimalism) === 'true';
-        const activeAgentFiles = resolveSetupActiveAgentFiles(
-            sourceOfTruth,
-            resolvedAnswers.activeAgentFiles
-        ) || [];
+        const activeAgentFiles = resolvedAnswers.activeAgentFiles || [];
         const collectedVia = promptedAnswers ? 'CLI_INTERACTIVE' : 'CLI_NONINTERACTIVE';
         const resolvedInitAnswersPath = resolvePathInsideRoot(targetRoot, initAnswersPath, 'InitAnswersPath', { allowMissing: true });
         const normalizedActiveAgentFiles = getActiveAgentEntrypointFiles(activeAgentFiles, sourceOfTruth);

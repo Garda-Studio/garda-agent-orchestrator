@@ -386,7 +386,7 @@ export function runUninstall(options: RunUninstallOptions): RunUninstallResult {
             const currentAllowEntries = Array.isArray(permissions.allow)
                 ? permissions.allow.filter((entry: unknown) => entry && String(entry).trim()).map((entry: unknown) => String(entry).trim())
                 : [];
-            const managedSet = new Set<string>([...getClaudeOrchestratorAllowEntries()]);
+            const managedSet = new Set(getClaudeOrchestratorAllowEntries(true));
             const updatedAllowEntries = currentAllowEntries.filter((entry: string) => !managedSet.has(entry));
 
             if (updatedAllowEntries.length === currentAllowEntries.length) return;
