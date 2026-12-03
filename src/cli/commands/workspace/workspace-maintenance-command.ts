@@ -1,8 +1,7 @@
 import * as path from 'node:path';
 import {
     DEFAULT_ASSISTANT_LANGUAGE,
-    DEFAULT_SOURCE_OF_TRUTH,
-    SOURCE_OF_TRUTH_VALUES
+    DEFAULT_SOURCE_OF_TRUTH
 } from '../../../core/constants';
 import {
     runCleanupWithLock,
@@ -13,7 +12,9 @@ import {
     validateGcCategories
 } from '../../../lifecycle/cleanup';
 import { runUninstall } from '../../../lifecycle/uninstall';
+import { getActiveAgentEntrypointFiles } from '../../../materialization/common';
 import { runReinit } from '../../../materialization/reinit';
+import { claudeOrchestratorAccessPrompt, sourceOfTruthPrompt } from '../cli-prompts';
 import {
     cyan,
     dim,
@@ -124,10 +125,10 @@ export async function handleReinit(commandArgv: string[], packageJson: PackageJs
     let assistantLanguage = (options.assistantLanguage !== undefined ? String(options.assistantLanguage) : null) || getInitAnswerValue(existingAnswers, 'AssistantLanguage') || DEFAULT_ASSISTANT_LANGUAGE;
     let assistantBrevity = tryNormalizeAssistantBrevity(options.assistantBrevity ?? getInitAnswerValue(existingAnswers, 'AssistantBrevity'), 'concise');
     let sourceOfTruth = tryNormalizeSourceOfTruth(options.sourceOfTruth ?? getInitAnswerValue(existingAnswers, 'SourceOfTruth'), DEFAULT_SOURCE_OF_TRUTH);
-    let activeAgentFiles = getInitAnswerValue(existingAnswers, 'ActiveAgentFiles') || '';
+    const activeAgentFiles = getInitAnswerValue(existingAnswers, 'ActiveAgentFiles');
     let enforceNoAutoCommit = tryParseBooleanText(options.enforceNoAutoCommit ?? getInitAnswerValue(existingAnswers, 'EnforceNoAutoCommit'), true);
     let claudeOrchestratorFullAccess = tryParseBooleanText(options.claudeOrchestratorFullAccess ?? getInitAnswerValue(existingAnswers, 'ClaudeOrchestratorFullAccess'), false);
-    let tokenEconomyEnabled = tryParseBooleanText(options.tokenEconomyEnabled ?? getInitAnswerValue(existingAnswers, 'TokenEconomyEnabled'), true);
+    const tokenEconomyEnabled = tryParseBooleanText(options.tokenEconomyEnabled ?? getInitAnswerValue(existingAnswers, 'TokenEconomyEnabled'), true);
     let providerMinimalism = tryParseBooleanText(options.providerMinimalism ?? getInitAnswerValue(existingAnswers, 'ProviderMinimalism'), true);
 
     if (canUseInteractivePrompts) {
@@ -141,12 +142,7 @@ export async function handleReinit(commandArgv: string[], packageJson: PackageJs
                 { label: 'detailed', value: 'detailed' }
             ]
         });
-        sourceOfTruth = await promptSingleSelect({
-            title: 'Set primary source-of-truth entrypoint',
-            defaultLabel: String(sourceOfTruth),
-            defaultValue: String(sourceOfTruth),
-            options: [...SOURCE_OF_TRUTH_VALUES].map((v) => ({ label: v, value: v }))
-        });
+        sourceOfTruth = await promptSingleSelect(sourceOfTruthPrompt(sourceOfTruth));
         enforceNoAutoCommit = await promptSingleSelect({
             title: 'Set no-auto-commit guard mode',
             defaultLabel: enforceNoAutoCommit ? 'Yes' : 'No',
@@ -156,24 +152,10 @@ export async function handleReinit(commandArgv: string[], packageJson: PackageJs
                 { label: 'Yes', value: 'true' }
             ]
         }) === 'true';
-        claudeOrchestratorFullAccess = await promptSingleSelect({
-            title: 'Allow Claude Code to run Garda, git diff/log and grep without asking each time (skip if you do not use Claude Code)',
-            defaultLabel: claudeOrchestratorFullAccess ? 'Yes' : 'No',
-            defaultValue: claudeOrchestratorFullAccess ? 'true' : 'false',
-            options: [
-                { label: 'No', value: 'false' },
-                { label: 'Yes', value: 'true' }
-            ]
-        }) === 'true';
-        tokenEconomyEnabled = await promptSingleSelect({
-            title: 'Set default token economy mode',
-            defaultLabel: tokenEconomyEnabled ? 'Yes' : 'No',
-            defaultValue: tokenEconomyEnabled ? 'true' : 'false',
-            options: [
-                { label: 'No', value: 'false' },
-                { label: 'Yes', value: 'true' }
-            ]
-        }) === 'true';
+        const selectedAgentFiles = normalizeActiveAgentFiles(activeAgentFiles, sourceOfTruth);
+        if (getActiveAgentEntrypointFiles(selectedAgentFiles, sourceOfTruth).includes('CLAUDE.md')) {
+            claudeOrchestratorFullAccess = await promptSingleSelect(claudeOrchestratorAccessPrompt(claudeOrchestratorFullAccess)) === 'true';
+        }
         providerMinimalism = await promptSingleSelect({
             title: 'Set provider entrypoint minimalism mode',
             defaultLabel: providerMinimalism ? 'Yes' : 'No',

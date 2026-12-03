@@ -707,7 +707,7 @@ describe('runUninstall', () => {
         }
     });
 
-    it('strips managed entries from claude local settings', () => {
+    it('strips current and legacy managed entries from Claude local settings', () => {
         const { projectRoot, bundleRoot } = setupDeployedWorkspace(repoRoot);
         try {
             fs.mkdirSync(path.join(projectRoot, '.claude'), { recursive: true });
@@ -717,6 +717,7 @@ describe('runUninstall', () => {
                     permissions: {
                         allow: [
                             'Bash(node garda-agent-orchestrator/bin/garda.js *:*)',
+                            'Bash(git diff *)',
                             'user-custom-permission'
                         ]
                     }
@@ -736,8 +737,7 @@ describe('runUninstall', () => {
             if (fs.existsSync(path.join(projectRoot, '.claude', 'settings.local.json'))) {
                 const settings = JSON.parse(fs.readFileSync(path.join(projectRoot, '.claude', 'settings.local.json'), 'utf8'));
                 const allowEntries = settings.permissions && settings.permissions.allow ? settings.permissions.allow : [];
-                assert.ok(allowEntries.includes('user-custom-permission'));
-                assert.ok(!allowEntries.some((e: string) => e.includes('garda-agent-orchestrator')));
+                assert.deepEqual(allowEntries, ['user-custom-permission']);
             }
         } finally {
             removePathRecursive(projectRoot);

@@ -11,6 +11,7 @@ import {
 type SourceOfTruthValue = keyof typeof SOURCE_TO_ENTRYPOINT_MAP;
 
 export const SHARED_START_TASK_WORKFLOW_RELATIVE_PATH = '.agents/workflows/start-task.md';
+const CLAUDE_LOCAL_SETTINGS_PATH = '.claude/settings.local.json';
 
 const ACTIVE_AGENT_FILE_ALIAS_MAP: Record<string, string> = getProviderAliasMap() as Record<string, string>;
 
@@ -180,7 +181,7 @@ export function getManagedGitignoreEntries(
     }
 
     if (enableClaudeOrchestratorFullAccess) {
-        selected.add('.claude/');
+        selected.add(CLAUDE_LOCAL_SETTINGS_PATH);
     }
 
     return [...selected].sort();
@@ -191,6 +192,8 @@ export function getManagedGitignoreCleanupEntries(
     activeEntryFiles?: readonly string[]
 ): string[] {
     const selected = new Set<string>(getManagedGitignoreEntries(enableClaudeOrchestratorFullAccess, activeEntryFiles));
+    selected.add('.claude/');
+    selected.add(CLAUDE_LOCAL_SETTINGS_PATH);
     for (const legacyEntry of getLegacyManagedGitignoreEntries()) {
         selected.add(legacyEntry);
     }

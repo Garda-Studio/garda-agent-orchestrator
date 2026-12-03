@@ -9,6 +9,7 @@ import { findRepoRoot } from '../../materialization/install-workspace-builder';
 import {
     SETUP_DEFINITIONS,
     getSetupAnswerDefaults,
+    collectSetupAnswersInteractively,
     buildSetupHandoffText,
     buildSetupStepsText,
     handleSetup
@@ -29,6 +30,7 @@ import {
 import { quoteCommandValue } from '../../../../src/core/command-quoting';
 import { PROJECT_MEMORY_INIT_REFRESH_PROMPT } from '../../../../src/core/project-memory-rollout';
 import { parseOptions } from '../../../../src/cli/commands/cli-helpers';
+import type { PromptSingleSelectConfig } from '../../../../src/cli/commands/cli-helpers';
 
 const INIT_ANSWERS_RELATIVE_PATH = resolveInitAnswersRelativePath();
 const TEST_COMPILE_GATE_COMMAND = 'npm run build';
@@ -212,6 +214,61 @@ test('getSetupAnswerDefaults returns sensible defaults for empty workspace', () 
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+});
+
+test('Codex-only interactive setup defaults to AGENTS.md and skips Claude and token-economy prompts', async (context) => {
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gao-setup-prompts-'));
+    context.after(() => fs.rmSync(workspaceRoot, { recursive: true, force: true }));
+    const cliHelpers = require('../../../../src/cli/commands/cli-helpers');
+    const prompts: PromptSingleSelectConfig[] = [];
+    context.mock.method(cliHelpers, 'promptTextInput', async (_title: string, defaultValue: string) => defaultValue);
+    context.mock.method(cliHelpers, 'promptSingleSelect', async (prompt: PromptSingleSelectConfig) => {
+        prompts.push(prompt);
+        return prompt.defaultValue;
+    });
+
+    const answers = await collectSetupAnswersInteractively(workspaceRoot, INIT_ANSWERS_RELATIVE_PATH, {});
+
+    assert.deepEqual(prompts.map(prompt => prompt.title), [
+        'Set default response brevity',
+        'Set primary source-of-truth entrypoint',
+        'Set no-auto-commit guard mode'
+    ]);
+    assert.equal(prompts[1].defaultLabel, 'Codex (AGENTS.md)');
+    assert.equal(prompts[1].defaultValue, 'Codex');
+    assert.equal(answers.sourceOfTruth, 'Codex');
+    assert.equal(answers.activeAgentFiles, 'AGENTS.md');
+});
+
+test('interactive setup asks about permissions when Claude is selected or saved as an active file', async (context) => {
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gao-setup-prompts-'));
+    context.after(() => fs.rmSync(workspaceRoot, { recursive: true, force: true }));
+    const answersPath = path.join(workspaceRoot, INIT_ANSWERS_RELATIVE_PATH);
+    const cliHelpers = require('../../../../src/cli/commands/cli-helpers');
+    const permissionsQuestion = 'Allow Claude Code to run Garda, git diff/log and grep without asking each time?';
+    const prompts: string[] = [];
+    let selectedSourceOfTruth = 'Claude';
+    context.mock.method(cliHelpers, 'promptTextInput', async (_title: string, defaultValue: string) => defaultValue);
+    context.mock.method(cliHelpers, 'promptSingleSelect', async (prompt: PromptSingleSelectConfig) => {
+        prompts.push(prompt.title);
+        if (prompt.title === 'Set primary source-of-truth entrypoint') return selectedSourceOfTruth;
+        if (prompt.title === permissionsQuestion) return 'true';
+        return prompt.defaultValue;
+    });
+
+    const freshAnswers = await collectSetupAnswersInteractively(workspaceRoot, INIT_ANSWERS_RELATIVE_PATH, {});
+    assert.equal(freshAnswers.activeAgentFiles, 'CLAUDE.md');
+    assert.equal(freshAnswers.claudeOrchestratorFullAccess, 'true');
+    assert.equal(prompts.at(-1), permissionsQuestion);
+
+    fs.mkdirSync(path.dirname(answersPath), { recursive: true });
+    fs.writeFileSync(answersPath, JSON.stringify({ ActiveAgentFiles: 'AGENTS.md, CLAUDE.md', TokenEconomyEnabled: 'false' }));
+    selectedSourceOfTruth = 'Codex';
+    prompts.length = 0;
+    const savedAnswers = await collectSetupAnswersInteractively(workspaceRoot, INIT_ANSWERS_RELATIVE_PATH, {});
+    assert.equal(savedAnswers.activeAgentFiles, 'CLAUDE.md, AGENTS.md');
+    assert.equal(savedAnswers.tokenEconomyEnabled, false);
+    assert.equal(prompts.at(-1), permissionsQuestion);
 });
 
 test('getSetupAnswerDefaults respects CLI options over defaults', () => {
@@ -1445,7 +1502,7 @@ test('buildSetupHandoffText omits active agent files when null', () => {
 
 test('buildSetupStepsText includes step markers for interactive', () => {
     const text = buildSetupStepsText('/workspace', true, true);
-    assert.ok(text.includes('You will be asked 6 control questions'));
+    assert.ok(text.includes('Answer the setup questions for your workspace.'));
     assert.ok(text.includes('[1/3] Deploy bundle'));
     assert.ok(text.includes('[2/3] Collect or reuse init answers'));
     assert.ok(text.includes('[3/3] Run install and prepare agent handoff'));

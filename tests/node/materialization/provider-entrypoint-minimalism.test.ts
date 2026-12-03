@@ -64,9 +64,10 @@ describe('getManagedGitignoreEntries with activeEntryFiles (provider minimalism)
         assert.ok(full.includes('.github/copilot-instructions.md'));
     });
 
-    it('includes .claude/ when enableClaudeOrchestratorFullAccess is true', () => {
+    it('includes the local Claude settings when enableClaudeOrchestratorFullAccess is true', () => {
         const entries = getManagedGitignoreEntries(true, ['CLAUDE.md']);
-        assert.ok(entries.includes('.claude/'));
+        assert.ok(entries.includes('.claude/settings.local.json'));
+        assert.ok(!entries.includes('.claude/'));
         assert.ok(entries.includes('CLAUDE.md'));
     });
 });
