@@ -1,4 +1,5 @@
 import { prepareLoadedCodeLazyEdges } from '../../core/loaded-code-lazy-edges';
+import { loadTaskTestSelectionReplayGuard } from '../../cli/commands/workflow/workflow-command-task-test-selection';
 import { captureLoadedCodeClosure } from '../../core/loaded-code-identity';
 /** Optional materialized acceleration. Every existing checked file is still read and hashed. */
 import * as path from 'node:path';
@@ -83,6 +84,7 @@ function rendererSemanticsBinding(): RendererSemanticsBinding {
         // Native quality acquisition can reach these fixed lazy edges after a projection miss.
         // Prepare code only; all input reads, identity checks and final validation stay live.
         prepareLoadedCodeLazyEdges();
+        loadTaskTestSelectionReplayGuard();
         const code = captureLoadedCodeClosure('garda.terminal-renderer-code.v1', RENDERER_MODULES.map(id => require.resolve(id)));
         return Object.freeze({ sha256: digest(JSON.stringify([VERSION, code.sha256, parameters.text])),
             assertCurrent() { code.assertCurrent(); assertParametersCurrent(); } });

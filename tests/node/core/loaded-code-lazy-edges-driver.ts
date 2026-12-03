@@ -7,6 +7,7 @@ import { prepareClosedObservationPlanModules } from '../../../src/core/derivatio
 import { prepareRuntimeMutationGenerationCode } from '../../../src/gate-runtime/runtime-mutation-generation';
 import { prepareTaskEventSummaryCode } from '../../../src/gate-runtime/timeline/task-events-io-summary';
 import { prepareLoadedCodeLazyEdges } from '../../../src/core/loaded-code-lazy-edges';
+import { loadTaskTestSelectionReplayGuard } from '../../../src/cli/commands/workflow/workflow-command-task-test-selection';
 
 const sourceRoot = path.resolve(__dirname, '../../../../src');
 const runtimeRoot = path.resolve(__dirname, '../../../src');
@@ -79,7 +80,8 @@ prepareClosedObservationPlanModules(); prepareRuntimeMutationGenerationCode(); p
 const replayGuard = require.resolve('../../../src/cli/commands/gate-flows/support/out-of-order-gate-guard');
 require(replayGuard);
 const expected = [...closure([...roots, replayGuard]).keys()].sort();
-prepareLoadedCodeLazyEdges();
+// The gates owners load the replay guard right after the shared core preparation.
+prepareLoadedCodeLazyEdges(); loadTaskTestSelectionReplayGuard();
 const modules = closure();
 assert.deepEqual([...modules.keys()].sort(), expected, 'Pins may add edges and the fixed replay guard closure only');
 const missing: string[] = [];
