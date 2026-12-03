@@ -484,7 +484,9 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // Bundle apply still owns the same journal boundary and the writer edges are unchanged.
 // 6d31a42a shares realpath observations and parsed review reads. b2dacbdb rejects DRAFT at task entry.
 // Both changes retain the same 125 bounded files and 33 journal edges.
-const BOUNDED_MUTATION_SURFACE_SHA256 = 'c24f670d65e266cd4318f403d85c61f8e87a476fd6fea3d086686d0633f0bafa';
+// 1.4.4 setup audit: uninstall recognizes legacy Claude allowlist entries through the existing
+// project-settings cleanup. The 125 bounded files, 62 mutation candidates and 33 journal edges are unchanged.
+const BOUNDED_MUTATION_SURFACE_SHA256 = '0b72ffd6dbd0d932dfdb856e28f5e0bf60a33bee70641b903f71cd93a4482aa4';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',

@@ -679,7 +679,10 @@ function classifyFromBaseline(options: {
         const classification = currentOnlyMissing
             ? { category: 'ambiguous' as const, reason: lineDelta.unavailableReason as string }
             : document ? { category: 'production' as const, reason: 'path is a document' }
-            : isDocument(filePath) ? { category: 'global' as const, reason: 'document revision requires review' } : categorizeFile({
+            : isDocument(filePath) ? {
+                category: 'global' as const,
+                reason: lineDelta.unavailableReason ?? 'document revision requires review'
+            } : categorizeFile({
             filePath,
             operation,
             changedLines: lineDelta.changedLines,

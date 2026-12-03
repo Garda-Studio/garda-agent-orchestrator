@@ -24,7 +24,6 @@ import { isSafeOrdinaryDocumentationPath } from '../../../gates/preflight/classi
 import { buildScopeContentFingerprint } from '../../../gates/compile/compile-gate';
 import { createTaskTestScopeMatcher } from '../../../core/file-role-bindings';
 import { validateFullSuiteCommandContract } from '../gate-flows/full-suite/full-suite-command-contract';
-import { readOutOfOrderTaskTestRefusal } from '../gate-flows/support/out-of-order-gate-guard';
 import { readValidationFile } from '../../../core/project-validation-identity';
 import { isPlainRecord } from '../../../core/records';
 import { pathListSha256 } from '../../../gates/shared/canonical-path-list';
@@ -345,6 +344,8 @@ export function resolveTaskTestSelectionAuthority(
         fail('the enabled test gate must be preserved.');
     }
     const taskId = assertValidTaskId(options.taskId);
+    // Selection readers are used by navigation and terminal rendering; only the selector needs the replay guard.
+    const { readOutOfOrderTaskTestRefusal } = require('../gate-flows/support/out-of-order-gate-guard') as typeof import('../gate-flows/support/out-of-order-gate-guard');
     const refusal = readOutOfOrderTaskTestRefusal(root, taskId, 'task-test-selection');
     if (refusal) fail(refusal);
     let declaration: TaskValidationDeclaration = {};

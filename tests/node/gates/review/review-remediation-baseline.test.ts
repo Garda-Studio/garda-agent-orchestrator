@@ -827,16 +827,23 @@ describe('review remediation delta classification', () => {
             [...fixture.deltaBaseFiles, dataManifest], [], ['(^|/)tests?/']).allowedTestOnlyExpansionFiles, [dataManifest]);
     });
 
-    it('keeps redacted data in added tests inside the test lane', () => {
+    it('keeps ordinary added tests in the test lane and requires FULL security review for redacted changes', () => {
         const fixture = buildFixture(createTempRoot());
         const added = 'tests/credentials.test.ts';
-        fs.writeFileSync(path.join(fixture.root, added), 'const apiKey = "password_abcdefghijklmnop";\n');
-        const delta = classifyReviewRemediationDelta({ repoRoot: fixture.root, taskId: fixture.taskId,
+        const addedPath = path.join(fixture.root, added);
+        const classify = () => classifyReviewRemediationDelta({ repoRoot: fixture.root, taskId: fixture.taskId,
             reviewType: fixture.reviewType, baselineArtifactPath: fixture.baselinePath,
             baselineArtifactSha256: fixture.baselineSha256, currentChangedFiles: [...fixture.deltaBaseFiles, added],
             modePolicy: buildDefaultReviewRemediationModePolicy(), scopeReviewTypes: ['test'] });
-        assert.deepEqual(delta.mode_policy_assessment?.full_review_types, []);
-        assert.deepEqual(delta.mode_policy_assessment?.scope_review_types, ['test']);
+        fs.writeFileSync(addedPath, 'assert.equal(actual, expected);\n');
+        const ordinary = classify();
+        assert.deepEqual(ordinary.mode_policy_assessment?.full_review_types, []);
+        assert.deepEqual(ordinary.mode_policy_assessment?.scope_review_types, ['test']);
+
+        fs.writeFileSync(addedPath, 'const apiKey = "password_abcdefghijklmnop";\n');
+        const redacted = classify();
+        assert.deepEqual(redacted.mode_policy_assessment?.full_review_types, ['security']);
+        assert.deepEqual(redacted.mode_policy_assessment?.scope_review_types, ['security', 'test']);
     });
 
     for (const document of ['docs/guide.md', 'tests/README.md']) it('ignores safe text documents beside source without hiding unreadable changes: ' + document, () => {

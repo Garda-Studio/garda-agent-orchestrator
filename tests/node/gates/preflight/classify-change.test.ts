@@ -705,23 +705,27 @@ describe('gates/classify-change', () => {
             assert.equal(result.required_reviews.code, false);
         });
 
-        it('keeps security review for sensitive paths under test scope', () => {
-            const result = classifyChange({
-                normalizedFiles: ['tests/security/auth-token.test.ts'],
-                taskIntent: 'Update sensitive auth test coverage',
-                changedLinesTotal: 12,
-                additionsTotal: 8,
-                deletionsTotal: 4,
-                renameCount: 0,
-                detectionSource: 'explicit_changed_files',
-                classificationConfig: makeConfig(),
-                reviewCapabilities: { ...defaultCapabilities, test: true }
-            });
+        it('requires security review for domain-named tests when an explicit security rule matches', () => {
+            for (const projectSecurityRule of [false, true]) {
+                const result = classifyChange({
+                    normalizedFiles: ['tests/security/auth-token.test.ts'],
+                    taskIntent: 'Update sensitive auth test coverage',
+                    changedLinesTotal: 12,
+                    additionsTotal: 8,
+                    deletionsTotal: 4,
+                    renameCount: 0,
+                    detectionSource: 'explicit_changed_files',
+                    classificationConfig: makeConfig(projectSecurityRule
+                        ? { security_trigger_regexes: ['^tests/security/auth-token\\.test\\.ts$'] } : {}),
+                    reviewCapabilities: { ...defaultCapabilities, test: true }
+                });
 
-            assert.equal(result.scope_category, 'test-only');
-            assert.equal(result.triggers.security, true);
-            assert.equal(result.required_reviews.security, true);
-            assert.equal(result.required_reviews.test, true);
+                assert.equal(result.scope_category, 'test-only');
+                assert.equal(result.triggers.security, projectSecurityRule);
+                assert.equal(result.required_reviews.security, projectSecurityRule);
+                assert.equal(result.required_reviews.test, true);
+                assert.equal(result.required_reviews.code, false);
+            }
         });
 
         it('triggers security review from sensitive runtime intent when path names are generic', () => {
