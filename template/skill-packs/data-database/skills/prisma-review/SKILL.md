@@ -2,8 +2,8 @@
 name: prisma-review
 description: >
   Reviews Prisma schema design, migration safety, relation modeling, client usage, and query correctness.
-  Use when a task touches schema.prisma, prisma/migrations/, Prisma Client queries, seed scripts,
-  repository/service layers that import @prisma/client, or any prisma generate / prisma migrate workflow.
+  Use when a task touches prisma.config.ts, schema.prisma, prisma/migrations/, Prisma Client queries,
+  seed scripts, repositories importing the generated client, or Prisma generate or migrate workflows.
   Trigger phrases: prisma review, schema review, migration review, prisma query review.
   Do NOT use for generic SQL tuning unrelated to Prisma, or for Sequelize/TypeORM/Drizzle schemas.
 license: MIT
@@ -31,12 +31,13 @@ When orchestration supplies generated role-prompt, prompt-template, reviewer-pro
 
 ## Core Workflow
 
-1. **Locate schema and client usage.** Find `schema.prisma` (may live at `prisma/schema.prisma` or a custom path in `package.json` → `prisma.schema`). Identify every file that imports from `@prisma/client` or references the generated `PrismaClient`.
+1. **Locate schema and client usage.** Check the installed Prisma major. In v7, use `prisma.config.ts` for the CLI schema path, migrations and datasource configuration. Supply environment variables explicitly for CLI invocations (for example via `dotenv/config` for a local `.env`). Identify callers of the generated client. Prisma v7 does not support MongoDB, so keep existing v6 MongoDB deployments on a compatible version.
+   For direct database connections in v7, verify that `PrismaClient` receives the appropriate driver adapter. Review pool size and timeouts in the underlying driver's configuration, especially across a v6-to-v7 upgrade.
 2. **Validate schema design.** Check that every model has an explicit `@id` or `@@id`, relations use correct scalar fields and `@relation` attributes, index annotations (`@@index`, `@@unique`) cover query-critical columns, and enum types are used instead of unconstrained strings where the domain is closed.
 3. **Review migration safety.** Compare the latest migration SQL in `prisma/migrations/` against the schema diff. Flag destructive operations: column drops, type narrowing, `NOT NULL` additions without defaults, index drops on high-traffic tables, and renaming columns (Prisma emits drop+add, not `ALTER … RENAME`). Confirm `prisma migrate deploy` will not fail on production data.
 4. **Audit client query patterns.** Verify that `select` or `include` is explicit on every query — never rely on default full-model fetch. Flag N+1 patterns: loops that issue per-item `findUnique`/`findFirst` instead of a single `findMany` with `where: { id: { in: ids } }`. Check that nested `include` depth is bounded and justified.
 5. **Check transaction correctness.** Ensure multi-write operations use `prisma.$transaction()` (sequential array or interactive callback). Confirm the isolation level is intentional. Flag fire-and-forget writes that silently discard errors.
-6. **Verify generate and drift.** Confirm that `prisma generate` has been run after schema changes so the generated client matches the schema. If CI runs `prisma generate`, verify the step order: generate before build/test. Flag any raw SQL (`$queryRaw`, `$executeRaw`) that duplicates logic expressible through the typed client.
+6. **Verify generate and drift.** In v7, prefer the `prisma-client` generator with its required explicit `output` and import from the generated path. Verify that `prisma generate` runs after schema changes and before build or test. Flag raw SQL (`$queryRaw`, `$executeRaw`) that duplicates logic expressible through the typed client.
 7. **Inspect seed and test data.** If `prisma/seed.ts` or `prisma/seed.js` exists, ensure it is idempotent (upserts or deletes before inserts), respects foreign-key ordering, and does not embed secrets. Verify test helpers reset state without leaving orphan records.
 
 ## Reference Guide
@@ -44,6 +45,8 @@ When orchestration supplies generated role-prompt, prompt-template, reviewer-pro
 | Topic | Reference | Load When |
 |---|---|---|
 | Prisma review checklist | `references/checklist.md` | Any Prisma schema, migration, or client change |
+
+See the [Prisma ORM 7 upgrade guide](https://www.prisma.io/docs/guides/upgrade-prisma-orm/v7).
 
 ## Constraints
 

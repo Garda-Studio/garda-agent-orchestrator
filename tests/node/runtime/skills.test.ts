@@ -383,10 +383,38 @@ test('suggestSkills recommends packs and skills from index, project stack, task 
         assert.ok(!result.suggestedSkills.some((skill) => skill.id === 'python-service'));
         assert.deepEqual(result.availableRelevantSkills, []);
         assert.ok(fs.existsSync(getSkillsIndexConfigPath(bundleRoot)));
+
+        fs.writeFileSync(path.join(workspaceRoot, 'prisma.config.ts'), 'export default {};\n', 'utf8');
+        const prismaResult = suggestSkills(bundleRoot, workspaceRoot, {
+            taskText: 'Review a schema change',
+            changedPaths: ['prisma.config.ts']
+        });
+        assert.ok(prismaResult.suggestedSkills.some(skill => skill.id === 'prisma-review'));
     } finally {
         fs.rmSync(bundleRoot, { recursive: true, force: true });
     }
 });
+
+const frameworkGuidance = [
+    { pack: 'frontend-web', id: 'nextjs-app', current: /proxy\.ts.*Node\.js/u, stale: /every fetch must declare|force-cache` \(default/iu },
+    { pack: 'data-database', id: 'prisma-review', current: /prisma\.config\.ts/u, stale: /package\.json` → `prisma\.schema/u },
+    { pack: 'frontend-web', id: 'sveltekit-app', current: /devalue.*\bDate\b/u, stale: /non-serialisable data.*Dates/u },
+    { pack: 'backend-polyglot', id: 'dotnet-webapi', current: /Routing.*CORS.*[Aa]uthentication.*[Aa]uthorization/u, stale: /rate.limit(?:ing)?.*(?:endpoint routing|-> routing)/iu },
+    { pack: 'frontend-web', id: 'angular-app', current: /provideZonelessChangeDetection/u, stale: /provideExperimentalZonelessChangeDetection/u },
+    { pack: 'backend-polyglot', id: 'php-laravel-app', current: /Gate::policy/u, stale: /register them in `AuthServiceProvider`/u },
+    { pack: 'frontend-web', id: 'vue-app', current: /Vue 3/u, stale: /@vue\/composition-api|VUE_APP_|If Vuex is present/u }
+];
+
+for (const { pack, id, current, stale } of frameworkGuidance) {
+    test(`${id} ships current framework guidance without the stale recipe`, () => {
+        const skillRoot = path.join(findRepoRoot(), 'template', 'skill-packs', pack, 'skills', id);
+        const instructions = fs.readFileSync(path.join(skillRoot, 'SKILL.md'), 'utf8');
+        const checklist = fs.readFileSync(path.join(skillRoot, 'references', 'checklist.md'), 'utf8');
+        assert.match(instructions, current);
+        assert.doesNotMatch(instructions, stale);
+        assert.doesNotMatch(checklist, stale);
+    });
+}
 
 test('suggestSkills separates already-available skills from optional additions', () => {
     const repoRoot = findRepoRoot();

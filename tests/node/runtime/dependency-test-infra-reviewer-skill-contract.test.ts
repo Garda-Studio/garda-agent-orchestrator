@@ -81,13 +81,20 @@ for (const skill of SKILLS) {
         const fixture = materializeSkill(context, skill);
         const { handoff, form } = generatedHandoff(fixture, skill);
         assert.doesNotMatch(fixture.instructions, LEGACY_RECIPES);
-        assert.match(fixture.instructions, /sole instruction and output-format authority/u);
-        assert.match(fixture.instructions, /only permitted write is the exact `ReviewOutputPath`/u);
-        assert.match(fixture.instructions, /never launch another agent/u);
         assert.match(fixture.instructions, /Do not independently load task-lifecycle rules, task state, commands or token-economy configuration/u);
-        assert.match(fixture.instructions, /re-sweep the complete current assigned scope/u);
-        assert.match(fixture.instructions, /every coverage-ledger obligation exactly once/u);
-        assert.match(fixture.instructions, /Standalone advice is not a mandatory review receipt/u);
+        if (skill.id === 'dependency-review') {
+            assert.match(fixture.instructions, /Without a generated handoff, provide scoped advisory findings.*reserve review receipts, generated bindings and lifecycle decisions for Garda/u);
+            assert.match(handoff.rolePromptArtifactText, /write exactly one review JSON object to ReviewOutputPath when writable/u);
+            assert.match(handoff.rolePromptArtifactText, /Never launch a reviewer, subagent, or descendant agent/u);
+            assert.match(handoff.rolePromptArtifactText, /re-sweep the complete current assigned scope/u);
+        } else {
+            assert.match(fixture.instructions, /sole instruction and output-format authority/u);
+            assert.match(fixture.instructions, /only permitted write is the exact `ReviewOutputPath`/u);
+            assert.match(fixture.instructions, /never launch another agent/u);
+            assert.match(fixture.instructions, /re-sweep the complete current assigned scope/u);
+            assert.match(fixture.instructions, /every coverage-ledger obligation exactly once/u);
+            assert.match(fixture.instructions, /Standalone advice is not a mandatory review receipt/u);
+        }
         assert.match(handoff.rolePromptArtifactText, /sole output-format authority/u);
         for (const field of ['verdict', 'status', 'disposition', 'remediation']) {
             assert.equal(Object.hasOwn(form, field), false);
@@ -106,9 +113,15 @@ test('dependency, test and infra retain only the generated narrow focused-valida
     for (const skill of SKILLS) {
         const fixture = materializeSkill(context, skill);
         const { handoff } = generatedHandoff(fixture, skill);
-        assert.match(fixture.instructions, /Missing prior focused execution evidence alone is not a finding or residual risk/u);
-        assert.match(fixture.instructions, /generated focused-self-validation contract for relevant authenticated repository targets/u);
-        assert.match(fixture.instructions, /That contract owns the target mapping and evidence rules/u);
+        if (skill.id === 'dependency-review') {
+            assert.match(handoff.rolePromptArtifactText, /Missing prior focused execution evidence is not by itself a finding or residual risk/u);
+            assert.match(handoff.rolePromptArtifactText, /Use the declared task command.*exact relevant repository targets/u);
+            assert.match(handoff.rolePromptArtifactText, /The command must identify every exact check target. Its authenticated changed-file evidence must explain why each target is relevant/u);
+        } else {
+            assert.match(fixture.instructions, /Missing prior focused execution evidence alone is not a finding or residual risk/u);
+            assert.match(fixture.instructions, /generated focused-self-validation contract for relevant authenticated repository targets/u);
+            assert.match(fixture.instructions, /That contract owns the target mapping and evidence rules/u);
+        }
         assert.match(handoff.promptTemplateArtifactText, /F-000/u);
         assert.match(handoff.rolePromptArtifactText, /\[garda:evidence-only:missing-focused-validation\]/u);
     }

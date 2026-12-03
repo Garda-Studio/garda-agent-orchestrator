@@ -1,7 +1,7 @@
 {
   "id": "dependency-review",
   "name": "Dependency Review",
-  "summary": "Independent dependency risk review for manifest, lockfile, and package upgrade changes.",
+  "summary": "Independent findings-only dependency risk review for manifest, lockfile, and package upgrade changes.",
   "tags": ["core", "review", "dependency"],
   "aliases": ["dependency review", "package review", "lockfile review"],
   "references": ["dependency-review-checklist.md"],

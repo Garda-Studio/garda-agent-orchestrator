@@ -13,6 +13,7 @@
 - [ ] Universal loads (`+page.ts`, `+layout.ts`) contain no server-only logic and return serialisable data.
 - [ ] `await parent()` is used sparingly; no waterfall chains between nested loads.
 - [ ] `depends()` keys are consistent with any `invalidate()` or `invalidateAll()` calls.
+- [ ] Server `load` data is serialisable by `devalue` (`Date`, `Map`, `Set` and `BigInt` are supported). Custom types crossing to the client have a `transport` hook.
 - [ ] Errors in load functions use `error(status, message)` from `@sveltejs/kit`.
 
 ## Form Actions

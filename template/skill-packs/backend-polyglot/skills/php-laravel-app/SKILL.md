@@ -27,11 +27,11 @@ metadata:
 2. Keep route files thin — routes declare URI, method, middleware, and controller; controllers orchestrate but delegate business logic to service classes or actions.
 3. Validate all input through dedicated `FormRequest` classes; never validate inline in controllers. Use `authorize()` in the FormRequest or a separate `Policy` — not both for the same check.
 4. Guard against N+1 queries: use `with()` / `load()` for eager loading, scope heavy reads into query builders or custom Eloquent scopes, and use `preventLazyLoading()` in non-production environments.
-5. Order middleware deliberately in `app/Http/Kernel.php` (or `bootstrap/app.php` for Laravel 11+): global → group → route; ensure auth, throttle, and CORS middleware are in the correct groups.
+5. In the Laravel 11+ streamlined application structure, configure middleware in `bootstrap/app.php` via `withMiddleware()`. Upgraded apps can retain their existing HTTP kernel. Verify global middleware, groups and route aliases place auth, throttle and CORS checks in the intended order. See the [Laravel 11 application structure notes](https://laravel.com/docs/11.x/releases).
 6. Use the service container for cross-cutting dependencies; bind interfaces in a `ServiceProvider` and inject via constructor — avoid `app()` / `resolve()` in business logic.
 7. Write migrations that are safe to run on production: never modify a migration that has been deployed; add a new migration instead. Use `down()` only when the rollback is genuinely reversible.
 8. Dispatch long-running work to queued jobs (`ShouldQueue`); set `$tries`, `$timeout`, and `$backoff`; handle `failed()` explicitly. Fire events for side-effects, listeners for reactions.
-9. Use `Policy` classes for authorization; register them in `AuthServiceProvider` (or rely on auto-discovery). Return `403` via `$this->authorize()` or `Gate::authorize()` — do not hand-roll access checks.
+9. Use policy classes for authorization. Follow policy auto-discovery conventions or register explicitly via `Gate::policy()` in `AppServiceProvider::boot()`. Use `Gate::authorize()` or the controller authorization helper when available. See [Laravel policy registration](https://laravel.com/docs/11.x/authorization#registering-policies).
 10. Keep secrets in `.env`; reference them only via `config()` helpers, never `env()` outside of `config/*.php` files. Do not hard-code environment-specific values.
 11. Run `php artisan test` (or `vendor/bin/phpunit` / `vendor/bin/pest`), `php artisan route:list` for route sanity, and `./vendor/bin/pint` or `php-cs-fixer` if configured, before marking the task complete.
 

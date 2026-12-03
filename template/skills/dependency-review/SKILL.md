@@ -1,6 +1,6 @@
 ---
 name: dependency-review
-description: Independent dependency risk review for manifest, lockfile, and package upgrade changes. Use for requests like "dependency review", "lockfile review", "package upgrade review", or when preflight requires dependency review. Do NOT use for general code review without dependency scope.
+description: Independent findings-only dependency risk review for manifest, lockfile, and package upgrade changes. Use for requests like "dependency review", "lockfile review", "package upgrade review", or when preflight requires dependency review. Do NOT use for general code review without dependency scope.
 allowed-tools:
   - Read
   - Grep
@@ -15,19 +15,15 @@ metadata:
 
 # Dependency Review
 
-## Generated Findings-Only Handoff
-When orchestration supplies generated role-prompt, prompt-template, reviewer-prompt, output-template, and evidence-manifest artifacts, those artifacts are the sole instruction and output-format authority. Use this skill only as the assigned review lens/checklist. Never modify source files, control artifacts, or task state, and never launch another agent; the only permitted write is the exact `ReviewOutputPath`. Return exactly one findings-only JSON object, complete the entire assigned scope and every coverage-ledger obligation, and do not add verdict, pass/fail, status, downstream disposition, or remediation fields.
+For mandatory reviews, follow the generated reviewer handoff for scope, evidence, validation and findings-only output.
 
-Do not independently load task-lifecycle rules, task state, commands or token-economy configuration. Use only the assigned evidence and generated scope; this skill and its references do not grant command authority. Run a check only when the generated handoff explicitly permits that exact safe check. Never install packages, regenerate a lockfile, run Garda, or fetch remote dependency metadata as a mandatory reviewer.
+Use the supplied rule snapshot and scope metadata. Do not independently load task-lifecycle rules, task state, commands or token-economy configuration.
 
-Use this skill for independent dependency-change risk assessment.
 Prioritize supply-chain integrity, runtime compatibility, and operational blast radius.
 
-## Required Inputs
-- Generated scope, supplied rule snapshot, output form, and coverage ledger for a mandatory review.
-- In-scope manifests, lockfiles, version pins, and dependency diffs named by that handoff.
-- Supplied runtime, migration, license, integrity, or validation evidence relevant to those changes.
-- For standalone advice, the caller's explicit question and dependency scope; do not infer a mandatory review cycle.
+Inspect in-scope manifests, lockfiles, version pins, and supplied release or validation evidence. During mandatory review, leave package installation, lockfile regeneration and remote dependency lookups to the executor.
+
+For dependency defects, name the affected package and its before and after versions.
 
 ## Review Workflow
 1. Identify manifest, lockfile, and package-manager scope from changed files.
@@ -37,20 +33,5 @@ Prioritize supply-chain integrity, runtime compatibility, and operational blast 
 5. Validate runtime/build/test compatibility assumptions for changed packages.
 6. Validate license, integrity, and supply-chain handling for newly introduced dependencies.
 7. Check manifest/lockfile consistency and whether the proposed inputs keep installs deterministic.
-8. Record evidence-supported findings and coverage in the generated form without widening the assigned scope.
 
-## Exhaustive Review Contract
-- Complete the entire assigned review scope before returning the findings-only report. A finding at any severity does not end the review.
-- Continue through every in-scope file, behavior boundary, test, and applicable checklist or rule category, then report every distinct evidence-supported finding in the same result.
-- Deduplicate findings that share one root cause. Include stable finding identifiers, severity, concrete file/line evidence, and impact in the fields supplied by the generated form; never invent or pad findings to reach a count.
-- On remediation reviews, re-sweep the complete current assigned scope instead of checking only previously reported findings.
-- Complete every coverage-ledger obligation exactly once with concrete assigned-scope evidence and the generated finding/no-finding result.
-- Do not widen the assigned scope. This is a process-completeness requirement, not a guarantee that every latent defect will be discovered.
-
-## Validation Boundary
-- Missing prior focused execution evidence alone is not a finding or residual risk. Inspect supplied results and repository contracts without implying an unrun check passed.
-- Follow the generated focused-self-validation contract for relevant authenticated repository targets, their commands and unavailable-attempt markers. That contract owns the target mapping and evidence rules.
-- Report concrete risks such as incompatible range widening, provenance/integrity defects, manifest/lockfile drift, or broken runtime/migration assumptions with exact package names and before/after versions. Missing execution alone does not establish those defects.
-
-## Standalone Advice
-Standalone advice is not a mandatory review receipt. When explicitly asked outside a generated mandatory review, provide a scoped dependency-risk assessment with evidence, compatibility assumptions, and recommended checks. Do not emit a lifecycle decision or claim unperformed validation; any implementation belongs to the separately authorized executor.
+Without a generated handoff, provide scoped advisory findings with severity and concrete evidence. State limitations and reserve review receipts, generated bindings and lifecycle decisions for Garda. Include compatibility assumptions and recommended checks when asked.

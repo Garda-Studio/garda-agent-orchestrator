@@ -39,14 +39,9 @@
 - Confirm documentation update targets are identified when contracts, behavior, or operation flow changed.
 - Confirm changelog update is planned for runtime behavior changes.
 
-## Rule Checklist Row Template
-```text
-| rule_id | status | evidence |
-|---------|--------|----------|
-| TEST-PASS-GATE | PASS | backend/application/src/test/...:42 |
-```
-
 ## Mandatory Core Rule IDs
+Cite applicable rule IDs in findings.
+
 - `SOLID-SRP`
 - `SOLID-OCP`
 - `SOLID-DIP`
