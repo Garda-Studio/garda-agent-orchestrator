@@ -109,10 +109,10 @@ test('local UI profiles endpoint reads, edits, and protects profile definitions'
         ].includes(balancedProfile.task_decomposition.provenance));
         assert.deepEqual(balancedProfile.review_follow_up_task_profile_assignment, {
             parent_profile: 'balanced',
-            profile: 'fast',
-            source: 'one_level_lighter',
-            configured_mode: 'one_level_lighter',
-            diagnostics: ["Follow-up task profile lowered from 'balanced' to 'fast'."]
+            profile: 'balanced',
+            source: 'fixed_profile',
+            configured_mode: 'fixed_profile',
+            diagnostics: ["Follow-up task profile fixed to 'balanced'."]
         });
 
         const createPayload = {

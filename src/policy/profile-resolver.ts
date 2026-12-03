@@ -352,8 +352,8 @@ export const DEFAULT_REVIEW_FOLLOW_UP_POLICY: Readonly<ReviewFollowUpPolicy> = O
     schema_version: 1,
     materialization_mode: 'per_finding',
     task_profile: Object.freeze({
-        mode: 'one_level_lighter',
-        fixed_profile: null
+        mode: 'fixed_profile',
+        fixed_profile: 'balanced'
     })
 });
 
@@ -680,7 +680,7 @@ export function resolveReviewFollowUpPolicy(
             policy: legacyDefault,
             diagnostics: [
                 `Profile '${profileName}' is missing review_follow_up_policy; defaulted compatibly to per_finding ` +
-                'with one_level_lighter follow-up task profiles.'
+                'with balanced follow-up task profiles.'
             ]
         };
     }
@@ -702,7 +702,7 @@ export function resolveReviewFollowUpPolicy(
             policy: legacyDefault,
             diagnostics: [
                 `Profile '${profileName}' has malformed review_follow_up_policy; defaulted to per_finding ` +
-                'with one_level_lighter follow-up task profiles.'
+                'with balanced follow-up task profiles.'
             ]
         };
     }
@@ -716,7 +716,7 @@ export function resolveReviewFollowUpPolicy(
             },
             diagnostics: [
                 `Profile '${profileName}' resolved a legacy review_follow_up_policy; ` +
-                `materialization_mode=${mode}, task_profile.mode=one_level_lighter by default.`
+                `materialization_mode=${mode}, task_profile fixed to balanced by default.`
             ]
         };
     }
