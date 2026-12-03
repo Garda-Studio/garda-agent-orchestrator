@@ -130,7 +130,8 @@ function writeTempAndReplace(
     destinationPath: string,
     writeTemp: (tempPath: string) => void,
     preserveExistingMode = false,
-    onReplaced?: () => void
+    onReplaced?: () => void,
+    publish = fs.renameSync
 ): void {
     const initial = bindContainedDestination(root, destinationPath);
     ensureContainedDirectory(root, path.dirname(initial.path));
@@ -157,7 +158,7 @@ function writeTempAndReplace(
         assertContainedDestination(readyTemp);
         assertContainedDestination(binding);
         assertContainedDestination(parent);
-        fs.renameSync(tempPath, binding.path);
+        publish(tempPath, binding.path);
         onReplaced?.();
         assertContainedDestination(parent);
     } finally {
@@ -175,6 +176,16 @@ export function writeContainedFile(
     writeTempAndReplace(root, destinationPath, (tempPath) => {
         fs.writeFileSync(tempPath, content, { flag: 'wx' });
     }, true, onReplaced);
+}
+
+export function createContainedFile(root: string, destinationPath: string, content: Buffer): void {
+    writeTempAndReplace(root, destinationPath, (tempPath) => {
+        fs.writeFileSync(tempPath, content, { flag: 'wx' });
+    }, false, undefined, (tempPath, targetPath) => {
+        // Publish complete bytes atomically and fail if another writer already claimed the name.
+        fs.linkSync(tempPath, targetPath);
+        fs.unlinkSync(tempPath);
+    });
 }
 
 export function copyContainedFile(

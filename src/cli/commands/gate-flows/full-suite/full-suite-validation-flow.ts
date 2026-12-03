@@ -532,7 +532,7 @@ async function runSelectedTaskTestValidation(
     });
     try {
         if (retainedNative?.event_type === 'FULL_SUITE_VALIDATION_PASSED') {
-            const restored = restoreRetainedFullSuitePass({ repoRoot, timelinePath, taskId, artifactPath, cycleBinding, taskConfig });
+            const restored = restoreRetainedFullSuitePass({ repoRoot, taskId, cycleBinding });
             if (restored) return {
                 outputText: `${formatFullSuiteValidationResult(restored)}\nRestored authenticated task-test results.\n`,
                 exitCode: 0

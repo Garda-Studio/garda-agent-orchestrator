@@ -117,6 +117,24 @@ const WRITER_COVERAGE_EDGES = Object.freeze({
         edgeSourcePath: 'src/gate-runtime/timeline/task-events-io.ts',
         edgeMarker: 'beginRuntimeMutationGeneration('
     },
+    fullSuiteResultPublication: {
+        candidatePath: 'src/cli/commands/gate-flows/full-suite/full-suite-validation-lifecycle.ts',
+        ownerPath: 'src/cli/commands/gate-flows/full-suite/full-suite-validation-lifecycle.ts',
+        edgeSourcePath: 'src/cli/commands/gate-flows/full-suite/full-suite-validation-lifecycle.ts',
+        edgeMarker: "withLifecycleRuntimeMutationGenerationForPathAsync(artifactPath, 'review-artifact-write'"
+    },
+    fullSuiteResultRestore: {
+        candidatePath: 'src/cli/commands/gate-flows/full-suite/full-suite-validation-lifecycle.ts',
+        ownerPath: 'src/cli/commands/gate-flows/full-suite/full-suite-validation-lifecycle.ts',
+        edgeSourcePath: 'src/cli/commands/gate-flows/full-suite/full-suite-validation-lifecycle.ts',
+        edgeMarker: "withLifecycleRuntimeMutationGenerationForPath(artifactPath, 'review-artifact-write'"
+    },
+    fullSuiteResultEvent: {
+        candidatePath: 'src/cli/commands/gate-flows/full-suite/full-suite-validation-lifecycle.ts',
+        ownerPath: 'src/gate-runtime/timeline/task-events-io.ts',
+        edgeSourcePath: 'src/cli/commands/gate-flows/full-suite/full-suite-validation-lifecycle.ts',
+        edgeMarker: 'await appendTaskEventAsync('
+    },
     baselineCheckEntry: {
         candidatePath: 'src/gates/full-suite/baseline-checks.ts',
         ownerPath: 'src/gate-runtime/timeline/task-events-io.ts',
@@ -410,11 +428,12 @@ const NON_CANONICAL_MUTATION_CAPABILITIES = Object.freeze({
 
 const ROOT_WRITER_COVERAGE = Object.freeze({
     reviews: [
-        'reviewWrite', 'taskModeReviewWrite', 'cleanupDirect', 'cleanupRemoval', 'cleanupStorage', 'dailyRetentionGc'
+        'reviewWrite', 'taskModeReviewWrite', 'fullSuiteResultPublication', 'fullSuiteResultRestore',
+        'cleanupDirect', 'cleanupRemoval', 'cleanupStorage', 'dailyRetentionGc'
     ],
     'task-events': [
         'taskEventWrite', 'taskEventCanonicalAppend', 'taskEventCadenceHeadWrite',
-        'baselineCheckEntry', 'baselineCheckEvaluation',
+        'baselineCheckEntry', 'baselineCheckEvaluation', 'fullSuiteResultEvent',
         'cleanupDirect', 'cleanupRemoval', 'cleanupStorage', 'dailyRetentionGc'
     ],
     backups: [
@@ -486,7 +505,12 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // Both changes retain the same 125 bounded files and 33 journal edges.
 // 1.4.4 setup audit: uninstall recognizes legacy Claude allowlist entries through the existing
 // project-settings cleanup. The 125 bounded files, 62 mutation candidates and 33 journal edges are unchanged.
-const BOUNDED_MUTATION_SURFACE_SHA256 = '0b72ffd6dbd0d932dfdb856e28f5e0bf60a33bee70641b903f71cd93a4482aa4';
+// 1.4.4 retained task-test result audit: canonical publication and missing-result restoration
+// use the existing lifecycle generation wrapper for runtime/reviews. Full-suite timeline appends
+// still delegate to task-events-io.ts. Cleanup changes only the retention policy and candidate
+// selection for existing journaled removal and compression paths. The seal covers
+// 126 bounded files, 63 mutation candidates and 36 journal edges.
+const BOUNDED_MUTATION_SURFACE_SHA256 = '37d6e7f132a4a42299d8dbc297660632aaa91f0c5bc9a3c72017dc6251f1dbef';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',
@@ -547,6 +571,7 @@ function runLifecycleWriterWorker(modulePath: string, targetPath: string, startS
 
 function resolveBoundedMutationSurfaceRoots(repoRoot: string): string[] {
     return [
+        path.join(repoRoot, 'src', 'cli', 'commands', 'gate-flows', 'full-suite', 'full-suite-validation-lifecycle.ts'),
         path.join(repoRoot, 'src', 'cli', 'commands', 'gate-flows', 'task-mode', 'task-mode-flow.ts'),
         path.join(repoRoot, 'src', 'core', 'auth', 'protected-coherent-scope.ts'),
         path.join(repoRoot, 'src', 'gate-runtime', 'review', 'review-artifacts.ts'),
@@ -627,7 +652,7 @@ function discoverMutationCapableFiles(repoRoot: string): string[] {
     for (const [sourcePath, source] of sources) {
         const namespaceCalls = source.matchAll(/\bfs(?:\.promises)?\.([A-Za-z_$][\w$]*)\s*\(/gu);
         if ([...namespaceCalls].some((match) => !READ_ONLY_FS_OPERATIONS.has(match[1]))
-            || /\b(?:writeContainedFile|removeContainedPath|appendMandatoryTaskEvent)\s*\(/u.test(source)) {
+            || /\b(?:createContainedFile|writeContainedFile|removeContainedPath|appendMandatoryTaskEvent)\s*\(/u.test(source)) {
             mutationCapablePaths.add(sourcePath);
             continue;
         }
