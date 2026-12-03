@@ -5,6 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { EXIT_VALIDATION_FAILURE } from '../../../src/cli/exit-codes';
+import { REVIEW_FINDING_POLICY_PRESETS } from '../../../src/policy/profile-resolver';
 import { runCliWithCapturedOutput } from '../cli/commands/gate-test-helpers';
 
 import {
@@ -402,10 +403,10 @@ test('profiles schema rejects named review_finding_policy preset mismatches', ()
     const data = readTemplateConfig('profiles.json') as Record<string, unknown>;
     const clone = JSON.parse(JSON.stringify(data)) as Record<string, unknown>;
     const builtInProfiles = clone.built_in_profiles as Record<string, Record<string, unknown>>;
-    const balancedProfile = builtInProfiles.balanced;
-    const reviewFindingPolicy = balancedProfile.review_finding_policy as Record<string, unknown>;
-    const findings = reviewFindingPolicy.findings as Record<string, unknown>;
-    findings.high = 'create_follow_up';
+    const policy = structuredClone(REVIEW_FINDING_POLICY_PRESETS.balanced);
+    builtInProfiles.balanced.review_finding_policy = policy;
+    assert.equal(validateAgainstSchema(clone, profilesSchema).valid, true);
+    policy.findings.high = 'create_follow_up';
 
     const result = validateAgainstSchema(clone, profilesSchema);
     assert.equal(result.valid, false);

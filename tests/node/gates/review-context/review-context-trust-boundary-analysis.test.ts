@@ -65,6 +65,7 @@ import { bindAuthoritativeRemediationDecisionToPreflight, buildAuthenticatedReme
 import { buildReviewFindingsDispositionArtifact } from '../../../../src/gates/review/review-findings-disposition-artifact';
 import { resolveLockedReviewFindingPolicyFromPreflight } from '../../../../src/gates/review/review-finding-disposition';
 import { resolveReviewRemediationModePolicyFromSnapshot } from '../../../../src/policy/review-remediation-mode-policy';
+import { REVIEW_FINDING_POLICY_PRESETS, type ReviewFindingPolicy } from '../../../../src/policy/profile-resolver';
 import { collectRemediationLaneHistory, readAuthenticatedRemediationLaneReceipt } from '../../../../src/gates/review-remediation/review-remediation-scope-review-types';
 import type { ReviewFindingsValidationArtifact } from '../../../../src/gates/review/review-findings-validation-artifact';
 import type { QualityValidationPhases } from '../../../../src/gates/quality-checklist/quality-checklist-validation-phases';
@@ -72,7 +73,10 @@ import { createTempRepo, initializeGitRepo, loadTaskEntryRulePack, runEnterTaskM
     runShellSmokeForTask, seedInitAnswers, seedTaskQueue } from '../../cli/commands/gates/preflight/gates-preflight-fixtures';
 import { removeTempRepoWithRetry } from '../../cli/commands/gate-test-repo-bootstrap';
 
-function declaredReviewFixture(scope = 'security', options: { declared?: boolean; preflightFilename?: string; unchangedTarget?: boolean; taskModeFilename?: string; extraTest?: boolean; passing?: boolean } = {}) {
+function declaredReviewFixture(scope = 'security', options: {
+    declared?: boolean; preflightFilename?: string; unchangedTarget?: boolean; taskModeFilename?: string;
+    extraTest?: boolean; passing?: boolean; reviewFindingPolicy?: ReviewFindingPolicy;
+} = {}) {
     const repoRoot = createTempRepo(), taskId = 'T-declared-review';
     const orchestratorRoot = path.join(repoRoot, 'garda-agent-orchestrator');
     const configPath = path.join(orchestratorRoot, 'live/config/workflow-config.json');
@@ -81,6 +85,12 @@ function declaredReviewFixture(scope = 'security', options: { declared?: boolean
     fs.writeFileSync(configPath, JSON.stringify(buildDefaultWorkflowConfig()));
     if (options.extraTest) for (const name of ['profiles.json', 'review-capabilities.json'])
         fs.copyFileSync(path.resolve('template/config', name), path.join(path.dirname(configPath), name));
+    if (options.reviewFindingPolicy) {
+        const profilesPath = path.join(path.dirname(configPath), 'profiles.json');
+        const profiles = JSON.parse(fs.readFileSync(profilesPath, 'utf8'));
+        profiles.built_in_profiles.balanced.review_finding_policy = options.reviewFindingPolicy;
+        fs.writeFileSync(profilesPath, JSON.stringify(profiles));
+    }
     fs.mkdirSync(path.dirname(path.join(repoRoot, source)), { recursive: true });
     fs.writeFileSync(path.join(repoRoot, source), 'export const evidence = 1;\n');
     // Both IDs occur in the source so the matrix-only test still exercises the recipe-target check.
@@ -619,7 +629,8 @@ describe('review-context trust-boundary handoff', () => {
     });
 
     it('rejects omitted or altered declared obligations through authenticated DELTA audit', async () => {
-        const f = declaredReviewFixture('domain', { unchangedTarget: true, extraTest: true, passing: true });
+        const f = declaredReviewFixture('domain', { unchangedTarget: true, extraTest: true, passing: true,
+            reviewFindingPolicy: REVIEW_FINDING_POLICY_PRESETS.balanced });
         const reviewType = 'test', deltaFile = 'tests/delta.test.ts';
         const reviewsRoot = path.join(f.orchestratorRoot, 'runtime/reviews');
         const write = (p: string, value: unknown) => fs.writeFileSync(p, `${JSON.stringify(value, null, 2)}\n`);

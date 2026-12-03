@@ -467,7 +467,7 @@ export async function tryReuseReviewEvidence(options: {
             continue;
         }
         const evidence = validation.evidence;
-        // A rematerialized receipt still represents the original review. Check the suite that reviewer saw.
+        // A rematerialized receipt still represents the original reviewer's inputs.
         let reviewedContext: Record<string, unknown> | null = null;
         if (evidence.expectedContextSha256) {
             const previousText = options.previousReviewContextText;
@@ -479,7 +479,17 @@ export async function tryReuseReviewEvidence(options: {
                 try {
                     const value: unknown = JSON.parse(reviewedText);
                     if (isRecord(value)) reviewedContext = value;
-                } catch { /* Invalid context cannot prove execution evidence. */ }
+                } catch { /* Invalid context cannot prove the original review's inputs. */ }
+            }
+        }
+        if (delegatesPerformanceSupportToPerformanceReview) {
+            const reviewedScope = reviewedContext?.task_scope;
+            if (!isRecord(reviewedScope) || !Array.isArray(reviewedScope.required_reviews)
+                || !reviewedScope.required_reviews.includes('performance')) {
+                candidateRejections.push(
+                    `${candidate.sourceDescription}: historical code review does not prove an existing performance review obligation; FULL code review is required`
+                );
+                continue;
             }
         }
         if ((!reviewedContext && currentSuiteRequired)

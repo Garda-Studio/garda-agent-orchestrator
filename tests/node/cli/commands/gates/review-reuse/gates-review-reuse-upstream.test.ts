@@ -2519,8 +2519,8 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
         assert.equal(codeBuild.reusedReviewEvidence, existingObligation, codeBuild.outputLines.join('\n'));
         if (!existingObligation) {
             const context = JSON.parse(fs.readFileSync(codeReviewContextPath, 'utf8'));
-            const priorReceipt = JSON.parse(fs.readFileSync(path.join(reviewsRoot, `${taskId}-code-receipt.json`), 'utf8'));
-            assert.notEqual(context.task_criteria_binding.sha256, priorReceipt.task_criteria_binding_sha256);
+            assert.ok(codeBuild.outputLines.some((line) => line.includes('FULL code review is required')),
+                codeBuild.outputLines.join('\n'));
             assert.equal(context.review_execution.mode, 'FULL');
             fs.rmSync(repoRoot, { recursive: true, force: true });
             return;

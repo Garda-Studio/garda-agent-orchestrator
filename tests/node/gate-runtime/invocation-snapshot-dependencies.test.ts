@@ -97,7 +97,7 @@ test('A1 retains review path absence after its snapshot is released', t => {
     assert.throws(() => withInvocationReadObservation(() => {
         withReviewArtifactReadSnapshot(reviewsRoot, () => assert.equal(readReviewArtifactJsonSnapshot(file).valid, false));
         fs.writeFileSync(file, '{"accepted":true}');
-    }), /Review artifact read snapshot/);
+    }), { message: 'Invocation native realpath changed: ' + file });
 });
 
 test('A1 keeps unchanged missing and invalid review inputs on their original rejection path', t => {

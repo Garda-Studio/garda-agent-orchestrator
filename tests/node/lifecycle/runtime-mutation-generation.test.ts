@@ -482,7 +482,9 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // The bounded surface now includes the baseline writer (125 files and 33 journal edges).
 // The terminal TASK.md update preflight reads the queue and timeline and formats reset guidance.
 // Bundle apply still owns the same journal boundary and the writer edges are unchanged.
-const BOUNDED_MUTATION_SURFACE_SHA256 = '5ef0b01c2576c2df8b12e4b34b2ca1a69010308bf98156f7a1290c613c82c88b';
+// 6d31a42a shares realpath observations and parsed review reads. b2dacbdb rejects DRAFT at task entry.
+// Both changes retain the same 125 bounded files and 33 journal edges.
+const BOUNDED_MUTATION_SURFACE_SHA256 = 'c24f670d65e266cd4318f403d85c61f8e87a476fd6fea3d086686d0633f0bafa';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',

@@ -934,9 +934,10 @@ test('validateProfilesConfig validates template profiles.json', () => {
     assert.ok(builtIn['docs-only']);
     assert.equal(Object.keys(builtIn).length, 4);
     const balancedFindingPolicy = builtIn.balanced.review_finding_policy as Record<string, unknown>;
+    assert.equal(balancedFindingPolicy.policy_id, 'custom');
     assert.equal(
         (balancedFindingPolicy.findings as Record<string, unknown>).medium,
-        'fix_now'
+        'create_follow_up'
     );
     assert.equal(
         (builtIn.balanced.review_follow_up_policy as Record<string, unknown>).materialization_mode,
