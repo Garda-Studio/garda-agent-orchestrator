@@ -1,7 +1,7 @@
 # Changelog
 
 ## 1.4.4
-
+- The local UI keeps up to 4096 Windows ACL checks in its cache, so refreshing large task lists no longer re-reads permissions for every timeline.
 - Losing the task-test result after reviews restores authenticated evidence when available or reruns the task tests. Equivalent results on unchanged sources preserve passed reviews.
 - Runtime compaction, purge and GC retain review and gate receipts, final closeout and user reports, and the task ledger (T-186).
 - Baseline reviewer skills point to the generated handoff for shared review instructions and retain their review lenses and standalone advice.
