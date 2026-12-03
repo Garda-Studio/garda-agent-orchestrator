@@ -87,6 +87,8 @@ import type {
     WorkflowSetResult
 } from './workflow-command-types';
 import { publishTaskTestSelection, resolveTaskTestSelectionAuthority } from './workflow-command-task-test-selection';
+import { readOutOfOrderTaskTestRefusal } from '../gate-flows/support/out-of-order-gate-guard';
+import { assertValidTaskId } from '../../../gate-runtime/task-events';
 
 function resolveProtectedManifestRefreshRoot(roots: ReturnType<typeof resolveWorkflowRoots>): string {
     return isRecognizedBundleName(path.basename(roots.bundleRoot))
@@ -939,6 +941,11 @@ function handleSetLocked(
     const actualChangedFieldSet = new Set(actualChangedFields);
     const noopFields = requestedFields.filter((field) => !actualChangedFieldSet.has(field));
     // The selector writes only its own audit, never the config, so the automatic migration is not part of its request.
+    // Only this selector command refuses a replay in an intact review cycle; navigation and rendering never load the guard.
+    if (typeof options.taskId === 'string' && ['taskTestSelectionReason', 'focusedRequiredTestPath', 'taskTestPlan'].some(key => options[key] !== undefined)) {
+        const refusal = readOutOfOrderTaskTestRefusal(fs.realpathSync.native(roots.targetRoot), assertValidTaskId(options.taskId), 'task-test-selection');
+        if (refusal) throw new Error(`Task-scoped test selection rejected: ${refusal}`);
+    }
     const taskTestSelection = resolveTaskTestSelectionAuthority(options, roots, currentValidated, nextValidated, requestedFields);
 
     if (taskTestSelection) {

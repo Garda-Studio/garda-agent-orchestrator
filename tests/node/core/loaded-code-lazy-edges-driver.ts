@@ -7,7 +7,6 @@ import { prepareClosedObservationPlanModules } from '../../../src/core/derivatio
 import { prepareRuntimeMutationGenerationCode } from '../../../src/gate-runtime/runtime-mutation-generation';
 import { prepareTaskEventSummaryCode } from '../../../src/gate-runtime/timeline/task-events-io-summary';
 import { prepareLoadedCodeLazyEdges } from '../../../src/core/loaded-code-lazy-edges';
-import { loadTaskTestSelectionReplayGuard } from '../../../src/cli/commands/workflow/workflow-command-task-test-selection';
 
 const sourceRoot = path.resolve(__dirname, '../../../../src');
 const runtimeRoot = path.resolve(__dirname, '../../../src');
@@ -64,8 +63,8 @@ const ownerFile = path.join(runtimeRoot, owner[0] + '.js');
 const resolve = createRequire(ownerFile);
 const roots = arrays[0].map(id => resolve.resolve(id));
 for (const root of roots) require(root);
-function closure(rootFiles: readonly string[] = roots): Map<string, NodeModule> {
-    const found = new Map<string, NodeModule>(), pending = [...rootFiles];
+function closure(): Map<string, NodeModule> {
+    const found = new Map<string, NodeModule>(), pending = [...roots];
     while (pending.length) {
         const file = pending.pop()!; if (found.has(file)) continue;
         const module = require.cache[file]; assert.ok(module); found.set(file, module);
@@ -75,15 +74,10 @@ function closure(rootFiles: readonly string[] = roots): Map<string, NodeModule> 
 }
 // Preserve the existing preparation baseline, including its intentional SQLite closure.
 prepareClosedObservationPlanModules(); prepareRuntimeMutationGenerationCode(); prepareTaskEventSummaryCode();
-// Load the replay guard from this test so its navigator dependencies are in the expected
-// closure without establishing the application edge that preparation must provide.
-const replayGuard = require.resolve('../../../src/cli/commands/gate-flows/support/out-of-order-gate-guard');
-require(replayGuard);
-const expected = [...closure([...roots, replayGuard]).keys()].sort();
-// The gates owners load the replay guard right after the shared core preparation.
-prepareLoadedCodeLazyEdges(); loadTaskTestSelectionReplayGuard();
+const before = [...closure().keys()].sort();
+prepareLoadedCodeLazyEdges();
 const modules = closure();
-assert.deepEqual([...modules.keys()].sort(), expected, 'Pins may add edges and the fixed replay guard closure only');
+assert.deepEqual([...modules.keys()].sort(), before, 'Pins may add edges, never new closure modules');
 const missing: string[] = [];
 let checked = 0;
 for (const [file, module] of modules) {
