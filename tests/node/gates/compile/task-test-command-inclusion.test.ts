@@ -123,7 +123,7 @@ test('Maven root and arbitrarily nested modules bind fresh Surefire and Failsafe
                 const start = startTaskTestExecutionProof(root, command, [target]);
                 assert.deepEqual(start[0].starts.map(capture => capture.declarations[0].path),
                     ['surefire-reports', 'failsafe-reports'].map(dir => path.posix.join(module, 'target', dir, 'TEST-example.StatusTest.xml')));
-                await new Promise(resolve => setTimeout(resolve, 5));
+                await new Promise(resolve => setTimeout(resolve, 20));
                 fs.mkdirSync(path.dirname(report), { recursive: true });
                 fs.writeFileSync(report, '<testsuite><testcase classname="example.StatusTest" name="runs"/></testsuite>');
                 const proof = completeTaskTestExecutionProof(root, start);
