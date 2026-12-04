@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.4.4
+- A failing task test is reported as out of scope only when its failure points to a file or directory that exists in the repository. A Go module path in a `FAIL <package>` line now stays the task's own failure instead of looping on selection narrowing.
 - The local UI keeps up to 4096 Windows ACL checks in its cache, so refreshing large task lists no longer re-reads permissions for every timeline.
 - Losing the task-test result after reviews restores authenticated evidence when available or reruns the task tests. Equivalent results on unchanged sources preserve passed reviews.
 - Runtime compaction, purge and GC retain review and gate receipts, final closeout and user reports, and the task ledger (T-186).

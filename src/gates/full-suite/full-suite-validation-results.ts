@@ -6,6 +6,7 @@ import {
     type FullSuiteValidationResult
 } from './full-suite-validation-types';
 import { isPlainRecord } from '../../core/records';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveNodeFoundationFailureSource } from '../../core/validation/node-foundation-source-attribution';
@@ -532,6 +533,9 @@ function inspectFailureScope(outputLines: string[], taskChangedFiles: string[], 
         }
         if (changed.has(failurePathKey(source))) result.inside = true;
         else if (attributed.has(ref)) {
+            // Only an existing repository file or directory is outside evidence. A package or module path
+            // (e.g. `FAIL\texample.org/orders/orders`) names no file, so the failure stays the task's own.
+            if (repoRoot && !isRepositoryEntry(repoRoot, source)) continue;
             result.outside = true;
             if (!result.outsideRefs.includes(source)) result.outsideRefs.push(source);
             for (const name of testNames.get(ref) ?? []) {
@@ -543,6 +547,11 @@ function inspectFailureScope(outputLines: string[], taskChangedFiles: string[], 
         }
     }
     return result;
+}
+
+function isRepositoryEntry(repoRoot: string, relativePath: string): boolean {
+    if (!relativePath || path.isAbsolute(relativePath) || relativePath === '..' || relativePath.startsWith('../')) return false;
+    return fs.existsSync(path.join(path.resolve(repoRoot), relativePath));
 }
 
 export function detectOutOfScopeFailures(outputLines: string[], taskChangedFiles: string[], repoRoot?: string): boolean {

@@ -87,10 +87,13 @@ describe('gates/full-suite-validation', () => {
             assert.equal(build(["  error: 'Error in tests/unrelated.test.js:3'"], false).status, 'FAILED');
         });
 
-        it('recognizes ESM file URLs in TAP stack frames as diagnostic paths', () => {
+        it('recognizes ESM file URLs in TAP stack frames as diagnostic paths', context => {
             const config = { ...loadFullSuiteValidationConfig('/nonexistent'), enabled: true,
                 out_of_scope_failure_policy: 'AUDIT_AND_WARN' as const };
-            const repoRoot = path.resolve('esm diagnostic fixture');
+            const repoRoot = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'esm diagnostic fixture-'));
+            context.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+            fs.mkdirSync(path.join(repoRoot, 'tests'));
+            fs.writeFileSync(path.join(repoRoot, 'tests/unrelated.test.js'), '// outside test\n');
             const changed = 'src/app file.ts';
             const build = (file: string) => buildValidationResult(config, 1, false, [
                 'TAP version 13', 'not ok 1 - unrelated module', '  ---',
@@ -172,6 +175,31 @@ describe('gates/full-suite-validation', () => {
             const unresolved = buildValidationResult(config, 1, false, unknown, null, [taskTest], undefined, repoRoot);
             assert.equal(unresolved.out_of_scope_failure_detected, false);
             assert.deepEqual(unresolved.out_of_scope_failure_refs, []);
+        });
+
+        it('keeps a failing Go task test in scope when its package line names a module path, not a file', context => {
+            const repoRoot = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'garda-go-scope-'));
+            context.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+            const taskTest = 'orders/total_test.go';
+            fs.mkdirSync(path.join(repoRoot, 'orders'));
+            fs.writeFileSync(path.join(repoRoot, taskTest), 'package orders\n');
+            const output = ['--- FAIL: TestDoubleTask (0.00s)', 'FAIL', 'FAIL\texample.org/orders/orders\t0.460s'];
+            assert.equal(detectOutOfScopeFailures(output, [taskTest], repoRoot), false);
+            const config = { ...loadFullSuiteValidationConfig('/nonexistent'), enabled: true,
+                out_of_scope_failure_policy: 'AUDIT_AND_BLOCK' as const };
+            const result = buildValidationResult(config, 1, false, output, null, [taskTest], undefined, repoRoot);
+            assert.equal(result.status, 'FAILED');
+            assert.equal(result.out_of_scope_audit_verdict, 'NOT_APPLICABLE');
+            assert.deepEqual(result.out_of_scope_failure_refs, []);
+            // The same reference to an existing, unchanged repository file stays an outside failure.
+            fs.mkdirSync(path.join(repoRoot, 'example.org/orders'), { recursive: true });
+            fs.writeFileSync(path.join(repoRoot, 'example.org/orders/orders'), 'outside\n');
+            assert.equal(detectOutOfScopeFailures(output, [taskTest], repoRoot), true);
+            assert.equal(detectOutOfScopeFailures(['FAIL at billing/invoice_test.go:12'], [taskTest], repoRoot), false);
+            fs.mkdirSync(path.join(repoRoot, 'billing'));
+            fs.writeFileSync(path.join(repoRoot, 'billing/invoice_test.go'), 'package billing\n');
+            assert.equal(detectOutOfScopeFailures(['FAIL at billing/invoice_test.go:12'], [taskTest], repoRoot), true);
+            assert.equal(detectOutOfScopeFailures(['FAIL at ../outside/invoice_test.go:12'], [taskTest], repoRoot), false);
         });
 
         it('does not treat log timestamps or dotted identifiers as failure files', () => {
