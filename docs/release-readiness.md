@@ -83,7 +83,7 @@ Before packing the publication candidate, `publish.yml` discovers the latest man
 CI run for the exact release SHA without a success-only filter. The CLI contract is
 `node scripts/release-candidate.cjs verify-ci <ci-run-id> <commit-sha> <owner/repo>`;
 old JSON run-summary files are no longer proof inputs. The reviewed manual CI adapter
-live-verifies authorization, release-lane repository/SHA, all 23 jobs and preparation
+live-verifies authorization, release-lane repository/SHA, all 27 jobs and preparation
 steps, paginated latest-attempt history, chronological retained attempts and 24-hour
 freshness. An unfinished or failed latest run blocks validation instead of selecting
 an older green result. Missing authenticated Actions access also blocks validation.
@@ -324,7 +324,7 @@ pack-once publishing and candidate-bound evidence remain separate release work.
 ## 1.4.4
 
 - [x] Root package metadata, both lockfile version fields, `VERSION`, and the package-surface baseline identify `1.4.4`.
-- [x] The changelog describes Garda Compact first, followed by navigation, review, recovery and update improvements, while preserving previous release notes.
+- [x] The changelog's user-facing highlights describe Garda Compact first, followed by review, task flow, local UI, setup and update, stack guidance, Windows and upgrade notes, while preserving previous release notes.
 - [x] Product links use `https://garda-studio.com/products/cli`; repository and trusted Git update URLs use `Garda-Studio/garda-agent-orchestrator`.
 - [x] Update availability is advisory, uses the shared daily cache, keeps terminal notices in English, and includes the UI language catalogs and an explicit manual check.
 - [x] Package-surface growth was inspected before its explicit baseline refresh; production dependencies, install hooks and configured growth limits are unchanged.

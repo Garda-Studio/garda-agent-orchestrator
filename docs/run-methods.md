@@ -221,7 +221,7 @@ The validate job selects the latest manual CI run for the exact release commit,
 without filtering out failed or unfinished runs. `release-candidate.cjs verify-ci`
 accepts a positive run ID, not a saved success summary, and uses the reviewed
 `manual-ci-evidence.cjs` adapter to authenticate the repository/SHA, release lane,
-authorization, all 23 job identities and required steps, retained attempt chronology
+authorization, all 27 job identities and required steps, retained attempt chronology
 and 24-hour freshness. Partial, automatic, skipped, stale or unavailable evidence
 blocks validation; it never falls back to an older green summary. The step-level
 `GH_TOKEN` authorizes discovery and verification with read-only Actions access.

@@ -56,6 +56,7 @@ The job names below come from [ci.yml](https://github.com/Garda-Studio/garda-age
 | `Binary Tests / Node {node}` | `22.13.0`, `24` |
 | `Release Validation / {os} / Node {node}` | `ubuntu-latest`, `windows-latest`, each on `22.13.0` and `24` |
 | `Smoke / {os} / Node {node}` | `ubuntu-latest`, `windows-latest`, `macos-latest`, each on `22.13.0` and `24` |
+| `Real Toolchains / {os} / Node {node}` | `ubuntu-latest`, `windows-latest`, each on `22.13.0` and `24` |
 
 For example, select `Static Checks / Node 24` and `Release Validation / windows-latest / Node 22.13.0`. GitHub may group these beneath the `CI` workflow in its display. Recheck the actual emitted check names after a matrix or reusable-workflow change; this document does not assert that repository settings already require them.
 

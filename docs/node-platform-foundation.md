@@ -133,7 +133,7 @@ persisted credentials. Same-tag concurrency covers both operations without cance
 The `validate` job checks tag/version/ancestry, authenticates complete same-tag
 run/attempt history, and verifies the latest exact-commit manual CI run through the
 reviewed complete-suite adapter. Saved summaries and partial selections are insufficient:
-authorization, all 23 job identities and required steps, retained attempts and 24-hour
+authorization, all 27 job identities and required steps, retained attempts and 24-hour
 freshness must pass. The job uses read-only Actions access, pinned npm CLI `11.15.0`
 and `npm run release:preflight`. It packs once outside the checkout, records the
 candidate manifest/digest, smokes that exact tarball through `GARDA_RELEASE_CANDIDATE_PATH`,

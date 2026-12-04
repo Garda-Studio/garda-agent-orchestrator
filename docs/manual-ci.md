@@ -64,7 +64,11 @@ validated by the workflow/evidence children. This document grants no CI executio
 For CI, supply `repository`, `commit`, `authorization`, `job`, `os` and `runtime`.
 The first three have no defaults. The choice defaults select only Linux static checks
 on Node 24. Choose `all` for each of the last three inputs to request the complete
-22-job suite. `release` names the existing `validate-release` job. Every job checks out
+26-job suite (27 job identities with authorization). `release` names the existing
+`validate-release` job. `job=real-toolchains` selects the Real Toolchains job: nine
+minimal real projects (.NET, Go, Gradle, Maven, Vitest, PHPUnit, pytest, RSpec, Rust)
+are walked through the navigator on Ubuntu and Windows with real compilers and test
+runners. It is part of the complete suite. Every job checks out
 the run's exact `github.sha`; the supplied commit cannot choose a different checkout.
 Authorization runs on a fixed hosted Linux runner with pinned Node setup and read-only
 repository permission. Each dispatch keeps its own concurrency group.
@@ -85,7 +89,7 @@ for earlier attempts whose successful jobs or unexpanded skipped records are ret
 Known literal matrix-name records with no executed steps may be retained only from an
 earlier attempt, with authenticated identity and timestamps, after every row of that
 family executes successfully in a later attempt. These records add no coverage. It requires the latest result
-for all 23 job identities, including authorization, and actual execution in the current
+for all 27 job identities, including authorization, and actual execution in the current
 attempt. Duplicate, foreign, stale, failed or replayed evidence is rejected; a skipped
 latest row or a matrix family without later complete execution is also rejected.
 A rerun cannot expand a partial selection into release coverage; a different selection
