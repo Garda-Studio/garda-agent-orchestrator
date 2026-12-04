@@ -70,9 +70,12 @@ test('cancellation before sink delivery preserves output without a sink error', 
 });
 
 test('sink timeout still finishes after child exit', async () => {
+    // The sink must receive output before the deadline; a cold Windows node start can exceed 200 ms.
+    let writes = 0;
     const result = await spawnStreamed(process.execPath, ['-e', "process.stdout.write('x')"], {
-        timeoutMs: 200, outputSink: { write: () => new Promise(() => {}) }
+        timeoutMs: 2000, outputSink: { write: () => { writes++; return new Promise(() => {}); } }
     });
+    assert.equal(writes, 1, 'the child output must reach the sink before the timeout');
     assert.equal(result.timedOut, true);
     assert.ok(result.sinkError);
 });
