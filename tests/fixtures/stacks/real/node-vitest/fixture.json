@@ -10,6 +10,6 @@
   "test": "test/total.test.js",
   "case": "double_task",
   "selector": "double_task",
-  "passed": "> double_task",
-  "failed": "> double_task"
+  "passed": "✓ test/total.test.js > double_task",
+  "failed": "× test/total.test.js > double_task"
 }

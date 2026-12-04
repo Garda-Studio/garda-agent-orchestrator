@@ -3,7 +3,7 @@ import type { RecordedFailureRecheck } from '../full-suite/recorded-out-of-scope
 import { readOperatorTaskIntent } from '../review-context/review-context-task-intent';
 import { bindTaskTestFileRoles, declaredFileRole, hasReviewTestFileName, isTestScopePath } from '../../core/file-role-bindings';
 import { matchAnyRegex } from '../../gate-runtime/text-utils';
-import { DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES } from '../../policy/default-path-regexes';
+import { DEFAULT_REFACTOR_PATH_REGEXES, DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES } from '../../policy/default-path-regexes';
 import {
     buildGeneratedRuntimeArtifactHygieneWarnings,
     splitGeneratedRuntimeControlPlaneArtifacts
@@ -360,13 +360,16 @@ export function classifyChange(options: ClassifyChangeOptions): ClassifyChangeRe
     const securityTriggered = pathTriggers.securityTriggered || securityIntentTriggered;
     const dataFileRoles = bindTaskTestFileRoles(classificationConfig.file_roles,
         reviewTriggerFiles.filter(file => options.declaredTestPaths?.includes(file) && isTestFile(file)));
-    // A project's own structural pattern still marks its data files as shared test support.
+    // A project's own structural or refactor pattern still marks its data files for the refactor review.
     const projectStructuralRegexes = classificationConfig.test_refactor_structural_trigger_regexes
         .filter(pattern => !DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES.includes(pattern));
+    const projectRefactorRegexes = classificationConfig.refactor_trigger_regexes
+        .filter(pattern => !DEFAULT_REFACTOR_PATH_REGEXES.includes(pattern));
     const refactorFiles = reviewTriggerFiles.filter(file => pathTriggers.protectedControlPlaneFiles.includes(file)
-        || testMatch(file, codeLike) || testMatch(file, projectStructuralRegexes)
+        || testMatch(file, codeLike) || testMatch(file, projectStructuralRegexes) || testMatch(file, projectRefactorRegexes)
         || !isWorktreeTestDataPath(file, classificationConfig.test_trigger_regexes, dataFileRoles, options.repoRoot));
-    const testDataOnly = reviewTriggerFiles.length > 0 && refactorFiles.length === 0;
+    // The changed files show only the new side of a rename, so a rename never counts as a data-only change.
+    const testDataOnly = reviewTriggerFiles.length > 0 && refactorFiles.length === 0 && renameCount === 0;
     const refactorIntentReviewEligible = !testDataOnly && (runtimeIntentReviewEligible || testOnlyDomainReviewSuppressed
         || refactorFiles.length < reviewTriggerFiles.length
         && classifyScopeCategory(refactorFiles, codeLike, runtimeRoots, scopeCategoryOptions).category === 'test-only');

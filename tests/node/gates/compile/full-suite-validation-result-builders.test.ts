@@ -228,6 +228,46 @@ describe('gates/full-suite-validation', () => {
             assert.deepEqual(warned.out_of_scope_failure_refs, ['billing/invoice_test.go']);
         });
 
+        it('attributes a failed Go package of the root module to its package directory', context => {
+            const repoRoot = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'garda-go-packages-'));
+            context.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+            const taskTest = 'orders/total_test.go';
+            fs.writeFileSync(path.join(repoRoot, 'go.mod'), 'module example.org/orders\n\ngo 1.22\n');
+            for (const file of [taskTest, 'billing/invoice_test.go']) {
+                fs.mkdirSync(path.join(repoRoot, path.dirname(file)), { recursive: true });
+                fs.writeFileSync(path.join(repoRoot, file), 'package x\n');
+            }
+            const config = { ...loadFullSuiteValidationConfig('/nonexistent'), enabled: true,
+                out_of_scope_failure_policy: 'AUDIT_AND_WARN' as const };
+            const billing = ['--- FAIL: TestInvoice (0.00s)', '    invoice_test.go:10: Total() = 1, want 2',
+                'FAIL', 'FAIL\texample.org/orders/billing\t0.355s'];
+            const orders = ['--- FAIL: TestDoubleTask (0.00s)', '    total_test.go:13: Double(2) = 2, want 4', 'FAIL',
+                'FAIL\texample.org/orders/orders\t0.340s', 'FAIL'];
+            const run = (output: string[], changed = [taskTest]) =>
+                buildValidationResult(config, 1, false, output, null, changed, undefined, repoRoot);
+            // Only another package failed: an outside failure with its package directory as evidence.
+            const outside = run(billing);
+            assert.equal(outside.status, 'WARNED');
+            assert.deepEqual(outside.out_of_scope_failure_refs, ['billing']);
+            // The task package failed too: never warned past.
+            const mixed = run([...billing, ...orders]);
+            assert.equal(mixed.status, 'FAILED');
+            assert.equal(mixed.out_of_scope_failure_detected, true);
+            assert.deepEqual(mixed.out_of_scope_failure_refs, ['billing']);
+            // A changed file below the package directory (test data too) keeps the package failure the task's own.
+            assert.equal(run(billing, ['billing/testdata/invoice.json']).status, 'FAILED');
+            assert.equal(run(billing, ['billing/testdata/invoice.json']).out_of_scope_failure_detected, false);
+            // Build failures and packages of another module stay unresolved, never outside.
+            for (const line of ['FAIL\texample.org/orders/billing [build failed]', 'FAIL\texample.org/other/billing\t0.1s']) {
+                const unresolved = run(['--- FAIL: TestInvoice (0.00s)', line]);
+                assert.equal(unresolved.status, 'FAILED', line);
+                assert.equal(unresolved.out_of_scope_failure_detected, false, line);
+            }
+            fs.rmSync(path.join(repoRoot, 'go.mod'));
+            assert.equal(run(billing).status, 'FAILED');
+            assert.equal(run(billing).out_of_scope_failure_detected, false);
+        });
+
         it('does not treat log timestamps or dotted identifiers as failure files', () => {
             assert.equal(detectOutOfScopeFailures([
                 '14:19:54.151 [main] WARN Consumer inbox processing failed',

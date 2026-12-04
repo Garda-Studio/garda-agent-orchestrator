@@ -86,7 +86,7 @@ test('Maven execution proof accepts a fresh executed class and refuses missing, 
         fs.writeFileSync(path.join(root, target), 'package example; class StatusTest {}');
         fs.mkdirSync(path.dirname(report), { recursive: true });
         fs.writeFileSync(report, '<testsuite><testcase classname="example.StatusTest" name="old"/></testsuite>');
-        for (const outcome of ['stale', 'missing', 'skipped', 'foreign', 'runs'] as const) {
+        for (const outcome of ['stale', 'missing', 'skipped', 'foreign', 'failed', 'runs'] as const) {
             // Establish a real before observation after deletion: Windows file tunneling can
             // otherwise preserve the deleted file's birth time and make the next write ambiguous.
             if (!fs.existsSync(report)) fs.writeFileSync(report, '<testsuite><testcase classname="example.StatusTest" name="before"/></testsuite>');
@@ -94,11 +94,13 @@ test('Maven execution proof accepts a fresh executed class and refuses missing, 
             await new Promise(resolve => setTimeout(resolve, 20));
             if (outcome === 'missing') fs.rmSync(report, { force: true });
             else if (outcome !== 'stale') fs.writeFileSync(report,
-                `<testsuite><testcase classname="${outcome === 'foreign' ? 'example.OtherTest' : 'example.StatusTest'}" name="${outcome}">${outcome === 'skipped' ? '<skipped/>' : ''}</testcase></testsuite>`);
+                `<testsuite><testcase classname="${outcome === 'foreign' ? 'example.OtherTest' : 'example.StatusTest'}" name="${outcome}">${outcome === 'skipped' ? '<skipped/>' : outcome === 'failed' ? '<failure message="expected 4"/>' : ''}</testcase></testsuite>`);
             const proof = completeTaskTestExecutionProof(root, start);
             assert.equal(proof.violations.length === 0, outcome === 'runs', outcome);
-            if (outcome === 'skipped') assert.match(proof.violations.join(' '), /skipped, failed or errored/u);
-            assert.equal(proof.reports.length, ['runs', 'skipped', 'foreign'].includes(outcome) ? 1 : 0, outcome);
+            if (outcome === 'skipped' || outcome === 'failed') assert.match(proof.violations.join(' '), /skipped, failed or errored/u);
+            // A failed case ran: only the failed observation is reported, never a missing execution.
+            assert.equal(proof.violations.some(violation => /no fresh unskipped/u.test(violation)), outcome !== 'runs' && outcome !== 'failed', outcome);
+            assert.equal(proof.reports.length, ['runs', 'skipped', 'foreign', 'failed'].includes(outcome) ? 1 : 0, outcome);
             if (proof.reports.length) assert.match(proof.reports[0].start.anchor.identity.path, /(?:^|\/)runtime\/validation-output\/task-test-proof-/u);
             assert.equal(taskTestExecutionProofSatisfied(command, [target], proof.reports), outcome === 'runs', outcome);
             assert.equal(taskTestExecutionProofSatisfied(command, [target], undefined), false);
