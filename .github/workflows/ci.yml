@@ -693,7 +693,7 @@ jobs:
           (cd "$warm/java-maven" && mvn -B -ntp test)
           (cd "$warm/java-gradle" && gradle --no-daemon test)
           (cd "$warm/dotnet" && dotnet test tests/Orders.Tests/Orders.Tests.csproj)
-          (cd "$warm/node-vitest" && npm install --no-audit --no-fund --no-package-lock && npx vitest run)
+          (cd "$warm/node-vitest" && npm ci --no-audit --no-fund && npx vitest run)
 
       - name: Run real toolchain walks
         env:

@@ -2,7 +2,7 @@
   "id": "node-vitest",
   "title": "Node Vitest",
   "tools": [["node", "--version"], ["npm", "--version"]],
-  "prepare": [["npm", "install", "--no-audit", "--no-fund", "--no-package-lock"]],
+  "prepare": [["npm", "ci", "--no-audit", "--no-fund"]],
   "compile": "node --check src/total.js",
   "task": "npx vitest run test/total.test.js -t double_task --reporter=verbose",
   "full": "npx vitest run",
