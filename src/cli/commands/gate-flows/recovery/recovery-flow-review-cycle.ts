@@ -721,6 +721,7 @@ export async function runRestartReviewCycleCommand(
         reviewTriggerPolicy.test_path_regexes,
         undefined,
         {
+            repoRoot,
             testRefactorChangedLinesThreshold: reviewTriggerPolicy.test_refactor_changed_lines_threshold,
             testRefactorStructuralPathRegexes: reviewTriggerPolicy.test_refactor_structural_path_regexes
         }
@@ -898,6 +899,7 @@ export async function runRestartReviewCycleCommand(
             reviewTriggerPolicy.test_path_regexes,
             undefined,
             {
+                repoRoot,
                 testRefactorChangedLinesThreshold: reviewTriggerPolicy.test_refactor_changed_lines_threshold,
                 testRefactorStructuralPathRegexes: reviewTriggerPolicy.test_refactor_structural_path_regexes
             }
@@ -1001,6 +1003,7 @@ export async function runRestartReviewCycleCommand(
                 reviewTriggerPolicy.test_path_regexes,
                 previousPreflight.preflight,
                 {
+                    repoRoot,
                     testRefactorChangedLinesThreshold: reviewTriggerPolicy.test_refactor_changed_lines_threshold,
                     testRefactorStructuralPathRegexes: reviewTriggerPolicy.test_refactor_structural_path_regexes,
                     reviewEvidenceOnly: true,
@@ -1280,6 +1283,7 @@ export async function runRestartReviewCycleCommand(
             reviewTriggerPolicy.test_path_regexes,
             refreshedPreflight.preflight,
             {
+                repoRoot,
                 testRefactorChangedLinesThreshold: reviewTriggerPolicy.test_refactor_changed_lines_threshold,
                 testRefactorStructuralPathRegexes: reviewTriggerPolicy.test_refactor_structural_path_regexes,
                 changedFileStats: remediationWorkspaceSnapshot.changed_file_stats,

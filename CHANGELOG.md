@@ -20,6 +20,7 @@
 - Documentation edits preserve passed reviews when re-executed task validation produces the same results.
 - Test file names alone no longer change security review requirements or reopen domain reviewers after a test-only fix.
 - Jest snapshots in test scope follow the shared test support review rules.
+- Data-only test fixture changes no longer require or reopen refactor review after task tests. Shared test code, test harness configuration and files matched by a project's own structural test patterns still follow the existing review rules.
 - Setup and reinit show `AGENTS.md` as the default source of truth, skip the token-economy question, and ask about Claude Code permissions only when Claude is active. Garda ignores only the local Claude settings file and accepts saved init answers.
 - A profile without its own follow-up task setting now creates review follow-up tasks with the `balanced` profile instead of one level lighter, so a follow-up that needs a security review is not lowered to `fast`.
 - New projects send MEDIUM review findings to follow-up tasks in the `balanced` profile. Existing projects keep their saved policy; use `profile policy apply` to change it, or set `--medium fix_now` to fix MEDIUM findings at once.

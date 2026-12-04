@@ -147,7 +147,7 @@ export const STACK_COMPACT_REVIEW_SCENARIOS = STACK_MANIFESTS.flatMap(manifest =
     (['review-edit', 'lost-evidence', 'reset-and-wrong-gate'] as const).map(family => stackCompactReviewScenario(manifest, family)));
 
 export const POST_PASS_REVIEW_SCENARIOS = (['suite-rerun', 'selection-reconfirm', 'docs', 'security-path-test',
-    'security-named-test-added', 'snapshot'] as const).map((change): WalkScenario => {
+    'security-named-test-added', 'snapshot', 'fixture-data'] as const).map((change): WalkScenario => {
     const manifest = structuredClone(STACK_MANIFESTS.find(entry => entry.id === 'node')!);
     const suite = manifest.suites[0];
     const initialTest = suite.target;
@@ -163,13 +163,14 @@ export const POST_PASS_REVIEW_SCENARIOS = (['suite-rerun', 'selection-reconfirm'
     const base = stackScenario(manifest, archetype, 'generic', false, invocations);
     const fixture = base.fixture!;
     const modes = [...base.expectedModes];
-    if (change === 'security-path-test' || change === 'security-named-test-added') modes.push('test:DELTA');
+    if (change === 'security-path-test' || change === 'security-named-test-added' || change === 'fixture-data') modes.push('test:DELTA');
     if (change === 'snapshot') modes.push('refactor:DELTA', 'test:DELTA');
     const edits = {
         docs: { path: 'docs/guide.md', append: 'Describe the existing behavior.\n' },
         'security-path-test': { path: suite.target, append: '// Exercise the existing guard.\n' },
         'security-named-test-added': { path: 'tests/security/guard.test.ts', append: '// STAND_CASE_A1 task-contract\n' },
-        snapshot: { path: 'packages/orders/test/__snapshots__/service.test.ts.snap', append: 'exports[`order empty`] = `0`;\n' }
+        snapshot: { path: 'packages/orders/test/__snapshots__/service.test.ts.snap', append: 'exports[`order empty`] = `0`;\n' },
+        'fixture-data': { path: 'packages/orders/test/fixtures/orders.csv', append: 'empty,0\n' }
     };
     if (change === 'security-path-test') {
         fixture.files[suite.target] += fixture.files[initialTest].replace('../src/', '../../packages/orders/src/');
@@ -178,6 +179,10 @@ export const POST_PASS_REVIEW_SCENARIOS = (['suite-rerun', 'selection-reconfirm'
     if (change === 'snapshot') {
         fixture.files[edits.snapshot.path] = 'exports[`order`] = `41`;\n';
         fixture.taskTestSupport = [{ path: edits.snapshot.path, role: 'fixture', targets: [initialTest] }];
+    }
+    if (change === 'fixture-data') {
+        fixture.files[edits[change].path] = 'order,total\norder,41\n';
+        fixture.taskTestSupport = [{ path: edits[change].path, role: 'fixture', targets: [initialTest] }];
     }
     if (change === 'security-named-test-added') {
         manifest.suites.push({ ...suite, id: 'security-guard', target: edits[change].path });
@@ -190,7 +195,8 @@ export const POST_PASS_REVIEW_SCENARIOS = (['suite-rerun', 'selection-reconfirm'
         disturbanceReason: `Post-review ${change}`,
         get testSelectionCommand() { return base.testSelectionCommand; },
         edits: [...base.edits, ...(change === 'docs' ? [{ ...edits.docs, append: 'Task notes.\n' }]
-            : change === 'snapshot' ? [{ ...edits.snapshot, append: 'exports[`order total`] = `42`;\n' }] : [])],
+            : change === 'snapshot' ? [{ ...edits.snapshot, append: 'exports[`order total`] = `42`;\n' }]
+                : change === 'fixture-data' ? [{ ...edits[change], append: 'total,42\n' }] : [])],
         configure: root => {
             fired = false;
             Object.assign(invocations[0], initialInvocation);

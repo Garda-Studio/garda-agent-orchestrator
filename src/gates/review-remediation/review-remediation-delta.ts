@@ -29,8 +29,8 @@ import {
     type ReviewRemediationProtectedBoundarySignal
 } from '../../policy/review-remediation-mode-policy';
 import { normalizePath } from '../shared/helpers';
-import { isReviewRemediationDependencyManifestPath, isReviewRemediationFixtureDataPath, isTestLikeRemediationPath,
-    JEST_SNAPSHOT_PATTERN } from './review-remediation-scope-boundary';
+import { CONFIGURATION_FILE_NAME_PATTERN, hasScriptShebang, isReviewRemediationDependencyManifestPath,
+    isReviewRemediationFixtureDataPath, isTestDataPath, isTestLikeRemediationPath, JEST_SNAPSHOT_PATTERN } from './review-remediation-scope-boundary';
 import { buildReviewRemediationFindingScope } from './review-remediation-finding-scope';
 import {
     buildReviewRemediationDeltaBase,
@@ -201,18 +201,9 @@ const DEFAULT_STRUCTURAL_PATTERN_SOURCES = new Set(
 // Runtime and tool configuration, including configuration files kept under source roots; source code in
 // a `config` package below a source root is not configuration (see `isSourceCodeInConfigPackage`).
 const CONFIGURATION_FOLDER_PATTERN = /(?:^|\/)configs?\//iu;
-const CONFIGURATION_FILE_PATTERN = new RegExp([
-    '\\.(?:ya?ml|toml|ini|cfg|conf|properties|config|plist)$',
-    '(?:^|/)\\.env(?:\\.[^/]+)?$',
-    '(?:^|/)\\.[^/]+rc(?:\\.[^/]+)?$',
-    '(?:^|/)[^/]+\\.config\\.[^/]+$',
-    '(?:^|/)[^/]+\\.conf\\.[^/]+$',
-    '(?:^|/)[^/]*(?:config|settings)[^/]*\\.(?:jsonc?|xml)$',
-    '(?:^|/)(?:(?:local|base|dev|prod|production|staging)_)?settings(?:_[^/]+)?\\.py$',
-    '(?:^|/)settings/(?:[^/]+/)*[^/]+\\.py$',
-    '\\.gradle(?:\\.kts)?$',
-    '(?:^|/)buildSrc/'
-].join('|'), 'iu');
+const CONFIGURATION_FILE_PATTERN = new RegExp(
+    `\\.(?:ya?ml|toml|ini|cfg|conf|properties|config|plist)$|${CONFIGURATION_FILE_NAME_PATTERN.source}`, 'iu'
+);
 const DOCUMENTATION_FOLDER_PATTERN = /(?:^|\/)docs?\//iu;
 // Data for tests: manifests and documents here are inputs of a test, not project files.
 
@@ -315,6 +306,7 @@ function categorizeFile(options: {
     lineDeltaUnavailableReason: string | null;
     baselineStatus: ReviewRemediationDeltaBaseEntry['status'];
     currentStatus: ReviewRemediationDeltaBaseEntry['status'];
+    modes?: readonly [number | null, number | null];
     testPathRegexes: readonly string[];
     structuralPatterns: readonly RegExp[];
     structuralThreshold: number;
@@ -379,6 +371,13 @@ function categorizeFile(options: {
     // The folder decides for configuration: `config/test-setup.yml` configures the application.
     if (configuration && !testLike && !namesStructuralTestCode(folder)) {
         return { category: 'global', reason: 'path is runtime or tool configuration' };
+    }
+    // A project's own structural pattern still marks its data files as shared test support.
+    if (options.modes?.every(mode => ((mode ?? 0) & 0o111) === 0)
+        && isTestDataPath(options.filePath, options.testPathRegexes, options.fileRoles)
+        && !options.structuralPatterns.some((pattern) => !DEFAULT_STRUCTURAL_PATTERN_SOURCES.has(pattern.source)
+            && pattern.test(options.filePath))) {
+        return { category: 'leaf_test', reason: 'path is non-executable test data' };
     }
     if (testLike && !testSnapshot && options.operation === 'added') {
         return { category: 'leaf_test', reason: 'new test files reach only the test review' };
@@ -559,10 +558,10 @@ function documentLineEvidenceExempt(
         || currentEntry.line_analysis === 'line_count_limit_exceeded';
 }
 
-function isOrdinaryDocumentRevision(entry: ReviewRemediationDeltaBaseEntry): boolean {
+function isOrdinaryTextRevision(entry: ReviewRemediationDeltaBaseEntry): boolean {
     if (entry.status === 'missing') return true;
     if (entry.status !== 'text' || ((entry.mode ?? 0) & 0o111) !== 0 || entry.redaction_applied
-        || entry.redacted_lines?.[0]?.replace(/^\uFEFF/u, '').startsWith('#!')) return false;
+        || hasScriptShebang(entry.redacted_lines?.[0] ?? '')) return false;
     // MDX can execute ESM, JSX and expressions in otherwise ordinary documentation directories.
     return !/\.mdx$/iu.test(entry.path) || entry.redacted_lines !== null && entry.redacted_lines.every(line =>
         !/[{}]|<[A-Za-z/>]|^\s*(?:import|export)\b/u.test(line.replace(/^\uFEFF/u, '')));
@@ -634,6 +633,12 @@ function classifyFromBaseline(options: {
     });
     const baselineEntries = new Map(deltaBase.entries.map((entry) => (countNextStepWork('visit:review-remediation-delta:event:312'), [entry.path, entry])));
     const currentEntries = new Map(currentSnapshot.entries.map((entry) => (countNextStepWork('visit:review-remediation-delta:event:313'), [entry.path, entry])));
+    const testDataOnly = allFiles.every(file => {
+        const baseline = baselineEntries.get(file) ?? missingEntry(file);
+        const current = currentEntries.get(file) ?? missingEntry(file);
+        return sameEntry(baseline, current) || isTestDataPath(file, options.testPathRegexes, options.fileRoles)
+            && isOrdinaryTextRevision(baseline) && isOrdinaryTextRevision(current);
+    });
     const structuralPatterns = compilePatterns(
         options.structuralTestPathRegexes,
         'structural test path policy'
@@ -664,7 +669,7 @@ function classifyFromBaseline(options: {
         }
         const operation = currentOnlyMissing ? 'deleted' : getOperation(baselineEntry, currentEntry);
         const document = isDocument(filePath)
-            && isOrdinaryDocumentRevision(baselineEntry) && isOrdinaryDocumentRevision(currentEntry)
+            && isOrdinaryTextRevision(baselineEntry) && isOrdinaryTextRevision(currentEntry)
             && documentLineEvidenceExempt(baselineEntry, currentEntry)
             && !(operation === 'modified' && baselineEntry.mode !== currentEntry.mode);
         const lineDelta = currentOnlyMissing
@@ -689,6 +694,7 @@ function classifyFromBaseline(options: {
             lineDeltaUnavailableReason: lineDelta.unavailableReason,
             baselineStatus: baselineEntry.status,
             currentStatus: currentEntry.status,
+            modes: testDataOnly ? [baselineEntry.mode, currentEntry.mode] : undefined,
             testPathRegexes: options.testPathRegexes,
             fileRoles: options.fileRoles,
             structuralPatterns,

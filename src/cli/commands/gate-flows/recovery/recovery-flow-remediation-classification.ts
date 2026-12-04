@@ -10,6 +10,7 @@ import {
     groupReviewRemediationFiles
 } from './recovery-flow-remediation-semantics';
 import { resolveReviewEvidenceOnlyRestartScope } from '../../../../gates/review-remediation/review-evidence-only-restart-scope';
+import { isWorktreeTestDataPath } from '../../../../gates/review-remediation/review-remediation-scope-boundary';
 import type {
     ReviewRemediationFixClassification,
     ReviewRemediationImpactAnalysis,
@@ -167,6 +168,7 @@ function assessTestRefactorInvalidation(options: {
     changedLinesThreshold?: number;
     structuralPathRegexes?: readonly string[];
     changedFileStats?: unknown;
+    isTestData: (file: string) => boolean;
 }): {
     invalidatesRefactor: boolean;
     reason: string | null;
@@ -190,10 +192,13 @@ function assessTestRefactorInvalidation(options: {
             changedLinesTotal: getChangedLinesForFiles(options.preflightPayload, semanticChangedFiles, options.changedFileStats)
         };
     }
-    const structuralTestFiles = getStructuralTestDomainFiles(
-        semanticChangedFiles,
-        options.structuralPathRegexes || DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_structural_path_regexes
-    );
+    const structuralPathRegexes = options.structuralPathRegexes || DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_structural_path_regexes;
+    // A project's own structural pattern still marks its data files as shared test support.
+    const projectStructuralPathRegexes = structuralPathRegexes
+        .filter(pattern => !DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_structural_path_regexes.includes(pattern));
+    const testDataOnly = semanticChangedFiles.length > 0 && semanticChangedFiles.every(options.isTestData)
+        && getStructuralTestDomainFiles(semanticChangedFiles, projectStructuralPathRegexes).length === 0;
+    const structuralTestFiles = testDataOnly ? [] : getStructuralTestDomainFiles(semanticChangedFiles, structuralPathRegexes);
     if (structuralTestFiles.length > 0) {
         return {
             invalidatesRefactor: true,
@@ -204,7 +209,7 @@ function assessTestRefactorInvalidation(options: {
         };
     }
     const changedLinesTotal = getChangedLinesForFiles(options.preflightPayload, semanticChangedFiles, options.changedFileStats);
-    if (changedLinesTotal !== null && changedLinesTotal > changedLinesThreshold) {
+    if (!testDataOnly && changedLinesTotal !== null && changedLinesTotal > changedLinesThreshold) {
         return {
             invalidatesRefactor: true,
             reason: 'test_domain_changed_lines_threshold',
@@ -229,6 +234,7 @@ export function classifyReviewRemediationFix(
     testTriggerRegexes: readonly string[] = [],
     preflightPayload?: unknown,
     options: {
+        repoRoot?: string;
         testRefactorChangedLinesThreshold?: number;
         testRefactorStructuralPathRegexes?: readonly string[];
         changedFileStats?: unknown;
@@ -281,7 +287,8 @@ export function classifyReviewRemediationFix(
         preflightPayload,
         changedLinesThreshold: options.testRefactorChangedLinesThreshold,
         structuralPathRegexes: options.testRefactorStructuralPathRegexes,
-        changedFileStats: options.changedFileStats
+        changedFileStats: options.changedFileStats,
+        isTestData: file => isWorktreeTestDataPath(file, testTriggerRegexes, scopeBoundary.fileRoles, options.repoRoot)
     });
     const base = {
         status: 'CLASSIFIED' as const,

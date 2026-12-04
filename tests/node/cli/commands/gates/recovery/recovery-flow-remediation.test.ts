@@ -21,6 +21,7 @@ import {
     excludeUnchangedDirtyWorkspaceBaselineFiles
 } from '../../../../../../src/cli/commands/gate-flows/recovery/recovery-flow-shared';
 import { fileSha256 } from '../../../../../../src/gates/shared/helpers';
+import { DEFAULT_REVIEW_TRIGGER_POLICY } from '../../../../../../src/policy/review-trigger-policy';
 import type {
     ReviewRemediationImpactAnalysis,
     ReviewRemediationScopeBoundary
@@ -198,6 +199,42 @@ describe('cli/commands/gate-flows/recovery remediation units', () => {
         assert.deepEqual(classification.preserved_review_types, ['code']);
         assert.equal(classification.evidence.test_refactor_trigger_reason, 'test_domain_changed_lines_threshold');
         assert.equal(classification.evidence.test_refactor_changed_lines_total, 21);
+    });
+
+    it('preserves refactor after a fixture-only fix, including large shared fixture changes', () => {
+        const fixture = 'tests/fixtures/orders.csv';
+        for (const [files, expected] of [
+            [[fixture], ['test']],
+            [['tests/helpers/orders.py'], ['refactor', 'test']],
+            [[fixture, TEST_FILE], ['refactor', 'test']]
+        ] as const) {
+            const classification = classifyReviewRemediationFix({ status: 'OK', previousChangedFiles: [...files],
+                currentChangedFiles: [...files], expandedFiles: [], expandedNonTestFiles: [], allowedTestOnlyExpansionFiles: [] },
+            ['code', 'refactor', 'test'], buildImpactAnalysis(`The finding affects only ${files.join(' and ')}.`),
+            ['(^|/)tests?/'], undefined,
+            { changedFileStats: { [fixture]: { changed_lines: 200 } } });
+            assert.deepEqual(classification.invalidated_review_types, expected, files.join(', '));
+        }
+        const classify = (file: string, structural?: readonly string[]) => classifyReviewRemediationFix({ status: 'OK',
+            previousChangedFiles: [file], currentChangedFiles: [file], expandedFiles: [], expandedNonTestFiles: [],
+            allowedTestOnlyExpansionFiles: [] },
+        ['code', 'refactor', 'test'], buildImpactAnalysis(`The finding affects only ${file}.`),
+        ['(^|/)tests?/', '(^|/)src/test/'], undefined,
+        { testRefactorStructuralPathRegexes: structural, changedFileStats: { [file]: { changed_lines: 200 } } })
+            .invalidated_review_types;
+        for (const file of ['tests/fixtures/order.json', 'tests/data/users.csv', 'src/test/resources/sample.yaml',
+            'tests/expected/x.json', 'tests/test_data/x.csv']) {
+            assert.deepEqual(classify(file), ['test'], file);
+        }
+        for (const file of ['tests/test-config.json', 'tests/jestconfig.json', 'tests/myconfig.yaml', 'tests/karma.conf.json',
+            'tests/wdio.conf.json', 'src/test/resources/test-config.yml', 'tests/testng.xml', 'tests/phpunit.xml',
+            'tests/e2e/cypress.json', 'tests/fixtures/jest.config.json']) {
+            assert.deepEqual(classify(file), ['refactor', 'test'], file);
+        }
+        // A project's own structural pattern wins over the fixture data exemption.
+        assert.deepEqual(classify('tests/fixtures/shared/orders.json',
+            [...DEFAULT_REVIEW_TRIGGER_POLICY.test_refactor_structural_path_regexes, '(^|/)tests/fixtures/shared/']),
+        ['refactor', 'test']);
     });
 
     it('invalidates only the failed lane for review-evidence-only remediation', () => {

@@ -325,6 +325,52 @@ test('file categories keep source-root test helpers and declared tests out of co
         securityWord: false, fileDeltas: [] }), ['code', 'test']);
 });
 
+test('fixture data alone reaches the test review, while shared code still reaches refactor', () => {
+    const policy = DEFAULT_REVIEW_TRIGGER_POLICY;
+    const structuralPatterns = reviewRemediationDeltaInternals.compilePatterns(
+        policy.test_refactor_structural_path_regexes, 'structural');
+    const classify = (file: string, mode = 0o100644, patterns = structuralPatterns): ReviewRemediationFileDelta => {
+        const classification = reviewRemediationDeltaInternals.categorizeFile({ filePath: file, operation: 'modified',
+            changedLines: 60, lineDeltaUnavailableReason: null, baselineStatus: 'text', currentStatus: 'text',
+            modes: [mode, mode],
+            fileRoles: { 'samples/orders.XML': 'test' }, testPathRegexes: policy.test_path_regexes,
+            structuralPatterns: patterns, structuralThreshold: 50 });
+        return { ...classification, path: file, operation: 'modified', baseline_status: 'text', current_status: 'text',
+            baseline_mode: mode, current_mode: mode, baseline_content_sha256: null, current_content_sha256: null,
+            baseline_line_count: 70, current_line_count: 70, additions: 30, deletions: 30, changed_lines: 60 };
+    };
+    const data = ['tests/fixtures/orders.json', 'tests/data/orders.yaml', 'testdata/orders.yml',
+        'tests/fixtures/orders.csv', 'tests/resources/orders.txt', 'tests/fixtures/order.json', 'tests/data/users.csv',
+        'src/test/resources/sample.yaml', 'tests/expected/x.json', 'tests/test_data/x.csv'].map(file => classify(file));
+    const helper = classify('tests/fixtures/orders.ts');
+    const lanes = (fileDeltas: ReviewRemediationFileDelta[]) => collectReviewRemediationScopeReviewTypes({
+        triggers: { test: true }, securityWord: false, fileDeltas });
+    assert.deepEqual(lanes(data), ['test']);
+    assert.deepEqual(lanes([helper]), ['refactor', 'test']);
+    assert.deepEqual(lanes([...data, helper]), ['refactor', 'test']);
+    assert.deepEqual(lanes([classify('tests/fixtures/executable.txt', 0o100755)]), ['refactor', 'test']);
+    // Harness configuration and runner XML keep their previous category, even inside fixture folders.
+    for (const file of ['tests/test-config.json', 'tests/jestconfig.json', 'tests/myconfig.yaml', 'tests/karma.conf.json',
+        'tests/wdio.conf.json', 'src/test/resources/test-config.yml', 'tests/testng.xml', 'tests/phpunit.xml',
+        'tests/e2e/cypress.json', 'tests/fixtures/jest.config.json', 'samples/orders.XML']) {
+        const entry = classify(file);
+        const previous = reviewRemediationDeltaInternals.categorizeFile({ filePath: file, operation: 'modified',
+            changedLines: 60, lineDeltaUnavailableReason: null, baselineStatus: 'text', currentStatus: 'text',
+            fileRoles: { 'samples/orders.XML': 'test' }, testPathRegexes: policy.test_path_regexes,
+            structuralPatterns, structuralThreshold: 50 });
+        assert.equal(entry.category, previous.category, file);
+        assert.notEqual(entry.category, 'leaf_test', file);
+        assert.deepEqual(lanes([entry]), ['refactor', 'test'], file);
+    }
+    // A project's own structural pattern wins over the fixture data exemption.
+    const projectPatterns = reviewRemediationDeltaInternals.compilePatterns(
+        [...policy.test_refactor_structural_path_regexes, '(^|/)tests/fixtures/shared/'], 'structural');
+    const shared = classify('tests/fixtures/shared/orders.json', 0o100644, projectPatterns);
+    assert.equal(shared.category, 'shared_test_helper_or_harness');
+    assert.deepEqual(lanes([shared]), ['refactor', 'test']);
+    assert.equal(classify('tests/fixtures/order.json', 0o100644, projectPatterns).category, 'leaf_test');
+});
+
 test('security and database names in leaf test fixes do not reach domain reviewers', () => {
     for (const [file, lane] of [['tests/security/guard.test.ts', 'security'],
         ['src/test/java/example/repositories/OrderRepositoryTest.java', 'db']]) {

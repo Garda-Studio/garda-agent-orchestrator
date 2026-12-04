@@ -1,8 +1,9 @@
 import { buildReviewExecutionPolicySummaryLine } from '../../core/review-execution-policy';
 import type { RecordedFailureRecheck } from '../full-suite/recorded-out-of-scope-follow-ups';
 import { readOperatorTaskIntent } from '../review-context/review-context-task-intent';
-import { declaredFileRole, hasReviewTestFileName, isTestScopePath } from '../../core/file-role-bindings';
+import { bindTaskTestFileRoles, declaredFileRole, hasReviewTestFileName, isTestScopePath } from '../../core/file-role-bindings';
 import { matchAnyRegex } from '../../gate-runtime/text-utils';
+import { DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES } from '../../policy/default-path-regexes';
 import {
     buildGeneratedRuntimeArtifactHygieneWarnings,
     splitGeneratedRuntimeControlPlaneArtifacts
@@ -46,6 +47,7 @@ import { detectPathTriggers } from './classify-change-path-detection';
 import { buildRequiredReviews } from './classify-change-required-reviews';
 import { classifyScopeCategory, type ScopeCategory } from './classify-change-scope-category';
 import { analyzeUiI18nCompanionScope } from './classify-change-i18n-companion';
+import { isWorktreeTestDataPath } from '../review-remediation/review-remediation-scope-boundary';
 import type { TaskRequiredReviewDeclaration } from './classify-change-task-required-reviews';
 
 export type {
@@ -356,14 +358,25 @@ export function classifyChange(options: ClassifyChangeOptions): ClassifyChangeRe
     const apiIntentTriggered = runtimeIntentReviewEligible && taskIntents.some(hasApiReviewIntent);
     const performanceIntentTriggered = runtimeIntentReviewEligible && taskIntents.some(hasPerformanceReviewIntent);
     const securityTriggered = pathTriggers.securityTriggered || securityIntentTriggered;
-    const refactorIntentReviewEligible = runtimeIntentReviewEligible || testOnlyDomainReviewSuppressed;
+    const dataFileRoles = bindTaskTestFileRoles(classificationConfig.file_roles,
+        reviewTriggerFiles.filter(file => options.declaredTestPaths?.includes(file) && isTestFile(file)));
+    // A project's own structural pattern still marks its data files as shared test support.
+    const projectStructuralRegexes = classificationConfig.test_refactor_structural_trigger_regexes
+        .filter(pattern => !DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES.includes(pattern));
+    const refactorFiles = reviewTriggerFiles.filter(file => pathTriggers.protectedControlPlaneFiles.includes(file)
+        || testMatch(file, codeLike) || testMatch(file, projectStructuralRegexes)
+        || !isWorktreeTestDataPath(file, classificationConfig.test_trigger_regexes, dataFileRoles, options.repoRoot));
+    const testDataOnly = reviewTriggerFiles.length > 0 && refactorFiles.length === 0;
+    const refactorIntentReviewEligible = !testDataOnly && (runtimeIntentReviewEligible || testOnlyDomainReviewSuppressed
+        || refactorFiles.length < reviewTriggerFiles.length
+        && classifyScopeCategory(refactorFiles, codeLike, runtimeRoots, scopeCategoryOptions).category === 'test-only');
     const refactorIntentTriggered = refactorIntentReviewEligible && taskIntents.some(hasRefactorIntent);
-    const refactorPathTriggeredFiles = testOnlyDomainReviewSuppressed
+    const refactorPathTriggeredFiles = testDataOnly || testOnlyDomainReviewSuppressed
         ? []
         : pathTriggers.refactorPathTriggeredFiles;
     const refactorPathTriggered = refactorPathTriggeredFiles.length > 0;
     const refactorHeuristicReasons = buildRefactorHeuristicReasons({
-        runtimeChanged: pathTriggers.runtimeChanged,
+        runtimeChanged: !testDataOnly && pathTriggers.runtimeChanged,
         normalizedFilesCount: normalizedFiles.length,
         renameCount,
         additionsTotal,
@@ -399,7 +412,7 @@ export function classifyChange(options: ClassifyChangeOptions): ClassifyChangeRe
             performanceHeuristicMinLines
         })),
         refactor: refactorPathTriggered || buildRefactorHeuristicReasons({
-            runtimeChanged: pathTriggers.runtimeChanged, normalizedFilesCount: normalizedFiles.length,
+            runtimeChanged: !testDataOnly && pathTriggers.runtimeChanged, normalizedFilesCount: normalizedFiles.length,
             renameCount, additionsTotal, deletionsTotal, runtimeCodeLikeCount: pathTriggers.runtimeCodeLikeCount,
             dbTriggered: pathTriggers.dbTriggered, securityTriggered: pathTriggers.securityTriggered
         }).length > 0

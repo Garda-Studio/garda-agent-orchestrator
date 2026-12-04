@@ -1,7 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import { classifyChange } from '../../../../src/gates/preflight/classify-change';
+import { DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES } from '../../../../src/policy/default-path-regexes';
 import { defaultCapabilities, makeConfig } from './classify-change-test-support';
 
 describe('gates/classify-change refactor triggers', () => {
@@ -148,6 +152,74 @@ describe('gates/classify-change refactor triggers', () => {
         assert.equal(result.triggers.refactor_intent, false);
         assert.equal(result.triggers.refactor, false);
         assert.equal(result.required_reviews.refactor, false);
+    });
+
+    it('requires refactor review for test refactors only when the change includes code', () => {
+        const fixture = 'packages/orders/tests/fixtures/orders.csv';
+        for (const [files, expected] of [
+            [[fixture], false],
+            [['tests/helpers/orders.ts'], true],
+            [[fixture, 'tests/helpers/orders.ts'], true],
+            [['packages/orders/tests/fixtures/orders.json', 'tests/helpers/orders.ts'], true],
+            [[fixture, 'src/orders.ts'], true],
+            // Runner XML is not data; declared test data is exempt anywhere in test scope.
+            [['samples/orders.XML'], true],
+            [['samples/orders.tsv'], false],
+            [['tests/fixtures/orders.py'], true]
+        ] as const) {
+            const result = classifyChange({
+                normalizedFiles: [...files],
+                declaredTestPaths: ['samples/orders.tsv'],
+                taskIntent: 'Refactor the order tests',
+                classificationConfig: makeConfig({ file_roles: { 'samples/orders.XML': 'test' } }),
+                reviewCapabilities: defaultCapabilities
+            });
+            assert.equal(result.required_reviews.refactor, expected, files.join(', '));
+        }
+        // Declared test files: plain fixtures are exempt, harness configuration keeps the refactor review.
+        for (const [file, expected] of [
+            ['tests/fixtures/order.json', false], ['tests/data/users.csv', false], ['src/test/resources/sample.yaml', false],
+            ['tests/expected/x.json', false], ['tests/test_data/x.csv', false],
+            ...['tests/test-config.json', 'tests/jestconfig.json', 'tests/myconfig.yaml', 'tests/karma.conf.json',
+                'tests/wdio.conf.json', 'src/test/resources/test-config.yml', 'tests/testng.xml', 'tests/phpunit.xml',
+                'tests/e2e/cypress.json', 'tests/fixtures/jest.config.json'].map(entry => [entry, true] as const)
+        ] as const) {
+            const result = classifyChange({ normalizedFiles: [file], declaredTestPaths: [file],
+                taskIntent: 'Refactor the order tests', classificationConfig: makeConfig(),
+                reviewCapabilities: defaultCapabilities });
+            assert.equal(result.required_reviews.refactor, expected, file);
+        }
+    });
+
+    it('keeps refactor review for fixture data matched by a project structural test pattern', () => {
+        const file = 'tests/fixtures/shared/orders.json';
+        const classify = (structural: string[]) => classifyChange({
+            normalizedFiles: [file],
+            declaredTestPaths: [file],
+            taskIntent: 'Refactor the order tests',
+            classificationConfig: makeConfig({ test_refactor_structural_trigger_regexes: structural }),
+            reviewCapabilities: defaultCapabilities
+        }).required_reviews.refactor;
+        assert.equal(classify([...DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES]), false);
+        assert.equal(classify([...DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES, '(^|/)tests/fixtures/shared/']), true);
+    });
+
+    it('keeps script content reviewable under a fixture data extension', () => {
+        const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-refactor-fixture-'));
+        try {
+            const file = 'tests/fixtures/example.txt';
+            fs.mkdirSync(path.join(repoRoot, 'tests/fixtures'), { recursive: true });
+            const classify = (content: string) => {
+                fs.writeFileSync(path.join(repoRoot, file), content);
+                return classifyChange({ repoRoot, normalizedFiles: [file], taskIntent: 'Refactor the order tests',
+                    classificationConfig: makeConfig({ file_roles: { [file]: 'test' } }),
+                    reviewCapabilities: defaultCapabilities }).required_reviews.refactor;
+            };
+            assert.equal(classify('example data\n'), false);
+            assert.equal(classify('#!/bin/sh\nexit 0\n'), true);
+        } finally {
+            fs.rmSync(repoRoot, { recursive: true, force: true });
+        }
     });
 
     it('does not trigger refactor review for split data into scenarios wording', () => {

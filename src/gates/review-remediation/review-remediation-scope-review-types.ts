@@ -26,7 +26,7 @@ import { isSafeOrdinaryDocumentationPath } from '../preflight/classify-change-do
 import { isOrchestratorSourceCheckout } from '../shared/helpers';
 import { resolveRemediationTaskRoleConfig, reviewRemediationDeltaInternals, type ReviewRemediationDeltaClassification, type ReviewRemediationFileDelta } from './review-remediation-delta';
 import { collectReviewRemediationChangedLineEvidence } from './review-remediation-readable-diff';
-import { collectReviewRemediationDeltaBoundarySignals, isRemediationTestCode } from './review-remediation-scope-boundary';
+import { collectReviewRemediationDeltaBoundarySignals, hasScriptShebang, isRemediationTestCode, isTestDataPath } from './review-remediation-scope-boundary';
 
 const TRIGGERED_REVIEW_TYPES = ['db', 'security', 'refactor', 'api', 'performance', 'infra', 'dependency', 'test'];
 
@@ -172,15 +172,25 @@ export function getReviewRemediationScopeReviewTypesViolations(options: {
         );
         const structuralPatterns = reviewRemediationDeltaInternals.compilePatterns(
             config.test_refactor_structural_trigger_regexes, 'structural test paths');
-        const fileDeltas = delta.documents_only ? [] : delta.file_deltas.map((entry) => ({
-            ...entry,
-            ...reviewRemediationDeltaInternals.categorizeFile({
+        const testDataOnly = delta.file_deltas.every(entry => isTestDataPath(entry.path, config.test_trigger_regexes, config.file_roles)
+            && ((entry.baseline_mode ?? 0) & 0o111) === 0 && ((entry.current_mode ?? 0) & 0o111) === 0)
+            && !changedLineEvidence.redactedChangedLine && !delta.readable_diff.pages.some(page => page.lines.some(line =>
+                (line.baseline_line === 1 || line.current_line === 1) && line.segment_index === 1 && hasScriptShebang(line.text)));
+        const fileDeltas = delta.documents_only ? [] : delta.file_deltas.map((entry) => {
+            const inputs = {
                 filePath: entry.path, operation: entry.operation, changedLines: entry.changed_lines,
                 lineDeltaUnavailableReason: null, baselineStatus: entry.baseline_status, currentStatus: entry.current_status,
                 testPathRegexes: config.test_trigger_regexes, fileRoles: config.file_roles, structuralPatterns,
                 structuralThreshold: config.test_refactor_changed_lines_threshold
-            })
-        }));
+            };
+            const category = reviewRemediationDeltaInternals.categorizeFile({ ...inputs,
+                modes: testDataOnly ? [entry.baseline_mode, entry.current_mode] : undefined });
+            // Older decisions can retain the conservative category they recorded for fixture data.
+            const recordedLegacyCategory = category.category === 'leaf_test'
+                && ['structural_test', 'shared_test_helper_or_harness'].includes(entry.category)
+                ? reviewRemediationDeltaInternals.categorizeFile(inputs) : null;
+            return { ...entry, ...(recordedLegacyCategory?.category === entry.category ? recordedLegacyCategory : category) };
+        });
         if (delta.task_role_preflight_text !== undefined && !delta.documents_only
             && (delta.file_deltas.some((entry, index) => entry.category !== fileDeltas[index].category)
                 || delta.category !== reviewRemediationDeltaInternals.aggregateFileCategories(fileDeltas))) {
