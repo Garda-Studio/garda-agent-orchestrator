@@ -9,7 +9,7 @@ const { workflowContractSha256 } = require('./manual-ci-evidence.cjs');
 
 // Bind the complete explicitly authorized manual Publish workflow source.
 const PUBLISH_SOURCE_SHA256 = '461495504bbb5a33b18bebebe6f7d85873b019b7ae94f35a49b58f5e493527aa';
-const SELECTOR_SHA256 = 'cb34c3544940e746ad023a8fa4c9e6de4b789fec05e1cdef106bbb7c0da034a5';
+const SELECTOR_SHA256 = '3aee937f85155981782745e4f51263da6ea59420a95e9eba5b88d65fcacdc39a';
 const WORKFLOW = '.github/workflows/publish.yml';
 const SELECTOR = 'scripts/manual-workflow-authorization.cjs';
 const MAX_ATTEMPTS = 3;

@@ -43,14 +43,15 @@ test('manual selector binds one exact repository and SHA to one job OS and runti
 test('manual selector enumerates the complete CI matrix only after explicit all selections', () => {
     const selected = selectManualWorkflow(inputs({ MANUAL_JOB: 'all', MANUAL_OS: 'all', MANUAL_RUNTIME: 'all' }));
     assert.equal(selected.complete_matrix_requested, true);
-    assert.equal(Object.values(selected.jobs).flatMap(job => job.matrix.include).length, 22);
+    assert.equal(Object.values(selected.jobs).flatMap(job => job.matrix.include).length, 26);
     assert.deepEqual(selected.jobs.release.matrix.include.map(row => row.os), ['ubuntu-latest', 'ubuntu-latest', 'windows-latest', 'windows-latest']);
     assert.deepEqual(selected.jobs.smoke.matrix.include.map(row => row.os), ['ubuntu-latest', 'ubuntu-latest', 'windows-latest', 'windows-latest', 'macos-latest', 'macos-latest']);
+    assert.deepEqual(selected.jobs['real-toolchains'].matrix.include.map(row => row.os), ['ubuntu-latest', 'ubuntu-latest', 'windows-latest', 'windows-latest']);
 });
 
 test('manual selector narrows compatible all-job selection to the requested Windows runtime', () => {
     const selected = selectManualWorkflow(inputs({ MANUAL_JOB: 'all', MANUAL_OS: 'windows-latest', MANUAL_RUNTIME: '22.13.0' }));
-    assert.deepEqual(Object.entries(selected.jobs).filter(([, job]) => job.enabled).map(([id]) => id), ['release', 'smoke']);
+    assert.deepEqual(Object.entries(selected.jobs).filter(([, job]) => job.enabled).map(([id]) => id), ['release', 'smoke', 'real-toolchains']);
     assert.deepEqual(selected.jobs.release.matrix.include, [{ os: 'windows-latest', 'node-version': '22.13.0' }]);
     assert.equal(selected.complete_matrix_requested, false);
 });
@@ -370,7 +371,7 @@ test('CI dispatch binds authorization data and every selected matrix to the exac
     assert.match(authorization, /MANUAL_WORKFLOW: ci/u);
     assert.match(authorization, /run: node scripts\/manual-workflow-authorization\.cjs/u);
     assert.doesNotMatch(authorization, /run:.*\$\{\{ inputs\./u);
-    const identifiers = ['typecheck', 'test-unit', 'test-gates', 'test-cli', 'test-lifecycle', 'test-bin', 'validate-release', 'smoke'];
+    const identifiers = ['typecheck', 'test-unit', 'test-gates', 'test-cli', 'test-lifecycle', 'test-bin', 'validate-release', 'smoke', 'real-toolchains'];
     for (const id of identifiers) {
         const job = jobs.find(value => value.startsWith('  ' + id + ':'));
         assert.ok(job, id);
@@ -385,7 +386,7 @@ test('CI dispatch binds authorization data and every selected matrix to the exac
         assert.match(job, /^ {4}if: \$\{\{ always\(\)/mu);
         assert.ok(job.includes('          ref: ${{ github.sha }}'));
     }
-    assert.equal(workflow.split('ref: ${{ github.sha }}').length - 1, 9);
+    assert.equal(workflow.split('ref: ${{ github.sha }}').length - 1, 10);
     assert.doesNotMatch(workflow, /secrets: inherit|contents: write|id-token: write/u);
 });
 

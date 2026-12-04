@@ -1,0 +1,14 @@
+{
+  "id": "rust",
+  "title": "Rust",
+  "tools": [["cargo", "--version"]],
+  "compile": "cargo build",
+  "task": "cargo test --test double double_task",
+  "full": "cargo test",
+  "source": "src/lib.rs",
+  "test": "tests/double.rs",
+  "case": "double_task",
+  "selector": "double_task",
+  "passed": "test double_task ... ok",
+  "failed": "test double_task ... FAILED"
+}

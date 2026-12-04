@@ -25,6 +25,35 @@ const VERIFIED_PINS = new Map([
     ['google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml', {
         sha: 'b77c075a1235514558f0eb88dbd31e22c45e0cd2', version: 'v2.3.0',
         release: 'https://github.com/google/osv-scanner-action/releases/tag/v2.3.0'
+    }],
+    // Real-toolchain CI job only.
+    ['actions/setup-java', {
+        sha: 'd1374f8ac74474200d16ef8ecee22c7ae7a51880', version: 'v6.3.0',
+        release: 'https://github.com/actions/setup-java/releases/tag/v6.3.0'
+    }],
+    ['gradle/actions/setup-gradle', {
+        sha: '8da46b539cd8fe6ab27ca75128919a18d757604c', version: 'v6.4.1',
+        release: 'https://github.com/gradle/actions/releases/tag/v6.4.1'
+    }],
+    ['actions/setup-go', {
+        sha: 'd8cbb8045d7f43706b9177cceb36c1f91a6644d5', version: 'v7.1.0',
+        release: 'https://github.com/actions/setup-go/releases/tag/v7.1.0'
+    }],
+    ['actions/setup-dotnet', {
+        sha: '0f4a354dd5547a28c70b7853dbd95d5b67886e73', version: 'v6.1.0',
+        release: 'https://github.com/actions/setup-dotnet/releases/tag/v6.1.0'
+    }],
+    ['actions/setup-python', {
+        sha: '6d4fd22b20465ccc0f7354476588e8df7c9ca0e0', version: 'v7.1.0',
+        release: 'https://github.com/actions/setup-python/releases/tag/v7.1.0'
+    }],
+    ['shivammathur/setup-php', {
+        sha: 'eb7c497e18156a6bbabfef1d3a82760b9eda3962', version: '2.40.0',
+        release: 'https://github.com/shivammathur/setup-php/releases/tag/2.40.0'
+    }],
+    ['ruby/setup-ruby', {
+        sha: 'f9c4492e86def3e644ab32a0ef185eda5b0c20d0', version: 'v1.342.0',
+        release: 'https://github.com/ruby/setup-ruby/releases/tag/v1.342.0'
     }]
 ]);
 

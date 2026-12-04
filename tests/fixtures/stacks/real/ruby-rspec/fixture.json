@@ -1,0 +1,14 @@
+{
+  "id": "ruby-rspec",
+  "title": "Ruby RSpec",
+  "tools": [["ruby", "--version"], ["rspec", "--version"]],
+  "compile": "ruby -c lib/orders.rb",
+  "task": "rspec spec/orders_spec.rb --example double_task --format documentation",
+  "full": "rspec",
+  "source": "lib/orders.rb",
+  "test": "spec/orders_spec.rb",
+  "case": "double_task",
+  "selector": "double_task",
+  "passed": "1 example, 0 failures",
+  "failed": "double_task (FAILED"
+}

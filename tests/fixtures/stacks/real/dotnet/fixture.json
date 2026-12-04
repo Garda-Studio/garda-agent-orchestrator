@@ -1,0 +1,14 @@
+{
+  "id": "dotnet",
+  "title": ".NET xUnit",
+  "tools": [["dotnet", "--version"]],
+  "compile": "dotnet build tests/Orders.Tests/Orders.Tests.csproj",
+  "task": "dotnet test tests/Orders.Tests/Orders.Tests.csproj --filter FullyQualifiedName=Orders.Tests.TotalTests.DoubleTask --logger \"console;verbosity=normal\"",
+  "full": "dotnet test tests/Orders.Tests/Orders.Tests.csproj",
+  "source": "src/Orders/Total.cs",
+  "test": "tests/Orders.Tests/TotalTests.cs",
+  "case": "DoubleTask",
+  "selector": "Orders.Tests.TotalTests.DoubleTask",
+  "passed": "Passed Orders.Tests.TotalTests.DoubleTask",
+  "failed": "Failed Orders.Tests.TotalTests.DoubleTask"
+}

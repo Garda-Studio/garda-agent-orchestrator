@@ -46,7 +46,7 @@ const TRUSTED_RELEASE_WORKFLOW_SHA256 = '461495504bbb5a33b18bebebe6f7d85873b019b
 // permitting CRLF and canonical quoting of the exact reviewed action pins.
 const TRUSTED_SECRET_WORKFLOW_CONTRACT_SHA256 = '8bc27162b24d5f8ea37e9afcb72836ce798501d0c861867c81c5db0bdb96b0d7';
 const TRUSTED_SBOM_WORKFLOW_CONTRACT_SHA256 = 'f73eab636918fd22d13607fadcf433291095071c420c477d26f1347e934aa408';
-const TRUSTED_MANUAL_SELECTOR_SHA256 = 'cb34c3544940e746ad023a8fa4c9e6de4b789fec05e1cdef106bbb7c0da034a5';
+const TRUSTED_MANUAL_SELECTOR_SHA256 = '3aee937f85155981782745e4f51263da6ea59420a95e9eba5b88d65fcacdc39a';
 const REVIEWED_WORKFLOW_ACTION_PINS: Readonly<Record<string, { version: string; readinessReference: string }>> = {
     'actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0': {
         version: 'v7.0.0',

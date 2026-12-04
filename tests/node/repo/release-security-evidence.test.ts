@@ -199,7 +199,7 @@ test('security evidence serializes the independently specified schema-2 scan con
                 { name: 'OSV Vulnerability Scan / osv-scan', id: 102, attempt: 1 }
             ],
             workflow_sha256: '6052f5d04a1eae574aae2e7236d424c7f4e48a8aedcd39ae6cf4220f24d83ed5',
-            selector_sha256: 'cb34c3544940e746ad023a8fa4c9e6de4b789fec05e1cdef106bbb7c0da034a5',
+            selector_sha256: '3aee937f85155981782745e4f51263da6ea59420a95e9eba5b88d65fcacdc39a',
             node_version: '24',
             npm_cli_version: '11.15.0',
             npm_audit_registry: 'https://registry.npmjs.org',
@@ -563,7 +563,7 @@ test('security attest and verify round trip bind real candidate files and refetc
     assert.equal(record.candidate.tarball_sha256, data.args[3]);
     assert.equal(record.schema_version, 2);
     assert.equal(record.security.workflow_sha256, '6052f5d04a1eae574aae2e7236d424c7f4e48a8aedcd39ae6cf4220f24d83ed5');
-    assert.equal(record.security.selector_sha256, 'cb34c3544940e746ad023a8fa4c9e6de4b789fec05e1cdef106bbb7c0da034a5');
+    assert.equal(record.security.selector_sha256, '3aee937f85155981782745e4f51263da6ea59420a95e9eba5b88d65fcacdc39a');
     assert.equal(record.security.osv_checkout_ref, data.args[1]);
     assert.equal(record.attested_at_utc, now.toISOString());
     const verified = security.attestOrVerify('verify', data.args, data.repoRoot, now, data.fetch);

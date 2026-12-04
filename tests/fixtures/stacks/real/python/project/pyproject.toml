@@ -1,0 +1,7 @@
+[project]
+name = "orders"
+version = "0.1.0"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

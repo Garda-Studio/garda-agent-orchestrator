@@ -1,5 +1,5 @@
 # Manually authorized CI for one exact checkout and a bounded job/OS/runtime selection.
-# Selecting all jobs, OS families and runtimes preserves the complete 22-job suite.
+# Selecting all jobs, OS families and runtimes preserves the complete 26-job suite.
 # Gate and CLI test shards use GARDA_NODE_FOUNDATION_TEST_SHARDS=2 for parallel file execution.
 name: CI
 
@@ -23,7 +23,7 @@ on:
         required: true
         type: choice
         default: typecheck
-        options: [typecheck, test-unit, test-gates, test-cli, test-lifecycle, test-bin, release, smoke, all]
+        options: [typecheck, test-unit, test-gates, test-cli, test-lifecycle, test-bin, release, smoke, real-toolchains, all]
       os:
         description: Hosted operating system selection
         required: true
@@ -599,3 +599,96 @@ jobs:
           path: smoke-failure-evidence/
           retention-days: 15
           if-no-files-found: ignore
+
+  # ── 8. Real toolchains: the navigator walk with real compilers and test runners ──
+  # One minimal project per stack (tests/fixtures/stacks/real). A missing toolchain fails here.
+  real-toolchains:
+    name: Real Toolchains / ${{ matrix.os }} / Node ${{ matrix.node-version }}
+    runs-on: ${{ matrix.os }}
+    needs: [authorize, typecheck]
+    if: ${{ always() && !cancelled() && needs.authorize.result == 'success' && fromJSON(needs.authorize.outputs.selection).jobs['real-toolchains'].enabled && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.authorize.outputs.selection).jobs['real-toolchains'].matrix }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: '8.14.3'
+          cache-disabled: true
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.24.4'
+          cache: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.100'
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12.10'
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.3'
+          tools: phpunit:11.5
+          coverage: none
+
+      - uses: ruby/setup-ruby@f9c4492e86def3e644ab32a0ef185eda5b0c20d0 # v1.342.0
+        with:
+          ruby-version: '3.3.8'
+
+      - name: Install test runners
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.87.0 --profile minimal
+          rustup default 1.87.0
+          python -m pip install --disable-pip-version-check pytest==8.3.5
+          gem install rspec -v 3.13.0 --no-document
+
+      - name: Install dependencies
+        run: npm ci --no-fund --no-audit
+
+      - name: Build node-foundation
+        run: npm run build:node-foundation
+
+      - name: Canonicalize temporary paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          physical_temp="$(node -p 'require("node:fs").realpathSync.native(require("node:os").tmpdir()).split(require("node:path").sep).join("/")')"
+          printf 'TMP=%s\nTEMP=%s\nTMPDIR=%s\n' "$physical_temp" "$physical_temp" "$physical_temp" >> "$GITHUB_ENV"
+
+      - name: Run real toolchain walks
+        env:
+          FORCE_COLOR: '1'
+          GARDA_REAL_TOOLCHAINS_REQUIRED: '1'
+          DOTNET_NOLOGO: '1'
+          DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+        run: node scripts/node-foundation/build-scripts.cjs test.js --garda-shard-timeout-ms 5400000 tests/node/synthetic/real-toolchain-walk.test.ts
+
+      - name: Upload node foundation shard logs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: node-foundation-shard-logs-real-toolchains-${{ matrix.os }}-node-${{ matrix.node-version }}
+          path: .node-build/test-shard-logs/**
+          if-no-files-found: ignore
+          retention-days: 15
+          include-hidden-files: true

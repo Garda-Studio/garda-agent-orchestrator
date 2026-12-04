@@ -1,0 +1,14 @@
+{
+  "id": "python",
+  "title": "Python pytest",
+  "tools": [["python", "--version"], ["python", "-m", "pytest", "--version"]],
+  "compile": "python -m compileall -q orders",
+  "task": "python -m pytest -v tests/test_total.py::test_double_task",
+  "full": "python -m pytest",
+  "source": "orders/total.py",
+  "test": "tests/test_total.py",
+  "case": "test_double_task",
+  "selector": "tests/test_total.py::test_double_task",
+  "passed": "test_double_task PASSED",
+  "failed": "test_double_task FAILED"
+}

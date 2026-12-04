@@ -1,0 +1,14 @@
+{
+  "id": "php-phpunit",
+  "title": "PHP PHPUnit",
+  "tools": [["php", "--version"], ["phpunit", "--version"]],
+  "compile": "php -l src/Orders.php",
+  "task": "phpunit tests/OrdersTest.php --filter testDoubleTask",
+  "full": "phpunit tests",
+  "source": "src/Orders.php",
+  "test": "tests/OrdersTest.php",
+  "case": "testDoubleTask",
+  "selector": "testDoubleTask",
+  "passed": "OK (1 test, 1 assertion)",
+  "failed": "OrdersTest::testDoubleTask"
+}

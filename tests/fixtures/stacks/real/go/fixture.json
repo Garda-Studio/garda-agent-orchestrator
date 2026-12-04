@@ -1,0 +1,14 @@
+{
+  "id": "go",
+  "title": "Go",
+  "tools": [["go", "version"]],
+  "compile": "go build ./...",
+  "task": "go test ./orders -run TestDoubleTask -v",
+  "full": "go test ./...",
+  "source": "orders/total.go",
+  "test": "orders/total_test.go",
+  "case": "TestDoubleTask",
+  "selector": "TestDoubleTask",
+  "passed": "--- PASS: TestDoubleTask",
+  "failed": "--- FAIL: TestDoubleTask"
+}

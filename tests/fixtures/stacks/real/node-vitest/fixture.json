@@ -1,0 +1,15 @@
+{
+  "id": "node-vitest",
+  "title": "Node Vitest",
+  "tools": [["node", "--version"], ["npm", "--version"]],
+  "prepare": [["npm", "install", "--no-audit", "--no-fund", "--no-package-lock"]],
+  "compile": "node --check src/total.js",
+  "task": "npx vitest run test/total.test.js -t double_task --reporter=verbose",
+  "full": "npx vitest run",
+  "source": "src/total.js",
+  "test": "test/total.test.js",
+  "case": "double_task",
+  "selector": "double_task",
+  "passed": "> double_task",
+  "failed": "> double_task"
+}

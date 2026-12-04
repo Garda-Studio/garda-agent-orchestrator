@@ -396,6 +396,23 @@ its emitted manifest and observed checkpoint durations before an ETA is meaningf
 by multiplying every old disturbance by every stack. These Windows simulator measurements do not certify
 real Maven/Gradle/browser toolchains or native Linux/macOS behavior.
 
+### Real toolchains
+
+`real-toolchain-walk.test.ts` replays the same navigator walk on the minimal real projects under
+`tests/fixtures/stacks/real/` (Java Maven and Gradle, Go, .NET xUnit, Python pytest, Node Vitest, Rust,
+PHP PHPUnit, Ruby RSpec) with the real compiler and test runner instead of `runner.cjs`. Each `fixture.json`
+names the version probes, optional dependency installation, the compile, focused task-test and project
+commands, the selected case and the output fragment the modeled reviewer quotes; `project/` is the starting
+tree and `task/` holds the changed source and test. GREEN applies both and must finish with every gate
+passing. RED applies only the new test, so the real runner fails the selected case; that failure must stay
+attributed to the task (not out of scope, not an environment block), and after the agent repairs the source the
+walk must finish. A missing toolchain is SKIPPED locally and fails with `GARDA_REAL_TOOLCHAINS_REQUIRED=1`,
+which the CI `real-toolchains` job sets. `GARDA_REAL_TOOLCHAINS_ONLY=go,rust` selects stacks.
+
+```powershell
+node scripts/node-foundation/build-scripts.cjs test.js --garda-shard-timeout-ms 5400000 tests/node/synthetic/real-toolchain-walk.test.ts
+```
+
 ### Durable progress and resume
 
 Each finished scenario, including each restored sweep control and variant, is immediately written to

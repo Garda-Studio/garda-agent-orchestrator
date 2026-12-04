@@ -1,0 +1,14 @@
+{
+  "id": "java-maven",
+  "title": "Java Maven",
+  "tools": [["java", "-version"], ["mvn", "-v"]],
+  "compile": "mvn -B -ntp compile",
+  "task": "mvn -B -ntp test -Dtest=OrdersTest#doubleTask",
+  "full": "mvn -B -ntp test",
+  "source": "src/main/java/example/Orders.java",
+  "test": "src/test/java/example/OrdersTest.java",
+  "case": "doubleTask",
+  "selector": "OrdersTest#doubleTask",
+  "passed": "Tests run: 1, Failures: 0, Errors: 0, Skipped: 0",
+  "failed": "OrdersTest.doubleTask"
+}

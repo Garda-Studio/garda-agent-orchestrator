@@ -1,0 +1,14 @@
+{
+  "id": "java-gradle",
+  "title": "Java Gradle",
+  "tools": [["java", "-version"], ["gradle", "--version"]],
+  "compile": "gradle --no-daemon compileJava",
+  "task": "gradle --no-daemon test --tests example.OrdersTest.doubleTask",
+  "full": "gradle --no-daemon test",
+  "source": "src/main/java/example/Orders.java",
+  "test": "src/test/java/example/OrdersTest.java",
+  "case": "doubleTask",
+  "selector": "example.OrdersTest.doubleTask",
+  "passed": "OrdersTest > doubleTask() PASSED",
+  "failed": "OrdersTest > doubleTask() FAILED"
+}
