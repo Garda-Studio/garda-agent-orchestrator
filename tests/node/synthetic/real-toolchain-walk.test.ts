@@ -140,6 +140,10 @@ function gateSummary(result: WalkResult): string {
         .map(step => '    ' + step.gate + ' exit=' + step.exitCode + '\n      ' + excerpt(step.output)).join('\n');
 }
 
+// A required run must walk every requested stack: an empty or partial selection never passes with zero walks.
+if (REQUIRED) test('real toolchain: stack selection', () =>
+    assert.equal(STACKS.length, ONLY.length || 9, 'real toolchain stacks: ' + STACKS.map(stack => stack.id).join(', ')));
+
 const report: string[] = [];
 test.after(() => { if (report.length) console.log('\nREAL TOOLCHAIN SUMMARY\n' + report.join('\n')); });
 

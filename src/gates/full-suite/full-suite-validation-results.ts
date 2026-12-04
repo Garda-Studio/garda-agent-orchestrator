@@ -534,8 +534,12 @@ function inspectFailureScope(outputLines: string[], taskChangedFiles: string[], 
         if (changed.has(failurePathKey(source))) result.inside = true;
         else if (attributed.has(ref)) {
             // Only an existing repository file or directory is outside evidence. A package or module path
-            // (e.g. `FAIL\texample.org/orders/orders`) names no file, so the failure stays the task's own.
-            if (repoRoot && !isRepositoryEntry(repoRoot, source)) continue;
+            // (e.g. `FAIL\texample.org/orders/orders`) names no file, so the failure stays the task's own and the
+            // scope is unresolved. Absolute and `../` paths (e.g. stdlib frames) lie outside the repository: skip them.
+            if (repoRoot && !isRepositoryEntry(repoRoot, source)) {
+                if (!isOutsideRepositoryPath(source)) result.unresolved = true;
+                continue;
+            }
             result.outside = true;
             if (!result.outsideRefs.includes(source)) result.outsideRefs.push(source);
             for (const name of testNames.get(ref) ?? []) {
@@ -549,8 +553,12 @@ function inspectFailureScope(outputLines: string[], taskChangedFiles: string[], 
     return result;
 }
 
+function isOutsideRepositoryPath(relativePath: string): boolean {
+    return path.isAbsolute(relativePath) || relativePath === '..' || relativePath.startsWith('../');
+}
+
 function isRepositoryEntry(repoRoot: string, relativePath: string): boolean {
-    if (!relativePath || path.isAbsolute(relativePath) || relativePath === '..' || relativePath.startsWith('../')) return false;
+    if (!relativePath || isOutsideRepositoryPath(relativePath)) return false;
     return fs.existsSync(path.join(path.resolve(repoRoot), relativePath));
 }
 

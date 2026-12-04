@@ -32,7 +32,9 @@ test('maintained source trees stay TypeScript-only', () => {
     const repoRoot = getRepoRoot();
     const jsFiles = ['src', 'scripts', 'tests']
         .flatMap((relativeRoot: string) => collectMatchingFiles(path.join(repoRoot, relativeRoot), '.js'))
-        .map((absolutePath: string) => path.relative(repoRoot, absolutePath).split(path.sep).join('/'));
+        .map((absolutePath: string) => path.relative(repoRoot, absolutePath).split(path.sep).join('/'))
+        // Real-toolchain fixtures are user projects in their own language (e.g. the Node Vitest stack).
+        .filter((relativePath: string) => !relativePath.startsWith('tests/fixtures/stacks/real/'));
 
     assert.deepEqual(jsFiles, []);
     assert.ok(

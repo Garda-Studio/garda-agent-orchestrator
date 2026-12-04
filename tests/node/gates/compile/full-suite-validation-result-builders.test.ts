@@ -202,6 +202,32 @@ describe('gates/full-suite-validation', () => {
             assert.equal(detectOutOfScopeFailures(['FAIL at ../outside/invoice_test.go:12'], [taskTest], repoRoot), false);
         });
 
+        it('never warns past a task failure named only by a module path beside an outside failure', context => {
+            const repoRoot = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'garda-go-mixed-'));
+            context.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+            const taskTest = 'orders/total_test.go';
+            fs.mkdirSync(path.join(repoRoot, 'orders'));
+            fs.writeFileSync(path.join(repoRoot, taskTest), 'package orders\n');
+            fs.mkdirSync(path.join(repoRoot, 'billing'));
+            fs.writeFileSync(path.join(repoRoot, 'billing/invoice_test.go'), 'package billing\n');
+            const config = { ...loadFullSuiteValidationConfig('/nonexistent'), enabled: true,
+                out_of_scope_failure_policy: 'AUDIT_AND_WARN' as const };
+            const outside = 'FAIL at billing/invoice_test.go:12';
+            const mixed = buildValidationResult(config, 1, false,
+                ['--- FAIL: TestDoubleTask (0.00s)', 'FAIL', 'FAIL\texample.com/mod/pkg\t0.01s', outside],
+                null, [taskTest], undefined, repoRoot);
+            assert.equal(mixed.out_of_scope_failure_detected, true);
+            assert.deepEqual(mixed.out_of_scope_failure_refs, ['billing/invoice_test.go']);
+            assert.equal(mixed.status, 'FAILED');
+            // Paths outside the repository (absolute or `../`, e.g. toolchain stdlib frames) do not hide the outside failure.
+            const stdlib = path.join(path.dirname(repoRoot), 'go', 'src', 'testing', 'testing.go');
+            const warned = buildValidationResult(config, 1, false,
+                [outside, `FAIL at ${stdlib}:1595`, 'FAIL at ../go/src/testing/testing.go:1595'],
+                null, [taskTest], undefined, repoRoot);
+            assert.equal(warned.status, 'WARNED');
+            assert.deepEqual(warned.out_of_scope_failure_refs, ['billing/invoice_test.go']);
+        });
+
         it('does not treat log timestamps or dotted identifiers as failure files', () => {
             assert.equal(detectOutOfScopeFailures([
                 '14:19:54.151 [main] WARN Consumer inbox processing failed',

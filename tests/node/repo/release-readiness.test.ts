@@ -456,7 +456,7 @@ function pinReadinessFixtureActions(repoRoot: string): void {
     // update fails this test if readiness normalization is left behind.
     const validatorSource = fs.readFileSync(path.join(process.cwd(), 'scripts', 'validate-workflow-references.cjs'), 'utf8');
     const catalogPins = new Map<string, { sha: string; version: string }>();
-    for (const match of validatorSource.matchAll(/\['([^']+)',\s*\{\s*sha:\s*'([0-9a-f]{40})',\s*version:\s*'(v\d+\.\d+\.\d+)'/gu)) {
+    for (const match of validatorSource.matchAll(/\['([^']+)',\s*\{\s*sha:\s*'([0-9a-f]{40})',\s*version:\s*'(v?\d+\.\d+\.\d+)'/gu)) {
         catalogPins.set(match[1], { sha: match[2], version: match[3] });
     }
     const reviewedPins = [
@@ -469,7 +469,7 @@ function pinReadinessFixtureActions(repoRoot: string): void {
     // actions/download-artifact is used only by the manual reference-stand workflow;
     // the toolchain setup actions only by the CI real-toolchain job.
     const nonReleasePins = ['actions/download-artifact', 'actions/setup-java', 'gradle/actions/setup-gradle', 'actions/setup-go',
-        'actions/setup-dotnet', 'actions/setup-python', 'ruby/setup-ruby'] as const;
+        'actions/setup-dotnet', 'actions/setup-python', 'shivammathur/setup-php', 'ruby/setup-ruby'] as const;
     assert.deepEqual(
         [...catalogPins.keys()].sort(),
         [...reviewedPins.map(([identity]) => identity), ...nonReleasePins].sort(),

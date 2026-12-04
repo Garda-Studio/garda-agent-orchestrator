@@ -294,6 +294,9 @@ describe('gates/full-suite-validation', () => {
             fs.mkdirSync(configDir, { recursive: true });
             fs.mkdirSync(reviewsDir, { recursive: true });
             fs.mkdirSync(eventsDir, { recursive: true });
+            // Only an existing repository file counts as outside-scope evidence.
+            fs.mkdirSync(path.join(tempDir, 'src'), { recursive: true });
+            fs.writeFileSync(path.join(tempDir, 'src', 'unrelated.ts'), 'export const unrelated = 1;\n', 'utf8');
 
             const helperScript = path.join(tempDir, 'fail-unrelated.js');
             fs.writeFileSync(

@@ -602,6 +602,7 @@ jobs:
 
   # ── 8. Real toolchains: the navigator walk with real compilers and test runners ──
   # One minimal project per stack (tests/fixtures/stacks/real). A missing toolchain fails here.
+  # Maven is taken from the runner image (no setup action pins its version).
   real-toolchains:
     name: Real Toolchains / ${{ matrix.os }} / Node ${{ matrix.node-version }}
     runs-on: ${{ matrix.os }}
@@ -641,7 +642,7 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.12.10'
+          python-version: '3.14.10'
 
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
@@ -674,6 +675,25 @@ jobs:
           set -euo pipefail
           physical_temp="$(node -p 'require("node:fs").realpathSync.native(require("node:os").tmpdir()).split(require("node:path").sep).join("/")')"
           printf 'TMP=%s\nTEMP=%s\nTMPDIR=%s\n' "$physical_temp" "$physical_temp" "$physical_temp" >> "$GITHUB_ENV"
+
+      # Cold Maven/Gradle/NuGet/npm downloads would count against the walks' full-suite timeout. Running each project's
+      # suite once in a scratch copy fills the user-level caches, so the walks measure Garda, not downloads.
+      - name: Warm real toolchain dependency caches
+        shell: bash
+        env:
+          DOTNET_NOLOGO: '1'
+          DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+        run: |
+          set -euo pipefail
+          warm="$RUNNER_TEMP/real-toolchain-warm"
+          mkdir -p "$warm"
+          for stack in java-maven java-gradle dotnet node-vitest; do
+            cp -R "tests/fixtures/stacks/real/$stack/project" "$warm/$stack"
+          done
+          (cd "$warm/java-maven" && mvn -B -ntp test)
+          (cd "$warm/java-gradle" && gradle --no-daemon test)
+          (cd "$warm/dotnet" && dotnet test tests/Orders.Tests/Orders.Tests.csproj)
+          (cd "$warm/node-vitest" && npm install --no-audit --no-fund --no-package-lock && npx vitest run)
 
       - name: Run real toolchain walks
         env:
