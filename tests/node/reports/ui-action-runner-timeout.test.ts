@@ -43,7 +43,13 @@ function makeTmpDir(): string {
 }
 
 function cleanupTmpDir(tmpDir: string): void {
-    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    try {
+        fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch (error) {
+        // Windows may keep the killed tree's directory handle briefly; the assertions already ran,
+        // so a leftover OS temp directory is not a test failure.
+        if ((error as NodeJS.ErrnoException).code !== 'EBUSY') throw error;
+    }
 }
 
 test('runUiActionCommand reports timeout and kills the subprocess tree', async () => {
