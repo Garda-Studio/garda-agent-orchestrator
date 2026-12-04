@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { classifyChange } from '../../../../src/gates/preflight/classify-change';
-import { DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES } from '../../../../src/policy/default-path-regexes';
+import { DEFAULT_REFACTOR_PATH_REGEXES, DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES } from '../../../../src/policy/default-path-regexes';
 import { defaultCapabilities, makeConfig } from './classify-change-test-support';
 
 describe('gates/classify-change refactor triggers', () => {
@@ -202,6 +202,28 @@ describe('gates/classify-change refactor triggers', () => {
         }).required_reviews.refactor;
         assert.equal(classify([...DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES]), false);
         assert.equal(classify([...DEFAULT_TEST_REFACTOR_STRUCTURAL_PATH_REGEXES, '(^|/)tests/fixtures/shared/']), true);
+    });
+
+    it('keeps refactor review for data a project refactor pattern names and for renames into data', () => {
+        const classify = (file: string, options: { refactor?: string[]; renameCount?: number } = {}) => classifyChange({
+            normalizedFiles: [file],
+            declaredTestPaths: [file],
+            taskIntent: 'Refactor the order tests',
+            renameCount: options.renameCount,
+            classificationConfig: makeConfig({ refactor_trigger_regexes: options.refactor ?? [...DEFAULT_REFACTOR_PATH_REGEXES] }),
+            reviewCapabilities: defaultCapabilities
+        }).required_reviews.refactor;
+        // A project's own refactor pattern wins over the test data exemption; the default patterns do not.
+        for (const [file, pattern] of [['tests/fixtures/contracts/order.json', '(^|/)tests/fixtures/contracts/'],
+            ['samples/orders.tsv', '(^|/)samples/']] as const) {
+            assert.equal(classify(file), false, file);
+            assert.equal(classify(file, { refactor: [...DEFAULT_REFACTOR_PATH_REGEXES, pattern] }), true, file);
+        }
+        // Changed files list only the new side of a rename: code renamed into a data path keeps the review.
+        assert.equal(classify('tests/fixtures/orders.txt'), false);
+        assert.equal(classify('tests/fixtures/orders.txt', { renameCount: 1 }), true);
+        // Data renamed into code is judged by its code side.
+        assert.equal(classify('tests/helpers/orders.py', { renameCount: 1 }), true);
     });
 
     it('keeps script content reviewable under a fixture data extension', () => {

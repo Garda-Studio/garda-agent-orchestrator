@@ -137,10 +137,11 @@ export function completeTaskTestExecutionProof(root: string, captures: TargetCap
         const proof = attempts.find(attempt => !attempt.violations.length && attempt.reports.some(report => {
             const xml = Buffer.from(report.content_base64, 'base64').toString('utf8').replace(/<!--[\s\S]*?-->/gu, '');
             if (/<!DOCTYPE|<!ENTITY/iu.test(xml)) return false;
-            // At least one actual, unskipped testcase for this class is required.
+            // At least one actual, unskipped testcase for this class is required; a failed or errored case ran,
+            // and the finding below reports it.
             return [...xml.matchAll(/<testcase\b([^>]*)(?:\/>|>([\s\S]*?)<\/testcase>)/gu)].some(test =>
                 /\bclassname\s*=\s*(["'])(.*?)\1/u.exec(test[1])?.[2] === capture.className
-                && !/<(?:skipped|failure|error)\b/u.test(test[2] ?? ''));
+                && !/<skipped\b/u.test(test[2] ?? ''));
         }));
         reports.push(...attempts.filter(attempt => attempt.reports.length > 0));
         if (!proof) violations.push(`Maven adapter finding: no fresh unskipped Surefire/Failsafe testcase was observed for ${capture.target}. Review the declared runner, target mapping and process evidence.`);

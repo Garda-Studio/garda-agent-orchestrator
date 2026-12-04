@@ -844,6 +844,44 @@ describe('gates/full-suite-validation', () => {
             fs.rmSync(tempDir, { recursive: true, force: true });
         });
 
+        it('classifies Go test failures, panics and timeouts from the Go test runner output', () => {
+            const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-fsv-go-failures-'));
+            const reviewsDir = path.join(tempDir, 'garda-agent-orchestrator', 'runtime', 'reviews');
+            fs.mkdirSync(reviewsDir, { recursive: true });
+            const persist = (taskId: string, outputLines: string[]) => persistFullSuiteFailureEvidence({
+                repoRoot: tempDir, reviewsRoot: reviewsDir, taskId, outputLines, maxCopiedLogs: 0,
+                result: { status: 'FAILED', enabled: true, command: 'go test ./...', exit_code: 1, timed_out: false,
+                    output_artifact_path: null, compact_summary: [], failure_chunks: [],
+                    out_of_scope_failure_policy: 'AUDIT_AND_BLOCK', out_of_scope_failure_detected: false,
+                    out_of_scope_audit_verdict: 'NOT_APPLICABLE', violations: [], warnings: [] }
+            });
+            try {
+                const failed = persist('T-GO-ASSERTION', ['=== RUN   TestDoubleTask', '    total_test.go:13: Double(2) = 2, want 4',
+                    '--- FAIL: TestDoubleTask (0.00s)', 'FAIL', 'FAIL\texample.org/orders/orders\t0.410s', 'FAIL']);
+                assert.ok(failed);
+                assert.equal(failed.failure_kind, 'assertion');
+                assert.deepEqual(failed.top_failures.map(failure => [failure.kind, failure.test_name]), [['assertion', 'TestDoubleTask']]);
+                const panicked = persist('T-GO-PANIC', ['--- FAIL: TestInvoice (0.00s)',
+                    'panic: assignment to entry in nil map [recovered, repanicked]', '', 'goroutine 6 [running]:',
+                    'FAIL\texample.org/orders/billing\t0.405s']);
+                assert.ok(panicked);
+                assert.equal(panicked.failure_kind, 'assertion');
+                assert.equal(panicked.top_failures[0].test_name, 'TestInvoice');
+                assert.match(panicked.top_failures[0].summary, /panic: assignment to entry in nil map/u);
+                const timedOut = persist('T-GO-TIMEOUT', ['panic: test timed out after 1s', '\trunning tests:', '\t\tTestSlow (1s)',
+                    'FAIL\texample.org/orders/slow\t1.012s']);
+                assert.ok(timedOut);
+                assert.equal(timedOut.failure_kind, 'timeout');
+                // A package that failed without a failed test (e.g. its build) is a failed test process.
+                const build = persist('T-GO-BUILD', ['# example.org/orders/billing', 'billing/invoice.go:5:9: undefined: orders.Triple',
+                    'FAIL\texample.org/orders/billing [build failed]']);
+                assert.ok(build);
+                assert.equal(build.failure_kind, 'process_exit');
+            } finally {
+                fs.rmSync(tempDir, { recursive: true, force: true });
+            }
+        });
+
         it('prioritizes concrete failing node tests over timeout fixture diagnostics', () => {
             const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-fsv-failing-test-priority-'));
             const reviewsDir = path.join(tempDir, 'garda-agent-orchestrator', 'runtime', 'reviews');

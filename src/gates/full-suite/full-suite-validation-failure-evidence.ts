@@ -27,6 +27,7 @@ const DEFAULT_FAILURE_EVIDENCE_MAX_LOG_CHARS = 200_000;
 const DEFAULT_FAILURE_EVIDENCE_LAST_OUTPUT_LINES = 80;
 const DEFAULT_FAILURE_EVIDENCE_MAX_SUMMARY_LINE_CHARS = 4_000;
 const DEFAULT_FAILURE_EVIDENCE_MAX_TOP_FAILURES = 8;
+const GO_FAILED_TEST_PATTERN = /^--- FAIL:\s+(\S+)/u;
 
 interface TrustedShardLogDeclarations {
     declaredPaths: Set<string>;
@@ -173,13 +174,19 @@ function classifyFailureLine(line: string): FullSuiteFailureKind {
         return /\blast_output_age_ms=\d+/u.test(line) ? 'process_hang' : 'timeout';
     }
     const shardDone = parseNodeFoundationTestShardDoneLine(line);
-    if (/\b(?:AssertionError|ERR_ASSERTION)\b/u.test(line)) {
+    // Go's test runner names a failed test (`--- FAIL: TestX`); its message lines carry no assertion keyword.
+    if (/\b(?:AssertionError|ERR_ASSERTION)\b/u.test(line) || GO_FAILED_TEST_PATTERN.test(line)) {
         return 'assertion';
+    }
+    if (/^panic: test timed out after\b/u.test(line)) {
+        return 'timeout';
     }
     if (
         /^(?:Error:\s+)?(?:node(?:\.exe)?|npm|pnpm|yarn)\b.*\bfailed \(exit \d+\)/iu.test(line)
         || (shardDone !== null && shardDone.exit !== '0')
         || /\b(?:failed \(exit \d+\)|exit!=0)\b/u.test(line)
+        // Go reports each failed package test binary as `FAIL\t<package>`.
+        || /^FAIL\t\S/u.test(line)
     ) {
         return 'process_exit';
     }
@@ -371,6 +378,7 @@ function collectTopFailuresFromCandidateLines(options: {
     const failures: FullSuiteTopFailure[] = [];
     let pendingLocation: { filePath: string | null; line: number | null; } | null = null;
     let lastFailure: FullSuiteTopFailure | null = null;
+    let goFailure: FullSuiteTopFailure | null = null;
 
     for (const rawLine of options.lines) {
         const line = redactFailureEvidenceSummaryLine(rawLine.trim());
@@ -385,11 +393,13 @@ function collectTopFailuresFromCandidateLines(options: {
         if (/^✖ failing tests:?$/u.test(line) || isNonFailureNodeTestLine(line)) {
             continue;
         }
+        const goFailedTestMatch = line.match(GO_FAILED_TEST_PATTERN);
         const failedTestMatch = line.match(/^(?:✖|x)\s+(.+?)(?:\s+\([\d.]+ms\))?$/u)
-            || line.match(/^not ok\s+\d+\s+-\s+(.+)$/u);
+            || line.match(/^not ok\s+\d+\s+-\s+(.+)$/u)
+            || goFailedTestMatch;
         if (failedTestMatch) {
             const failure: FullSuiteTopFailure = {
-                kind: 'unknown',
+                kind: goFailedTestMatch ? 'assertion' : 'unknown',
                 summary: line,
                 source: options.source,
                 source_path: options.sourcePath,
@@ -400,10 +410,16 @@ function collectTopFailuresFromCandidateLines(options: {
             };
             pushTopFailure(failures, options.seenKeys, failure);
             lastFailure = failure;
+            goFailure = goFailedTestMatch ? failure : null;
             pendingLocation = null;
             continue;
         }
         const kind = classifyFailureLine(line);
+        // A Go panic follows the failed-test line of the test that panicked.
+        if (goFailure && kind === 'unknown' && /^panic:/u.test(line)) {
+            goFailure.summary = `${goFailure.summary}; ${line}`;
+        }
+        goFailure = null;
         if (kind === 'unknown') {
             continue;
         }

@@ -497,6 +497,7 @@ function inspectFailureScope(outputLines: string[], taskChangedFiles: string[], 
     let references: string[];
     const testNames = new Map<string, Set<string>>();
     const tap = { unresolved: false, diagnosticRefs: new Set<string>() };
+    const goPackageDirs = new Set<string>();
     if (mavenTests) {
         // Maven names failed tests by class. Only classes that each resolve to one repository test file are evidence;
         // otherwise nothing is attributed, so narrowing can never drop an unidentified (possibly in-scope) failure.
@@ -511,6 +512,11 @@ function inspectFailureScope(outputLines: string[], taskChangedFiles: string[], 
     } else {
         references = collectFailureFileRefs(outputLines, testNames, tap);
         result.unresolved = tap.unresolved;
+        // Go names a failed package by import path; in the root module it is the package directory.
+        for (const [importPath, dir] of collectGoFailedPackageDirs(outputLines, repoRoot)) {
+            references = [...references.filter(ref => ref !== importPath), dir];
+            goPackageDirs.add(dir);
+        }
     }
     const attributed = new Set(references);
     references = [...new Set([...references, ...tap.diagnosticRefs])];
@@ -518,7 +524,8 @@ function inspectFailureScope(outputLines: string[], taskChangedFiles: string[], 
     for (const ref of references.slice(0, MAX_BOUNDARY_SOURCE_REFERENCES)) {
         // A bare filename may identify a nested task test or several repository files.
         // Without a path, only an exact task-file match is known; never infer an outside failure.
-        if (!ref.includes('/') && !changed.has(failurePathKey(ref))) {
+        const goPackage = goPackageDirs.has(ref);
+        if (!goPackage && !ref.includes('/') && !changed.has(failurePathKey(ref))) {
             if (attributed.has(ref)) result.unresolved = true;
             continue;
         }
@@ -531,7 +538,9 @@ function inspectFailureScope(outputLines: string[], taskChangedFiles: string[], 
                 source = mapped;
             }
         }
-        if (changed.has(failurePathKey(source))) result.inside = true;
+        const key = failurePathKey(source);
+        // A changed file anywhere below a failed Go package directory (including `testdata/`) keeps it the task's own.
+        if (changed.has(key) || goPackage && [...changed].some(file => file.startsWith(key + '/'))) result.inside = true;
         else if (attributed.has(ref)) {
             // Only an existing repository file or directory is outside evidence. A package or module path
             // (e.g. `FAIL\texample.org/orders/orders`) names no file, so the failure stays the task's own and the
@@ -551,6 +560,26 @@ function inspectFailureScope(outputLines: string[], taskChangedFiles: string[], 
         }
     }
     return result;
+}
+
+const GO_FAILED_PACKAGE = /^FAIL\t(\S+)\t\d+(?:\.\d+)?s\s*$/u;
+
+/**
+ * Failed Go test packages of the repository root module, by import path, mapped to their package directories.
+ * A build or setup failure (`FAIL\t<package> [build failed]`) and packages of other modules stay unresolved.
+ */
+function collectGoFailedPackageDirs(outputLines: string[], repoRoot?: string): Map<string, string> {
+    const dirs = new Map<string, string>();
+    const packages = outputLines.map(line => GO_FAILED_PACKAGE.exec(line)?.[1]).filter((name): name is string => !!name);
+    if (!repoRoot || !packages.length) return dirs;
+    let module: string | undefined;
+    try {
+        module = /^\s*module\s+"?([^\s"]+)"?\s*$/mu.exec(fs.readFileSync(path.join(path.resolve(repoRoot), 'go.mod'), 'utf8'))?.[1];
+    } catch { return dirs; }
+    for (const name of module ? packages : []) {
+        if (name.startsWith(module + '/')) dirs.set(name, name.slice(module!.length + 1));
+    }
+    return dirs;
 }
 
 function isOutsideRepositoryPath(relativePath: string): boolean {
