@@ -30,7 +30,7 @@
 - A passed review is reused again when one of its test names contains a word like "token", "secret" or "password". Secret masking no longer merges neighbouring lines, so a small fix near a `token=` string no longer restarts every review.
 - With grouped follow-up tasks (the default `balanced` profile), a passed review whose low findings go to a follow-up can be reused in the same task.
 - Deferred findings from several review lanes go into one grouped follow-up task in a single step, created after completion passes.
-- Test file names alone no longer change security review requirements. Data-only test fixture changes no longer reopen the refactor review, and Jest snapshots follow the shared test support rules.
+- Test file names alone no longer change security review requirements. Data-only test fixture changes no longer reopen the refactor review, and Jest snapshots follow the shared test support rules. Test data that a project's own refactor path patterns name keeps the refactor review, and a change that includes a rename is never treated as data-only.
 - A test-only fix reopens a passed refactor review when an existing test changes by more than 50 lines (previously 20), is removed or changes type, or when a shared test helper changes. Existing workspaces keep their configured threshold.
 - More files count as tests: pytest `conftest.py`, Go `testdata/` and `testutil/`, Cucumber and behave support, `test-utils.tsx`, `jest.setup.*` and `vitest.setup.*`, Ruby `spec/`, Cypress and SpecFlow projects. A fix to shared test helpers (including PHPUnit or Pest bootstrap files and test base classes) reopens the refactor and test reviews. Workspaces with uncustomized lists get the new ones on update.
 - Production fixes get the same review scope wherever source lives, including Rails `app/`, Go `internal/`, Elixir `lib/`, Swift `Sources/` and Python packages. Source in folders named `build`, `docs`, `config`, `integration` or `e2e` inside a source root is reviewed as code and repeats only what the fix needs.
@@ -50,7 +50,9 @@
 - When completion checks pass but the final status cannot be recorded, `next-step` points to the exact `completion-gate` retry.
 - An agent mistake in a post-review gate on the unchanged reviewed tree no longer forces a preflight refresh, a coherent restart or new reviews.
 - Task-test selection no longer fails for changed files with literal brackets (such as a Next.js `[...nextauth]` route), for an older quality-checks baseline in the workflow config, or because another task the operator closed in `TASK.md` still has an open timeline.
-- A Go module path in a `FAIL <package>` line stays the task's own failure instead of looping on selection narrowing. Out-of-scope failures must point to a real file or directory.
+- Out-of-scope test failures must point to a real file or directory; anything else stays the task's own failure instead of looping on selection narrowing. A failed Go package of the repository's root module is attributed to its package directory; build failures, other modules and repositories without a root `go.mod` stay the task's own failure.
+- Failure evidence classifies Go test output: `--- FAIL` tests as assertion failures with their test name, test timeouts as timeouts, failed packages as failed test processes.
+- A Maven task test that runs and fails no longer also reports that no fresh unskipped Surefire testcase was observed.
 - A refused task-test selection reason says exactly what is needed and shows a ready example built from the task's paths.
 - After a review-cycle restart, `next-step` offers the previous test selection for one-step re-confirmation.
 - Before a task has its own test selection, `next-step` no longer shows another task's test command as this task's command.
