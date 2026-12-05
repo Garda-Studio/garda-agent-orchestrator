@@ -510,7 +510,10 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // still delegate to task-events-io.ts. Cleanup changes only the retention policy and candidate
 // selection for existing journaled removal and compression paths. The seal covers
 // 126 bounded files, 63 mutation candidates and 36 journal edges.
-const BOUNDED_MUTATION_SURFACE_SHA256 = '7707db2a35e2f0300d318debf052ab3b4e76fa59682f97ad3a65931ce275b188';
+// 1.4.4 linked-worktree update rollback: update.ts keeps the bytes of the commit guard hook outside the
+// root-relative snapshot and writes them back through the existing contained writer when the update rolls back.
+// No writer, journal owner or edge was added.
+const BOUNDED_MUTATION_SURFACE_SHA256 = '4554ecb831216abee439642581d56845a2bc40d6588a53ebc5b024f69fefe29f';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',

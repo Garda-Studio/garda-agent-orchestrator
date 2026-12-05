@@ -3,7 +3,12 @@ import { RETIRED_PUBLIC_BUNDLE_ASSETS } from '../../core/public-bundle-assets';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { bindContainedDestination, ensureContainedDirectory, removeContainedPath } from '../../core/contained-filesystem';
+import {
+    bindContainedDestination,
+    ensureContainedDirectory,
+    removeContainedPath,
+    writeContainedFile
+} from '../../core/contained-filesystem';
 import { ALL_AGENT_ENTRYPOINT_FILES, resolveBundleName } from '../../core/constants';
 import { getProviderBridgeDirectoryPaths } from '../../core/provider-registry';
 import {
@@ -41,6 +46,10 @@ import { assertNoActiveTasksBeforeUpdateApply } from './active-task-preflight';
 import { assertLifecycleLockHandoff } from '../lock/lifecycle-lock-handoff';
 import { traceUpdateProgress } from './update-progress';
 import { assertManualSelectorMigrationReady } from './manual-selector-preflight';
+import {
+    assertCommitGuardHookMetadata,
+    resolveCommitGuardHookDestination
+} from '../../materialization/install/commit-guard-hook-path';
 
 interface RollbackRecord {
     relativePath: string;
@@ -233,6 +242,36 @@ export function getUpdateRollbackItems(rootPath: string, initAnswersResolvedPath
     return [...new Set(items)].sort();
 }
 
+/**
+ * The commit guard hook of a linked worktree (or under a core.hooksPath) lives outside the root-relative rollback
+ * snapshot, though install may rewrite it. Its bytes are kept here and put back when the update rolls back.
+ */
+function captureExternalCommitGuardHook(targetRoot: string): (() => void) | null {
+    let destination: ReturnType<typeof resolveCommitGuardHookDestination>;
+    try {
+        if (!fs.existsSync(path.join(targetRoot, '.git'))) return null;
+        destination = resolveCommitGuardHookDestination(targetRoot);
+    } catch {
+        // Install resolves the same destination first and fails there before writing anything.
+        return null;
+    }
+    const { hookPath, root } = destination;
+    if (!isGitPointerFile(targetRoot) && path.relative(targetRoot, hookPath) === path.join('.git', 'hooks', 'pre-commit')) return null;
+    const stat = fs.lstatSync(hookPath, { throwIfNoEntry: false });
+    if (stat && !stat.isFile()) return null;
+    const content = stat ? fs.readFileSync(hookPath) : null;
+    const mode = stat ? stat.mode & 0o7777 : 0;
+    return () => {
+        assertCommitGuardHookMetadata(destination);
+        if (content === null) {
+            if (fs.lstatSync(hookPath, { throwIfNoEntry: false })) removeContainedPath(root, hookPath, false);
+            return;
+        }
+        writeContainedFile(root, hookPath, content);
+        fs.chmodSync(hookPath, mode);
+    };
+}
+
 function normalizeHostnameValue(value: unknown): string {
     return String(value ?? '').trim().toLowerCase();
 }
@@ -357,25 +396,39 @@ function runValidatedUpdate(
     }
 
     traceUpdateProgress('lifecycle:pipeline');
-    const stageResult = executeUpdatePipelineStages({
-        normalizedTarget,
-        bundleRoot,
-        dryRun,
-        skipVerify,
-        skipManifestValidation,
-        lifecycleLockAlreadyHeld,
-        sources,
-        runners: {
-            installRunner,
-            materializationRunner,
-            verifyRunner,
-            manifestRunner,
-            contractMigrationRunner
-        },
-        rollbackSnapshotCreated,
-        rollbackSnapshotPath,
-        rollbackRecords
-    });
+    const restoreExternalCommitGuardHook = dryRun ? null : captureExternalCommitGuardHook(normalizedTarget);
+    let stageResult: ReturnType<typeof executeUpdatePipelineStages>;
+    try {
+        stageResult = executeUpdatePipelineStages({
+            normalizedTarget,
+            bundleRoot,
+            dryRun,
+            skipVerify,
+            skipManifestValidation,
+            lifecycleLockAlreadyHeld,
+            sources,
+            runners: {
+                installRunner,
+                materializationRunner,
+                verifyRunner,
+                manifestRunner,
+                contractMigrationRunner
+            },
+            rollbackSnapshotCreated,
+            rollbackSnapshotPath,
+            rollbackRecords
+        });
+    } catch (error: unknown) {
+        // The pipeline throws after its snapshot rollback; the hook outside the snapshot rolls back with it.
+        try {
+            restoreExternalCommitGuardHook?.();
+        } catch (restoreError: unknown) {
+            const message = error instanceof Error ? error.message : String(error);
+            const restoreMessage = restoreError instanceof Error ? restoreError.message : String(restoreError);
+            throw new Error(`${message} Restoring the shared commit guard hook failed: ${restoreMessage}`);
+        }
+        throw error;
+    }
     const announcements = !dryRun
         ? collectUpdateAnnouncements(bundleRoot, sources.previousVersion, stageResult.updatedVersion)
         : {

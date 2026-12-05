@@ -590,7 +590,7 @@ describe('runCleanup', () => {
 
         createReviewArtifacts(reviewsDir, 'T-001');
         fs.writeFileSync(path.join(plansDir, 'T-001.md'), '# active plan\n', 'utf8');
-        seedHealthyDoneTaskArtifacts({
+        const healthyDone = seedHealthyDoneTaskArtifacts({
             bundleRoot,
             taskId: 'T-002',
             includePlan: true,
@@ -632,6 +632,19 @@ describe('runCleanup', () => {
         assert.equal(doneTask!.retention_tier, 'compact_ledger_candidate');
         assert.equal(doneTask!.ledger_status, 'VERIFIED');
         assert.equal(doneTask!.eligible_now, true);
+
+        // A VERIFIED ledger of a blocked audit records the artifacts only; it never satisfies the healthy DONE ledger.
+        const ledger = JSON.parse(fs.readFileSync(healthyDone.ledgerPath, 'utf8')) as Record<string, unknown>;
+        fs.writeFileSync(healthyDone.ledgerPath, JSON.stringify({ ...ledger, audit_status: 'BLOCKED' }), 'utf8');
+        fs.utimesSync(healthyDone.ledgerPath, past, past);
+        const blockedAudit = runGc({
+            targetRoot: tmpDir,
+            bundleRoot,
+            confirm: false,
+            retentionPolicy: { maxAgeDays: 30, maxReviews: 100, maxTaskEvents: 100 }
+        }).runtimeRetentionPreview!.tasks.find((task) => task.task_id === 'T-002');
+        assert.equal(blockedAudit!.ledger_status, 'VERIFIED');
+        assert.equal(blockedAudit!.eligible_now, false, 'a verified ledger of a blocked audit is not a healthy DONE ledger');
     });
 
     it('preserves a fresh lifecycle restart after an older terminal status', () => {

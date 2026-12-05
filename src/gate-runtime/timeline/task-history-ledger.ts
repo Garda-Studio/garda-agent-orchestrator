@@ -250,6 +250,20 @@ export function readTaskHistoryLedgerScanStatus(bundleRoot: string, taskId: stri
     }
 }
 
+/**
+ * Verification only checks the recorded artifacts, so a blocked audit can have a VERIFIED ledger too. Only a VERIFIED
+ * ledger of a passed audit stands for a healthy DONE close.
+ */
+export function isTaskHistoryLedgerVerifiedPass(bundleRoot: string, taskId: string): boolean {
+    if (readTaskHistoryLedgerScanStatus(bundleRoot, taskId) !== 'VERIFIED') return false;
+    try {
+        const parsed = JSON.parse(fs.readFileSync(resolveTaskHistoryLedgerPath(bundleRoot, taskId), 'utf8')) as Record<string, unknown>;
+        return parsed.audit_status === 'PASS';
+    } catch {
+        return false;
+    }
+}
+
 export function scanTaskHistoryLedgerRoot(bundleRoot: string): TaskHistoryLedgerScanSummary {
     const rootPath = resolveTaskHistoryLedgerRoot(bundleRoot);
     const summary: TaskHistoryLedgerScanSummary = {

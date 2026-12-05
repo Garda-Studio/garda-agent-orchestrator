@@ -204,6 +204,7 @@ export function writeVerifiedLedger(bundleRoot: string, taskId: string): string 
         schema_version: 1,
         event_source: 'task-history-ledger',
         task_id: taskId,
+        audit_status: 'PASS',
         verification: {
             status: 'VERIFIED',
             issues: []

@@ -20,7 +20,8 @@ function tempRoot(t: TestContext): string {
 }
 
 function waitPastClockTick(): void {
-    const until = Date.now() + 3;
+    // Windows file timestamps advance in ~15.6 ms ticks.
+    const until = Date.now() + 20;
     while (Date.now() < until) { /* let the filesystem clock move past the capture anchor */ }
 }
 

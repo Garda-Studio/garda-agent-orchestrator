@@ -98,6 +98,7 @@
 ### Setup, update and cleanup
 
 - Update works in a linked Git worktree, where `.git` is a file: it no longer stops with `Destination parent is not a directory` before changing anything.
+- A rolled-back update in a linked Git worktree restores the shared commit-guard hook it changed, and cleanup and `next-step` treat a `DONE` task as healthy only when its verified task ledger records a passed audit.
 - Cleanup and task data removal no longer fail on the `DRAFT` rows Garda adds to `TASK.md` for out-of-scope follow-ups.
 - Setup and reinit show `AGENTS.md` as the default source of truth, skip the token-economy question and ask about Claude Code permissions only when Claude is active (the question now says what it allows).
 - Agent setup proposes ordinary documents from your repository, offers skill packs as a numbered list and edits project rules and memory directly instead of opening a task.

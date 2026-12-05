@@ -4,15 +4,15 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "0dd30797e7999bdc6d9777665a0ab522a20e1322cf22bcd32c57c4fdff852b01",
-  "tarballSha256": "6a579469794846965df7ba98a8b69d0b11c044f5bf0a8ababeb0203f57b0388f",
+  "packedFileManifestSha256": "60d8f4796d9310b96cb0b6e5c6d5965261ba8c6754ffcc8e210a90cb2e0b9356",
+  "tarballSha256": "a1df1eebe8f3c192b06c0d6298d9ded528f0f7b100113e3e9a47f69f52248898",
   "tarballSha256ByPlatform": {
-    "win32": "6a579469794846965df7ba98a8b69d0b11c044f5bf0a8ababeb0203f57b0388f"
+    "win32": "a1df1eebe8f3c192b06c0d6298d9ded528f0f7b100113e3e9a47f69f52248898"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
     "AGENT_INIT_PROMPT.md": "a6b66842b3d97b1ba8eb2f496c334e3c5afe9e300d0a77e3a17a98c2c2bd2e50",
-    "CHANGELOG.md": "d197e39ba3d2845139957d02b87245159754396abbf91fe4b10736e8006c1ac3",
+    "CHANGELOG.md": "f2d2382ac0c4fb9cf29a54af00cc5e59d12573e76407f6449ad0efcc1a746c30",
     "CONTRIBUTING.md": "940e1e5d62fc8c700bc0c67d61db074038b9b9d7225c39b740d181b831036bab",
     "HOW_TO.md": "7c62c0860ce885ffa575af4951080f9d64fcef8bee89cd46872699ec993b7256",
     "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
@@ -539,7 +539,7 @@
     "dist/src/gate-runtime/timeline/task-events-locking.js": "e01d298e474812444320dd84ae82d994ad9d2e81f4c82b79d33002fe0a5da144",
     "dist/src/gate-runtime/timeline/task-events-retention.js": "0be9ae4811b3db8f827deb780d0b6e71f91a53b8bfd7d0f819b14f79747010c2",
     "dist/src/gate-runtime/timeline/task-events.js": "593b4f2722e1b621e9edcfa2861109653d56a39c04824ec4a900e41a9ec6bf3e",
-    "dist/src/gate-runtime/timeline/task-history-ledger.js": "f964a583af3a2b245937ffec7e43796f80bcda743eb4a97a29961cb24c70eff5",
+    "dist/src/gate-runtime/timeline/task-history-ledger.js": "b5f2b0bfc87c802f0beb894295b285f15dd0c95819acab99339ee4daa63eb78b",
     "dist/src/gate-runtime/timeline/task-navigation-query.js": "0f887964b2bc5c8e31d099c0af6d02f5a4867efd3d5faffdad371daae4d1184c",
     "dist/src/gate-runtime/timeline/task-route-query.js": "60c84e49aad3eda59301692c2ce3deb8a2b9b14e0b89356a9e92d7cc14ed16e1",
     "dist/src/gate-runtime/timeline/task-timeline-integrity-match.js": "642ea49c5cf8068267ea54ff778b77a0bbc705858444c9aece0e51d0afa2d7bf",
@@ -701,7 +701,7 @@
     "dist/src/gates/next-step/next-step-test-first-routing.js": "de4b59534e2497b47c9a7626dfc00509f8ccf1d9b1d32de60948c9009a3a095f",
     "dist/src/gates/next-step/next-step-timeline-readers.js": "657e63407181850923bea4400e576ef7fdf16096eaf6e4eaaced92f9df1a684c",
     "dist/src/gates/next-step/next-step-validation-routes.js": "f0abacdec2548924f2ac85cff8395fbe4eb03a70d60df2ac8992c23e6f570462",
-    "dist/src/gates/next-step/next-step.js": "c1b19cbccf438cf7f95bfafdfa1a644abf837e4f47f89fab127a5b7b09569fc9",
+    "dist/src/gates/next-step/next-step.js": "95cae146ab6a935a67e27a7d07fb2383445994dd48392d654656c072e5c90914",
     "dist/src/gates/parent-audit/parent-audit-auth.js": "2c7dac97c058ee965f2e40c774ca5d38bc50a9bc67f1ae58560dcbd5a356fb1f",
     "dist/src/gates/parent-audit/parent-audit-contract.js": "3d58684b57ebba68eb4daad2f58412c21d3e17a45592b9be6c48cd21319981d8",
     "dist/src/gates/parent-audit/parent-audit-evidence.js": "c4c4895e2d20d89861c971eae50fb96f7fb07846486adcad3d25bf28b061959e",
@@ -1071,7 +1071,7 @@
     "dist/src/lifecycle/runtime-policy/backups.js": "9275bb82e86ac0e7a4a732afe6a5b19925ee9c7f2af478e9a3a1f221de35ab66",
     "dist/src/lifecycle/runtime-policy/daily-retention-maintenance.js": "f8f6a79bb1d2ebd92d2c11d2724c35d8538ff9f02e0fd4c6d837329861e7f036",
     "dist/src/lifecycle/runtime-policy/node-compile-cache-maintenance.js": "369b4c17801023a4e7d766b301be30208c016c3f89a5f53942fa21591bdcccd9",
-    "dist/src/lifecycle/runtime-policy/runtime-retention-policy.js": "a33ea13e647a6bfb32e1336d315e4365323c81c3388d1ef42d7393af588e4d0a",
+    "dist/src/lifecycle/runtime-policy/runtime-retention-policy.js": "5cb26ccb02a1f2afbf2d7044320b0f62b3ca64327ba9c79c9a35a6ba3c60cbe4",
     "dist/src/lifecycle/runtime-policy/scheduled-backups.js": "134ca31235bce981962feaf63d865e4d85c6f5c972acaefba542db1a198f626d",
     "dist/src/lifecycle/runtime-retention-policy.js": "7066a7e9d38cfd44bb49561d8edd8e8a80c21a43b8a6c1bf024f26240daff964",
     "dist/src/lifecycle/scheduled-backups.js": "8d99acf9e2a451cbabfb6c7a0de76f17f46ccea68363a32eea599021db86bc03",
@@ -1109,7 +1109,7 @@
     "dist/src/lifecycle/update/update-reporting.js": "8ad36674822a52b6b31e927ae0a489f44ee529da7151025b339919b8d38aa248",
     "dist/src/lifecycle/update/update-source.js": "b823d444d78c18d56755001ab01b7191be18fbab54b44462108b36fc40f27899",
     "dist/src/lifecycle/update/update-trust.js": "74b4ce6c0ab74ef40edde3d0d2caf8ff00b78396f95ba885caa121a9f68d60fb",
-    "dist/src/lifecycle/update/update.js": "decda1bf30312ad3dae8f9c3d718403c9fb61fd31484ac10e65fc324bf512608",
+    "dist/src/lifecycle/update/update.js": "ebd579a7aabeb87f7688ef4429ab6a8be86db89bb93977f7ddc1e5b17e8fb318",
     "dist/src/materialization/command-constants.js": "2f9fe096d53ddd2f4f490c1ffd509600233eb864651fb313cf13582818e45eb3",
     "dist/src/materialization/common.js": "f332ecef422704e03a15012dd76a21b848aa80538d02b34cfcff88d5cee06eb8",
     "dist/src/materialization/content-builders-config.js": "aa050cd8b40efb551e571596c928c2e32daec50baa136c633c26c670634e5881",
@@ -1745,8 +1745,8 @@
   },
   "metrics": {
     "fileCount": 1732,
-    "unpackedSizeBytes": 31142288,
-    "installedSizeBytes": 31147884,
+    "unpackedSizeBytes": 31145759,
+    "installedSizeBytes": 31151355,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1834,8 +1834,8 @@
       "child_process": 45,
       "exec": 253,
       "fetch": 45,
-      "fs": 3942,
-      "readFile": 566,
+      "fs": 3948,
+      "readFile": 568,
       "writeFile": 136
     }
   },
@@ -1852,5 +1852,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "1.4.4 review-matrix fix: Maven adapter target coverage ignores non-Java targets of a chained runner; content-only change to an existing runtime module and CHANGELOG, no new packed files"
+  "rationale": "1.4.4 port: healthy DONE requires a passed audit in the verified task ledger; linked-worktree update rollback restores the shared commit guard hook; CHANGELOG line"
 }
