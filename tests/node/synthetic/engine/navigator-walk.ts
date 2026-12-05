@@ -296,6 +296,16 @@ class ShiftedDate extends RealDate {
     }
 }
 
+/**
+ * A test runner stamps its reports with the real file-system clock, while the gate records the process window with
+ * the shifted Date. Wait out the shift before such a run so both clocks agree again and time stays monotonic.
+ */
+export async function settleWalkClock(): Promise<void> {
+    if (clockOffsetMs <= 0) return;
+    await new Promise(resolve => setTimeout(resolve, clockOffsetMs));
+    clockOffsetMs = 0;
+}
+
 function withShiftedClock<T>(action: () => Promise<T>): Promise<T> {
     globalThis.Date = ShiftedDate as unknown as DateConstructor;
     return action().finally(() => {

@@ -62,11 +62,16 @@ function reportPath(module: string, directory: string, className: string): strin
     return path.posix.join(module, 'target', directory, `TEST-${className}.xml`);
 }
 
-/** The Maven adapter may omit both report candidates for a target, so check the selection as well as the captures. */
+/**
+ * The Maven adapter may omit both report candidates for a target, so check the selection as well as the captures.
+ * Only Java targets belong to the adapter; other runners in the same command chain (for example Vitest after Maven)
+ * keep their generic process evidence.
+ */
 export function taskTestAdapterReportsCoverTargets(command: string, targets: readonly string[],
     reports: ReadonlyMap<string, string>): boolean {
     if (!isMaven(command)) return true;
-    return targets.length > 0 && targets.every(target => {
+    const javaTargets = targets.filter(target => target.endsWith('.java'));
+    return javaTargets.length > 0 && javaTargets.every(target => {
         const layout = mavenTargetLayout(target);
         return layout !== null && ['surefire-reports', 'failsafe-reports'].some(directory =>
             reports.has(reportPath(layout.module, directory, layout.className)));

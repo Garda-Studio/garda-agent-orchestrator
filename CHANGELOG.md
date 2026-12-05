@@ -24,6 +24,7 @@
 - A review that failed with findings sends the agent straight to the fix instead of asking for a new reviewer of the same unfixed code.
 - Lost or damaged review evidence (context, prompt, report, receipt, preflight, handshake) is restored from its verified copy when possible. Otherwise only the affected review and its dependents repeat; other passed reviews stay.
 - Restarting the review cycle no longer skips a review that an earlier restart reopened and that has not passed since.
+- A test-only fix in a project whose task test command runs Maven and then another runner (for example Vitest) keeps the passed code, refactor and API reviews instead of repeating them in full.
 - `restart-review-cycle` without `--review-type` measures the fix against the failed review, like the command `next-step` prints, instead of repeating every review in full.
 - A failed-review restart no longer widens the fix scope with planned but unmodified files.
 - An operator-approved extra review cycle (`allow_one_more_cycle`) now survives the rework it was approved for.

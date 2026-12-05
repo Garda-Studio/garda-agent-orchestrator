@@ -108,6 +108,21 @@ test('the adapter must cover every Maven target even if an omitted capture left 
     assert.equal(fullSuiteReportIdentity(root, declarations, { adapterCaptures: [partial.capture], process: partial.process }), null);
 });
 
+test('a non-Java runner chained after Maven keeps the Maven identity comparable, but every Java target stays covered', t => {
+    const root = tempRoot(t);
+    const report = 'reports/module/target/surefire-reports/TEST-app.First.xml';
+    const declarations = { command: './mvnw -Dtest=First test && ./tools/pnpm exec vitest run src/Order.test.tsx', targets: [
+        'reports/module/src/test/java/app/First.java', 'src/Order.test.tsx'
+    ], reportFiles: [] };
+    const reviewed = capturedRun(root, { [report]: XML });
+    assert.deepEqual(fullSuiteReportIdentity(root, declarations, { adapterCaptures: [reviewed.capture], process: reviewed.process }),
+        new Map([[report, validationDigest(XML)]]));
+    const uncovered = { ...declarations, targets: [...declarations.targets, 'reports/module/src/test/java/app/Second.java'] };
+    assert.equal(fullSuiteReportIdentity(root, uncovered, { adapterCaptures: [reviewed.capture], process: reviewed.process }), null);
+    const noJava = { ...declarations, targets: ['src/Order.test.tsx'] };
+    assert.equal(fullSuiteReportIdentity(root, noJava, { adapterCaptures: [reviewed.capture], process: reviewed.process }), null);
+});
+
 function retainedAttempt(root: string, run: Run) {
     const outputPath = `${EVIDENCE}/output.json`;
     const output = JSON.stringify({ report_capture: run.capture });
