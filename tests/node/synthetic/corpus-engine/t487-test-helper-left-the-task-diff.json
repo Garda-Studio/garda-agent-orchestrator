@@ -1,0 +1,37 @@
+[
+  {
+    "note": "T-487: a reviewed test helper that left the task diff (reverted to HEAD) cannot match a DELTA contract, so the failed refactor review runs FULL; it re-opens no other review (seed 67).",
+    "scenario": {
+      "id": "t487-test-helper-left-the-task-diff",
+      "stack": "php",
+      "failedLane": "refactor",
+      "requiredLanes": [
+        "code",
+        "security",
+        "refactor",
+        "test"
+      ],
+      "scope": [
+        {
+          "role": "AUTH",
+          "path": "src/Auth/SessionGuard.php",
+          "lines": 41
+        },
+        {
+          "role": "TEST_HELPER",
+          "path": "tests/TestCase.php",
+          "lines": 45
+        }
+      ],
+      "fix": [
+        {
+          "role": "AUTH",
+          "path": "src/Auth/SessionGuard.php",
+          "operation": "modified",
+          "changedLines": 50
+        }
+      ],
+      "leftScope": "tests/TestCase.php"
+    }
+  }
+]
