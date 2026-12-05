@@ -4,15 +4,15 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "6a5686985aef9427d4bfd37ada50c2168bc57727b558a80b833c0dd7cd345afa",
-  "tarballSha256": "871432f13d82f9af86344e98f476854fd35847236abfcafb63434d0ac310080d",
+  "packedFileManifestSha256": "2750d6535eac3456fcc8cbaaa6c8e5e5ece1886a0cd809996ca0a0bfb9de895e",
+  "tarballSha256": "62344a383f20c417538660228d4736304a2fb77a9bcf9fc2681d816829edea86",
   "tarballSha256ByPlatform": {
-    "win32": "871432f13d82f9af86344e98f476854fd35847236abfcafb63434d0ac310080d"
+    "win32": "62344a383f20c417538660228d4736304a2fb77a9bcf9fc2681d816829edea86"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
     "AGENT_INIT_PROMPT.md": "a6b66842b3d97b1ba8eb2f496c334e3c5afe9e300d0a77e3a17a98c2c2bd2e50",
-    "CHANGELOG.md": "ef44c907797884a656f7e09c7fd21975ac5f9dae6803a86ec0286face15314e1",
+    "CHANGELOG.md": "68649f3c4c05fbb0f69e3efe547206e2c4431f58ffcc1ecabb298683157d0c7e",
     "CONTRIBUTING.md": "940e1e5d62fc8c700bc0c67d61db074038b9b9d7225c39b740d181b831036bab",
     "HOW_TO.md": "7c62c0860ce885ffa575af4951080f9d64fcef8bee89cd46872699ec993b7256",
     "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
@@ -701,7 +701,7 @@
     "dist/src/gates/next-step/next-step-test-first-routing.js": "de4b59534e2497b47c9a7626dfc00509f8ccf1d9b1d32de60948c9009a3a095f",
     "dist/src/gates/next-step/next-step-timeline-readers.js": "657e63407181850923bea4400e576ef7fdf16096eaf6e4eaaced92f9df1a684c",
     "dist/src/gates/next-step/next-step-validation-routes.js": "f0abacdec2548924f2ac85cff8395fbe4eb03a70d60df2ac8992c23e6f570462",
-    "dist/src/gates/next-step/next-step.js": "283927908a3dc3332e72623841229f9f5832c8643a71aacc2d63d1f31556c01b",
+    "dist/src/gates/next-step/next-step.js": "c1b19cbccf438cf7f95bfafdfa1a644abf837e4f47f89fab127a5b7b09569fc9",
     "dist/src/gates/parent-audit/parent-audit-auth.js": "2c7dac97c058ee965f2e40c774ca5d38bc50a9bc67f1ae58560dcbd5a356fb1f",
     "dist/src/gates/parent-audit/parent-audit-contract.js": "3d58684b57ebba68eb4daad2f58412c21d3e17a45592b9be6c48cd21319981d8",
     "dist/src/gates/parent-audit/parent-audit-evidence.js": "c4c4895e2d20d89861c971eae50fb96f7fb07846486adcad3d25bf28b061959e",
@@ -1109,7 +1109,7 @@
     "dist/src/lifecycle/update/update-reporting.js": "8ad36674822a52b6b31e927ae0a489f44ee529da7151025b339919b8d38aa248",
     "dist/src/lifecycle/update/update-source.js": "b823d444d78c18d56755001ab01b7191be18fbab54b44462108b36fc40f27899",
     "dist/src/lifecycle/update/update-trust.js": "74b4ce6c0ab74ef40edde3d0d2caf8ff00b78396f95ba885caa121a9f68d60fb",
-    "dist/src/lifecycle/update/update.js": "707d6ffcdc73d8127c097157bab73e7b6f2551d1cba520061052865542072bc9",
+    "dist/src/lifecycle/update/update.js": "decda1bf30312ad3dae8f9c3d718403c9fb61fd31484ac10e65fc324bf512608",
     "dist/src/materialization/command-constants.js": "2f9fe096d53ddd2f4f490c1ffd509600233eb864651fb313cf13582818e45eb3",
     "dist/src/materialization/common.js": "f332ecef422704e03a15012dd76a21b848aa80538d02b34cfcff88d5cee06eb8",
     "dist/src/materialization/content-builders-config.js": "aa050cd8b40efb551e571596c928c2e32daec50baa136c633c26c670634e5881",
@@ -1745,8 +1745,8 @@
   },
   "metrics": {
     "fileCount": 1732,
-    "unpackedSizeBytes": 31140238,
-    "installedSizeBytes": 31145834,
+    "unpackedSizeBytes": 31141849,
+    "installedSizeBytes": 31147445,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1834,7 +1834,7 @@
       "child_process": 45,
       "exec": 253,
       "fetch": 45,
-      "fs": 3940,
+      "fs": 3942,
       "readFile": 566,
       "writeFile": 136
     }
@@ -1852,5 +1852,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "1.4.4: refresh exact package surface after growth review since 92a69c9ec; 37 added runtime modules, 11 new documentation-link hosts from T-434 stack skill docs only, exec growth is RegExp.exec plus one relocated absolute-path PowerShell process-table read, fs/readFile/writeFile growth stays inside Garda runtime paths; production dependencies, lifecycle scripts and growth limits unchanged"
+  "rationale": "1.4.4 final fixes: update in a linked Git worktree and compacted DONE task in next-step; content-only changes to existing runtime modules and CHANGELOG, no new packed files"
 }
