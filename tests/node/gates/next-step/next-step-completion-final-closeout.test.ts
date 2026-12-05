@@ -653,30 +653,37 @@ describe('gates/next-step', () => {
         assert.match(result.reason, /compacted into the verified task ledger/u);
     });
 
-    it('does not treat a DONE task with a missing timeline and an unverified ledger as compacted', () => {
-        const repoRoot = makeTempRepo();
-        const bundleRoot = path.join(repoRoot, 'garda-agent-orchestrator');
-        seedStartedTask(repoRoot, TASK_ID);
-        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
-        seedCompilePass(repoRoot, TASK_ID);
-        seedReviewGatePass(repoRoot, TASK_ID);
-        seedDocImpactPass(repoRoot, TASK_ID);
-        seedCompletionPass(repoRoot, TASK_ID);
-        materializeFinalCloseout(repoRoot, TASK_ID);
-        markQueueRowDone(repoRoot);
-        assert.equal(resolveNextStep({ taskId: TASK_ID, repoRoot }).status, 'DONE');
-        const ledgerPath = path.join(bundleRoot, 'runtime', 'task-ledger', `${TASK_ID}.json`);
-        const ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8')) as Record<string, unknown>;
-        writeJson(ledgerPath, { ...ledger, verification: { status: 'INCOMPLETE', issues: ['test'] } });
-        fs.rmSync(path.join(bundleRoot, 'runtime', 'task-events', `${TASK_ID}.jsonl`));
+    it('does not treat a DONE task with a missing timeline and an unverified or blocked-audit ledger as compacted', () => {
+        // A VERIFIED ledger of a blocked audit records the artifacts only; it never stands for a healthy DONE close.
+        const ledgerOverrides: Record<string, unknown>[] = [
+            { verification: { status: 'INCOMPLETE', issues: ['test'] } },
+            { audit_status: 'BLOCKED' }
+        ];
+        for (const override of ledgerOverrides) {
+            const repoRoot = makeTempRepo();
+            const bundleRoot = path.join(repoRoot, 'garda-agent-orchestrator');
+            seedStartedTask(repoRoot, TASK_ID);
+            writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+            seedCompilePass(repoRoot, TASK_ID);
+            seedReviewGatePass(repoRoot, TASK_ID);
+            seedDocImpactPass(repoRoot, TASK_ID);
+            seedCompletionPass(repoRoot, TASK_ID);
+            materializeFinalCloseout(repoRoot, TASK_ID);
+            markQueueRowDone(repoRoot);
+            assert.equal(resolveNextStep({ taskId: TASK_ID, repoRoot }).status, 'DONE');
+            const ledgerPath = path.join(bundleRoot, 'runtime', 'task-ledger', `${TASK_ID}.json`);
+            const ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8')) as Record<string, unknown>;
+            writeJson(ledgerPath, { ...ledger, ...override });
+            fs.rmSync(path.join(bundleRoot, 'runtime', 'task-events', `${TASK_ID}.jsonl`));
 
-        let reason = '';
-        try {
-            reason = resolveNextStep({ taskId: TASK_ID, repoRoot }).reason;
-        } catch (error) {
-            reason = error instanceof Error ? error.message : String(error);
+            let reason = '';
+            try {
+                reason = resolveNextStep({ taskId: TASK_ID, repoRoot }).reason;
+            } catch (error) {
+                reason = error instanceof Error ? error.message : String(error);
+            }
+            assert.doesNotMatch(reason, /compacted into the verified task ledger/u, JSON.stringify(override));
         }
-        assert.doesNotMatch(reason, /compacted into the verified task ledger/u);
     });
 
     it('rejects a prior no-op closeout and ledger after a later no-op cycle', () => {

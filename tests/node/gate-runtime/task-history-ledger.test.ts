@@ -14,6 +14,7 @@ import {
 } from '../gates/task-audit/task-audit-summary-fixtures';
 import {
     buildTaskHistoryLedger,
+    isTaskHistoryLedgerVerifiedPass,
     readTaskHistoryLedgerScanStatus,
     resolveTaskHistoryLedgerPath,
     scanTaskHistoryLedgerRoot
@@ -136,6 +137,7 @@ test('synchronizeFinalCloseoutArtifacts materializes a verified task ledger for 
         assert.equal(((ledger.lifecycle as Record<string, unknown>).retention_tier), 'compact_ledger_candidate');
         assert.equal((((ledger.artifact_refs as Record<string, unknown>).final_closeout_json as Record<string, unknown>).exists), true);
         assert.equal(readTaskHistoryLedgerScanStatus(workspace.bundleRoot, taskId), 'VERIFIED');
+        assert.equal(isTaskHistoryLedgerVerifiedPass(workspace.bundleRoot, taskId), true);
 
         const scan = scanTaskHistoryLedgerRoot(workspace.bundleRoot);
         assert.equal(scan.file_count, 1);
@@ -287,6 +289,8 @@ test('synchronizeFinalCloseoutArtifacts materializes blocked-task ledgers for TA
         const ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8')) as Record<string, unknown>;
         assert.equal(((ledger.lifecycle as Record<string, unknown>).health_state), 'blocked');
         assert.equal(readTaskHistoryLedgerScanStatus(workspace.bundleRoot, taskId), 'VERIFIED');
+        // The verified ledger of a blocked audit never stands for a healthy DONE close.
+        assert.equal(isTaskHistoryLedgerVerifiedPass(workspace.bundleRoot, taskId), false);
     } finally {
         workspace.cleanup();
     }

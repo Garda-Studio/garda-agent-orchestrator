@@ -13,7 +13,7 @@ import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_S
 import { taskTestProcessEvidenceViolations } from '../full-suite/task-test-execution-proof';
 import { navigationQueryForEvents, navigationLatestEvent } from '../../gate-runtime/timeline/task-navigation-query';
 import { readInvocationVerifiedEventIndex } from '../../gate-runtime/timeline/task-events-integrity';
-import { readTaskHistoryLedgerScanStatus } from '../../gate-runtime/timeline/task-history-ledger';
+import { isTaskHistoryLedgerVerifiedPass } from '../../gate-runtime/timeline/task-history-ledger';
 import { selectVerifiedEvents, verifiedEventPosition } from '../../gate-runtime/timeline/task-verified-event-index';
 import { buildInterruptedRunRecoveryRoute, buildTaskTestSelectionCommand, buildTaskTestSelectionPrefill, resolveTestSelectionRoute, resolveOutOfScopeFullSuiteRoute, resolveTaskTestFailureRoute } from './next-step-full-suite-routing';
 import { GitCommandError } from '../../core/git-helpers';
@@ -3084,7 +3084,7 @@ export function resolveNextStepDecisionRoute(
     // Cleanup compacts a healthy DONE task: the timeline is gone and the verified ledger keeps its history.
     if (isTaskQueueDoneStatus(taskEntry?.status || null)
         && !fs.existsSync(path.join(eventsRoot, `${taskId}.jsonl`))
-        && readTaskHistoryLedgerScanStatus(path.dirname(path.dirname(reviewsRoot)), taskId) === 'VERIFIED') {
+        && isTaskHistoryLedgerVerifiedPass(path.dirname(path.dirname(reviewsRoot)), taskId)) {
         return buildUnavailableReadinessResult({
             status: 'DONE', nextGate: null,
             title: 'Task is DONE and its history is compacted.',

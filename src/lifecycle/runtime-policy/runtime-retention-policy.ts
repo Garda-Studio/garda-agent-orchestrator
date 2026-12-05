@@ -5,7 +5,11 @@ import { resolveBundleName } from '../../core/constants';
 
 import { rebuildIndex } from '../../gate-runtime/reviews-index';
 import { inspectTaskEventFile } from '../../gate-runtime/task-events';
-import { readTaskHistoryLedgerScanStatus, type TaskHistoryLedgerScanStatus } from '../../gate-runtime/task-history-ledger';
+import {
+    isTaskHistoryLedgerVerifiedPass,
+    readTaskHistoryLedgerScanStatus,
+    type TaskHistoryLedgerScanStatus
+} from '../../gate-runtime/task-history-ledger';
 import { readTimelineSummaryIndex } from '../../gate-runtime/timeline-summary';
 import {
     collectRuntimeTaskState,
@@ -444,6 +448,8 @@ function classifyTaskPreview(
         ? normalizeAgeDays(Date.now() - Math.floor(candidateGroup.newestMtimeMs))
         : null;
     const ledgerStatus = readTaskHistoryLedgerScanStatus(bundleRoot, taskId);
+    // A VERIFIED ledger of a blocked audit records the artifacts only; it never stands for a healthy DONE close.
+    const ledgerVerifiedPass = ledgerStatus === 'VERIFIED' && isTaskHistoryLedgerVerifiedPass(bundleRoot, taskId);
 
     let healthState: RuntimeRetentionHealthState = 'ambiguous';
     const reasons: string[] = [];
@@ -471,7 +477,7 @@ function classifyTaskPreview(
     } else if (hasCompleteDoneEvidence) {
         healthState = 'healthy_done';
         reasons.push('Terminal DONE evidence is complete and integrity passed.');
-        if (policy.healthyDone.requireLedger && ledgerStatus === 'VERIFIED') {
+        if (policy.healthyDone.requireLedger && ledgerVerifiedPass) {
             reasons.push('Verified task ledger exists for this task.');
         } else if (policy.healthyDone.requireLedger) {
             reasons.push('Heavy artifacts stay authoritative until a ledger exists and is verified.');
@@ -509,7 +515,7 @@ function classifyTaskPreview(
 
     const ledgerRequirementSatisfied = healthState !== 'healthy_done'
         || !policy.healthyDone.requireLedger
-        || ledgerStatus === 'VERIFIED';
+        || ledgerVerifiedPass;
     const problemEvidencePreservationSatisfied = retentionTier !== 'compressed_forensic_candidate'
         || !policy.problemTasks.preserveDetailedEvidence;
     const eligibleNow = ageDays !== null

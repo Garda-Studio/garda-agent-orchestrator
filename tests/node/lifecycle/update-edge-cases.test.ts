@@ -5,6 +5,7 @@
  * typical on Windows with AV scanners, multi-run orchestration, and
  * file-system contention (EBUSY, EPERM, partial writes).
  */
+import { execFileSync } from 'node:child_process';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -208,6 +209,44 @@ describe('Update locked-file edge cases', () => {
                 'the shared hook of a linked worktree is outside the root-relative snapshot');
         } finally {
             removePathRecursive(projectRoot);
+        }
+    });
+
+    it('restores the shared commit guard hook of a linked worktree when the update rolls back', () => {
+        const { projectRoot, bundleRoot, answersPath } = setupUpdateWorkspace(repoRoot);
+        const primary = fs.mkdtempSync(path.join(os.tmpdir(), 'gao-edge-primary-'));
+        try {
+            const git = (...args: string[]): string => execFileSync('git', ['-C', primary, ...args], { encoding: 'utf8' }).trim();
+            execFileSync('git', ['init', '-q', primary]);
+            git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'init');
+            const linked = path.join(primary, 'linked');
+            git('worktree', 'add', '-q', '--detach', linked);
+            // The project becomes that linked worktree: its .git is the gitdir pointer, its hooks are the primary's.
+            fs.rmSync(path.join(projectRoot, '.git'), { recursive: true });
+            fs.copyFileSync(path.join(linked, '.git'), path.join(projectRoot, '.git'));
+            const sharedHook = path.join(git('rev-parse', '--absolute-git-dir'), 'hooks', 'pre-commit');
+            for (const original of ['#!/bin/sh\necho original\n', null]) {
+                if (original === null) fs.rmSync(sharedHook, { force: true });
+                else fs.writeFileSync(sharedHook, original);
+                assert.throws(
+                    () => runUpdate({
+                        targetRoot: projectRoot,
+                        bundleRoot,
+                        initAnswersPath: answersPath,
+                        skipVerify: true,
+                        skipManifestValidation: true,
+                        installRunner: () => {
+                            fs.writeFileSync(sharedHook, '#!/bin/sh\necho changed by install\n');
+                            throw new Error('linked worktree install stopped');
+                        }
+                    }),
+                    /rollback completed successfully.*linked worktree install stopped/
+                );
+                assert.equal(fs.existsSync(sharedHook) ? fs.readFileSync(sharedHook, 'utf8') : null, original);
+            }
+        } finally {
+            removePathRecursive(projectRoot);
+            removePathRecursive(primary);
         }
     });
 
