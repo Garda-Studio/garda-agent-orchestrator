@@ -15,6 +15,9 @@ import {
 } from '../../../../src/validators/workspace-layout';
 import { getCurrentNoOpEventSha256, getNoOpEvidence } from '../../../../src/gates/task-mode/no-op';
 import { getReviewLifecycleGuard } from '../../../../src/gates/review/review-lifecycle-guard';
+import { runCleanup } from '../../../../src/lifecycle/cleanup';
+import { agePath, writeTimelineSummary } from '../../lifecycle/cleanup-fixtures';
+import { readTaskHistoryLedgerScanStatus } from '../../../../src/gate-runtime/task-history-ledger';
 import {
     TASK_ID,
     ALL_REVIEW_FLAGS,
@@ -118,6 +121,14 @@ function seedCompletedTaskWithProtectedDirtyBaseline(
     seedCompletionPass(repoRoot, TASK_ID);
     materializeFinalCloseout(repoRoot, TASK_ID);
     return { baselinePath, preflightPath };
+}
+
+function markQueueRowDone(repoRoot: string): void {
+    const taskQueuePath = path.join(repoRoot, 'TASK.md');
+    const before = fs.readFileSync(taskQueuePath, 'utf8');
+    const after = before.replace(`| ${TASK_ID} | TODO |`, `| ${TASK_ID} | DONE |`);
+    assert.notEqual(after, before, 'the seeded queue row turns DONE');
+    fs.writeFileSync(taskQueuePath, after, 'utf8');
 }
 
 describe('gates/next-step', () => {
@@ -605,6 +616,67 @@ describe('gates/next-step', () => {
 
         const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
         assert.equal(result.next_gate, 'doc-impact-gate', result.reason);
+    });
+
+    it('reports DONE without commands for a DONE task whose timeline cleanup compacted into the verified ledger', () => {
+        const repoRoot = makeTempRepo();
+        const bundleRoot = path.join(repoRoot, 'garda-agent-orchestrator');
+        const timelinePath = path.join(bundleRoot, 'runtime', 'task-events', `${TASK_ID}.jsonl`);
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        seedCompilePass(repoRoot, TASK_ID);
+        seedReviewGatePass(repoRoot, TASK_ID);
+        seedDocImpactPass(repoRoot, TASK_ID);
+        seedCompletionPass(repoRoot, TASK_ID);
+        materializeFinalCloseout(repoRoot, TASK_ID);
+        markQueueRowDone(repoRoot);
+        assert.equal(resolveNextStep({ taskId: TASK_ID, repoRoot }).status, 'DONE');
+        assert.equal(readTaskHistoryLedgerScanStatus(bundleRoot, TASK_ID), 'VERIFIED');
+
+        // The cleanup fixtures mark the timeline COMPLETE and age the task evidence past the retention threshold.
+        writeTimelineSummary(path.dirname(timelinePath), TASK_ID, { completenessStatus: 'COMPLETE' });
+        for (const dir of ['reviews', 'task-events', 'task-ledger']) {
+            const dirPath = path.join(bundleRoot, 'runtime', dir);
+            for (const entry of fs.readdirSync(dirPath)) agePath(path.join(dirPath, entry), 45);
+        }
+        fs.writeFileSync(path.join(bundleRoot, 'VERSION'), '1.0.0\n');
+        const cleanup = runCleanup({ targetRoot: repoRoot, bundleRoot });
+        assert.deepEqual(cleanup.errors, []);
+        assert.ok(cleanup.removed.some((item) => path.basename(item.path) === `${TASK_ID}.jsonl`));
+        assert.equal(fs.existsSync(timelinePath), false);
+        assert.ok(fs.existsSync(path.join(reviewsRoot(repoRoot), `${TASK_ID}-preflight.json`)));
+
+        const result = resolveNextStep({ taskId: TASK_ID, repoRoot });
+        assert.equal(result.status, 'DONE', result.reason);
+        assert.equal(result.next_gate, null);
+        assert.deepEqual(result.commands, []);
+        assert.match(result.reason, /compacted into the verified task ledger/u);
+    });
+
+    it('does not treat a DONE task with a missing timeline and an unverified ledger as compacted', () => {
+        const repoRoot = makeTempRepo();
+        const bundleRoot = path.join(repoRoot, 'garda-agent-orchestrator');
+        seedStartedTask(repoRoot, TASK_ID);
+        writePreflight(repoRoot, TASK_ID, { ...ALL_REVIEW_FLAGS });
+        seedCompilePass(repoRoot, TASK_ID);
+        seedReviewGatePass(repoRoot, TASK_ID);
+        seedDocImpactPass(repoRoot, TASK_ID);
+        seedCompletionPass(repoRoot, TASK_ID);
+        materializeFinalCloseout(repoRoot, TASK_ID);
+        markQueueRowDone(repoRoot);
+        assert.equal(resolveNextStep({ taskId: TASK_ID, repoRoot }).status, 'DONE');
+        const ledgerPath = path.join(bundleRoot, 'runtime', 'task-ledger', `${TASK_ID}.json`);
+        const ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8')) as Record<string, unknown>;
+        writeJson(ledgerPath, { ...ledger, verification: { status: 'INCOMPLETE', issues: ['test'] } });
+        fs.rmSync(path.join(bundleRoot, 'runtime', 'task-events', `${TASK_ID}.jsonl`));
+
+        let reason = '';
+        try {
+            reason = resolveNextStep({ taskId: TASK_ID, repoRoot }).reason;
+        } catch (error) {
+            reason = error instanceof Error ? error.message : String(error);
+        }
+        assert.doesNotMatch(reason, /compacted into the verified task ledger/u);
     });
 
     it('rejects a prior no-op closeout and ledger after a later no-op cycle', () => {

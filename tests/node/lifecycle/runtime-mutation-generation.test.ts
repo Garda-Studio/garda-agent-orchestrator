@@ -510,7 +510,7 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // still delegate to task-events-io.ts. Cleanup changes only the retention policy and candidate
 // selection for existing journaled removal and compression paths. The seal covers
 // 126 bounded files, 63 mutation candidates and 36 journal edges.
-const BOUNDED_MUTATION_SURFACE_SHA256 = 'c1877722f8df55e30e6ae0af70636e07ede0933b22c06889070df93191799dd0';
+const BOUNDED_MUTATION_SURFACE_SHA256 = '7707db2a35e2f0300d318debf052ab3b4e76fa59682f97ad3a65931ce275b188';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',

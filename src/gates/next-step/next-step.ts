@@ -13,6 +13,7 @@ import { loadTaskFullSuiteConfig, MISSING_TASK_TEST_SELECTION, STALE_TASK_TEST_S
 import { taskTestProcessEvidenceViolations } from '../full-suite/task-test-execution-proof';
 import { navigationQueryForEvents, navigationLatestEvent } from '../../gate-runtime/timeline/task-navigation-query';
 import { readInvocationVerifiedEventIndex } from '../../gate-runtime/timeline/task-events-integrity';
+import { readTaskHistoryLedgerScanStatus } from '../../gate-runtime/timeline/task-history-ledger';
 import { selectVerifiedEvents, verifiedEventPosition } from '../../gate-runtime/timeline/task-verified-event-index';
 import { buildInterruptedRunRecoveryRoute, buildTaskTestSelectionCommand, buildTaskTestSelectionPrefill, resolveTestSelectionRoute, resolveOutOfScopeFullSuiteRoute, resolveTaskTestFailureRoute } from './next-step-full-suite-routing';
 import { GitCommandError } from '../../core/git-helpers';
@@ -3079,6 +3080,17 @@ export function resolveNextStepDecisionRoute(
             reason: error instanceof Error ? error.message : String(error),
             commands: [buildCommand('Validate workflow config', `${cliPrefix} workflow validate --target-root "."`)]
         }, 'workflow config validation passes');
+    }
+    // Cleanup compacts a healthy DONE task: the timeline is gone and the verified ledger keeps its history.
+    if (isTaskQueueDoneStatus(taskEntry?.status || null)
+        && !fs.existsSync(path.join(eventsRoot, `${taskId}.jsonl`))
+        && readTaskHistoryLedgerScanStatus(path.dirname(path.dirname(reviewsRoot)), taskId) === 'VERIFIED') {
+        return buildUnavailableReadinessResult({
+            status: 'DONE', nextGate: null,
+            title: 'Task is DONE and its history is compacted.',
+            reason: 'Task history was compacted into the verified task ledger. Treat this task as terminal; no gate runs.',
+            commands: []
+        }, 'the task is reopened');
     }
     const workspaceSnapshotRequest = resolveWorkspaceSnapshotRequest(repoRoot, workspaceRequest);
     let summary: ReturnType<typeof buildNavigationTaskAuditSummary>;

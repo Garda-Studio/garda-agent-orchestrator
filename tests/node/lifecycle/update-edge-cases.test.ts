@@ -11,7 +11,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 
-import { runUpdate } from '../../../src/lifecycle/update';
+import { getUpdateRollbackItems, runUpdate } from '../../../src/lifecycle/update';
 import {
     runRollback
 } from '../../../src/lifecycle/rollback';
@@ -175,6 +175,46 @@ describe('Update locked-file edge cases', () => {
             assert.deepEqual(after, before, 'Files must be restored after EBUSY install failure');
             assert.ok(!fs.existsSync(getUpdateSentinelPath(bundleRoot)),
                 'Sentinel must be cleaned after EBUSY rollback');
+        } finally {
+            removePathRecursive(projectRoot);
+        }
+    });
+
+    it('snapshots and rolls back an update in a linked Git worktree whose .git is a gitdir file', () => {
+        const { projectRoot, bundleRoot, answersPath } = setupUpdateWorkspace(repoRoot);
+        try {
+            const gitPointer = 'gitdir: ../primary/.git/worktrees/linked\n';
+            fs.rmSync(path.join(projectRoot, '.git'), { recursive: true });
+            fs.writeFileSync(path.join(projectRoot, '.git'), gitPointer);
+            fs.writeFileSync(path.join(projectRoot, 'CLAUDE.md'), 'original-linked');
+
+            assert.throws(
+                () => runUpdate({
+                    targetRoot: projectRoot,
+                    bundleRoot,
+                    initAnswersPath: answersPath,
+                    skipVerify: true,
+                    skipManifestValidation: true,
+                    installRunner: () => {
+                        throw new Error('linked worktree install stopped');
+                    }
+                }),
+                /rollback completed successfully.*linked worktree install stopped/
+            );
+
+            assert.equal(fs.readFileSync(path.join(projectRoot, 'CLAUDE.md'), 'utf8'), 'original-linked');
+            assert.equal(fs.readFileSync(path.join(projectRoot, '.git'), 'utf8'), gitPointer);
+            assert.ok(!getUpdateRollbackItems(projectRoot, path.join(projectRoot, answersPath)).includes('.git/hooks/pre-commit'),
+                'the shared hook of a linked worktree is outside the root-relative snapshot');
+        } finally {
+            removePathRecursive(projectRoot);
+        }
+    });
+
+    it('keeps the commit guard hook in the update snapshot of an ordinary Git directory', () => {
+        const { projectRoot, answersPath } = setupUpdateWorkspace(repoRoot);
+        try {
+            assert.ok(getUpdateRollbackItems(projectRoot, path.join(projectRoot, answersPath)).includes('.git/hooks/pre-commit'));
         } finally {
             removePathRecursive(projectRoot);
         }

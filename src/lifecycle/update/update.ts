@@ -199,7 +199,18 @@ interface RunUpdateOptions {
     lifecycleLockHandoff?: unknown;
 }
 
+function isGitPointerFile(rootPath: string): boolean {
+    try {
+        return !fs.lstatSync(path.join(rootPath, '.git')).isDirectory();
+    } catch {
+        return false;
+    }
+}
+
 export function getUpdateRollbackItems(rootPath: string, initAnswersResolvedPath: string): string[] {
+    // A linked worktree's .git is a gitdir file: its hooks live in the shared Git directory,
+    // outside this root, so a root-relative snapshot cannot contain them.
+    const hookItems = isGitPointerFile(rootPath) ? [] : ['.git/hooks/pre-commit'];
     const items = [
         ...ALL_AGENT_ENTRYPOINT_FILES,
         TASK_QUEUE_FILENAME,
@@ -207,7 +218,7 @@ export function getUpdateRollbackItems(rootPath: string, initAnswersResolvedPath
         '.qwen/settings.json',
         ...getProviderBridgeDirectoryPaths(),
         '.gitignore',
-        '.git/hooks/pre-commit',
+        ...hookItems,
         resolveBundleName() + '/live',
         resolveBundleName() + '/live/docs/project-memory',
         ...BUNDLE_SYNC_ITEMS.map((item) => `${resolveBundleName()}/${item}`),

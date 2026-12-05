@@ -45,6 +45,7 @@
 
 ### Task flow and navigator
 
+- `next-step` for a `DONE` task whose history cleanup compacted into the verified task ledger now reports the task as done instead of failing on the missing timeline.
 - Turning task tests off in the middle of a task no longer loops at the review-context step. Turning them back on still asks for a fresh run.
 - A file reverted to its original content during a review fix no longer blocks the restart: the review that covered it simply runs in full.
 - A second table under `## Active Queue` in `TASK.md` (for example a merge leftover) is now a clear error that names the line, instead of its tasks being silently ignored.
@@ -95,6 +96,7 @@
 
 ### Setup, update and cleanup
 
+- Update works in a linked Git worktree, where `.git` is a file: it no longer stops with `Destination parent is not a directory` before changing anything.
 - Cleanup and task data removal no longer fail on the `DRAFT` rows Garda adds to `TASK.md` for out-of-scope follow-ups.
 - Setup and reinit show `AGENTS.md` as the default source of truth, skip the token-economy question and ask about Claude Code permissions only when Claude is active (the question now says what it allows).
 - Agent setup proposes ordinary documents from your repository, offers skill packs as a numbered list and edits project rules and memory directly instead of opening a task.
