@@ -4,15 +4,15 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "2750d6535eac3456fcc8cbaaa6c8e5e5ece1886a0cd809996ca0a0bfb9de895e",
-  "tarballSha256": "62344a383f20c417538660228d4736304a2fb77a9bcf9fc2681d816829edea86",
+  "packedFileManifestSha256": "0dd30797e7999bdc6d9777665a0ab522a20e1322cf22bcd32c57c4fdff852b01",
+  "tarballSha256": "6a579469794846965df7ba98a8b69d0b11c044f5bf0a8ababeb0203f57b0388f",
   "tarballSha256ByPlatform": {
-    "win32": "62344a383f20c417538660228d4736304a2fb77a9bcf9fc2681d816829edea86"
+    "win32": "6a579469794846965df7ba98a8b69d0b11c044f5bf0a8ababeb0203f57b0388f"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
     "AGENT_INIT_PROMPT.md": "a6b66842b3d97b1ba8eb2f496c334e3c5afe9e300d0a77e3a17a98c2c2bd2e50",
-    "CHANGELOG.md": "68649f3c4c05fbb0f69e3efe547206e2c4431f58ffcc1ecabb298683157d0c7e",
+    "CHANGELOG.md": "d197e39ba3d2845139957d02b87245159754396abbf91fe4b10736e8006c1ac3",
     "CONTRIBUTING.md": "940e1e5d62fc8c700bc0c67d61db074038b9b9d7225c39b740d181b831036bab",
     "HOW_TO.md": "7c62c0860ce885ffa575af4951080f9d64fcef8bee89cd46872699ec993b7256",
     "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
@@ -617,7 +617,7 @@
     "dist/src/gates/full-suite/recorded-out-of-scope-follow-ups.js": "b66f443c7c577020272441735c5bc721ebda69166c28fdb73d6e11b2bc5cee31",
     "dist/src/gates/full-suite/task-full-suite-config.js": "68b2145affbf7a7c81d8e5f402eb0a5e88056db06587c116bd0f68302d0b45c3",
     "dist/src/gates/full-suite/task-test-command-inclusion.js": "9cd47d7f87642ce546cc0171937a568d9405e4e301e33d313dbb4c46cb384ce4",
-    "dist/src/gates/full-suite/task-test-execution-proof.js": "d57b457c0a4c656613333d32787959734e294b350781463c6a4025f6c2b56f6d",
+    "dist/src/gates/full-suite/task-test-execution-proof.js": "b5c600aaf91a583a86e67cca8f018cd59e02be2d90bba885b3705b18d959aa96",
     "dist/src/gates/full-suite/task-test-intermediate-reuse.js": "2ea8c80aaab0f34fa010247c296ea728f54cc7a95b488a9e8695c00f281e794d",
     "dist/src/gates/index.js": "0d56f45a039ce2122584a3f381e895a4b52cd3ce32e2c54fc2fcfa52e806a163",
     "dist/src/gates/isolation/index.js": "53d71d172f93290ce337dfbc12952c2439ce770326c8ef139ac3b8c73d680522",
@@ -1745,8 +1745,8 @@
   },
   "metrics": {
     "fileCount": 1732,
-    "unpackedSizeBytes": 31141849,
-    "installedSizeBytes": 31147445,
+    "unpackedSizeBytes": 31142288,
+    "installedSizeBytes": 31147884,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1852,5 +1852,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "1.4.4 final fixes: update in a linked Git worktree and compacted DONE task in next-step; content-only changes to existing runtime modules and CHANGELOG, no new packed files"
+  "rationale": "1.4.4 review-matrix fix: Maven adapter target coverage ignores non-Java targets of a chained runner; content-only change to an existing runtime module and CHANGELOG, no new packed files"
 }

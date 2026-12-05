@@ -327,6 +327,9 @@ export function nativeReviewMatrixScenario(input: StackManifest, entry: ReviewMa
                 fs.writeFileSync(path.join(root, '.git/stand-fail-compile-once'), '');
                 compileInterrupted = true;
             }
+            // Retained reports must fall inside the recorded test process window, as they do with one real clock.
+            // Loaded lazily: the running walk already owns the module, and importers must not load it early.
+            if (stackMode === 'auto' && step.gate === 'full-suite-validation') await (await import('./navigator-walk')).settleWalkClock();
             return base.execute ? base.execute(root, step) : false;
         },
         inspectNavigation: (result, steps) => {
