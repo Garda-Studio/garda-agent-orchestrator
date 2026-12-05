@@ -114,6 +114,9 @@ for (const findings of [[], [finding]]) test('single and merged verdicts, findin
     for (const gate of ['compile-gate', 'completion-gate', 'required-reviews-check'])
         assert.ok(raw.coverage.gates.find(item => item.id === 'gate:' + gate)!.steps > 0);
     assert.equal(merged.speed.step_timing, 'INCONCLUSIVE');
+    // T-486: raw shards are not copied into the verdict again; walk.log points at each shard's own artifact input.
+    assert.equal(fs.existsSync(path.join(root, 'merged/shards')), false);
+    assert.match(fs.readFileSync(path.join(root, 'merged/walk.log'), 'utf8'), /^Raw shard evidence: shard 1 artifact input shard-1\/walk[.]log$/mu);
     assert.equal(buildStandSummary({ ...input, shard: { index: 1, total: 2 } }).verdict, 'PARTIAL');
     assert.equal(buildStandSummary({ ...input, shard: { index: 1, total: 2 } }).state, 'partial');
 }));
@@ -192,6 +195,23 @@ test('sweep merge independently reconstructs variants and requires the family co
     // Reseal the envelope so the immutable family marker, rather than just the outer file checksum, rejects it.
     sealReferenceShard(directory, common, { index: owner, total: 2 }, { ...input, checks: owner === 1 ? checks : checks.filter(check => check.id === 'walk') });
     assert.throws(() => mergeReferenceShards(path.join(root, 'inputs'), path.join(root, 'tampered'), source), /checkpoint family/u);
+}));
+test('worker job copies excluded from the shard upload are not needed to merge (T-486)', () => temporary(root => {
+    for (const index of [1, 2]) {
+        for (const job of ['walk/full-job-0', 'walk/ordinary-job-1', 'baselines-job-2']) {
+            fs.mkdirSync(path.join(root, 'inputs', 'shard-' + index, job), { recursive: true });
+            fs.writeFileSync(path.join(root, 'inputs', 'shard-' + index, job, 'copy.txt'), 'worker copy');
+        }
+    }
+    fixture(root);
+    // The workflow upload drops exactly these working copies, as the merge's own evidence filter does.
+    for (const index of [1, 2]) for (const job of ['walk/full-job-0', 'walk/ordinary-job-1', 'baselines-job-2'])
+        fs.rmSync(path.join(root, 'inputs', 'shard-' + index, job), { recursive: true, force: true });
+    const summary = mergeReferenceShards(path.join(root, 'inputs'), path.join(root, 'merged'), source);
+    assert.equal(summary.totals.scenarios, ids.length);
+    const workflow = fs.readFileSync(path.resolve('.github/workflows/reference-stand.yml'), 'utf8');
+    for (const prefix of ['', 'walk/']) for (const stage of ['full', 'ordinary', 'sweep', 'baselines'])
+        assert.ok(workflow.includes('!${{ runner.temp }}/reference-shard/' + prefix + stage + '-job-*/**'), prefix + stage);
 }));
 test('merge refuses missing, duplicate, mixed identity, omitted planned scenarios and altered raw or sealed evidence', () => {
     const cases: Array<(root: string) => void> = [

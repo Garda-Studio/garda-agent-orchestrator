@@ -326,6 +326,17 @@ test('update preflight retains active timeline evidence when the queue has a mal
         /Active task discovery is unknown.*TASK\.md line 6 has 10 cells instead of 9.*Finish task T-CLOSED/u);
 });
 
+test('update preflight names a second table under Active Queue that hides an IN_PROGRESS row (T-499)', t => {
+    const w = workspace(t);
+    writeTaskQueue(w.targetRoot, 'DONE', 'T-CLOSED');
+    fs.appendFileSync(path.join(w.targetRoot, 'TASK.md'), '\n| ID | Status | Priority | Area | Title | Owner | Updated | Profile | Notes |\n'
+        + '|---|---|---|---|---|---|---|---|---|\n'
+        + '| T-HIDDEN | IN_PROGRESS | P1 | test | Task | operator | 2026-11-26 | balanced | |\n');
+
+    assert.throws(() => assertNoActiveTasksBeforeUpdateApply(w.targetRoot, w.bundleRoot),
+        /Active task discovery is unknown.*TASK\.md line 7 starts a second table under ## Active Queue/u);
+});
+
 test('update preflight identifies the lowercase active queue ID and line to correct', t => {
     const w = workspace(t);
     writeTaskQueue(w.targetRoot, 'IN_PROGRESS', 't-new');

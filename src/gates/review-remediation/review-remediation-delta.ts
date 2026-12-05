@@ -652,6 +652,15 @@ function classifyFromBaseline(options: {
     if (!membershipUnchanged) {
         fullReviewReasons.push('full review scope membership changed after the authenticated baseline');
     }
+    // A file reverted to HEAD (often a test or document) leaves the current scope but stays in the union, so a DELTA
+    // contract could never match the current preflight scope. Name it and review the current scope in FULL instead.
+    const currentScopeSet = new Set(currentReviewScope);
+    const leftScopeFiles = baselineReviewScope.filter((file) => !currentScopeSet.has(file));
+    if (leftScopeFiles.length > 0) {
+        fullReviewReasons.push(
+            `left the task scope after the authenticated baseline (reverted to HEAD): ${leftScopeFiles.join(', ')}`
+        );
+    }
     const lineComparisonBudget: ReviewRemediationLineComparisonBudget = {
         remainingWorkUnits: REVIEW_REMEDIATION_DELTA_MAX_DIFF_WORK_UNITS
     };

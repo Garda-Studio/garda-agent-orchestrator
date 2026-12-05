@@ -494,6 +494,19 @@ function getRequiredDiffMaterialViolations(options: {
     return violations;
 }
 
+/**
+ * The scoped-diff part of the review context contract on its own. For metadata that has no review context yet,
+ * every other contract check is inert, so this returns the same violations without a full contract derivation.
+ */
+export function getScopedDiffMetadataContractViolations(
+    options: Parameters<typeof getScopedDiffExpectedViolations>[0]
+): string[] {
+    return getScopedDiffExpectedViolations({
+        ...options,
+        expectedReviewType: normalizeOptionalReviewType(options.expectedReviewType) || ''
+    });
+}
+
 function getScopedDiffExpectedViolations(options: {
     contextPath: string;
     reviewContext: Record<string, unknown>;

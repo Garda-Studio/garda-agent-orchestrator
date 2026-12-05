@@ -5,7 +5,7 @@ import { assertBoundContainedRemovalTree, assertContainedDestination, assertExis
 import { lstatFileIdentitySync } from '../../core/file-stat';
 import { assertCanonicalTaskId } from '../../core/task-ids';
 import { parseCanonicalActiveTaskQueue } from '../../core/task-md-table';
-import { readTaskQueueStatusToken } from '../../core/task-queue/task-queue-status';
+import { readTaskQueueInventoryStatusToken, TASK_QUEUE_INACTIVE_STATUSES } from '../../core/task-queue/task-queue-status';
 import { inspectTaskEventFile, withTaskTimelineReadSnapshot } from '../../gate-runtime/task-events';
 import { OWNED_DISPOSABLE_PREVIEW_LIMITS as LIMITS, type OwnedDisposableArtifactFilePreview }
     from './owned-disposable-artifact-preview-contracts';
@@ -217,18 +217,18 @@ export function inspectDisposableAuthority(root: string, bundle: string, taskId:
         if (lines[index].trim() && !recognized.has(index)) throw new Error('Disposable dependency queue has a malformed or interrupted row.');
     }
     for (const row of parsed.rows) {
-        if (assertCanonicalTaskId(row.taskId) !== row.taskId || ids.has(row.taskId) || !readTaskQueueStatusToken(row.status)) {
+        if (assertCanonicalTaskId(row.taskId) !== row.taskId || ids.has(row.taskId) || !readTaskQueueInventoryStatusToken(row.status)) {
             throw new Error('Disposable dependency queue has duplicate identities or unknown status.');
         }
         ids.add(row.taskId);
-        if (readTaskQueueStatusToken(row.status) === 'DONE') continue;
+        if (readTaskQueueInventoryStatusToken(row.status) === 'DONE') continue;
         if (row.taskId.startsWith(`${taskId}-`) || mentionsTask(row.notes, taskId)
             || referencesPayload(row.rawLine, root, payloads)) snapshot.blockers.push(`Unfinished task/follow-up ${row.taskId} depends on selected disposable artifacts.`);
         const timeline = path.join(bundle, 'runtime', 'task-events', `${row.taskId}.jsonl`);
         const binding = bindContainedDestination(root, timeline);
         if (binding.missingAt) {
             snapshot.absent.push(binding);
-            if (readTaskQueueStatusToken(row.status) !== 'TODO') throw new Error(`Unfinished dependency ${row.taskId} has no native timeline.`);
+            if (!TASK_QUEUE_INACTIVE_STATUSES.has(readTaskQueueInventoryStatusToken(row.status)!)) throw new Error(`Unfinished dependency ${row.taskId} has no native timeline.`);
             continue;
         }
         readAuthorityFile(root, timeline, snapshot);

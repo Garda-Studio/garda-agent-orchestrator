@@ -176,6 +176,14 @@ jobs:
             ${{ runner.temp }}/reference-shard/**
             ${{ runner.temp }}/review-matrix-shard/**
             !${{ runner.temp }}/reference-shard/walk/run-inputs/**
+            !${{ runner.temp }}/reference-shard/full-job-*/**
+            !${{ runner.temp }}/reference-shard/ordinary-job-*/**
+            !${{ runner.temp }}/reference-shard/sweep-job-*/**
+            !${{ runner.temp }}/reference-shard/baselines-job-*/**
+            !${{ runner.temp }}/reference-shard/walk/full-job-*/**
+            !${{ runner.temp }}/reference-shard/walk/ordinary-job-*/**
+            !${{ runner.temp }}/reference-shard/walk/sweep-job-*/**
+            !${{ runner.temp }}/reference-shard/walk/baselines-job-*/**
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 15

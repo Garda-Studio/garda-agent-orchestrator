@@ -32,7 +32,7 @@ export interface CanonicalActiveTaskQueueRow {
 }
 
 export interface CanonicalActiveTaskQueueDiagnostic {
-    kind: 'malformed_row' | 'duplicate_id';
+    kind: 'malformed_row' | 'duplicate_id' | 'second_table';
     lineIndex: number;
     taskId: string | null;
     message: string;
@@ -197,9 +197,20 @@ export function findFirstCanonicalQueueTableIndexes(lines: readonly string[]): {
     return null;
 }
 
+/** Index of a table line after the first Active Queue table but before the next section heading, or -1. */
+function findSecondActiveQueueTableLine(lines: readonly string[], rowsEndIndex: number): number {
+    for (let index = rowsEndIndex; index < lines.length; index += 1) {
+        const line = lines[index].trim();
+        if (/^#{1,2}\s/u.test(line)) return -1;
+        if (line.startsWith('|')) return index;
+    }
+    return -1;
+}
+
 export function parseCanonicalActiveTaskQueue(content: string): CanonicalActiveTaskQueueParseResult {
     const lines = content.split(/\r?\n/);
-    const range = findActiveQueueTableIndexes(lines) || findFirstCanonicalQueueTableIndexes(lines);
+    const activeQueueRange = findActiveQueueTableIndexes(lines);
+    const range = activeQueueRange || findFirstCanonicalQueueTableIndexes(lines);
     if (!range) {
         return {
             found: false,
@@ -257,6 +268,16 @@ export function parseCanonicalActiveTaskQueue(content: string): CanonicalActiveT
             updated: cells[6].trimmed,
             profile: cells[7].trimmed,
             notes: cells[8].trimmed
+        });
+    }
+
+    // Only the first table is the queue: rows of a second table (an IN_PROGRESS task, too) would be invisible.
+    const secondTableLine = activeQueueRange ? findSecondActiveQueueTableLine(lines, range.rowsEndIndex) : -1;
+    if (secondTableLine >= 0) {
+        diagnostics.push({
+            kind: 'second_table', lineIndex: secondTableLine, taskId: null,
+            message: `TASK.md line ${secondTableLine + 1} starts a second table under ## Active Queue; only the first table is read, `
+                + 'so its rows are invisible to Garda. Move them into the first Active Queue table.'
         });
     }
 

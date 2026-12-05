@@ -12,10 +12,25 @@ export function normalizeTaskQueueStatusCell(statusCell: string | null): string 
     return String(statusCell || '').trim().toUpperCase();
 }
 
+function isTaskQueueDraftStatusCell(statusCell: string | null): boolean {
+    return /^(?:⬜️?\s*)?DRAFT$/u.test(normalizeTaskQueueStatusCell(statusCell));
+}
+
 export function readTaskQueueDraftStartRefusal(taskId: string, statusCell: string | null): string | null {
-    return /^(?:⬜️?\s*)?DRAFT$/u.test(normalizeTaskQueueStatusCell(statusCell))
+    return isTaskQueueDraftStatusCell(statusCell)
         ? `Task ${taskId} is a draft; the operator must change its status to TODO before it can start.`
         : null;
+}
+
+/** DRAFT cannot start, so it reads as an inactive row like TODO: a missing journal is expected. */
+export const TASK_QUEUE_INACTIVE_STATUSES: ReadonlySet<string> = new Set(['TODO', 'DRAFT']);
+
+/**
+ * Status for queue inventory readers (cleanup, WIP preview, task-data erasure). Garda itself writes `⬜ DRAFT` rows for
+ * out-of-scope follow-ups, so DRAFT is a known status here; anything else unknown stays null.
+ */
+export function readTaskQueueInventoryStatusToken(statusCell: string | null): string | null {
+    return readTaskQueueStatusToken(statusCell) ?? (isTaskQueueDraftStatusCell(statusCell) ? 'DRAFT' : null);
 }
 
 export function readTaskQueueStatusToken(statusCell: string | null): string | null {

@@ -5,7 +5,7 @@ import { assertContainedDestination, bindContainedDestination, readBoundedContai
 import { isPlainRecord } from '../../core/records';
 import { assertCanonicalTaskId } from '../../core/task-ids';
 import { parseCanonicalActiveTaskQueue, parseTaskMdTableRow, type CanonicalActiveTaskQueueRow } from '../../core/task-md-table';
-import { readTaskQueueStatusToken } from '../../core/task-queue/task-queue-status';
+import { readTaskQueueInventoryStatusToken, TASK_QUEUE_INACTIVE_STATUSES } from '../../core/task-queue/task-queue-status';
 import { inspectTaskEventFile, readTaskTimelineFileSnapshot, withTaskTimelineReadSnapshot } from '../../gate-runtime/task-events';
 import { joinOrchestratorPath, normalizePath } from '../../gates/shared/helpers';
 import { resolveInputPathInsideRepo, resolveWipRoot } from '../../gates/split-required/split-required-wip-contracts';
@@ -109,7 +109,7 @@ function readQueue(root: string, budget: WipCleanupReadBudget): { rows: Canonica
     const ids = new Set<string>();
     for (const row of queue.rows) {
         assertCanonicalTaskId(row.taskId);
-        if (ids.has(row.taskId) || !readTaskQueueStatusToken(row.status)) throw new Error(`WIP queue has duplicate identity or unknown status: ${row.taskId}`);
+        if (ids.has(row.taskId) || !readTaskQueueInventoryStatusToken(row.status)) throw new Error(`WIP queue has duplicate identity or unknown status: ${row.taskId}`);
         ids.add(row.taskId);
     }
     const { content: ignored, ...evidence } = file;
@@ -159,11 +159,11 @@ function readAuthority(root: string, taskIds: string[]): WipAuthority {
         authority.rows = queue.rows;
         authority.files.push(queue.file);
     } catch (error) { authority.blockers.push(message(error)); return authority; }
-    const unfinished = authority.rows.filter(row => readTaskQueueStatusToken(row.status) !== 'DONE');
+    const unfinished = authority.rows.filter(row => readTaskQueueInventoryStatusToken(row.status) !== 'DONE');
     authority.timelineTaskIds = [...new Set([...taskIds, ...unfinished.map(row => row.taskId)])].sort();
     for (const taskId of authority.timelineTaskIds) {
         const row = unfinished.find(item => item.taskId === taskId);
-        try { readTimeline(root, taskId, Boolean(row && readTaskQueueStatusToken(row.status) !== 'TODO'), authority, budget); }
+        try { readTimeline(root, taskId, Boolean(row && !TASK_QUEUE_INACTIVE_STATUSES.has(readTaskQueueInventoryStatusToken(row.status) ?? '')), authority, budget); }
         catch (error) { authority.blockers.push(message(error)); }
     }
     return authority;
@@ -326,7 +326,7 @@ function lifecycleSelfReferenceFields(root: string, item: AuthenticatedWipPackag
 function referenceTasks(root: string, item: AuthenticatedWipPackage, authority: WipAuthority): string[] {
     const owners = new Set<string>();
     const packagePath = path.dirname(item.manifestPath);
-    for (const row of authority.rows.filter(row => readTaskQueueStatusToken(row.status) !== 'DONE')) {
+    for (const row of authority.rows.filter(row => readTaskQueueInventoryStatusToken(row.status) !== 'DONE')) {
         if (containsReference(root, row.notes, packagePath)) owners.add(row.taskId);
         const records = authority.records.get(row.taskId) || [];
         for (const record of records) {

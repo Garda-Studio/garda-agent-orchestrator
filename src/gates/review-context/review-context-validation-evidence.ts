@@ -636,7 +636,12 @@ function getFullSuiteBindingViolations(options: {
     } else if (currentRequiresPreReviewBinding && currentArtifactPath && contextArtifactPath !== currentArtifactPath) {
         staleReasons.push('context full-suite artifact path does not match the current full-suite artifact');
     }
-    if (contextEvidence.enabled !== currentConfig.enabled) {
+    // Task tests turned off mid-task: the rebuilt context copies enabled/placement from the old run artifact, so
+    // comparing them would refuse every rebuild. Like the command check, bind them while tests are enabled or are
+    // required before this review (now or by the context); turning tests back on still demands a fresh run above.
+    const configBindingApplies = currentConfig.enabled === true || currentRequiresPreReviewBinding
+        || contextEvidence.required_for_review === true;
+    if (configBindingApplies && contextEvidence.enabled !== currentConfig.enabled) {
         staleReasons.push(
             `context full-suite enabled flag '${contextEvidence.enabled == null ? 'missing' : String(contextEvidence.enabled)}' does not match workflow-config enabled flag '${String(currentConfig.enabled)}'`
         );
@@ -647,7 +652,7 @@ function getFullSuiteBindingViolations(options: {
             `context full-suite command '${contextEvidence.command || 'missing'}' does not match effective task command '${currentConfig.command || 'missing'}'`
         );
     }
-    if (contextEvidence.placement !== currentConfig.placement) {
+    if (configBindingApplies && contextEvidence.placement !== currentConfig.placement) {
         staleReasons.push(
             `context full-suite placement '${contextEvidence.placement || 'missing'}' does not match workflow-config placement '${currentConfig.placement}'`
         );

@@ -30,7 +30,8 @@ import {
 } from '../shared/helpers';
 import {
     buildReviewContextPreflightDiffExpectations,
-    getReviewContextContractViolations
+    getReviewContextContractViolations,
+    getScopedDiffMetadataContractViolations
 } from '../review-context/review-context-contract';
 import type { ReviewRemediationReviewContract } from '../review-remediation/review-remediation-review-contract';
 import {
@@ -2777,7 +2778,9 @@ export function getScopedDiffMetadataReadiness(options: {
         };
     }
 
-    const contractViolations = getReviewContextContractViolations({
+    // Only the scoped-diff part of the contract applies to bare metadata. A full contract derivation here counted as
+    // one more review context on every scoped-diff lane step (T-503: security/refactor work budget overruns).
+    const contractViolations = getScopedDiffMetadataContractViolations({
         contextPath: metadataPath,
         reviewContext: {
             scoped_diff: {
@@ -2789,11 +2792,6 @@ export function getScopedDiffMetadataReadiness(options: {
         expectedReviewType: options.reviewType,
         expectedPreflightPath: options.preflightPath,
         expectedPreflightSha256: options.preflightSha256,
-        requireReviewType: false,
-        requireTaskId: false,
-        requirePreflightPath: false,
-        requirePreflightSha256: false,
-        requireDiffMaterialForRequiredReview: false,
         ...buildReviewContextPreflightDiffExpectations(options.preflight, options.reviewType),
         expectedScopedDiff: true
     });

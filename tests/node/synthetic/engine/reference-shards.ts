@@ -175,16 +175,17 @@ export function mergeReferenceShards(inputs: string, output: string, source: unk
     }
     for (const item of allItems.filter(item => item.variants)) mergedStore.finishFamily(workIds(item));
     atomicWalkJson(path.join(output, 'walk/results.json'), walkResultIndex(mergedStore, [...records.keys()], walk.findings));
-    // Preserve relative links to the shared check evidence and all immutable raw shard records.
+    // Preserve relative links to the shared check evidence. Raw shard records are not copied again: the merged store
+    // holds every record, and each shard's own artifact keeps its logs (re-uploading them made the verdict ~11 GB).
     for (let index = 0; index < artifacts.length; index++) {
         const root = path.dirname(files[index]), artifact = artifacts[index];
-        fs.cpSync(root, path.join(output, 'shards', String(artifact.shard.index)), { recursive: true,
-            filter: file => !file.includes(path.sep + 'run-inputs' + path.sep) && path.basename(file) !== 'run-inputs' });
         if (artifact.shard.index === 1) for (const name of Object.keys(artifact.files).filter(name => !name.startsWith('walk/') && name !== 'reference-identity.json')) {
             fs.copyFileSync(path.join(root, name), path.join(output, name));
         }
     }
-    atomicWalkText(path.join(output, 'walk.log'), artifacts.map(artifact => 'Raw shard evidence: shards/' + artifact.shard.index + '/walk.log').join('\n')
+    const inputRoot = path.resolve(inputs);
+    atomicWalkText(path.join(output, 'walk.log'), artifacts.map((artifact, index) => 'Raw shard evidence: shard ' + artifact.shard.index
+        + ' artifact input ' + path.relative(inputRoot, path.join(path.dirname(files[index]), 'walk.log')).replace(/\\/gu, '/')).join('\n')
         + '\nMerge oracle evidence: merge-oracles.jsonl\n');
     atomicWalkJson(path.join(output, 'summary.json'), summary);
     atomicWalkText(path.join(output, 'summary.md'), renderStandSummary(summary));

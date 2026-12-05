@@ -5,6 +5,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { withNextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import {
     buildTaskQueueFollowUpFingerprintIndex,
     getScopedDiffMetadataReadiness,
@@ -1145,6 +1146,21 @@ test('getScopedDiffMetadataReadiness rejects missing and empty scoped diff metad
     });
     assert.equal(empty.ready, false);
     assert.match(empty.reason, /has no output diff lines/);
+});
+
+test('getScopedDiffMetadataReadiness checks bare metadata without a full context contract derivation (T-503)', () => {
+    const reviewsRoot = tempRoot('garda-next-step-scoped-derivation-');
+    const metadataPath = path.join(reviewsRoot, 'T-100-security-scoped.json');
+    const preflightPath = path.join(reviewsRoot, 'T-100-preflight.json');
+    fs.writeFileSync(metadataPath, JSON.stringify({ output_diff_line_count: 3, review_type: 'code' }));
+    let work: Record<string, number> = {};
+    const stale = withNextStepMeasurement(() => getScopedDiffMetadataReadiness({
+        metadataPath, preflight: null, preflightPath, preflightSha256: null, reviewType: 'security'
+    }), measurement => { work = measurement.work; });
+    // The scoped-diff contract still rejects stale metadata, but the whole context contract is not derived again.
+    assert.equal(stale.ready, false);
+    assert.match(stale.reason, /stale or mismatched: .*stale review_type\. Expected 'security'\. Actual: 'code'/u);
+    assert.equal(work['derive:getReviewContextContractViolations'], undefined);
 });
 
 test('review receipt domain matching fails closed for mismatched review type or missing scope', () => {

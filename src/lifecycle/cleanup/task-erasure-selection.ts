@@ -5,7 +5,8 @@ import { assertContainedDestination, bindContainedDestination, readBoundedContai
     type ContainedDestination } from '../../core/contained-filesystem';
 import { assertCanonicalTaskId, buildExactTaskIdReferencePattern } from '../../core/task-ids';
 import { parseCanonicalActiveTaskQueue, parseTaskMdTableRow, type CanonicalActiveTaskQueueRow } from '../../core/task-md-table';
-import { readTaskQueueStatusToken, resolveActiveTaskIds } from '../../core/task-queue/active-task-state';
+import { resolveActiveTaskIds } from '../../core/task-queue/active-task-state';
+import { readTaskQueueInventoryStatusToken } from '../../core/task-queue/task-queue-status';
 import { readWipCleanupFile, WIP_CLEANUP_LIMITS, wipCleanupBindingIdentity, wipCleanupSha256,
     type WipCleanupFile, type WipCleanupReadBudget } from './cleanup-wip-ownership';
 
@@ -174,7 +175,7 @@ export function readErasureQueue(snapshot: TaskErasureReadSnapshot): CanonicalAc
     for (const row of queue.rows) {
         assertCanonicalTaskId(row.taskId);
         const key = row.taskId.toLowerCase();
-        if (ids.has(key) || !readTaskQueueStatusToken(row.status)) throw new Error(`Duplicate queue identity or unknown status: ${row.taskId}`);
+        if (ids.has(key) || !readTaskQueueInventoryStatusToken(row.status)) throw new Error(`Duplicate queue identity or unknown status: ${row.taskId}`);
         ids.add(key);
     }
     return queue.rows;
@@ -189,7 +190,7 @@ export function resolveErasureSelection(root: string, taskIds: string[], rows: C
     for (const taskId of taskIds) {
         const row = rows.find(item => item.taskId === taskId);
         if (!row) { blockers.push({ code: 'UNKNOWN_TASK', task_id: taskId, detail: 'Exact selected ID does not exist in the canonical queue.' }); continue; }
-        const status = readTaskQueueStatusToken(row.status)!;
+        const status = readTaskQueueInventoryStatusToken(row.status)!;
         statuses.push({ task_id: taskId, status });
         if (status === 'IN_PROGRESS' || status === 'IN_REVIEW' || activeKeys.has(taskId.toLowerCase())) {
             blockers.push({ code: 'ACTIVE_TASK', task_id: taskId, detail: 'Queued or current/stale/ambiguous runtime activity prevents task erasure.' });

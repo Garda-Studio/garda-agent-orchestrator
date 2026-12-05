@@ -211,6 +211,18 @@ test('duplicate IDs and malformed rows are reported with line numbers instead of
     assert.doesNotThrow(() => assertCanonicalActiveTaskQueueIntegrity(parseCanonicalActiveTaskQueue(T200_HEAD + t200Row('T-3', 'TODO'))));
 });
 
+test('a second table under Active Queue is named by line instead of hiding its rows (T-499)', () => {
+    const second = T200_HEAD + t200Row('T-1', 'DONE') + '\n\n' + T200_HEAD.split('\n').slice(2).join('\n') + t200Row('T-2', '🟨 IN_PROGRESS') + '\n';
+    const queue = parseCanonicalActiveTaskQueue(second);
+    assert.deepEqual(queue.rows.map(row => row.taskId), ['T-1']);
+    assert.deepEqual(queue.diagnostics?.map(item => `${item.kind}@${item.lineIndex + 1}`), ['second_table@7']);
+    assert.throws(() => assertCanonicalActiveTaskQueueIntegrity(queue),
+        /TASK\.md line 7 starts a second table under ## Active Queue[\s\S]*Move them into the first Active Queue table/u);
+    // Tables after the next section heading (Task Candidates, summaries) stay outside the queue.
+    const later = T200_HEAD + t200Row('T-1', 'DONE') + '\n\n## Task Candidates\n\n| Candidate | Source |\n|---|---|\n| c | T-1 |\n';
+    assert.deepEqual(parseCanonicalActiveTaskQueue(later).diagnostics, []);
+});
+
 
 test('long Notes do not widen other TASK.md rows or separator', () => {
     const header = '| ID | Status | Priority | Area | Title | Owner | Updated | Profile | Notes |';

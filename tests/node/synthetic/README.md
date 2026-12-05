@@ -91,8 +91,9 @@ Each OS has one job per shard (`fail-fast: false`, two workers, 330-minute limit
 The preserved-DELTA field performance fixture declares inherited trusted Windows ACL inputs, matching its retained calibration. Before copying the template, only its fresh empty disposable root receives an inheritable allow-list DACL for the native current user, SYSTEM and Administrators. Owner/group/SACL, parents, siblings and the source checkout are preserved. Setup is never repeated during the walk; later explicit grants and mutations remain visible to native guards. The mandatory Windows ACL fixture controls and invocation ACL suite separately exercise explicit grants, fresh principal witnesses, permission mutation, restoration and untrusted writers. No work budget, native guard or review expectation changes with this input setup.
 
 Windows uses Git Bash with native System32/`icacls`, just like local execution. Partial artifacts upload even after
-failure. Only **Verdict / linux** and **Verdict / windows** are acceptance results; their artifacts contain both
-summary formats, raw union and linked shard evidence. Missing or crashed shards fail merge. The job summary displays
+failure. Shard uploads omit the `*-job-N` worker copies (merge excludes them from evidence). Only **Verdict / linux**
+and **Verdict / windows** are acceptance results; their artifacts contain both summary formats and the raw union, and
+`walk.log` names each shard's own artifact for its raw logs (shards are not copied into the verdict again). Missing or crashed shards fail merge. The job summary displays
 `summary.md`. Read failed logs before retrying; `only_shard=<index>` with `os=linux|windows` can diagnose the exact failed
 shard on a new fixed ref. That filtered run cannot certify the complete stand and its merge reports missing shards.
 
