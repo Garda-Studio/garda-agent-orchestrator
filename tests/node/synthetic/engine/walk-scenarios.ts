@@ -22,6 +22,7 @@ import { BOUNDARY_COVERAGE_WALK_SCENARIOS } from './walk-boundary-coverage-scena
 import { OWNER_COVERAGE_WALK_SCENARIOS } from './walk-owner-coverage-scenarios';
 import { PUBLICATION_COVERAGE_WALK_SCENARIOS } from './walk-publication-coverage-scenarios';
 import { ROUTE_CLOSURE_WALK_SCENARIOS } from './walk-route-closure-scenarios';
+import { ROUTE_COVERAGE_144_WALK_SCENARIOS } from './walk-route-coverage-144-scenarios';
 import { narrowLegacyFailure } from './walk-legacy-task-contract';
 import { STACK_COMPACT_REVIEW_SCENARIOS, STACK_DEEP_REVIEW_SCENARIOS, POST_PASS_REVIEW_SCENARIOS } from './walk-stack-review-scenarios';
 import { FIELD_CASE_SCENARIOS } from './walk-field-cases';
@@ -66,6 +67,7 @@ export const WALK_SCENARIOS: readonly WalkScenario[] = [
     ...EVIDENCE_EDGE_WALK_SCENARIOS,
     ...REUSE_COVERAGE_WALK_SCENARIOS,
     ...ROUTE_CLOSURE_WALK_SCENARIOS,
+    ...ROUTE_COVERAGE_144_WALK_SCENARIOS,
     ...NATIVE_RECOVERY_WALK_SCENARIOS,
     // These are invalid operator inputs, not fabricated gate-owned lifecycle evidence. The routing
     // contract requires an exact repair handoff before any lifecycle command may execute.

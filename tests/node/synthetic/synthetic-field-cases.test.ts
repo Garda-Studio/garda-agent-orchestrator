@@ -172,7 +172,9 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
         }
         if (scenario.id === 'field-onlinesample-t022-1-closeout') {
             assert.ok(scenario.inspectResult && scenario.enforceReviewExpectations);
-            assert.deepEqual(scenario.expectedModes.slice(-3), ['security:FULL', 'refactor:DELTA', 'test:DELTA']);
+            // A test-only remediation under a security/ path keeps the accepted SECURITY review (580db0148).
+            assert.deepEqual(scenario.expectedModes.slice(-2), ['refactor:DELTA', 'test:DELTA']);
+            assert.deepEqual(scenario.expectedModes.filter(mode => mode.startsWith('security:')), ['security:FULL']);
             continue;
         }
         if (scenario.id === 'field-onlinesample-op050-case-source') {

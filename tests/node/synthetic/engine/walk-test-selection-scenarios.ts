@@ -14,7 +14,7 @@ import { taskTestExecutionProofSatisfied } from '../../../../src/gates/full-suit
 import { formatFinalUserReport } from '../../../../src/gates/task-audit/task-audit-summary-final-report';
 import { runGit } from '../../cli/commands/gate-test-helpers';
 import type { WalkScenario } from './navigator-walk';
-import { LEGACY_TASK_TARGET, executeLegacyLiteralSelection, legacyRepairFixture, legacyTaskFixture } from './walk-legacy-task-contract';
+import { LEGACY_TASK_TARGET, executeLegacyLiteralSelection, legacyRepairFixture, legacyTaskFixture, legacySourceRoute } from './walk-legacy-task-contract';
 import { NODE_WALK_FIXTURE } from './walk-fixture';
 
 const CONFIG = 'garda-agent-orchestrator/live/config/workflow-config.json';
@@ -172,6 +172,8 @@ function outOfScopeRepairScenario(unattributed = false): WalkScenario {
         edits: [{ path: parentPath, append: parentEdit }],
         expectedGates: ['task-test-selection', 'full-suite-validation', 'materialize-full-suite-repair-task',
             'restore-full-suite-repair-wip', 'parent-audit'],
+        expectedRoutes: [legacySourceRoute('src/gates/next-step/next-step-full-suite-routing.ts',
+            'Revalidate the restored parent after the linked repair completed.')],
         expectedFailingGates: ['full-suite-validation'],
         expectedReviews: { code: 1, security: 1, performance: 1, test: 2 },
         expectedModes: [...lanes.map(lane => lane + ':FULL'), 'test:FULL'],
