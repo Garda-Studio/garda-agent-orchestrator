@@ -171,7 +171,8 @@ export function resolveOutOfScopeFullSuiteRoute(
             title: 'Revalidate the restored parent after the linked repair completed.',
             reason: `The authenticated repair handoff completed and parent WIP was restored. Original failing tests: ${failure.refs.join(', ') || 'not attributed'}. `
                 + 'Run the original test command on the restored parent before continuing. '
-                + 'AUDIT_AND_BLOCK still blocks DONE until passing validation resolves the original failure; completed repair tasks alone are not passing evidence.',
+                + (failure.refs.length ? 'AUDIT_AND_BLOCK still blocks DONE until passing validation resolves the original failure; ' : 'DONE stays blocked until passing validation resolves the original failure; ')
+                + 'completed repair tasks alone are not passing evidence.',
             commands: [buildCommand('Validate the original command after parent WIP restore', failure.restoredRepairValidationCommand)]
         };
     }

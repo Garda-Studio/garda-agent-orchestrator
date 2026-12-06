@@ -118,6 +118,8 @@ describe('next-step full-suite route helper', () => {
             'The before-completion closeout uses the same restored-repair route');
         const unattributed = resolveOutOfScopeFullSuiteRoute({ ...failure, refs: [] });
         assert.equal(unattributed?.nextGate, 'full-suite-validation', 'An unattributed failure revalidates the restored parent too');
+        assert.doesNotMatch(unattributed?.reason || '', /AUDIT_AND_BLOCK/u, 'The out-of-scope policy is named only for attributed failures');
+        assert.match(unattributed?.reason || '', /DONE stays blocked until passing validation/u);
         assert.match(unattributed?.reason || '', /Original failing tests: not attributed\./u);
     });
     it('routes a blocking out-of-scope failure to repair even when retries are available', () => {
