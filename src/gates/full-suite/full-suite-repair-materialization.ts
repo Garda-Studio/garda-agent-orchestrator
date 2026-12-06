@@ -27,7 +27,9 @@ import {
     safeReadJson
 } from '../task-audit/task-audit-summary-collectors';
 import {
-    materializeSplitRequiredLatch
+    hasFullSuiteRepairRestoreClearedEvidence,
+    materializeSplitRequiredLatch,
+    readSplitRequiredLatchEvidence
 } from '../next-step/next-step-split-required-latch';
 import {
     fileSha256,
@@ -381,6 +383,29 @@ export function readFullSuiteRepairTaskMaterializationEvidence(params: {
             ? normalizePath(artifact.split_required_artifact_path)
             : null
     };
+}
+
+/**
+ * The restored parent revalidates its original command when the failure that qualified the materialization is still
+ * the current artifact, the authenticated handoff is bound to it, and the restore cleared the parent latch. An
+ * unattributed broad failure qualifies the handoff, so it also qualifies the restored-parent revalidation.
+ */
+export function isRestoredFullSuiteRepairParent(params: {
+    repoRoot: string;
+    reviewsRoot: string;
+    eventsRoot: string;
+    taskId: string;
+    fullSuiteArtifactPath: string;
+    artifact: unknown;
+}): boolean {
+    if (!isRepairQualifiedFullSuiteArtifact(params.artifact, params.taskId)) {
+        return false;
+    }
+    const { reviewsRoot, eventsRoot, taskId } = params;
+    const latchEvidence = readSplitRequiredLatchEvidence({ reviewsRoot, eventsRoot, taskId });
+    return hasFullSuiteRepairRestoreClearedEvidence({ eventsRoot, taskId, latchEvidence })
+        && readFullSuiteRepairTaskMaterializationEvidence({ repoRoot: params.repoRoot, reviewsRoot, taskId,
+            fullSuiteArtifactPath: params.fullSuiteArtifactPath, childTaskId: null }).materialized;
 }
 
 function appendRepairSuspensionNote(existingNotes: string, manifestPath: string): string {

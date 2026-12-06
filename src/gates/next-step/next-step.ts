@@ -111,6 +111,7 @@ import {
     resolveWorkflowConfigPath
 } from '../full-suite/full-suite-validation';
 import {
+    isRestoredFullSuiteRepairParent,
     readFullSuiteRepairTaskMaterializationEvidence
 } from '../full-suite/full-suite-repair-task';
 import {
@@ -380,7 +381,6 @@ import {
 import {
     materializeSplitRequiredLatch,
     readSplitRequiredLatchEvidence,
-    hasFullSuiteRepairRestoreClearedEvidence,
     sanitizeScopeBudgetGuardSummary,
 } from './next-step-split-required-latch';
 import {
@@ -5353,12 +5353,8 @@ export function resolveNextStepDecisionRoute(
         `${cliPrefix} gate materialize-full-suite-repair-task --task-id "${taskId}" --preflight-path "${preflightCommandPath}" --full-suite-artifact-path "${toRepoDisplayPath(repoRoot, readinessArtifacts.paths.fullSuiteValidationPath)}" --repo-root "."`;
     const failureArtifact = readinessArtifacts.fullSuiteValidation;
     const restoredOutOfScopeRepair = failureArtifact && fullSuiteCurrentArtifactMatchesCycleAndConfig
-        && isBlockingOutOfScopeFullSuiteFailure(failureArtifact) && (() => {
-            const latchEvidence = readSplitRequiredLatchEvidence({ reviewsRoot, eventsRoot, taskId });
-            return hasFullSuiteRepairRestoreClearedEvidence({ eventsRoot, taskId, latchEvidence })
-                && readFullSuiteRepairTaskMaterializationEvidence({ repoRoot, reviewsRoot, taskId,
-                    fullSuiteArtifactPath: readinessArtifacts.paths.fullSuiteValidationPath, childTaskId: null }).materialized;
-        })();
+        && isRestoredFullSuiteRepairParent({ repoRoot, reviewsRoot, eventsRoot, taskId,
+            fullSuiteArtifactPath: readinessArtifacts.paths.fullSuiteValidationPath, artifact: failureArtifact });
     const recordedFailures = fullSuiteSelectionRequired && taskFullSuite.selection.status === 'current'
         ? readRecordedOutOfScopeFailures(repoRoot, taskId) : [];
     const pendingFailureFollowUp = recordedFailures.length && !selectionRouteOptions.testSelectionViolations.length

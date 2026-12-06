@@ -57,6 +57,7 @@
 - An agent mistake in a post-review gate on the unchanged reviewed tree no longer forces a preflight refresh, a coherent restart or new reviews.
 - Task-test selection no longer fails for changed files with literal brackets (such as a Next.js `[...nextauth]` route), for an older quality-checks baseline in the workflow config, or because another task the operator closed in `TASK.md` still has an open timeline.
 - Out-of-scope test failures must point to a real file or directory; anything else stays the task's own failure instead of looping on selection narrowing. A failed Go package of the repository's root module is attributed to its package directory; build failures, other modules and repositories without a root `go.mod` stay the task's own failure.
+- After a repair task for a broad test failure that names no existing test file finishes and the parent's work is restored, `next-step` now asks to rerun the original test command instead of looping on a new repair handoff.
 - Failure evidence classifies Go test output: `--- FAIL` tests as assertion failures with their test name, test timeouts as timeouts, failed packages as failed test processes.
 - A Maven task test that runs and fails no longer also reports that no fresh unskipped Surefire testcase was observed.
 - A refused task-test selection reason says exactly what is needed and shows a ready example built from the task's paths.

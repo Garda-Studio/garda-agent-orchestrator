@@ -4,6 +4,7 @@ export type {
     FullSuiteRepairWipRestoreResult
 } from './full-suite-repair-contracts';
 export {
+    isRestoredFullSuiteRepairParent,
     materializeFullSuiteRepairTask,
     readFullSuiteRepairTaskMaterializationEvidence,
     resolveFullSuiteRepairTaskArtifactPath

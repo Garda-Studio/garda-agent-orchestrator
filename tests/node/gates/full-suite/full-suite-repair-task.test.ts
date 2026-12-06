@@ -14,6 +14,7 @@ import {
     readFullSuiteRepairTaskMaterializationEvidence
 } from '../../../../src/gates/full-suite/full-suite-repair-materialization';
 import {
+    isRestoredFullSuiteRepairParent,
     restoreFullSuiteRepairWip
 } from '../../../../src/gates/full-suite/full-suite-repair-task';
 import { hasFullSuiteRepairRestoreClearedEvidence, readSplitRequiredLatchEvidence } from '../../../../src/gates/next-step/next-step-split-required-latch';
@@ -329,6 +330,42 @@ describe('full-suite repair task materialization', () => {
         assert.match(runGit(repoRoot, ['diff', '--cached', '--', 'src/app.ts']), /\+export const value = 2;/);
         assert.match(runGit(repoRoot, ['diff', '--', 'src/app.ts']), /\+export const value = 3;/);
         assert.match(fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8'), /Bounded timeout repair/);
+    });
+
+    it('routes the restored parent of an unattributed broad failure to revalidation only after its repair child completed', () => {
+        const { repoRoot, preflightPath, fullSuitePath } = makeRepo();
+        const artifact = readJson(fullSuitePath);
+        Object.assign(artifact, { status: 'FAILED', timed_out: false, exit_code: 1,
+            out_of_scope_failure_detected: false, out_of_scope_failure_refs: [] });
+        delete artifact.timeout_policy;
+        writeJson(fullSuitePath, artifact);
+        const taskPath = path.join(repoRoot, 'TASK.md');
+        fs.writeFileSync(taskPath, fs.readFileSync(taskPath, 'utf8').split('\n')
+            .filter(line => !line.startsWith(`| ${SECOND_CHILD_TASK_ID} |`))
+            .map(line => line.replace(`, \`${SECOND_CHILD_TASK_ID}\``, '')).join('\n'));
+        fs.writeFileSync(path.join(repoRoot, 'src/app.ts'), 'export const value = 2;\n');
+        const reviewsRoot = path.dirname(fullSuitePath);
+        const eventsRoot = path.join(repoRoot, 'garda-agent-orchestrator/runtime/task-events');
+        const restoredParent = (current: unknown = readJson(fullSuitePath), taskId = TASK_ID) => isRestoredFullSuiteRepairParent({
+            repoRoot, reviewsRoot, eventsRoot, taskId, fullSuiteArtifactPath: fullSuitePath, artifact: current });
+        assert.equal(restoredParent(), false, 'No handoff was materialized yet');
+
+        const materialized = materializeFullSuiteRepairTask({ repoRoot, taskId: TASK_ID, preflightPath,
+            fullSuiteArtifactPath: fullSuitePath });
+        assert.equal(materialized.status, 'MATERIALIZED', materialized.violations.join('\n'));
+        assert.equal(restoredParent(), false, 'An unfinished repair child keeps the parent suspended');
+        fs.appendFileSync(path.join(repoRoot, 'README.md'), 'Bounded repair.\n');
+        runGit(repoRoot, ['add', 'README.md']);
+        runGit(repoRoot, ['commit', '-qm', 'Complete bounded repair in disposable fixture']);
+        setTaskStatus(repoRoot, CHILD_TASK_ID, 'DONE');
+        const restored = restoreMaterializedWip({ repoRoot, fullSuitePath, manifestPath: materialized.wip_manifest_path! });
+        assert.equal(restored.status, 'RESTORED', restored.output_lines.join('\n'));
+
+        assert.equal(restoredParent(), true, 'The failure that qualified the handoff also qualifies the restored-parent revalidation');
+        assert.equal(restoredParent(readJson(fullSuitePath), 'T-OTHER'), false, 'Another task cannot reuse the handoff');
+        assert.equal(restoredParent({ ...readJson(fullSuitePath), status: 'PASSED' }), false, 'Only a repair-qualified failure revalidates');
+        writeJson(fullSuitePath, { ...readJson(fullSuitePath), exit_code: 2 });
+        assert.equal(restoredParent(), false, 'A different failure is not bound to the completed handoff');
     });
 
     it('rejects a repair proposal from successful validation', () => {
