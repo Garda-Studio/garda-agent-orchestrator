@@ -23,6 +23,7 @@ import { buildRecordReviewResultCommand } from './reviewer-handoff-support';
 import { isPlannedReviewerIdentity } from '../../../../gate-runtime/review/reviewer-identity-contract';
 import { writeFileAtomically } from '../../../../core/filesystem';
 import { preserveReviewerOutput } from '../../../../gates/review/review-output-copy';
+import { REVIEWER_RETURNED_OUTPUT_SAVE_NOTE } from '../../../../gates/review/reviewer-execution-contract';
 import { buildOperatorNextActionBlock } from '../../../../gates/shared/operator-action-output';
 import {
     getReviewerLaunchLaneReservationPath,
@@ -712,7 +713,7 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
             '--repo-root', repoRoot
         ]);
         console.log(`RecordReviewResultCommand: ${recordReviewResultCommand}`);
-        console.log('NextStep: record-review-invocation was attested by complete-reviewer-launch; run RecordReviewResultCommand after the delegated reviewer returns.');
+        console.log(`NextStep: record-review-invocation was attested by complete-reviewer-launch; run RecordReviewResultCommand after the delegated reviewer returns. ${REVIEWER_RETURNED_OUTPUT_SAVE_NOTE}`);
         return;
     }
     console.log('NextStep: run RecordInvocationCommand to attest the invocation.');

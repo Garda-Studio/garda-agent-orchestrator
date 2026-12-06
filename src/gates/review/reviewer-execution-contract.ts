@@ -5,6 +5,14 @@ export {
     buildReviewerFocusedSelfValidationContractLines
 } from '../../core/templates';
 
+/**
+ * For the launching agent: a reviewer without write access returns its review JSON instead of writing ReviewOutputPath,
+ * so a missing output file is not a failed review.
+ */
+export const REVIEWER_RETURNED_OUTPUT_SAVE_NOTE = 'The reviewer needs no write access: if it returned its review JSON '
+    + 'without writing ReviewOutputPath, save that exact JSON to ReviewOutputPath yourself, then record it; '
+    + 'do not relaunch the reviewer for a missing output file.';
+
 export function buildReviewerTerminalContractLines(): string[] {
     return [
         '- This reviewer-only handoff is not task implementation under repository AGENTS/start-task rules: do not open TASK.md or `.agents/workflows/start-task.md`, do not enter task mode, and do not act as the orchestrator.',
