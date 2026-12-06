@@ -122,11 +122,10 @@ recorded contexts and distinct lineage artifacts.
 
 The fixed timeline counters (`timeline_capture:file`, `timeline_payload_read:file`,
 `timeline_verify`, `timeline_parse`, `timeline_revalidate`, `timeline_revalidate:file`) cost one
-each per verified task timeline snapshot (`task-timeline-read-snapshot.ts`). The route constant
-holds the invocation's own timeline. Each further distinct consumed task timeline file in the
-recorded task manifest (for example a follow-up child reading its parent's timeline) adds one
-unit. They stay fixed route counters: retirement, growth and migration rules do not change. A
-second capture, payload read or exit revalidation of the same timeline file in one invocation
+each per verified task timeline snapshot (`task-timeline-read-snapshot.ts`). They stay fixed
+measured route/state constants with no recorded-input credit, because the timeline files are
+the product's own captures. Child-tree state constants already contain the parent timeline.
+A second capture, payload read or exit revalidation of the same timeline file in one invocation
 fails its own per-file ceiling of one, regardless of unused route allowance.
 
 ## Strictness and decisions

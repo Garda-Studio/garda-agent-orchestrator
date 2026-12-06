@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import { inspectRecordedSkillInputs, recordedTaskWorkInput, validateRecordedWorkPolicy, recordedAllowance,
-    RECORDED_FILE_COST_BY_PLATFORM, LOADED_IDENTITY_WITNESS_COST, RECORDED_TIMELINE_FILE_COST } from './engine/walk-recorded-work';
+    RECORDED_FILE_COST_BY_PLATFORM, LOADED_IDENTITY_WITNESS_COST } from './engine/walk-recorded-work';
 import { assertRecordedBudgetMigration, calibrationCounterBaseline } from './engine/walk-counter-history';
 import { walkHash } from './engine/walk-run-store';
 
@@ -333,9 +333,10 @@ test('independent consumed timelines retain separate task units without duplicat
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('a second consumed task timeline is one timeline unit; a second read of the same timeline fails', () => {
+test('a consumed timeline earns no recorded credit; a second read of the same timeline fails', () => {
     const files = ['garda-agent-orchestrator/runtime/task-events/T-1-F1.jsonl', 'garda-agent-orchestrator/runtime/task-events/T-1.jsonl'];
-    const timelineKeys = Object.keys(RECORDED_TIMELINE_FILE_COST);
+    const timelineKeys = ['timeline_capture:file', 'timeline_payload_read:file', 'timeline_verify', 'timeline_parse',
+        'timeline_revalidate', 'timeline_revalidate:file'];
     const fixed: CounterBaseline = { schema: 1, provenance: 'unit', recordedWork: policy, routes: { [route]: Object.fromEntries(timelineKeys.map(key =>
         [key, { expected: 1, tolerance: 0, constantWithEvents: true }])) } };
     const run = (reads: Record<string, number>, taskFiles: string[]): WalkResult => {
@@ -350,7 +351,9 @@ test('a second consumed task timeline is one timeline unit; a second read of the
     };
     const timelineFindings = (result: WalkResult) => analyzeWalkMetrics([result], fixed, true).anomalies.filter(row => timelineKeys.includes(row.metric));
     assert.deepEqual(timelineFindings(run({ [files[0]]: 1 }, files.slice(0, 1))), []);
-    assert.deepEqual(timelineFindings(run({ [files[0]]: 1, [files[1]]: 1 }, files)), [], 'own and parent timeline once each');
+    // Timeline counters stay fixed route constants: a further distinct timeline is not self-credited.
+    const extra = timelineFindings(run({ [files[0]]: 1, [files[1]]: 1 }, files));
+    for (const key of timelineKeys) assert.ok(extra.some(row => row.metric === key), key + ': an extra timeline needs a measured constant');
     assert.ok(timelineFindings(run({ [files[0]]: 2 }, files.slice(0, 1))).some(row => row.metric === 'timeline_verify'), 'same timeline twice');
     const repeated = timelineFindings(run({ [files[0]]: 1, [files[1]]: 2 }, files));
     for (const key of timelineKeys) assert.ok(repeated.some(row => row.metric === key), key + ': parent timeline read twice must fail');
