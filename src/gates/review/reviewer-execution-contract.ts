@@ -10,7 +10,8 @@ export {
  * so a missing output file is not a failed review.
  */
 export const REVIEWER_RETURNED_OUTPUT_SAVE_NOTE = 'The reviewer needs no write access: if it returned its review JSON '
-    + 'without writing ReviewOutputPath, save that exact JSON to ReviewOutputPath yourself, then record it; '
+    + 'without writing ReviewOutputPath, save that exact JSON to ReviewOutputPath yourself, or pipe it to the printed '
+    + 'record command when no ReviewOutputPath is given, then record it; '
     + 'do not relaunch the reviewer for a missing output file.';
 
 export function buildReviewerTerminalContractLines(): string[] {

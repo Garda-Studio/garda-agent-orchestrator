@@ -69,12 +69,15 @@ const scenarios: WalkScenario[] = [
         }
     },
     {
-        // OP-065: after a test fix restart keeps the code PASS, the repeated test reviewer fails to launch. The
-        // evidence-only restart of 'test' keeps code again, and the navigator must accept it and finish.
+        // OP-065: a test fix restart keeps the code PASS. The trust-boundary checklist goes stale with the restart, so the
+        // restart prepares no context and the code receipt is reused after it, under its decision. The repeated test
+        // reviewer then fails to launch; the evidence-only restart of 'test' keeps that reused code receipt as it is,
+        // and the navigator must accept it after build-review-context and finish.
         id: 'coverage-kept-review-after-failed-launch',
-        edits: [{ path: 'src/app.ts', append: '// kept review\n' }, { path: 'tests/app.test.ts', append: '// kept review\n' }],
+        edits: [{ path: 'src/auth/session.ts', append: 'export const session = "s";\n' }, { path: 'tests/app.test.ts', append: '// kept review\n' }],
         failures: { test: 1 }, fix: [{ path: 'tests/app.test.ts', append: '// covers the reported case\n' }],
-        expectedReviews: { code: 1, test: 3 }, expectedModes: ['code:FULL', 'test:FULL', 'test:DELTA', 'test:FULL'],
+        expectedReviews: { code: 1, security: 1, test: 3 },
+        expectedModes: ['code:FULL', 'security:FULL', 'test:FULL', 'test:DELTA', 'test:FULL'],
         expectedGates: ['restart-review-cycle'],
         disturbanceReason: 'Provider fails the repeated test reviewer launch after a test fix kept the code review.',
         prepare: async (_root, steps, run) => {
