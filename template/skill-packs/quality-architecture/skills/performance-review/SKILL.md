@@ -79,7 +79,8 @@ Two writes in one transaction require order, or operations mutate the same lock-
 - Deduplicate findings that share one root cause. For every distinct finding include severity, file and line evidence and observed impact; never invent or pad findings to reach a count.
 - On remediation reviews, re-sweep the complete current assigned scope instead of checking only previously reported findings.
 - Validation Notes must name the files, behavior boundaries, tests, and checklist or rule categories actually reviewed.
-- Do not widen the assigned scope. This is a process-completeness requirement, not a guarantee that every latent defect will be discovered.
+- Ledger evidence records the inspection; it is not a sample. Read every changed hunk of every in-scope file before returning, and check each new or changed validation, parsing, normalization, schema or mapping rule both ways: it must reject invalid input and must not reject, rewrite or drop valid input.
+- Do not widen the assigned scope. Within it, report in this pass every defect the current scope already shows; do not leave any for a later review round.
 
 ## Evidence Boundaries
 

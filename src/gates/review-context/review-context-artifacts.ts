@@ -223,7 +223,7 @@ export function buildExhaustiveReviewContractLines(coverageContract?: ReviewCove
         '- On follow-up reviews, re-sweep the complete current assigned scope instead of checking only previously reported findings.',
         '- Validation Notes must name the files, behavior boundaries, tests, and checklist or rule categories actually reviewed.',
         '- Complete every generated coverage ledger obligation with concrete changed-file path:line evidence before returning findings. Generic full-scope assertions are not evidence.',
-        '- Ledger evidence records the inspection; it is not a sample. Read every changed hunk of every in-scope file before returning, and check each new or changed validation, parsing, normalization, type or mapping rule both ways: it must reject invalid input and must not reject, rewrite or drop valid input.',
+        '- Ledger evidence records the inspection; it is not a sample. Read every changed hunk of every in-scope file before returning, and check each new or changed validation, parsing, normalization, schema or mapping rule both ways: it must reject invalid input and must not reject, rewrite or drop valid input.',
         '- Give every active finding exactly one identifier such as `[F-001]`, and reference that identifier from every ledger obligation that exposed it.',
         '- The sole canonical `[garda:evidence-only:missing-focused-validation]` finding keeps its exact marker syntax and uses reserved ledger finding id `F-000`; do not add `[F-000]` to the finding text.',
         '- Do not widen the assigned scope. Within it, report in this pass every defect the current scope already shows; do not leave any for a later review round.'
