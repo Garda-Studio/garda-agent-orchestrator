@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { MergeWalkRecords } from '../synthetic/engine/walk-merge-records';
+import { compactWalkResult } from '../synthetic/engine/walk-merge-records';
 import { WalkRunStore } from '../synthetic/engine/walk-run-store';
 import { judgeWalk } from '../synthetic/engine/walk-verdict';
+import { retainWalkEvidence } from '../synthetic/engine/walk-report';
+import { platformCounterBaseline } from '../synthetic/engine/walk-platform-baselines';
 import { analyzeWalkMetrics, verdictResult, type CounterBaseline } from '../synthetic/engine/walk-metrics';
 import type { WalkResult } from '../synthetic/engine/navigator-walk';
 
@@ -14,7 +16,8 @@ test('bounded merge preserves the complete verdict including paired counters, gr
     try {
         const records: WalkResult[] = ['clean-pass', 'document-only', 'security-refactor-pass'].map((scenarioId, scenario) => ({
             scenarioId, outcome: 'done', detail: 'retained detail', reviews: [{ lane: 'code', mode: 'FULL' }],
-            reviewsByLane: { code: 1 }, events: [{ type: 'POLICY_APPLIED', details: { policy_sha256: 'a'.repeat(64) } }],
+            reviewsByLane: { code: 1 }, events: [{ type: 'POLICY_APPLIED', details: { policy_sha256: 'a'.repeat(64) } },
+                { type: 'PREFLIGHT_CLASSIFIED', details: { required_reviews: { code: true, test: false }, scope_sha256: 'b'.repeat(64) } }],
             steps: [0, 1, 2, 3].map(index => ({ index, gate: 'compile-gate', status: 'BLOCKED',
                 route: 'BLOCKED/compile-gate', counterState: scenario > 0 ? 'unit-unmeasured' : undefined,
                 routes: ['source:route'], navigatorMs: scenario === 1 ? 2000 : index === 3 ? 9000 : 10,
@@ -32,23 +35,38 @@ test('bounded merge preserves the complete verdict including paired counters, gr
                 effectResult: { gate: 'compile-gate', status: 'BLOCKED', route: 'BLOCKED/compile-gate', routes: [], reason: 'effect' } }))
         }));
         records[1].nativeBudget = { ...records[1], steps: records[1].steps.slice(1) };
-        const store = new WalkRunStore(root, 'unit'), payloads = new MergeWalkRecords();
+        records[2].trackedFiles = 12; // projectSize reads this record's complete route rows
+        const store = new WalkRunStore(root, 'unit'), baseline = platformCounterBaseline(path.resolve('.'));
         for (const result of records) store.save({ result, findings: [] });
-        const views = records.map(result => {
-            const sealed = store.readSealed(result.scenarioId)!;
-            return payloads.view(store, result.scenarioId, sealed.digest, sealed.record.result);
+        const digests = records.map(result => store.readSealed(result.scenarioId)!.digest);
+        // The merge reads each authenticated record once and keeps only its compact form and retained reductions.
+        const compact = records.map(result => {
+            const raw = verdictResult(store.readSealed(result.scenarioId)!.record.result), reduced = compactWalkResult(raw);
+            retainWalkEvidence(reduced, raw, baseline);
+            return reduced;
         });
         const ordinary = judgeWalk(records.map(verdictResult), [], 'full', true);
-        const bounded = judgeWalk(views, [], 'full', true, true);
+        const bounded = judgeWalk(compact, [], 'full', true, true);
         assert.deepEqual(bounded, ordinary);
+        // The same verdict as bounded judging of the complete authenticated records (the former lazy replay).
+        assert.deepEqual(bounded, judgeWalk(records.map(verdictResult), [], 'full', true, true));
         assert.ok(bounded.findings.length, 'bad counters must remain red');
-        assert.throws(() => judgeWalk([views[0], { ...records[1],
+        assert.throws(() => judgeWalk([compact[0], { ...records[1],
             nativeBudget: { ...records[1], scenarioId: records[0].scenarioId } }], [], 'full', true, true),
         /Duplicate metric scenario identity/u, 'a forged paired identity cannot split one growth cohort across inputs');
-        // A later change cannot be hidden by the replayable view or the single-record cache.
+        // Omitted payloads refuse to be read, and a reducer without retained evidence cannot judge a compact record.
+        assert.throws(() => compact[0].steps[0].output, /omits step[.]output/u);
+        assert.throws(() => compact[0].events[0].details.policy_sha256, /omits event[.]details[.]policy_sha256/u);
+        assert.deepEqual(compact[0].events[1].details.required_reviews, { code: true, test: false });
+        assert.throws(() => compact[0].events[1].details.scope_sha256, /omits event[.]details[.]scope_sha256/u);
+        const quiet = process.env.GITHUB_ACTIONS !== 'true' && process.env.GARDA_SYNTHETIC_WALK_QUIET === '1';
+        assert.throws(() => analyzeWalkMetrics([compact[0]], baseline, quiet).routes[0].counters, /omits route metrics[.]counters/u);
+        assert.throws(() => analyzeWalkMetrics([compactWalkResult(verdictResult(records[0]))], baseline, false), /omits measurement[.]work/u);
+        assert.throws(() => analyzeWalkMetrics([compact[0]], { ...baseline, provenance: 'another baseline' }, false), /another counter baseline/u);
+        // A later change to a sealed record changes its content digest, which the merge compares to the shard index.
         store.save({ result: { ...records[0], detail: 'tampered' }, findings: [] });
-        void views[1].steps;
-        assert.throws(() => views[0].steps, /Tampered scenario during merge/u);
+        assert.notEqual(store.readSealed(records[0].scenarioId)!.digest, digests[0]);
+        assert.equal(store.readSealed(records[1].scenarioId)!.digest, digests[1]);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

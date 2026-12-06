@@ -152,9 +152,9 @@ export class WalkRunStore {
 }
 
 /**
- * `results.json`: the ordered record identities and content digests, never a second copy of the records. Scenario
- * records already sit beside it in `scenarios/` with their own checksums; one copy of every result in a single JSON
- * text exceeds the engine's string limit on a full shard.
+ * `results.json`: the ordered record identities and content digests, never a second copy of the records. A walk's
+ * records sit beside it in `scenarios/` with their own checksums; a merged verdict's records stay in the shard
+ * artifacts (`walk.log` names them). One copy of every result in a single JSON text exceeds the engine's string limit.
  */
 export interface WalkResultIndex { schema: 2; records: Array<{ id: string; digest: string }>; findings: StandFinding[]; executionFindings?: StandFinding[] }
 export function walkResultIndex(store: WalkRunStore, ids: readonly string[], findings: StandFinding[], executionFindings?: StandFinding[]): WalkResultIndex {

@@ -103,6 +103,9 @@ for (const findings of [[], [finding]]) test('single and merged verdicts, findin
     const singleInput = { ...input, walk, checks: checks.map(check => check.id === 'walk' && walk.findings.length ? { ...check, status: 'FAIL' as const } : check) };
     const single = buildStandSummary({ ...singleInput, traceability: propertyTrace(properties, { ...singleInput, only: ids }) });
     const merged = mergeReferenceShards(path.join(root, 'inputs'), path.join(root, 'merged'), source);
+    // Merged evidence names walk.log (the shard artifacts holding the raw records) instead of a walk/scenarios/ copy.
+    const navigator = single.pillars.navigator_correctness;
+    navigator.details = navigator.details.map(file => file === 'walk/scenarios/' ? 'walk.log' : file);
     assert.deepEqual(merged.pillars, single.pillars);
     assert.deepEqual(merged.traceability, single.traceability);
     assert.deepEqual(merged.totals, single.totals);

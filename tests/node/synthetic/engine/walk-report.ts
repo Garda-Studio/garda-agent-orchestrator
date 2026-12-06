@@ -3,7 +3,7 @@ import type { WalkResult, WalkStep } from './navigator-walk';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { readRouteInventory, routeCoverage, type RouteCoverage, type UncoveredRoute } from './walk-routes';
-import { analyzeWalkMetrics, type RouteMetrics, type WalkAnomaly } from './walk-metrics';
+import { analyzeWalkMetrics, retainMetricEvidence, type CounterBaseline, type RouteMetrics, type WalkAnomaly } from './walk-metrics';
 import { renderReviewEconomy, summarizeReviewEconomy, type EconomySummary } from './walk-economy';
 import { stackReviewDifferences, stackReviewResults, stackReviewRotation } from './walk-stack-review-scenarios';
 import { platformCounterBaseline } from './walk-platform-baselines';
@@ -12,8 +12,12 @@ import { reviewStackCount } from './walk-plan';
 const EVENT_BUCKET_SIZE = 50;
 
 /** Observed paths only. A capture refusal must never be presented as live-summary calibration. */
-export function loadedCodePathReport(results: readonly WalkResult[]) {
-    return results.flatMap(coverage => [coverage, ...coverage.nativeBudget ? [coverage.nativeBudget] : []].map(result => {
+export function loadedCodePathReport(results: readonly WalkResult[]): ReturnType<typeof codePathRows> {
+    return results.flatMap(coverage => codePaths.get(coverage) ?? codePathRows(coverage));
+}
+const codePaths = new WeakMap<WalkResult, ReturnType<typeof codePathRows>>();
+function codePathRows(coverage: WalkResult) {
+    return [coverage, ...coverage.nativeBudget ? [coverage.nativeBudget] : []].map(result => {
         const steps = result.steps.filter(step => !step.reusedPrefix);
         const count = (key: string) => steps.filter(step => (step.measurement?.work[key] ?? 0) > 0).length;
         const unavailable = count('loaded_code_receipts_unavailable');
@@ -31,7 +35,7 @@ export function loadedCodePathReport(results: readonly WalkResult[]) {
                 .reduce((sum, [, count]) => sum + count, 0)),
             limitation: unavailable ? 'Native history fallback: no early-loader receipts. Route instrumentation transforms executable bytes; '
                 + 'preloading the issuer alone cannot certify this process. Needs a fresh uninstrumented native-loader process and separate route coverage.' : null };
-    }));
+    });
 }
 
 /** A paired trace never uses instrumented fallback counters to judge the live path. */
@@ -126,10 +130,22 @@ export function summarizeDisturbedAnomalies(anomalies: readonly WalkAnomaly[]): 
     return [...groups.values()].sort((a, b) => b.records - a.records || a.route.localeCompare(b.route) || a.metric.localeCompare(b.metric));
 }
 
+function reportQuiet(): boolean {
+    return process.env.GITHUB_ACTIONS !== 'true' && process.env.GARDA_SYNTHETIC_WALK_QUIET === '1';
+}
+
+/** Merge: the raw-measurement reducers of one authenticated record run once; `reduced` carries their results. */
+export function retainWalkEvidence(reduced: WalkResult, result: WalkResult, baseline: CounterBaseline): void {
+    codePaths.set(reduced, codePathRows(result));
+    const budget = result.nativeBudget ?? result;
+    // projectSize reads the complete quiet=false rows of a record with a project size.
+    retainMetricEvidence(result.nativeBudget ? reduced.nativeBudget! : reduced, budget, baseline, reportQuiet(), budget.trackedFiles !== undefined);
+}
+
 export function buildWalkReport(results: readonly WalkResult[], findings: StandFinding[], bounded = false): WalkReport {
     const root = path.resolve('.');
     const baseline = platformCounterBaseline(root);
-    const quiet = process.env.GITHUB_ACTIONS !== 'true' && process.env.GARDA_SYNTHETIC_WALK_QUIET === '1';
+    const quiet = reportQuiet();
     const budgetResults = budgetWalkResults(results);
     const disturbedResults = budgetResults.filter(result => result.sweep || result.disturbances?.length);
     const metrics = analyzeWalkMetrics(budgetResults.filter(result => !result.sweep && !result.disturbances?.length), baseline, quiet, bounded);

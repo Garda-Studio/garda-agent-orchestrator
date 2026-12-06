@@ -57,8 +57,9 @@ function probe(total: number): void {
 }
 
 if (process.env.GARDA_MERGE_MEMORY_PROBE) probe(Number(process.env.GARDA_MERGE_MEMORY_PROBE));
-else test('merge 128 sealed inputs well above a 128 MiB heap without accepting incomplete traces', () => {
-    // This child proves bounded memory, not coverage. V8 coverage retains execution
+else test('merge holds compact records only: 128 sealed inputs whose raw payloads exceed a 128 MiB heap, without accepting incomplete traces', () => {
+    // The merge holds every record in compact form (memory grows with the record count, not with raw payload size);
+    // this child proves raw payloads are not retained, not coverage. V8 coverage retains execution
     // data outside the merge's working set and distorts this resource experiment.
     const env = referenceProbeEnvironment({ NODE_TEST_CONTEXT: '', GARDA_MERGE_MEMORY_PROBE: '128' });
     const child = spawnSync(process.execPath, [`--max-old-space-size=${HEAP_LIMIT_MIB}`, __filename], {
