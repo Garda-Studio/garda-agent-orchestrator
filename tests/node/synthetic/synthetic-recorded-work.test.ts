@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import { inspectRecordedSkillInputs, recordedTaskWorkInput, validateRecordedWorkPolicy, recordedAllowance,
-    RECORDED_FILE_COST_BY_PLATFORM, LOADED_IDENTITY_WITNESS_COST } from './engine/walk-recorded-work';
+    RECORDED_FILE_COST_BY_PLATFORM, LOADED_IDENTITY_WITNESS_COST, RECORDED_TIMELINE_FILE_COST } from './engine/walk-recorded-work';
 import { assertRecordedBudgetMigration, calibrationCounterBaseline } from './engine/walk-counter-history';
 import { walkHash } from './engine/walk-run-store';
 
@@ -331,6 +331,37 @@ test('independent consumed timelines retain separate task units without duplicat
         assert.equal(refused.events, 3);
         assert.ok(refused.tasks!.find(task => task.file.endsWith('PARENT-2.jsonl'))!.error);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a second consumed task timeline is one timeline unit; a second read of the same timeline fails', () => {
+    const files = ['garda-agent-orchestrator/runtime/task-events/T-1-F1.jsonl', 'garda-agent-orchestrator/runtime/task-events/T-1.jsonl'];
+    const timelineKeys = Object.keys(RECORDED_TIMELINE_FILE_COST);
+    const fixed: CounterBaseline = { schema: 1, provenance: 'unit', recordedWork: policy, routes: { [route]: Object.fromEntries(timelineKeys.map(key =>
+        [key, { expected: 1, tolerance: 0, constantWithEvents: true }])) } };
+    const run = (reads: Record<string, number>, taskFiles: string[]): WalkResult => {
+        const work: Record<string, number> = { timeline_verify: 0, timeline_parse: 0, timeline_revalidate: 0 };
+        for (const [file, count] of Object.entries(reads)) {
+            for (const kind of ['timeline_capture:', 'timeline_payload_read:', 'timeline_revalidate:']) work[kind + '/tmp/garda-walk-unit/' + file] = count;
+            work.timeline_verify += count; work.timeline_parse += count; work.timeline_revalidate += count;
+        }
+        const recorded = { ...recordedWorkInput([], {}), taskFiles };
+        return { scenarioId: 'timeline-units', events: [], steps: [{ index: 0, taskEvents: 0, route, navigatorMs: 1,
+            recordedWorkInput: recorded, measurement: { work, io: {}, phases_ms: {} } }] } as unknown as WalkResult;
+    };
+    const timelineFindings = (result: WalkResult) => analyzeWalkMetrics([result], fixed, true).anomalies.filter(row => timelineKeys.includes(row.metric));
+    assert.deepEqual(timelineFindings(run({ [files[0]]: 1 }, files.slice(0, 1))), []);
+    assert.deepEqual(timelineFindings(run({ [files[0]]: 1, [files[1]]: 1 }, files)), [], 'own and parent timeline once each');
+    assert.ok(timelineFindings(run({ [files[0]]: 2 }, files.slice(0, 1))).some(row => row.metric === 'timeline_verify'), 'same timeline twice');
+    const repeated = timelineFindings(run({ [files[0]]: 1, [files[1]]: 2 }, files));
+    for (const key of timelineKeys) assert.ok(repeated.some(row => row.metric === key), key + ': parent timeline read twice must fail');
+    // Unused route slack cannot hide it: each timeline file is captured, read and revalidated once.
+    const slack: CounterBaseline = { ...fixed, routes: { [route]: Object.fromEntries(timelineKeys.map(key =>
+        [key, { expected: 5, tolerance: 0, constantWithEvents: true }])) } };
+    const rows = analyzeWalkMetrics([run({ [files[0]]: 1, [files[1]]: 2 }, files)], slack, true).anomalies;
+    assert.equal(rows.filter(row => timelineKeys.includes(row.metric)).length, 0);
+    for (const kind of ['timeline_capture', 'timeline_payload_read', 'timeline_revalidate'])
+        assert.ok(rows.some(row => row.metric.toLowerCase() === (kind + ':repeated:' + files[1]).toLowerCase()
+            && row.observed === 2 && row.limit === 1), kind);
 });
 
 test('historical calibration follows a checksummed accepted decision and preserves all unrelated ceilings', () => {

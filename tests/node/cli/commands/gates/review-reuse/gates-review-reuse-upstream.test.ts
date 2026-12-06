@@ -1108,6 +1108,17 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
         const repeatedAudit = buildTaskAuditSummary({ repoRoot, taskId });
         assert.equal(repeatedAudit.final_report_contract.status, 'NOT_READY');
         assert.deepEqual(repeatedAudit.review_coverage_summary?.pending_grouped_follow_up_lanes, ['code']);
+        // A DONE task audits the grouped lane with the completed-task validation inspection next-step uses.
+        const activeQueue = fs.readFileSync(queuePath, 'utf8');
+        const doneQueue = activeQueue.split('\n').map(line => line.startsWith(`| ${taskId} |`)
+            ? line.replace(/^(\| [^|]* \| )[^|]* \|/u, '$1🟩 DONE |') : line).join('\n');
+        assert.notEqual(doneQueue, activeQueue);
+        fs.writeFileSync(queuePath, doneQueue);
+        const doneAudit = buildTaskAuditSummary({ repoRoot, taskId });
+        assert.equal(doneAudit.final_report_contract.status, 'NOT_READY');
+        assert.deepEqual(doneAudit.review_coverage_summary?.pending_grouped_follow_up_lanes, ['code']);
+        assert.equal(doneAudit.review_coverage_summary?.status, repeatedAudit.review_coverage_summary?.status);
+        fs.writeFileSync(queuePath, activeQueue);
         const events = readTaskTimelineEvents(repoRoot, taskId);
         const publications = events.filter(event => event.event_type === 'REVIEW_FOLLOW_UP_CHILD_PUBLISHED');
         assert.equal(publications.length, 1);

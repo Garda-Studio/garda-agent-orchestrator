@@ -120,6 +120,15 @@ require every review. Timeline traversal remains
 event-proportional. No extra per-cycle constant is invented: a new cycle contributes its
 recorded contexts and distinct lineage artifacts.
 
+The fixed timeline counters (`timeline_capture:file`, `timeline_payload_read:file`,
+`timeline_verify`, `timeline_parse`, `timeline_revalidate`, `timeline_revalidate:file`) cost one
+each per verified task timeline snapshot (`task-timeline-read-snapshot.ts`). The route constant
+holds the invocation's own timeline. Each further distinct consumed task timeline file in the
+recorded task manifest (for example a follow-up child reading its parent's timeline) adds one
+unit. They stay fixed route counters: retirement, growth and migration rules do not change. A
+second capture, payload read or exit revalidation of the same timeline file in one invocation
+fails its own per-file ceiling of one, regardless of unused route allowance.
+
 ## Strictness and decisions
 
 Growth is judged on positive excess over the complete constant-plus-input allowance. Within
@@ -137,6 +146,16 @@ aggregate budget credit. A Git query permits its existing acquisition
 and exit freshness observation; a third identical query fails even below the route ceiling.
 ACL phase/subject acquisition limits remain in force. All original route process ceilings
 still apply, independently of these stricter duplicate checks.
+
+What this catches on every step: a second read or hash of the same recorded artifact or loaded
+file, a loaded file that the observer did not attribute (`loaded-code-file-identities`), a second
+derivation of one semantic unit, and a second read of the same timeline file. Each distinct input
+earns exactly one source-derived unit, so per-input work scales only with the inputs. What it does
+not catch on most steps: one extra read or hash of a new file that no recorded input names, or a
+small per-call increase in work. Route constants are the earlier absolute per-route
+maxima and are not fitted again, so most steps keep headroom below them (on the Linux records of
+run 47566189404 the median per-route payload-read headroom is about 100); such a read fails only
+where a step reaches its route constant. An attributed new loaded file earns its own unit by design.
 
 The unit controls cover five and nine lanes, repeated reviews across twelve cycles, every
 relative counter at its boundary plus one operation, one closed review derived twice, one

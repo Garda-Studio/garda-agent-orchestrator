@@ -62,6 +62,15 @@ export const RECORDED_ARTIFACT_ADMISSION_COST: Readonly<Record<string, number>> 
 });
 export const RECORDED_COUNTERS = new Set([...Object.keys(RECORDED_FILE_COST), ...Object.keys(RECORDED_DIRECTORY_COST),
     ...Object.keys(RECORDED_ARTIFACT_ADMISSION_COST)]);
+// One verified task timeline snapshot (task-timeline-read-snapshot.ts, task-events-helpers.ts):
+// capture, payload read, verify, parse and exit revalidation, once per timeline file. The route
+// constant holds the invocation's own timeline; each further distinct consumed task timeline
+// (a child reading its parent) is one more unit. These stay fixed route counters: no retirement,
+// growth or migration rule changes. repeatedRecordedWork fails a second read of the same file.
+export const RECORDED_TIMELINE_FILE_COST: Readonly<Record<string, number>> = Object.freeze({
+    'timeline_capture:file': 1, 'timeline_payload_read:file': 1, timeline_verify: 1, timeline_parse: 1,
+    timeline_revalidate: 1, 'timeline_revalidate:file': 1
+});
 
 function spelling(file: string): string { return file.replace(/\\/gu, '/'); }
 function relative(file: string): string {
@@ -214,6 +223,7 @@ export function recordedAllowance(input: RecordedWorkInput, key: string, policy:
         + (policy.loadedCode && key === 'payload_reads' ? input.loadedLoaderFiles?.length ?? 0 : 0)
         + (RECORDED_ARTIFACT_ADMISSION_COST[key] ?? 0) * input.artifacts.length
         + (LOADED_IDENTITY_WITNESS_COST[key] ?? 0) * identityChecks
+        + (RECORDED_TIMELINE_FILE_COST[key] ?? 0) * Math.max(0, (input.taskFiles?.length ?? 0) - 1)
         + (RECORDED_DIRECTORY_COST[key] ?? 0) * new Set([...input.directories, ...policy.loadedCode ? input.loadedDirectories : []]).size;
 }
 
@@ -236,6 +246,10 @@ export function repeatedRecordedWork(input: RecordedWorkInput, work: Record<stri
         // Route process ceilings still apply independently, without any credit.
         if (/^process:[^:]+:git:/u.test(key) && count > 2)
             failures.push({ metric: key + ':repeated', observed: count, limit: 2 });
+        // One verified snapshot captures, reads and revalidates each timeline file once per
+        // invocation, whatever unit or route slack remains.
+        const timeline = /^(timeline_capture|timeline_payload_read|timeline_revalidate):/u.exec(key);
+        if (timeline && count > 1) failures.push({ metric: timeline[1] + ':repeated:' + relative(key.slice(timeline[0].length)), observed: count, limit: 1 });
         if (!/^(?:file_hash|payload_read):/u.test(key)) continue;
         const separator = key.indexOf(':'), file = relative(key.slice(separator + 1));
         if (!files.has(file)) continue;

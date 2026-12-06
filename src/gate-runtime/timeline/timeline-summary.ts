@@ -14,7 +14,7 @@ import { detectCodeChanged } from '../../core/preflight-code-change';
 import { loadFullSuiteValidationConfig } from '../../core/full-suite-validation-config';
 import { parseTaskIdJsonlFileName, RESERVED_TASK_EVENT_TIMELINE_NAMES } from '../../core/task-ids';
 import { resolveGardaCliPrefix } from '../../core/garda-cli-prefix';
-import { readInvocationTextFile } from '../../core/invocation-file-observation';
+import { readInvocationFileContent } from '../../core/invocation-file-observation';
 const SUMMARY_VERSION = 2;
 const SUMMARY_FILE_NAME = '.timeline-summary.json';
 const SUMMARY_LOCK_FILE_NAME = '.timeline-summary.lock';
@@ -597,8 +597,12 @@ function detectCodeChangedFromPreflight(bundlePath: string, taskId: string): boo
             return cached.code_changed;
         }
         // Inside an observed invocation this reuses the preflight bytes already captured for the call.
-        const parsed = JSON.parse(readInvocationTextFile(preflightPath)) as Record<string, unknown>;
-        const code_changed = detectCodeChanged(parsed, bundlePath);
+        const observed = readInvocationFileContent(preflightPath);
+        const bytes = observed ? observed.copyBytes() : fs.readFileSync(preflightPath);
+        const code_changed = detectCodeChanged(JSON.parse(bytes.toString('utf8')) as Record<string, unknown>, bundlePath);
+        // Cache only a result whose bytes carry the size/mtime that key the entry.
+        if (observed && (Number(observed.identity.size) !== file_size_bytes
+            || Math.floor(Number(observed.identity.mtimeMs)) !== file_mtime_ms)) return code_changed;
         preflightCodeChangedCache.set(preflightPath, {
             file_size_bytes,
             file_mtime_ms,

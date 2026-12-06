@@ -21,6 +21,8 @@ import {
     type TimelineSummaryEntry
 } from '../../../src/gate-runtime/timeline/timeline-summary';
 import { acquireFilesystemLock, releaseFilesystemLock } from '../../../src/gate-runtime/timeline/task-events-locking';
+import { withInvocationReadObservation } from '../../../src/core/invocation-read-observation';
+import { readInvocationFileContent } from '../../../src/core/invocation-file-observation';
 import { buildEventIntegrityHash } from '../../../src/gate-runtime/timeline/task-events';
 
 function createTempDir(): string {
@@ -954,6 +956,21 @@ describe('gate-runtime/timeline-summary', () => {
             assert.equal(result.evidence[0].completeness_status, 'COMPLETE');
             assert.equal(result.evidence[0].code_changed, false);
             assert.equal(result.warnings.length, 0);
+        });
+
+        it('never caches code_changed from observed preflight bytes under a replaced file stat', () => {
+            const bundlePath = tempDir;
+            writeTimeline(tempDir, 'T-001', ALL_MANDATORY_NON_CODE);
+            writeDocsOnlyPreflight(tempDir, 'T-001');
+            const preflightPath = path.join(tempDir, 'runtime', 'reviews', 'T-001-preflight.json');
+            assert.throws(() => withInvocationReadObservation(() => {
+                assert.ok(readInvocationFileContent(preflightPath));
+                writePreflight(tempDir, 'T-001', 5); // replaced mid-call: new size, code changed
+                // The call keeps its observed docs-only bytes and the invocation refuses at exit.
+                assert.equal(collectTimelineSummaryForDoctor(bundlePath).evidence[0].code_changed, false);
+            }), /Invocation file observation changed/u);
+            assert.equal(collectTimelineSummaryForDoctor(bundlePath).evidence[0].code_changed, true,
+                'The replaced preflight is evaluated, not a result cached from the earlier bytes');
         });
     });
 
