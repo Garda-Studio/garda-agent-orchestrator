@@ -138,8 +138,8 @@ function reportQuiet(): boolean {
 export function retainWalkEvidence(reduced: WalkResult, result: WalkResult, baseline: CounterBaseline): void {
     codePaths.set(reduced, codePathRows(result));
     const budget = result.nativeBudget ?? result;
-    retainMetricEvidence(result.nativeBudget ? reduced.nativeBudget! : reduced, budget, baseline,
-        [...new Set([reportQuiet(), ...budget.trackedFiles === undefined ? [] : [false]])]);
+    // projectSize reads the complete quiet=false rows of a record with a project size.
+    retainMetricEvidence(result.nativeBudget ? reduced.nativeBudget! : reduced, budget, baseline, reportQuiet(), budget.trackedFiles !== undefined);
 }
 
 export function buildWalkReport(results: readonly WalkResult[], findings: StandFinding[], bounded = false): WalkReport {

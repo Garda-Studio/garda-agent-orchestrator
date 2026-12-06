@@ -173,7 +173,9 @@ export function mergeReferenceShards(inputs: string, output: string, source: unk
     const input: SummaryInput = { ...ownerInput!, shard: undefined, final: true, partial: !!identity.only, ci: identity.ci,
         checks, walk, baselineProblems: [...baselineProblems], traceProblems: [...traceProblems] };
     input.traceability = propertyTrace(properties, { ...input, only: plan.only ?? undefined });
-    const summary = buildStandSummary(input);
+    const summary = buildStandSummary(input), navigator = summary.pillars.navigator_correctness;
+    // The raw records stay in each shard's artifact, which walk.log names; the verdict has no walk/scenarios/ copy.
+    navigator.details = navigator.details.map(file => file === 'walk/scenarios/' ? 'walk.log' : file);
     progress('judged in ' + Math.round((Date.now() - started) / 1000) + ' s; writing the verdict');
     fs.mkdirSync(path.join(output, 'walk'), { recursive: true });
     atomicWalkJson(path.join(output, 'walk/navigator-walk.json'), walk);

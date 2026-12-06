@@ -5,6 +5,7 @@ import { observeStandOracle } from './stand-check-observation';
 import { rootChainProbes, type RootChainProbe } from './walk-root-chain';
 import { createHash } from 'node:crypto';
 import { RECORDED_COUNTERS, recordedAllowance, repeatedRecordedWork, stepRecordedWork, type RecordedWorkPolicy } from './walk-recorded-work';
+import { omit } from './walk-merge-records';
 
 export interface CounterBudget { expected: number; tolerance: number; constantWithEvents: boolean; growthTolerance?: number }
 export interface CounterBaseline {
@@ -452,10 +453,19 @@ function retainedMetrics(result: WalkResult, baseline: CounterBaseline): Retaine
  * and `reduced` (the record without those measurements) carries their exact results; a later reducer call with the
  * same baseline returns them. Any other analysis of `reduced` reads its omitted fields and fails.
  */
-export function retainMetricEvidence(reduced: WalkResult, result: WalkResult, baseline: CounterBaseline, quiet: readonly boolean[]): void {
-    retained.set(reduced, { baseline: baselineText(baseline), samples: metricSamples(result),
-        analyses: new Map(quiet.map(value => [value, routeMetrics([result], baseline, value)])) });
+export function retainMetricEvidence(reduced: WalkResult, result: WalkResult, baseline: CounterBaseline, quiet: boolean, complete: boolean): void {
+    const analyses = new Map<boolean, ReturnType<typeof analyzeWalkMetrics>>();
+    // `complete`: a caller reads this record's whole route rows (project size, quiet false). Bounded judging reads only
+    // each row's growth and evidence cohorts and recomputes distributions from the samples, so they refuse to be read.
+    if (complete) analyses.set(false, routeMetrics([result], baseline, false));
+    if (!analyses.has(quiet)) {
+        const analysis = routeMetrics([result], baseline, quiet);
+        analyses.set(quiet, { anomalies: analysis.anomalies, routes: analysis.routes.map(row => omit({ route: row.route,
+            growthByScenario: row.growthByScenario, evidenceCohorts: row.evidenceCohorts } as RouteMetrics, row, BOUNDED_ROW_DISTRIBUTIONS, 'route metrics')) });
+    }
+    retained.set(reduced, { baseline: baselineText(baseline), samples: metricSamples(result), analyses });
 }
+const BOUNDED_ROW_DISTRIBUTIONS = ['calls', 'events', 'wall_ms', 'core_ms', 'outside_core_ms', 'phases', 'counters'];
 
 /** The existing reducer judges complete proof identities one scenario at a time.
  * Only numeric observations and the resulting report rows survive that scenario.

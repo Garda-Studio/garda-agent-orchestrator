@@ -16,7 +16,8 @@ test('bounded merge preserves the complete verdict including paired counters, gr
     try {
         const records: WalkResult[] = ['clean-pass', 'document-only', 'security-refactor-pass'].map((scenarioId, scenario) => ({
             scenarioId, outcome: 'done', detail: 'retained detail', reviews: [{ lane: 'code', mode: 'FULL' }],
-            reviewsByLane: { code: 1 }, events: [{ type: 'POLICY_APPLIED', details: { policy_sha256: 'a'.repeat(64) } }],
+            reviewsByLane: { code: 1 }, events: [{ type: 'POLICY_APPLIED', details: { policy_sha256: 'a'.repeat(64) } },
+                { type: 'PREFLIGHT_CLASSIFIED', details: { required_reviews: { code: true, test: false }, scope_sha256: 'b'.repeat(64) } }],
             steps: [0, 1, 2, 3].map(index => ({ index, gate: 'compile-gate', status: 'BLOCKED',
                 route: 'BLOCKED/compile-gate', counterState: scenario > 0 ? 'unit-unmeasured' : undefined,
                 routes: ['source:route'], navigatorMs: scenario === 1 ? 2000 : index === 3 ? 9000 : 10,
@@ -34,6 +35,7 @@ test('bounded merge preserves the complete verdict including paired counters, gr
                 effectResult: { gate: 'compile-gate', status: 'BLOCKED', route: 'BLOCKED/compile-gate', routes: [], reason: 'effect' } }))
         }));
         records[1].nativeBudget = { ...records[1], steps: records[1].steps.slice(1) };
+        records[2].trackedFiles = 12; // projectSize reads this record's complete route rows
         const store = new WalkRunStore(root, 'unit'), baseline = platformCounterBaseline(path.resolve('.'));
         for (const result of records) store.save({ result, findings: [] });
         const digests = records.map(result => store.readSealed(result.scenarioId)!.digest);
@@ -54,6 +56,11 @@ test('bounded merge preserves the complete verdict including paired counters, gr
         /Duplicate metric scenario identity/u, 'a forged paired identity cannot split one growth cohort across inputs');
         // Omitted payloads refuse to be read, and a reducer without retained evidence cannot judge a compact record.
         assert.throws(() => compact[0].steps[0].output, /omits step[.]output/u);
+        assert.throws(() => compact[0].events[0].details.policy_sha256, /omits event[.]details[.]policy_sha256/u);
+        assert.deepEqual(compact[0].events[1].details.required_reviews, { code: true, test: false });
+        assert.throws(() => compact[0].events[1].details.scope_sha256, /omits event[.]details[.]scope_sha256/u);
+        const quiet = process.env.GITHUB_ACTIONS !== 'true' && process.env.GARDA_SYNTHETIC_WALK_QUIET === '1';
+        assert.throws(() => analyzeWalkMetrics([compact[0]], baseline, quiet).routes[0].counters, /omits route metrics[.]counters/u);
         assert.throws(() => analyzeWalkMetrics([compactWalkResult(verdictResult(records[0]))], baseline, false), /omits measurement[.]work/u);
         assert.throws(() => analyzeWalkMetrics([compact[0]], { ...baseline, provenance: 'another baseline' }, false), /another counter baseline/u);
         // A later change to a sealed record changes its content digest, which the merge compares to the shard index.

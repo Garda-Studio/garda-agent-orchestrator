@@ -217,8 +217,9 @@ jobs:
       - name: Merge complete evidence and return verdict
         if: ${{ !cancelled() && inputs.suite != 'review-matrix' }}
         env:
-          # Keep the existing CI ceiling. Raw scenarios and their proof identities are now reduced one at a time;
-          # the 64/128-input regression runs under a separate 128 MiB heap limit.
+          # Keep the existing CI ceiling. Each raw scenario is read and reduced once; merge holds the union as compact
+          # records (about 0.45 MB per full-level record, about 3.5 GB estimated for a complete sweep). The 128-input
+          # regression (128 MiB heap) proves raw payloads are not retained.
           NODE_OPTIONS: --max-old-space-size=6144
         run: |
           mkdir -p "$RUNNER_TEMP/reference-inputs"
