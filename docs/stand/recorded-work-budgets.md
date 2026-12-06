@@ -65,6 +65,19 @@ For the ordinary Windows regular-file path with complete bigint identity:
 | Distinct recorded artifact or loaded file | 1 | 1 | 2 | 6 | 1 | 3 | 0 |
 | Distinct ancestor directory | 0 | 0 | 0 | 4 | 0 | 0 | 2 |
 
+On POSIX (Linux/macOS) `canonicalFilePathSync` is the JS `realpathSync`, so the three canonical file
+realpaths move to the ordinary realpath counter; every other unit is identical:
+
+| POSIX unit | Hash | Payload read | fstat | lstat | stat | native realpath | ordinary realpath |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Distinct recorded artifact or loaded file | 1 | 1 | 2 | 6 | 1 | 0 | 3 |
+| Distinct ancestor directory | 0 | 0 | 0 | 4 | 0 | 0 | 2 |
+| Loaded file, fallback identity (before/after `identity()`) | 0 | 0 | 0 | 2 | 0 | 2 | 0 |
+
+POSIX has no observed-identity shortcut in `captureLoadedCodeClosure`, so every loaded file takes the
+fallback row (a retained Windows witness is one lstat/native-realpath pair). The cost is per distinct
+loaded file of the current call; it does not grow with history.
+
 Recorded artifacts additionally allow one canonical-path admission and one regular-file
 predicate. `isSafeCanonicalArtifactPath` in `task-audit-summary-review-common.ts` uses two
 presence queries and two native realpaths; `fileExists` in `next-step-review-artifact-readers.ts`
@@ -88,8 +101,10 @@ lstats and a canonical realpath. A file's path is checked initially, after readi
 invocation exit. An ancestor is checked initially and at exit. `src/core/file-stat.ts` supplies
 the native canonical realpath on Windows. This is an operation count, not a regression on
 product output. Symlink handling and incomplete-device-ID reconstruction receive no guessed
-credit. POSIX canonicalization must use its own realpath counter; this Windows candidate is
-not native Linux/macOS calibration.
+credit. POSIX canonicalization uses its own realpath counter (the POSIX table above). The Linux
+entry of `walk-counter-platforms.json` adopts this model through its own `counter-platforms`
+decision, judged on native Linux records; its ordinary route constants remain its own Linux
+measurement, never the Windows values. macOS has no measured entry.
 
 Review-context contract and persisted execution-authority derivations allow one reduction
 per recorded review/context (`max(REVIEW_RECORDED, REVIEW_PHASE_STARTED)`); authoritative scope
@@ -104,6 +119,14 @@ reassessment only; they cannot prove absence of same-unit duplication. Functiona
 require every review. Timeline traversal remains
 event-proportional. No extra per-cycle constant is invented: a new cycle contributes its
 recorded contexts and distinct lineage artifacts.
+
+The fixed timeline counters (`timeline_capture:file`, `timeline_payload_read:file`,
+`timeline_verify`, `timeline_parse`, `timeline_revalidate`, `timeline_revalidate:file`) cost one
+each per verified task timeline snapshot (`task-timeline-read-snapshot.ts`). They stay fixed
+measured route/state constants with no recorded-input credit, because the timeline files are
+the product's own captures. Child-tree state constants already contain the parent timeline.
+A second capture, payload read or exit revalidation of the same timeline file in one invocation
+fails its own per-file ceiling of one, regardless of unused route allowance.
 
 ## Strictness and decisions
 
@@ -122,6 +145,16 @@ aggregate budget credit. A Git query permits its existing acquisition
 and exit freshness observation; a third identical query fails even below the route ceiling.
 ACL phase/subject acquisition limits remain in force. All original route process ceilings
 still apply, independently of these stricter duplicate checks.
+
+What this catches on every step: a second read or hash of the same recorded artifact or loaded
+file, a loaded file that the observer did not attribute (`loaded-code-file-identities`), a second
+derivation of one semantic unit, and a second read of the same timeline file. Each distinct input
+earns exactly one source-derived unit, so per-input work scales only with the inputs. What it does
+not catch on most steps: one extra read or hash of a new file that no recorded input names, or a
+small per-call increase in work. Route constants are the earlier absolute per-route
+maxima and are not fitted again, so most steps keep headroom below them (on the Linux records of
+run 47566189404 the median per-route payload-read headroom is about 100); such a read fails only
+where a step reaches its route constant. An attributed new loaded file earns its own unit by design.
 
 The unit controls cover five and nine lanes, repeated reviews across twelve cycles, every
 relative counter at its boundary plus one operation, one closed review derived twice, one

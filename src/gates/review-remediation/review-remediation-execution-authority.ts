@@ -343,8 +343,12 @@ function derivePreservedDeltaReviewExecutionAuthority(
         const originTree = String(receipt.reused_existing_review === true
             ? receipt.reused_from_review_tree_state_sha256 : receipt.review_tree_state_sha256);
         if (!resolveFixPreservedTreeStateSha256s({ ...preserving, reviewType: options.reviewType }).includes(originTree)) return refuse('preserved_tree');
-        const origin = derivePersistedRemediationReviewExecutionAuthority({ ...options,
-            preflightSha256: execution.preflight_sha256, fullReviewScope: execution.full_review_scope }, { result: inspection, events });
+        const { preservingAuthority: _preserving, ...persisted } = options;
+        const originOptions = { ...persisted, preflightSha256: execution.preflight_sha256, fullReviewScope: execution.full_review_scope };
+        // The origin authority is its own memoized input; reuse the caller's verified snapshot instead of nesting its derivation.
+        const origin = verified && 'sha256' in verified && isInvocationReadObservationActive()
+            ? memoizedPersistedAuthority(originOptions, verified as InvocationVerifiedTaskEventTimeline)
+            : derivePersistedRemediationReviewExecutionAuthority(originOptions, { result: inspection, events });
         if (!origin || getReviewRemediationReviewContractViolations(execution, origin).length) return refuse('origin_authority');
         return { ...origin, preserved_current_scope: {
             current_preflight_sha256: options.preflightSha256,
@@ -564,6 +568,17 @@ export function resolvePersistedRemediationReviewExecutionAuthority(
     const timelinePath = path.join(path.dirname(options.reviewsRoot), 'task-events', `${options.taskId}.jsonl`);
     const verified = readInvocationVerifiedTaskEventTimeline(timelinePath, options.taskId);
     if (!verified) return derivePersistedRemediationReviewExecutionAuthority(options);
+    return memoizedPersistedAuthority(options, verified, key.text);
+}
+
+function memoizedPersistedAuthority(
+    options: PersistedRemediationReviewExecutionAuthorityOptions,
+    verified: InvocationVerifiedTaskEventTimeline,
+    keyText?: string
+): ReviewRemediationReviewContractValidationAuthority | null {
+    const key = keyText === undefined ? describeProcessInputs(options) : { opaque: false, text: keyText };
+    if (key.opaque) return derivePersistedRemediationReviewExecutionAuthority(options, verified);
+    const timelinePath = path.join(path.dirname(options.reviewsRoot), 'task-events', `${options.taskId}.jsonl`);
     // Authenticated appends replace the snapshot digest, so they never reuse an old authority result.
     const memoKey = JSON.stringify([path.resolve(timelinePath), verified.sha256, key.text]);
     const retained = memoizeInvocationRead(AUTHORITY_OBSERVATIONS, memoKey, () => cloneFrozenJson(
@@ -606,7 +621,7 @@ function derivePersistedRemediationReviewExecutionAuthority(
                 reviewsRoot: options.reviewsRoot });
             if (!restart) return null;
             const preservingAuthority = buildAuthority(options, restart.decision, restart.classification);
-            const preserved = derivePreservedDeltaReviewExecutionAuthority({ ...options, preservingAuthority }, { result: inspection, events });
+            const preserved = derivePreservedDeltaReviewExecutionAuthority({ ...options, preservingAuthority }, verified ?? { result: inspection, events });
             return preserved;
         }
         return null;

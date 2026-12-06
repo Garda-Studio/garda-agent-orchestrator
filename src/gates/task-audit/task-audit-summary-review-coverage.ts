@@ -380,7 +380,7 @@ export function buildReviewCoverageAuditSummary(options: {
                 if (options.completionPassed && findingsDisposition.valid && preflight
                     && (findingsDisposition.artifact?.summary.follow_up_pending_count || previouslyBound)) {
                     const state = readReviewArtifactState(options.reviewsRoot, options.taskId, reviewType,
-                        preflightPath, preflightSha256, preflight, repoRoot);
+                        preflightPath, preflightSha256, preflight, repoRoot, undefined, inspection);
                     if (state.reviewFollowUpMaterializationMode === 'grouped_by_parent'
                         && (!state.reviewFindingsFollowUpSatisfied || !hasNativePublication(reviewType)
                             || !validateReviewFindingsDispositionEvidence(evidenceOptions).valid)) {
