@@ -496,10 +496,19 @@ function writeCurrentReviewCycleValidationSource(repoRoot: string): void {
 async function prepareCurrentReviewCycleValidation(
     repoRoot: string,
     taskId: string,
-    preflightPath: string
+    preflightPath: string,
+    /** Keep the restart's preflight and compile: refresh only the checklist evidence, as an agent does after a restart. */
+    options: { keepPreflightAndCompile?: boolean } = {}
 ): Promise<void> {
     writeCurrentReviewCycleValidationSource(repoRoot);
     const preflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>;
+    if (!options.keepPreflightAndCompile) bindCurrentReviewCycleFixturePreflight(repoRoot, taskId, preflightPath, preflight);
+    await recordCurrentReviewCycleValidation(repoRoot, taskId, preflightPath, preflight);
+}
+
+function bindCurrentReviewCycleFixturePreflight(
+    repoRoot: string, taskId: string, preflightPath: string, preflight: Record<string, unknown>
+): void {
     const files = preflight.changed_files as string[];
     const source = String(preflight.detection_source);
     const snapshot = getWorkspaceSnapshot(repoRoot, source, true, files);
@@ -518,6 +527,11 @@ async function prepareCurrentReviewCycleValidation(
             effective_review_snapshot: preflight.effective_review_snapshot
         });
     writeCompilePassEvidence(repoRoot, taskId, preflightPath);
+}
+
+async function recordCurrentReviewCycleValidation(
+    repoRoot: string, taskId: string, preflightPath: string, preflight: Record<string, unknown>
+): Promise<void> {
     const testContext = process.env.NODE_TEST_CONTEXT;
     let execution: Awaited<ReturnType<typeof runIntermediateCommandCommand>>;
     try {
