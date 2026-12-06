@@ -14,6 +14,7 @@ import { detectCodeChanged } from '../../core/preflight-code-change';
 import { loadFullSuiteValidationConfig } from '../../core/full-suite-validation-config';
 import { parseTaskIdJsonlFileName, RESERVED_TASK_EVENT_TIMELINE_NAMES } from '../../core/task-ids';
 import { resolveGardaCliPrefix } from '../../core/garda-cli-prefix';
+import { readInvocationTextFile } from '../../core/invocation-file-observation';
 const SUMMARY_VERSION = 2;
 const SUMMARY_FILE_NAME = '.timeline-summary.json';
 const SUMMARY_LOCK_FILE_NAME = '.timeline-summary.lock';
@@ -595,7 +596,8 @@ function detectCodeChangedFromPreflight(bundlePath: string, taskId: string): boo
         if (cached && cached.file_size_bytes === file_size_bytes && cached.file_mtime_ms === file_mtime_ms) {
             return cached.code_changed;
         }
-        const parsed = JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>;
+        // Inside an observed invocation this reuses the preflight bytes already captured for the call.
+        const parsed = JSON.parse(readInvocationTextFile(preflightPath)) as Record<string, unknown>;
         const code_changed = detectCodeChanged(parsed, bundlePath);
         preflightCodeChangedCache.set(preflightPath, {
             file_size_bytes,

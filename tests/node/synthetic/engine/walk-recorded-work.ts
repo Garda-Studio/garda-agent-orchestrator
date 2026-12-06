@@ -29,12 +29,22 @@ export interface RecordedWorkInput {
 // captureContent: one hash/read, two descriptor stats, one final path stat.
 // capturePath: two lstats and one canonical realpath, at initial capture, after
 // content capture and at invocation exit. Ancestors have initial/final capture.
-// Windows regular files with complete bigint identities take this path; unusual
+// Regular files with complete bigint identities take this path; unusual
 // identities/symlinks get no guessed extra allowance (see the model document).
-export const RECORDED_FILE_COST: Readonly<Record<string, number>> = Object.freeze({
-    'file_hash:file': 1, payload_reads: 1, 'file_probes:fstatSync': 2,
-    'file_probes:lstatSync': 6, 'file_probes:statSync': 1,
-    [process.platform === 'win32' ? 'file_probes:realpathSync.native' : 'file_probes:realpathSync']: 3
+// The canonical file realpath (file-stat.ts canonicalFilePathSync) is the native
+// call on Windows and the JS realpathSync on POSIX; every other unit is shared.
+export const RECORDED_FILE_COST_BY_PLATFORM: Readonly<Record<'win32' | 'posix', Readonly<Record<string, number>>>> = Object.freeze({
+    win32: Object.freeze({ 'file_hash:file': 1, payload_reads: 1, 'file_probes:fstatSync': 2,
+        'file_probes:lstatSync': 6, 'file_probes:statSync': 1, 'file_probes:realpathSync.native': 3 }),
+    posix: Object.freeze({ 'file_hash:file': 1, payload_reads: 1, 'file_probes:fstatSync': 2,
+        'file_probes:lstatSync': 6, 'file_probes:statSync': 1, 'file_probes:realpathSync': 3 })
+});
+export const RECORDED_FILE_COST = RECORDED_FILE_COST_BY_PLATFORM[process.platform === 'win32' ? 'win32' : 'posix'];
+// loaded-code-identity.ts identity(): one lstat and one realpathSync.native on
+// every platform. A retained Windows observation adds one witness; the fallback
+// (the only POSIX path: no observed-identity shortcut) adds before/after witnesses.
+export const LOADED_IDENTITY_WITNESS_COST: Readonly<Record<string, number>> = Object.freeze({
+    'file_probes:lstatSync': 1, 'file_probes:realpathSync.native': 1
 });
 export const RECORDED_DIRECTORY_COST: Readonly<Record<string, number>> = Object.freeze({
     'file_probes:lstatSync': 4, 'file_probes:realpathSync': 2
@@ -203,7 +213,7 @@ export function recordedAllowance(input: RecordedWorkInput, key: string, policy:
     return (RECORDED_FILE_COST[key] ?? 0) * files
         + (policy.loadedCode && key === 'payload_reads' ? input.loadedLoaderFiles?.length ?? 0 : 0)
         + (RECORDED_ARTIFACT_ADMISSION_COST[key] ?? 0) * input.artifacts.length
-        + (key === 'file_probes:lstatSync' || key === 'file_probes:realpathSync.native' ? identityChecks : 0)
+        + (LOADED_IDENTITY_WITNESS_COST[key] ?? 0) * identityChecks
         + (RECORDED_DIRECTORY_COST[key] ?? 0) * new Set([...input.directories, ...policy.loadedCode ? input.loadedDirectories : []]).size;
 }
 

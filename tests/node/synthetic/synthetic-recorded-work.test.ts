@@ -7,7 +7,8 @@ import { inspectWalkTimelineInput } from './engine/navigator-walk';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
-import { inspectRecordedSkillInputs, recordedTaskWorkInput, validateRecordedWorkPolicy } from './engine/walk-recorded-work';
+import { inspectRecordedSkillInputs, recordedTaskWorkInput, validateRecordedWorkPolicy, recordedAllowance,
+    RECORDED_FILE_COST_BY_PLATFORM, LOADED_IDENTITY_WITNESS_COST } from './engine/walk-recorded-work';
 import { assertRecordedBudgetMigration, calibrationCounterBaseline } from './engine/walk-counter-history';
 import { walkHash } from './engine/walk-run-store';
 
@@ -148,6 +149,22 @@ test('different loaded-code domains share physical bytes and retain every identi
     assert.throws(() => code.captureLoadedCodeClosure('throws', ['/fixed/root.js']), error => error === failure);
     const keys = Object.keys(work).length; files.readInvocationFileContent(file);
     assert.equal(Object.keys(work).length, keys, 'Capture failure leaves no attribution scope behind');
+});
+
+test('POSIX per-unit costs differ from Windows only in the canonical file realpath counter', () => {
+    const { win32, posix } = RECORDED_FILE_COST_BY_PLATFORM;
+    const swapped = Object.fromEntries(Object.entries(win32).map(([key, count]) =>
+        [key === 'file_probes:realpathSync.native' ? 'file_probes:realpathSync' : key, count]));
+    assert.deepEqual(posix, swapped);
+    assert.equal(posix['file_probes:realpathSync.native'], undefined);
+    // identity() is lstat + realpathSync.native on every platform; the fallback (the only POSIX path) runs it twice.
+    assert.deepEqual(LOADED_IDENTITY_WITNESS_COST, { 'file_probes:lstatSync': 1, 'file_probes:realpathSync.native': 1 });
+    const input = recordedWorkInput([], { 'stand_loaded_file:d:garda-agent-orchestrator/dist/src/a.js': 1,
+        'stand_loaded_fallback:d:garda-agent-orchestrator/dist/src/a.js': 1 });
+    const allowance = (key: string) => recordedAllowance(input, key, policy) - recordedAllowance({ ...input, loadedFallbackFiles: [] }, key, policy);
+    assert.equal(allowance('file_probes:lstatSync'), 2);
+    assert.equal(allowance('file_probes:realpathSync.native'), 2);
+    assert.equal(allowance('payload_reads'), 0);
 });
 
 test('an actual module loaded during measurement earns its loader read once across domains', () => {

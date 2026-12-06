@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { withInvocationReadObservation } from '../../../../src/core/invocation-read-observation';
+import { withNextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import type { WalkResult, WalkScenario } from './navigator-walk';
 import { resolvePersistedRemediationReviewExecutionAuthority } from '../../../../src/gates/review-remediation/review-remediation-execution-authority';
 import { assertReviewContextContractOrThrow } from '../../../../src/cli/commands/gate-review-handlers/context/review-context-runtime-validation';
@@ -39,7 +40,16 @@ export function inspectPreservedDeltaAuthority(root: string, result: WalkResult,
             assert.equal(authority.preserved_current_scope.current_preflight_sha256, preflightSha256);
         };
         accepted();
-        const mutate = (file: string, change: (bytes: Buffer) => Buffer | string) => {
+        // The origin authority nested in a preserved DELTA is its own memoized unit: a later direct
+        // resolution of that origin in the same invocation reuses it instead of deriving it again.
+        let derived: number | undefined;
+        withNextStepMeasurement(() => withInvocationReadObservation(() => {
+            assert.ok(resolvePersistedRemediationReviewExecutionAuthority(options)?.preserved_current_scope);
+            assert.ok(resolvePersistedRemediationReviewExecutionAuthority({ ...options,
+                preflightSha256: context.review_execution.preflight_sha256, fullReviewScope: context.review_execution.full_review_scope }));
+        }), measurement => { derived = measurement.work['derive:resolvePersistedRemediationReviewExecutionAuthority']; });
+        assert.equal(derived, 2, 'One current and one origin derivation');
+        const mutate =(file: string, change: (bytes: Buffer) => Buffer | string) => {
             assert.ok(path.resolve(file).startsWith(path.resolve(root) + path.sep));
             const before = fs.readFileSync(file);
             try {
