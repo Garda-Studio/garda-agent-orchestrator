@@ -69,6 +69,27 @@ const scenarios: WalkScenario[] = [
         }
     },
     {
+        // OP-065: after a test fix restart keeps the code PASS, the repeated test reviewer fails to launch. The
+        // evidence-only restart of 'test' keeps code again, and the navigator must accept it and finish.
+        id: 'coverage-kept-review-after-failed-launch',
+        edits: [{ path: 'src/app.ts', append: '// kept review\n' }, { path: 'tests/app.test.ts', append: '// kept review\n' }],
+        failures: { test: 1 }, fix: [{ path: 'tests/app.test.ts', append: '// covers the reported case\n' }],
+        expectedReviews: { code: 1, test: 3 }, expectedModes: ['code:FULL', 'test:FULL', 'test:DELTA', 'test:FULL'],
+        expectedGates: ['restart-review-cycle'],
+        disturbanceReason: 'Provider fails the repeated test reviewer launch after a test fix kept the code review.',
+        prepare: async (_root, steps, run) => {
+            const last = steps.at(-1);
+            if (last?.gate !== 'record-reviewer-delegation-started' || last.exitCode !== 0
+                || steps.filter(step => step.gate === 'restart-review-cycle').length !== 1) return;
+            const args = splitCommandLine(last.command!);
+            if (args[args.indexOf('--review-type') + 1] !== 'test') return;
+            const bindings = ['--task-id', '--review-type', '--reviewer-execution-mode', '--reviewer-identity',
+                '--reviewer-launch-artifact-path', '--provider-invocation-id'].flatMap(flag => [flag, args[args.indexOf(flag) + 1]]);
+            await run(['record-reviewer-launch-failed', ...bindings,
+                '--failure-reason', 'Provider denied the reviewer output write before returning output.', '--repo-root', '.']);
+        }
+    },
+    {
         id: 'coverage-full-suite-before-test-failure', fullSuitePlacement: 'before_test_review',
         edits: [{ path: 'src/app.ts', append: '// full suite recovery\n' }, { path: 'tests/app.test.ts', append: '// full suite recovery\n' }],
         disturbances: [{ kind: 'fail-full-suite' }], expectedFailingGates: ['full-suite-validation'],

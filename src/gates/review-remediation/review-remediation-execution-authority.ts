@@ -148,6 +148,19 @@ function hasAuthenticatedFreshCurrentPassReplacement(options: {
             ) === currentHashes.reviewArtifact;
     }
     const reviewRecordedEventsBySequence = new Map<number, Readonly<Record<string, unknown>>>();
+    // A kept PASS that is itself a reused review has no fresh REVIEW_RECORDED: build-review-context records its
+    // carry-forward without a sequence and with the receipt's findings snapshots. It binds to the lane's last
+    // REVIEW_RECORDED before the restart, which must still match the current receipt, context and artifact.
+    let lastRecordedBeforeRestart: Readonly<Record<string, unknown>> | undefined;
+    if (options.preservedOriginVerified === true && receipt.reused_existing_review === true) {
+        for (let eventIndex = options.restartIndex - 1; eventIndex >= 0 && !lastRecordedBeforeRestart; eventIndex -= 1) {
+            const event = options.events[eventIndex].event;
+            if (event.event_type === 'REVIEW_RECORDED' && isPlainRecord(event.details)
+                && event.details.review_type === authorityOptions.reviewType) lastRecordedBeforeRestart = event;
+        }
+    }
+    const snapshotPath = (reference: unknown): string => (
+        isPlainRecord(reference) ? String(reference.snapshot_path || '') : '');
     for (let eventIndex = options.restartIndex + 1; eventIndex < options.events.length; eventIndex += 1) {
         countNextStepWork('visit:remediation_query_event');
         const event = options.events[eventIndex].event;
@@ -158,8 +171,16 @@ function hasAuthenticatedFreshCurrentPassReplacement(options: {
             if (options.acceptRecordedOnly === true && matchesRecordedEvidence(event)) return true;
             continue;
         }
-        const reviewRecordedSequence = Number(details?.review_recorded_sequence);
-        const reviewRecordedEventSha256 = normalizeSha256(details?.review_recorded_event_sha256);
+        const carriedRecord = lastRecordedBeforeRestart && details?.preserved_current_pass_origin === true
+            && details.review_recorded_sequence == null && details.review_recorded_event_sha256 == null
+            ? lastRecordedBeforeRestart : undefined;
+        const reusedCarryForward = carriedRecord !== undefined;
+        const reviewRecordedSequence = carriedRecord
+            ? taskEventSequence(carriedRecord)
+            : Number(details?.review_recorded_sequence);
+        const reviewRecordedEventSha256 = normalizeSha256(carriedRecord
+            ? (isPlainRecord(carriedRecord.integrity) ? carriedRecord.integrity.event_sha256 : '')
+            : details?.review_recorded_event_sha256);
         const recordedFindingsValidationPath = String(details?.findings_validation_artifact_path || '');
         const recordedFindingsValidationSha256 = normalizeSha256(
             details?.findings_validation_artifact_sha256
@@ -169,10 +190,13 @@ function hasAuthenticatedFreshCurrentPassReplacement(options: {
             details?.findings_disposition_artifact_sha256
         );
         const findingsArtifactsMatch = findingsValidationRequired
-            ? pathsEqual(recordedFindingsValidationPath, findingsValidationArtifactPath)
+            ? (pathsEqual(recordedFindingsValidationPath, findingsValidationArtifactPath) || (reusedCarryForward
+                && pathsEqual(recordedFindingsValidationPath, snapshotPath(receipt.review_findings_validation))))
                 && recordedFindingsValidationSha256
                     === normalizeSha256(currentHashes.findingsValidation)
-                && pathsEqual(recordedFindingsDispositionPath, findingsDispositionArtifactPath)
+                && (pathsEqual(recordedFindingsDispositionPath, findingsDispositionArtifactPath) || (reusedCarryForward
+                    && pathsEqual(recordedFindingsDispositionPath,
+                        snapshotPath(receipt.review_findings_disposition_artifact))))
                 && recordedFindingsDispositionSha256
                     === normalizeSha256(currentHashes.findingsDisposition)
             : !recordedFindingsValidationPath
@@ -194,8 +218,8 @@ function hasAuthenticatedFreshCurrentPassReplacement(options: {
             || !reviewRecordedEventSha256
             || details.current_pass_review_evidence !== true
             || details.findings_validation_required !== findingsValidationRequired
-            || details.review_reuse_evidence !== 'FRESH'
-            || details.reused_existing_review !== false
+            || details.review_reuse_evidence !== (reusedCarryForward ? 'REUSED' : 'FRESH')
+            || details.reused_existing_review !== reusedCarryForward
             || details.remediation_authority_eligible !== true
             || details.review_type !== authorityOptions.reviewType
             || details.remediation_mode !== authorityOptions.reviewExecution.mode

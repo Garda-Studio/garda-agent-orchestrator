@@ -1441,9 +1441,10 @@ async function resumeReviewReuseAfterChecklist(
     preflightPath: string,
     reviewTypes: string[],
     currentValidation = false,
-    completeCurrentCodeReview = false
+    completeCurrentCodeReview = false,
+    keepPreflightAndCompile = false
 ): Promise<{ reusedReviewTypes: string[]; launchRequiredReviewTypes: string[]; reuseDiagnostics?: string[] }> {
-    if (currentValidation) await prepareCurrentReviewCycleValidation(repoRoot, taskId, preflightPath);
+    if (currentValidation) await prepareCurrentReviewCycleValidation(repoRoot, taskId, preflightPath, { keepPreflightAndCompile });
     else seedQualityChecklistIfRequired(repoRoot, taskId);
     const reusedReviewTypes: string[] = [];
     const launchRequiredReviewTypes: string[] = [];
@@ -2751,7 +2752,10 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
         });
     });
 
-    it('restart-review-cycle preserves upstream lanes when failed test remediation edits an existing test file', { concurrency: false }, async () => {
+    // The field flow (OP-065) refreshes only the checklist after the restart: no compile separates that restart from
+    // the reused code receipt, so a later evidence-only restart keeps the code context and its reused receipt.
+    for (const keepPreflightAndCompile of [false, true]) it('restart-review-cycle preserves upstream lanes when failed test remediation edits an existing test file'
+        + (keepPreflightAndCompile ? ' and only the checklist is refreshed' : ''), { concurrency: false }, async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-902-existing-test-remediation-reuse';
         const sourceFile = 'src/api/orders.ts';
@@ -2849,7 +2853,8 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
             preflightPath,
             ['code', 'security', 'refactor', 'api', 'performance'],
             true,
-            true
+            true,
+            keepPreflightAndCompile
         );
 
         const remediationArtifact = JSON.parse(fs.readFileSync(
@@ -2921,6 +2926,10 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
         });
         assert.equal(evidenceRestart.exitCode, 0, evidenceRestart.outputLines.join('\n'));
         assert.match(evidenceRestart.outputLines.join('\n'), /DetectionSource: review_evidence_only/u);
+        // OP-065: the kept code review is itself a reused receipt. The navigator offers its context build once.
+        const navigatorBeforeCodeReuse = resolveNextStepAfterEffects(taskId, repoRoot);
+        assert.equal(navigatorBeforeCodeReuse.next_gate, 'build-review-context', navigatorBeforeCodeReuse.reason);
+        assert.match(navigatorBeforeCodeReuse.commands[0].command, /--review-type "?code"?/u, navigatorBeforeCodeReuse.reason);
 
         prepareScopedDiffFixture(repoRoot, preflightPath, 'code');
         const codeRebuildAfterEvidenceRestart = await runBuildReviewContextCommand({
@@ -2945,6 +2954,13 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
         assert.equal(codeReceipt.reused_existing_review, true);
         assert.equal(countFreshCodeReviews(), freshCodeReviewsBeforeEvidenceRestart,
             'test evidence restart must keep the passed code review without a fresh reviewer');
+        // After that build the navigator accepts the kept review and moves on instead of offering the same build again.
+        const navigatorAfterCodeReuse = resolveNextStepAfterEffects(taskId, repoRoot);
+        const navigatorAfterCodeReuseText = [navigatorAfterCodeReuse.reason,
+            ...navigatorAfterCodeReuse.commands.map(entry => entry.command)].join('\n');
+        assert.doesNotMatch(navigatorAfterCodeReuseText,
+            /--review-type "?code"?|review_execution_(?:contract|full_scope|complete_scope_lineage)_sha256/u,
+            navigatorAfterCodeReuseText);
 
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
