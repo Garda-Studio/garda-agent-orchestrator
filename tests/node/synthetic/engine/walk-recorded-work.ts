@@ -29,12 +29,22 @@ export interface RecordedWorkInput {
 // captureContent: one hash/read, two descriptor stats, one final path stat.
 // capturePath: two lstats and one canonical realpath, at initial capture, after
 // content capture and at invocation exit. Ancestors have initial/final capture.
-// Windows regular files with complete bigint identities take this path; unusual
+// Regular files with complete bigint identities take this path; unusual
 // identities/symlinks get no guessed extra allowance (see the model document).
-export const RECORDED_FILE_COST: Readonly<Record<string, number>> = Object.freeze({
-    'file_hash:file': 1, payload_reads: 1, 'file_probes:fstatSync': 2,
-    'file_probes:lstatSync': 6, 'file_probes:statSync': 1,
-    [process.platform === 'win32' ? 'file_probes:realpathSync.native' : 'file_probes:realpathSync']: 3
+// The canonical file realpath (file-stat.ts canonicalFilePathSync) is the native
+// call on Windows and the JS realpathSync on POSIX; every other unit is shared.
+export const RECORDED_FILE_COST_BY_PLATFORM: Readonly<Record<'win32' | 'posix', Readonly<Record<string, number>>>> = Object.freeze({
+    win32: Object.freeze({ 'file_hash:file': 1, payload_reads: 1, 'file_probes:fstatSync': 2,
+        'file_probes:lstatSync': 6, 'file_probes:statSync': 1, 'file_probes:realpathSync.native': 3 }),
+    posix: Object.freeze({ 'file_hash:file': 1, payload_reads: 1, 'file_probes:fstatSync': 2,
+        'file_probes:lstatSync': 6, 'file_probes:statSync': 1, 'file_probes:realpathSync': 3 })
+});
+export const RECORDED_FILE_COST = RECORDED_FILE_COST_BY_PLATFORM[process.platform === 'win32' ? 'win32' : 'posix'];
+// loaded-code-identity.ts identity(): one lstat and one realpathSync.native on
+// every platform. A retained Windows observation adds one witness; the fallback
+// (the only POSIX path: no observed-identity shortcut) adds before/after witnesses.
+export const LOADED_IDENTITY_WITNESS_COST: Readonly<Record<string, number>> = Object.freeze({
+    'file_probes:lstatSync': 1, 'file_probes:realpathSync.native': 1
 });
 export const RECORDED_DIRECTORY_COST: Readonly<Record<string, number>> = Object.freeze({
     'file_probes:lstatSync': 4, 'file_probes:realpathSync': 2
@@ -203,7 +213,7 @@ export function recordedAllowance(input: RecordedWorkInput, key: string, policy:
     return (RECORDED_FILE_COST[key] ?? 0) * files
         + (policy.loadedCode && key === 'payload_reads' ? input.loadedLoaderFiles?.length ?? 0 : 0)
         + (RECORDED_ARTIFACT_ADMISSION_COST[key] ?? 0) * input.artifacts.length
-        + (key === 'file_probes:lstatSync' || key === 'file_probes:realpathSync.native' ? identityChecks : 0)
+        + (LOADED_IDENTITY_WITNESS_COST[key] ?? 0) * identityChecks
         + (RECORDED_DIRECTORY_COST[key] ?? 0) * new Set([...input.directories, ...policy.loadedCode ? input.loadedDirectories : []]).size;
 }
 
@@ -226,6 +236,10 @@ export function repeatedRecordedWork(input: RecordedWorkInput, work: Record<stri
         // Route process ceilings still apply independently, without any credit.
         if (/^process:[^:]+:git:/u.test(key) && count > 2)
             failures.push({ metric: key + ':repeated', observed: count, limit: 2 });
+        // One verified snapshot captures, reads and revalidates each timeline file once per
+        // invocation, whatever unit or route slack remains.
+        const timeline = /^(timeline_capture|timeline_payload_read|timeline_revalidate):/u.exec(key);
+        if (timeline && count > 1) failures.push({ metric: timeline[1] + ':repeated:' + relative(key.slice(timeline[0].length)), observed: count, limit: 1 });
         if (!/^(?:file_hash|payload_read):/u.test(key)) continue;
         const separator = key.indexOf(':'), file = relative(key.slice(separator + 1));
         if (!files.has(file)) continue;

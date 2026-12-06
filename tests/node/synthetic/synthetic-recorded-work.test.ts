@@ -7,7 +7,8 @@ import { inspectWalkTimelineInput } from './engine/navigator-walk';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
-import { inspectRecordedSkillInputs, recordedTaskWorkInput, validateRecordedWorkPolicy } from './engine/walk-recorded-work';
+import { inspectRecordedSkillInputs, recordedTaskWorkInput, validateRecordedWorkPolicy, recordedAllowance,
+    RECORDED_FILE_COST_BY_PLATFORM, LOADED_IDENTITY_WITNESS_COST } from './engine/walk-recorded-work';
 import { assertRecordedBudgetMigration, calibrationCounterBaseline } from './engine/walk-counter-history';
 import { walkHash } from './engine/walk-run-store';
 
@@ -148,6 +149,22 @@ test('different loaded-code domains share physical bytes and retain every identi
     assert.throws(() => code.captureLoadedCodeClosure('throws', ['/fixed/root.js']), error => error === failure);
     const keys = Object.keys(work).length; files.readInvocationFileContent(file);
     assert.equal(Object.keys(work).length, keys, 'Capture failure leaves no attribution scope behind');
+});
+
+test('POSIX per-unit costs differ from Windows only in the canonical file realpath counter', () => {
+    const { win32, posix } = RECORDED_FILE_COST_BY_PLATFORM;
+    const swapped = Object.fromEntries(Object.entries(win32).map(([key, count]) =>
+        [key === 'file_probes:realpathSync.native' ? 'file_probes:realpathSync' : key, count]));
+    assert.deepEqual(posix, swapped);
+    assert.equal(posix['file_probes:realpathSync.native'], undefined);
+    // identity() is lstat + realpathSync.native on every platform; the fallback (the only POSIX path) runs it twice.
+    assert.deepEqual(LOADED_IDENTITY_WITNESS_COST, { 'file_probes:lstatSync': 1, 'file_probes:realpathSync.native': 1 });
+    const input = recordedWorkInput([], { 'stand_loaded_file:d:garda-agent-orchestrator/dist/src/a.js': 1,
+        'stand_loaded_fallback:d:garda-agent-orchestrator/dist/src/a.js': 1 });
+    const allowance = (key: string) => recordedAllowance(input, key, policy) - recordedAllowance({ ...input, loadedFallbackFiles: [] }, key, policy);
+    assert.equal(allowance('file_probes:lstatSync'), 2);
+    assert.equal(allowance('file_probes:realpathSync.native'), 2);
+    assert.equal(allowance('payload_reads'), 0);
 });
 
 test('an actual module loaded during measurement earns its loader read once across domains', () => {
@@ -314,6 +331,40 @@ test('independent consumed timelines retain separate task units without duplicat
         assert.equal(refused.events, 3);
         assert.ok(refused.tasks!.find(task => task.file.endsWith('PARENT-2.jsonl'))!.error);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a consumed timeline earns no recorded credit; a second read of the same timeline fails', () => {
+    const files = ['garda-agent-orchestrator/runtime/task-events/T-1-F1.jsonl', 'garda-agent-orchestrator/runtime/task-events/T-1.jsonl'];
+    const timelineKeys = ['timeline_capture:file', 'timeline_payload_read:file', 'timeline_verify', 'timeline_parse',
+        'timeline_revalidate', 'timeline_revalidate:file'];
+    const fixed: CounterBaseline = { schema: 1, provenance: 'unit', recordedWork: policy, routes: { [route]: Object.fromEntries(timelineKeys.map(key =>
+        [key, { expected: 1, tolerance: 0, constantWithEvents: true }])) } };
+    const run = (reads: Record<string, number>, taskFiles: string[]): WalkResult => {
+        const work: Record<string, number> = { timeline_verify: 0, timeline_parse: 0, timeline_revalidate: 0 };
+        for (const [file, count] of Object.entries(reads)) {
+            for (const kind of ['timeline_capture:', 'timeline_payload_read:', 'timeline_revalidate:']) work[kind + '/tmp/garda-walk-unit/' + file] = count;
+            work.timeline_verify += count; work.timeline_parse += count; work.timeline_revalidate += count;
+        }
+        const recorded = { ...recordedWorkInput([], {}), taskFiles };
+        return { scenarioId: 'timeline-units', events: [], steps: [{ index: 0, taskEvents: 0, route, navigatorMs: 1,
+            recordedWorkInput: recorded, measurement: { work, io: {}, phases_ms: {} } }] } as unknown as WalkResult;
+    };
+    const timelineFindings = (result: WalkResult) => analyzeWalkMetrics([result], fixed, true).anomalies.filter(row => timelineKeys.includes(row.metric));
+    assert.deepEqual(timelineFindings(run({ [files[0]]: 1 }, files.slice(0, 1))), []);
+    // Timeline counters stay fixed route constants: a further distinct timeline is not self-credited.
+    const extra = timelineFindings(run({ [files[0]]: 1, [files[1]]: 1 }, files));
+    for (const key of timelineKeys) assert.ok(extra.some(row => row.metric === key), key + ': an extra timeline needs a measured constant');
+    assert.ok(timelineFindings(run({ [files[0]]: 2 }, files.slice(0, 1))).some(row => row.metric === 'timeline_verify'), 'same timeline twice');
+    const repeated = timelineFindings(run({ [files[0]]: 1, [files[1]]: 2 }, files));
+    for (const key of timelineKeys) assert.ok(repeated.some(row => row.metric === key), key + ': parent timeline read twice must fail');
+    // Unused route slack cannot hide it: each timeline file is captured, read and revalidated once.
+    const slack: CounterBaseline = { ...fixed, routes: { [route]: Object.fromEntries(timelineKeys.map(key =>
+        [key, { expected: 5, tolerance: 0, constantWithEvents: true }])) } };
+    const rows = analyzeWalkMetrics([run({ [files[0]]: 1, [files[1]]: 2 }, files)], slack, true).anomalies;
+    assert.equal(rows.filter(row => timelineKeys.includes(row.metric)).length, 0);
+    for (const kind of ['timeline_capture', 'timeline_payload_read', 'timeline_revalidate'])
+        assert.ok(rows.some(row => row.metric.toLowerCase() === (kind + ':repeated:' + files[1]).toLowerCase()
+            && row.observed === 2 && row.limit === 1), kind);
 });
 
 test('historical calibration follows a checksummed accepted decision and preserves all unrelated ceilings', () => {

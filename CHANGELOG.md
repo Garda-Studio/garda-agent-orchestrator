@@ -87,6 +87,7 @@
 - Updating Garda during a task no longer makes unchanged project memory rules stale.
 - `workflow set` no longer treats the shipped order of default rule lists as a change, and names the line of a malformed audit.
 - `gate task-reset --as-json` prints one JSON object for results and errors.
+- `next-step` no longer repeats work it already did in the same call: the origin of a preserved delta review, a closed review's context check on a completed task and the preflight read of the task status summary are each done once. The task audit now checks a completed task's grouped follow-up lanes with the same completed-task validation evidence as `next-step`.
 - Agents no longer turn every request into a task. Questions, reviews, read-only checks and setup are handled directly; when a change needs a task, the agent proposes one and waits.
 
 ### Local UI
