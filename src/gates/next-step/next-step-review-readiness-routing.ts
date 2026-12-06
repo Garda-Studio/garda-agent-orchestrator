@@ -228,7 +228,7 @@ export function resolveDelegatedReviewReadinessRoute(
                 reason:
                     (orphanedReason === 'completed_launch_missing_review_output'
                         ? `Required review '${options.reviewType}' has completed reviewer launch evidence, but the completed reviewer launch has no bound review output. ` +
-                            `If you hold the review JSON this reviewer returned, save it unchanged to ReviewOutputPath and rerun next-step to record it; only otherwise do the following. `
+                            `If you hold the review JSON this reviewer returned, save it unchanged to ReviewOutputPath and rerun next-step; it records the output while this review context is still current and otherwise routes this restart. Without that JSON, do the following. `
                         : orphanedReason === 'review_context_changed_before_launch_completed'
                         ? `Required review '${options.reviewType}' has an open reviewer launch attempt that never completed, but its review context was rebuilt afterwards, so the attempt can no longer complete and routing refuses while it is open. `
                         : orphanedReason === 'review_context_changed_after_launch_completed'
