@@ -69,8 +69,10 @@ Merge requires each index exactly once, matching identities and an exact disjoin
 reconstructed plan. It refuses omitted, duplicated, altered and mixed inputs. It recomputes route coverage, budgets,
 adapter parity, review economy, field cases, property trace and all four pillars from raw records, using the same
 reducer as a single run. Each shard's `walk/results.json` names its records and their content digests; merge reads every
-record from the checksummed store one at a time and requires its digest to match. For the union it keeps only the raw
-work keys a reducer reads (`verdictResult` in `walk-metrics.ts`); the copied records stay complete.
+record from the checksummed store once and requires its digest to match. The per-record reducers that read raw
+measurements run on it then (`retainWalkEvidence` in `walk-report.ts`); the union keeps only the compact record
+(`walk-merge-records.ts`), whose omitted payloads refuse to be read. The merged `walk/results.json` names each judged
+record and its digest; the records stay in each shard's own artifact and are not copied into the verdict.
 Coverage obligations run once on the union. The output directory must be new and outside
 the inputs. `--only` (or `GARDA_SYNTHETIC_WALK_ONLY`) remains a selected-scenario diagnostic after merging.
 

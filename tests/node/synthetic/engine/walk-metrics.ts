@@ -246,6 +246,9 @@ function distribution(steps: readonly WalkStep[], value: (step: WalkStep) => num
 export function analyzeWalkMetrics(results: readonly WalkResult[], baseline: CounterBaseline, quiet: boolean, bounded = false): { routes: RouteMetrics[]; anomalies: WalkAnomaly[] } {
     observeStandOracle('work-budgets');
     if (bounded) return boundedWalkMetrics(results, baseline, quiet);
+    return (results.length === 1 ? retainedMetrics(results[0], baseline)?.analyses.get(quiet) : undefined) ?? routeMetrics(results, baseline, quiet);
+}
+function routeMetrics(results: readonly WalkResult[], baseline: CounterBaseline, quiet: boolean): ReturnType<typeof analyzeWalkMetrics> {
     const grouped = new Map<string, Array<{ result: WalkResult; step: WalkStep }>>();
     for (const result of results) for (const step of result.steps) {
         if (step.reusedPrefix) continue;
@@ -411,6 +414,10 @@ interface MetricSample {
     counters: Record<string, number>; phases: Record<string, number>; decision: ReturnType<typeof decision>;
     replay: string; cpuProfile?: string;
 }
+interface RetainedMetrics {
+    baseline: string; samples: Array<{ route: string; state: string; sample: MetricSample }>;
+    analyses: Map<boolean, ReturnType<typeof analyzeWalkMetrics>>;
+}
 interface BoundedMetricRoute {
     samples: MetricSample[]; partials: RouteMetrics[]; growth: WalkAnomaly[]; checks: WalkAnomaly[]; missingStates: Set<string>;
 }
@@ -419,6 +426,35 @@ function numericDistribution(values: number[], growthPer100Events: number): Dist
     const middle = Math.floor(values.length / 2);
     return { median: values.length % 2 ? values[middle] : ((values[middle - 1] ?? 0) + (values[middle] ?? 0)) / 2,
         p95: values[Math.max(0, Math.ceil(values.length * 0.95) - 1)] ?? 0, max: values.at(-1) ?? 0, growthPer100Events };
+}
+
+function metricSamples(result: WalkResult): RetainedMetrics['samples'] {
+    return result.steps.filter(step => !step.reusedPrefix).map(step => ({ route: step.route ?? step.status + '/' + (step.gate ?? '(done)'),
+        state: step.counterState ?? '', sample: { scenario: result.scenarioId, step: step.index, events: step.taskEvents,
+            wall: step.navigatorMs, core: step.coreMs ?? step.navigatorMs, outside: step.outsideCoreMs ?? 0,
+            counters: workCounters(step), phases: step.measurement?.phases_ms ?? {}, decision: decision(step),
+            replay: (result.sweep ? 'GARDA_SYNTHETIC_SEED=' + result.sweep.seed + ' ' : '') + 'GARDA_SYNTHETIC_WALK_ONLY=' + result.scenarioId,
+            cpuProfile: step.cpuProfile ?? step.diagnostic?.cpu_profile_file ?? undefined } }));
+}
+const retained = new WeakMap<WalkResult, RetainedMetrics>(), baselineTexts = new WeakMap<CounterBaseline, string>();
+function baselineText(baseline: CounterBaseline): string {
+    let text = baselineTexts.get(baseline);
+    if (text === undefined) baselineTexts.set(baseline, text = JSON.stringify(baseline));
+    return text;
+}
+function retainedMetrics(result: WalkResult, baseline: CounterBaseline): RetainedMetrics | undefined {
+    const value = retained.get(result);
+    if (value && value.baseline !== baselineText(baseline)) throw new Error('Metric evidence was reduced under another counter baseline: ' + result.scenarioId);
+    return value;
+}
+/**
+ * A merge reads each authenticated record once. The per-record reducers that need raw measurements run on it then,
+ * and `reduced` (the record without those measurements) carries their exact results; a later reducer call with the
+ * same baseline returns them. Any other analysis of `reduced` reads its omitted fields and fails.
+ */
+export function retainMetricEvidence(reduced: WalkResult, result: WalkResult, baseline: CounterBaseline, quiet: readonly boolean[]): void {
+    retained.set(reduced, { baseline: baselineText(baseline), samples: metricSamples(result),
+        analyses: new Map(quiet.map(value => [value, routeMetrics([result], baseline, value)])) });
 }
 
 /** The existing reducer judges complete proof identities one scenario at a time.
@@ -437,15 +473,8 @@ function boundedWalkMetrics(results: readonly WalkResult[], baseline: CounterBas
         if (identities.has(result.scenarioId)) throw new Error('Duplicate metric scenario identity: ' + result.scenarioId);
         identities.add(result.scenarioId);
         const states = new Map<number, string>();
-        for (const step of result.steps) {
-            if (step.reusedPrefix) continue;
-            const route = step.route ?? step.status + '/' + (step.gate ?? '(done)');
-            states.set(step.index, step.counterState ?? '');
-            group(route).samples.push({ scenario: result.scenarioId, step: step.index, events: step.taskEvents,
-                wall: step.navigatorMs, core: step.coreMs ?? step.navigatorMs, outside: step.outsideCoreMs ?? 0,
-                counters: workCounters(step), phases: step.measurement?.phases_ms ?? {}, decision: decision(step),
-                replay: (result.sweep ? 'GARDA_SYNTHETIC_SEED=' + result.sweep.seed + ' ' : '') + 'GARDA_SYNTHETIC_WALK_ONLY=' + result.scenarioId,
-                cpuProfile: step.cpuProfile ?? step.diagnostic?.cpu_profile_file ?? undefined });
+        for (const { route, state, sample } of retainedMetrics(result, baseline)?.samples ?? metricSamples(result)) {
+            states.set(sample.step, state); group(route).samples.push(sample);
         }
         const partial = analyzeWalkMetrics([result], baseline, quiet);
         for (const row of partial.routes) group(row.route).partials.push(row);

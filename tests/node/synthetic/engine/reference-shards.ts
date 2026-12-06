@@ -3,14 +3,16 @@ import * as path from 'node:path';
 import type { StandFinding } from '../../../../scripts/node-foundation/synthetic/model';
 import { fileDigest } from './stand-baselines';
 import { buildStandSummary, renderStandSummary, type SummaryInput } from './stand-summary';
-import { atomicWalkJson, atomicWalkText, assertWalkResumeIdentity, readWalkResultIndex, walkHash, walkResultIndex, WalkRunStore } from './walk-run-store';
-import { MergeWalkRecords } from './walk-merge-records';
+import { atomicWalkJson, atomicWalkText, assertWalkResumeIdentity, readWalkResultIndex, walkHash, WalkRunStore, type WalkResultIndex } from './walk-run-store';
+import { compactWalkResult } from './walk-merge-records';
 import { shardPlan, sweepWork, SWEEP_BASELINES, workIds, type StandShard, type WalkWork } from './walk-sharding';
 import { walkRunPlan } from './walk-plan';
 import { WALK_SCENARIOS } from './walk-scenarios';
 import type { WalkResult } from './navigator-walk';
 import { judgeWalk } from './walk-verdict';
-import { renderWalkReport } from './walk-report';
+import { renderWalkReport, retainWalkEvidence } from './walk-report';
+import { verdictResult } from './walk-metrics';
+import { platformCounterBaseline } from './walk-platform-baselines';
 import { propertyTrace, readStandProperties } from './stand-properties';
 import { standCheckPlan } from './stand-check-plan';
 
@@ -60,19 +62,21 @@ function discover(directory: string): string[] {
         return entry.isDirectory() ? discover(file) : entry.name === 'shard-result.json' ? [file] : [];
     });
 }
+function progress(text: string): void { console.log('[merge] ' + text); }
 /** Missing/duplicate/mixed/tampered inputs throw before a verdict can be produced. */
 export function mergeReferenceShards(inputs: string, output: string, source: unknown) {
-    const files = discover(path.resolve(inputs)), artifacts = files.map(validateArtifact);
+    const started = Date.now(), files = discover(path.resolve(inputs)), artifacts = files.map(validateArtifact);
+    progress('verified ' + artifacts.length + ' shard envelopes and evidence digests in ' + Math.round((Date.now() - started) / 1000) + ' s');
     if (!artifacts.length) throw new Error('No shard results found');
-    const first = artifacts[0], identity = first.identity, total = first.shard.total;
-    if (!Number.isSafeInteger(total) || total < 1 || total > 256 || artifacts.length !== total) throw new Error('Missing or duplicated shards');
+    const first = artifacts[0], identity = first.identity, shards = first.shard.total;
+    if (!Number.isSafeInteger(shards) || shards < 1 || shards > 256 || artifacts.length !== shards) throw new Error('Missing or duplicated shards');
     const indexes = new Set<number>();
     for (const artifact of artifacts) {
         assertWalkResumeIdentity(identity, artifact.identity);
         assertWalkResumeIdentity(first.summaryInput.policyFindings ?? [], artifact.summaryInput.policyFindings ?? []);
         assertWalkResumeIdentity(first.summaryInput.policyProblems ?? [], artifact.summaryInput.policyProblems ?? []);
-        if (artifact.shard.total !== total || !Number.isSafeInteger(artifact.shard.index) || artifact.shard.index < 1
-            || artifact.shard.index > total || indexes.has(artifact.shard.index)) throw new Error('Missing, duplicated or mixed shards');
+        if (artifact.shard.total !== shards || !Number.isSafeInteger(artifact.shard.index) || artifact.shard.index < 1
+            || artifact.shard.index > shards || indexes.has(artifact.shard.index)) throw new Error('Missing, duplicated or mixed shards');
         indexes.add(artifact.shard.index);
         assertWalkResumeIdentity(first.scenarioIds, artifact.scenarioIds);
         if (artifact.scenarioSetHash !== walkHash(artifact.scenarioIds)) throw new Error('Scenario set hash differs');
@@ -83,7 +87,8 @@ export function mergeReferenceShards(inputs: string, output: string, source: unk
     process.env.GARDA_SYNTHETIC_WALK_QUIET = !identity.ci && identity.quiet ? '1' : '0';
     const plan = walkRunPlan({ GARDA_SYNTHETIC_WALK_LEVEL: identity.level, GARDA_SYNTHETIC_SEED: identity.seed,
         GARDA_SYNTHETIC_REVIEW_STACKS: identity.reviewStacks, GARDA_SYNTHETIC_WALK_ONLY: identity.only ?? undefined }, WALK_SCENARIOS.map(item => item.id));
-    const records = new Map<string, WalkResult>(), findings: StandFinding[] = [], payloads = new MergeWalkRecords();
+    const records = new Map<string, WalkResult>(), digests = new Map<string, string>(), findings: StandFinding[] = [];
+    const baseline = platformCounterBaseline(path.resolve('.')), total = artifacts.reduce((sum, artifact) => sum + artifact.assigned.length, 0);
     const checks: SummaryInput['checks'] = [];
     const baselineProblems = new Set<string>(), traceProblems = new Set<string>();
     let ownerInput: SummaryInput | undefined;
@@ -97,15 +102,19 @@ export function mergeReferenceShards(inputs: string, output: string, source: unk
         assertWalkResumeIdentity(manifest.shard, artifact.shard);
         if (walkHash(read(path.join(root, 'walk/run-inputs.json'))) !== manifest.runInputsHash) throw new Error('Tampered walk inputs');
         const store = new WalkRunStore(path.join(root, 'walk'), walkHash(manifest));
-        // The index names each record and its content digest; the record itself is read, checksummed and reduced to
-        // what the verdict reads one at a time, so no shard or union is ever one JSON text.
+        // The index names each record and its content digest. Each record is read and checksummed once, its raw
+        // measurements are reduced by the verdict's own per-record reducers, and only the compact record is kept.
         const raw = readWalkResultIndex(path.join(root, 'walk/results.json'));
         if (!raw.executionFindings) throw new Error('Shard result index lacks execution findings');
         assertWalkResumeIdentity(raw.records.map(item => item.id).sort(), artifact.assigned);
         for (const entry of raw.records) {
             const sealed = store.readSealed(entry.id);
             if (!sealed || sealed.digest !== entry.digest || records.has(entry.id)) throw new Error('Duplicated or tampered scenario: ' + entry.id);
-            records.set(entry.id, payloads.view(store, entry.id, entry.digest, sealed.record.result)); findings.push(...sealed.record.findings);
+            const result = verdictResult(sealed.record.result), reduced = compactWalkResult(result, SWEEP_BASELINES.includes(entry.id));
+            retainWalkEvidence(reduced, result, baseline);
+            records.set(entry.id, reduced); digests.set(entry.id, entry.digest); findings.push(...sealed.record.findings);
+            if (records.size % 100 === 0 || records.size === total) progress('read ' + records.size + '/' + total + ' records in '
+                + Math.round((Date.now() - started) / 1000) + ' s, heap ' + Math.round(process.memoryUsage().heapUsed / 2 ** 20) + ' MiB');
         }
         findings.push(...raw.executionFindings.filter(finding => finding.id.startsWith('walk:worker:')));
         for (const problem of artifact.summaryInput.baselineProblems) baselineProblems.add(problem);
@@ -147,6 +156,7 @@ export function mergeReferenceShards(inputs: string, output: string, source: unk
     const previousOracleFile = process.env.GARDA_STAND_CHECK_EVIDENCE;
     process.env.GARDA_STAND_CHECK_EVIDENCE = oracleFile;
     let walk: ReturnType<typeof judgeWalk>;
+    progress('judging ' + records.size + ' records');
     try { walk = judgeWalk([...records.values()], findings, identity.level, !!identity.only, true); }
     finally {
         if (previousOracleFile === undefined) delete process.env.GARDA_STAND_CHECK_EVIDENCE;
@@ -164,19 +174,16 @@ export function mergeReferenceShards(inputs: string, output: string, source: unk
         checks, walk, baselineProblems: [...baselineProblems], traceProblems: [...traceProblems] };
     input.traceability = propertyTrace(properties, { ...input, only: plan.only ?? undefined });
     const summary = buildStandSummary(input);
+    progress('judged in ' + Math.round((Date.now() - started) / 1000) + ' s; writing the verdict');
     fs.mkdirSync(path.join(output, 'walk'), { recursive: true });
     atomicWalkJson(path.join(output, 'walk/navigator-walk.json'), walk);
     atomicWalkText(path.join(output, 'walk/navigator-walk.md'), renderWalkReport(walk));
-    atomicWalkJson(path.join(output, 'reference-identity.json'), { ...identity, scenarioSetHash: first.scenarioSetHash, total });
-    const mergedStore = new WalkRunStore(path.join(output, 'walk'), walkHash({ identity, scenarioSetHash: first.scenarioSetHash, total }));
-    for (const artifactFile of files) {
-        const root = path.join(path.dirname(artifactFile), 'walk'), store = new WalkRunStore(root, walkHash(read(path.join(root, 'run-manifest.json'))));
-        for (const id of read<ShardArtifact>(artifactFile).assigned) mergedStore.save(store.read(id)!);
-    }
-    for (const item of allItems.filter(item => item.variants)) mergedStore.finishFamily(workIds(item));
-    atomicWalkJson(path.join(output, 'walk/results.json'), walkResultIndex(mergedStore, [...records.keys()], walk.findings));
-    // Preserve relative links to the shared check evidence. Raw shard records are not copied again: the merged store
-    // holds every record, and each shard's own artifact keeps its logs (re-uploading them made the verdict ~11 GB).
+    atomicWalkJson(path.join(output, 'reference-identity.json'), { ...identity, scenarioSetHash: first.scenarioSetHash, total: shards });
+    // The verified content digest of every judged record. The records themselves are not copied: each shard's own
+    // artifact keeps its checksummed records and logs (walk.log names them); a copy made the verdict tens of GB.
+    const resultIndex: WalkResultIndex = { schema: 2, records: [...records.keys()].map(id => ({ id, digest: digests.get(id)! })), findings: walk.findings };
+    atomicWalkJson(path.join(output, 'walk/results.json'), resultIndex);
+    // Preserve relative links to the shared check evidence.
     for (let index = 0; index < artifacts.length; index++) {
         const root = path.dirname(files[index]), artifact = artifacts[index];
         if (artifact.shard.index === 1) for (const name of Object.keys(artifact.files).filter(name => !name.startsWith('walk/') && name !== 'reference-identity.json')) {
@@ -189,5 +196,6 @@ export function mergeReferenceShards(inputs: string, output: string, source: unk
         + '\nMerge oracle evidence: merge-oracles.jsonl\n');
     atomicWalkJson(path.join(output, 'summary.json'), summary);
     atomicWalkText(path.join(output, 'summary.md'), renderStandSummary(summary));
+    progress('verdict ' + summary.verdict + ' in ' + Math.round((Date.now() - started) / 1000) + ' s');
     return summary;
 }
