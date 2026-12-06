@@ -153,15 +153,19 @@ export function fieldTaskTestFailureScenario(kind: 'stale' | 'own' | 'outside' |
     };
 }
 
-function outOfScopeRepairScenario(): WalkScenario {
-    const parent = 'T-WALK', child = parent + '-F1', repairPath = 'src/module-boundary.cjs';
+/**
+ * The parent hands the broad failure to one repair child, then revalidates after its WIP is restored. Attribution needs
+ * the reported test file to exist; the unattributed variant reports a missing file and still must reach revalidation.
+ */
+function outOfScopeRepairScenario(unattributed = false): WalkScenario {
+    const parent = 'T-WALK', child = parent + '-F1', repairPath = 'src/module-boundary.cjs', unrelated = 'tests/unrelated.test.cjs';
     const lanes = ['code', 'security', 'performance', 'test'];
     const parentPath = 'tests/app.test.ts', parentEdit = '// Task-only regression.\n';
     const childFixture = legacyRepairFixture(repairPath, 'tests/module-boundary.test.cjs', 'module boundary repair');
     let currentTask = parent, declared = false, restored = false, implemented = false;
     const committed = new Set<string>();
     return {
-        id: 'coverage-full-suite-out-of-scope',
+        id: 'coverage-full-suite-out-of-scope' + (unattributed ? '-unattributed' : ''),
         preferredOutOfScopeRepair: true,
         counterState: 'task-local-full-suite-child-tree',
         fullSuitePlacement: 'after_compile_before_reviews',
@@ -182,7 +186,9 @@ function outOfScopeRepairScenario(): WalkScenario {
                 'require("node:test")("module boundary repair", () => require("node:assert/strict").equal(require("../src/module-boundary.cjs"), true));\n');
             fs.writeFileSync(path.join(root, 'scripts/full-suite-check.cjs'),
                 'if (!require("../src/module-boundary.cjs")) { console.error("FAIL tests/unrelated.test.cjs:1 ModuleBoundaryTest: pre-existing production module debt"); process.exitCode = 1; }\n');
-            runGit(root, ['add', repairPath, 'scripts/full-suite-check.cjs', 'tests/module-boundary.test.cjs']);
+            if (!unattributed) fs.writeFileSync(path.join(root, unrelated),
+                'require("node:test")("module boundary debt", () => require("node:assert/strict").equal(require("../src/module-boundary.cjs"), true));\n');
+            runGit(root, ['add', repairPath, 'scripts/full-suite-check.cjs', 'tests/module-boundary.test.cjs', ...(unattributed ? [] : [unrelated])]);
             runGit(root, ['commit', '-qm', 'Seed unrelated module debt in disposable fixture']);
         },
         prepare: async (root, steps, run) => {
@@ -194,6 +200,9 @@ function outOfScopeRepairScenario(): WalkScenario {
             const last = steps.at(-1);
             if (currentTask === parent) {
                 if (!declared && last?.gate === 'full-suite-validation' && last.exitCode !== 0) {
+                    const failure = JSON.parse(fs.readFileSync(path.join(root,
+                        'garda-agent-orchestrator/runtime/reviews/T-WALK-full-suite-validation.json'), 'utf8'));
+                    assert.equal(failure.out_of_scope_failure_detected, !unattributed, 'only an existing test file is attributed');
                     const queue = path.join(root, 'TASK.md');
                     fs.writeFileSync(queue, fs.readFileSync(queue, 'utf8').replace('Synthetic navigator walk.',
                         `Repair handoff source: orchestrator; child tasks: \`${child}\`.`)
@@ -266,6 +275,12 @@ function narrowingScenario(profile: 'balanced' | 'fast' | 'strict', unattributed
         expectedReviews: profile === 'fast' ? { code: 1 } : { test: 1 },
         expectedModes: profile === 'fast' ? ['code:FULL'] : ['test:FULL'],
         setup: root => {
+            if (!unattributed) {
+                // The failure is attributed only to a test file that exists in the repository.
+                fs.writeFileSync(path.join(root, 'tests/unrelated.test.cjs'),
+                    'require("node:test")("production module debt", () => { throw new Error("module boundary debt"); });\n');
+                runGit(root, ['add', 'tests/unrelated.test.cjs']);
+            }
             fs.writeFileSync(path.join(root, 'scripts/full-suite-check.cjs'),
                 unattributed
                     ? 'console.error("14:19:54.151 [main] WARN Consumer inbox processing failed\\norg.hibernate.tool.schema.spi.CommandAcceptanceException: Error executing DDL\\n[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.2:test"); process.exitCode = 1;\n'
@@ -470,5 +485,6 @@ export const TEST_SELECTION_WALK_SCENARIOS: readonly WalkScenario[] = [
     narrowingScenario('fast'),
     narrowingScenario('strict'),
     narrowingScenario('balanced', true),
-    outOfScopeRepairScenario()
+    outOfScopeRepairScenario(),
+    outOfScopeRepairScenario(true)
 ];
