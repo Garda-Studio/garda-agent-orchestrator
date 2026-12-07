@@ -61,7 +61,8 @@ export {
     runExplicitPreflight,
     readTaskTimelineEvents,
     findLastTimelineEventIndex,
-    readTaskQueueStatusFromTaskFile
+    readTaskQueueStatusFromTaskFile,
+    writeReviewFollowUpMaterializationArtifact
 } from './gate-test-seed-helpers';
 
 export {

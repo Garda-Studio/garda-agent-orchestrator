@@ -260,7 +260,7 @@ function isMaterializedFollowUpItem(item: Record<string, unknown> | null): boole
 }
 
 /**
- * Task-mode entry confirms a review follow-up task only when every parent record that names it points to a
+ * Task-mode entry confirms a review follow-up task only when a parent record that names it points to a
  * follow-up artifact in runtime/reviews whose materialized items bind this task row. A hand-written row whose
  * parent note names a missing or foreign artifact is not confirmed.
  */
@@ -274,9 +274,13 @@ export function isReviewFollowUpTaskMaterializationConfirmed(options: {
 }): boolean {
     const reviewsRoot = path.resolve(options.orchestratorRoot, 'runtime', 'reviews');
     const artifactPaths = extractParentFollowUpArtifactPaths(options.parentNotes || '', options.taskId);
-    return artifactPaths.length > 0 && artifactPaths.every((relativePath) => {
+    // Parent notes are append-only while a lane artifact is rewritten on re-materialization, so one matching
+    // reference confirms the task.
+    return artifactPaths.some((relativePath) => {
         const artifactPath = path.resolve(options.repoRoot, relativePath);
-        if (path.dirname(artifactPath) !== reviewsRoot
+        const relativeToReviews = path.relative(reviewsRoot, artifactPath);
+        if (!relativeToReviews || path.isAbsolute(relativeToReviews) || relativeToReviews.startsWith('..')
+            || /[\\/]/u.test(relativeToReviews)
             || !isPathRealpathInsideRoot(artifactPath, reviewsRoot, { allowMissing: false })) return false;
         const artifact = readJsonRecord(artifactPath, 'Review findings follow-up artifact', []);
         if (!artifact || artifact.artifact_type !== REVIEW_FINDINGS_FOLLOW_UP_TASKS_ARTIFACT_TYPE

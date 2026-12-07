@@ -22,7 +22,8 @@ import {
     seedTaskQueue,
     writeBalancedProfilesConfig,
     writePreflight,
-    writeReceiptBackedReviewArtifact
+    writeReceiptBackedReviewArtifact,
+    writeReviewFollowUpMaterializationArtifact
 } from '../../cli/commands/gate-test-helpers';
 
 function readJson(filePath: string): Record<string, unknown> {
@@ -106,6 +107,10 @@ function seedFollowUpClosurePolicyReview(
     assert.ok(taskRow);
     const parentNotes = `Review follow-up tasks materialized: \`${taskId}\`; artifact `
         + `\`garda-agent-orchestrator/runtime/reviews/${parentTaskId}-review-findings-follow-up-tasks.json\`.`;
+    writeReviewFollowUpMaterializationArtifact(repoRoot, {
+        parentTaskId, taskId, itemFingerprint: 'f'.repeat(64),
+        artifactRelativePath: `garda-agent-orchestrator/runtime/reviews/${parentTaskId}-review-findings-follow-up-tasks.json`
+    });
     const parentRow = `| ${parentTaskId} | IN_PROGRESS | P1 | core | Parent task | unassigned | 2026-03-28 | default | ${parentNotes} |`;
     const rewrittenTaskRow = taskRow
         .replace('| fixture |', `| ${taskNotes} |`);
