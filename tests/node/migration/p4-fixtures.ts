@@ -85,7 +85,8 @@ export function buildRuntime(parent: string, ref: string, candidate = false): Ru
         }
     }
     fs.symlinkSync(path.join(source, 'node_modules'), path.join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
-    succeeds(command(process.execPath, ['scripts/node-foundation/build-scripts.cjs', 'build.js', 'publish-runtime'], root, 180_000));
+    // A loaded hosted Windows runner (two stand jobs) needed more than 3 minutes for this build; locally it takes ~10 s.
+    succeeds(command(process.execPath, ['scripts/node-foundation/build-scripts.cjs', 'build.js', 'publish-runtime'], root, 600_000));
     write(root, 'p4-provenance.json', JSON.stringify({ ref, commit, candidate, node: process.version,
         note: candidate ? 'working source overlay; not a released artifact' : 'unmodified git archive; real publish-runtime build' }, null, 2));
     return { root, commit, cli: path.join(root, 'bin/garda.js'), readerCli: path.join(root, 'dist/src/cli/main.js') };
