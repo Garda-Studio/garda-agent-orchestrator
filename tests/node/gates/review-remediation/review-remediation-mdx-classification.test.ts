@@ -10,7 +10,7 @@ import { createTempRepo } from '../../cli/commands/gate-test-helpers';
 import { buildLeafTestDeltaClassification } from '../next-step/next-step-benchmark-remediation-fixture';
 import { makeConfig } from '../preflight/classify-change-test-support';
 
-test('a redacted value elsewhere in a document keeps the document out of the review mode; a changed secret line does not', () => {
+test('a redacted value in a document keeps the document out of the review mode, even when the redacted line changes', () => {
     const repoRoot = createTempRepo();
     try {
         const reviewsRoot = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews');
@@ -40,12 +40,13 @@ test('a redacted value elsewhere in a document keeps the document out of the rev
         assert.equal(wording.mode_policy_assessment?.mode, 'DELTA');
 
         fs.writeFileSync(path.join(repoRoot, readme), '# Store\nSet API_TOKEN=zzz999yyy888 before the first run.\nUsage notes.\n');
+        // 1.4.4: a document never makes a change global; a FULL reviewer would read the same redacted line.
         const secret = classify();
-        assert.ok(secret.changed_files.includes(readme));
-        assert.equal(secret.file_deltas.find((entry) => entry.path === readme)?.category, 'global');
-        assert.equal(secret.category, 'ambiguous');
-        assert.equal(secret.full_review_required, true);
-        assert.equal(secret.mode_policy_assessment?.mode, 'FULL');
+        assert.deepEqual(secret.changed_files, ['store-frontend/src/lib/api.ts']);
+        assert.ok(secret.unchanged_files.includes(readme));
+        assert.equal(secret.category, 'production');
+        assert.equal(secret.full_review_required, false, secret.reason);
+        assert.equal(secret.mode_policy_assessment?.mode, 'DELTA');
     } finally {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     }

@@ -2460,14 +2460,17 @@ describe('gates/next-step', { concurrency: 2 }, () => {
             return repoRoot;
         };
         const fields = '| TODO | P2 | workflow/review | Hand-written follow-up | operator | 2026-07-14 | balanced |';
-        // Only a well-formed row with the exact-case follow-up id is part of the attempt fingerprint, so only that
-        // refusal is recorded; removing a malformed or case-mismatched row would leave the fingerprint unchanged.
-        const cases: Array<[string, string, boolean]> = [
-            ['exact-case id', `| ${TASK_ID}-F1 ${fields} Written by hand. |`, true],
-            ['case-mismatched id', `| ${TASK_ID}-f1 ${fields} Written by hand. |`, false],
-            ['malformed row', `| ${TASK_ID}-F1 ${fields} Written | by hand. |`, false]
+        // Every such row is refused with a recorded reason: malformed and case-mismatched rows are part of the attempt
+        // fingerprint too, so removing any of them prescribes the materialization again.
+        const cases: Array<[string, string, RegExp, RegExp]> = [
+            ['exact-case id', `| ${TASK_ID}-F1 ${fields} Written by hand. |`,
+                new RegExp(`row\\(s\\) ${TASK_ID}-F1 use this parent's follow-up id`, 'u'), /Only the operator may remove or rename them/u],
+            ['case-mismatched id', `| ${TASK_ID}-f1 ${fields} Written by hand. |`,
+                new RegExp(`row\\(s\\) ${TASK_ID}-f1 use this parent's follow-up id`, 'u'), /Only the operator may remove or rename them/u],
+            ['malformed row', `| ${TASK_ID}-F1 ${fields} Written | by hand. |`,
+                /TASK\.md line \d+ has 10 cells instead of 9\./u, /Only the operator may correct or remove those rows/u]
         ];
-        for (const [label, row, coded] of cases) {
+        for (const [label, row, rowReason, operatorReason] of cases) {
             const repoRoot = seedGroupedCompletion();
             const blockedAttemptPath = path.join(reviewsRoot(repoRoot),
                 `${TASK_ID}-review-follow-up-materialization-blocked-attempt.json`);
@@ -2483,16 +2486,12 @@ describe('gates/next-step', { concurrency: 2 }, () => {
             const output = refused.outputLines.join('\n');
             assert.notEqual(refused.exitCode, 0, label);
             assert.match(output, /Existing follow-up child does not match the current grouped publication cycle/u, label);
-            assert.equal(fs.existsSync(blockedAttemptPath), coded, `${label}: ${output}`);
+            assert.equal(fs.existsSync(blockedAttemptPath), true, `${label}: ${output}`);
             const route = groupedRoute(repoRoot);
-            if (coded) {
-                assert.equal(route.nextGate, 'operator-maintenance', label);
-                assert.match(route.reason, new RegExp(`row\\(s\\) ${TASK_ID}-F1 use this parent's follow-up id`, 'u'), label);
-                assert.match(route.reason, /Only the operator may remove or rename them/u, label);
-                assert.doesNotMatch(route.reason, /earlier review cycle/u, label);
-            } else {
-                assert.equal(route.commands[0]?.command, command, label);
-            }
+            assert.equal(route.nextGate, 'operator-maintenance', label);
+            assert.match(route.reason, rowReason, label);
+            assert.match(route.reason, operatorReason, label);
+            assert.doesNotMatch(route.reason, /earlier review cycle/u, label);
 
             // Once the operator removes the row, the materialization is prescribed again and publishes.
             fs.writeFileSync(taskPath, queue);

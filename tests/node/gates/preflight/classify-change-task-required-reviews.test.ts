@@ -19,11 +19,13 @@ import {
 import { getDefaultReviewCapabilities } from '../../../../src/core/review-capabilities';
 import { failClosedReviewFollowUpTaskClosurePolicy } from '../../../../src/core/review-follow-up-task-closure-policy';
 import { isReviewFollowUpTaskMaterializationConfirmed } from '../../../../src/gates/review/review-findings-disposition-evidence';
+import { getReviewFindingsDispositionArtifactSnapshotPath } from '../../../../src/gates/review/review-findings-disposition-artifact';
 import { REVIEW_FINDINGS_FOLLOW_UP_TASKS_ARTIFACT_TYPE } from '../../../../src/gates/review/review-findings-follow-up-tasks';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { writeReviewFollowUpMaterializationArtifact } from '../../cli/commands/gate-test-helpers';
 
 describe('task required-review declaration', () => {
     it('unions legacy semicolon-delimited Reviews with Required reviews instead of overriding either', () => {
@@ -241,8 +243,50 @@ describe('task required-review declaration', () => {
             assert.equal(confirm(), false);
             writeArtifact('T-014-2-F1', 'e'.repeat(64));
             assert.equal(confirm(), false);
+            // A well-shaped artifact that binds the row but has no authenticated grouped publication does not either.
             writeArtifact('T-014-2-F1', groupFingerprint);
-            assert.equal(confirm(), true);
+            assert.equal(confirm(), false);
+            // The parent's grouped publication, bound to these exact artifact bytes and child row, confirms it.
+            const publishedNotes = writeReviewFollowUpMaterializationArtifact(repoRoot, {
+                parentTaskId: 'T-014-2', taskId: 'T-014-2-F1', artifactRelativePath: artifactRelative,
+                itemFingerprint, groupFingerprint
+            });
+            const publishedTaskNotes = `Child of \`T-014-2\`. review_follow_up_group_fingerprint=${groupFingerprint}. ${publishedNotes} Required reviews: security.`;
+            fs.writeFileSync(path.join(repoRoot, 'TASK.md'), [
+                '| ID | Status | Priority | Area | Title | Assignee | Updated | Profile | Notes |',
+                '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+                `| T-014-2 | IN_REVIEW | P1 | test | Parent | unassigned | 2026-03-28 | default | ${parentNotes} |`,
+                `| T-014-2-F1 | TODO | P1 | test | Follow-up | unassigned | 2026-03-28 | default | ${publishedTaskNotes} |`
+            ].join('\n'), 'utf8');
+            const confirmPublished = () => isReviewFollowUpTaskMaterializationConfirmed({
+                repoRoot, orchestratorRoot, parentTaskId: 'T-014-2', parentNotes, taskId: 'T-014-2-F1', taskNotes: publishedTaskNotes
+            });
+            assert.equal(confirmPublished(), true);
+            // Rewritten artifact bytes no longer match the published lane.
+            const published = fs.readFileSync(path.join(repoRoot, artifactRelative), 'utf8');
+            fs.writeFileSync(path.join(repoRoot, artifactRelative), published.replace('"MATERIALIZED"', '"ALREADY_MATERIALIZED"'));
+            assert.equal(confirmPublished(), false);
+
+            // A per-finding artifact is confirmed only while it names the disposition file it was materialized from.
+            const perFindingRelative = 'garda-agent-orchestrator/runtime/reviews/T-014-3-code-findings-follow-ups.json';
+            const perFindingParentNotes = `Review follow-up tasks materialized: \`T-014-3-F1\`; artifact \`${perFindingRelative}\`.`;
+            const perFindingTaskNotes = `Child of \`T-014-3\`. review_follow_up_fingerprint=${itemFingerprint}.`;
+            writeReviewFollowUpMaterializationArtifact(repoRoot, {
+                parentTaskId: 'T-014-3', taskId: 'T-014-3-F1', artifactRelativePath: perFindingRelative, itemFingerprint
+            });
+            const confirmPerFinding = () => isReviewFollowUpTaskMaterializationConfirmed({
+                repoRoot, orchestratorRoot, parentTaskId: 'T-014-3', parentNotes: perFindingParentNotes,
+                taskId: 'T-014-3-F1', taskNotes: perFindingTaskNotes
+            });
+            assert.equal(confirmPerFinding(), true);
+            const perFindingDisposition = path.join(repoRoot, perFindingRelative.replace(/\.json$/u, '-disposition.json'));
+            const boundDisposition = fs.readFileSync(perFindingDisposition);
+            fs.appendFileSync(perFindingDisposition, '\n');
+            assert.equal(confirmPerFinding(), false);
+            // A later review of the same type rewrites the live file; the immutable snapshot keeps the bound bytes.
+            const boundSha256 = createHash('sha256').update(boundDisposition).digest('hex');
+            fs.writeFileSync(getReviewFindingsDispositionArtifactSnapshotPath(perFindingDisposition, boundSha256), boundDisposition);
+            assert.equal(confirmPerFinding(), true);
 
             // The fail-closed snapshot of an unconfirmed row keeps every declared lane, security included.
             const textOnly = failClosedReviewFollowUpTaskClosurePolicy(

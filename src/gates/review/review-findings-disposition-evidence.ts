@@ -2,6 +2,10 @@ import { checkGroupedPublicationRegistry, latestPublishedLanes, type PublishedLa
 import { extractParentFollowUpArtifactPaths, resolveRetainedGroupedObligations, retainedItemMatches } from '../next-step/next-step-review-artifact-readers';
 import { hasAuthenticatedIntermediateGroupedReceiptSource } from './review-grouped-receipt-source';
 import { TASK_QUEUE_FILENAME } from '../../core/orchestration-constants';
+import {
+    failClosedReviewFollowUpTaskClosurePolicy,
+    type ReviewFollowUpTaskClosurePolicySnapshot
+} from '../../core/review-follow-up-task-closure-policy';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -262,7 +266,8 @@ function isMaterializedFollowUpItem(item: Record<string, unknown> | null): boole
 /**
  * Task-mode entry confirms a review follow-up task only when a parent record that names it points to a
  * follow-up artifact in runtime/reviews whose materialized items bind this task row. A hand-written row whose
- * parent note names a missing or foreign artifact is not confirmed.
+ * parent note names a missing or foreign artifact is not confirmed. The artifact must also match the evidence it was
+ * published from: a grouped lane its authenticated publication, a per-finding lane its source disposition file.
  */
 export function isReviewFollowUpTaskMaterializationConfirmed(options: {
     repoRoot: string;
@@ -290,12 +295,66 @@ export function isReviewFollowUpTaskMaterializationConfirmed(options: {
         const items = (Array.isArray(artifact.items) ? artifact.items : [])
             .map((item) => toPlainRecord(item)).filter(isMaterializedFollowUpItem);
         const ownItems = items.filter((item) => String(item?.task_id).trim() === options.taskId);
+        if (!isFollowUpArtifactPublicationBound(options.repoRoot, options.parentTaskId, reviewsRoot, artifactPath, artifact,
+            policy?.mode)) return false;
         const laneBindingPrefix = policy?.mode === 'grouped_by_parent'
             ? buildGroupedLaneBindingPrefix(artifact.review_type, items.map((item) => normalizeHash(item?.fingerprint) || ''))
             : null;
         return ownItems.length > 0 && ownItems.every((item) => followUpTaskNotesBindItem(
             options.taskNotes || '', item, policy?.mode, normalizeHash(policy?.group_fingerprint), laneBindingPrefix));
     });
+}
+
+/**
+ * The closure-policy snapshot of a review follow-up task stands only when its parent's follow-up artifact really
+ * materialized it; TASK.md text alone is not enough. Task-mode entry and the task report read it the same way.
+ */
+export function confirmReviewFollowUpTaskClosurePolicy(
+    snapshot: ReviewFollowUpTaskClosurePolicySnapshot,
+    options: { repoRoot: string; orchestratorRoot: string; taskId: string; readTaskNotes: (taskId: string) => string | null }
+): ReviewFollowUpTaskClosurePolicySnapshot {
+    if (!snapshot.eligible || !snapshot.valid) return snapshot;
+    const parentTaskId = options.taskId.replace(/-F[1-9][0-9]*$/u, '');
+    return isReviewFollowUpTaskMaterializationConfirmed({
+        repoRoot: options.repoRoot, orchestratorRoot: options.orchestratorRoot, parentTaskId, taskId: options.taskId,
+        parentNotes: options.readTaskNotes(parentTaskId),
+        taskNotes: options.readTaskNotes(options.taskId)
+    }) ? snapshot : failClosedReviewFollowUpTaskClosurePolicy(snapshot,
+        'Review follow-up provenance is not backed by the parent follow-up artifact that materialized this task; '
+        + 'closure controls fail closed.');
+}
+
+function isFollowUpArtifactPublicationBound(
+    repoRoot: string,
+    parentTaskId: string,
+    reviewsRoot: string,
+    artifactPath: string,
+    artifact: Record<string, unknown>,
+    materializationMode: unknown
+): boolean {
+    if (materializationMode === 'grouped_by_parent') {
+        const registry = checkGroupedPublicationRegistry(repoRoot, parentTaskId);
+        const published = registry
+            ? latestPublishedLanes(registry).get(normalizePath(path.relative(repoRoot, artifactPath)))
+            : undefined;
+        return !!published && published.review_type === artifact.review_type
+            && sha256JsonPayload(artifact) === published.artifact_sha256;
+    }
+    const sourceDisposition = toPlainRecord(artifact.source_disposition);
+    const dispositionPath = normalizeNonEmptyPath(sourceDisposition?.artifact_path);
+    const expectedSha256 = normalizeHash(sourceDisposition?.artifact_sha256);
+    if (!dispositionPath || !expectedSha256) return false;
+    const resolvedDispositionPath = path.resolve(repoRoot, dispositionPath);
+    // A later review of the same type rewrites the live disposition file; its immutable snapshot keeps the bound bytes.
+    return [resolvedDispositionPath, getReviewFindingsDispositionArtifactSnapshotPath(resolvedDispositionPath, expectedSha256)]
+        .some((candidatePath) => {
+            if (!isPathRealpathInsideRoot(candidatePath, reviewsRoot, { allowMissing: false })) return false;
+            try {
+                return readReviewArtifactFileSha256(candidatePath) === expectedSha256;
+            } catch {
+                return false;
+            }
+        });
 }
 
 function readFollowUpMaterializationMode(preflight: Record<string, unknown> | undefined): 'grouped_by_parent' | 'per_finding' {

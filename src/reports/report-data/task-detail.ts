@@ -28,6 +28,7 @@ import {
     resolveReviewFollowUpTaskClosurePolicy,
     type ReviewFollowUpTaskClosurePolicySnapshot
 } from '../../core/review-follow-up-task-closure-policy';
+import { confirmReviewFollowUpTaskClosurePolicy } from '../../gates/review/review-findings-disposition-evidence';
 import { readCanonicalActiveQueueRows } from './task-queue';
 import { buildTaskQualityChecklist, withQualityChecklistArtifactLink } from './task-quality-checklist';
 import { buildTaskProgress } from './task-progress';
@@ -530,11 +531,13 @@ function readFrozenTaskClosurePolicy(
 }
 
 function buildTaskClosurePolicyDetail(
+    repoRoot: string,
     taskRow: ReportTaskQueueRow | null,
     taskRows: readonly ReportTaskQueueRow[],
     taskModeEvidence: ReturnType<typeof getTaskModeEvidence>
 ): ReportTaskDetail['review_follow_up_task_closure_policy'] {
-    const stored = resolveReviewFollowUpTaskClosurePolicy(
+    // Read as task-mode entry reads it, so an unconfirmed row shows no drift against its fail-closed snapshot.
+    const parsed = resolveReviewFollowUpTaskClosurePolicy(
         taskRow?.notes,
         taskRow
             ? {
@@ -546,6 +549,10 @@ function buildTaskClosurePolicyDetail(
             }
             : undefined
     );
+    const stored = taskRow ? confirmReviewFollowUpTaskClosurePolicy(parsed, {
+        repoRoot, orchestratorRoot: joinOrchestratorPath(repoRoot, ''), taskId: taskRow.task_id,
+        readTaskNotes: (rowTaskId) => taskRows.find((candidate) => candidate.task_id === rowTaskId)?.notes || null
+    }) : parsed;
     const frozen = readFrozenTaskClosurePolicy(taskModeEvidence);
     const effective = frozen || stored;
     const driftDetected = Boolean(
@@ -649,6 +656,7 @@ export function buildReportTaskDetail(options: BuildReportTaskDetailOptions): Re
         timeline: eventViews.timeline,
         full_suite_validation: buildFullSuiteSummary(taskId, repoRoot, eventsRoot, reviewsRoot),
         review_follow_up_task_closure_policy: buildTaskClosurePolicyDetail(
+            repoRoot,
             queueRow,
             queueState.rows,
             taskModeEvidence
