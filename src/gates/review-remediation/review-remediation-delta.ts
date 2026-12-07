@@ -558,9 +558,13 @@ function documentLineEvidenceExempt(
         || currentEntry.line_analysis === 'line_count_limit_exceeded';
 }
 
-function isOrdinaryTextRevision(entry: ReviewRemediationDeltaBaseEntry): boolean {
+/**
+ * A document may hold a redacted value somewhere (`API_KEY=...` in a README): only a changed redacted line, checked by
+ * the caller, makes its revision a secret change. Every other use keeps redacted content out of the ordinary shape.
+ */
+function isOrdinaryTextRevision(entry: ReviewRemediationDeltaBaseEntry, allowRedaction = false): boolean {
     if (entry.status === 'missing') return true;
-    if (entry.status !== 'text' || ((entry.mode ?? 0) & 0o111) !== 0 || entry.redaction_applied
+    if (entry.status !== 'text' || ((entry.mode ?? 0) & 0o111) !== 0 || (entry.redaction_applied && !allowRedaction)
         || hasScriptShebang(entry.redacted_lines?.[0] ?? '')) return false;
     // MDX can execute ESM, JSX and expressions in otherwise ordinary documentation directories.
     return !/\.mdx$/iu.test(entry.path) || entry.redacted_lines !== null && entry.redacted_lines.every(line =>
@@ -677,8 +681,8 @@ function classifyFromBaseline(options: {
             continue;
         }
         const operation = currentOnlyMissing ? 'deleted' : getOperation(baselineEntry, currentEntry);
-        const document = isDocument(filePath)
-            && isOrdinaryTextRevision(baselineEntry) && isOrdinaryTextRevision(currentEntry)
+        const documentShape = isDocument(filePath)
+            && isOrdinaryTextRevision(baselineEntry, true) && isOrdinaryTextRevision(currentEntry, true)
             && documentLineEvidenceExempt(baselineEntry, currentEntry)
             && !(operation === 'modified' && baselineEntry.mode !== currentEntry.mode);
         const lineDelta = currentOnlyMissing
@@ -689,7 +693,11 @@ function classifyFromBaseline(options: {
                 unavailableReason: 'path entered the current task scope after the baseline and is now missing',
                 readableLines: null
             }
-            : buildReviewRemediationLineDelta(baselineEntry, currentEntry, document ? documentComparisonBudget : lineComparisonBudget);
+            : buildReviewRemediationLineDelta(baselineEntry, currentEntry, documentShape ? documentComparisonBudget : lineComparisonBudget);
+        // A redacted value elsewhere in a document does not make it code; a changed redacted line is a secret change.
+        const document = documentShape && (!baselineEntry.redaction_applied && !currentEntry.redaction_applied
+            || lineDelta.readableLines !== null && !lineDelta.readableLines.some((line) => line.operation !== 'context'
+                && sha256Text(line.text) !== line.source_line_sha256));
         const classification = currentOnlyMissing
             ? { category: 'ambiguous' as const, reason: lineDelta.unavailableReason as string }
             : document ? { category: 'production' as const, reason: 'path is a document' }

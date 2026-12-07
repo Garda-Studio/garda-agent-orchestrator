@@ -5,7 +5,7 @@ import { sha256RedactedJsonPayload } from '../../core/redaction';
 import { isPlainRecord } from '../../core/records';
 import { inspectTaskEventFile } from '../../gate-runtime/task-events';
 import { readRestartReviewClassification } from './review-remediation-classification-evidence';
-import { collectReviewRemediationProtectedBoundarySignals, getReviewRemediationModeAssessmentViolations,
+import { collectReviewRemediationProtectedBoundarySignals, hasOnlyLaneOwnFullReviewReasons, getReviewRemediationModeAssessmentViolations,
     hasReviewRemediationPolicySourceChange, PROTECTED_BOUNDARY_SIGNAL_OWNERS,
     resolveReviewRemediationModePolicyFromSnapshot, resolveReviewRemediationScopeReviewTypes } from '../../policy/review-remediation-mode-policy';
 import { normalizePath } from '../shared/helpers';
@@ -70,7 +70,10 @@ function getScopeBindingViolations(classification: ReviewRemediationDecisionClas
     })];
 }
 
-/** Authenticate a carried lane's cumulative fix against that lane's own passed review. */
+/**
+ * Authenticate a lane's cumulative fix against that lane's own last review, passed or failed. A failed review's
+ * fix-now findings are reconciled from that lane's own baseline, as for the review that started the restart.
+ */
 function getLaneDelta(classification: Extract<ReviewRemediationDecisionClassification, { source: 'delta' }>,
     decision: AuthoritativeReviewRemediationDecision, reviewType: string): ReviewRemediationDeltaClassification {
     const parent = classification.delta;
@@ -78,23 +81,26 @@ function getLaneDelta(classification: Extract<ReviewRemediationDecisionClassific
     if (!candidate) return parent;
     const lane = decision.lane_decisions.find((entry) => entry.review_type === reviewType);
     const candidateScope = resolveReviewRemediationScopeReviewTypes(candidate.mode_policy_assessment);
-    if (parent.full_review_required || candidate.full_review_required || !lane?.invalidated || lane.mode !== 'DELTA'
+    // FULL reasons that belong only to the review that started the restart leave the other reviews to their own measure.
+    const parentAllowsLane = parent.full_review_required
+        ? hasOnlyLaneOwnFullReviewReasons(parent) && reviewType !== parent.review_type
+            && !parent.mode_policy_assessment?.full_review_types?.includes(reviewType)
+        : parent.mode_policy_assessment?.delta_eligible_review_types.includes(reviewType) === true;
+    if (!parentAllowsLane || candidate.full_review_required || lane?.mode !== 'DELTA'
         || candidate.task_id !== parent.task_id || candidate.review_type !== reviewType
-        || !parent.mode_policy_assessment?.delta_eligible_review_types.includes(reviewType)
         || !candidate.mode_policy_assessment?.delta_eligible_review_types.includes(reviewType)
         || !candidateScope?.includes(reviewType)
         || JSON.stringify(candidate.scope.full_review_scope) !== JSON.stringify(parent.scope.full_review_scope)
         || getReviewRemediationDeltaClassificationViolations(candidate).length) {
         throw new Error(`Carried DELTA for '${reviewType}' has invalid classification or scope.`);
     }
-    const baseline = readAuthenticatedBaseline(candidate);
-    if (baseline.fix_now_items.length !== 0) throw new Error(`Carried DELTA for '${reviewType}' does not start from a passed review.`);
+    readAuthenticatedBaseline(candidate);
     const childClassification = { ...classification, delta: candidate };
     const scopeViolations = getScopeBindingViolations(childClassification, decision);
     const historyViolations = getReviewRemediationDeltaHistoryViolations({
         repoRoot: resolveRemediationRepositoryRoot(candidate.baseline.artifact_path), delta: candidate, reviewType,
         profilePolicySnapshot: classification.profilePolicySnapshot,
-        timelineBoundaryClassificationSha256: parent.classification_sha256, requirePassedOrigin: true
+        timelineBoundaryClassificationSha256: parent.classification_sha256
     });
     if (scopeViolations.length || historyViolations.length) {
         throw new Error(`Carried DELTA for '${reviewType}' is not authenticated: ${[...scopeViolations, ...historyViolations].join(' ')}`);
@@ -583,8 +589,7 @@ export function getRemediationContractClassificationBindingViolations(
                 violations.push(...getReviewRemediationDeltaHistoryViolations({
                     repoRoot: resolveRemediationRepositoryRoot(delta.baseline.artifact_path), delta,
                     reviewType: contract.review_type, profilePolicySnapshot: classification.profilePolicySnapshot,
-                    ...(delta !== parentDelta ? { timelineBoundaryClassificationSha256: parentDelta.classification_sha256,
-                        requirePassedOrigin: true } : {})
+                    ...(delta !== parentDelta ? { timelineBoundaryClassificationSha256: parentDelta.classification_sha256 } : {})
                 }));
                 if (delta.mode_policy_assessment && !delta.mode_policy_assessment.delta_eligible_review_types.includes(contract.review_type)) {
                     violations.push('DELTA review lane is not eligible under the authenticated mode assessment.');
@@ -751,8 +756,7 @@ export function buildReviewRemediationReviewContract(options: {
             const historyViolations = getReviewRemediationDeltaHistoryViolations({
                 repoRoot: resolveRemediationRepositoryRoot(delta.baseline.artifact_path), delta, reviewType,
                 profilePolicySnapshot: classification?.source === 'delta' ? classification.profilePolicySnapshot : null,
-                ...(delta !== parentDelta ? { timelineBoundaryClassificationSha256: parentDelta!.classification_sha256,
-                    requirePassedOrigin: true } : {})
+                ...(delta !== parentDelta ? { timelineBoundaryClassificationSha256: parentDelta!.classification_sha256 } : {})
             });
             if (historyViolations.length) throw new Error(historyViolations.join(' '));
         }

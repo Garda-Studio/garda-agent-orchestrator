@@ -9,6 +9,7 @@ import { R144_BACKFILL_FIELD_CASE_IDS } from './engine/walk-field-case-ids';
 import { walkRunPlan } from './engine/walk-plan';
 import { WALK_SCENARIOS } from './engine/walk-scenarios';
 import { OP056_FIELD_CASE_IDS } from './engine/walk-dead-end-field-scenarios';
+import { OWN_LANE_DELTA_FIELD_IDS } from './engine/walk-preserved-delta-field-scenarios';
 import { parseCommandChain } from '../../../src/core/command-line';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -137,7 +138,7 @@ test('field-r144-test-failure-docs-only', () => checkFieldCase('field-r144-test-
 test('field-r144-update-legacy-built-in-profile', () => checkFieldCase('field-r144-update-legacy-built-in-profile'));
 
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
-    assert.equal(FIELD_CASE_SCENARIOS.length, 14 + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length + R144_BACKFILL_FIELD_CASE_IDS.length);
+    assert.equal(FIELD_CASE_SCENARIOS.length, 16 + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length + R144_BACKFILL_FIELD_CASE_IDS.length);
     assert.ok(!new Set<string>(FIELD_CASE_IDS).has('field-onlinesample-t006-6'));
     assert.match(FIELD_LEGACY_GARDA_COMMIT, /^[a-f0-9]{40}$/u);
     assert.match(FIELD_LEGACY_GARDA_TREE, /^[a-f0-9]{40}$/u);
@@ -190,6 +191,12 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
         if (scenario.id === 'field-onlinesample-t006-7-1-audit-only') {
             assert.ok(scenario.inspectNavigation && scenario.inspectResult);
             assert.deepEqual(scenario.expectedModes, ['test:FULL']);
+            continue;
+        }
+        if ((OWN_LANE_DELTA_FIELD_IDS as readonly string[]).includes(scenario.id)) {
+            // Sample T-014-2-F1: exact launch modes plus an oracle on the recorded restart decision.
+            assert.ok(scenario.inspectResult && scenario.remediationSequence?.length, scenario.id);
+            assert.equal(Object.values(scenario.expectedReviews).reduce((sum, count) => sum + count, 0), scenario.expectedModes.length, scenario.id);
             continue;
         }
         if (scenario.id === 'field-onlinesample-passed-delta-after-test-repair') {

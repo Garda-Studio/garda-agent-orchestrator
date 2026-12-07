@@ -789,6 +789,9 @@ describe('cli/commands/gates – evidence-only review restart', () => {
             await passFreshReview(task, 'test', {
                 failure: { finding: 'The helper in tests/helpers/render.ts:1 hides a failed assertion.', file: FILES[1] }
             });
+            const testRecord = readTaskTimelineEvents(task.repoRoot, task.taskId).filter((event) => event.event_type === 'REVIEW_RECORDED'
+                && (event.details as { review_type?: string } | undefined)?.review_type === 'test').at(-1);
+            const testTree = (testRecord?.details as { review_tree_state_sha256?: string } | undefined)?.review_tree_state_sha256;
             fs.appendFileSync(path.join(task.repoRoot, FILES[0]), '// first production fix\n');
             fs.appendFileSync(path.join(task.repoRoot, FILES[1]), '// first helper fix\n');
             rebindRulePackIfOffered(task);
@@ -812,11 +815,15 @@ describe('cli/commands/gates – evidence-only review restart', () => {
             const second = secondCycle.authoritative_review_decision;
             assert.equal(second.lane_decisions.find((lane) => lane.review_type === 'refactor')?.mode, 'DELTA',
                 JSON.stringify(second.lane_decisions));
-            assert.equal(second.lane_decisions.find((lane) => lane.review_type === 'test')?.mode, 'FULL',
-                'the earlier failed lane is not treated as a passed carried review');
+            // The test review failed before the code review: its next review is a DELTA of the fix since its own failed
+            // review, whichever review started this restart (field T-014-2-F1).
+            assert.equal(second.lane_decisions.find((lane) => lane.review_type === 'test')?.mode, 'DELTA',
+                JSON.stringify(second.lane_decisions));
             assert.equal(secondCycle.authoritative_review_classification.source, 'delta');
             if (secondCycle.authoritative_review_classification.source === 'delta') {
                 const delta = secondCycle.authoritative_review_classification.delta;
+                assert.equal(delta.lane_deltas?.test?.baseline.review_tree_state_sha256, testTree);
+                assert.ok(delta.lane_deltas?.test?.changed_files.includes(FILES[1]));
                 const refactorDelta = delta.lane_deltas?.refactor;
                 assert.ok(refactorDelta);
                 assert.equal(refactorDelta.baseline.review_tree_state_sha256, refactorTree);
@@ -848,6 +855,23 @@ describe('cli/commands/gates – evidence-only review restart', () => {
             };
             assert.equal(context.review_execution.base.review_tree_state_sha256, refactorTree);
             assert.deepEqual(context.review_execution.delta.required_delta_targets, FILES);
+            await passFreshReview(task, 'security');
+            await passFreshReview(task, 'refactor');
+            await buildContext(task, 'test');
+            assert.equal(contextMode(task, 'test').mode, 'DELTA');
+            const testContext = JSON.parse(fs.readFileSync(path.join(task.reviewsRoot, `${task.taskId}-test-review-context.json`), 'utf8')) as {
+                review_execution: { base: { review_tree_state_sha256: string };
+                    finding_reconciliation: { baseline_finding_ids: string[]; resolvable_finding_ids: string[] } };
+            };
+            // The DELTA starts from the failed test review and still owes its finding.
+            assert.equal(testContext.review_execution.base.review_tree_state_sha256, testTree);
+            assert.equal(testContext.review_execution.finding_reconciliation.baseline_finding_ids.length, 1);
+            assert.deepEqual(testContext.review_execution.finding_reconciliation.resolvable_finding_ids,
+                testContext.review_execution.finding_reconciliation.baseline_finding_ids);
+            await passFreshReview(task, 'test');
+            const testRecorded = readTaskTimelineEvents(task.repoRoot, task.taskId).filter((event) => event.event_type === 'REVIEW_RECORDED'
+                && (event.details as { review_type?: string } | undefined)?.review_type === 'test').at(-1);
+            assert.equal((testRecorded?.details as { review_execution_mode?: string } | undefined)?.review_execution_mode, 'DELTA');
         } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
     });
 

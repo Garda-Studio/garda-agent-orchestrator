@@ -514,6 +514,27 @@ export function collectReviewRemediationProtectedBoundarySignals(options: {
     return [...signals].sort();
 }
 
+/**
+ * FULL reasons that belong to the review the fix is measured from rather than to the fix itself: that review's DELTA
+ * chain, the size of the fix since that review and its lane eligibility. Every other review measures the fix from its
+ * own last review, so these reasons never make another review FULL. Anything else stays shared and keeps every review FULL.
+ */
+const LANE_OWN_FULL_REVIEW_REASON_PATTERNS: readonly RegExp[] = [
+    /^periodic FULL review is due after \d+ consecutive DELTA reviews$/u,
+    /^remediation delta changes \d+ (?:files|lines), above bound \d+$/u,
+    /^review lane '[^']+' is not DELTA-eligible$/u
+];
+
+export function hasOnlyLaneOwnFullReviewReasons(delta: {
+    full_review_required: boolean;
+    full_review_reasons: readonly string[];
+    mode_policy_assessment?: { scope_review_types?: readonly string[] | null } | null;
+}): boolean {
+    return delta.full_review_required && delta.full_review_reasons.length > 0
+        && resolveReviewRemediationScopeReviewTypes(delta.mode_policy_assessment) !== null
+        && delta.full_review_reasons.every((reason) => LANE_OWN_FULL_REVIEW_REASON_PATTERNS.some((pattern) => pattern.test(reason)));
+}
+
 export function evaluateReviewRemediationMode(options: {
     policy: ReviewRemediationModePolicy;
     legacyFallback?: boolean;
