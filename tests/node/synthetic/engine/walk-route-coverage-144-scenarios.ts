@@ -15,7 +15,7 @@ import { COVERAGE_WALK_SCENARIOS } from './walk-coverage-scenarios';
 import { EVIDENCE_EDGE_WALK_SCENARIOS } from './walk-evidence-edge-scenarios';
 import { handleSet } from '../../../../src/cli/commands/workflow/workflow-command-set';
 import { runGit } from '../../cli/commands/gate-test-helpers';
-import { NODE_WALK_FIXTURE } from './walk-fixture';
+import { NODE_WALK_FIXTURE, fillQualityAnswers } from './walk-fixture';
 
 /*
  * Routes added in 1.4.4 that no other family reached. Each scenario is an ordinary task with one real agent or operator
@@ -610,6 +610,202 @@ function interruptedInlineRebind(): WalkScenario {
         cleanup: async () => { await owner?.killTree(); } };
 }
 
+/**
+ * After the review gate passed, instead of the offered closeout the agent reclassifies the unchanged tree, each time
+ * following the navigator through the compile and the reused reviews back to closeout. The third identical
+ * reclassification trips the rerun bound: the navigator stops and leaves a new review cycle to the user.
+ */
+function unchangedReclassificationBound(): WalkScenario {
+    let reclassified = 0;
+    let seen: readonly WalkStep[] = [];
+    return { ...CLEAN, id: 'coverage-unchanged-reclassification-bound', enforceReviewExpectations: true,
+        expectedBlockedGate: 'restart-coherent-cycle', expectedGuidance: /at most 2 reruns of the unchanged cycle are allowed/u,
+        expectedRoutes: [route('next-step-pre-review-routing.ts', 'Stop: no further rerun of the unchanged reviewed cycle is allowed.')],
+        disturbanceReason: 'After the review gate, the agent reclassifies the unchanged tree three times instead of closing out.',
+        configure: () => { reclassified = 0; seen = []; },
+        // Each identical reclassification is a deliberate new agent action; the walk's progress key counts it.
+        progressBoundary: () => String(reclassified),
+        inspectNavigation: (_result, steps) => { seen = steps; },
+        execute: async (_root, step) => {
+            if (reclassified >= 3 || step.gate !== 'doc-impact-gate') return false;
+            reclassified += 1;
+            step.output = '';
+            await reclassifyUnchangedScope(seen, step);
+            step.exitCode = 0;
+            return true;
+        },
+        inspectResult: (_root, result) => {
+            assert.equal(result.outcome, 'blocked', result.detail);
+            assert.equal(reclassified, 3, 'The bound trips on the third identical reclassification');
+            assert.ok(!result.steps.some(step => ['restart-coherent-cycle', 'restart-review-cycle'].includes(step.gate ?? '')
+                && step.exitCode !== undefined), 'No restart runs without the user');
+        } };
+}
+
+/**
+ * An operator-confirmed orchestrator-work task changes the protected AGENTS.md entrypoint beside the status renderer.
+ * The reviewer defers a low finding on that entrypoint, and the parent closes with its grouped follow-up. The follow-up
+ * child's authenticated scope is the protected entrypoint, so its fresh entry waits for the operator's confirmation of
+ * --orchestrator-work again.
+ */
+function protectedFollowUpScope(): WalkScenario {
+    const base = COVERAGE_WALK_SCENARIOS.find(scenario => scenario.id === 'coverage-review-follow-ups');
+    assert.ok(base, 'The grouped follow-up coverage scenario exists');
+    const probe = 'AGENTS.md';
+    const edits = [{ path: probe, append: '\nRun the status renderer checks before closing a task.\n' }, ...EDITS];
+    let staged = false, cited = false;
+    return { ...base, id: 'coverage-protected-follow-up-scope', edits, expectedGates: [],
+        selectionTargets: CLEAN.selectionTargets, testSelectionCommand: CLEAN.testSelectionCommand,
+        // The planned work is already on disk; there is nothing left to implement.
+        act: async (_root, gate) => gate === 'implementation' || gate === 'materialize-planned-scope',
+        expectedBlockedGate: 'enter-task-mode',
+        expectedGuidance: /review follow-up scope includes protected orchestrator files: AGENTS\.md/u,
+        // The reviewer's report was just written; its deferred finding concerns the protected entrypoint.
+        execute: async (root, step) => {
+            if (cited || step.gate !== 'complete-reviewer-launch' || !step.command) return false;
+            const argv = splitCommandLine(step.command);
+            const launchPath = path.resolve(root, argv[argv.indexOf('--reviewer-launch-artifact-path') + 1]);
+            const outputPath = (JSON.parse(fs.readFileSync(launchPath, 'utf8')) as { review_output_path: string }).review_output_path;
+            const report = JSON.parse(fs.readFileSync(outputPath, 'utf8')) as { findings: { low: Array<{ evidence: Array<{ location: string }> }> } };
+            if (report.findings.low.length !== 1) return false;
+            cited = true;
+            report.findings.low[0].evidence[0].location = probe + ':1';
+            fs.writeFileSync(outputPath, JSON.stringify(report, null, 2) + '\n');
+            return false;
+        },
+        expectedRoutes: [route('next-step-startup-routing.ts', "nextGate: protectedPlan.selfGuardGuidance ? 'operator-maintenance' : 'enter-task-mode'")],
+        disturbanceReason: 'The deferred finding of an orchestrator-work parent cites the protected AGENTS.md; the follow-up child then starts.',
+        inspectTask: steps => steps.some(step => step.gate === 'task-audit-summary' && step.exitCode === 0) ? 'T-WALK-F1' : 'T-WALK',
+        // The modeled operator allows protected agent work in this disposable fixture before agent-init freezes it.
+        configure: root => { staged = false; cited = false; base.configure?.(root);
+            handleSet({ targetRoot: root, gardaSelfGuard: 'off', operatorConfirmed: 'yes', operatorConfirmedAtUtc: new Date().toISOString(), json: true }); },
+        prepare: async (root, steps, run) => {
+            await base.prepare?.(root, steps, run);
+            const last = steps.at(-1);
+            if (!steps.length) {
+                await run(['enter-task-mode', '--task-id', 'T-WALK', '--repo-root', '.', '--provider', 'Codex',
+                    '--entry-mode', 'EXPLICIT_TASK_EXECUTION', '--requested-depth', '2', '--task-summary', 'Change the status renderer',
+                    ...edits.flatMap(edit => ['--planned-changed-file', edit.path]), '--orchestrator-work',
+                    '--operator-confirmed', 'yes', '--operator-confirmed-at-utc', new Date().toISOString()]);
+                // The agent implements its planned change right after the confirmed entry.
+                for (const edit of edits) fs.appendFileSync(path.join(root, edit.path), edit.append);
+            }
+            // If the installed project ignores the entrypoint, the agent stages its edit.
+            if (!staged && fs.readFileSync(path.join(root, probe), 'utf8').includes(edits[0].append)) {
+                const git = runGit(root, ['add', '--force', probe]);
+                if (git.status !== 0) throw new Error(git.stderr);
+                staged = true;
+            }
+            if (last?.gate !== 'task-audit-summary' || last.exitCode !== 0) return;
+            for (const argv of [['add', '--force', ...edits.map(edit => edit.path)], ['commit', '-qm', 'Complete the parent before its follow-up']]) {
+                const git = runGit(root, argv);
+                if (git.status !== 0) throw new Error(git.stderr);
+            }
+        },
+        inspectResult: (_root, result) => {
+            assert.equal(result.outcome, 'blocked', result.detail);
+            assert.ok(cited, 'The deferred finding cited the protected entrypoint');
+            assert.ok(result.steps.some(step => step.gate === 'materialize-review-follow-up-tasks' && step.exitCode === 0),
+                'The parent published its grouped follow-up');
+        } };
+}
+
+/**
+ * A security task's trust-boundary matrix cites its negative path in a tracked design note that names the case. After
+ * the review gate the agent deletes that note as documentation cleanup, a docs-only delta. The cited source is gone,
+ * so the checklist's matrix no longer binds: the navigator asks for corrected checklist answers, which the agent gives
+ * by citing the test that runs the case.
+ */
+function deletedCitedDocument(): WalkScenario {
+    const note = 'docs/session-contract.md';
+    const { case_id: caseId } = NODE_WALK_FIXTURE.cases[0];
+    const test = NODE_WALK_FIXTURE.cases[0].source;
+    const matrix = (source: string) => (NODE_WALK_FIXTURE.trustBoundaryMatrix as Array<Record<string, unknown>>).map(entry => ({
+        ...entry, negative_paths: (entry.negative_paths as Array<Record<string, unknown>>)
+            .map(negative => ({ ...negative, evidence_files: [source + '#' + caseId] })) }));
+    let deleted = false, corrected = false;
+    const edits = [{ path: 'src/auth/session.ts', append: 'export const session = "s";\n' }, { path: 'tests/app.test.ts', append: '// covered\n' }];
+    const fixture = { ...NODE_WALK_FIXTURE, files: { ...NODE_WALK_FIXTURE.files, [note]: '# Session contract\n\nThe status renderer ' + caseId + '.\n' },
+        get cases() { return [{ source: deleted ? test : note, case_id: caseId, selector: caseId }]; },
+        get trustBoundaryMatrix() { return matrix(deleted ? test : note); } };
+    return { id: 'coverage-deleted-cited-document', fixture,
+        edits,
+        // The corrected matrix is test-review evidence: only the test lane is reviewed again.
+        expectedReviews: { code: 1, security: 1, test: 2 }, expectedModes: ['code:FULL', 'security:FULL', 'test:FULL', 'test:FULL'],
+        expectedRoutes: [route('next-step-validation-routes.ts', 'Correct the trust-boundary matrix in the checklist answers.')],
+        disturbanceReason: 'After the review gate the agent deletes the design note its trust-boundary matrix cites.',
+        configure: () => { deleted = false; corrected = false; },
+        prepare: async (root, steps) => {
+            const last = steps.at(-1);
+            if (deleted || last?.gate !== 'required-reviews-check' || last.exitCode !== 0) return;
+            fs.rmSync(path.join(root, note));
+            deleted = true;
+        },
+        // The route names no answers file: the agent corrects its own earlier answers and resubmits them.
+        act: async (root, gate, _steps, run) => {
+            if (!deleted || corrected || gate !== 'quality-checklist') return false;
+            const answers = BUNDLE + '/runtime/tmp/T-WALK-quality-checklist-answers.json';
+            fillQualityAnswers(path.join(root, answers), edits.map(edit => edit.path), fixture);
+            await run(['quality-checklist', '--task-id', 'T-WALK', '--preflight-path', BUNDLE + '/runtime/reviews/T-WALK-preflight.json',
+                '--answers-path', answers, '--repo-root', '.']);
+            corrected = true;
+            return true;
+        },
+        inspectResult: (_root, result) => {
+            assert.equal(result.outcome, 'done', result.detail);
+            assert.ok(deleted, 'The cited note was deleted after the review gate');
+        } };
+}
+
+/**
+ * A test-first task under the declared recipe contract. Before the agent records its expected RED, the operator
+ * re-approves the contract; the navigator asks for a preflight refresh that binds the newer admission, then the task
+ * records RED, implements and closes as usual.
+ */
+function testFirstReadmittedContract(): WalkScenario {
+    const base = EVIDENCE_EDGE_WALK_SCENARIOS.find(scenario => scenario.id === 'coverage-declared-recipe');
+    assert.ok(base, 'The declared recipe scenario exists');
+    let readmitted = false, implemented = false;
+    // The new case is not a declared recipe target, so RED runs as the actual project command with the file as selector.
+    // The modeled reviewer quotes the retained TAP line of that case for RED and for GREEN.
+    const caseLine = (pattern: RegExp) => (_root: string, _source: string, _selector: string, output: string) =>
+        output.split(/\r?\n/u).map(line => line.trim()).find(line => pattern.test(line));
+    const fixture = { ...base.fixture!, cases: [{ source: 'tests/app.test.ts', case_id: 'status improved', selector: 'tests/app.test.ts' }],
+        failedCaseQuote: caseLine(/^not ok \d+ - status improved$/u), passedCaseQuote: caseLine(/^ok \d+ - status improved$/u) };
+    return { ...base, id: 'coverage-test-first-readmitted-contract', counterState: undefined, fixture,
+        taskNotes: 'Test-first: expected-red.',
+        edits: [{ path: 'tests/app.test.ts', append: 'test("status improved", async () => assert.equal((await import("../src/app.ts")).improvedStatus?.(), "improved"));\n' }],
+        expectedRoutes: [route('next-step-validation-routes.ts', 'Refresh the same preflight to bind the audited admission')],
+        disturbanceReason: 'The operator re-approves the project validation contract before the expected RED is recorded.',
+        configure: root => { readmitted = false; implemented = false; base.configure?.(root); },
+        execute: async (root, step) => {
+            if (readmitted || step.gate !== 'test-first-expected-failure') return false;
+            // The operator raises the recipe time limit in the committed contract and admits it again.
+            const contract = JSON.parse(fs.readFileSync(path.join(root, 'recipes.json'), 'utf8')) as { recipes: Array<{ timeout_ms: number }> };
+            contract.recipes[0].timeout_ms *= 2;
+            fs.writeFileSync(path.join(root, 'recipes.json'), JSON.stringify(contract));
+            runGit(root, ['add', 'recipes.json']);
+            runGit(root, ['commit', '-qm', 'Operator raises the declared recipe time limit']);
+            handleSet({ targetRoot: root, projectValidationContract: 'recipes.json', operatorConfirmed: 'yes',
+                operatorConfirmedAtUtc: new Date().toISOString(), json: true });
+            readmitted = true;
+            step.output = 'The operator re-approved the validation contract before the RED run.';
+            step.exitCode = 0;
+            return true;
+        },
+        act: async (root, gate, steps) => {
+            if (implemented || gate !== 'implementation'
+                || !steps.some(step => step.gate === 'test-first-expected-failure' && step.command?.includes('--expect-failure') && step.exitCode === 0)) return false;
+            fs.appendFileSync(path.join(root, 'src/app.ts'), 'export const improvedStatus = () => "improved";\n');
+            implemented = true;
+            return true;
+        },
+        inspectResult: (_root, result) => {
+            assert.equal(result.outcome, 'done', result.detail);
+            assert.ok(readmitted && implemented, 'The contract was re-admitted before RED and the behavior implemented after it');
+        } };
+}
+
 export const ROUTE_COVERAGE_144_WALK_SCENARIOS: readonly WalkScenario[] = [
     draftTaskStart(), freshEntryWorkflowConfigDrift(), protectedDriftRestoredBeforeEntry(), timedOutFocusedCheck(),
     docImpactFlagConflict(), baselineChecks(), interruptedReviewRestart(),
@@ -617,5 +813,6 @@ export const ROUTE_COVERAGE_144_WALK_SCENARIOS: readonly WalkScenario[] = [
     rejectedDeclaredRecipe(), damagedValidationAudit(),
     interruptedScopeWidening('resume'), interruptedScopeWidening('reclassify'), lostRemediationClassification(),
     baselineCheckBeforeReviews(), readmittedValidationContract(),
-    sourceChangedAfterGroupedCompletion(), handWrittenGroupedChild(), interruptedInlineRebind()
+    sourceChangedAfterGroupedCompletion(), handWrittenGroupedChild(), interruptedInlineRebind(),
+    unchangedReclassificationBound(), protectedFollowUpScope(), deletedCitedDocument(), testFirstReadmittedContract()
 ];

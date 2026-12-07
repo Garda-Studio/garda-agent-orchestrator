@@ -13,6 +13,7 @@ import { withInvocationReadObservation } from '../../../src/core/invocation-read
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../src/core/next-step-measurement';
 import { readNavigationOrderedTaskEvents, readOrderedTaskEvents } from '../../../src/gates/task-audit/task-audit-summary-lifecycle';
 import { collectImmutableTimelineEvents, findLatestTimelineEvent } from '../../../src/gates/next-step/next-step-timeline-readers';
+import { collectOrderedTimelineEvents } from '../../../src/gates/completion/completion-evidence';
 import { readImmutableTaskTimelineEventWindow, readImmutableTaskTimelineEventLikes, readTaskTimelineEventWindow } from '../../../src/gates/next-step/next-step-review-timeline-evidence';
 
 function fixture(t: TestContext) {
@@ -171,6 +172,20 @@ test('A1 still rejects mutation after several indexed consumers', t => {
         readNavigationOrderedTaskEvents(f.file, f.taskId); collectImmutableTimelineEvents(f.file, []);
         fs.appendFileSync(f.file, ' ');
     }), /changed|unavailable/i);
+});
+
+test('indexed navigation events keep the actor and task id that authority checks read', t => {
+    const f = fixture(t); f.append('TASK_MODE_ENTERED');
+    assert.equal(appendTaskEvent(f.root, f.taskId, 'STATUS_CHANGED', 'INFO', 'Index actor regression', {},
+        { passThru: true, lowNoiseRuntimeWrites: true, actor: 'orchestrator' })?.commit_status, 'committed');
+    const unindexed = collectOrderedTimelineEvents(f.file, []);
+    withInvocationReadObservation(() => {
+        const indexed = collectImmutableTimelineEvents(f.file, []);
+        assert.equal(indexed, readInvocationVerifiedEventIndex(f.file, f.taskId)!.normalizedEvents);
+        assert.deepEqual(indexed.map(event => [event.task_id, event.actor]), [[f.taskId, 'gate'], [f.taskId, 'orchestrator']]);
+        assert.deepEqual(indexed.map(event => [event.task_id, event.actor]), unindexed.map(event => [event.task_id, event.actor]));
+        assert.equal(findLatestTimelineEvent(indexed, 'TASK_MODE_ENTERED')?.actor, 'gate');
+    });
 });
 
 test('verified coercion does not turn legacy array event types into strict validation boundaries', t => {
