@@ -27,10 +27,8 @@ function parentScenario(findings: boolean, loseChild = false, renameParent = fal
         ...strict, id: 'coverage-parent-' + (loseChild ? 'lost-completed-child' : findings ? 'aggregate-follow-up' : 'acceptance'),
         counterState: 'native-child-tree', expectedBlockedGate: undefined, expectedGuidance: undefined,
         expectedGates: ['child-task', 'parent-audit', ...(findings ? ['next-step'] : [])],
-        // The grouped aggregate follow-up (-F1) runs only the code and test reviews.
-        expectedReviews: Object.fromEntries(LANES.map(lane => [lane, (findings && ['code', 'test'].includes(lane)) ? 3 : 2])),
-        expectedModes: [...Array.from({ length: 2 }, () => LANES.map(lane => lane + ':FULL')).flat(),
-            ...(findings ? ['code:FULL', 'test:FULL'] : [])],
+        expectedReviews: Object.fromEntries(LANES.map(lane => [lane, findings ? 3 : 2])),
+        expectedModes: Array.from({ length: findings ? 3 : 2 }, () => LANES.map(lane => lane + ':FULL')).flat(),
         ...(loseChild ? {
             disturbanceReason: 'Remove a completed child queue row after native aggregate acceptance; retain its SOURCE and timeline evidence.',
             expectedBlockedGate: 'decomposed-parent-obligations', expectedGuidance: /resolve these original parent obligations/iu

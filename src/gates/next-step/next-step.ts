@@ -222,6 +222,7 @@ import {
     getReviewCapabilities
 } from '../preflight/classify-change-config';
 import { isSafeOrdinaryDocumentationPath } from '../preflight/classify-change-doc-safety';
+import { isConfirmedReviewFollowUpTaskSnapshot } from '../../core/review-follow-up-task-closure-policy';
 import {
     resolveTaskRequiredReviewDeclaration,
     TaskRequiredReviewUnavailableError,
@@ -2982,7 +2983,8 @@ export function resolveNextStepDecisionRoute(
             const declaration = resolveTaskRequiredReviewDeclaration({
                 taskId,
                 notes: taskEntry.notes,
-                reviewCapabilities: getReviewCapabilities(repoRoot)
+                reviewCapabilities: getReviewCapabilities(repoRoot),
+                confirmedReviewFollowUpTask: isConfirmedReviewFollowUpTaskSnapshot(taskMode?.profile_policy_snapshot)
             });
             const frozen = taskMode?.profile_policy_snapshot;
             const laneSelection = isPlainRecord(frozen) ? frozen.review_lane_selection : null;

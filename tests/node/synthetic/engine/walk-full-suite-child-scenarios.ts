@@ -26,9 +26,8 @@ function repairScenario(escapeChildScope = false, failParentValidation = false):
         ...timeout, id: 'coverage-full-suite-' + (escapeChildScope ? 'child-scope-escape' : 'wip-restoration'), counterState: 'task-local-full-suite-child-tree',
         expectedBlockedGate: undefined, expectedGuidance: undefined,
         expectedGates: ['child-task', 'restore-full-suite-repair-wip', 'parent-audit'],
-        // -F children are follow-up tasks: only their code and test reviews are required, not the declared domain lanes.
-        expectedReviews: { code: childFiles.length + 1, test: childFiles.length + 1 },
-        expectedModes: [...childFiles.flatMap(() => ['code:FULL', 'test:FULL']), 'code:FULL', 'test:FULL'],
+        expectedReviews: { code: childFiles.length + 1, security: childFiles.length, performance: childFiles.length, test: childFiles.length + 1 },
+        expectedModes: [...childFiles.flatMap(() => LANES.map(lane => lane + ':FULL')), 'code:FULL', 'test:FULL'],
         ...(escapeChildScope ? {
             disturbanceReason: 'Edit a parent source file after native repair-child entry, outside the immutable repair scope.',
             expectedBlockedGate: 'full-suite-repair-child-scope', expectedGuidance: /immutable|isolated|suspended parent WIP/iu,

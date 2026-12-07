@@ -4,7 +4,7 @@ import {
     type ReviewCapabilities,
     type ReviewCapabilityKey
 } from '../../core/review-capabilities';
-import { isReviewFindingsFollowUpTaskId } from '../../core/task-ids';
+import { isConfirmedReviewFollowUpTaskSnapshot } from '../../core/review-follow-up-task-closure-policy';
 
 export type TaskRequiredReviewDeclarationSource = 'task_queue_notes' | 'task_plan' | 'task_queue_notes_and_task_plan';
 
@@ -18,6 +18,8 @@ export interface ResolveTaskRequiredReviewDeclarationOptions {
     taskId: string;
     notes: string | null | undefined;
     reviewCapabilities: Partial<ReviewCapabilities>;
+    /** A confirmed review follow-up task applies only its code and test lanes. */
+    confirmedReviewFollowUpTask?: boolean;
 }
 
 const REQUIRED_REVIEWS_SENTENCE_START = /(^|[.!?]\s+|;\s*|\r?\n[ \t]*)(required\s+reviews\b|reviews(?=\s*:))/gi;
@@ -25,21 +27,18 @@ const REQUIRED_REVIEWS_DECLARATION = /^(?:required\s+reviews|reviews)\s*:\s*([^.
 const REVIEW_LANE_TOKEN = /^[a-z][a-z0-9_-]*$/i;
 
 /**
- * A review follow-up (F) task only closes deferred findings of its parent, so it runs the code review
- * and, when it would be required anyway, the test review. Domain lanes stay with the parent task.
+ * A confirmed review follow-up (F) task only closes deferred findings of its parent, so it runs the code review
+ * and, when it would be required anyway, the test review. Domain lanes stay with the parent task. Other tasks with
+ * an -F<n> suffix keep every lane.
  */
 export const REVIEW_FOLLOW_UP_TASK_REVIEW_LANES: readonly string[] = Object.freeze(['code', 'test']);
 
-export function isReviewLaneAllowedForTask(taskId: unknown, lane: string): boolean {
-    return !isReviewFindingsFollowUpTaskId(taskId) || REVIEW_FOLLOW_UP_TASK_REVIEW_LANES.includes(lane);
+export function isReviewLaneAllowedForTask(confirmedReviewFollowUpTask: boolean, lane: string): boolean {
+    return !confirmedReviewFollowUpTask || REVIEW_FOLLOW_UP_TASK_REVIEW_LANES.includes(lane);
 }
 
-/** Drops every lane other than code and test from a follow-up task's required reviews; other tasks are unchanged. */
-export function restrictReviewFollowUpTaskRequiredReviews(
-    taskId: unknown,
-    requiredReviews: Record<string, boolean>
-): void {
-    if (!isReviewFindingsFollowUpTaskId(taskId)) return;
+/** Drops every lane other than code and test from a confirmed follow-up task's required reviews. */
+export function restrictReviewFollowUpTaskRequiredReviews(requiredReviews: Record<string, boolean>): void {
     for (const lane of Object.keys(requiredReviews)) {
         if (!REVIEW_FOLLOW_UP_TASK_REVIEW_LANES.includes(lane)) requiredReviews[lane] = false;
     }
@@ -84,7 +83,11 @@ export function isZeroDiffNoReviewablePreflight(preflight: unknown): boolean {
 export function assertTaskRequiredReviewSelection(taskId: string, notes: string | null | undefined,
     requiredReviews: unknown, preflight?: unknown): void {
     if (isZeroDiffNoReviewablePreflight(preflight)) return;
-    const declaration = resolveTaskRequiredReviewDeclaration({ taskId, notes, reviewCapabilities: getDefaultReviewCapabilities() });
+    const declaration = resolveTaskRequiredReviewDeclaration({
+        taskId, notes, reviewCapabilities: getDefaultReviewCapabilities(),
+        confirmedReviewFollowUpTask: preflight !== null && typeof preflight === 'object'
+            && isConfirmedReviewFollowUpTaskSnapshot((preflight as Record<string, unknown>).profile_policy_snapshot)
+    });
     const selected = requiredReviews && typeof requiredReviews === 'object' && !Array.isArray(requiredReviews)
         ? requiredReviews as Readonly<Record<string, unknown>> : {};
     const missing = (declaration?.applied_reviews || []).filter(lane => selected[lane] !== true);
@@ -148,12 +151,14 @@ export function resolveTaskRequiredReviewDeclaration(
         for (const lane of declaredReviews) combinedReviews.add(lane);
     }
 
-    return buildDeclaration(options.taskId, [...combinedReviews], options.reviewCapabilities, 'task_queue_notes',
+    return buildDeclaration(options.taskId, options.confirmedReviewFollowUpTask === true, [...combinedReviews],
+        options.reviewCapabilities, 'task_queue_notes',
         (reason) => invalidDeclaration(options.taskId, reason));
 }
 
 function buildDeclaration(
     taskId: string,
+    confirmedReviewFollowUpTask: boolean,
     declaredReviews: readonly string[],
     reviewCapabilities: Partial<ReviewCapabilities>,
     source: TaskRequiredReviewDeclarationSource,
@@ -165,7 +170,7 @@ function buildDeclaration(
     }
 
     const typedReviews = declaredReviews as ReviewCapabilityKey[];
-    const appliedReviews = typedReviews.filter((lane) => isReviewLaneAllowedForTask(taskId, lane));
+    const appliedReviews = typedReviews.filter((lane) => isReviewLaneAllowedForTask(confirmedReviewFollowUpTask, lane));
     const unavailableLane = appliedReviews.find((lane) => reviewCapabilities[lane] !== true);
     if (unavailableLane) {
         throw new TaskRequiredReviewUnavailableError(taskId, unavailableLane);
@@ -183,11 +188,13 @@ export function resolveTaskPlanRequiredReviewDeclaration(options: {
     taskId: string;
     requiredReviews: readonly string[] | null | undefined;
     reviewCapabilities: Partial<ReviewCapabilities>;
+    confirmedReviewFollowUpTask?: boolean;
 }): TaskRequiredReviewDeclaration | null {
     if (!options.requiredReviews || options.requiredReviews.length === 0) {
         return null;
     }
-    return buildDeclaration(options.taskId, options.requiredReviews, options.reviewCapabilities, 'task_plan',
+    return buildDeclaration(options.taskId, options.confirmedReviewFollowUpTask === true, options.requiredReviews,
+        options.reviewCapabilities, 'task_plan',
         (reason) => new Error(`Task '${options.taskId}' has invalid task-plan required_reviews: ${reason} `
             + `Allowed lanes: ${formatAllowedReviewLanes()}.`));
 }

@@ -156,7 +156,9 @@ function updateTaskQueueFile(repoRoot: string, update: (entries: string[]) => st
     const taskPath = path.join(repoRoot, TASK_QUEUE_FILENAME);
     if (!fs.existsSync(taskPath) || !fs.statSync(taskPath).isFile()) return;
     withTaskQueueTransaction(taskPath, (message) => { throw new Error(message); }, () => {
-        const content = fs.readFileSync(taskPath, 'utf8');
+        const bytes = readQueueBytes(canonicalQueuePath(taskPath));
+        if (bytes === null) return;
+        const content = bytes.toString('utf8');
         const next = rewriteOpenLowReviewFindings(content, update);
         if (next !== content) writeTaskQueueFile(taskPath, next);
     });

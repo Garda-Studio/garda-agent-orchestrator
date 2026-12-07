@@ -255,7 +255,8 @@ test('high findings are forced to fix_now for legacy frozen policies', () => {
     assert.match(resolution.diagnostics.join(' '), /High-severity review findings are immutable fix_now obligations/u);
 });
 
-test('review findings follow-up tasks force high, medium and residual risk to fix_now and defer lone low findings', () => {
+test('an -F task without confirmed review follow-up provenance forces every disposition to fix_now', () => {
+    // Full-suite repair children, parent-audit corrections and manual -F rows have no bound closure-policy snapshot.
     const resolution = resolveLockedReviewFindingPolicyFromPreflight({
         task_id: 'T-parent-F1',
         profile_policy_snapshot: {
@@ -277,12 +278,13 @@ test('review findings follow-up tasks force high, medium and residual risk to fi
         critical: 'fix_now',
         high: 'fix_now',
         medium: 'fix_now',
-        low: 'ignore'
+        low: 'fix_now'
     });
     assert.equal(resolution.policy.residual_risk, 'fix_now');
-    assert.equal(resolution.low_findings_fix_now_with_blocking, true);
+    assert.equal(resolution.low_findings_fix_now_with_blocking, undefined);
     assert.match(resolution.diagnostics.join(' '), /nested follow-up tasks are forbidden/u);
-    assert.match(resolution.diagnostics.join(' '), /Open LOW review findings/u);
+    const lowOnly = evaluateReviewFindingsReportDispositions(followUpReport({ low: ['F-001'] }), resolution);
+    assert.equal(lowOnly.verdict, 'fail_for_fix_now');
 });
 
 test('unconfigured follow-up closure metadata keeps the default F-task finding policy', () => {
@@ -299,6 +301,7 @@ test('unconfigured follow-up closure metadata keeps the default F-task finding p
     assert.equal(resolution.policy.residual_risk, 'fix_now');
     assert.equal(resolution.low_findings_fix_now_with_blocking, true);
     assert.match(resolution.diagnostics.join(' '), /nested follow-up tasks/u);
+    assert.match(resolution.diagnostics.join(' '), /Open LOW review findings/u);
 });
 
 function followUpReport(options: {

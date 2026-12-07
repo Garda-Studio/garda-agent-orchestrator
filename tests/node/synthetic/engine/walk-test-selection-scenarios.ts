@@ -173,9 +173,8 @@ function outOfScopeRepairScenario(unattributed = false): WalkScenario {
         expectedGates: ['task-test-selection', 'full-suite-validation', 'materialize-full-suite-repair-task',
             'restore-full-suite-repair-wip', 'parent-audit'],
         expectedFailingGates: ['full-suite-validation'],
-        // The -F1 child is a follow-up task: its declared security and performance lanes are not required.
-        expectedReviews: { code: 1, test: 2 },
-        expectedModes: ['code:FULL', 'test:FULL', 'test:FULL'],
+        expectedReviews: { code: 1, security: 1, performance: 1, test: 2 },
+        expectedModes: [...lanes.map(lane => lane + ':FULL'), 'test:FULL'],
         inspectTask: () => currentTask,
         get fixture() { return currentTask === parent ? NODE_WALK_FIXTURE : childFixture; },
         get taskTitle() { return currentTask === parent ? 'Change the status renderer' : 'tests/module-boundary.test.cjs verifies the repair in src/module-boundary.cjs'; },

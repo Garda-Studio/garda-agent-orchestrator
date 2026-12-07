@@ -62,6 +62,7 @@ import {
     summarizeTaskProfilePolicySnapshot
 } from '../../../../policy/task-profile-policy-snapshot';
 import { detectCodeChanged } from '../../../../gates/preflight/preflight-code-change';
+import { isConfirmedReviewFollowUpTaskSnapshot } from '../../../../core/review-follow-up-task-closure-policy';
 import {
     applyTaskRequiredReviewDeclaration,
     isReviewLaneAllowedForTask,
@@ -70,7 +71,6 @@ import {
     resolveTaskRequiredReviewDeclaration,
     restrictReviewFollowUpTaskRequiredReviews
 } from '../../../../gates/preflight/classify-change-task-required-reviews';
-import { isReviewFindingsFollowUpTaskId } from '../../../../core/task-ids';
 import {
     buildOptionalSkillSelectionArtifact,
     isMandatoryOptionalSkillSelectionPolicyMode,
@@ -674,6 +674,7 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
     let currentTaskSummary: string | null = null;
     let effectiveTaskPolicy: ReturnType<typeof resolveTaskProfileSelection>['effective_policy'] | null = null;
     let zeroDiffBaselineOnlyNoReviewableScope = false;
+    let confirmedReviewFollowUpTask = false;
     if (resolvedTaskId) {
         prePreflightSequenceLockHandle = acquireFilesystemLock(
             resolvePrePreflightSequenceLockPath(repoRoot, resolvedTaskId),
@@ -684,6 +685,9 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
         const preflightErrors: string[] = [];
         const taskModeEvidence = taskModeEvidenceForClassification!;
         const taskQueueMetadata = readTaskQueueMetadata(repoRoot, resolvedTaskId);
+        confirmedReviewFollowUpTask = taskModeEvidence.evidence_status === 'PASS'
+            && taskModeEvidence.profile_policy_snapshot_status === 'PASS'
+            && isConfirmedReviewFollowUpTaskSnapshot(taskModeEvidence.profile_policy_snapshot);
         currentTaskSummary = readCurrentTaskSummary(repoRoot, resolvedTaskId, taskModeEvidence.task_summary);
         let trustedWorkflowConfigBaselineFiles: string[] = [];
         const rawTaskProfile = taskModeEvidence.task_profile || taskQueueMetadata?.profile || null;
@@ -693,12 +697,14 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 resolveTaskRequiredReviewDeclaration({
                     taskId: resolvedTaskId,
                     notes: taskQueueMetadata?.notes,
-                    reviewCapabilities
+                    reviewCapabilities,
+                    confirmedReviewFollowUpTask
                 }),
                 resolveTaskPlanRequiredReviewDeclaration({
                     taskId: resolvedTaskId,
                     requiredReviews: readApprovedTaskPlan(repoRoot, resolvedTaskId, taskModeEvidence)?.required_reviews,
-                    reviewCapabilities
+                    reviewCapabilities,
+                    confirmedReviewFollowUpTask
                 })
             );
             if (taskRequiredReviewDeclaration) {
@@ -821,9 +827,9 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 `Task profile '${String(rawTaskProfile).trim()}' cannot be resolved because profiles config is missing: ${gateHelpers.normalizePath(profilesConfigPath)}`
             );
         }
-        if (isReviewFindingsFollowUpTaskId(resolvedTaskId)) {
-            // A review follow-up task always gets the code review and keeps the test review only when required anyway.
-            restrictReviewFollowUpTaskRequiredReviews(resolvedTaskId, result.required_reviews);
+        if (confirmedReviewFollowUpTask) {
+            // A confirmed review follow-up task always gets the code review and keeps the test review only when required anyway.
+            restrictReviewFollowUpTaskRequiredReviews(result.required_reviews);
             if (reviewCapabilities.code === true && !zeroDiffBaselineOnlyNoReviewableScope) {
                 result.required_reviews.code = true;
             }
@@ -1267,9 +1273,9 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                     ...result.task_required_review_declaration?.applied_reviews ?? [],
                     ...[...options.remediationRequiredReviewTypes ?? [],
                         ...collectRestartRequiredReviewTypes(orchestratorRoot, resolvedTaskId),
-                        ...(isReviewFindingsFollowUpTaskId(resolvedTaskId) ? ['code'] : [])]
+                        ...(confirmedReviewFollowUpTask ? ['code'] : [])]
                         .filter((id) => profileCatalogPolicy.lanes.some((lane) => lane.id === id && lane.capability_enabled))
-                ])].filter((id) => isReviewLaneAllowedForTask(resolvedTaskId, id)),
+                ])].filter((id) => isReviewLaneAllowedForTask(confirmedReviewFollowUpTask, id)),
                 scopeCategory: result.scope_category,
                 taskIntent: resolveEffectiveReviewTaskIntent(options.taskIntent, currentTaskSummary),
                 changedFiles: result.changed_files,
@@ -1277,7 +1283,7 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                     Object.entries(result.triggers)
                         .filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean')
                         .map(([key, value]): [string, boolean] => [key,
-                            key === 'security_intent' && isReviewFindingsFollowUpTaskId(resolvedTaskId) ? false : value])
+                            key === 'security_intent' && confirmedReviewFollowUpTask ? false : value])
                 ),
                 optionalSkillIds: optionalSkillSelectionPreview?.payload.selected_installed_skills
                     .map((skill) => skill.id) || [],

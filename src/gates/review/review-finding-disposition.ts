@@ -6,6 +6,7 @@ import {
 import {
     buildLegacyReviewFollowUpTaskClosurePolicySnapshot,
     getReviewFollowUpTaskClosurePolicySnapshotViolations,
+    isConfirmedReviewFollowUpTask,
     type ReviewFollowUpTaskClosurePolicySnapshot
 } from '../../core/review-follow-up-task-closure-policy';
 import { isReviewFindingsFollowUpTaskId } from '../../core/task-ids';
@@ -123,11 +124,9 @@ function applyMandatoryReviewFindingSafetyFloors(
     }
 
     const closurePolicy = resolution.follow_up_task_closure_policy;
-    const defaultFollowUpTaskPolicy = isFollowUpTask && (
-        !closurePolicy.eligible
-        || !closurePolicy.configured
-        || !closurePolicy.valid
-    );
+    // Only a confirmed review follow-up task (bound provenance) gets the default LOW rule; any other -F<n> task
+    // keeps every finding and residual risk as fix_now. A configured closure policy wins over both.
+    const defaultFollowUpTaskPolicy = isFollowUpTask && isConfirmedReviewFollowUpTask(closurePolicy) && !closurePolicy.configured;
     if (defaultFollowUpTaskPolicy) {
         basePolicy.findings = { ...REVIEW_FINDING_POLICY_PRESETS.strict.findings, low: 'ignore' };
         basePolicy.residual_risk = 'fix_now';
@@ -135,6 +134,17 @@ function applyMandatoryReviewFindingSafetyFloors(
             `Review follow-up task '${String(taskId)}' resolves critical, high and medium findings and residual risks to fix_now; ` +
             'low findings are fixed together with any fix_now item of the same review, and a review with only low findings ' +
             'passes and lists them under Open LOW review findings in TASK.md; nested follow-up tasks are forbidden.'
+        );
+    } else if (isFollowUpTask && (
+        !closurePolicy.eligible
+        || !closurePolicy.configured
+        || !closurePolicy.valid
+    )) {
+        basePolicy.findings = { ...REVIEW_FINDING_POLICY_PRESETS.strict.findings };
+        basePolicy.residual_risk = 'fix_now';
+        diagnostics.push(
+            `Review follow-up task '${String(taskId)}' resolves every finding and residual risk to fix_now; ` +
+            'nested follow-up tasks are forbidden.'
         );
     }
 

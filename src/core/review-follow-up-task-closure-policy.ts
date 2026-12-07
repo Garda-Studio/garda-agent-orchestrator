@@ -442,3 +442,19 @@ export function getReviewFollowUpTaskClosurePolicySnapshotViolations(value: unkn
     }
     return violations;
 }
+
+/**
+ * A confirmed review follow-up task carries bound provenance: its review_follow_up_ marker, a canonical
+ * `Child of` binding and a parent materialization record (eligible and valid closure-policy snapshot).
+ * Other tasks with an -F<n> suffix (full-suite repair children, parent-audit corrections, manual rows) are not.
+ */
+export function isConfirmedReviewFollowUpTask(closurePolicy: unknown): boolean {
+    return isPlainRecord(closurePolicy) && closurePolicy.eligible === true && closurePolicy.valid === true
+        && closurePolicy.provenance != null;
+}
+
+/** The closure-policy snapshot frozen in a task-mode or preflight profile policy snapshot confirms the follow-up. */
+export function isConfirmedReviewFollowUpTaskSnapshot(profilePolicySnapshot: unknown): boolean {
+    return isPlainRecord(profilePolicySnapshot)
+        && isConfirmedReviewFollowUpTask(profilePolicySnapshot.review_follow_up_task_closure_policy);
+}

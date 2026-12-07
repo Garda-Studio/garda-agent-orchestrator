@@ -7,9 +7,15 @@ import {
     mergeTaskRequiredReviewDeclarations,
     resolveTaskPlanRequiredReviewDeclaration,
     resolveTaskRequiredReviewDeclaration,
+    isReviewLaneAllowedForTask,
     restrictReviewFollowUpTaskRequiredReviews,
     TaskRequiredReviewSelectionError
 } from '../../../../src/gates/preflight/classify-change-task-required-reviews';
+import {
+    isConfirmedReviewFollowUpTask,
+    isConfirmedReviewFollowUpTaskSnapshot,
+    resolveReviewFollowUpTaskClosurePolicy
+} from '../../../../src/core/review-follow-up-task-closure-policy';
 import { getDefaultReviewCapabilities } from '../../../../src/core/review-capabilities';
 
 describe('task required-review declaration', () => {
@@ -135,31 +141,68 @@ describe('task required-review declaration', () => {
         }
     });
 
-    it('applies only code and test lanes of a review follow-up task declaration', () => {
+    const parentNotes = 'Review follow-up tasks materialized: `T-014-2-F1`; artifact `garda-agent-orchestrator/runtime/reviews/T-014-2-code-findings-follow-ups.json`.';
+    const groupedNotes = 'Child of `T-014-2`. review_follow_up_group_fingerprint=' + 'a'.repeat(64) + '. Required reviews: security, test.';
+    const closurePolicyOf = (taskId: string, notes: string) => resolveReviewFollowUpTaskClosurePolicy(notes, {
+        taskId, taskRows: [{ taskId: 'T-014-2', notes: parentNotes }, { taskId, notes }]
+    });
+
+    it('confirms only a review follow-up task with bound provenance', () => {
+        assert.equal(isConfirmedReviewFollowUpTask(closurePolicyOf('T-014-2-F1', groupedNotes)), true);
+        // A full-suite repair child and a parent-audit correction share the -F<n> suffix but have no provenance.
+        assert.equal(isConfirmedReviewFollowUpTask(closurePolicyOf('T-014-2-F1',
+            'Child of `T-014-2`. Repair the failing full-suite tests. Required reviews: security.')), false);
+        assert.equal(isConfirmedReviewFollowUpTask(closurePolicyOf('T-014-2-F2',
+            'Parent aggregate audit: T-014-2; immutable findings: ' + 'b'.repeat(64) + '. Ordinary tests and independent reviews are required.')), false);
+        // The marker without the parent materialization record is not enough.
+        assert.equal(isConfirmedReviewFollowUpTask(resolveReviewFollowUpTaskClosurePolicy(groupedNotes, {
+            taskId: 'T-014-2-F1', taskRows: [{ taskId: 'T-014-2', notes: 'Parent task.' }, { taskId: 'T-014-2-F1', notes: groupedNotes }]
+        })), false);
+        assert.equal(isConfirmedReviewFollowUpTaskSnapshot({ review_follow_up_task_closure_policy: closurePolicyOf('T-014-2-F1', groupedNotes) }), true);
+        assert.equal(isConfirmedReviewFollowUpTaskSnapshot(null), false);
+    });
+
+    it('applies only code and test lanes of a confirmed review follow-up task declaration', () => {
         const declaration = resolveTaskRequiredReviewDeclaration({
             taskId: 'T-014-2-F1',
-            notes: 'Child of `T-014-2`. Required reviews: security, test.',
-            reviewCapabilities: { ...getDefaultReviewCapabilities(), security: false }
+            notes: groupedNotes,
+            reviewCapabilities: { ...getDefaultReviewCapabilities(), security: false },
+            confirmedReviewFollowUpTask: true
         });
         assert.deepEqual(declaration?.declared_reviews, ['security', 'test']);
         assert.deepEqual(declaration?.applied_reviews, ['test']);
         const plan = resolveTaskPlanRequiredReviewDeclaration({
-            taskId: 'T-014-2-F1', requiredReviews: ['api', 'code'], reviewCapabilities: getDefaultReviewCapabilities()
+            taskId: 'T-014-2-F1', requiredReviews: ['api', 'code'], reviewCapabilities: getDefaultReviewCapabilities(),
+            confirmedReviewFollowUpTask: true
         });
         assert.deepEqual(mergeTaskRequiredReviewDeclarations(declaration, plan)?.applied_reviews, ['test', 'code']);
-        // The preflight of a follow-up task need not carry the dropped domain lanes.
+        // The preflight of a confirmed follow-up task need not carry the dropped domain lanes.
+        const confirmedPreflight = { profile_policy_snapshot: { review_follow_up_task_closure_policy: closurePolicyOf('T-014-2-F1', groupedNotes) } };
         assert.doesNotThrow(() => assertTaskRequiredReviewSelection('T-014-2-F1',
-            'Required reviews: security, test.', { code: true, test: true }));
+            groupedNotes, { code: true, test: true }, confirmedPreflight));
         assert.throws(() => assertTaskRequiredReviewSelection('T-014-2-F1',
-            'Required reviews: security, test.', { code: true }), TaskRequiredReviewSelectionError);
+            groupedNotes, { code: true }, confirmedPreflight), TaskRequiredReviewSelectionError);
     });
 
-    it('drops every lane except code and test from a review follow-up task only', () => {
+    it('keeps every declared lane, including security, of a repair child or parent-audit correction', () => {
+        for (const notes of ['Child of `T-014-2`. Repair the failing full-suite tests. Required reviews: security, test.',
+            'Parent aggregate audit: T-014-2. Required reviews: security, test.']) {
+            const declaration = resolveTaskRequiredReviewDeclaration({
+                taskId: 'T-014-2-F1', notes, reviewCapabilities: getDefaultReviewCapabilities()
+            });
+            assert.deepEqual(declaration?.applied_reviews, ['security', 'test']);
+            const unconfirmedPreflight = { profile_policy_snapshot: { review_follow_up_task_closure_policy: closurePolicyOf('T-014-2-F1', notes) } };
+            assert.throws(() => assertTaskRequiredReviewSelection('T-014-2-F1', notes, { code: true, test: true }, unconfirmedPreflight),
+                (error: unknown) => error instanceof TaskRequiredReviewSelectionError && /security/u.test(error.message));
+        }
+    });
+
+    it('drops every lane except code and test from confirmed follow-up required reviews', () => {
         const followUp = { code: true, test: true, security: true, api: true, db: false };
-        restrictReviewFollowUpTaskRequiredReviews('T-014-2-F1', followUp);
+        restrictReviewFollowUpTaskRequiredReviews(followUp);
         assert.deepEqual(followUp, { code: true, test: true, security: false, api: false, db: false });
-        const ordinary = { code: true, security: true };
-        restrictReviewFollowUpTaskRequiredReviews('T-014-2', ordinary);
-        assert.deepEqual(ordinary, { code: true, security: true });
+        assert.equal(isReviewLaneAllowedForTask(false, 'security'), true);
+        assert.equal(isReviewLaneAllowedForTask(true, 'security'), false);
+        assert.equal(isReviewLaneAllowedForTask(true, 'test'), true);
     });
 });
