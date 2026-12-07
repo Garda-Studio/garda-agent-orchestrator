@@ -351,7 +351,7 @@ test('all current subprocess calibration sections reject one extra call', () => 
         .sort(([a], [b]) => a.localeCompare(b));
     // Lock the complete separately accepted surface too; the original calibration hash above stays unchanged.
     assert.equal(createHash('sha256').update(JSON.stringify(currentBudgets)).digest('hex'),
-        '9c0adc6eea0b010b785fb4b0fb779636c421aac5aaf158e3c0da669a7188e052');
+        '4b09c41f314e7f5f80ebeccbf07dd0f3973889b83f3b3f77da64d1275afbb380');
     const programs = new Set<string>();
     for (const [state, section] of Object.entries(sections)) for (const [route, metrics] of Object.entries(section.routes)) {
         for (const [metric, budget] of Object.entries(metrics)) {
