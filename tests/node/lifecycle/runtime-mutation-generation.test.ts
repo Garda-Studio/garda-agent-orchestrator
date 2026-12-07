@@ -513,7 +513,7 @@ const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPa
 // 1.4.4 linked-worktree update rollback: update.ts keeps the bytes of the commit guard hook outside the
 // root-relative snapshot and writes them back through the existing contained writer when the update rolls back.
 // No writer, journal owner or edge was added.
-const BOUNDED_MUTATION_SURFACE_SHA256 = '4554ecb831216abee439642581d56845a2bc40d6588a53ebc5b024f69fefe29f';
+const BOUNDED_MUTATION_SURFACE_SHA256 = 'b9fe018188227a697d2efe463471937b4ae178cb358124e114c3f1c6b082c40f';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',
