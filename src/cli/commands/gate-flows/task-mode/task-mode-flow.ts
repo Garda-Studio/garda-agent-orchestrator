@@ -58,11 +58,10 @@ import {
 } from '../../../../core/review-execution-policy';
 import { loadFullSuiteValidationConfig } from '../../../../core/full-suite-validation-config';
 import {
-    failClosedReviewFollowUpTaskClosurePolicy,
     resolveReviewFollowUpTaskClosurePolicy,
     type ReviewFollowUpTaskClosurePolicySnapshot
 } from '../../../../core/review-follow-up-task-closure-policy';
-import { isReviewFollowUpTaskMaterializationConfirmed } from '../../../../gates/review/review-findings-disposition-evidence';
+import { confirmReviewFollowUpTaskClosurePolicy } from '../../../../gates/review/review-findings-disposition-evidence';
 import { readTaskQueueEntries } from '../../../../core/task-queue-read';
 import { readTaskQueueDraftStartRefusal } from '../../../../core/task-queue/task-queue-status';
 import { withTaskPlanMutationLock } from '../../../../core/task-plan-save';
@@ -178,27 +177,17 @@ export class TaskModePolicyEvidenceError extends Error {
     }
 }
 
-/**
- * The closure-policy snapshot frozen at task-mode entry confirms a review follow-up task only when its parent's
- * follow-up artifact really materialized it; TASK.md text alone is not enough.
- */
+/** The closure-policy snapshot frozen at task-mode entry is confirmed against the parent follow-up artifact. */
 function resolveTaskModeReviewFollowUpTaskClosurePolicy(
     repoRoot: string,
     orchestratorRoot: string,
     taskId: string,
     taskQueueEntries: ReturnType<typeof readTaskQueueEntries>
 ): ReviewFollowUpTaskClosurePolicySnapshot {
-    const entry = taskQueueEntries.get(taskId);
-    const snapshot = entry?.reviewFollowUpTaskClosurePolicy || resolveReviewFollowUpTaskClosurePolicy(undefined);
-    if (!snapshot.eligible || !snapshot.valid) return snapshot;
-    const parentTaskId = taskId.replace(/-F[1-9][0-9]*$/u, '');
-    return isReviewFollowUpTaskMaterializationConfirmed({
-        repoRoot, orchestratorRoot, parentTaskId, taskId,
-        parentNotes: taskQueueEntries.get(parentTaskId)?.notes ?? null,
-        taskNotes: entry?.notes ?? null
-    }) ? snapshot : failClosedReviewFollowUpTaskClosurePolicy(snapshot,
-        'Review follow-up provenance is not backed by the parent follow-up artifact that materialized this task; '
-        + 'closure controls fail closed.');
+    const snapshot = taskQueueEntries.get(taskId)?.reviewFollowUpTaskClosurePolicy || resolveReviewFollowUpTaskClosurePolicy(undefined);
+    return confirmReviewFollowUpTaskClosurePolicy(snapshot, {
+        repoRoot, orchestratorRoot, taskId, readTaskNotes: (rowTaskId) => taskQueueEntries.get(rowTaskId)?.notes ?? null
+    });
 }
 
 function readReusableProfilePolicySnapshot(

@@ -6,6 +6,10 @@ import { readReviewArtifactFileSha256, readReviewArtifactJsonFile } from '../../
 import { normalizePath } from '../../core/orchestrator-paths';
 import { isPlainRecord } from '../../core/records';
 import { readTaskQueueEntries } from '../../core/task-queue-read';
+import { readInvocationTextFile } from '../../core/invocation-file-observation';
+import { TASK_QUEUE_FILENAME } from '../../core/orchestration-constants';
+import { parseCanonicalActiveTaskQueue } from '../../core/task-md-table';
+import { isGroupedChildIdCandidate } from './review-follow-up-lineage';
 import { joinOrchestratorPath } from '../shared/helpers';
 import { resolveCurrentReviewFollowUpMaterializationBinding } from '../next-step/next-step-review-artifact-readers';
 
@@ -96,6 +100,24 @@ function readTimelineTail(repoRoot: string, taskId: string): unknown {
 }
 
 /**
+ * Rows the grouped admission refuses but the queue entries above skip: a parent or follow-up id in another letter case
+ * and an unreadable or duplicate row naming one. Removing or correcting such a row changes the fingerprint.
+ */
+function readQueueVariantLines(repoRoot: string, parentTaskId: string): string[] {
+    const content = readInvocationTextFile(path.join(repoRoot, TASK_QUEUE_FILENAME));
+    const queue = parseCanonicalActiveTaskQueue(content);
+    const lines = content.split(/\r?\n/u);
+    const related = (taskId: string | null) => !!taskId && (taskId.toLowerCase() === parentTaskId.toLowerCase()
+        || isGroupedChildIdCandidate(parentTaskId, taskId));
+    return [...new Set([
+        ...queue.rows.filter((row) => related(row.taskId) && !isGroupedChildOrParent(parentTaskId, row.taskId))
+            .map((row) => row.rawLine),
+        ...(queue.diagnostics || []).filter((diagnostic) => related(diagnostic.taskId))
+            .map((diagnostic) => diagnostic.kind + ':' + (lines[diagnostic.lineIndex] ?? ''))
+    ])].sort();
+}
+
+/**
  * Fingerprints every input that decides a grouped follow-up admission outcome:
  * the current group binding, the parent timeline tail, the parent and child queue
  * rows, and every review evidence file of the parent task in the reviews root
@@ -123,11 +145,13 @@ export function buildReviewFollowUpAttemptInputSha256(input: ReviewFollowUpAttem
     if (names.length > ATTEMPT_INPUT_FILE_LIMIT) return null;
     const files = names.map((name) => [name, readReviewArtifactFileSha256(path.join(input.reviewsRoot, name))]);
     let queueRows: Array<[string, string, string]>;
+    let queueVariantLines: string[];
     try {
         queueRows = [...readTaskQueueEntries(input.repoRoot).values()]
             .filter((entry) => isGroupedChildOrParent(input.taskId, entry.taskId))
             .map((entry): [string, string, string] => [entry.taskId, entry.status || '', entry.notes || ''])
             .sort((left, right) => left[0].localeCompare(right[0]));
+        queueVariantLines = readQueueVariantLines(input.repoRoot, input.taskId);
     } catch {
         return null;
     }
@@ -144,7 +168,9 @@ export function buildReviewFollowUpAttemptInputSha256(input: ReviewFollowUpAttem
         compile_timestamp: binding.compileTimestamp,
         timeline_tail: readTimelineTail(input.repoRoot, input.taskId),
         files,
-        queue_rows: queueRows
+        queue_rows: queueRows,
+        // Present only when such rows exist, so the fingerprint of an ordinary queue is unchanged.
+        ...(queueVariantLines.length > 0 ? { queue_variant_lines: queueVariantLines } : {})
     });
 }
 

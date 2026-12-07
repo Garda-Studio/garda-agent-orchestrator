@@ -940,6 +940,78 @@ describe('review remediation delta classification', () => {
         assert.ok(result.unchanged_files.includes(document));
     });
 
+    function captureDocumentBaseline(document: string, content: string,
+        forge?: (entry: ReturnType<typeof buildReviewRemediationDeltaBase>['entries'][number]) => void) {
+        const fixture = buildFixture(createTempRoot());
+        const documentPath = path.join(fixture.root, document);
+        fs.mkdirSync(path.dirname(documentPath), { recursive: true });
+        fs.writeFileSync(documentPath, content);
+        fixture.deltaBaseFiles.push(document);
+        const deltaBase = buildReviewRemediationDeltaBase({ repoRoot: fixture.root, taskId: fixture.taskId,
+            reviewType: fixture.reviewType, reviewTreeStateSha256: fixture.treeSha256, changedFiles: fixture.deltaBaseFiles });
+        if (forge) {
+            const entry = deltaBase.entries.find((candidate) => candidate.path === document);
+            assert.ok(entry);
+            forge(entry);
+            deltaBase.entries_sha256 = sha256RedactedJsonPayload(deltaBase.entries);
+            const { snapshot_sha256: _snapshotSha256, ...snapshotPayload } = deltaBase;
+            deltaBase.snapshot_sha256 = sha256RedactedJsonPayload(snapshotPayload);
+            assert.deepEqual(getReviewRemediationDeltaBaseViolations(deltaBase), []);
+        }
+        fixture.baseline.delta_base = deltaBase;
+        fixture.baselineSha256 = writeJson(fixture.baselinePath, fixture.baseline);
+        fs.appendFileSync(path.join(fixture.root, 'src/example.ts'), 'export const fixed = true;\n');
+        const classify = () => classifyReviewRemediationDelta({ repoRoot: fixture.root, taskId: fixture.taskId,
+            reviewType: fixture.reviewType, baselineArtifactPath: fixture.baselinePath,
+            baselineArtifactSha256: fixture.baselineSha256, currentChangedFiles: fixture.deltaBaseFiles,
+            isOrdinaryDocument: (file) => file === document, modePolicy: buildDefaultReviewRemediationModePolicy() });
+        return { documentPath, classify };
+    }
+
+    it('keeps a document with an exec bit global', () => {
+        const document = 'docs/guide.md';
+        const { documentPath, classify } = captureDocumentBaseline(document, 'Original wording.\n',
+            (entry) => { entry.mode = (entry.mode ?? 0o100644) | 0o111; });
+        // Deleted, so no mode change applies: only the recorded exec bit can keep the document code-like.
+        fs.rmSync(documentPath);
+        const result = classify();
+        assert.equal(result.file_deltas.find((entry) => entry.path === document)?.category, 'global', result.reason);
+        assert.equal(result.full_review_required, true);
+    });
+
+    it('keeps a document with a mode change global', () => {
+        const document = 'docs/guide.md';
+        const { documentPath, classify } = captureDocumentBaseline(document, 'Original wording.\n',
+            (entry) => { entry.mode = (entry.mode ?? 0o100644) & ~0o222; });
+        fs.writeFileSync(documentPath, 'Updated wording.\n');
+        const result = classify();
+        const delta = result.file_deltas.find((entry) => entry.path === document);
+        assert.notEqual(delta?.baseline_mode, delta?.current_mode);
+        assert.equal(((delta?.baseline_mode ?? 0) | (delta?.current_mode ?? 0)) & 0o111, 0, 'no exec bit is involved');
+        assert.equal(delta?.category, 'global', result.reason);
+        assert.equal(result.full_review_required, true);
+    });
+
+    it('keeps a document whose first line is a shebang global when its redaction evidence is misaligned', () => {
+        const document = 'docs/guide.md';
+        const { documentPath, classify } = captureDocumentBaseline(document, 'Original wording.\n');
+        fs.writeFileSync(documentPath, '#!/bin/sh\nUpdated wording.\n');
+        const originalRedact = redactionModule.redactSecretText;
+        const merging = mock.method(redactionModule, 'redactSecretText',
+            (text: string, options?: { preserveLineCount?: boolean }) =>
+                text.startsWith('#!') ? text.replace(/\n/gu, ' ') : originalRedact(text, options));
+        let result: ReturnType<typeof classify>;
+        try {
+            result = classify();
+        } finally {
+            merging.mock.restore();
+        }
+        const delta = result.file_deltas.find((entry) => entry.path === document);
+        assert.equal(delta?.current_line_count, null, 'the current document has no line evidence');
+        assert.equal(delta?.category, 'global', result.reason);
+        assert.equal(result.full_review_required, true);
+    });
+
     it('measures no delta against a delta base built before aligned line evidence, so the caller repeats FULL', () => {
         const fixture = buildFixture(createTempRoot());
         assert.equal(fixture.baseline.delta_base.line_evidence_version, REVIEW_REMEDIATION_DELTA_LINE_EVIDENCE_VERSION);

@@ -192,3 +192,35 @@ test('task detail keeps the current cycle frozen while reporting stored policy d
         fs.rmSync(repoRoot, { recursive: true, force: true });
     }
 });
+
+test('task detail reads an unconfirmed follow-up row as task-mode entry does, so it shows no next-cycle drift', () => {
+    const repoRoot = createTempRepo();
+    try {
+        seedTaskQueue(repoRoot, TASK_ID, 'IN_PROGRESS');
+        seedInitAnswers(repoRoot, 'Codex');
+        writeBalancedProfilesConfig(repoRoot);
+        rewriteTaskNotes(repoRoot, reviewFollowUpNotes(true, false));
+        // The TASK.md text stays; the parent follow-up artifact that would confirm it does not.
+        fs.rmSync(path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'reviews',
+            `${PARENT_TASK_ID}-review-findings-follow-up-tasks.json`));
+        runEnterTaskMode({
+            repoRoot,
+            taskId: TASK_ID,
+            taskSummary: 'Report an unconfirmed F-task closure policy.',
+            provider: 'Codex',
+            routedTo: 'AGENTS.md'
+        });
+
+        const policy = buildReportTaskDetail({ repoRoot, taskId: TASK_ID }).review_follow_up_task_closure_policy;
+        assert.equal(policy.effective_source, 'task_mode_profile_policy_snapshot');
+        assert.equal(policy.drift_detected, false);
+        assert.notEqual(policy.state, 'pending_next_cycle');
+        // The fail-closed snapshot is the one task-mode entry froze: not eligible, so no closure controls apply.
+        assert.equal(policy.state, 'inapplicable');
+        assert.equal(policy.stored.eligible, false);
+        assert.equal(policy.effective.eligible, false);
+        assert.ok(policy.diagnostics.some((message) => /not backed by the parent follow-up artifact/iu.test(message)));
+    } finally {
+        fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+});

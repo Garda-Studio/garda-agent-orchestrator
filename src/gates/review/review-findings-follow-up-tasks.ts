@@ -3483,15 +3483,18 @@ function publishCurrentGroupedFollowUp(
         const unambiguousRows = groupedQueueHasUnambiguousRows(taskId, currentQueue);
         const ambiguous = !unambiguousRows || children.length > 1;
         if (ambiguous || (!child && children.length)) {
-            // The attempt fingerprint sees only well-formed rows with the exact-case follow-up id. Removing a malformed or
-            // case-mismatched row would not change it, so such rows keep the uncoded refusal instead of a recorded attempt.
-            if (!unambiguousRows || !children.every(row => isParentFollowUpTaskId(taskId, row.taskId))) {
-                throw new Error('Existing follow-up child does not match the current grouped publication cycle.');
-            }
             // The same rows refuse every rerun: the admission code records the attempt, so the navigator hands the rows
-            // to the operator instead of prescribing this command again.
+            // to the operator instead of prescribing this command again. The attempt fingerprint also reads malformed and
+            // case-mismatched rows, so removing or correcting one prescribes the command again.
             const publishedId = existing?.child_task_id;
-            const foreign = children.filter(row => row.taskId !== publishedId).map(row => row.taskId);
+            const isPublishedVariant = (rowTaskId: string) => !!publishedId && rowTaskId !== publishedId
+                && rowTaskId.toLowerCase() === publishedId.toLowerCase();
+            const foreign = children.filter(row => row.taskId !== publishedId && !isPublishedVariant(row.taskId))
+                .map(row => row.taskId);
+            const publishedVariants = children.filter(row => isPublishedVariant(row.taskId)).map(row => row.taskId);
+            const unreadable = (currentQueue.diagnostics || []).filter(diagnostic => diagnostic.taskId
+                && (diagnostic.taskId.toLowerCase() === taskId.toLowerCase() || isGroupedChildIdCandidate(taskId, diagnostic.taskId)))
+                .map(diagnostic => diagnostic.message);
             const violation = 'Existing follow-up child does not match the current grouped publication cycle:'
                 + (publishedId && children.some(row => row.taskId === publishedId)
                     ? ` TASK.md row ${publishedId} is the follow-up task Garda published for this parent in an earlier review cycle`
@@ -3500,6 +3503,14 @@ function publishCurrentGroupedFollowUp(
                 + (foreign.length
                     ? ` TASK.md row(s) ${foreign.join(', ')} use this parent's follow-up id without a Garda grouped binding.`
                         + ` Only the operator may remove or rename them (Garda writes ${taskId}-F1 itself), then rerun the materialization.`
+                    : '')
+                + (publishedVariants.length || unreadable.length
+                    ? (publishedVariants.length
+                        ? ` TASK.md row(s) ${publishedVariants.join(', ')} write the id of the follow-up task Garda published for this`
+                            + ` parent (${publishedId}) in another letter case.`
+                        : '')
+                        + (unreadable.length ? ` ${unreadable.join(' ')}` : '')
+                        + ' Only the operator may correct or remove those rows, then rerun the materialization.'
                     : '')
                 + ' Do not edit evidence or TASK.md registries yourself.';
             return lanes.map(lane => ({

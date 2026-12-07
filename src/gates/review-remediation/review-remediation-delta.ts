@@ -1,5 +1,6 @@
 import { countNextStepWork } from '../../core/next-step-measurement';
 import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { declaredFileRole, type FileRoleBindings } from '../../core/file-role-bindings';
 import { isPlainRecord } from '../../core/records';
@@ -544,13 +545,27 @@ function aggregateFileCategories(fileDeltas: readonly Pick<ReviewRemediationFile
 }
 
 /**
+ * Without line evidence the shebang is read from the current file itself; a file that cannot be read, or no longer has
+ * the captured content, reads as a shebang so the check fails closed. A baseline entry carries no bytes to read.
+ */
+function currentFirstLine(entry: ReviewRemediationDeltaBaseEntry, repoRoot: string | undefined): string {
+    if (repoRoot === undefined) return '';
+    try {
+        const content = fs.readFileSync(path.join(repoRoot, entry.path));
+        return createHash('sha256').update(content).digest('hex') === entry.content_sha256 ? content.toString('utf8', 0, 5) : '#!';
+    } catch {
+        return '#!';
+    }
+}
+
+/**
  * A document may hold a redacted value (`API_KEY=...` in a README) and stays a document even when that line changes:
  * any reviewer sees the same redacted text. Every other use keeps redacted content out of the ordinary shape.
  */
-function isOrdinaryTextRevision(entry: ReviewRemediationDeltaBaseEntry, allowRedaction = false): boolean {
+function isOrdinaryTextRevision(entry: ReviewRemediationDeltaBaseEntry, allowRedaction = false, repoRoot?: string): boolean {
     if (entry.status === 'missing') return true;
     if (entry.status !== 'text' || ((entry.mode ?? 0) & 0o111) !== 0 || (entry.redaction_applied && !allowRedaction)
-        || hasScriptShebang(entry.redacted_lines?.[0] ?? '')) return false;
+        || hasScriptShebang(entry.redacted_lines?.[0] ?? currentFirstLine(entry, repoRoot))) return false;
     // MDX can execute ESM, JSX and expressions in otherwise ordinary documentation directories.
     return !/\.mdx$/iu.test(entry.path) || entry.redacted_lines !== null && entry.redacted_lines.every(line =>
         !/[{}]|<[A-Za-z/>]|^\s*(?:import|export)\b/u.test(line.replace(/^\uFEFF/u, '')));
@@ -626,7 +641,7 @@ function classifyFromBaseline(options: {
         const baseline = baselineEntries.get(file) ?? missingEntry(file);
         const current = currentEntries.get(file) ?? missingEntry(file);
         return sameEntry(baseline, current) || isTestDataPath(file, options.testPathRegexes, options.fileRoles)
-            && isOrdinaryTextRevision(baseline) && isOrdinaryTextRevision(current);
+            && isOrdinaryTextRevision(baseline) && isOrdinaryTextRevision(current, false, options.repoRoot);
     });
     const structuralPatterns = compilePatterns(
         options.structuralTestPathRegexes,
@@ -669,7 +684,7 @@ function classifyFromBaseline(options: {
         // A document never makes a change global, whatever its redaction or line evidence: a FULL reviewer reads the
         // same redacted text. Only an executable shape (exec bit, shebang, MDX code) or a mode change keeps it code-like.
         const document = isDocument(filePath)
-            && isOrdinaryTextRevision(baselineEntry, true) && isOrdinaryTextRevision(currentEntry, true)
+            && isOrdinaryTextRevision(baselineEntry, true) && isOrdinaryTextRevision(currentEntry, true, options.repoRoot)
             && !(operation === 'modified' && baselineEntry.mode !== currentEntry.mode);
         const lineDelta = currentOnlyMissing
             ? {
