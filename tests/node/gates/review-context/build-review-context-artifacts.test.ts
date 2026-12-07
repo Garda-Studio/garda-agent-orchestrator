@@ -734,6 +734,10 @@ describe('gates/build-review-context prompt artifacts and scoped hashes', () => 
                 assert.ok(rolePromptArtifact.includes('- Selected skill id:'));
                 assert.ok(rolePromptArtifact.includes('## Required Read Order'));
                 assert.ok(rolePromptArtifact.includes('Finding a Critical, High, Medium, or Low defect does not end the review'));
+                assert.ok(rolePromptArtifact.includes('Ledger evidence records the inspection; it is not a sample. Read every changed hunk of every in-scope file'));
+                assert.ok(rolePromptArtifact.includes('must not reject, rewrite or drop valid input'));
+                assert.ok(rolePromptArtifact.includes('report in this pass every defect the current scope already shows'));
+                assert.equal(rolePromptArtifact.includes('not a guarantee that every latent defect will be discovered'), false);
                 assert.ok(rolePromptArtifact.includes('Missing prior focused execution evidence is not by itself a finding or residual risk'));
                 assert.ok(rolePromptArtifact.includes('write exactly one review JSON object to ReviewOutputPath'));
                 assert.equal(rolePromptArtifact.includes('gate run-intermediate-command'), false);

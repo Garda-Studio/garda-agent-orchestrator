@@ -595,6 +595,8 @@ describe('cli/commands/gates review launch prepared metadata', () => {
         assert.ok(launchInputArtifact.copy_paste_reviewer_launch_prompt.includes('report every distinct evidence-supported finding in the same result'));
         assert.ok(launchInputArtifact.copy_paste_reviewer_launch_prompt.includes('Deduplicate findings that share one root cause'));
         assert.ok(launchInputArtifact.copy_paste_reviewer_launch_prompt.includes('re-sweep the complete current assigned scope'));
+        assert.ok(launchInputArtifact.copy_paste_reviewer_launch_prompt.includes('Read every changed hunk of every in-scope file before returning'));
+        assert.ok(launchInputArtifact.copy_paste_reviewer_launch_prompt.includes('report in this pass every defect the current scope already shows'));
         assert.equal(launchInputArtifact.prompt_template_sha256, launchArtifact.prompt_template_sha256);
         assert.equal(launchInputArtifact.output_template_sha256, launchArtifact.output_template_sha256);
         assert.equal(launchInputArtifact.review_output_path, reviewOutputPath.replace(/\\/g, '/'));
