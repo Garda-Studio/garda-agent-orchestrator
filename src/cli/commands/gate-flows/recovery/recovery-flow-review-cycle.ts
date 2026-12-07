@@ -14,6 +14,7 @@ import { resolveCompiledReviewDependencyGraphFromPreflight } from '../../../../c
 import { type TokenEconomyConfig } from '../../../../gates/review-context/review-context-token-economy';
 import { resolveTaskProfileReviewTriggerPolicy } from '../../../../policy/task-profile-policy-snapshot';
 import {
+    hasOnlyLaneOwnFullReviewReasons,
     hasReviewRemediationPolicySourceChange,
     resolveReviewRemediationModePolicyFromSnapshot,
     resolveReviewRemediationScopeReviewTypes,
@@ -501,22 +502,54 @@ export function resolveRuntimeDecisionInputs(options: {
                 } };
             }
             const laneDeltas: NonNullable<typeof delta.lane_deltas> = {};
-            if (!delta.full_review_required) {
-                for (const reviewType of options.carriedInvalidatedReviewTypes ?? []) {
-                    const review = laneReviews.get(reviewType);
-                    if (!review || reviewType === currentReviewType
-                        || laneRecordCoversTree(review, delta.baseline.review_tree_state_sha256)) continue;
-                    const carried = resolveRuntimeDecisionInputs({ ...options, remediationReviewType: reviewType,
-                        carriedInvalidatedReviewTypes: [] });
-                    if (carried.classification.source !== 'delta' || !carried.modePolicyValidationInputs?.originReviewPassed) continue;
-                    const candidate = carried.classification.delta;
-                    const reached = resolveReviewRemediationScopeReviewTypes(candidate.mode_policy_assessment);
-                    if (candidate.full_review_required || !candidate.mode_policy_assessment?.delta_eligible_review_types.includes(reviewType)
-                        || !reached?.includes(reviewType)
-                        || carried.classification.baselineProfilePolicySnapshotSha256 !== String(policy?.profile_policy_snapshot_sha256 || '').trim().toLowerCase()
-                        || JSON.stringify(candidate.scope.full_review_scope) !== JSON.stringify(delta.scope.full_review_scope)) continue;
-                    laneDeltas[reviewType] = candidate;
+            const maxConsecutiveDeltaReviews = modePolicyResolution.policy.max_consecutive_delta_reviews;
+            const deltaReadyReviewTypes: string[] = [];
+            const laneFullReviewReasons: Record<string, string> = {};
+            // When only the starting review's own reasons (its limits, its periodic FULL) make the fix FULL,
+            // every other review is measured from its own last review instead of sharing that FULL.
+            const originOwnFull = hasOnlyLaneOwnFullReviewReasons(delta);
+            for (const [reviewType, review] of laneReviews) {
+                const passedOnBaselineTree = laneRecordCoversTree(review, delta.baseline.review_tree_state_sha256) && (() => {
+                    const receipt = readAuthenticatedRemediationLaneReceipt({ repoRoot: options.repoRoot, taskId: options.taskId,
+                        reviewType, details: review.details, timingEvents, trustedReceipts });
+                    return receipt.authenticated && receipt.passed;
+                })();
+                if (passedOnBaselineTree && review.depth < maxConsecutiveDeltaReviews && !originOwnFull) {
+                    deltaReadyReviewTypes.push(reviewType);
+                    continue;
                 }
+                if (reviewType === currentReviewType || !options.requiredReviewTypes.includes(reviewType)) continue;
+                if (passedOnBaselineTree && review.depth >= maxConsecutiveDeltaReviews) {
+                    laneFullReviewReasons[reviewType] = `periodic FULL review is due after ${maxConsecutiveDeltaReviews} consecutive DELTA reviews`;
+                    continue;
+                }
+                // Only the restart's own decision measures the other reviews; that nested measurement passes no carried list.
+                if (delta.full_review_required && !originOwnFull || !options.carriedInvalidatedReviewTypes) continue;
+                // Each review is measured from its own last review, passed or failed, whichever review started the restart.
+                const own = resolveRuntimeDecisionInputs({ ...options, remediationReviewType: reviewType,
+                    carriedInvalidatedReviewTypes: undefined });
+                if (own.classification.source !== 'delta') {
+                    const ownFix = own.classification.classification;
+                    laneFullReviewReasons[reviewType] = ownFix.category === 'unchanged_review_scope'
+                        ? 'nothing changed since its own last passed review, so there is no fix for a DELTA review to cover'
+                        : `its own last review gives no usable DELTA baseline: ${ownFix.reason.replace(/\.+$/u, '')}`;
+                    continue;
+                }
+                const candidate = own.classification.delta;
+                const reached = resolveReviewRemediationScopeReviewTypes(candidate.mode_policy_assessment);
+                const ownFullReason = candidate.full_review_required ? candidate.full_review_reasons.join('; ')
+                    : !candidate.mode_policy_assessment?.delta_eligible_review_types.includes(reviewType)
+                        ? `the fix since its own last review crosses a boundary '${reviewType}' owns`
+                    : !reached?.includes(reviewType) ? 'the fix since its own last review does not reach its scope, so that review cannot anchor a DELTA'
+                    : own.classification.baselineProfilePolicySnapshotSha256 !== String(policy?.profile_policy_snapshot_sha256 || '').trim().toLowerCase()
+                        ? 'the review policy changed since its own last review'
+                    : JSON.stringify(candidate.scope.full_review_scope) !== JSON.stringify(delta.scope.full_review_scope)
+                        ? 'the task scope changed since its own last review' : null;
+                if (ownFullReason) {
+                    laneFullReviewReasons[reviewType] = ownFullReason;
+                    continue;
+                }
+                laneDeltas[reviewType] = candidate;
             }
             if (Object.keys(laneDeltas).length) {
                 const { classification_sha256: _previousHash, ...withoutHash } = delta;
@@ -530,15 +563,8 @@ export function resolveRuntimeDecisionInputs(options: {
                     reviewedReviewTypes: [...laneReviews.keys()],
                     protectedBoundarySignals: modeGuards.protectedBoundarySignals,
                     scopeReviewTypes: modeGuards.scopeReviewTypes,
-                    deltaReadyReviewTypes: [...laneReviews.entries()]
-                        .filter(([reviewType, review]) => {
-                            if (!laneRecordCoversTree(review, delta.baseline.review_tree_state_sha256)
-                                || review.depth >= modePolicyResolution.policy.max_consecutive_delta_reviews) return false;
-                            const receipt = readAuthenticatedRemediationLaneReceipt({ repoRoot: options.repoRoot, taskId: options.taskId,
-                                reviewType, details: review.details, timingEvents, trustedReceipts });
-                            return receipt.authenticated && receipt.passed;
-                        })
-                        .map(([reviewType]) => reviewType).concat(Object.keys(laneDeltas)),
+                    deltaReadyReviewTypes: deltaReadyReviewTypes.concat(Object.keys(laneDeltas)),
+                    laneFullReviewReasons,
                     taskCriteriaChanged: modeGuards.taskCriteriaChanged,
                     policyChanged: modeGuards.policyChanged,
                     uncertainCrossFileImpact: modeGuards.uncertainCrossFileImpact,

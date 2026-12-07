@@ -5,9 +5,51 @@ import * as path from 'node:path';
 import { sha256RedactedJsonPayload } from '../../../../src/core/redaction';
 import { isSafeOrdinaryDocumentationPath } from '../../../../src/gates/preflight/classify-change-doc-safety';
 import { classifyReviewRemediationDelta } from '../../../../src/gates/review-remediation/review-remediation-delta';
+import { buildDefaultReviewRemediationModePolicy } from '../../../../src/policy/review-remediation-mode-policy';
 import { createTempRepo } from '../../cli/commands/gate-test-helpers';
 import { buildLeafTestDeltaClassification } from '../next-step/next-step-benchmark-remediation-fixture';
 import { makeConfig } from '../preflight/classify-change-test-support';
+
+test('a redacted value elsewhere in a document keeps the document out of the review mode; a changed secret line does not', () => {
+    const repoRoot = createTempRepo();
+    try {
+        const reviewsRoot = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews');
+        fs.mkdirSync(reviewsRoot, { recursive: true });
+        const preflightPath = path.join(reviewsRoot, 'T-DOC-preflight.json');
+        fs.writeFileSync(preflightPath, '{}\n');
+        const isOrdinaryDocument = (file: string): boolean => isSafeOrdinaryDocumentationPath(file, makeConfig());
+        const readme = 'store-frontend/README.md';
+        const secretLine = 'Set API_TOKEN=abc123def456 before the first run.\n';
+        const baseline = buildLeafTestDeltaClassification({ repoRoot, taskId: 'T-DOC', reviewType: 'code',
+            changedFile: 'store-frontend/src/lib/api.ts', preflightPath, preflightSha256: sha256RedactedJsonPayload({}),
+            profilePolicySnapshot: {}, unchangedScopeFiles: { [readme]: `# Store\n${secretLine}Usage notes.\n` } });
+        assert.ok(isOrdinaryDocument(readme));
+        const classify = () => classifyReviewRemediationDelta({ repoRoot, taskId: 'T-DOC', reviewType: 'code',
+            baselineArtifactPath: baseline.baseline.artifact_path, baselineArtifactSha256: baseline.baseline.artifact_sha256,
+            currentChangedFiles: ['store-frontend/src/lib/api.ts', readme], isOrdinaryDocument,
+            modePolicy: buildDefaultReviewRemediationModePolicy() });
+
+        // Field T-014-2-F1: the README held a redacted token line, so an ordinary wording edit counted as 'global'.
+        fs.writeFileSync(path.join(repoRoot, readme), `# Store\n${secretLine}Usage notes, updated.\n`);
+        const wording = classify();
+        assert.deepEqual(wording.changed_files, ['store-frontend/src/lib/api.ts']);
+        assert.ok(wording.unchanged_files.includes(readme));
+        assert.equal(wording.category, 'production');
+        assert.equal(wording.documents_only, false);
+        assert.equal(wording.full_review_required, false, wording.reason);
+        assert.equal(wording.mode_policy_assessment?.mode, 'DELTA');
+
+        fs.writeFileSync(path.join(repoRoot, readme), '# Store\nSet API_TOKEN=zzz999yyy888 before the first run.\nUsage notes.\n');
+        const secret = classify();
+        assert.ok(secret.changed_files.includes(readme));
+        assert.equal(secret.file_deltas.find((entry) => entry.path === readme)?.category, 'global');
+        assert.equal(secret.category, 'ambiguous');
+        assert.equal(secret.full_review_required, true);
+        assert.equal(secret.mode_policy_assessment?.mode, 'FULL');
+    } finally {
+        fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+});
 
 test('MDX pages remain in remediation scope while ordinary documentation stays out', () => {
     const repoRoot = createTempRepo();

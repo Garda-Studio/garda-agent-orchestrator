@@ -749,6 +749,105 @@ describe('review remediation selective recovery routing', () => {
         );
     });
 
+    it('repeats a kept review whose reuse fails as a DELTA from its own last review, within the same conditions', () => {
+        const profilePolicySnapshot = makeSnapshot();
+        const options = {
+            taskId: TASK_ID,
+            currentReviewType: 'test',
+            classification: {
+                source: 'delta' as const,
+                delta: makeDelta('leaf_test'),
+                profilePolicySnapshot,
+                baselineProfilePolicySnapshotSha256: sha256RedactedJsonPayload(profilePolicySnapshot)
+            },
+            requiredReviews: { code: true, test: true },
+            reviewExecutionPolicyMode: 'strict_sequential' as const,
+            // Field T-014-2-F1: a test fix changed the code review's coverage contract, so its reuse was rejected.
+            reusableReceipts: [{ review_type: 'code', reuse_status: 'REJECTED' as const, findings_satisfied: false,
+                reason: 'reused review coverage contract does not match the current review context' }]
+        };
+        const kept = resolveFixtureAuthoritativeDecision(options, { deltaReadyReviewTypes: ['code'], reviewedReviewTypes: ['code', 'test'] });
+        assert.equal(kept.status, 'READY', JSON.stringify(kept));
+        const code = kept.lane_decisions.find((entry) => entry.review_type === 'code');
+        assert.deepEqual([code?.mode, code?.invalidated, code?.reuse_eligible, code?.reason_code],
+            ['DELTA', false, true, 'authoritative_reuse_rejected']);
+        assert.match(code?.reason || '', /coverage contract does not match.*bounded DELTA review of the fix since its own last review/su);
+        assert.deepEqual(getAuthoritativeReviewRemediationDecisionViolations(kept, { expectedTaskId: TASK_ID }), []);
+
+        // Without a usable own baseline the kept review repeats in FULL and says why.
+        const periodic = resolveFixtureAuthoritativeDecision(options, { deltaReadyReviewTypes: [], reviewedReviewTypes: ['code', 'test'],
+            laneFullReviewReasons: { code: 'periodic FULL review is due after 3 consecutive DELTA reviews' } });
+        const fullCode = periodic.lane_decisions.find((entry) => entry.review_type === 'code');
+        assert.equal(fullCode?.mode, 'FULL');
+        assert.match(fullCode?.reason || '', /FULL review is required: periodic FULL review is due after 3 consecutive DELTA reviews/u);
+    });
+
+    it('names the actual reason when an invalidated reviewed lane needs FULL', () => {
+        const profilePolicySnapshot = makeSnapshot();
+        const decision = resolveFixtureAuthoritativeDecision({ taskId: TASK_ID, currentReviewType: 'code',
+            classification: { source: 'delta', delta: makeDelta('structural_test', 'code'), profilePolicySnapshot,
+                baselineProfilePolicySnapshotSha256: sha256RedactedJsonPayload(profilePolicySnapshot) },
+            requiredReviews: { code: true, refactor: true, test: true }, reviewExecutionPolicyMode: 'strict_sequential'
+        }, { reviewedReviewTypes: ['code', 'test'],
+            laneFullReviewReasons: { test: 'periodic FULL review is due after 3 consecutive DELTA reviews' } });
+        const lane = decision.lane_decisions.find((entry) => entry.review_type === 'test');
+        assert.equal(lane?.mode, 'FULL');
+        assert.equal(lane?.reason_code, 'lane_requires_authenticated_previous_review');
+        assert.equal(lane?.reason, "Lane 'test' needs FULL review: periodic FULL review is due after 3 consecutive DELTA reviews.");
+
+        // A category that forces FULL names the files that put the fix there.
+        const forced = resolveFixtureAuthoritativeDecision({ taskId: TASK_ID, currentReviewType: 'code',
+            classification: { source: 'delta', delta: makeDelta('global', 'code', 'config/app.yml'), profilePolicySnapshot,
+                baselineProfilePolicySnapshotSha256: sha256RedactedJsonPayload(profilePolicySnapshot) },
+            requiredReviews: { code: true, test: true }, reviewExecutionPolicyMode: 'strict_sequential' });
+        assert.match(forced.lane_decisions[0].reason,
+            /remediation category 'global' requires FULL mode: config\/app\.yml \(fixture category global\)/u);
+    });
+
+    it('keeps the FULL of the review that started the restart to that review when only its own limits make the fix FULL', () => {
+        const profilePolicySnapshot = makeSnapshot();
+        const modePolicy = buildDefaultReviewRemediationModePolicy();
+        const withAssessment = (delta: ReviewRemediationDeltaClassification, consecutiveDeltaReviews: number) => {
+            const assessment = evaluateReviewRemediationMode({ policy: modePolicy, reviewType: delta.review_type,
+                category: delta.category, changedFilesCount: 1, changedLinesTotal: 1, consecutiveDeltaReviews });
+            delta.mode_policy_assessment = assessment;
+            delta.full_review_required = assessment.mode === 'FULL';
+            delta.full_review_reasons = assessment.full_review_reasons;
+            return rehashDelta(delta);
+        };
+        const periodic = modePolicy.max_consecutive_delta_reviews;
+        // Field T-014-2-F1: the code review's periodic FULL must not take the test review's own DELTA away.
+        const parent = withAssessment(makeDelta('structural_test', 'code'), periodic);
+        const options = { taskId: TASK_ID, currentReviewType: 'code',
+            classification: { source: 'delta' as const, delta: parent, profilePolicySnapshot,
+                baselineProfilePolicySnapshotSha256: sha256RedactedJsonPayload(profilePolicySnapshot) },
+            requiredReviews: { code: true, refactor: true, test: true }, reviewExecutionPolicyMode: 'strict_sequential' as const };
+        const decision = resolveFixtureAuthoritativeDecision(options,
+            { consecutiveDeltaReviews: periodic, deltaReadyReviewTypes: ['test'], reviewedReviewTypes: ['code', 'test'] });
+        assert.equal(decision.status, 'READY', JSON.stringify(decision.blocked_reasons));
+        const byLane = Object.fromEntries(decision.lane_decisions.map((entry) => [entry.review_type, entry]));
+        assert.deepEqual([byLane.test.mode, byLane.test.reason_code], ['DELTA', 'authenticated_delta_invalidated_lane']);
+        assert.deepEqual([byLane.code.mode, byLane.code.reason_code], ['FULL', 'authenticated_snapshot_requires_full_fallback']);
+        assert.equal(byLane.code.reason, "Lane 'code' started the restart and needs FULL review itself: "
+            + `periodic FULL review is due after ${periodic} consecutive DELTA reviews.`);
+        assert.deepEqual(getAuthoritativeReviewRemediationDecisionViolations(decision, { expectedTaskId: TASK_ID }), []);
+
+        // Without its own usable baseline the other review stays FULL and names its own reason.
+        const own = resolveFixtureAuthoritativeDecision(options, { consecutiveDeltaReviews: periodic, deltaReadyReviewTypes: [],
+            reviewedReviewTypes: ['code', 'test'], laneFullReviewReasons: { test: 'remediation delta changes 9 files, above bound 4' } });
+        const ownTest = own.lane_decisions.find((entry) => entry.review_type === 'test');
+        assert.equal(ownTest?.mode, 'FULL');
+        assert.equal(ownTest?.reason, "Lane 'test' needs FULL review: remediation delta changes 9 files, above bound 4.");
+
+        // A shared reason still makes every review FULL.
+        const shared = withAssessment(makeDelta('global', 'code', 'config/app.yml'), periodic);
+        const sharedDecision = resolveFixtureAuthoritativeDecision({ ...options,
+            classification: { ...options.classification, delta: shared } },
+        { consecutiveDeltaReviews: periodic, deltaReadyReviewTypes: ['test'], reviewedReviewTypes: ['code', 'test'] });
+        assert.deepEqual(sharedDecision.lane_decisions.map((entry) => entry.mode), ['FULL', 'FULL', 'FULL']);
+        assert.match(sharedDecision.lane_decisions[0].reason, /remediation category 'global' requires FULL mode/u);
+    });
+
     it('falls back to FULL before reuse validation and blocks foreign or tampered delta trust', () => {
         const profilePolicySnapshot = makeSnapshot();
         const baseOptions = {
@@ -901,6 +1000,24 @@ describe('review remediation selective recovery routing', () => {
         assert.deepEqual(externallyFlooredDecision.invalidated_review_types, ['code']);
         assert.equal(externallyFlooredDecision.lane_decisions[0].mode, 'FULL');
         assert.match(externallyFlooredDecision.lane_decisions[0].reason, new RegExp(externalFullReason, 'iu'));
+        // A kept review whose reuse is rejected under that FULL fallback names the same reason.
+        const rejectedKept = resolveFixtureAuthoritativeDecision({
+            taskId: TASK_ID,
+            currentReviewType: 'code',
+            classification: {
+                source: 'delta',
+                delta: rehashDelta(externallyFlooredDelta),
+                profilePolicySnapshot: makeSnapshot(),
+                baselineProfilePolicySnapshotSha256: sha256RedactedJsonPayload(makeSnapshot())
+            },
+            requiredReviews: { code: true, security: true },
+            reviewExecutionPolicyMode: 'strict_sequential',
+            reusableReceipts: [{ review_type: 'security', reuse_status: 'REJECTED' as const, findings_satisfied: false,
+                reason: 'reused review coverage contract does not match the current review context' }]
+        });
+        const security = rejectedKept.lane_decisions.find((entry) => entry.review_type === 'security');
+        assert.deepEqual([security?.mode, security?.reason_code], ['FULL', 'authoritative_reuse_rejected']);
+        assert.match(security?.reason || '', new RegExp(`FULL review is required: ${externalFullReason}\\.$`, 'u'));
 
         const periodicDelta = makeDelta('production', 'code', 'src/app.ts');
         const periodicAssessment = evaluateReviewRemediationMode({

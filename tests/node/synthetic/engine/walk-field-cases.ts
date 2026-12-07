@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { fieldTaskTestFailureScenario, recordedFailureRecheckScenario } from './walk-test-selection-scenarios';
-import { preservedDeltaFieldScenario } from './walk-preserved-delta-field-scenarios';
+import { OWN_LANE_DELTA_FIELD_IDS, ownLaneDeltaFieldScenario, preservedDeltaFieldScenario } from './walk-preserved-delta-field-scenarios';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -79,6 +79,7 @@ export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2)
     if (id === 'field-onlinesample-t022-1-closeout') return onlineSampleCloseoutScenario();
     if (id === 'field-onlinesample-t006-7-1-audit-only') return recordedFailureRecheckScenario();
     if (id === 'field-onlinesample-passed-delta-after-test-repair') return preservedDeltaFieldScenario();
+    if ((OWN_LANE_DELTA_FIELD_IDS as readonly string[]).includes(id)) return ownLaneDeltaFieldScenario(id as typeof OWN_LANE_DELTA_FIELD_IDS[number]);
     const base = fieldSpringScenario(id, modules);
     const legacyProducer = id === 'field-onlinesample-op035-follow-up-attribution';
     if (id === 'field-onlinesample-op035-follow-up-attribution') {

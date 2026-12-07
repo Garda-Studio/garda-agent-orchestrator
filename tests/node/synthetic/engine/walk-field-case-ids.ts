@@ -30,6 +30,8 @@ export const R144_BACKFILL_FIELD_CASE_IDS = ['field-r144-renamed-parent-audit', 
 export const FIELD_CASE_IDS = ['field-misleading-in-scope-refusal',
     'field-onlinesample-passed-delta-after-test-repair', 'field-project-command-reselection', 'field-cmd-call-argv', 'field-onlinesample-op035-follow-up-attribution', 'field-onlinesample-t006-7-1-audit-only',
     'field-onlinesample-t022-1-closeout', 'field-onlinesample-op050-case-source',
+    // Sample T-014-2-F1: each review is measured from its own last review, whichever review starts the restart.
+    'field-onlinesample-t014-2-f1-failed-lane-delta', 'field-onlinesample-t014-2-f1-origin-periodic-full',
     // T-403: a stale failure whose cause is gone must route to the retry of the failed step (OP-056).
     'field-onlinesample-op056-config-drift-resolved', 'field-onlinesample-op056-retry-while-drifted-resolved',
     'field-onlinesample-op056-control-plane-retry-while-drifted-resolved',

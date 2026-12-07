@@ -7,6 +7,7 @@ import { withNextStepMeasurement } from '../../../../src/core/next-step-measurem
 import type { WalkResult, WalkScenario } from './navigator-walk';
 import { resolvePersistedRemediationReviewExecutionAuthority } from '../../../../src/gates/review-remediation/review-remediation-execution-authority';
 import { assertReviewContextContractOrThrow } from '../../../../src/cli/commands/gate-review-handlers/context/review-context-runtime-validation';
+import { runGit } from '../../cli/commands/gate-test-helpers';
 
 export const PRESERVED_DELTA_FIELD_ID = 'field-onlinesample-passed-delta-after-test-repair';
 
@@ -109,4 +110,63 @@ export function preservedDeltaFieldScenario(): WalkScenario {
         expectedModes: ['code:FULL', 'api:FULL', 'code:DELTA', 'api:DELTA', 'test:FULL', 'test:DELTA'],
         counterState: 'native-api-selected-remediation',
         inspectResult: (root, result) => inspectPreservedDeltaAuthority(root, result) };
+}
+
+/**
+ * Sample T-014-2-F1 (Garda 1.4.4): every review is measured from its own last review. A README wording fix next to a masked
+ * secret stays a document; a review that failed earlier repeats in DELTA when another review starts the restart; the
+ * periodic FULL of the review that started the restart stays its own and says so.
+ */
+export const OWN_LANE_DELTA_FIELD_IDS = ['field-onlinesample-t014-2-f1-failed-lane-delta',
+    'field-onlinesample-t014-2-f1-origin-periodic-full'] as const;
+
+const README = 'store-frontend/README.md';
+const SOURCE_EDIT = { path: 'src/app.ts', append: 'export const changed = true;\n' };
+const TEST_EDIT = { path: 'tests/app.test.ts', append: '// covered\n' };
+
+function lastRestartLanes(result: WalkResult): Record<string, { mode: string; reason: string }> {
+    const restart = [...result.events].reverse().find(event => event.type === 'REVIEW_CYCLE_RESTARTED');
+    const decision = restart?.details.authoritative_review_decision as
+        { lane_decisions?: Array<{ review_type: string; mode: string; reason: string }> } | undefined;
+    assert.ok(decision?.lane_decisions, 'The restart must record its lane decisions');
+    return Object.fromEntries(decision.lane_decisions.map(lane => [lane.review_type, lane]));
+}
+
+export function ownLaneDeltaFieldScenario(id: typeof OWN_LANE_DELTA_FIELD_IDS[number]): WalkScenario {
+    if (id === OWN_LANE_DELTA_FIELD_IDS[0]) return { id,
+        setup: root => {
+            const file = path.join(root, README);
+            fs.mkdirSync(path.dirname(file), { recursive: true });
+            // The masked value never changes; only wording elsewhere in the same README does.
+            fs.writeFileSync(file, '# Store frontend\n\nSet API_TOKEN=abc123def456 for local runs.\n');
+            runGit(root, ['add', '--', README]);
+            runGit(root, ['commit', '-qm', 'Seed the store README in the disposable fixture']);
+        },
+        edits: [SOURCE_EDIT, TEST_EDIT, { path: README, append: 'Start the dev server with npm start.\n' }],
+        failureAttempts: { test: [1], code: [2] },
+        remediationSequence: [
+            { reviewType: 'test', attempt: 1, edits: [{ path: 'src/app.ts', append: '// fixed\n' },
+                { path: README, append: 'Use the staging profile for local checks.\n' }] },
+            { reviewType: 'code', attempt: 2, edits: [{ path: 'src/app.ts', append: '// fixed again\n' }] }
+        ],
+        expectedReviews: { code: 3, test: 2 },
+        expectedModes: ['code:FULL', 'test:FULL', 'code:DELTA', 'code:DELTA', 'test:DELTA'],
+        inspectResult: (_root, result) => {
+            const lanes = lastRestartLanes(result);
+            assert.equal(lanes.code?.mode, 'DELTA', lanes.code?.reason);
+            assert.equal(lanes.test?.mode, 'DELTA', 'The failed TEST review repeats in DELTA from its own last review: ' + lanes.test?.reason);
+        } };
+    return { id, edits: [SOURCE_EDIT, TEST_EDIT], failures: { test: 4 },
+        remediationSequence: [1, 2, 3].map(attempt => ({ reviewType: 'test', attempt,
+            edits: [{ path: 'tests/app.test.ts', append: '// fixed ' + attempt + '\n' }] }))
+            .concat([{ reviewType: 'test', attempt: 4, edits: [{ path: 'src/app.ts', append: '// fixed\n' }] }]),
+        expectedReviews: { code: 2, test: 5 },
+        expectedModes: ['code:FULL', 'test:FULL', 'test:DELTA', 'test:DELTA', 'test:DELTA', 'code:DELTA', 'test:FULL'],
+        inspectResult: (_root, result) => {
+            const lanes = lastRestartLanes(result);
+            assert.equal(lanes.code?.mode, 'DELTA', 'The periodic FULL of TEST must not take the DELTA of CODE: ' + lanes.code?.reason);
+            assert.equal(lanes.test?.mode, 'FULL');
+            assert.equal(lanes.test?.reason, "Lane 'test' started the restart and needs FULL review itself: "
+                + 'periodic FULL review is due after 3 consecutive DELTA reviews.');
+        } };
 }
