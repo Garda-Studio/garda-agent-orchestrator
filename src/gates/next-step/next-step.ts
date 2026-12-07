@@ -5370,6 +5370,12 @@ export function resolveNextStepDecisionRoute(
                 || failureArtifact.out_of_scope_failure_detected === true)));
     const narrowedSelection = broadFailure && !pendingFailureFollowUp
         ? buildSelectionProposal(typeof failureArtifact?.command === 'string' ? failureArtifact.command : configuredTaskTestCommand) : null;
+    const widenChangedFiles = pendingFailureFollowUp || broadFailure ? getPreflightRefreshCommandChangedFiles({
+        repoRoot, preflight, taskMode, workspaceSnapshotRequest, fallbackChangedFiles: changedTestsScope
+    }) : undefined;
+    // The restart admits every replayed changed file outside the entry plan as an added file and requires the approval
+    // to name each one, so the printed command lists them next to the repair placeholder.
+    const enteredPlan = new Set(widenChangedFiles?.length ? getTaskModePlannedChangedFiles(taskMode) : []);
     const outOfScopeFailure = pendingFailureFollowUp || broadFailure
         ? {
             refs: Array.isArray(failureArtifact?.out_of_scope_failure_refs)
@@ -5383,12 +5389,11 @@ export function resolveNextStepDecisionRoute(
             failedCommand: typeof failureArtifact?.command === 'string' ? failureArtifact.command : undefined,
             ...(restoredOutOfScopeRepair ? { restoredRepairValidationCommand: fullSuiteCommand } : {}),
             widenScopeCommand: buildCoherentCycleRestartCommand(repoRoot, taskId, preflightCommandPath, taskModePath, null, null, {
-                plannedScopeExpansion: ['<operator-approved repair source path>'],
+                plannedScopeExpansion: [...(widenChangedFiles ?? []).filter(file => !enteredPlan.has(file)),
+                    '<operator-approved repair source path>'],
                 operatorStatedTaskIntentChange: true,
                 requiresOperatorConfirmation: taskMode?.orchestrator_work === true || taskMode?.workflow_config_work === true,
-                changedFiles: getPreflightRefreshCommandChangedFiles({
-                    repoRoot, preflight, taskMode, workspaceSnapshotRequest, fallbackChangedFiles: changedTestsScope
-                }),
+                changedFiles: widenChangedFiles,
                 requiresReviewRestartApproval: reviewGateAlreadyPassed && !preGuardWorkspaceReadiness.ready
             })
         } : null;

@@ -321,7 +321,7 @@ async function runChecklistIfRequired(root: string): Promise<void> {
     }
 }
 
-async function reachOutsideFailure(root: string): Promise<string> {
+async function reachOutsideFailure(root: string, planned: readonly string[] = ['src/app.ts', own]): Promise<string> {
     fs.mkdirSync(path.join(root, 'tests'), { recursive: true });
     fs.mkdirSync(path.dirname(path.join(root, helper)), { recursive: true });
     fs.writeFileSync(path.join(root, own), "require('node:test')('status regression', () => {});\n");
@@ -339,7 +339,7 @@ async function reachOutsideFailure(root: string): Promise<string> {
         '--operator-confirmed', 'yes', '--operator-confirmed-at-utc', new Date().toISOString()]);
     assert.equal(runGit(root, ['add', 'tests', helper, testRunner]).status, 0);
     assert.equal(runGit(root, ['commit', '-qm', 'Seed task and unrelated test']).status, 0);
-    await run(root, enter('src/app.ts', own));
+    await run(root, enter(...planned));
     await runPrintedCommand(root, 'load-rule-pack');
     await runPrintedCommand(root, 'handshake-diagnostics');
     await runPrintedCommand(root, 'shell-smoke-preflight');
@@ -594,6 +594,19 @@ test('field: an interrupted widening resumes only the admitted request', async (
         assert.notEqual(rolledBack.exitCode, 0, rolledBack.text);
         assert.match(rolledBack.text, /protected.*(?:already ended|rolled back)/iu);
     } finally { fs.writeFileSync(competing, completedHistory); }
+});
+
+test('field: a task entered without planned files gets a scope-widening command that passes as printed', async () => {
+    const root = await clone();
+    const stopped = await reachOutsideFailure(root, []);
+    const command = statedCommands(stopped).find(value => value.includes('gate restart-coherent-cycle'));
+    assert.ok(command, stopped);
+    // The restart admits every replayed changed file outside the (empty) entry plan, so the approval must name each one.
+    for (const file of ['src/app.ts', own]) assert.ok(cliArgs(command).join(' ').includes('--planned-changed-file ' + file), command);
+    const restarted = await cli(root, cliArgs(command.replace('<operator-approved repair source path>', helper)
+        .replace('<operator-stated task intent>', TASK_TITLE).replace('<ISO-8601 timestamp>', new Date().toISOString())));
+    assert.equal(restarted.exitCode, 0, restarted.text);
+    assert.match(restarted.text, /COHERENT_CYCLE_RESTARTED/u);
 });
 
 test('field: a task test plan outside the checkout accepts test support as an input, with no ops-only checklist rules', async () => {

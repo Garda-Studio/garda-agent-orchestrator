@@ -87,9 +87,8 @@ export function validateHistoricalReviewRecordedRuntimeReviewPath(options: {
             resolvedPath
         };
     }
-    const realReviewsRoot = fs.existsSync(reviewsRoot)
-        ? fs.realpathSync.native(reviewsRoot)
-        : reviewsRoot;
+    // resolvedPath is a file directly inside reviewsRoot and exists, so the directory exists: no second probe.
+    const realReviewsRoot = fs.realpathSync.native(reviewsRoot);
     const realResolvedPath = fs.realpathSync.native(resolvedPath);
     if (!pathIsInsideOrEqual(realResolvedPath, realReviewsRoot)) {
         return {

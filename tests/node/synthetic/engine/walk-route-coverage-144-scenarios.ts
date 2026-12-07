@@ -416,9 +416,10 @@ function interruptedScopeWidening(mode: 'resume' | 'reclassify'): WalkScenario {
             if (!owner) {
                 const widen = /Operator-approved scope-upgrade command: (.+)$/su.exec(step.reason ?? '')?.[1]?.trim();
                 if (step.gate !== 'task-test-selection' || !widen) return false;
-                // The task entered without planned files, so the gate admits only an approval naming every file the
-                // widened scope adds to the entry plan: the task's own changed test as well as the repair path.
-                step.command = widen.replace('<operator-approved repair source path>', repairPath + "' --planned-changed-file '" + parentPath)
+                // The task entered without planned files: the printed command already names the task's own changed test
+                // the widened scope adds to the entry plan, so the operator fills in only the repair path.
+                assert.ok(widen.includes("--planned-changed-file '" + parentPath + "'"), 'The printed approval names the changed test: ' + widen);
+                step.command = widen.replace('<operator-approved repair source path>', repairPath)
                     .replace('<operator-stated task intent>', 'Change the status renderer and repair the module boundary it depends on.')
                     .replace('<ISO-8601 timestamp>', new Date().toISOString());
                 assert.doesNotMatch(step.command, /<[^>]+>/u, 'Only operator-owned values were placeholders');
@@ -522,6 +523,93 @@ function sourceChangedAfterGroupedCompletion(): WalkScenario {
         } };
 }
 
+/**
+ * The operator writes a follow-up row with the grouped child id into TASK.md by hand right after the grouped completion
+ * PASS, before the offered grouped materialization. The gate refuses it with an admission code, so the navigator stops prescribing the same command and
+ * asks the operator; once the operator removes the hand-written row, the native materialization publishes as usual.
+ */
+function handWrittenGroupedChild(): WalkScenario {
+    const base = COVERAGE_WALK_SCENARIOS.find(scenario => scenario.id === 'coverage-review-follow-ups');
+    assert.ok(base, 'The grouped follow-up coverage scenario exists');
+    const row = '| T-WALK-F1 | 🟦 TODO | P2 | testing/synthetic-walk | Follow up the deferred review finding | fixture | 2026-10-30 | balanced | Written by hand. |';
+    let written = false, removed = false;
+    const edit = (root: string, change: (lines: string[]) => void) => {
+        const file = path.join(root, 'TASK.md');
+        const text = fs.readFileSync(file, 'utf8');
+        const lines = text.split(/\r?\n/u);
+        change(lines);
+        fs.writeFileSync(file, lines.join(text.includes('\r\n') ? '\r\n' : '\n'));
+    };
+    return { ...base, id: 'coverage-hand-written-grouped-child',
+        expectedFailingGates: ['materialize-review-follow-up-tasks'],
+        expectedRoutes: [route('next-step-post-review-routes.ts', 'Grouped review follow-up materialization already failed for the current inputs.')],
+        disturbanceReason: 'The operator writes a T-WALK-F1 row by hand before the grouped materialization, then removes it when asked.',
+        configure: root => { written = false; removed = false; base.configure?.(root); },
+        prepare: async (root, steps, run) => {
+            await base.prepare?.(root, steps, run);
+            const last = steps.at(-1);
+            if (written || last?.gate !== 'completion-gate' || last.exitCode !== 0) return;
+            edit(root, lines => {
+                const parent = lines.findIndex(line => line.startsWith('| T-WALK |'));
+                assert.ok(parent >= 0, 'TASK.md has the T-WALK row');
+                lines.splice(parent + 1, 0, row);
+            });
+            written = true;
+        },
+        // TASK.md is outside the walk's workspace hash, so the agent follows the stated instruction in one action: once the
+        // operator removed the row, it reruns the refused materialization command, which now publishes the grouped child.
+        act: async (root, gate, steps, run) => {
+            if (!written || removed || gate !== 'operator-maintenance') return false;
+            const refused = steps.filter(step => step.gate === 'materialize-review-follow-up-tasks' && step.command).at(-1);
+            assert.ok(refused?.exitCode, 'The materialization was refused before the operator decision');
+            edit(root, lines => { lines.splice(lines.indexOf(row), 1); });
+            removed = true;
+            const argv = splitCommandLine(refused.command!);
+            await run(argv.slice(argv.indexOf('gate') + 1));
+            return true;
+        },
+        inspectResult: (root, result) => {
+            base.inspectResult?.(root, result);
+            assert.equal(result.outcome, 'done', result.detail);
+            assert.ok(removed, 'The navigator handed the hand-written row to the operator');
+            const runs = result.steps.filter(step => step.gate === 'materialize-review-follow-up-tasks' && step.command);
+            assert.equal(runs.length, 1, 'The refused command is not prescribed again');
+            assert.notEqual(runs[0].exitCode, 0, 'The hand-written row was refused');
+        } };
+}
+
+/**
+ * The agent edits source after the compile pass, so the navigator refreshes the entry prefix and reclassifies. That
+ * classify-change is killed after it published the refreshed preflight and before its inline rule-pack rebinding; the
+ * navigator offers the same rebinding instead of reading the unchanged rule files again.
+ */
+function interruptedInlineRebind(): WalkScenario {
+    const modulePath = require.resolve('../../../../src/cli/commands/gate-flows/compile/classify-change-rule-pack-rebind');
+    let owner: NativeWalkOwner | undefined;
+    let edited = false;
+    return { ...CLEAN, id: 'coverage-interrupted-inline-rebind', expectedFailingGates: ['classify-change'],
+        expectedGates: ['bind-rule-pack-to-preflight'],
+        expectedRoutes: [route('next-step-pre-review-routing.ts', 'Bind existing POST_PREFLIGHT rule-pack evidence to the current preflight.')],
+        disturbanceReason: 'Edit source after compile, then kill the refreshing classify-change before its inline rule-pack rebinding.',
+        configure: () => { owner = undefined; edited = false; },
+        prepare: async (root, steps) => {
+            const last = steps.at(-1);
+            if (edited || last?.gate !== 'compile-gate' || last.exitCode !== 0) return;
+            fs.appendFileSync(path.join(root, 'src/app.ts'), '// refined after compile\n');
+            edited = true;
+        },
+        execute: async (root, step) => {
+            if (!edited || owner || step.gate !== 'classify-change') return false;
+            owner = await interruptStep(root, step, modulePath, 'const bind = bindRulePack({');
+            return true;
+        },
+        inspectResult: (_root, result) => {
+            assert.equal(result.outcome, 'done', result.detail);
+            assert.ok(owner, 'The refreshing classification was interrupted before its rebinding');
+        },
+        cleanup: async () => { await owner?.killTree(); } };
+}
+
 export const ROUTE_COVERAGE_144_WALK_SCENARIOS: readonly WalkScenario[] = [
     draftTaskStart(), freshEntryWorkflowConfigDrift(), protectedDriftRestoredBeforeEntry(), timedOutFocusedCheck(),
     docImpactFlagConflict(), baselineChecks(), interruptedReviewRestart(),
@@ -529,5 +617,5 @@ export const ROUTE_COVERAGE_144_WALK_SCENARIOS: readonly WalkScenario[] = [
     rejectedDeclaredRecipe(), damagedValidationAudit(),
     interruptedScopeWidening('resume'), interruptedScopeWidening('reclassify'), lostRemediationClassification(),
     baselineCheckBeforeReviews(), readmittedValidationContract(),
-    sourceChangedAfterGroupedCompletion()
+    sourceChangedAfterGroupedCompletion(), handWrittenGroupedChild(), interruptedInlineRebind()
 ];

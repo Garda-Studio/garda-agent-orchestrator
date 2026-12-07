@@ -3480,8 +3480,19 @@ function publishCurrentGroupedFollowUp(
             return publishPreparedFollowUpLanes(repoRoot, lanes, options);
         }
         assertGroupedParentInReview(taskId, currentQueue.rows);
-        if (!groupedQueueHasUnambiguousRows(taskId, currentQueue) || children.length > 1 || (!child && children.length)) {
-            throw new Error('Existing follow-up child does not match the current grouped publication cycle.');
+        const ambiguous = !groupedQueueHasUnambiguousRows(taskId, currentQueue) || children.length > 1;
+        if (ambiguous || (!child && children.length)) {
+            // The same rows refuse every rerun: the admission code records the attempt, so the navigator hands the rows
+            // to the operator instead of prescribing this command again.
+            const violation = 'Existing follow-up child does not match the current grouped publication cycle: '
+                + (children.length ? `TASK.md row(s) ${children.map(row => row.taskId).join(', ')} use this parent's follow-up id `
+                    + 'without the current grouped binding.' : 'TASK.md rows of this parent or its follow-up ids are ambiguous.')
+                + ` Ask the operator to remove or rename the row(s) Garda did not publish for this completion (Garda writes ${taskId}-F1`
+                + ' itself), then rerun the materialization.';
+            return lanes.map(lane => ({
+                ...buildPreparedLaneBlockedResult(repoRoot, { ...lane, suppressDiagnostic: true }, lane.baseItems, [violation]),
+                admission_refusal_code: ambiguous ? 'reuse_ambiguous' as const : 'reuse_bindings' as const
+            }));
         }
         let stagedQueue: string | undefined;
         const artifactHashes = new Map<string, string>();
