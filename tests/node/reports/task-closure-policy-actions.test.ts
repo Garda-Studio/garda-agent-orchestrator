@@ -343,3 +343,35 @@ test('local UI task action route enforces the guarded preview and execute contra
         fs.rmSync(repoRoot, { recursive: true, force: true });
     }
 });
+
+test('a grouped multi-lane follow-up task binds to any parent materialization record that names it once', () => {
+    const groupedNotes = [
+        'Child of `T-100`.',
+        `review_follow_up_group_fingerprint=${FINGERPRINT}.`
+    ].join(' ');
+    const record = (taskIds: string, lane: string): string => `Review follow-up tasks materialized: ${taskIds}; artifact `
+        + `\`garda-agent-orchestrator/runtime/reviews/${PARENT_TASK_ID}-${lane}-findings-follow-ups.json\`.`;
+    const resolveWithParent = (parentNotes: string) => resolveReviewFollowUpTaskClosurePolicy(groupedNotes, {
+        taskId: TASK_ID,
+        taskRows: [
+            { taskId: PARENT_TASK_ID, notes: parentNotes },
+            { taskId: TASK_ID, notes: groupedNotes }
+        ]
+    });
+
+    const grouped = resolveWithParent(['api', 'code', 'security'].map((lane) => record(`\`${TASK_ID}\``, lane)).join(' '));
+    assert.equal(grouped.eligible, true);
+    assert.equal(grouped.valid, true);
+    assert.equal(grouped.provenance, 'grouped_by_parent');
+
+    for (const parentNotes of [
+        record('`T-100-F2`', 'code'),
+        record(`\`${TASK_ID}\`, \`${TASK_ID}\``, 'code'),
+        `${record(`\`${TASK_ID}\``, 'code')} ${record(`\`${TASK_ID}\``, 'code')}`
+    ]) {
+        const policy = resolveWithParent(parentNotes);
+        assert.equal(policy.eligible, false, parentNotes);
+        assert.equal(policy.valid, false, parentNotes);
+        assert.match(policy.diagnostics.join(' '), /canonical parent materialization/u);
+    }
+});

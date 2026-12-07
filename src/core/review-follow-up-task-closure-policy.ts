@@ -283,16 +283,23 @@ function hasCanonicalChildOfBinding(notes: string, parentTaskId: string): boolea
     return bindings.length === 1 && bindings[0][1] === parentTaskId;
 }
 
+/**
+ * A grouped follow-up task is materialized once per parent review lane, so the parent may hold one record per
+ * lane artifact. A record may name the task at most once and an artifact may be recorded at most once.
+ */
 function parentMaterializationReferencesTask(notes: string, taskId: string): boolean {
-    let referenceCount = 0;
+    const referencingArtifacts: string[] = [];
     const records = notes.matchAll(
-        /(?:^|\s)Review follow-up tasks materialized: (`[^`\r\n]+`(?:, `[^`\r\n]+`)*); artifact `[^`\r\n]+`\.(?=$|\s)/gu
+        /(?:^|\s)Review follow-up tasks materialized: (`[^`\r\n]+`(?:, `[^`\r\n]+`)*); artifact `([^`\r\n]+)`\.(?=$|\s)/gu
     );
     for (const record of records) {
-        const taskIds = [...record[1].matchAll(/`([^`\r\n]+)`/gu)].map((match) => match[1]);
-        referenceCount += taskIds.filter((candidate) => candidate === taskId).length;
+        const references = [...record[1].matchAll(/`([^`\r\n]+)`/gu)]
+            .filter((match) => match[1] === taskId).length;
+        if (references > 1) return false;
+        if (references === 1) referencingArtifacts.push(record[2]);
     }
-    return referenceCount === 1;
+    return referencingArtifacts.length > 0
+        && new Set(referencingArtifacts).size === referencingArtifacts.length;
 }
 
 function bindPolicyToCanonicalTask(
@@ -317,6 +324,15 @@ function bindPolicyToCanonicalTask(
     if (bindingValid) {
         return snapshot;
     }
+    return failClosedReviewFollowUpTaskClosurePolicy(snapshot,
+        'Review follow-up provenance is not bound to a canonical parent materialization record; closure controls fail closed.');
+}
+
+/** An unbound follow-up task is not eligible: strict findings and every review lane. */
+export function failClosedReviewFollowUpTaskClosurePolicy(
+    snapshot: ReviewFollowUpTaskClosurePolicySnapshot,
+    diagnostic: string
+): ReviewFollowUpTaskClosurePolicySnapshot {
     return {
         ...snapshot,
         eligible: false,
@@ -324,9 +340,7 @@ function bindPolicyToCanonicalTask(
         provenance: null,
         skip_low_findings: false,
         forbid_child_tasks: false,
-        diagnostics: [
-            'Review follow-up provenance is not bound to one canonical parent materialization record; closure controls fail closed.'
-        ]
+        diagnostics: [diagnostic]
     };
 }
 
@@ -434,4 +448,20 @@ export function getReviewFollowUpTaskClosurePolicySnapshotViolations(value: unkn
         );
     }
     return violations;
+}
+
+/**
+ * A confirmed review follow-up task carries bound provenance: its review_follow_up_ marker, a canonical
+ * `Child of` binding and a parent materialization record (eligible and valid closure-policy snapshot).
+ * Other tasks with an -F<n> suffix (full-suite repair children, parent-audit corrections, manual rows) are not.
+ */
+export function isConfirmedReviewFollowUpTask(closurePolicy: unknown): boolean {
+    return isPlainRecord(closurePolicy) && closurePolicy.eligible === true && closurePolicy.valid === true
+        && closurePolicy.provenance != null;
+}
+
+/** The closure-policy snapshot frozen in a task-mode or preflight profile policy snapshot confirms the follow-up. */
+export function isConfirmedReviewFollowUpTaskSnapshot(profilePolicySnapshot: unknown): boolean {
+    return isPlainRecord(profilePolicySnapshot)
+        && isConfirmedReviewFollowUpTask(profilePolicySnapshot.review_follow_up_task_closure_policy);
 }

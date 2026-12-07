@@ -1,5 +1,5 @@
 import { checkGroupedPublicationRegistry, latestPublishedLanes, type PublishedLane } from './review-follow-up-lineage';
-import { resolveRetainedGroupedObligations, retainedItemMatches } from '../next-step/next-step-review-artifact-readers';
+import { extractParentFollowUpArtifactPaths, resolveRetainedGroupedObligations, retainedItemMatches } from '../next-step/next-step-review-artifact-readers';
 import { hasAuthenticatedIntermediateGroupedReceiptSource } from './review-grouped-receipt-source';
 import { TASK_QUEUE_FILENAME } from '../../core/orchestration-constants';
 import { createHash } from 'node:crypto';
@@ -232,6 +232,72 @@ function isParentFollowUpTaskId(parentTaskId: string, taskId: string): boolean {
     return taskId.startsWith(prefix) && /^[1-9][0-9]*$/u.test(taskId.slice(prefix.length));
 }
 
+function buildGroupedLaneBindingPrefix(reviewType: string, fingerprints: readonly string[]): string {
+    return `review_follow_up_lane_binding=${reviewType}:${fingerprints.length}:${sha256JsonPayload([...fingerprints].sort())}:`;
+}
+
+/** A follow-up task row is bound to a materialized item by its grouped lane binding or its per-finding fingerprint. */
+function followUpTaskNotesBindItem(
+    taskNotes: string,
+    item: Record<string, unknown> | null,
+    materializationMode: unknown,
+    groupFingerprint: string | null,
+    groupedLaneBindingPrefix: string | null
+): boolean {
+    if (materializationMode === 'grouped_by_parent') {
+        return !!groupFingerprint && taskNotes.includes(`review_follow_up_group_fingerprint=${groupFingerprint}`)
+            && !!groupedLaneBindingPrefix && taskNotes.includes(groupedLaneBindingPrefix);
+    }
+    const fingerprint = normalizeHash(item?.fingerprint);
+    return !!fingerprint && taskNotes.includes(`review_follow_up_fingerprint=${fingerprint}`);
+}
+
+function isMaterializedFollowUpItem(item: Record<string, unknown> | null): boolean {
+    return item?.action === 'create_follow_up'
+        && (item.materialization_status === 'created' || item.materialization_status === 'already_materialized')
+        && typeof item.task_id === 'string'
+        && item.task_id.trim().length > 0;
+}
+
+/**
+ * Task-mode entry confirms a review follow-up task only when a parent record that names it points to a
+ * follow-up artifact in runtime/reviews whose materialized items bind this task row. A hand-written row whose
+ * parent note names a missing or foreign artifact is not confirmed.
+ */
+export function isReviewFollowUpTaskMaterializationConfirmed(options: {
+    repoRoot: string;
+    orchestratorRoot: string;
+    parentTaskId: string;
+    parentNotes: string | null;
+    taskId: string;
+    taskNotes: string | null;
+}): boolean {
+    const reviewsRoot = path.resolve(options.orchestratorRoot, 'runtime', 'reviews');
+    const artifactPaths = extractParentFollowUpArtifactPaths(options.parentNotes || '', options.taskId);
+    // Parent notes are append-only while a lane artifact is rewritten on re-materialization, so one matching
+    // reference confirms the task.
+    return artifactPaths.some((relativePath) => {
+        const artifactPath = path.resolve(options.repoRoot, relativePath);
+        const relativeToReviews = path.relative(reviewsRoot, artifactPath);
+        if (!relativeToReviews || path.isAbsolute(relativeToReviews) || relativeToReviews.startsWith('..')
+            || /[\\/]/u.test(relativeToReviews)
+            || !isPathRealpathInsideRoot(artifactPath, reviewsRoot, { allowMissing: false })) return false;
+        const artifact = readJsonRecord(artifactPath, 'Review findings follow-up artifact', []);
+        if (!artifact || artifact.artifact_type !== REVIEW_FINDINGS_FOLLOW_UP_TASKS_ARTIFACT_TYPE
+            || artifact.task_id !== options.parentTaskId || typeof artifact.review_type !== 'string'
+            || (artifact.status !== 'MATERIALIZED' && artifact.status !== 'ALREADY_MATERIALIZED')) return false;
+        const policy = toPlainRecord(artifact.materialization_policy);
+        const items = (Array.isArray(artifact.items) ? artifact.items : [])
+            .map((item) => toPlainRecord(item)).filter(isMaterializedFollowUpItem);
+        const ownItems = items.filter((item) => String(item?.task_id).trim() === options.taskId);
+        const laneBindingPrefix = policy?.mode === 'grouped_by_parent'
+            ? buildGroupedLaneBindingPrefix(artifact.review_type, items.map((item) => normalizeHash(item?.fingerprint) || ''))
+            : null;
+        return ownItems.length > 0 && ownItems.every((item) => followUpTaskNotesBindItem(
+            options.taskNotes || '', item, policy?.mode, normalizeHash(policy?.group_fingerprint), laneBindingPrefix));
+    });
+}
+
 function readFollowUpMaterializationMode(preflight: Record<string, unknown> | undefined): 'grouped_by_parent' | 'per_finding' {
     const snapshot = toPlainRecord(preflight?.profile_policy_snapshot);
     const policy = toPlainRecord(snapshot?.review_follow_up_policy);
@@ -357,12 +423,7 @@ function validateFollowUpSatisfaction(options: {
     const summary = toPlainRecord(artifact.summary);
     assertEqual(violations, 'Review findings follow-up blocked task count', normalizeNonNegativeInteger(summary?.blocked_task_count), 0);
     const items = Array.isArray(artifact.items) ? artifact.items.map((item) => toPlainRecord(item)).filter(Boolean) : [];
-    const materializedItems = items.filter((item) => (
-        item?.action === 'create_follow_up'
-        && (item.materialization_status === 'created' || item.materialization_status === 'already_materialized')
-        && typeof item.task_id === 'string'
-        && item.task_id.trim().length > 0
-    ));
+    const materializedItems = items.filter(isMaterializedFollowUpItem);
     const materializedByFingerprint = new Map<string, Record<string, unknown>[]>();
     for (const item of materializedItems) {
         const fingerprint = normalizeHash(item?.fingerprint);
@@ -418,8 +479,7 @@ function validateFollowUpSatisfaction(options: {
     const taskRowsById = new Map(taskRows.map((row) => [row.taskId, row]));
     const groupFingerprint = normalizeHash(materializationPolicy?.group_fingerprint);
     const groupedLaneBindingPrefix = materializationMode === 'grouped_by_parent'
-        ? `review_follow_up_lane_binding=${options.reviewType}:${expectedFingerprints.length}:` +
-            `${sha256JsonPayload([...expectedFingerprints].sort())}:`
+        ? buildGroupedLaneBindingPrefix(options.reviewType, expectedFingerprints)
         : null;
     for (const item of materializedItems) {
         const taskId = String(item?.task_id || '').trim();
@@ -434,24 +494,12 @@ function validateFollowUpSatisfaction(options: {
             violations.push(`Review findings follow-up materialized task '${taskId}' does not resolve in TASK.md.`);
             continue;
         }
-        const taskNotes = taskRow.notes || '';
-        const fingerprint = normalizeHash(item?.fingerprint);
-        if (materializationMode === 'grouped_by_parent') {
-            if (
-                !groupFingerprint
-                || !taskNotes.includes(`review_follow_up_group_fingerprint=${groupFingerprint}`)
-                || !groupedLaneBindingPrefix
-                || !taskNotes.includes(groupedLaneBindingPrefix)
-            ) {
-                violations.push(
-                    `Review findings follow-up materialized task '${taskId}' is not bound to the expected grouped disposition lane.`
-                );
-            }
-        } else if (!fingerprint || !taskNotes.includes(`review_follow_up_fingerprint=${fingerprint}`)) {
-            violations.push(
-                `Review findings follow-up materialized task '${taskId}' is not bound to fingerprint '${fingerprint || 'missing'}'.`
-            );
+        if (followUpTaskNotesBindItem(taskRow.notes || '', item, materializationMode, groupFingerprint, groupedLaneBindingPrefix)) {
+            continue;
         }
+        violations.push(materializationMode === 'grouped_by_parent'
+            ? `Review findings follow-up materialized task '${taskId}' is not bound to the expected grouped disposition lane.`
+            : `Review findings follow-up materialized task '${taskId}' is not bound to fingerprint '${normalizeHash(item?.fingerprint) || 'missing'}'.`);
     }
     return { artifactPath, violations };
 }

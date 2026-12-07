@@ -357,3 +357,81 @@ export function formatActiveTaskQueueTable(content: string): string {
     const nextContent = nextLines.join(newline);
     return hasTrailingNewline ? `${nextContent}${newline}` : nextContent;
 }
+
+/**
+ * Garda-owned TASK.md section that links the low findings a review follow-up (F) task left open.
+ * The findings stay in the review findings-disposition artifact; TASK.md holds one link per task and review type.
+ */
+export const OPEN_LOW_REVIEW_FINDINGS_HEADING = '## Open LOW review findings';
+const MANAGED_END_MARKER = '<!-- garda-agent-orchestrator:managed-end -->';
+
+export function openLowReviewFindingsEntryPrefix(taskId: string, reviewType?: string): string {
+    return reviewType ? `- ${taskId} (${reviewType} review):` : `- ${taskId} (`;
+}
+
+export function formatOpenLowReviewFindingsEntry(
+    taskId: string,
+    reviewType: string,
+    lowCount: number,
+    artifactPath: string
+): string {
+    return `${openLowReviewFindingsEntryPrefix(taskId, reviewType)} ${lowCount} LOW → ${artifactPath.replace(/\\/gu, '/')}`;
+}
+
+function isSectionEnd(line: string): boolean {
+    const trimmed = line.trim();
+    return /^#{1,2}\s/u.test(trimmed) || trimmed === MANAGED_END_MARKER;
+}
+
+/** Entry lines of the section, in file order; an absent section has none. */
+export function readOpenLowReviewFindingsEntries(content: string): string[] {
+    const lines = String(content || '').split(/\r?\n/u);
+    const headingIndex = lines.findIndex((line) => line.trim() === OPEN_LOW_REVIEW_FINDINGS_HEADING);
+    if (headingIndex < 0) return [];
+    const entries: string[] = [];
+    for (let index = headingIndex + 1; index < lines.length && !isSectionEnd(lines[index]); index += 1) {
+        if (lines[index].trim().startsWith('- ')) entries.push(lines[index].trim());
+    }
+    return entries;
+}
+
+/**
+ * Replaces the section entries. The section sits at the end of the managed block (after the queue table) or,
+ * without a managed block, at the end of the file. An empty entry list removes the section.
+ */
+export function rewriteOpenLowReviewFindings(content: string, update: (entries: string[]) => string[]): string {
+    const source = String(content || '');
+    const newline = source.includes('\r\n') ? '\r\n' : '\n';
+    const current = readOpenLowReviewFindingsEntries(source);
+    const next = update([...current]);
+    if (next.length === current.length && next.every((entry, index) => entry === current[index])) return source;
+
+    const lines = source.split(/\r?\n/u);
+    const headingIndex = lines.findIndex((line) => line.trim() === OPEN_LOW_REVIEW_FINDINGS_HEADING);
+    if (headingIndex >= 0) {
+        let end = headingIndex + 1;
+        while (end < lines.length && !isSectionEnd(lines[end])) end += 1;
+        let start = headingIndex;
+        while (start > 0 && lines[start - 1].trim() === '') start -= 1;
+        lines.splice(start, end - start);
+    }
+    if (next.length > 0) {
+        const markerIndex = lines.findIndex((line) => line.trim() === MANAGED_END_MARKER);
+        let insertAt = markerIndex >= 0 ? markerIndex : lines.length;
+        if (markerIndex < 0) {
+            while (insertAt > 0 && lines[insertAt - 1].trim() === '') insertAt -= 1;
+        }
+        const section = ['', OPEN_LOW_REVIEW_FINDINGS_HEADING, '', ...next];
+        lines.splice(insertAt, 0, ...section);
+    } else if (headingIndex >= 0) {
+        const markerIndex = lines.findIndex((line) => line.trim() === MANAGED_END_MARKER);
+        if (markerIndex < 0 && source.endsWith('\n') && lines[lines.length - 1] !== '') lines.push('');
+    }
+    return lines.join(newline);
+}
+
+/** Keeps the section of an existing managed block when update regenerates the block from the template. */
+export function carryOpenLowReviewFindingsSection(existingBlock: string, nextBlock: string): string {
+    const entries = readOpenLowReviewFindingsEntries(existingBlock);
+    return entries.length > 0 ? rewriteOpenLowReviewFindings(nextBlock, () => entries) : nextBlock;
+}

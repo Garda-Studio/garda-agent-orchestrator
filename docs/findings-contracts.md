@@ -354,6 +354,29 @@ materialized only from accepted validation/disposition evidence. With
 F-task for the parent before final report publication; with `per_finding`, it creates one F-task per item.
 Repeated materialization is idempotent, and warning text never creates work.
 
+A confirmed review follow-up F-task only closes deferred items of its parent.
+It is confirmed when its row carries the `review_follow_up_` provenance
+marker, a single canonical `Child of` binding, and its parent records the
+materialization (a valid closure-policy snapshot). Other tasks with an `-F<n>`
+suffix (full-suite repair children, parent-audit corrections, auto-split or
+manual rows) keep every required review and the strict `fix_now` floor.
+For a confirmed F-task:
+
+- Required reviews: the code review always, and the test review when the
+  change would require it anyway. Domain lanes (security, api, db and the
+  others) stay with the parent, also when the F-task row declares them.
+- Without a configured closure policy, critical, high and medium findings and
+  residual risks are `fix_now`. Low findings are fixed in the same round when
+  the same review result has any `fix_now` item. A review result with only low
+  findings passes without a restart: Garda keeps them in the disposition
+  artifact and adds one line per task and review type to the
+  `## Open LOW review findings` section of the managed TASK.md block. `update`
+  keeps that section; `task-reset` of the task removes its lines. F-tasks never
+  create nested follow-up tasks.
+- A configured closure policy (dashboard action) still overrides this default
+  and clears the task's open LOW line on the next review receipt.
+  A grouped F-task created from several parent lanes can be configured.
+
 Use the path and command printed by `next-step`. A representative explicit
 ingestion command is:
 

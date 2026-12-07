@@ -9,6 +9,8 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { writeFileAtomically } from '../../../../core/filesystem';
+import { recordOpenLowReviewFindings } from '../../../../core/task-queue/task-queue-repository';
+import { isConfirmedReviewFollowUpTaskSnapshot } from '../../../../core/review-follow-up-task-closure-policy';
 import { isPlainRecord } from '../../../../core/records';
 import { sha256RedactedJsonPayload } from '../../../../core/redaction';
 import { getReviewOutputCorrectionProviderCapabilities } from '../../../../core/provider/provider-registry';
@@ -367,6 +369,30 @@ function buildReviewFindingsDispositionEvidence(options: {
         artifactSha256,
         payload
     };
+}
+
+/**
+ * A review follow-up task under the default finding policy passes a review with only low findings; TASK.md links
+ * them (Open LOW review findings). Any other result of the same review type clears that link. The receipt is already
+ * persisted, so a TASK.md write failure only warns.
+ */
+function recordFollowUpTaskOpenLowFindings(
+    repoRoot: string,
+    taskId: string,
+    reviewType: string,
+    evidence: ReviewFindingsDispositionEvidence | null
+): void {
+    const result = evidence?.payload.disposition_result;
+    try {
+        recordOpenLowReviewFindings(repoRoot, {
+            taskId,
+            reviewType,
+            lowCount: result && result.blocking_count === 0 ? result.findings.low.count : 0,
+            dispositionArtifactPath: evidence?.snapshotPath || ''
+        });
+    } catch (error: unknown) {
+        console.log(`OpenLowReviewFindingsWarning: TASK.md was not updated: ${error instanceof Error ? error.message : String(error)}`);
+    }
 }
 
 function buildReviewRemediationBaselineEvidence(options: {
@@ -2538,13 +2564,15 @@ async function recordReviewReceiptFromArtifacts(options: {
             + 'Run next-step for the authenticated correction or fresh-review route.'
         );
     }
+    let findingPolicyResolution: LockedReviewFindingPolicyResolution | null = null;
     if (findingsValidationEvidence?.payload.validation_result.accepted) {
+        findingPolicyResolution = resolveLockedReviewFindingPolicyFromPreflight(preflight);
         findingsDispositionEvidence = buildReviewFindingsDispositionEvidence({
             taskId: options.taskId,
             reviewType: options.reviewType,
             reviewArtifactPath: options.artifactPath,
             validationEvidence: findingsValidationEvidence,
-            policyResolution: resolveLockedReviewFindingPolicyFromPreflight(preflight)
+            policyResolution: findingPolicyResolution
         });
     }
     const reviewContextContractBindings = resolveReviewContextReuseContractBindings(parsedReviewContext);
@@ -2717,6 +2745,12 @@ async function recordReviewReceiptFromArtifacts(options: {
             remediationBaselineEvidence,
             correctionAcceptance: options.correctionAcceptance
         });
+        if (findingsDispositionEvidence && findingPolicyResolution?.low_findings_fix_now_with_blocking) {
+            recordFollowUpTaskOpenLowFindings(options.repoRoot, options.taskId, options.reviewType, findingsDispositionEvidence);
+        } else if (isConfirmedReviewFollowUpTaskSnapshot(preflight.profile_policy_snapshot)) {
+            // The default rule no longer applies (closure policy configured or findings not accepted): clear a stale line.
+            recordFollowUpTaskOpenLowFindings(options.repoRoot, options.taskId, options.reviewType, null);
+        }
         return persistedReceiptPath;
     } catch (error: unknown) {
         try {

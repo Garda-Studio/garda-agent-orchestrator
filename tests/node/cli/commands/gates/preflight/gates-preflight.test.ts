@@ -17,7 +17,8 @@ import { serializeTaskPlan } from '../../../../../../src/schemas/task-plan';
 import {
     assertGateChainDecision,
     runCliWithCapturedOutput,
-    writeBudgetOutputFilters
+    writeBudgetOutputFilters,
+    writeReviewFollowUpMaterializationArtifact
 } from '../../gate-test-helpers';
 import {
     appendTaskEvent,
@@ -1019,9 +1020,14 @@ describe('cli/commands/gates — preflight', () => {
                     `| ${taskId} | ${status} | P1 | test | Follow-up review task | unassigned | 2026-03-28 | ${profile} | ${childNotes} |`
                 ].join('\n'), 'utf8');
             };
+            const laneBinding = writeReviewFollowUpMaterializationArtifact(repoRoot, {
+                parentTaskId, taskId, itemFingerprint: 'e'.repeat(64), groupFingerprint: 'd'.repeat(64),
+                artifactRelativePath: `garda-agent-orchestrator/runtime/reviews/${parentTaskId}-review-follow-up-tasks.json`
+            });
             const notes = [
                 `Child of \`${parentTaskId}\`.`,
                 `review_follow_up_group_fingerprint=${'d'.repeat(64)}.`,
+                laneBinding,
                 formatReviewFollowUpTaskClosurePolicyMetadata({
                     skip_low_findings: true,
                     forbid_child_tasks: false

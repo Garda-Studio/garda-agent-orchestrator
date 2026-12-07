@@ -20,6 +20,7 @@ import { r144FieldCase } from './walk-field-r144-scenarios';
 import { decompositionFieldScenario, T212_FIELD_CASE_IDS } from './walk-decomposition-field-scenarios';
 import { fillQualityAnswers, NODE_WALK_FIXTURE } from './walk-fixture';
 import { renamedParentFieldScenario } from './walk-parent-coverage-scenarios';
+import { F_TASK_LOW_FIELD_CASE_IDS, followUpTaskLowFieldScenario } from './walk-recovery-coverage-scenarios';
 import { activeUpdateFieldScenario, closedTaskUpdateFieldScenario, draftUpdateFieldScenario, legacyBuiltInProfileUpdateFieldScenario,
     reviewCycleMarkBlockedFieldScenario, workflowNoChangeScenario } from './walk-update-workflow-field-scenarios';
 export { FIELD_CASE_IDS, R144_FIELD_CASE_IDS } from './walk-field-case-ids';
@@ -53,6 +54,9 @@ export function fieldSpringScenario(id: string, modules: 1 | 2 = 2): WalkScenari
 }
 
 export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2): WalkScenario {
+    if ((F_TASK_LOW_FIELD_CASE_IDS as readonly string[]).includes(id)) {
+        return followUpTaskLowFieldScenario(id as typeof F_TASK_LOW_FIELD_CASE_IDS[number]);
+    }
     if (id === 'field-r144-renamed-parent-audit') return renamedParentFieldScenario();
     if (id === 'field-r144-update-active-task') return activeUpdateFieldScenario();
     if (id === 'field-r144-update-draft-status') return draftUpdateFieldScenario();

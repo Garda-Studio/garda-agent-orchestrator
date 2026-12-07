@@ -85,6 +85,9 @@ export type WalkDisturbance =
     | { kind: 'fast-reviewer'; lane: string }
     | { kind: 'after-done-edit'; edit: WalkEdit };
 
+/** `medium-and-low`: one MEDIUM and one LOW finding in the same review result. */
+export type WalkFindingShape = 'low' | 'medium-and-low';
+
 export interface WalkScenario {
     /** Observe the real navigator before the synthetic agent fills placeholders or chooses an action. */
     inspectNavigation?: (result: ReturnType<typeof resolveNextStep>, steps: readonly WalkStep[]) => void;
@@ -110,6 +113,8 @@ export interface WalkScenario {
     /** Failed attempts per lane: the first N reviews of that lane report a finding. */
     failures?: Partial<Record<string, number>>;
     findingSeverity?: 'high' | 'low';
+    /** Per lane and attempt (counted across the walk's tasks): that review fails with exactly these findings. */
+    findingShapes?: Partial<Record<string, Record<number, WalkFindingShape>>>;
     findingDescription?: string;
     failureAttempts?: Record<string, number[]>;
     customLane?: boolean;
@@ -570,7 +575,8 @@ function resolveValidationCases(repoRoot: string, report: ReviewFindingsReport, 
     }
 }
 
-export function writeReviewerReport(repoRoot: string, command: string, lane: string, content: 'failed' | 'clean' | 'broken', scenario?: WalkScenario): void {
+export function writeReviewerReport(repoRoot: string, command: string, lane: string, content: 'failed' | 'clean' | 'broken', scenario?: WalkScenario,
+    shape?: WalkFindingShape): void {
     const launchPath = path.resolve(repoRoot, argumentValue(command, '--reviewer-launch-artifact-path'));
     const prompt = readReviewerLaunchPrompt(launchPath);
     const taskId = argumentValue(command, '--task-id') || WALK_TASK_ID;
@@ -607,7 +613,15 @@ export function writeReviewerReport(repoRoot: string, command: string, lane: str
         finding.evidence[0].observation = scenario?.findingDescription ?? 'Active finding evidence is bound to the changed source file.';
         finding.coverage_obligation_ids[0] = obligation.obligation_id;
         obligation.finding_ids.push(finding.id);
-        report.findings[scenario?.findingSeverity === 'low' ? 'low' : 'high'].push(finding);
+        if (shape === 'medium-and-low') {
+            report.findings.medium.push(finding);
+            const low = { ...finding, id: 'F-002', evidence: finding.evidence.map(entry => ({ ...entry })),
+                coverage_obligation_ids: [...finding.coverage_obligation_ids] };
+            obligation.finding_ids.push(low.id);
+            report.findings.low.push(low);
+        } else {
+            report.findings[(shape ?? scenario?.findingSeverity) === 'low' ? 'low' : 'high'].push(finding);
+        }
     }
     report.reviewer_notes.splice(0, report.reviewer_notes.length, 'No legacy verdict token is present in this JSON output.');
     citeEvidenceDomain(template, contextPath);
@@ -839,11 +853,12 @@ function completeReviewer(context: WalkContext, command: string, lane: string): 
     const review = [...context.reviews].reverse().find(entry => entry.lane === lane && entry.completed === null);
     if (!review) throw new Error('Reviewer completed without a recorded launch: ' + lane);
     const attempt = context.reviews.filter(entry => entry.lane === lane && entry.completed !== null).length + 1;
-    const failed = context.scenario.failureAttempts?.[lane]?.includes(attempt)
-        ?? attempt <= (context.scenario.failures?.[lane] ?? 0);
+    const shape = context.scenario.findingShapes?.[lane]?.[attempt];
+    const failed = shape !== undefined || (context.scenario.failureAttempts?.[lane]?.includes(attempt)
+        ?? attempt <= (context.scenario.failures?.[lane] ?? 0));
     if (!takeDisturbance(context, 'fast-reviewer', lane)) clockOffsetMs += REVIEWER_WORK_MS;
     writeReviewerReport(context.repoRoot, command, lane,
-        takeDisturbance(context, 'broken-report', lane) ? 'broken' : failed ? 'failed' : 'clean', context.scenario);
+        takeDisturbance(context, 'broken-report', lane) ? 'broken' : failed ? 'failed' : 'clean', context.scenario, shape);
     const invalidShape = takeDisturbance(context, 'invalid-report-shape', lane);
     const missingSemantics = takeDisturbance(context, 'missing-report-semantics', lane);
     if (invalidShape || missingSemantics) {
@@ -856,7 +871,7 @@ function completeReviewer(context: WalkContext, command: string, lane: string): 
         const now = new Date(); fs.utimesSync(launch.review_output_path, now, now);
     }
     review.completed = context.steps.at(-1)?.index ?? null;
-    context.fixPending = failed && context.scenario.findingSeverity !== 'low';
+    context.fixPending = failed && (shape ?? context.scenario.findingSeverity) !== 'low';
     context.pendingReviewFailure = context.fixPending ? { reviewType: lane, attempt } : undefined;
 }
 

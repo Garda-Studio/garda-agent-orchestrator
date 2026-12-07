@@ -14,7 +14,8 @@ import {
     runEnterTaskMode,
     seedInitAnswers,
     seedTaskQueue,
-    writeBalancedProfilesConfig
+    writeBalancedProfilesConfig,
+    writeReviewFollowUpMaterializationArtifact
 } from '../cli/commands/gate-test-helpers';
 
 const TASK_ID = 'T-REPORT-F1';
@@ -43,6 +44,10 @@ function rewriteTaskNotes(repoRoot: string, notes: string): void {
         .replace('| fixture |', `| ${notes} |`);
     const parentRow = `| ${PARENT_TASK_ID} | IN_PROGRESS | P1 | core | Parent task | unassigned | 2026-03-28 | default | ${PARENT_NOTES} |`;
     fs.writeFileSync(taskPath, content.replace(taskRow, `${parentRow}\n${rewrittenTaskRow}`), 'utf8');
+    writeReviewFollowUpMaterializationArtifact(repoRoot, {
+        parentTaskId: PARENT_TASK_ID, taskId: TASK_ID, itemFingerprint: FINGERPRINT,
+        artifactRelativePath: `garda-agent-orchestrator/runtime/reviews/${PARENT_TASK_ID}-review-findings-follow-up-tasks.json`
+    });
 }
 
 function policyContext(notes: string): ReviewFollowUpTaskClosurePolicyTaskContext {

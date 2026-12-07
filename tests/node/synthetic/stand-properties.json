@@ -991,7 +991,9 @@
           "field-r144-test-failure-superset",
           "field-r144-test-failure-flaky",
           "field-r144-test-failure-docs-only",
-          "field-r144-update-legacy-built-in-profile"
+          "field-r144-update-legacy-built-in-profile",
+          "field-onlinesample-t014-2-f1-low-only",
+          "field-onlinesample-t014-2-f1-medium-and-low"
         ],
         "sweep": [
           "field-misleading-in-scope-refusal",
@@ -1039,7 +1041,9 @@
           "field-r144-test-failure-superset",
           "field-r144-test-failure-flaky",
           "field-r144-test-failure-docs-only",
-          "field-r144-update-legacy-built-in-profile"
+          "field-r144-update-legacy-built-in-profile",
+          "field-onlinesample-t014-2-f1-low-only",
+          "field-onlinesample-t014-2-f1-medium-and-low"
         ]
       },
       "inventoryPattern": "^field-",

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 
 import { writeFileAtomically } from '../../../../core/filesystem';
-import { writeTaskQueueFile } from '../../../../core/task-queue/task-queue-repository';
+import { removeOpenLowReviewFindingsForTask, writeTaskQueueFile } from '../../../../core/task-queue/task-queue-repository';
 import { readTaskQueueStatusToken } from '../../../../core/active-task-state';
 import {
     assertCanonicalActiveTaskQueueIntegrity,
@@ -824,6 +824,9 @@ function runTaskResetWithoutOneAction(options: RunTaskResetOptions, oneActionAut
             deleteDirectoryIfExists(reviewTempDir);
         }
         const syncResult = syncTaskQueueStatusDetailed(repoRoot, taskId, targetStatus);
+        // Its findings-disposition artifacts were deleted above, so the task's open LOW links go too.
+        // Non-fatal like the status sync: a stale link must not stop a reset half-way.
+        try { removeOpenLowReviewFindingsForTask(repoRoot, taskId); } catch { /* the link names a deleted artifact */ }
         removeTaskReviewerInputCopies({ repoRoot, taskId });
         removeTaskReviewCopies({ repoRoot, taskId, removeLegacy: ['updated', 'already_synced'].includes(syncResult.outcome) });
         return { syncResult, removedPendingFollowUpTaskIds };

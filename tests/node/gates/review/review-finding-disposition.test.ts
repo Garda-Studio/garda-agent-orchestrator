@@ -255,7 +255,8 @@ test('high findings are forced to fix_now for legacy frozen policies', () => {
     assert.match(resolution.diagnostics.join(' '), /High-severity review findings are immutable fix_now obligations/u);
 });
 
-test('review findings follow-up tasks force every disposition to fix_now', () => {
+test('an -F task without confirmed review follow-up provenance forces every disposition to fix_now', () => {
+    // Full-suite repair children, parent-audit corrections and manual -F rows have no bound closure-policy snapshot.
     const resolution = resolveLockedReviewFindingPolicyFromPreflight({
         task_id: 'T-parent-F1',
         profile_policy_snapshot: {
@@ -280,10 +281,13 @@ test('review findings follow-up tasks force every disposition to fix_now', () =>
         low: 'fix_now'
     });
     assert.equal(resolution.policy.residual_risk, 'fix_now');
+    assert.equal(resolution.low_findings_fix_now_with_blocking, undefined);
     assert.match(resolution.diagnostics.join(' '), /nested follow-up tasks are forbidden/u);
+    const lowOnly = evaluateReviewFindingsReportDispositions(followUpReport({ low: ['F-001'] }), resolution);
+    assert.equal(lowOnly.verdict, 'fail_for_fix_now');
 });
 
-test('unconfigured follow-up closure metadata preserves the strict F-task safety floor', () => {
+test('unconfigured follow-up closure metadata keeps the default F-task finding policy', () => {
     const resolution = resolveLockedReviewFindingPolicyFromPreflight(
         closurePolicyPreflight(false, false, 'T-parent-F1', false)
     );
@@ -292,10 +296,74 @@ test('unconfigured follow-up closure metadata preserves the strict F-task safety
         critical: 'fix_now',
         high: 'fix_now',
         medium: 'fix_now',
-        low: 'fix_now'
+        low: 'ignore'
     });
     assert.equal(resolution.policy.residual_risk, 'fix_now');
-    assert.match(resolution.diagnostics.join(' '), /strict F-task safety floor|nested follow-up tasks/u);
+    assert.equal(resolution.low_findings_fix_now_with_blocking, true);
+    assert.match(resolution.diagnostics.join(' '), /nested follow-up tasks/u);
+    assert.match(resolution.diagnostics.join(' '), /Open LOW review findings/u);
+});
+
+function followUpReport(options: {
+    medium?: string[];
+    low?: string[];
+    residual?: string[];
+}): ReviewFindingsReport {
+    return {
+        ...report([]),
+        task_id: 'T-parent-F1',
+        findings: {
+            critical: [],
+            high: [],
+            medium: (options.medium || []).map(finding),
+            low: (options.low || []).map(finding)
+        },
+        residual_risks: (options.residual || []).map((id) => ({
+            id,
+            description: 'Residual risk.',
+            evidence: [{ location: 'src/example.ts:1', observation: 'Concrete scoped evidence.' }]
+        })) as unknown as ReviewFindingsReport['residual_risks']
+    };
+}
+
+test('default F-task policy passes a review with only low findings and keeps them open', () => {
+    const resolution = resolveLockedReviewFindingPolicyFromPreflight(
+        closurePolicyPreflight(false, false, 'T-parent-F1', false)
+    );
+    const result = evaluateReviewFindingsReportDispositions(followUpReport({ low: ['F-001', 'F-002'] }), resolution);
+
+    assert.equal(result.verdict, 'pass_with_follow_up_or_ignored_findings');
+    assert.equal(result.blocking_count, 0);
+    assert.equal(result.findings.low.action, 'ignore');
+    assert.equal(result.findings.low.count, 2);
+    assert.equal(result.counts_by_action.create_follow_up, 0);
+});
+
+test('default F-task policy fixes low findings in the same round as a medium finding or residual risk', () => {
+    const resolution = resolveLockedReviewFindingPolicyFromPreflight(
+        closurePolicyPreflight(false, false, 'T-parent-F1', false)
+    );
+    const withMedium = evaluateReviewFindingsReportDispositions(
+        followUpReport({ medium: ['F-001'], low: ['F-002'] }), resolution
+    );
+    assert.equal(withMedium.verdict, 'fail_for_fix_now');
+    assert.equal(withMedium.findings.low.action, 'fix_now');
+    assert.deepEqual(withMedium.blocking_ids, ['F-001', 'F-002']);
+
+    const withResidualRisk = evaluateReviewFindingsReportDispositions(
+        followUpReport({ low: ['F-002'], residual: ['R-001'] }), resolution
+    );
+    assert.equal(withResidualRisk.verdict, 'fail_for_fix_now');
+    assert.equal(withResidualRisk.findings.low.action, 'fix_now');
+    assert.deepEqual(withResidualRisk.blocking_ids, ['F-002', 'R-001']);
+});
+
+test('a configured closure policy still wins over the default F-task low rule', () => {
+    const resolution = resolveLockedReviewFindingPolicyFromPreflight(closurePolicyPreflight(false, true));
+    assert.equal(resolution.low_findings_fix_now_with_blocking, undefined);
+    const result = evaluateReviewFindingsReportDispositions(followUpReport({ low: ['F-001'] }), resolution);
+    assert.equal(result.verdict, 'fail_for_fix_now');
+    assert.equal(result.findings.low.action, 'fix_now');
 });
 
 test('explicit follow-up closure policy applies all four independent flag combinations', () => {

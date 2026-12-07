@@ -2652,3 +2652,35 @@ export function readTaskQueueStatusFromTaskFile(repoRoot: string, taskId: string
     }
     return null;
 }
+
+/**
+ * Writes the parent follow-up artifact that materialized a review follow-up task, so task-mode entry confirms it.
+ * Grouped artifacts return the lane binding the task row must carry.
+ */
+export function writeReviewFollowUpMaterializationArtifact(repoRoot: string, options: {
+    parentTaskId: string;
+    taskId: string;
+    artifactRelativePath: string;
+    itemFingerprint: string;
+    groupFingerprint?: string;
+}): string | null {
+    const artifactPath = path.join(repoRoot, options.artifactRelativePath);
+    fs.mkdirSync(path.dirname(artifactPath), { recursive: true });
+    fs.writeFileSync(artifactPath, JSON.stringify({
+        artifact_type: 'review_findings_follow_up_tasks',
+        task_id: options.parentTaskId,
+        review_type: 'code',
+        status: 'MATERIALIZED',
+        materialization_policy: options.groupFingerprint
+            ? { mode: 'grouped_by_parent', group_fingerprint: options.groupFingerprint }
+            : { mode: 'per_finding' },
+        items: [{
+            action: 'create_follow_up', materialization_status: 'created',
+            task_id: options.taskId, fingerprint: options.itemFingerprint
+        }]
+    }, null, 2), 'utf8');
+    if (!options.groupFingerprint) return null;
+    const fingerprintsSha256 = createHash('sha256')
+        .update(`${JSON.stringify([options.itemFingerprint], null, 2)}\n`).digest('hex');
+    return `review_follow_up_lane_binding=code:1:${fingerprintsSha256}:${'0'.repeat(64)}.`;
+}
