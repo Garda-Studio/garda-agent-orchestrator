@@ -43,6 +43,8 @@ import { assertGenericTaskEventAdmission } from '../../../../gate-runtime/timeli
 import { assertContainedDestination, bindContainedDestination, ensureContainedDirectory } from '../../../../core/contained-filesystem';
 import { authenticateLocalCommitWorkflowAudit, resolveLocalCommitAvailability } from '../../../../core/auth/local-commit-availability';
 import { buildTaskAuditSummary, synchronizeFinalCloseoutArtifacts } from '../../../../gates/task-audit/task-audit-summary';
+import { resolveArtifactPathForRead } from '../../../../gates/task-events-summary/task-events-summary-artifacts';
+import { normalizeGitChangeClassificationEvidence } from '../../../../core/git-change-classification';
 import {
     resolveOrchestratorRoot,
     isPlainObject
@@ -438,6 +440,35 @@ function assertAcceptedNativeIndexContent(
     }
 }
 
+/** OP-066: `git mv` sources recorded by the audited preflight classification (`previous_path`) of an accepted destination. */
+function readAcceptedRenameSources(
+    cwd: string, audit: ReturnType<typeof buildTaskAuditSummary>, acceptedFiles: ReadonlySet<string>
+): Map<string, string> {
+    const sources = new Map<string, string>();
+    const cycle = audit.final_closeout.cycle_binding;
+    const preflightPath = resolveArtifactPathForRead(cycle?.preflight_path, cwd);
+    if (!preflightPath || !cycle?.preflight_sha256 || !fs.existsSync(preflightPath)) return sources;
+    const bytes = fs.readFileSync(preflightPath);
+    if (createHash('sha256').update(bytes).digest('hex') !== cycle.preflight_sha256.toLowerCase()) return sources;
+    const preflight = JSON.parse(bytes.toString('utf8')) as Record<string, unknown>;
+    for (const change of normalizeGitChangeClassificationEvidence(preflight.git_change_classification)?.file_classifications ?? []) {
+        if (change.change_kind === 'renamed' && change.previous_path && acceptedFiles.has(change.path)
+            && !acceptedFiles.has(change.previous_path)) sources.set(change.previous_path, change.path);
+    }
+    return sources;
+}
+
+function isPureRenameSourceDeletion(
+    prepared: ReturnType<typeof prepareNativeCommit>, sourceFiles: string[],
+    renameSources: ReadonlyMap<string, string>, stagedFiles: ReadonlySet<string>
+): boolean {
+    if (sourceFiles.length === 0) return true;
+    if (!prepared.head || sourceFiles.some((file) => !stagedFiles.has(renameSources.get(file) ?? ''))) return false;
+    const index = readNativeGitFileEntries(prepared.git(['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', ...sourceFiles]), true);
+    const base = readNativeGitFileEntries(prepared.git(['--literal-pathspecs', 'ls-tree', '-r', '-z', prepared.head, '--', ...sourceFiles]), false);
+    return sourceFiles.every((file) => !index.has(file) && base.has(file));
+}
+
 function assertNativeCommitReadiness(
     invocation: ReturnType<typeof parseHumanCommitInvocation>, prepared: ReturnType<typeof prepareNativeCommit>
 ) {
@@ -447,10 +478,13 @@ function assertNativeCommitReadiness(
     }
     const acceptedFiles = new Set(audit.final_closeout.implementation_summary.changed_files ?? []);
     const stagedFiles = prepared.git(['diff', '--cached', '--no-renames', '--name-only', '-z']).split('\0').filter(Boolean);
-    if (stagedFiles.length === 0 || stagedFiles.some((file) => !acceptedFiles.has(file))) {
+    const renameSources = readAcceptedRenameSources(invocation.cwd, audit, acceptedFiles);
+    const sourceFiles = stagedFiles.filter((file) => renameSources.has(file));
+    if (stagedFiles.length === 0 || stagedFiles.some((file) => !acceptedFiles.has(file) && !renameSources.has(file))
+        || !isPureRenameSourceDeletion(prepared, sourceFiles, renameSources, new Set(stagedFiles))) {
         throw new Error('Native local commit rejects empty or unrelated staged scope.');
     }
-    assertAcceptedNativeIndexContent(invocation.cwd, prepared, stagedFiles, audit);
+    assertAcceptedNativeIndexContent(invocation.cwd, prepared, stagedFiles.filter((file) => !renameSources.has(file)), audit);
     const indexBytes = fs.readFileSync(prepared.indexPath);
     if (!indexBytes.equals(fs.readFileSync(prepared.commitIndex))
         || prepared.readHead() !== prepared.head
