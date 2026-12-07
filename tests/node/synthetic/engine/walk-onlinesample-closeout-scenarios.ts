@@ -21,7 +21,9 @@ export function onlineSampleCloseoutScenario(): WalkScenario {
         rule: 'Test-only remediation must preserve the unrelated accepted reviews and all acceptance criteria.',
         required: LANES.filter(lane => lane !== 'code' && lane !== 'test'),
         repairs: [{ lane: 'test', attempt: 1, kind: 'test', lines: 32 }],
-        launches: [...LANES.map(lane => lane + ':FULL'), 'security:FULL', 'refactor:DELTA', 'test:DELTA']
+        // The repaired test lives under a security/ path, but a test-only edit there does not repeat the accepted
+        // security review (580db0148): only the structural REFACTOR and the failed TEST lane repeat.
+        launches: [...LANES.map(lane => lane + ':FULL'), 'refactor:DELTA', 'test:DELTA']
     }, 'strict_sequential');
     return {
         ...base,

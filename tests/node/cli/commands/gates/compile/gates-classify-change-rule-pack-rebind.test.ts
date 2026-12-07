@@ -182,6 +182,27 @@ describe('classify-change POST_PREFLIGHT rebinding', () => {
                 + '--preflight-path "garda-agent-orchestrator/runtime/reviews/T-ROUTE-REBIND-REFUSED-preflight.json"'), nextStep);
         }));
 
+    it('routes a classification interrupted before its inline rebinding to that rebinding after a TASK_ENTRY reload', () =>
+        withRepo('T-ROUTE-REBIND-KILLED', { git: true }, f => {
+            const taskId = 'T-ROUTE-REBIND-KILLED';
+            fs.writeFileSync(f.appPath, 'const a = 2;\n', 'utf8');
+            f.classify();
+            assert.equal(f.loadPostPreflight().exitCode, 0);
+            // A later TASK_ENTRY reload in the same task-mode cycle moves latest_stage but keeps the POST_PREFLIGHT stage.
+            assert.equal(loadTaskEntryRulePack(f.repoRoot, taskId).exitCode, 0);
+            runHandshakeForTask(f.repoRoot, taskId);
+            runShellSmokeForTask(f.repoRoot, taskId);
+            fs.writeFileSync(f.appPath, 'const a = 3;\n', 'utf8');
+            // The owner stops after publishing the refreshed preflight, before the rebinding it decided on runs.
+            assert.equal(f.classify(undefined, () => { throw new Error('killed'); }).rulePackRebind?.passed, false);
+            assert.equal(JSON.parse(fs.readFileSync(f.rulePackPath, 'utf8')).latest_stage, 'TASK_ENTRY');
+            const route = resolveNextStep({ taskId, repoRoot: f.repoRoot });
+            assert.equal(route.next_gate, 'bind-rule-pack-to-preflight', `${route.next_gate}: ${route.reason}`);
+            const bound = runBindRulePackToPreflightCommand({ repoRoot: f.repoRoot, taskId, preflightPath: f.preflightPath });
+            assert.equal(bound.exitCode, 0, bound.outputLines.join('\n'));
+            assert.notEqual(resolveNextStep({ taskId, repoRoot: f.repoRoot }).next_gate, 'load-rule-pack');
+        }));
+
     it('sends a failed rebind of a custom rule pack back to that rule pack and preflight, never the default evidence', () =>
         withRepo('T-ROUTE-REBIND-CUSTOM-REFUSED', { rulePackPath: 'T-ROUTE-REBIND-CUSTOM-REFUSED-custom-rule-pack.json' }, f => {
             f.classify();

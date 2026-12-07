@@ -148,6 +148,29 @@ describe('gates/completion-reporting', () => {
         }
     });
 
+    it('filters planned scope-widening files like changed files by workflow-config authorization', () => {
+        const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-completion-restart-planned-config-'));
+        try {
+            const config = 'garda-agent-orchestrator/live/config/workflow-config.json';
+            const options = {
+                changedFiles: ['src/app.ts', config],
+                plannedScopeExpansion: ['src/app.ts', config, '<operator-approved repair source path>']
+            };
+            const unauthorized = buildCoherentCycleRestartCommand(repoRoot, 'T-123', 'preflight.json',
+                writeTaskMode(repoRoot, 'T-123', { workflow_config_work: false }), null, null, options);
+            assert.ok(unauthorized.includes("--planned-changed-file 'src/app.ts'"), unauthorized);
+            assert.ok(unauthorized.includes("--planned-changed-file '<operator-approved repair source path>'"), unauthorized);
+            assert.ok(!unauthorized.includes(config), unauthorized);
+
+            const authorized = buildCoherentCycleRestartCommand(repoRoot, 'T-123', 'preflight.json',
+                writeTaskMode(repoRoot, 'T-123'), null, null, options);
+            assert.ok(authorized.includes(`--changed-file '${config}'`), authorized);
+            assert.ok(authorized.includes(`--planned-changed-file '${config}'`), authorized);
+        } finally {
+            fs.rmSync(repoRoot, { recursive: true, force: true });
+        }
+    });
+
     it('carries ordinary changed-file scope in coherent-cycle restart guidance when no workflow-config paths exist', () => {
         const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-completion-restart-ordinary-scope-'));
         try {

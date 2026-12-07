@@ -28,8 +28,8 @@ function publication(kind: 'delegation-start' | 'launch-complete' | 'correction-
         // After the original session is closed, recovery must restart the affected review in FULL.
         expectedRoutes: correction ? [legacySourceRoute('src/gates/next-step/next-step-review-reuse-routing.ts',
             'review-output correction cannot safely continue')]
-            : ['src/gates/next-step/next-step-review-readiness-routing.ts:'
-            + (kind === 'delegation-start' ? '181:20' : '208:20')],
+            : [legacySourceRoute('src/gates/next-step/next-step-review-readiness-routing.ts', kind === 'delegation-start'
+                ? 'delegated reviewer start telemetry.' : 'delegated reviewer completion telemetry.')],
         ...(correction ? { disturbances: [{ kind: 'invalid-report-shape' as const, lane: 'code' }],
             reviewerAttestation: 'provider-no-live-receipt' as const, expectedFailingGates: ['record-review-result'],
             prepare: async (root, steps, run) => {

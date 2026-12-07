@@ -90,6 +90,7 @@
 - `workflow set` no longer treats the shipped order of default rule lists as a change, and names the line of a malformed audit.
 - `gate task-reset --as-json` prints one JSON object for results and errors.
 - `next-step` no longer repeats work it already did in the same call: the origin of a preserved delta review, a closed review's context check on a completed task and the preflight read of the task status summary are each done once. The task audit now checks a completed task's grouped follow-up lanes with the same completed-task validation evidence as `next-step`.
+- `next-step` dead ends and loops closed: a pending scope widening that can no longer be verified hands the task reset to the operator as an operator decision; a hand-written follow-up row with the grouped child id is refused with a recorded reason, so `next-step` asks the operator to remove it instead of repeating the materialization; the printed operator-approved scope-widening command now lists every changed file outside the entry plan, so it passes as printed; a classification interrupted before its rule-pack rebinding is followed by that rebinding instead of a full rule reload; checking a historical review snapshot no longer probes the reviews directory a second time.
 - Agents no longer turn every request into a task. Questions, reviews, read-only checks and setup are handled directly; when a change needs a task, the agent proposes one and waits.
 
 ### Local UI

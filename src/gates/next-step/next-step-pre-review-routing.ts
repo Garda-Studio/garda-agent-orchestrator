@@ -354,9 +354,9 @@ export function resolveNextStepPreGuardRoute(
     }
 
     if (options.postPreflightRulePack.stage !== 'POST_PREFLIGHT' || !options.postPreflightRulePack.ready) {
-        const canBindPostPreflightRules =
-            options.postPreflightRulePack.stage === 'POST_PREFLIGHT'
-            && options.postPreflightRulePack.canBind;
+        // The same decision classify-change and bind-rule-pack-to-preflight use: a later TASK_ENTRY reload in this
+        // task-mode cycle keeps the reusable POST_PREFLIGHT stage, so the latest stage label does not decide.
+        const canBindPostPreflightRules = options.postPreflightRulePack.canBind;
         return {
             status: 'BLOCKED',
             nextGate: canBindPostPreflightRules ? 'bind-rule-pack-to-preflight' : 'load-rule-pack',
