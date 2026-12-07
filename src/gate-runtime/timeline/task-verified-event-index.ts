@@ -7,6 +7,8 @@ import type { TaskTimelineDeepReadonly } from './task-timeline-read-snapshot';
 /** Structural projection for navigation without an upward gate dependency. */
 export interface IndexedTimelineEvent {
     event_type: string;
+    task_id?: string;
+    actor?: string;
     outcome?: string;
     timestamp_utc: string;
     sequence: number;
@@ -92,7 +94,9 @@ export function beginVerifiedEventIndexPass() {
                     && (previous == null || /^[0-9a-f]{64}$/.test(previous))
                     ? { schema_version: typeof raw.schema_version === 'number' ? raw.schema_version : Number(raw.schema_version) || 1,
                         task_sequence: sequence, prev_event_sha256: previous, event_sha256: sha } : null;
+                // Same fields as the unindexed reader: authority checks read actor and task_id.
                 const normalized: IndexedTimelineEvent = { event_type: normalizedType,
+                    task_id: String(event.task_id || '').trim() || undefined, actor: String(event.actor || '').trim() || undefined,
                     outcome: String(event.outcome || '').trim().toUpperCase() || undefined,
                     timestamp_utc: String(event.timestamp_utc || '').trim(), sequence: position,
                     details: event.details && typeof event.details === 'object' && !Array.isArray(event.details)

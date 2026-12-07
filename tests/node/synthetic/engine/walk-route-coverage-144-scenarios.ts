@@ -757,6 +757,55 @@ function deletedCitedDocument(): WalkScenario {
         } };
 }
 
+/**
+ * A test-first task under the declared recipe contract. Before the agent records its expected RED, the operator
+ * re-approves the contract; the navigator asks for a preflight refresh that binds the newer admission, then the task
+ * records RED, implements and closes as usual.
+ */
+function testFirstReadmittedContract(): WalkScenario {
+    const base = EVIDENCE_EDGE_WALK_SCENARIOS.find(scenario => scenario.id === 'coverage-declared-recipe');
+    assert.ok(base, 'The declared recipe scenario exists');
+    let readmitted = false, implemented = false;
+    // The new case is not a declared recipe target, so RED runs as the actual project command with the file as selector.
+    // The modeled reviewer quotes the retained TAP line of that case for RED and for GREEN.
+    const caseLine = (pattern: RegExp) => (_root: string, _source: string, _selector: string, output: string) =>
+        output.split(/\r?\n/u).map(line => line.trim()).find(line => pattern.test(line));
+    const fixture = { ...base.fixture!, cases: [{ source: 'tests/app.test.ts', case_id: 'status improved', selector: 'tests/app.test.ts' }],
+        failedCaseQuote: caseLine(/^not ok \d+ - status improved$/u), passedCaseQuote: caseLine(/^ok \d+ - status improved$/u) };
+    return { ...base, id: 'coverage-test-first-readmitted-contract', counterState: undefined, fixture,
+        taskNotes: 'Test-first: expected-red.',
+        edits: [{ path: 'tests/app.test.ts', append: 'test("status improved", async () => assert.equal((await import("../src/app.ts")).improvedStatus?.(), "improved"));\n' }],
+        expectedRoutes: [route('next-step-validation-routes.ts', 'Refresh the same preflight to bind the audited admission')],
+        disturbanceReason: 'The operator re-approves the project validation contract before the expected RED is recorded.',
+        configure: root => { readmitted = false; implemented = false; base.configure?.(root); },
+        execute: async (root, step) => {
+            if (readmitted || step.gate !== 'test-first-expected-failure') return false;
+            // The operator raises the recipe time limit in the committed contract and admits it again.
+            const contract = JSON.parse(fs.readFileSync(path.join(root, 'recipes.json'), 'utf8')) as { recipes: Array<{ timeout_ms: number }> };
+            contract.recipes[0].timeout_ms *= 2;
+            fs.writeFileSync(path.join(root, 'recipes.json'), JSON.stringify(contract));
+            runGit(root, ['add', 'recipes.json']);
+            runGit(root, ['commit', '-qm', 'Operator raises the declared recipe time limit']);
+            handleSet({ targetRoot: root, projectValidationContract: 'recipes.json', operatorConfirmed: 'yes',
+                operatorConfirmedAtUtc: new Date().toISOString(), json: true });
+            readmitted = true;
+            step.output = 'The operator re-approved the validation contract before the RED run.';
+            step.exitCode = 0;
+            return true;
+        },
+        act: async (root, gate, steps) => {
+            if (implemented || gate !== 'implementation'
+                || !steps.some(step => step.gate === 'test-first-expected-failure' && step.command?.includes('--expect-failure') && step.exitCode === 0)) return false;
+            fs.appendFileSync(path.join(root, 'src/app.ts'), 'export const improvedStatus = () => "improved";\n');
+            implemented = true;
+            return true;
+        },
+        inspectResult: (_root, result) => {
+            assert.equal(result.outcome, 'done', result.detail);
+            assert.ok(readmitted && implemented, 'The contract was re-admitted before RED and the behavior implemented after it');
+        } };
+}
+
 export const ROUTE_COVERAGE_144_WALK_SCENARIOS: readonly WalkScenario[] = [
     draftTaskStart(), freshEntryWorkflowConfigDrift(), protectedDriftRestoredBeforeEntry(), timedOutFocusedCheck(),
     docImpactFlagConflict(), baselineChecks(), interruptedReviewRestart(),
@@ -765,5 +814,5 @@ export const ROUTE_COVERAGE_144_WALK_SCENARIOS: readonly WalkScenario[] = [
     interruptedScopeWidening('resume'), interruptedScopeWidening('reclassify'), lostRemediationClassification(),
     baselineCheckBeforeReviews(), readmittedValidationContract(),
     sourceChangedAfterGroupedCompletion(), handWrittenGroupedChild(), interruptedInlineRebind(),
-    unchangedReclassificationBound(), protectedFollowUpScope(), deletedCitedDocument()
+    unchangedReclassificationBound(), protectedFollowUpScope(), deletedCitedDocument(), testFirstReadmittedContract()
 ];
