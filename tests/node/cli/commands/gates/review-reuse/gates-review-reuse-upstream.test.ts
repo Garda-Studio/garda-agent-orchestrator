@@ -1102,6 +1102,11 @@ describe('cli/commands/gates - review reuse upstream reuse', () => {
         const repeatedMaterialization = materializeReviewFindingsFollowUpTasks({ repoRoot, taskId, reviewType: 'code' });
         assert.equal(repeatedMaterialization.status, 'BLOCKED', repeatedMaterialization.violations.join('\n'));
         assert.match(repeatedMaterialization.violations.join('\n'), /Existing follow-up child does not match the current grouped publication cycle/u);
+        // The refusal names F1 as the task Garda published earlier and never asks to remove it.
+        assert.match(repeatedMaterialization.violations.join('\n'),
+            new RegExp(`row ${taskId}-F1 is the follow-up task Garda published for this parent in an earlier review cycle`, 'u'));
+        assert.doesNotMatch(repeatedMaterialization.violations.join('\n'), /remove or rename/u);
+        assert.equal(repeatedMaterialization.admission_refusal_code, 'reuse_bindings');
         assert.deepEqual(fs.readFileSync(queuePath), queueBeforeRetry);
         assert.deepEqual(fs.readFileSync(followUpArtifactPath), firstPublishedArtifact,
             'repeated reuse must preserve the earlier grouped child and all its publication bytes');

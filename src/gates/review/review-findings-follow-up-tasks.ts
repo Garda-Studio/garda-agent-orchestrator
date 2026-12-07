@@ -3480,15 +3480,28 @@ function publishCurrentGroupedFollowUp(
             return publishPreparedFollowUpLanes(repoRoot, lanes, options);
         }
         assertGroupedParentInReview(taskId, currentQueue.rows);
-        const ambiguous = !groupedQueueHasUnambiguousRows(taskId, currentQueue) || children.length > 1;
+        const unambiguousRows = groupedQueueHasUnambiguousRows(taskId, currentQueue);
+        const ambiguous = !unambiguousRows || children.length > 1;
         if (ambiguous || (!child && children.length)) {
+            // The attempt fingerprint sees only well-formed rows with the exact-case follow-up id. Removing a malformed or
+            // case-mismatched row would not change it, so such rows keep the uncoded refusal instead of a recorded attempt.
+            if (!unambiguousRows || !children.every(row => isParentFollowUpTaskId(taskId, row.taskId))) {
+                throw new Error('Existing follow-up child does not match the current grouped publication cycle.');
+            }
             // The same rows refuse every rerun: the admission code records the attempt, so the navigator hands the rows
             // to the operator instead of prescribing this command again.
-            const violation = 'Existing follow-up child does not match the current grouped publication cycle: '
-                + (children.length ? `TASK.md row(s) ${children.map(row => row.taskId).join(', ')} use this parent's follow-up id `
-                    + 'without the current grouped binding.' : 'TASK.md rows of this parent or its follow-up ids are ambiguous.')
-                + ` Ask the operator to remove or rename the row(s) Garda did not publish for this completion (Garda writes ${taskId}-F1`
-                + ' itself), then rerun the materialization.';
+            const publishedId = existing?.child_task_id;
+            const foreign = children.filter(row => row.taskId !== publishedId).map(row => row.taskId);
+            const violation = 'Existing follow-up child does not match the current grouped publication cycle:'
+                + (publishedId && children.some(row => row.taskId === publishedId)
+                    ? ` TASK.md row ${publishedId} is the follow-up task Garda published for this parent in an earlier review cycle`
+                        + ' and is not bound to the current grouped publication. Keep that row; how to proceed is the operator\'s decision.'
+                    : '')
+                + (foreign.length
+                    ? ` TASK.md row(s) ${foreign.join(', ')} use this parent's follow-up id without a Garda grouped binding.`
+                        + ` Only the operator may remove or rename them (Garda writes ${taskId}-F1 itself), then rerun the materialization.`
+                    : '')
+                + ' Do not edit evidence or TASK.md registries yourself.';
             return lanes.map(lane => ({
                 ...buildPreparedLaneBlockedResult(repoRoot, { ...lane, suppressDiagnostic: true }, lane.baseItems, [violation]),
                 admission_refusal_code: ambiguous ? 'reuse_ambiguous' as const : 'reuse_bindings' as const

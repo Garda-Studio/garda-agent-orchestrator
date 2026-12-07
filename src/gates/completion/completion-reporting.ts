@@ -75,7 +75,10 @@ export function buildCoherentCycleRestartCommand(
             parts.push(`--changed-file ${quotePowerShellCliValue(changedFile)}`);
         }
     }
-    for (const file of options.plannedScopeExpansion ?? []) {
+    // Planned files follow the --changed-file rule: workflow-config paths only for a task that works on workflow config.
+    for (const file of (options.plannedScopeExpansion ?? []).filter((entry) => (
+        includeWorkflowConfigFiles || omitWorkflowConfigChangedFiles([entry]).length > 0
+    ))) {
         parts.push(`--planned-changed-file ${quotePowerShellCliValue(file)}`);
     }
     if (options.requiresOperatorConfirmation === true || operatorIntentChange || options.plannedScopeExpansion?.length) {
