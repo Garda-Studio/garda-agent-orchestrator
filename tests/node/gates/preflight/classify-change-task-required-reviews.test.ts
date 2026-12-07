@@ -19,6 +19,7 @@ import {
 import { getDefaultReviewCapabilities } from '../../../../src/core/review-capabilities';
 import { failClosedReviewFollowUpTaskClosurePolicy } from '../../../../src/core/review-follow-up-task-closure-policy';
 import { isReviewFollowUpTaskMaterializationConfirmed } from '../../../../src/gates/review/review-findings-disposition-evidence';
+import { getReviewFindingsDispositionArtifactSnapshotPath } from '../../../../src/gates/review/review-findings-disposition-artifact';
 import { REVIEW_FINDINGS_FOLLOW_UP_TASKS_ARTIFACT_TYPE } from '../../../../src/gates/review/review-findings-follow-up-tasks';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -278,8 +279,14 @@ describe('task required-review declaration', () => {
                 taskId: 'T-014-3-F1', taskNotes: perFindingTaskNotes
             });
             assert.equal(confirmPerFinding(), true);
-            fs.appendFileSync(path.join(repoRoot, perFindingRelative.replace(/\.json$/u, '-disposition.json')), '\n');
+            const perFindingDisposition = path.join(repoRoot, perFindingRelative.replace(/\.json$/u, '-disposition.json'));
+            const boundDisposition = fs.readFileSync(perFindingDisposition);
+            fs.appendFileSync(perFindingDisposition, '\n');
             assert.equal(confirmPerFinding(), false);
+            // A later review of the same type rewrites the live file; the immutable snapshot keeps the bound bytes.
+            const boundSha256 = createHash('sha256').update(boundDisposition).digest('hex');
+            fs.writeFileSync(getReviewFindingsDispositionArtifactSnapshotPath(perFindingDisposition, boundSha256), boundDisposition);
+            assert.equal(confirmPerFinding(), true);
 
             // The fail-closed snapshot of an unconfirmed row keeps every declared lane, security included.
             const textOnly = failClosedReviewFollowUpTaskClosurePolicy(

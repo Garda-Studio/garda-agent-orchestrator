@@ -345,12 +345,16 @@ function isFollowUpArtifactPublicationBound(
     const expectedSha256 = normalizeHash(sourceDisposition?.artifact_sha256);
     if (!dispositionPath || !expectedSha256) return false;
     const resolvedDispositionPath = path.resolve(repoRoot, dispositionPath);
-    if (!isPathRealpathInsideRoot(resolvedDispositionPath, reviewsRoot, { allowMissing: false })) return false;
-    try {
-        return readReviewArtifactFileSha256(resolvedDispositionPath) === expectedSha256;
-    } catch {
-        return false;
-    }
+    // A later review of the same type rewrites the live disposition file; its immutable snapshot keeps the bound bytes.
+    return [resolvedDispositionPath, getReviewFindingsDispositionArtifactSnapshotPath(resolvedDispositionPath, expectedSha256)]
+        .some((candidatePath) => {
+            if (!isPathRealpathInsideRoot(candidatePath, reviewsRoot, { allowMissing: false })) return false;
+            try {
+                return readReviewArtifactFileSha256(candidatePath) === expectedSha256;
+            } catch {
+                return false;
+            }
+        });
 }
 
 function readFollowUpMaterializationMode(preflight: Record<string, unknown> | undefined): 'grouped_by_parent' | 'per_finding' {
