@@ -27,6 +27,7 @@ import {
     seedPromptBoundReviewFixture
 } from './gates-command-review-result-fixtures';
 import { createPartitionedTestRegistrar } from '../../gate-test-partition';
+import { writeReviewFollowUpMaterializationArtifact } from '../../gate-test-helpers';
 import { createHash } from 'node:crypto';
 import * as os from 'node:os';
 import { sha256RedactedJsonPayload } from '../../../../../../src/core/redaction';
@@ -2167,6 +2168,15 @@ describe('gates command review result - normalization', () => {
         for (const scenario of scenarios) {
             const repoRoot = createTempRepo();
             try {
+                if ('parentTask' in scenario && scenario.parentTask) {
+                    // A confirmed follow-up task needs the parent's real materialization artifact.
+                    writeReviewFollowUpMaterializationArtifact(repoRoot, {
+                        parentTaskId: scenario.parentTask.taskId,
+                        taskId: scenario.taskId,
+                        artifactRelativePath: `garda-agent-orchestrator/runtime/reviews/${scenario.parentTask.taskId}-review-findings-follow-up-tasks.json`,
+                        itemFingerprint: 'a'.repeat(64)
+                    });
+                }
                 const fixture = await seedPromptBoundReviewFixture({
                     repoRoot,
                     taskId: scenario.taskId,
