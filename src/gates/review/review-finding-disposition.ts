@@ -33,6 +33,11 @@ export interface LockedReviewFindingPolicyResolution {
         | 'receipt_review_findings_disposition'
         | 'legacy_default';
     diagnostics: string[];
+    /**
+     * Default review follow-up task rule: low findings are fixed together with any fix_now item of the same
+     * review result; a result with only low findings passes and its low findings stay open (policy action ignore).
+     */
+    low_findings_fix_now_with_blocking?: true;
 }
 
 export interface ReviewFindingDispositionBucket {
@@ -118,16 +123,18 @@ function applyMandatoryReviewFindingSafetyFloors(
     }
 
     const closurePolicy = resolution.follow_up_task_closure_policy;
-    if (isFollowUpTask && (
+    const defaultFollowUpTaskPolicy = isFollowUpTask && (
         !closurePolicy.eligible
         || !closurePolicy.configured
         || !closurePolicy.valid
-    )) {
-        basePolicy.findings = { ...REVIEW_FINDING_POLICY_PRESETS.strict.findings };
+    );
+    if (defaultFollowUpTaskPolicy) {
+        basePolicy.findings = { ...REVIEW_FINDING_POLICY_PRESETS.strict.findings, low: 'ignore' };
         basePolicy.residual_risk = 'fix_now';
         diagnostics.push(
-            `Review follow-up task '${String(taskId)}' resolves every finding and residual risk to fix_now; ` +
-            'nested follow-up tasks are forbidden.'
+            `Review follow-up task '${String(taskId)}' resolves critical, high and medium findings and residual risks to fix_now; ` +
+            'low findings are fixed together with any fix_now item of the same review, and a review with only low findings ' +
+            'passes and lists them under Open LOW review findings in TASK.md; nested follow-up tasks are forbidden.'
         );
     }
 
@@ -160,7 +167,8 @@ function applyMandatoryReviewFindingSafetyFloors(
         ...resolution,
         base_policy: basePolicy,
         policy,
-        diagnostics
+        diagnostics,
+        ...(defaultFollowUpTaskPolicy ? { low_findings_fix_now_with_blocking: true as const } : {})
     };
 }
 
@@ -397,14 +405,21 @@ function evaluateIds(
     const countsByAction = emptyCounts();
     const blockingIds: string[] = [];
     const findings = {} as Record<ReviewFindingsSeverity, ReviewFindingDispositionBucket>;
+    // F-000 is a schema-validated evidence note, not an implementation finding.
+    // Preserve it in the validation artifact and coverage ledger for audit, but do
+    // not let a reviewer's inability to run a focused command change the verdict,
+    // create follow-up work, or trigger another review cycle.
+    const idsOf = (severity: ReviewFindingsSeverity): string[] =>
+        findingIdsBySeverity[severity].filter((id) => id !== EVIDENCE_ONLY_FINDING_ID);
+    const lowFixedWithBlocking = policyResolution.low_findings_fix_now_with_blocking === true && (
+        REVIEW_FINDING_SEVERITIES.some((severity) => severity !== 'low'
+            && policyResolution.policy.findings[severity] === 'fix_now' && idsOf(severity).length > 0)
+        || (policyResolution.policy.residual_risk === 'fix_now' && residualRiskIds.length > 0)
+    );
 
     for (const severity of REVIEW_FINDING_SEVERITIES) {
-        const action = policyResolution.policy.findings[severity];
-        // F-000 is a schema-validated evidence note, not an implementation finding.
-        // Preserve it in the validation artifact and coverage ledger for audit, but do
-        // not let a reviewer's inability to run a focused command change the verdict,
-        // create follow-up work, or trigger another review cycle.
-        const ids = findingIdsBySeverity[severity].filter((id) => id !== EVIDENCE_ONLY_FINDING_ID);
+        const action = severity === 'low' && lowFixedWithBlocking ? 'fix_now' : policyResolution.policy.findings[severity];
+        const ids = idsOf(severity);
         findings[severity] = buildBucket(action, ids);
         countsByAction[action] += ids.length;
         if (action === 'fix_now') {

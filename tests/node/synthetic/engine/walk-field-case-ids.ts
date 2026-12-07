@@ -1,4 +1,5 @@
 import { T212_FIELD_CASE_IDS } from './walk-decomposition-field-scenarios';
+import { F_TASK_LOW_FIELD_CASE_IDS } from './walk-recovery-coverage-scenarios';
 
 /** Field cases for the defects of the 1.4.4 final review (case-r144-*, review-r144-freshness, fix144-review). */
 export const R144_FIELD_CASE_IDS = ['field-r144-lane-enable-keeps-passed-reviews', 'field-r144-lane-disable-keeps-passed-reviews',
@@ -37,4 +38,6 @@ export const FIELD_CASE_IDS = ['field-misleading-in-scope-refusal',
     // T-437: an agent mistake in a closeout evidence step on the unchanged reviewed tree is corrected by rerunning that step.
     'field-t437-doc-impact-flag-mismatch', 'field-t437-unchanged-reclassification-keeps-reviews', ...R144_FIELD_CASE_IDS,
     // T-212: a decomposition decision is checked against the work, and an authenticated split gets its rows from Garda.
-    ...T212_FIELD_CASE_IDS, ...R144_BACKFILL_FIELD_CASE_IDS] as const;
+    ...T212_FIELD_CASE_IDS, ...R144_BACKFILL_FIELD_CASE_IDS,
+    // OnlineSample T-014-2-F1: a follow-up task's LOW-only review passes and is linked in TASK.md; MEDIUM+LOW restarts.
+    ...F_TASK_LOW_FIELD_CASE_IDS] as const;

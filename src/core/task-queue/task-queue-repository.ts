@@ -1,6 +1,12 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { writeFileAtomically } from '../filesystem';
+import { TASK_QUEUE_FILENAME } from '../orchestration-constants';
+import {
+    formatOpenLowReviewFindingsEntry,
+    openLowReviewFindingsEntryPrefix,
+    rewriteOpenLowReviewFindings
+} from '../task-md-table';
 import { readTransactionBytes } from '../file-transaction-journal';
 import {
     acquireFilesystemLock,
@@ -143,4 +149,42 @@ export function writeTaskQueueFile(taskPath: string, content: string | Buffer): 
     const bytes = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
     writeFileAtomically(canonicalPath, bytes);
     transaction.expectedContent = bytes;
+}
+
+/** Updates the Open LOW review findings section of TASK.md under the queue transaction. */
+function updateTaskQueueFile(repoRoot: string, update: (entries: string[]) => string[]): void {
+    const taskPath = path.join(repoRoot, TASK_QUEUE_FILENAME);
+    if (!fs.existsSync(taskPath) || !fs.statSync(taskPath).isFile()) return;
+    withTaskQueueTransaction(taskPath, (message) => { throw new Error(message); }, () => {
+        const content = fs.readFileSync(taskPath, 'utf8');
+        const next = rewriteOpenLowReviewFindings(content, update);
+        if (next !== content) writeTaskQueueFile(taskPath, next);
+    });
+}
+
+/** Sets (lowCount > 0) or clears the line of one task and review type. */
+export function recordOpenLowReviewFindings(repoRoot: string, options: {
+    taskId: string;
+    reviewType: string;
+    lowCount: number;
+    dispositionArtifactPath: string;
+}): void {
+    const prefix = openLowReviewFindingsEntryPrefix(options.taskId, options.reviewType);
+    const relativePath = path.relative(repoRoot, path.resolve(repoRoot, options.dispositionArtifactPath));
+    const entry = options.lowCount > 0
+        ? formatOpenLowReviewFindingsEntry(options.taskId, options.reviewType, options.lowCount, relativePath)
+        : null;
+    updateTaskQueueFile(repoRoot, (entries) => {
+        const index = entries.findIndex((line) => line.startsWith(prefix));
+        if (index < 0) return entry ? [...entries, entry] : entries;
+        return entry
+            ? entries.map((line, lineIndex) => (lineIndex === index ? entry : line))
+            : entries.filter((_, lineIndex) => lineIndex !== index);
+    });
+}
+
+/** task-reset removes the task's lines: its review artifacts are deleted with them. */
+export function removeOpenLowReviewFindingsForTask(repoRoot: string, taskId: string): void {
+    const prefix = openLowReviewFindingsEntryPrefix(taskId);
+    updateTaskQueueFile(repoRoot, (entries) => entries.filter((line) => !line.startsWith(prefix)));
 }

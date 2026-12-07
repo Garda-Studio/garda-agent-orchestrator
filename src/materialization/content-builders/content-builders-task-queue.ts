@@ -1,6 +1,7 @@
 import { normalizeLineEndings } from '../../core/line-endings';
 import {
     assertCanonicalActiveTaskQueueIntegrity,
+    carryOpenLowReviewFindingsSection,
     findFirstCanonicalQueueTableIndexes,
     formatActiveTaskQueueTable,
     parseCanonicalActiveTaskQueue
@@ -133,13 +134,13 @@ export function buildTaskManagedBlockWithExistingQueue(templateContent: string, 
     if (!existingBlock) return templateBlock;
 
     let existingRows = getTaskQueueRowsFromManagedBlock(existingBlock);
-    if (existingRows.length === 0) return templateBlock;
+    if (existingRows.length === 0) return carryOpenLowReviewFindingsSection(existingBlock, templateBlock);
 
     if (hasLegacyDepthColumn(existingBlock)) {
         existingRows = existingRows.map(migrateDepthToProfileRow);
     }
 
-    return setTaskQueueRowsInManagedBlock(templateBlock, existingRows);
+    return carryOpenLowReviewFindingsSection(existingBlock, setTaskQueueRowsInManagedBlock(templateBlock, existingRows));
 }
 
 function getTaskQueueRowsFromRange(range: TaskQueueTableRange): string[] {
@@ -223,9 +224,9 @@ export function buildTaskContentWithExistingQueue(templateContent: string, exist
             existingRows = existingRows.map(migrateDepthToProfileRow);
         }
 
-        const nextBlock = existingRows.length > 0
+        const nextBlock = carryOpenLowReviewFindingsSection(existingBlock, existingRows.length > 0
             ? setTaskQueueRowsInManagedBlock(templateBlock, existingRows)
-            : templateBlock;
+            : templateBlock);
         const blockStart = existingContent.indexOf(existingBlock);
         const blockEnd = blockStart + existingBlock.length;
         const prefix = blockStart > 0 ? existingContent.slice(0, blockStart) : '';

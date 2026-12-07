@@ -4,6 +4,7 @@ import {
     type ReviewCapabilities,
     type ReviewCapabilityKey
 } from '../../core/review-capabilities';
+import { isReviewFindingsFollowUpTaskId } from '../../core/task-ids';
 
 export type TaskRequiredReviewDeclarationSource = 'task_queue_notes' | 'task_plan' | 'task_queue_notes_and_task_plan';
 
@@ -22,6 +23,27 @@ export interface ResolveTaskRequiredReviewDeclarationOptions {
 const REQUIRED_REVIEWS_SENTENCE_START = /(^|[.!?]\s+|;\s*|\r?\n[ \t]*)(required\s+reviews\b|reviews(?=\s*:))/gi;
 const REQUIRED_REVIEWS_DECLARATION = /^(?:required\s+reviews|reviews)\s*:\s*([^.!?;\r\n]*)(?:[.!?;\r\n]|$)/i;
 const REVIEW_LANE_TOKEN = /^[a-z][a-z0-9_-]*$/i;
+
+/**
+ * A review follow-up (F) task only closes deferred findings of its parent, so it runs the code review
+ * and, when it would be required anyway, the test review. Domain lanes stay with the parent task.
+ */
+export const REVIEW_FOLLOW_UP_TASK_REVIEW_LANES: readonly string[] = Object.freeze(['code', 'test']);
+
+export function isReviewLaneAllowedForTask(taskId: unknown, lane: string): boolean {
+    return !isReviewFindingsFollowUpTaskId(taskId) || REVIEW_FOLLOW_UP_TASK_REVIEW_LANES.includes(lane);
+}
+
+/** Drops every lane other than code and test from a follow-up task's required reviews; other tasks are unchanged. */
+export function restrictReviewFollowUpTaskRequiredReviews(
+    taskId: unknown,
+    requiredReviews: Record<string, boolean>
+): void {
+    if (!isReviewFindingsFollowUpTaskId(taskId)) return;
+    for (const lane of Object.keys(requiredReviews)) {
+        if (!REVIEW_FOLLOW_UP_TASK_REVIEW_LANES.includes(lane)) requiredReviews[lane] = false;
+    }
+}
 
 export class TaskRequiredReviewUnavailableError extends Error {
     constructor(taskId: string, lane: string) {
@@ -143,7 +165,8 @@ function buildDeclaration(
     }
 
     const typedReviews = declaredReviews as ReviewCapabilityKey[];
-    const unavailableLane = typedReviews.find((lane) => reviewCapabilities[lane] !== true);
+    const appliedReviews = typedReviews.filter((lane) => isReviewLaneAllowedForTask(taskId, lane));
+    const unavailableLane = appliedReviews.find((lane) => reviewCapabilities[lane] !== true);
     if (unavailableLane) {
         throw new TaskRequiredReviewUnavailableError(taskId, unavailableLane);
     }
@@ -151,7 +174,7 @@ function buildDeclaration(
     return {
         source,
         declared_reviews: [...typedReviews],
-        applied_reviews: [...typedReviews]
+        applied_reviews: appliedReviews
     };
 }
 
@@ -178,7 +201,12 @@ export function mergeTaskRequiredReviewDeclarations(
         return notesDeclaration || planDeclaration;
     }
     const lanes = [...new Set([...notesDeclaration.declared_reviews, ...planDeclaration.declared_reviews])];
-    return { source: 'task_queue_notes_and_task_plan', declared_reviews: lanes, applied_reviews: [...lanes] };
+    const applied = new Set([...notesDeclaration.applied_reviews, ...planDeclaration.applied_reviews]);
+    return {
+        source: 'task_queue_notes_and_task_plan',
+        declared_reviews: lanes,
+        applied_reviews: lanes.filter((lane) => applied.has(lane))
+    };
 }
 
 export function applyTaskRequiredReviewDeclaration(

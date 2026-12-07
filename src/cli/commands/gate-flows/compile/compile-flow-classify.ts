@@ -64,10 +64,13 @@ import {
 import { detectCodeChanged } from '../../../../gates/preflight/preflight-code-change';
 import {
     applyTaskRequiredReviewDeclaration,
+    isReviewLaneAllowedForTask,
     mergeTaskRequiredReviewDeclarations,
     resolveTaskPlanRequiredReviewDeclaration,
-    resolveTaskRequiredReviewDeclaration
+    resolveTaskRequiredReviewDeclaration,
+    restrictReviewFollowUpTaskRequiredReviews
 } from '../../../../gates/preflight/classify-change-task-required-reviews';
+import { isReviewFindingsFollowUpTaskId } from '../../../../core/task-ids';
 import {
     buildOptionalSkillSelectionArtifact,
     isMandatoryOptionalSkillSelectionPolicyMode,
@@ -818,6 +821,17 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 `Task profile '${String(rawTaskProfile).trim()}' cannot be resolved because profiles config is missing: ${gateHelpers.normalizePath(profilesConfigPath)}`
             );
         }
+        if (isReviewFindingsFollowUpTaskId(resolvedTaskId)) {
+            // A review follow-up task always gets the code review and keeps the test review only when required anyway.
+            restrictReviewFollowUpTaskRequiredReviews(resolvedTaskId, result.required_reviews);
+            if (reviewCapabilities.code === true && !zeroDiffBaselineOnlyNoReviewableScope) {
+                result.required_reviews.code = true;
+            }
+            result.profile_guardrails = reconcileProfileGuardrailsWithRequiredReviews(
+                result.profile_guardrails,
+                result.required_reviews
+            );
+        }
         const dirtyWorkspaceBaseline = taskModeEvidence.dirty_workspace_baseline;
         const dirtyWorkspaceTaskOwnedScope = deriveTaskOwnedDirtyWorkspaceScope(
             repoRoot,
@@ -1252,15 +1266,18 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                     ...(semanticTestReviewRequired ? ['test'] : []),
                     ...result.task_required_review_declaration?.applied_reviews ?? [],
                     ...[...options.remediationRequiredReviewTypes ?? [],
-                        ...collectRestartRequiredReviewTypes(orchestratorRoot, resolvedTaskId)]
+                        ...collectRestartRequiredReviewTypes(orchestratorRoot, resolvedTaskId),
+                        ...(isReviewFindingsFollowUpTaskId(resolvedTaskId) ? ['code'] : [])]
                         .filter((id) => profileCatalogPolicy.lanes.some((lane) => lane.id === id && lane.capability_enabled))
-                ])],
+                ])].filter((id) => isReviewLaneAllowedForTask(resolvedTaskId, id)),
                 scopeCategory: result.scope_category,
                 taskIntent: resolveEffectiveReviewTaskIntent(options.taskIntent, currentTaskSummary),
                 changedFiles: result.changed_files,
                 taskTriggers: Object.fromEntries(
                     Object.entries(result.triggers)
                         .filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean')
+                        .map(([key, value]): [string, boolean] => [key,
+                            key === 'security_intent' && isReviewFindingsFollowUpTaskId(resolvedTaskId) ? false : value])
                 ),
                 optionalSkillIds: optionalSkillSelectionPreview?.payload.selected_installed_skills
                     .map((skill) => skill.id) || [],

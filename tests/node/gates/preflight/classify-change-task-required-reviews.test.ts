@@ -4,7 +4,10 @@ import assert from 'node:assert/strict';
 import {
     applyTaskRequiredReviewDeclaration,
     assertTaskRequiredReviewSelection,
+    mergeTaskRequiredReviewDeclarations,
+    resolveTaskPlanRequiredReviewDeclaration,
     resolveTaskRequiredReviewDeclaration,
+    restrictReviewFollowUpTaskRequiredReviews,
     TaskRequiredReviewSelectionError
 } from '../../../../src/gates/preflight/classify-change-task-required-reviews';
 import { getDefaultReviewCapabilities } from '../../../../src/core/review-capabilities';
@@ -130,5 +133,33 @@ describe('task required-review declaration', () => {
             assert.throws(() => assertTaskRequiredReviewSelection('T-1', notes, { api: true }, preflight),
                 (error: unknown) => error instanceof TaskRequiredReviewSelectionError && /db/u.test(error.message));
         }
+    });
+
+    it('applies only code and test lanes of a review follow-up task declaration', () => {
+        const declaration = resolveTaskRequiredReviewDeclaration({
+            taskId: 'T-014-2-F1',
+            notes: 'Child of `T-014-2`. Required reviews: security, test.',
+            reviewCapabilities: { ...getDefaultReviewCapabilities(), security: false }
+        });
+        assert.deepEqual(declaration?.declared_reviews, ['security', 'test']);
+        assert.deepEqual(declaration?.applied_reviews, ['test']);
+        const plan = resolveTaskPlanRequiredReviewDeclaration({
+            taskId: 'T-014-2-F1', requiredReviews: ['api', 'code'], reviewCapabilities: getDefaultReviewCapabilities()
+        });
+        assert.deepEqual(mergeTaskRequiredReviewDeclarations(declaration, plan)?.applied_reviews, ['test', 'code']);
+        // The preflight of a follow-up task need not carry the dropped domain lanes.
+        assert.doesNotThrow(() => assertTaskRequiredReviewSelection('T-014-2-F1',
+            'Required reviews: security, test.', { code: true, test: true }));
+        assert.throws(() => assertTaskRequiredReviewSelection('T-014-2-F1',
+            'Required reviews: security, test.', { code: true }), TaskRequiredReviewSelectionError);
+    });
+
+    it('drops every lane except code and test from a review follow-up task only', () => {
+        const followUp = { code: true, test: true, security: true, api: true, db: false };
+        restrictReviewFollowUpTaskRequiredReviews('T-014-2-F1', followUp);
+        assert.deepEqual(followUp, { code: true, test: true, security: false, api: false, db: false });
+        const ordinary = { code: true, security: true };
+        restrictReviewFollowUpTaskRequiredReviews('T-014-2', ordinary);
+        assert.deepEqual(ordinary, { code: true, security: true });
     });
 });
