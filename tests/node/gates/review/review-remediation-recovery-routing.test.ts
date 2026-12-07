@@ -1000,6 +1000,24 @@ describe('review remediation selective recovery routing', () => {
         assert.deepEqual(externallyFlooredDecision.invalidated_review_types, ['code']);
         assert.equal(externallyFlooredDecision.lane_decisions[0].mode, 'FULL');
         assert.match(externallyFlooredDecision.lane_decisions[0].reason, new RegExp(externalFullReason, 'iu'));
+        // A kept review whose reuse is rejected under that FULL fallback names the same reason.
+        const rejectedKept = resolveFixtureAuthoritativeDecision({
+            taskId: TASK_ID,
+            currentReviewType: 'code',
+            classification: {
+                source: 'delta',
+                delta: rehashDelta(externallyFlooredDelta),
+                profilePolicySnapshot: makeSnapshot(),
+                baselineProfilePolicySnapshotSha256: sha256RedactedJsonPayload(makeSnapshot())
+            },
+            requiredReviews: { code: true, security: true },
+            reviewExecutionPolicyMode: 'strict_sequential',
+            reusableReceipts: [{ review_type: 'security', reuse_status: 'REJECTED' as const, findings_satisfied: false,
+                reason: 'reused review coverage contract does not match the current review context' }]
+        });
+        const security = rejectedKept.lane_decisions.find((entry) => entry.review_type === 'security');
+        assert.deepEqual([security?.mode, security?.reason_code], ['FULL', 'authoritative_reuse_rejected']);
+        assert.match(security?.reason || '', new RegExp(`FULL review is required: ${externalFullReason}\\.$`, 'u'));
 
         const periodicDelta = makeDelta('production', 'code', 'src/app.ts');
         const periodicAssessment = evaluateReviewRemediationMode({

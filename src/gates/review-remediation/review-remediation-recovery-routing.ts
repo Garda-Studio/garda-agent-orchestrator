@@ -877,7 +877,8 @@ export function resolveAuthoritativeReviewRemediationDecision(
         } else {
             // A kept review whose reuse fails repeats as a DELTA of the fix since its own last review, when that is allowed.
             const deltaAfterRejectedReuse = Boolean(receipt) && authenticatedDeltaEligibleReviewTypes.has(reviewType);
-            const laneFullReason = options.modePolicyValidationInputs?.laneFullReviewReasons?.[reviewType];
+            const laneFullReason = options.modePolicyValidationInputs?.laneFullReviewReasons?.[reviewType]
+                || (fullFallbackFromDelta ? fullFallbackReason : '');
             mode = deltaAfterRejectedReuse ? 'DELTA' : 'FULL';
             reuseEligible = true;
             reasonCode = receipt ? 'authoritative_reuse_rejected' : 'authoritative_reuse_pending';

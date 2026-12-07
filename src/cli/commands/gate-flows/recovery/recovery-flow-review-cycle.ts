@@ -529,7 +529,10 @@ export function resolveRuntimeDecisionInputs(options: {
                 const own = resolveRuntimeDecisionInputs({ ...options, remediationReviewType: reviewType,
                     carriedInvalidatedReviewTypes: undefined });
                 if (own.classification.source !== 'delta') {
-                    laneFullReviewReasons[reviewType] = `its own last review gives no usable DELTA baseline: ${own.classification.classification.reason}`;
+                    const ownFix = own.classification.classification;
+                    laneFullReviewReasons[reviewType] = ownFix.category === 'unchanged_review_scope'
+                        ? 'nothing changed since its own last passed review, so there is no fix for a DELTA review to cover'
+                        : `its own last review gives no usable DELTA baseline: ${ownFix.reason.replace(/\.+$/u, '')}`;
                     continue;
                 }
                 const candidate = own.classification.delta;

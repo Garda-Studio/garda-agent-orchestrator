@@ -183,7 +183,7 @@ interface SeedTaskOptions {
     extraFiles?: string[];
     gitIgnored?: string;
     /** A profile with the remediation mode policy, so a restart can choose DELTA; without it every lane runs FULL. */
-    modePolicy?: boolean;
+    modePolicy?: boolean | { max_delta_changed_files: number };
     /** Align the queued title and entered task summary when running the exact command next-step offers. */
     matchingTaskTitle?: boolean;
     setupBeforePreflight?: (repoRoot: string, taskId: string) => void;
@@ -210,7 +210,8 @@ async function seedTask(taskId: string, options: SeedTaskOptions = {}): Promise<
             };
         }
         if (options.modePolicy) {
-            profiles.built_in_profiles.balanced.review_remediation_mode_policy = buildDefaultReviewRemediationModePolicy();
+            profiles.built_in_profiles.balanced.review_remediation_mode_policy = { ...buildDefaultReviewRemediationModePolicy(),
+                ...(options.modePolicy === true ? {} : options.modePolicy) };
         }
         fs.writeFileSync(profilesPath, JSON.stringify(profiles, null, 2) + '\n');
     }
@@ -777,6 +778,39 @@ describe('cli/commands/gates – evidence-only review restart', () => {
             } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
         });
     }
+
+    it('measures every other review from its own last review when only the origin exceeds a DELTA bound', { concurrency: false }, async () => {
+        // The frozen policy allows one changed file; the test fix touches two, so the restart's own delta is FULL.
+        const task = await seedTask('T-958-origin-file-bound', { modePolicy: { max_delta_changed_files: 1 }, matchingTaskTitle: true });
+        try {
+            for (const lane of ['code', 'security', 'refactor']) await passFreshReview(task, lane);
+            await passFreshReview(task, 'test', {
+                failure: { finding: 'The helper in tests/helpers/render.ts:1 hides a failed assertion.', file: FILES[1] }
+            });
+            fs.appendFileSync(path.join(task.repoRoot, FILES[0]), '// production fix\n');
+            fs.appendFileSync(path.join(task.repoRoot, FILES[1]), '// helper fix\n');
+            rebindRulePackIfOffered(task);
+            const route = resolveNextStepAfterEffects(task.taskId, task.repoRoot);
+            assert.equal(route.next_gate, 'restart-review-cycle', route.reason);
+            await runOfferedRestart(task, route.commands[0].command);
+            const cycle = readCycleAuthority(task);
+            const lanes = Object.fromEntries(cycle.authoritative_review_decision.lane_decisions.map((lane) => [lane.review_type, lane]));
+            assert.equal(cycle.authoritative_review_classification.source, 'delta');
+            if (cycle.authoritative_review_classification.source === 'delta') {
+                const delta = cycle.authoritative_review_classification.delta;
+                assert.deepEqual(delta.full_review_reasons, ['remediation delta changes 2 files, above bound 1']);
+                // Code and refactor passed on the same tree: their own fix is the same two files, so neither gets a DELTA.
+                assert.equal(delta.lane_deltas, undefined, JSON.stringify(delta.lane_deltas));
+            }
+            assert.equal(lanes.test.mode, 'FULL');
+            assert.equal(lanes.test.reason, "Lane 'test' started the restart and needs FULL review itself: "
+                + 'remediation delta changes 2 files, above bound 1.');
+            for (const lane of ['code', 'refactor']) {
+                assert.equal(lanes[lane].mode, 'FULL', lanes[lane].reason);
+                assert.equal(lanes[lane].reason, `Lane '${lane}' needs FULL review: remediation delta changes 2 files, above bound 1.`);
+            }
+        } finally { fs.rmSync(task.repoRoot, { recursive: true, force: true }); }
+    });
 
     it('keeps the authenticated DELTA for a carried lane through a second ordinary restart', { concurrency: false }, async () => {
         const task = await seedTask('T-958-carried-two-fixes', { modePolicy: true, matchingTaskTitle: true });
