@@ -139,7 +139,7 @@ test('field-r144-test-failure-docs-only', () => checkFieldCase('field-r144-test-
 test('field-r144-update-legacy-built-in-profile', () => checkFieldCase('field-r144-update-legacy-built-in-profile'));
 
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
-    assert.equal(FIELD_CASE_SCENARIOS.length, 14 + OWN_LANE_DELTA_FIELD_IDS.length + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length + R144_BACKFILL_FIELD_CASE_IDS.length
+    assert.equal(FIELD_CASE_SCENARIOS.length, 15 + OWN_LANE_DELTA_FIELD_IDS.length + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length + R144_BACKFILL_FIELD_CASE_IDS.length
         + F_TASK_LOW_FIELD_CASE_IDS.length);
     assert.ok(!new Set<string>(FIELD_CASE_IDS).has('field-onlinesample-t006-6'));
     assert.match(FIELD_LEGACY_GARDA_COMMIT, /^[a-f0-9]{40}$/u);
@@ -184,6 +184,13 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
             assert.match(scenario.disturbanceReason ?? '', /OP-050.*T-007-3-F1/u);
             assert.ok(scenario.inspectNavigation && scenario.inspectResult && scenario.enforceReviewExpectations);
             assert.deepEqual(scenario.expectedModes, ['code:FULL', 'security:FULL', 'test:FULL']);
+            continue;
+        }
+        if (scenario.id === 'field-onlinesample-t030-rename-commit') {
+            // OP-066: the oracle commits the audited git mv through the native human-commit gate.
+            assert.match(scenario.disturbanceReason ?? '', /^OP-066: /u);
+            assert.ok(scenario.setup && scenario.act && scenario.inspectResult);
+            assert.deepEqual(scenario.expectedModes, ['code:FULL', 'test:FULL']);
             continue;
         }
         if ((T212_FIELD_CASE_IDS as readonly string[]).includes(scenario.id)

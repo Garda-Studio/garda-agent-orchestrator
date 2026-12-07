@@ -73,6 +73,7 @@
 - `next-step` detects the agent provider only from session markers, so Claude Code on a machine with Codex installed is no longer offered `--provider "Codex"`. `GARDA_EXECUTION_PROVIDER` stays the explicit override.
 - The final report names the exact `git add --` staging step with only the task's own files before the commit command.
 - Local native commits have two modes: with commit authority ON, a completed audited task is committed without asking; OFF requires a fresh yes/no confirmation.
+- `gate human-commit` now commits a task that renamed files with `git mv`: the old path of a rename that the task's audited preflight recorded for an accepted file is committed as its deletion. Any other staged path outside the accepted scope is still rejected.
 - The `project-memory-impact` route explains the suggested command and points to memory lines that mention changed modules. Required project-memory updates reuse the task approval.
 - New `gate materialize-decomposition-children` creates the child `TASK.md` rows of an approved split, so they no longer have to be added by hand.
 - The split decision is now asked for before implementation when notes plan sub-cards or a file cap. `record-strict-decomposition-decision` takes `--estimated-changed-files`, `--plan-disposition` and `--plan-cap-revision`. A split recorded after implementation no longer dead-ends.

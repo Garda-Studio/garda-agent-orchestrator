@@ -15,6 +15,7 @@ import { buildScopeContentFingerprint } from '../../../../../../src/gates/compil
 import { createTempRepo, runGit } from '../../gate-test-helpers';
 import { authenticateLocalCommitWorkflowAudit } from '../../../../../../src/core/auth/local-commit-availability';
 import { inspectTaskEventFile } from '../../../../../../src/gate-runtime/task-events';
+import { buildGitChangeClassificationEvidence, classifyGitChanges } from '../../../../../../src/core/git-change-classification';
 
 const TASK_ID = 'T-COMMIT-1';
 const auditApi = require('../../../../../../src/gates/task-audit/task-audit-summary') as typeof import('../../../../../../src/gates/task-audit/task-audit-summary');
@@ -50,7 +51,8 @@ function fixture(enabled = true, initialCommit = true) {
     return root;
 }
 
-function auditFixture(t: TestContext, root: string, status: 'PASS' | 'BLOCKED' = 'PASS', postStatus = status, staged = false, files = ['accepted.txt']) {
+function auditFixture(t: TestContext, root: string, status: 'PASS' | 'BLOCKED' = 'PASS', postStatus = status, staged = false, files = ['accepted.txt'],
+    cycleBinding: object | null = null) {
     let calls = 0;
     const source = staged ? 'git_staged_only' : 'explicit_changed_files';
     const acceptedHash = buildScopeContentFingerprint(root, source, files);
@@ -58,7 +60,7 @@ function auditFixture(t: TestContext, root: string, status: 'PASS' | 'BLOCKED' =
     // The task's native completion and post-commit flow provide integration acceptance.
     const audit = t.mock.method(auditApi, 'buildTaskAuditSummary', () => ({ task_id: TASK_ID, status: calls++ ? postStatus : status,
         point_in_time_snapshot: { status: 'STABLE' },
-        integrity_status: 'PASS', final_closeout: { implementation_summary: { changed_files: files,
+        integrity_status: 'PASS', final_closeout: { cycle_binding: cycleBinding, implementation_summary: { changed_files: files,
             scope_content_sha256: acceptedHash, audited_scope_provenance: { use_staged: staged, detection_source: source } } } }));
     const synchronize = t.mock.method(closeoutApi, 'synchronizeFinalCloseoutArtifacts', (summary: unknown) => summary);
     return { audit, synchronize };
@@ -518,6 +520,52 @@ test('native commit accepts a rename whose source and destination are both audit
         assert.equal(runGit(root, ['ls-tree', '--name-only', 'HEAD', 'previous.txt']).stdout.trim(), '');
         assert.equal(runGit(root, ['show', 'HEAD:accepted.txt']).stdout, 'accepted task content\n');
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OP-066: native commit accepts a git mv source recorded as the audited preflight previous_path of an accepted destination', async (t) => {
+    const root = fixture();
+    try {
+        runGit(root, ['reset', '--', 'accepted.txt']);
+        fs.mkdirSync(path.join(root, 'auth'));
+        const body = `class Filter {\n${Array.from({ length: 20 }, (_, index) => `    int field${index};\n`).join('')}}\n`;
+        fs.writeFileSync(path.join(root, 'auth', 'Filter.java'), body);
+        fs.writeFileSync(path.join(root, 'other.txt'), 'another task baseline\n');
+        runGit(root, ['add', 'auth/Filter.java', 'other.txt']);
+        runGit(root, ['commit', '-m', 'test: rename baseline']);
+        fs.mkdirSync(path.join(root, 'security'));
+        runGit(root, ['mv', 'auth/Filter.java', 'security/Filter.java']);
+        fs.writeFileSync(path.join(root, 'security', 'Filter.java'), `package security;\n${body}`);
+        runGit(root, ['add', 'accepted.txt', 'security/Filter.java']);
+        const preflightPath = path.join(root, 'garda-agent-orchestrator/runtime/reviews', `${TASK_ID}-preflight.json`);
+        fs.mkdirSync(path.dirname(preflightPath), { recursive: true });
+        const classification = buildGitChangeClassificationEvidence(classifyGitChanges(root));
+        assert.ok(classification.file_classifications.some(change => change.change_kind === 'renamed'
+            && change.path === 'security/Filter.java' && change.previous_path === 'auth/Filter.java'));
+        fs.writeFileSync(preflightPath, JSON.stringify({ git_change_classification: classification }));
+        const cycle = { preflight_path: preflightPath, preflight_sha256: createHash('sha256').update(fs.readFileSync(preflightPath)).digest('hex') };
+        const files = ['accepted.txt', 'security/Filter.java'];
+        auditFixture(t, root, 'PASS', 'PASS', false, files);
+        await assert.rejects(() => runHumanCommitCommand(['--task-id', TASK_ID, '-m', 'test: unbound rename'], { cwd: root }), /unrelated staged scope/);
+        t.mock.restoreAll();
+        auditFixture(t, root, 'PASS', 'PASS', false, files, { ...cycle, preflight_sha256: '0'.repeat(64) });
+        await assert.rejects(() => runHumanCommitCommand(['--task-id', TASK_ID, '-m', 'test: tampered preflight'], { cwd: root }), /unrelated staged scope/);
+        t.mock.restoreAll();
+        auditFixture(t, root, 'PASS', 'PASS', false, files, cycle);
+        runGit(root, ['rm', '--cached', '--quiet', 'other.txt']);
+        await assert.rejects(() => runHumanCommitCommand(['--task-id', TASK_ID, '-m', 'test: unrelated deletion'], { cwd: root }), /unrelated staged scope/);
+        runGit(root, ['reset', '--quiet', '--', 'other.txt']);
+        fs.writeFileSync(path.join(root, 'auth', 'Filter.java'), 'class Unreviewed {}\n');
+        runGit(root, ['add', 'auth/Filter.java']);
+        await assert.rejects(() => runHumanCommitCommand(['--task-id', TASK_ID, '-m', 'test: restaged source'], { cwd: root }), /unrelated staged scope/);
+        runGit(root, ['rm', '--cached', '--quiet', 'auth/Filter.java']);
+        fs.rmSync(path.join(root, 'auth'), { recursive: true });
+        const head = runGit(root, ['rev-parse', 'HEAD']).stdout.trim();
+        assert.equal(await runHumanCommitCommand(['--task-id', TASK_ID, '-m', 'test: audited git mv'], { cwd: root }), 0);
+        assert.equal(runGit(root, ['rev-parse', 'HEAD^']).stdout.trim(), head);
+        assert.equal(runGit(root, ['ls-tree', '--name-only', 'HEAD', 'auth/Filter.java']).stdout.trim(), '');
+        assert.equal(runGit(root, ['show', 'HEAD:security/Filter.java']).stdout, `package security;\n${body}`);
+        assert.equal(runGit(root, ['show', 'HEAD:other.txt']).stdout, 'another task baseline\n');
+    } finally { t.mock.restoreAll(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('failed post-commit audit preserves the real commit and reports blocked acceptance', async (t) => {
