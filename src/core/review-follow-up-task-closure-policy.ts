@@ -324,6 +324,15 @@ function bindPolicyToCanonicalTask(
     if (bindingValid) {
         return snapshot;
     }
+    return failClosedReviewFollowUpTaskClosurePolicy(snapshot,
+        'Review follow-up provenance is not bound to a canonical parent materialization record; closure controls fail closed.');
+}
+
+/** An unbound follow-up task is not eligible: strict findings and every review lane. */
+export function failClosedReviewFollowUpTaskClosurePolicy(
+    snapshot: ReviewFollowUpTaskClosurePolicySnapshot,
+    diagnostic: string
+): ReviewFollowUpTaskClosurePolicySnapshot {
     return {
         ...snapshot,
         eligible: false,
@@ -331,9 +340,7 @@ function bindPolicyToCanonicalTask(
         provenance: null,
         skip_low_findings: false,
         forbid_child_tasks: false,
-        diagnostics: [
-            'Review follow-up provenance is not bound to a canonical parent materialization record; closure controls fail closed.'
-        ]
+        diagnostics: [diagnostic]
     };
 }
 
