@@ -544,23 +544,8 @@ function aggregateFileCategories(fileDeltas: readonly Pick<ReviewRemediationFile
 }
 
 /**
- * Size and budget limits on a document are expected and stay exempt. A redaction misalignment is not, and a recorded
- * line limit counts only when the current file, measured now, also exceeds it; otherwise the document fails closed.
- */
-function documentLineEvidenceExempt(
-    baselineEntry: ReviewRemediationDeltaBaseEntry,
-    currentEntry: ReviewRemediationDeltaBaseEntry
-): boolean {
-    if (baselineEntry.line_analysis === 'redaction_line_mismatch' || currentEntry.line_analysis === 'redaction_line_mismatch') {
-        return false;
-    }
-    return baselineEntry.line_analysis !== 'line_count_limit_exceeded'
-        || currentEntry.line_analysis === 'line_count_limit_exceeded';
-}
-
-/**
- * A document may hold a redacted value somewhere (`API_KEY=...` in a README): only a changed redacted line, checked by
- * the caller, makes its revision a secret change. Every other use keeps redacted content out of the ordinary shape.
+ * A document may hold a redacted value (`API_KEY=...` in a README) and stays a document even when that line changes:
+ * any reviewer sees the same redacted text. Every other use keeps redacted content out of the ordinary shape.
  */
 function isOrdinaryTextRevision(entry: ReviewRemediationDeltaBaseEntry, allowRedaction = false): boolean {
     if (entry.status === 'missing') return true;
@@ -681,9 +666,10 @@ function classifyFromBaseline(options: {
             continue;
         }
         const operation = currentOnlyMissing ? 'deleted' : getOperation(baselineEntry, currentEntry);
-        const documentShape = isDocument(filePath)
+        // A document never makes a change global, whatever its redaction or line evidence: a FULL reviewer reads the
+        // same redacted text. Only an executable shape (exec bit, shebang, MDX code) or a mode change keeps it code-like.
+        const document = isDocument(filePath)
             && isOrdinaryTextRevision(baselineEntry, true) && isOrdinaryTextRevision(currentEntry, true)
-            && documentLineEvidenceExempt(baselineEntry, currentEntry)
             && !(operation === 'modified' && baselineEntry.mode !== currentEntry.mode);
         const lineDelta = currentOnlyMissing
             ? {
@@ -693,11 +679,7 @@ function classifyFromBaseline(options: {
                 unavailableReason: 'path entered the current task scope after the baseline and is now missing',
                 readableLines: null
             }
-            : buildReviewRemediationLineDelta(baselineEntry, currentEntry, documentShape ? documentComparisonBudget : lineComparisonBudget);
-        // A redacted value elsewhere in a document does not make it code; a changed redacted line is a secret change.
-        const document = documentShape && (!baselineEntry.redaction_applied && !currentEntry.redaction_applied
-            || lineDelta.readableLines !== null && !lineDelta.readableLines.some((line) => line.operation !== 'context'
-                && sha256Text(line.text) !== line.source_line_sha256));
+            : buildReviewRemediationLineDelta(baselineEntry, currentEntry, document ? documentComparisonBudget : lineComparisonBudget);
         const classification = currentOnlyMissing
             ? { category: 'ambiguous' as const, reason: lineDelta.unavailableReason as string }
             : document ? { category: 'production' as const, reason: 'path is a document' }

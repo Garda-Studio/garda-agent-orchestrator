@@ -873,7 +873,7 @@ describe('review remediation delta classification', () => {
         assert.equal(unreadable.full_review_required, true);
     });
 
-    it('fails closed when a changed document beside source has misaligned redaction evidence', () => {
+    it('keeps a changed document beside source as context even when its redaction evidence is misaligned', () => {
         const document = 'docs/guide.md';
         const fixture = buildFixture(createTempRoot());
         const documentPath = path.join(fixture.root, document);
@@ -900,17 +900,14 @@ describe('review remediation delta classification', () => {
         } finally {
             merging.mock.restore();
         }
-        assert.equal(result.full_review_required, true);
-        assert.deepEqual(result.changed_files, [document, 'src/example.ts'].sort());
-        assert.equal(
-            result.file_deltas.find((delta) => delta.path === document)?.reason,
-            'line evidence unavailable (baseline=available, current=redaction_line_mismatch)'
-        );
-        assert.match(result.reason, /docs\/guide\.md: line evidence unavailable/u);
+        // 1.4.4: a document never makes a change global; a FULL reviewer would read the same redacted text.
+        assert.equal(result.full_review_required, false, result.reason);
+        assert.deepEqual(result.changed_files, ['src/example.ts']);
+        assert.ok(result.unchanged_files.includes(document));
         assert.deepEqual(getReviewRemediationDeltaClassificationViolations(result), []);
     });
 
-    it('fails closed when a recorded document line limit is not confirmed by the current file', () => {
+    it('keeps a changed document beside source as context when its recorded line limit is not confirmed', () => {
         const document = 'docs/guide.md';
         const fixture = buildFixture(createTempRoot());
         const documentPath = path.join(fixture.root, document);
@@ -938,12 +935,9 @@ describe('review remediation delta classification', () => {
             baselineArtifactSha256: fixture.baselineSha256, currentChangedFiles: fixture.deltaBaseFiles,
             isOrdinaryDocument: (file) => file === document, modePolicy: buildDefaultReviewRemediationModePolicy() });
 
-        assert.equal(result.full_review_required, true);
-        assert.deepEqual(result.changed_files, [document, 'src/example.ts'].sort());
-        assert.equal(
-            result.file_deltas.find((delta) => delta.path === document)?.reason,
-            'line evidence unavailable (baseline=line_count_limit_exceeded, current=available)'
-        );
+        assert.equal(result.full_review_required, false, result.reason);
+        assert.deepEqual(result.changed_files, ['src/example.ts']);
+        assert.ok(result.unchanged_files.includes(document));
     });
 
     it('measures no delta against a delta base built before aligned line evidence, so the caller repeats FULL', () => {
