@@ -29,6 +29,8 @@ export function onlineSampleCloseoutScenario(): WalkScenario {
         ...base,
         get testSelectionCommand() { return base.testSelectionCommand; },
         id: 'field-onlinesample-t022-1-closeout',
+        // The task card and the second Maven module's project files are hashed once each but are not recorded inputs.
+        counterState: 'field-onlinesample-t022-1-closeout',
         // This field project has a security integration test and a lower structural threshold than the common matrix.
         taskNotes: `[${TASK}](${CARD}#t-walk)`,
         configure: root => {

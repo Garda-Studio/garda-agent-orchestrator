@@ -62,7 +62,8 @@ test('stack calibration preserves every legacy budget and needs native task admi
     const additionalProfiles = new Set(['stack-decomposition-planning', 'stack-four-lane-native-child-tree',
         'stack-five-lane-native-child-tree', 'leaf-test-review-reuse', 'task-test-failure-repair', 'retained-task-test-failure',
         'stack-retained-broad-failure', 'stack-four-lane-task', 'task-local-full-suite-child-tree', 'task-local-expected-red',
-        'declared-recipe-task-local-reviewed', 'declared-recipe-task-local-docs-only', 'matrix-test-review-reuse']);
+        'declared-recipe-task-local-reviewed', 'declared-recipe-task-local-docs-only', 'matrix-test-review-reuse',
+        'field-onlinesample-t022-1-closeout']);
     const apiEvidence = JSON.parse(fs.readFileSync('tests/node/synthetic/api-counter-calibration-evidence.json', 'utf8')) as { previousRouteNames: string[] };
     const nativeShapes = JSON.parse(fs.readFileSync('tests/node/synthetic/native-counter-input-shapes.json', 'utf8')) as { shapes: Array<{ id: string }> };
     const laterAcceptedProfiles = new Set(['stack-fixture-spring-maven-two-modules', 'native-api-selected-initial',

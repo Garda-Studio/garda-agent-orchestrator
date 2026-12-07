@@ -810,6 +810,7 @@ export function admittedCounterState(state: string | undefined, events: WalkResu
     if ((stackChild || taskRepairChild) && taskId !== WALK_TASK_ID) return undefined; // A real parent handoff is mandatory.
     const admission: Record<string, string> = {
         'test-selection-module': 'TASK_MODE_ENTERED',
+        'field-onlinesample-t022-1-closeout': 'TASK_MODE_ENTERED',
         'test-first-recorded-red': 'TEST_FIRST_EXPECTED_FAILURE_RECORDED',
         'optional-skill-activation': 'SKILL_SELECTED',
         'strict-split-decision': 'STRICT_DECOMPOSITION_DECISION_RECORDED',
