@@ -85,12 +85,40 @@ function parseUtcTimestampMs(value: unknown): number | null {
     return Number.isFinite(parsed) ? parsed : null;
 }
 
-export function getDelegationStartedAtUtc(value: unknown): string | null {
-    const record = value && typeof value === 'object' && !Array.isArray(value)
-        ? value as Record<string, unknown>
-        : null;
-    const text = String(record?.delegation_started_at_utc ?? '').trim();
+function getTimestampField(value: unknown, snakeKey: string, camelKey: string): string | null {
+    const record = isPlainRecord(value) ? value : null;
+    const text = String(record?.[snakeKey] ?? record?.[camelKey] ?? '').trim();
     return text || null;
+}
+
+/**
+ * Start of the reviewer's work for output timing: the same attempt's launch preparation, which runs right before the
+ * launch, so a delegation start recorded after a blocking launch returned does not matter. Older records without a
+ * prepared time keep delegation start; a launch-artifact-bound record without a prepared time has no anchor.
+ */
+export function getReviewWorkStartAnchorUtc(value: unknown): string | null {
+    const prepared = getTimestampField(value, 'launch_prepared_at_utc', 'launchPreparedAtUtc');
+    if (prepared) {
+        return prepared;
+    }
+    const launchArtifactBound = Boolean(getTimestampField(value, 'reviewer_launch_artifact_sha256', 'reviewerLaunchArtifactSha256')
+        || getTimestampField(value, 'reviewer_launch_attempt_id', 'reviewerLaunchAttemptId'));
+    return launchArtifactBound ? null : getTimestampField(value, 'delegation_started_at_utc', 'delegationStartedAtUtc');
+}
+
+/**
+ * A completed launch whose authenticated output mtime predates the attempt's own launch preparation is refused by
+ * the check below on every resubmission; only a fresh launch attempt of that review type can be recorded.
+ */
+export function isCompletedLaunchOutputOlderThanPrepared(launchArtifact: Record<string, unknown> | null): boolean {
+    if (!launchArtifact || String(launchArtifact.attestation_state ?? '').trim() !== 'launched'
+        || typeof launchArtifact.review_output_source_mtime_ms !== 'number'
+        || !Number.isFinite(launchArtifact.review_output_source_mtime_ms)) {
+        return false;
+    }
+    const outputMtimeMs = parseUtcTimestampMs(launchArtifact.review_output_source_mtime_utc);
+    const workStartedAtMs = parseUtcTimestampMs(getReviewWorkStartAnchorUtc(launchArtifact));
+    return outputMtimeMs != null && workStartedAtMs != null && outputMtimeMs < workStartedAtMs;
 }
 
 export function assertReviewOutputNotOlderThanDelegation(options: {
@@ -102,10 +130,11 @@ export function assertReviewOutputNotOlderThanDelegation(options: {
     reviewerIdentity: string;
     reviewOutputSourcePath: string | null | undefined;
     reviewOutputSourceMtimeUtc: string | null | undefined;
-    delegationStartedAtUtc: string | null | undefined;
+    /** From getReviewWorkStartAnchorUtc. */
+    workStartedAtUtc: string | null | undefined;
 }): void {
     const reviewOutputSourceMtimeMs = parseUtcTimestampMs(options.reviewOutputSourceMtimeUtc);
-    const delegationStartedAtMs = parseUtcTimestampMs(options.delegationStartedAtUtc);
+    const workStartedAtMs = parseUtcTimestampMs(options.workStartedAtUtc);
     if (reviewOutputSourceMtimeMs == null) {
         return;
     }
@@ -122,27 +151,30 @@ export function assertReviewOutputNotOlderThanDelegation(options: {
     const stdinCommand = options.reviewOutputSourcePath
         ? `Get-Content -Raw -LiteralPath ${quotePowerShellCliValue(options.reviewOutputSourcePath)} | ${stdinGateCommand}`
         : stdinGateCommand;
-    if (delegationStartedAtMs == null) {
+    if (workStartedAtMs == null) {
         throw new Error(
             `Review output path-mode timing is ambiguous for '${options.reviewType}': ` +
-            'delegation_started_at_utc is missing or invalid, so path metadata cannot prove post-delegation authorship. ' +
+            'launch_prepared_at_utc (delegation_started_at_utc for older records) is missing or invalid, ' +
+            'so path metadata cannot prove post-launch authorship. ' +
             'Receipt materialization remains blocked.\n\n' +
             'Safe recovery: rerun record-review-result by piping the same delegated reviewer output through stdin after ' +
             `delegation evidence exists. PowerShell-safe command:\n${stdinCommand}\n` +
             'Do not backdate delegation evidence or edit file mtimes to bypass this check.'
         );
     }
-    if (reviewOutputSourceMtimeMs >= delegationStartedAtMs) {
+    if (reviewOutputSourceMtimeMs >= workStartedAtMs) {
         return;
     }
     throw new Error(
         `Review output path-mode timing is impossible for '${options.reviewType}': ` +
         `review_output_source_mtime_utc (${options.reviewOutputSourceMtimeUtc}) is earlier than ` +
-        `delegation_started_at_utc (${options.delegationStartedAtUtc}). ` +
-        'This usually means the delegated reviewer wrote the output file before delegation-start evidence was recorded, ' +
-        'so path metadata cannot prove post-delegation authorship. Receipt materialization remains blocked.\n\n' +
-        'Safe recovery: rerun record-review-result by piping the same delegated reviewer output through stdin after ' +
-        `delegation evidence exists. PowerShell-safe command:\n${stdinCommand}\n` +
-        'Do not backdate delegation evidence or edit file mtimes to bypass this check.'
+        `this reviewer launch attempt's start (${options.workStartedAtUtc}). ` +
+        'The output file existed before prepare-reviewer-launch prepared this attempt (for example an older report copied ' +
+        'with its timestamp), so path metadata cannot prove it was written for this attempt. ' +
+        'Receipt materialization remains blocked for this output.\n\n' +
+        `Safe recovery: relaunch only the '${options.reviewType}' review. Run prepare-reviewer-launch again for this review type; ` +
+        `next-step prints the exact command: ${buildGateCommandPrefix(options.repoRoot)} next-step ` +
+        `${quotePowerShellCliValue(options.taskId)} --repo-root ${quotePowerShellCliValue(options.repoRoot)}\n` +
+        'Do not backdate launch evidence or edit file mtimes to bypass this check.'
     );
 }

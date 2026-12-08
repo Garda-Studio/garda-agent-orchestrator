@@ -46,6 +46,7 @@ export interface DelegatedReviewReadinessRouteOptions {
     contextReviewerIdentity: string;
     reviewerIdentityIsPlanned: boolean;
     launchArtifactState: DelegatedReviewLaunchArtifactState;
+    launchOutputOlderThanPrepared?: boolean;
     launchArtifactOrphanedReason?: string | null;
     providerLaunchTargetSummary: string;
     reviewerReadinessChain: string;
@@ -116,6 +117,21 @@ export function resolveDelegatedReviewReadinessRoute(
         };
     }
 
+    if (options.launchArtifactState === 'launched' && options.launchOutputOlderThanPrepared
+        && !options.currentReviewReuseRecorded && !options.stateReady) {
+        return {
+            status: 'BLOCKED',
+            nextGate: 'prepare-reviewer-launch',
+            title: `Relaunch the '${options.reviewType}' reviewer.`,
+            reason:
+                `Required review '${options.reviewType}' has a completed reviewer launch whose output is older than that launch attempt's preparation, ` +
+                'so record-review-result refuses that output on every retry. Relaunch only this review type with a fresh prepare-reviewer-launch attempt; other review types stay untouched. ' +
+                `${REVIEWER_ONE_SHOT_LAUNCH_DEFAULT_INSTRUCTION} ` +
+                `${options.providerLaunchTargetSummary} ${options.reviewerReadinessChain} ${options.launchPreparationChain}`,
+            commands: [options.commands.prepareLaunch]
+        };
+    }
+
     if (
         !options.currentReviewReuseRecorded
         && !options.currentReviewContextInvocationAttested
@@ -168,7 +184,7 @@ export function resolveDelegatedReviewReadinessRoute(
                 title: `Record '${options.reviewType}' delegated reviewer start.`,
                 reason:
                     `Required review '${options.reviewType}' has prepared launch metadata for the current routing event and review context. ` +
-                    `Launch the delegated reviewer with exactly one opaque handoff mode: either the exact generated CopyPasteReviewerLaunchPrompt or the reviewer-facing ReviewerLaunchInputArtifactPath; treat ReviewerLaunchArtifactPath as main-agent control metadata only. Then run the matching mutually-exclusive record-reviewer-delegation-started command with the provider/controller invocation id so the gate records the real delegation start timestamp before the reviewer returns. Do not mix the two launch-input modes. For launch_artifact_path mode, pass the ReviewerLaunchInputArtifactSha256 value to the CLI flag --launch-input-sha256; do not invent a --launch-input-artifact-sha256 flag. Do not reconstruct reviewer prompts from memory. ` +
+                    `Launch the delegated reviewer with exactly one opaque handoff mode: either the exact generated CopyPasteReviewerLaunchPrompt or the reviewer-facing ReviewerLaunchInputArtifactPath; treat ReviewerLaunchArtifactPath as main-agent control metadata only. Then run the matching mutually-exclusive record-reviewer-delegation-started command with the provider/controller invocation id so the gate records the real delegation start timestamp. Do not mix the two launch-input modes. For launch_artifact_path mode, pass the ReviewerLaunchInputArtifactSha256 value to the CLI flag --launch-input-sha256; do not invent a --launch-input-artifact-sha256 flag. Do not reconstruct reviewer prompts from memory. ` +
                     `Provider-owned placeholders in the command are --reviewer-identity, --provider-invocation-id, and --attestation-source; replace them with the delegated reviewer launch result after provider launch. If the provider exposes one subagent id, use that resolved id for both --reviewer-identity and --provider-invocation-id. Launch-input artifact path, launch-input hash, review type, and fork-context are already gate-owned command fragments when printed. ` +
                     `${options.oneShotLaunchHint ? `${options.oneShotLaunchHint} ` : ''}` +
                     `${REVIEWER_ONE_SHOT_LAUNCH_DEFAULT_INSTRUCTION} ` +

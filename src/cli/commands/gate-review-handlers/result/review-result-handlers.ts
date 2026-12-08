@@ -107,7 +107,7 @@ import {
     assertReviewOutputNotOlderThanDelegation,
     assertReviewTreeStateFreshOrHistoricalFailure,
     buildSafeReviewOutputRetryInstruction,
-    getDelegationStartedAtUtc,
+    getReviewWorkStartAnchorUtc,
     isFailedReviewVerdictToken,
     sha256ReviewArtifactContent
 } from './review-result-output-safety';
@@ -1827,11 +1827,7 @@ async function terminalizeCompletedLaunchAfterFindingsRejection(options: {
         reviewerIdentity: options.reviewerIdentity,
         reviewOutputSourcePath: resolvedReviewOutputSourcePath,
         reviewOutputSourceMtimeUtc: options.reviewOutputSourceMtimeUtc,
-        delegationStartedAtUtc: getArtifactStringField(
-            launchArtifact,
-            'delegation_started_at_utc',
-            'delegationStartedAtUtc'
-        )
+        workStartedAtUtc: getReviewWorkStartAnchorUtc(launchArtifact)
     });
     try {
         await persistReviewOutputCorrectionRequired({
@@ -2519,7 +2515,7 @@ async function recordReviewReceiptFromArtifacts(options: {
         reviewerIdentity: options.reviewerIdentity,
         reviewOutputSourcePath: options.rawReviewOutputSourcePath ?? options.rawReviewOutputPath ?? null,
         reviewOutputSourceMtimeUtc: options.rawReviewOutputSourceMtimeUtc,
-        delegationStartedAtUtc: getDelegationStartedAtUtc(reviewerProvenance)
+        workStartedAtUtc: getReviewWorkStartAnchorUtc(reviewerProvenance)
     });
     const strictFindingsOnlyOutput = reviewContextRequiresFindingsOnlyArtifact(parsedReviewContext);
     const expectedPassVerdict = reviewLaneContract.passVerdict;

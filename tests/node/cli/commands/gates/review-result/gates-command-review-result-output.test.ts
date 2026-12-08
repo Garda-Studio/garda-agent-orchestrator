@@ -31,6 +31,10 @@ import {
 } from './gates-command-review-result-fixtures';
 import { createHash } from 'node:crypto';
 import { buildEventIntegrityHash, inspectTaskEventFile } from '../../../../../../src/gate-runtime/task-events';
+import {
+    getReviewWorkStartAnchorUtc,
+    isCompletedLaunchOutputOlderThanPrepared
+} from '../../../../../../src/cli/commands/gate-review-handlers/result/review-result-output-safety';
 
 describe('gates command review result - review output', () => {
 
@@ -46,6 +50,7 @@ describe('gates command review result - review output', () => {
                     const details = event.details && typeof event.details === 'object' && !Array.isArray(event.details)
                         ? event.details as Record<string, unknown>
                         : {};
+                    delete details.launch_prepared_at_utc;
                     delete details.delegation_started_at_utc;
                     delete details.launched_at_utc;
                     event.details = details;
@@ -323,39 +328,32 @@ describe('gates command review result - review output', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
-    it('record-review-result rejects path-mode output written before delegation-start evidence with stdin recovery', async () => {
+    it('record-review-result records path-mode output written after launch preparation but before a blocking launch recorded delegation start', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-742-early-output';
         try {
-            const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
-            attestReviewerInvocationForTest({
-                repoRoot,
-                taskId,
-                reviewType: 'code',
-                reviewContextPath: fixture.reviewContextPath,
-                reviewerIdentity: fixture.reviewerIdentity
-            });
-            const reviewOutputDir = path.join(
-                repoRoot,
-                'garda-agent-orchestrator',
-                'runtime',
-                'tmp',
-                'reviews',
-                taskId,
-                'code'
-            );
+            seedTaskQueue(repoRoot, taskId);
+            seedInitAnswers(repoRoot, 'Antigravity');
+            const preflightPath = writePreflight(repoRoot, taskId);
+            prepareCurrentReviewPhase(repoRoot, taskId, preflightPath, 'Antigravity');
+            const reviewsRoot = getReviewsRoot(repoRoot);
+            fs.mkdirSync(reviewsRoot, { recursive: true });
+            const reviewContextPath = path.join(reviewsRoot, `${taskId}-code-review-context.json`);
+            fs.writeFileSync(reviewContextPath, JSON.stringify({
+                ...manualReviewContextBindingFixture(repoRoot, taskId, 'code'),
+                task_scope: manualReviewContextTaskScopeFixture(repoRoot, taskId),
+                scoped_diff: reviewContextScopedDiffFixture(repoRoot, taskId, 'code'),
+                reviewer_routing: createReviewerRoutingFixture('Antigravity', { capability_level: 'delegation_capable' })
+            }, null, 2) + '\n', 'utf8');
+            const reviewOutputDir = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp', 'reviews', taskId, 'code');
             const reviewOutputPath = path.join(reviewOutputDir, 'review-output.md');
             fs.mkdirSync(reviewOutputDir, { recursive: true });
             fs.writeFileSync(reviewOutputPath, [
                 '# Review',
                 '',
-                '## Validation Notes',
-                'Validated `src/cli/commands/gate-review-handlers/result/review-result-handlers.ts` and the delegated reviewer ordering recovery path with concrete receipt timing, provenance, path-mode mtime, and stdin-rematerialization checks so this fixture is substantive.',
+                'Validated `src/app.ts` and the delegated review ingestion path after a blocking reviewer launch with concrete routing, receipt, and path-mode mtime details so this reviewer output is realistic and non-trivial.',
                 '',
                 '## Findings by Severity',
-                'none',
-                '',
-                '## Deferred Findings',
                 'none',
                 '',
                 '## Residual Risks',
@@ -364,7 +362,16 @@ describe('gates command review result - review output', () => {
                 '## Verdict',
                 'REVIEW PASSED'
             ].join('\n'), 'utf8');
-            const beforeDelegationStarted = new Date(Date.parse(TEST_REVIEW_LAUNCHED_AT_UTC) - 1000);
+            appendTaskEvent(getOrchestratorRoot(repoRoot), taskId, 'REVIEWER_DELEGATION_ROUTED', 'INFO', 'Delegated review routed by controller.', {
+                review_type: 'code',
+                reviewer_execution_mode: 'delegated_subagent',
+                reviewer_session_id: 'agent:code-reviewer',
+                delegation_used: true
+            });
+            attestReviewerInvocationForTest({ repoRoot, taskId, reviewType: 'code', reviewContextPath, reviewerIdentity: 'agent:code-reviewer' });
+            // ExampleApp T-016-F1: the reviewer wrote its output before the blocking launch returned its id.
+            const beforeDelegationStarted = new Date(Date.parse(TEST_REVIEW_LAUNCHED_AT_UTC) - 500);
+            assert.ok(beforeDelegationStarted.getTime() > Date.parse(TEST_REVIEW_LAUNCH_PREPARED_AT_UTC));
             fs.utimesSync(reviewOutputPath, beforeDelegationStarted, beforeDelegationStarted);
 
             const result = await runCliWithCapturedOutput([
@@ -372,27 +379,17 @@ describe('gates command review result - review output', () => {
                 'record-review-result',
                 '--task-id', taskId,
                 '--review-type', 'code',
-                '--preflight-path', fixture.preflightPath,
+                '--preflight-path', preflightPath,
                 '--review-output-path', reviewOutputPath,
                 '--repo-root', repoRoot,
                 '--reviewer-execution-mode', 'delegated_subagent',
-                '--reviewer-identity', fixture.reviewerIdentity
+                '--reviewer-identity', 'agent:code-reviewer'
             ], { cwd: repoRoot });
 
-            assert.notEqual(result.exitCode, 0);
-            const errors = result.errors.join('\n');
-            assert.match(errors, /Review output path-mode timing is impossible/);
-            assert.match(errors, /review_output_source_mtime_utc .* is earlier than delegation_started_at_utc/);
-            assert.match(errors, /Safe recovery: rerun record-review-result by piping the same delegated reviewer output through stdin/);
-            assert.match(errors, /PowerShell-safe command:/);
-            assert.match(errors, /Get-Content -Raw -LiteralPath/);
-            assert.match(errors, /review-output\.md' \| node/);
-            assert.match(errors, /node (?:bin\/garda\.js|garda-agent-orchestrator\/bin\/garda\.js) gate record-review-result/);
-            assert.match(errors, /--review-output-stdin/);
-            assert.match(errors, /--reviewer-identity 'agent:T-742-early-output-reviewer'/);
-            assert.equal(fs.existsSync(path.join(fixture.reviewsRoot, `${taskId}-code.md`)), false);
-            assert.equal(fs.existsSync(path.join(fixture.reviewsRoot, `${taskId}-code-receipt.json`)), false);
-            assert.equal(fs.existsSync(reviewOutputPath), true);
+            assert.equal(result.exitCode, 0, result.errors.join('\n'));
+            const receipt = JSON.parse(fs.readFileSync(path.join(reviewsRoot, `${taskId}-code-receipt.json`), 'utf8'));
+            assert.equal(receipt.review_output_source_mtime_utc, beforeDelegationStarted.toISOString());
+            assert.equal(receipt.reviewer_provenance?.delegation_started_at_utc, TEST_REVIEW_LAUNCHED_AT_UTC);
         } finally {
             fs.rmSync(repoRoot, { recursive: true, force: true });
         }
@@ -456,7 +453,7 @@ describe('gates command review result - review output', () => {
             assert.notEqual(result.exitCode, 0);
             const errors = result.errors.join('\n');
             assert.match(errors, /Review output path-mode timing is ambiguous/);
-            assert.match(errors, /delegation_started_at_utc is missing or invalid/);
+            assert.match(errors, /launch_prepared_at_utc \(delegation_started_at_utc for older records\) is missing or invalid/);
             assert.match(errors, /Get-Content -Raw -LiteralPath/);
             assert.equal(fs.existsSync(path.join(fixture.reviewsRoot, `${taskId}-code.md`)), false);
             assert.equal(fs.existsSync(path.join(fixture.reviewsRoot, `${taskId}-code-receipt.json`)), false);
@@ -465,7 +462,7 @@ describe('gates command review result - review output', () => {
         }
     });
 
-    it('record-review-result prints stdin pipe recovery for canonical raw output paths too', async () => {
+    it('record-review-result refuses output older than the launch preparation and routes a relaunch of that review type', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-742-canonical-early-output';
         try {
@@ -496,8 +493,8 @@ describe('gates command review result - review output', () => {
                 '## Verdict',
                 'REVIEW PASSED'
             ].join('\n'), 'utf8');
-            const beforeDelegationStarted = new Date(Date.parse(TEST_REVIEW_LAUNCHED_AT_UTC) - 1000);
-            fs.utimesSync(reviewOutputPath, beforeDelegationStarted, beforeDelegationStarted);
+            const beforePrepared = new Date(Date.parse(TEST_REVIEW_LAUNCH_PREPARED_AT_UTC) - 1000);
+            fs.utimesSync(reviewOutputPath, beforePrepared, beforePrepared);
 
             const result = await runCliWithCapturedOutput([
                 'gate',
@@ -514,8 +511,10 @@ describe('gates command review result - review output', () => {
             assert.notEqual(result.exitCode, 0);
             const errors = result.errors.join('\n');
             assert.match(errors, /Review output path-mode timing is impossible/);
-            assert.match(errors, /Get-Content -Raw -LiteralPath/);
-            assert.match(errors, new RegExp(`${taskId}-code-review-output\\.md' \\| node`));
+            assert.match(errors, new RegExp(`is earlier than this reviewer launch attempt's start \\(${TEST_REVIEW_LAUNCH_PREPARED_AT_UTC.replace(/\./g, '\\.')}\\)`));
+            assert.match(errors, /Safe recovery: relaunch only the 'code' review\. Run prepare-reviewer-launch again for this review type/);
+            assert.match(errors, / next-step 'T-742-canonical-early-output' --repo-root /);
+            assert.doesNotMatch(errors, /--review-output-stdin/);
             assert.equal(fs.existsSync(path.join(fixture.reviewsRoot, `${taskId}-code.md`)), false);
             assert.equal(fs.existsSync(path.join(fixture.reviewsRoot, `${taskId}-code-receipt.json`)), false);
         } finally {
@@ -972,5 +971,26 @@ describe('gates command review result - review output', () => {
         assert.ok(capturedErrors.some((line) => line.includes('Safe recovery:')));
 
         fs.rmSync(repoRoot, { recursive: true, force: true });
+    });
+
+    it('review output timing is anchored on the attempt launch preparation, with delegation start only for older records', () => {
+        const prepared = '2026-05-17T12:48:11.000Z';
+        const started = '2026-05-17T12:51:38.000Z';
+        assert.equal(getReviewWorkStartAnchorUtc({ launch_prepared_at_utc: prepared, delegation_started_at_utc: started }), prepared);
+        assert.equal(getReviewWorkStartAnchorUtc({ delegation_started_at_utc: started }), started);
+        assert.equal(getReviewWorkStartAnchorUtc({ reviewer_launch_attempt_id: 'attempt-1', delegation_started_at_utc: started }), null);
+        assert.equal(getReviewWorkStartAnchorUtc({ reviewer_launch_artifact_sha256: 'a'.repeat(64), delegation_started_at_utc: started }), null);
+
+        const launched = (mtimeUtc: string) => ({
+            attestation_state: 'launched',
+            launch_prepared_at_utc: prepared,
+            delegation_started_at_utc: started,
+            review_output_source_mtime_utc: mtimeUtc,
+            review_output_source_mtime_ms: Date.parse(mtimeUtc)
+        });
+        assert.equal(isCompletedLaunchOutputOlderThanPrepared(launched('2026-05-17T12:51:31.000Z')), false);
+        assert.equal(isCompletedLaunchOutputOlderThanPrepared(launched('2026-05-17T12:48:10.000Z')), true);
+        assert.equal(isCompletedLaunchOutputOlderThanPrepared({ ...launched('2026-05-17T12:48:10.000Z'), attestation_state: 'delegation_started' }), false);
+        assert.equal(isCompletedLaunchOutputOlderThanPrepared(null), false);
     });
 });

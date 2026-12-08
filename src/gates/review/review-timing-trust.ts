@@ -339,7 +339,10 @@ export function evaluateHiddenReviewTimingTrust(options: {
     ) {
         return distrust('impossible_ordering');
     }
-    if (reviewOutputSourceMtimeMs != null && reviewOutputSourceMtimeMs < Number(delegationStartedAtMs)) {
+    // Reviewer output and work are measured from the attempt's launch preparation (required above), which runs right
+    // before the launch: a delegation start recorded after a blocking launch returned must not distrust the review.
+    const workStartedAtMs = Number(launchPreparedAtMs);
+    if (reviewOutputSourceMtimeMs != null && reviewOutputSourceMtimeMs < workStartedAtMs) {
         return distrust('impossible_ordering');
     }
 
@@ -355,19 +358,19 @@ export function evaluateHiddenReviewTimingTrust(options: {
         return distrust('duplicate_provider_invocation_id');
     }
 
-    const delegationToResultMs = Number(reviewResultRecordedAtMs) - Number(delegationStartedAtMs);
-    const delegationToLaunchCompletionMs = Number(launchCompletedAtMs) - Number(delegationStartedAtMs);
+    const workToResultMs = Number(reviewResultRecordedAtMs) - workStartedAtMs;
+    const workToLaunchCompletionMs = Number(launchCompletedAtMs) - workStartedAtMs;
     const strongProviderInvocationEvidence = hasStrongProviderInvocationEvidence(details);
     if (
         !strongProviderInvocationEvidence
-        && delegationToResultMs >= 0
-        && delegationToResultMs < SHORT_REVIEW_WITHOUT_STRONG_PROVIDER_EVIDENCE_MS
+        && workToResultMs >= 0
+        && workToResultMs < SHORT_REVIEW_WITHOUT_STRONG_PROVIDER_EVIDENCE_MS
     ) {
         return distrust('too_short_without_strong_provider_evidence');
     }
     if (
-        delegationToLaunchCompletionMs >= 0
-        && delegationToLaunchCompletionMs < MIN_DELEGATED_WORK_WINDOW_MS
+        workToLaunchCompletionMs >= 0
+        && workToLaunchCompletionMs < MIN_DELEGATED_WORK_WINDOW_MS
     ) {
         return distrust('too_short_delegated_work_window');
     }

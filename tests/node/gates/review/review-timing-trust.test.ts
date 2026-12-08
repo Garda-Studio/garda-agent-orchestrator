@@ -239,11 +239,12 @@ test('review timing trust rejects reused output artifacts older than the origina
     assert.equal(result.message, HIDDEN_REVIEW_TIMING_DISTRUST_MESSAGE);
 });
 
-test('review timing trust rejects Chronobot-shaped generic Antigravity review metadata', () => {
+test('review timing trust rejects SampleBot-shaped generic Antigravity review metadata', () => {
     const result = evaluateHiddenReviewTimingTrust({
         reviewType: 'db',
         reusedExistingReview: false,
         reviewerProvenance: provenance({
+            launch_prepared_at_utc: '2026-05-28T09:05:34.700Z',
             delegation_started_at_utc: '2026-05-28T09:05:34.903Z',
             launched_at_utc: '2026-05-28T09:05:34.903Z',
             launch_completed_at_utc: '2026-05-28T09:05:35.095Z',
@@ -257,6 +258,7 @@ test('review timing trust rejects Chronobot-shaped generic Antigravity review me
                 reviewer_session_id: 'agent:t088-db-reviewer-v1',
                 provider_invocation_id: 'agent:t088-db-reviewer-v1',
                 reviewer_launch_attestation_source: 'provider_subagent',
+                launch_prepared_at_utc: '2026-05-28T09:05:34.700Z',
                 delegation_started_at_utc: '2026-05-28T09:05:34.903Z',
                 launched_at_utc: '2026-05-28T09:05:34.903Z',
                 launch_completed_at_utc: '2026-05-28T09:05:35.095Z',
@@ -469,4 +471,65 @@ test('review timing trust rejects output artifacts older than reviewer launch wh
     assert.equal(result.trusted, false);
     assert.equal(result.code, 'impossible_ordering');
     assert.equal(result.message, HIDDEN_REVIEW_TIMING_DISTRUST_MESSAGE);
+});
+
+// ExampleApp T-016-F1: a blocking reviewer launch records delegation start only after the reviewer returned.
+const BLOCKING_LAUNCH_TIMING = {
+    launch_prepared_at_utc: '2026-05-17T12:48:11.000Z',
+    delegation_started_at_utc: '2026-05-17T12:51:38.000Z',
+    launched_at_utc: '2026-05-17T12:51:38.000Z',
+    launch_completed_at_utc: '2026-05-17T12:51:44.000Z',
+    invocation_attested_at_utc: '2026-05-17T12:51:45.000Z'
+};
+
+test('review timing trust measures output and work from launch preparation after a blocking launch', () => {
+    const result = evaluateHiddenReviewTimingTrust({
+        reviewType: 'code',
+        reusedExistingReview: false,
+        reviewerProvenance: provenance(BLOCKING_LAUNCH_TIMING),
+        reviewOutputSourceMtimeUtc: '2026-05-17T12:51:31.000Z',
+        recordedAtUtc: '2026-05-17T12:51:50.000Z',
+        timelineEvents: [invocationEvent({ ...BLOCKING_LAUNCH_TIMING, provider_invocation_id: 'copilot-task-7f3a', reviewer_launch_attestation_source: 'provider_subagent' })],
+        nowMs: Date.parse('2026-05-17T12:52:00.000Z')
+    });
+
+    assert.equal(result.trusted, true, String(result.code));
+});
+
+test('review timing trust still rejects output older than launch preparation after a blocking launch', () => {
+    const result = evaluateHiddenReviewTimingTrust({
+        reviewType: 'code',
+        reusedExistingReview: false,
+        reviewerProvenance: provenance(BLOCKING_LAUNCH_TIMING),
+        reviewOutputSourceMtimeUtc: '2026-05-17T12:48:10.000Z',
+        recordedAtUtc: '2026-05-17T12:51:50.000Z',
+        timelineEvents: [invocationEvent(BLOCKING_LAUNCH_TIMING)],
+        nowMs: Date.parse('2026-05-17T12:52:00.000Z')
+    });
+
+    assert.equal(result.trusted, false);
+    assert.equal(result.code, 'impossible_ordering');
+});
+
+test('review timing trust measures the short work windows from launch preparation', () => {
+    const shortFromPrepared = { ...BLOCKING_LAUNCH_TIMING, launch_prepared_at_utc: '2026-05-17T12:51:37.000Z' };
+    const weak = evaluateHiddenReviewTimingTrust({
+        reviewType: 'code',
+        reusedExistingReview: false,
+        reviewerProvenance: provenance(shortFromPrepared),
+        recordedAtUtc: '2026-05-17T12:51:46.000Z',
+        timelineEvents: [invocationEvent({ ...shortFromPrepared, provider_invocation_id: 'controller-local-1', reviewer_launch_attestation_source: 'controller' })],
+        nowMs: Date.parse('2026-05-17T12:52:00.000Z')
+    });
+    assert.equal(weak.code, 'too_short_without_strong_provider_evidence');
+
+    const strong = evaluateHiddenReviewTimingTrust({
+        reviewType: 'code',
+        reusedExistingReview: false,
+        reviewerProvenance: provenance(shortFromPrepared),
+        recordedAtUtc: '2026-05-17T12:52:30.000Z',
+        timelineEvents: [invocationEvent({ ...shortFromPrepared, provider_invocation_id: 'codex-run-20260517-window', reviewer_launch_attestation_source: 'codex.spawn_agent' })],
+        nowMs: Date.parse('2026-05-17T12:53:00.000Z')
+    });
+    assert.equal(strong.code, 'too_short_delegated_work_window');
 });
