@@ -306,6 +306,34 @@ describe('gates/task-audit-summary final user report rendering', () => {
         assert.ok(!renderedReport.includes('1m 10s'));
     });
 
+    it('measures reviewer work from the prepared launch when delegation start was recorded after a blocking reviewer returned', () => {
+        // OnlineSample T-031-F1: prepared 17:04:47, output 17:06:33, delegation start 17:07:31, result recorded 17:07:49.
+        const renderedReport = formatFinalUserReport(makeFinalUserReportCloseout({
+            review_timing_audit: {
+                entries: [makeFinalUserReportTimingEntry('code', 18_000, {
+                    launch_prepared_at_utc: '2026-12-08T17:04:47.000Z',
+                    delegation_started_at_utc: '2026-12-08T17:07:31.000Z',
+                    review_result_recorded_at_utc: '2026-12-08T17:07:49.000Z'
+                })],
+                visible_summary_line: 'Review timing audit: code(TRUSTED).'
+            }
+        }));
+
+        assert.ok(renderedReport.includes('code(1): passed (3m 02s)'), renderedReport);
+        assert.ok(!renderedReport.includes('0m 18s'));
+
+        const skewedReport = formatFinalUserReport(makeFinalUserReportCloseout({
+            review_timing_audit: {
+                entries: [makeFinalUserReportTimingEntry('code', 18_000, {
+                    launch_prepared_at_utc: '2026-12-08T17:09:00.000Z',
+                    review_result_recorded_at_utc: '2026-12-08T17:07:49.000Z'
+                })],
+                visible_summary_line: 'Review timing audit: code(TRUSTED).'
+            }
+        }));
+        assert.ok(skewedReport.includes('code(1): passed (0m 18s)'), skewedReport);
+    });
+
     it('renders zero attempts when neither attempt nor timing evidence exists', () => {
         const renderedReport = formatFinalUserReport(makeFinalUserReportCloseout({
             review_timing_audit: {
