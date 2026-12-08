@@ -321,6 +321,17 @@ describe('gates/task-audit-summary final user report rendering', () => {
 
         assert.ok(renderedReport.includes('code(1): passed (3m 02s)'), renderedReport);
         assert.ok(!renderedReport.includes('0m 18s'));
+
+        const skewedReport = formatFinalUserReport(makeFinalUserReportCloseout({
+            review_timing_audit: {
+                entries: [makeFinalUserReportTimingEntry('code', 18_000, {
+                    launch_prepared_at_utc: '2026-12-08T17:09:00.000Z',
+                    review_result_recorded_at_utc: '2026-12-08T17:07:49.000Z'
+                })],
+                visible_summary_line: 'Review timing audit: code(TRUSTED).'
+            }
+        }));
+        assert.ok(skewedReport.includes('code(1): passed (0m 18s)'), skewedReport);
     });
 
     it('renders zero attempts when neither attempt nor timing evidence exists', () => {
