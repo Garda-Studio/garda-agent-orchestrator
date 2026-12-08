@@ -32,6 +32,8 @@ export const FIELD_CASE_IDS = ['field-misleading-in-scope-refusal',
     'field-onlinesample-t022-1-closeout', 'field-onlinesample-op050-case-source',
     // OnlineSample T-030 (OP-066): a git mv rename source is committed with its audited destination.
     'field-onlinesample-t030-rename-commit',
+    // ExampleApp T-030-F1: a transport-changed copy of a completed reviewer report records the authenticated bytes.
+    'field-exampleapp-t030f1-output-restore',
     // Sample T-014-2-F1: each review is measured from its own last review, whichever review starts the restart.
     'field-onlinesample-t014-2-f1-failed-lane-delta', 'field-onlinesample-t014-2-f1-origin-periodic-full',
     // T-403: a stale failure whose cause is gone must route to the retry of the failed step (OP-056).
