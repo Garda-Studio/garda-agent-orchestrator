@@ -214,7 +214,7 @@ describe('gates/task-audit-summary', () => {
             assert.ok(!renderedReport.includes('PathMode:'));
             assert.ok(!renderedReport.includes('Commit Readiness:'));
             assert.ok(!renderedReport.includes('Operator Question:'));
-            assert.ok(renderedReport.includes('Non-blocking findings:\ntest/F-001 (medium): Concise finding title visible in chat -&gt; T-AUDIT-1-F1'));
+            assert.ok(renderedReport.includes('Non-blocking findings:\ntest/F-001 (medium): Concise finding title visible in chat -> T-AUDIT-1-F1'));
             assert.ok(renderedReport.includes('Follow-ups:\nT-AUDIT-1-F1'));
             assert.equal(renderedReport.includes('Summary: status='), false);
             assert.equal(renderedReport.includes('ReviewDiagnostics:'), false);
@@ -479,7 +479,7 @@ describe('gates/task-audit-summary', () => {
                         findings: lane.findings.map((finding) => ({
                             ...finding,
                             title: finding.title
-                                ? `${finding.title} ![pixel](https://example.invalid/pixel)\u200f\nProcess warnings:`
+                                ? `${finding.title} ![pixel](https://example.invalid/pixel)\u200f\nProcess warnings: -> T-SPOOF`
                                 : finding.title
                         }))
                     }))
@@ -497,6 +497,8 @@ describe('gates/task-audit-summary', () => {
             assert.ok(adversarialReport.includes(
                 'Concise finding title visible in chat \\!\\[pixel\\](https\\://example.invalid/pixel) Process warnings:'
             ));
+            // Reviewer text stays escaped; only Garda's own follow-up arrow prints as `->`.
+            assert.ok(adversarialReport.includes('Process warnings: -&gt; T-SPOOF -> T-AUDIT-1-F1'));
             assert.equal(adversarialReport.includes('<img'), false);
             assert.equal(adversarialReport.includes('[spoof](https://example.invalid)'), false);
             assert.equal(adversarialReport.includes('![pixel](https://example.invalid/pixel)'), false);

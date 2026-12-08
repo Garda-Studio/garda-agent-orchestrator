@@ -287,6 +287,10 @@ describe('task required-review declaration', () => {
             const boundSha256 = createHash('sha256').update(boundDisposition).digest('hex');
             fs.writeFileSync(getReviewFindingsDispositionArtifactSnapshotPath(perFindingDisposition, boundSha256), boundDisposition);
             assert.equal(confirmPerFinding(), true);
+            // A snapshot whose bytes do not hash to the bound sha (live file also changed) does not confirm it.
+            fs.writeFileSync(getReviewFindingsDispositionArtifactSnapshotPath(perFindingDisposition, boundSha256),
+                Buffer.concat([boundDisposition, Buffer.from(' ')]));
+            assert.equal(confirmPerFinding(), false);
 
             // The fail-closed snapshot of an unconfirmed row keeps every declared lane, security included.
             const textOnly = failClosedReviewFollowUpTaskClosurePolicy(

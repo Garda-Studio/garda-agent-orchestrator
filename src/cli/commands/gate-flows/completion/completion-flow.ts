@@ -452,7 +452,9 @@ function readAcceptedRenameSources(
     if (createHash('sha256').update(bytes).digest('hex') !== cycle.preflight_sha256.toLowerCase()) return sources;
     const preflight = JSON.parse(bytes.toString('utf8')) as Record<string, unknown>;
     for (const change of normalizeGitChangeClassificationEvidence(preflight.git_change_classification)?.file_classifications ?? []) {
-        if (change.change_kind === 'renamed' && change.previous_path && acceptedFiles.has(change.path)
+        // Only an index (staged) rename record: a worktree record can pair an unrelated staged deletion with a task file.
+        if (change.change_kind === 'renamed' && change.layer === 'staged' && change.status.toUpperCase().startsWith('R')
+            && change.previous_path && acceptedFiles.has(change.path)
             && !acceptedFiles.has(change.previous_path)) sources.set(change.previous_path, change.path);
     }
     return sources;

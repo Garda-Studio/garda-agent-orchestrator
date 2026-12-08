@@ -568,6 +568,34 @@ test('OP-066: native commit accepts a git mv source recorded as the audited pref
     } finally { t.mock.restoreAll(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('OP-066: native commit rejects a rename source recorded only by a non-staged (worktree) rename record', async (t) => {
+    const root = fixture();
+    try {
+        runGit(root, ['reset', '--', 'accepted.txt']);
+        fs.mkdirSync(path.join(root, 'auth'));
+        const body = `class Filter {\n${Array.from({ length: 20 }, (_, index) => `    int field${index};\n`).join('')}}\n`;
+        fs.writeFileSync(path.join(root, 'auth', 'Filter.java'), body);
+        runGit(root, ['add', 'auth/Filter.java']);
+        runGit(root, ['commit', '-m', 'test: rename baseline']);
+        fs.mkdirSync(path.join(root, 'security'));
+        runGit(root, ['mv', 'auth/Filter.java', 'security/Filter.java']);
+        runGit(root, ['add', 'accepted.txt']);
+        const classification = buildGitChangeClassificationEvidence(classifyGitChanges(root));
+        const rename = classification.file_classifications.find(change => change.change_kind === 'renamed'
+            && change.path === 'security/Filter.java' && change.previous_path === 'auth/Filter.java');
+        assert.ok(rename && rename.layer === 'staged');
+        const preflightPath = path.join(root, 'garda-agent-orchestrator/runtime/reviews', `${TASK_ID}-preflight.json`);
+        fs.mkdirSync(path.dirname(preflightPath), { recursive: true });
+        fs.writeFileSync(preflightPath, JSON.stringify({ git_change_classification: { ...classification,
+            file_classifications: classification.file_classifications.map(change => change === rename ? { ...change, layer: 'unstaged' } : change) } }));
+        const cycle = { preflight_path: preflightPath, preflight_sha256: createHash('sha256').update(fs.readFileSync(preflightPath)).digest('hex') };
+        auditFixture(t, root, 'PASS', 'PASS', false, ['accepted.txt', 'security/Filter.java'], cycle);
+        const head = runGit(root, ['rev-parse', 'HEAD']).stdout;
+        await assert.rejects(() => runHumanCommitCommand(['--task-id', TASK_ID, '-m', 'test: worktree rename record'], { cwd: root }), /unrelated staged scope/);
+        assert.equal(runGit(root, ['rev-parse', 'HEAD']).stdout, head);
+    } finally { t.mock.restoreAll(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('failed post-commit audit preserves the real commit and reports blocked acceptance', async (t) => {
     const root = fixture();
     try {
