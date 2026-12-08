@@ -19,13 +19,15 @@ function createFinalUserReportSection(): FinalUserReportSection {
     return { preview: [], totalEntries: 0 };
 }
 
+/** Preview entries are stored escaped; `gardaSuffix` is Garda's own markup (e.g. ` -> <follow-up id>`) appended after escaping. */
 function appendFinalUserReportSectionEntry(
     section: FinalUserReportSection,
-    buildEntry: () => string
+    buildEntry: () => string,
+    gardaSuffix: () => string = () => ''
 ): void {
     section.totalEntries += 1;
     if (section.preview.length < MAX_FINAL_USER_REPORT_FINDING_PREVIEW) {
-        section.preview.push(buildEntry());
+        section.preview.push(formatFinalUserReportInlineText(buildEntry()) + gardaSuffix());
     }
 }
 
@@ -332,8 +334,7 @@ function buildReviewFindingSections(closeout: FinalCloseoutArtifact): {
                     + (item.source_rule === 'review_follow_up_task_closure_policy.skip_low_findings'
                         ? ' [ignored by F-task skip-low policy]'
                         : '')
-                    + (item.follow_up_task_id ? ` -> ${item.follow_up_task_id}` : '')
-                ));
+                ), () => (item.follow_up_task_id ? ` -> ${formatFinalUserReportInlineText(item.follow_up_task_id)}` : ''));
             }
             if (
                 hasMaterializedFollowUp
@@ -364,7 +365,7 @@ function formatFinalUserReportSectionEntries(
     entryLabel: string,
     emptyEntry: string = 'none'
 ): string[] {
-    const entries = section.preview.map((entry) => formatFinalUserReportInlineText(entry));
+    const entries = [...section.preview];
     if (section.totalEntries > section.preview.length) {
         entries.push(formatFinalUserReportInlineText(
             `${section.totalEntries - section.preview.length} more ${entryLabel}(s); `
@@ -420,12 +421,12 @@ export function formatFinalUserReport(closeout: FinalCloseoutArtifact): string {
     reviewSection.totalEntries = reviewEntries.totalEntries;
     for (const [reviewType, verdict] of reviewEntries.preview) {
         countNextStepWork('visit:task-audit-summary-final-report:event:397');
-        reviewSection.preview.push(buildUnescapedFinalUserReportReviewLine(
+        reviewSection.preview.push(formatFinalUserReportInlineText(buildUnescapedFinalUserReportReviewLine(
             reviewType,
             verdict,
             timingEntries,
             closeout
-        ));
+        )));
     }
     const lines = [
         'GARDA FINAL REPORT',

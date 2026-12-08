@@ -380,18 +380,55 @@ function recordFollowUpTaskOpenLowFindings(
     repoRoot: string,
     taskId: string,
     reviewType: string,
-    evidence: ReviewFindingsDispositionEvidence | null
+    result: Pick<ReviewFindingsDispositionEvaluation, 'blocking_count' | 'findings'> | null | undefined,
+    dispositionSnapshotPath: string
 ): void {
-    const result = evidence?.payload.disposition_result;
     try {
         recordOpenLowReviewFindings(repoRoot, {
             taskId,
             reviewType,
             lowCount: result && result.blocking_count === 0 ? result.findings.low.count : 0,
-            dispositionArtifactPath: evidence?.snapshotPath || ''
+            dispositionArtifactPath: dispositionSnapshotPath
         });
     } catch (error: unknown) {
         console.log(`OpenLowReviewFindingsWarning: TASK.md was not updated: ${error instanceof Error ? error.message : String(error)}`);
+    }
+}
+
+/**
+ * A TASK.md write that failed after a saved receipt (lock failure, crash) is repaired by the next result of any lane:
+ * every other required lane of the same preflight cycle re-writes its line from its own fresh receipt and the
+ * disposition snapshot that receipt binds. Reused, foreign or unreadable receipts are skipped.
+ */
+export function restoreFollowUpTaskOpenLowFindingsFromReceipts(options: {
+    repoRoot: string;
+    taskId: string;
+    reviewType: string;
+    reviewArtifactPath: string;
+    preflight: Record<string, unknown>;
+    preflightSha256: string | null;
+}): void {
+    const preflightSha256 = String(options.preflightSha256 || '').toLowerCase();
+    const requiredReviews = preflightSha256 && isPlainRecord(options.preflight.required_reviews) ? options.preflight.required_reviews : {};
+    for (const [laneType, required] of Object.entries(requiredReviews)) {
+        if (required !== true || laneType === options.reviewType) continue;
+        const receiptPath = path.join(path.dirname(options.reviewArtifactPath), `${options.taskId}-${laneType}-receipt.json`);
+        let receipt: Record<string, unknown>;
+        try {
+            if (!fs.existsSync(receiptPath)) continue;
+            receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8')) as Record<string, unknown>;
+        } catch {
+            continue;
+        }
+        const result = receipt.review_findings_disposition as ReviewFindingsDispositionEvaluation | undefined;
+        const reference = isPlainRecord(receipt.review_findings_disposition_artifact) ? receipt.review_findings_disposition_artifact : {};
+        const snapshotPath = typeof reference.snapshot_path === 'string' ? reference.snapshot_path : '';
+        if (receipt.task_id !== options.taskId || receipt.review_type !== laneType
+            || String(receipt.preflight_sha256 || '').toLowerCase() !== preflightSha256
+            || receipt.reused_existing_review === true || !isPlainRecord(result) || !Number.isInteger(result.blocking_count)
+            || !Number.isInteger(result.findings?.low?.count) || !snapshotPath
+            || !fs.existsSync(path.resolve(options.repoRoot, snapshotPath))) continue;
+        recordFollowUpTaskOpenLowFindings(options.repoRoot, options.taskId, laneType, result, snapshotPath);
     }
 }
 
@@ -2746,10 +2783,15 @@ async function recordReviewReceiptFromArtifacts(options: {
             correctionAcceptance: options.correctionAcceptance
         });
         if (findingsDispositionEvidence && findingPolicyResolution?.low_findings_fix_now_with_blocking) {
-            recordFollowUpTaskOpenLowFindings(options.repoRoot, options.taskId, options.reviewType, findingsDispositionEvidence);
+            recordFollowUpTaskOpenLowFindings(options.repoRoot, options.taskId, options.reviewType,
+                findingsDispositionEvidence.payload.disposition_result, findingsDispositionEvidence.snapshotPath);
+            restoreFollowUpTaskOpenLowFindingsFromReceipts({
+                repoRoot: options.repoRoot, taskId: options.taskId, reviewType: options.reviewType,
+                reviewArtifactPath: options.artifactPath, preflight, preflightSha256
+            });
         } else if (isConfirmedReviewFollowUpTaskSnapshot(preflight.profile_policy_snapshot)) {
             // The default rule no longer applies (closure policy configured or findings not accepted): clear a stale line.
-            recordFollowUpTaskOpenLowFindings(options.repoRoot, options.taskId, options.reviewType, null);
+            recordFollowUpTaskOpenLowFindings(options.repoRoot, options.taskId, options.reviewType, null, '');
         }
         return persistedReceiptPath;
     } catch (error: unknown) {

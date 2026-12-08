@@ -4903,6 +4903,38 @@ describe('grouped review follow-up batch materialization', () => {
         assert.notEqual(resolveGroupedFollowUpNavigatorRoute(repoRoot, lanes).nextGate, 'materialize-review-follow-up-tasks');
     });
 
+    it('offers the grouped materialization again once the operator removes a hand-written child row', () => {
+        // Route side of walk coverage-hand-written-grouped-child: the walk reruns the refused command right after the
+        // operator edit (its state hash ignores TASK.md), so the re-offer after the row fix is proven here.
+        const repoRoot = makeRepo();
+        const { lanes } = seedMixedReuseGroupedCycleWithoutChild(repoRoot);
+        const offered = resolveGroupedFollowUpNavigatorRoute(repoRoot, lanes);
+        assert.equal(offered.nextGate, 'materialize-review-follow-up-tasks');
+        const command = offered.commands[0]?.command || '';
+        const taskPath = path.join(repoRoot, 'TASK.md');
+        const queue = fs.readFileSync(taskPath, 'utf8');
+        const parent = queue.split('\n').find((line) => line.startsWith(`| ${TASK_ID} |`));
+        assert.ok(parent, 'TASK.md has the parent row');
+        const handWritten = parent.replace(`| ${TASK_ID} |`, `| ${TASK_ID}-F1 |`).replace(/\| [^|]* \|$/u, '| Written by hand. |');
+        fs.writeFileSync(taskPath, queue.replace(parent, `${parent}\n${handWritten}`));
+
+        const refused = runPrescribedMaterializationCommand(repoRoot, command);
+        assert.notEqual(refused.exitCode, 0, refused.outputLines.join('\n'));
+        const stopped = resolveGroupedFollowUpNavigatorRoute(repoRoot, lanes);
+        assert.equal(stopped.nextGate, 'operator-maintenance', `${stopped.title} :: ${stopped.reason}`);
+        assert.equal(stopped.title, 'Grouped review follow-up materialization already failed for the current inputs.');
+        assert.deepEqual(stopped.commands, []);
+
+        // The operator removes the row: the attempt fingerprint changes and the same materialization is offered again.
+        fs.writeFileSync(taskPath, queue);
+        const reoffered = resolveGroupedFollowUpNavigatorRoute(repoRoot, lanes);
+        assert.equal(reoffered.nextGate, 'materialize-review-follow-up-tasks', `${reoffered.title} :: ${reoffered.reason}`);
+        assert.equal(reoffered.commands[0]?.command, command);
+        const published = runPrescribedMaterializationCommand(repoRoot, command);
+        assert.equal(published.exitCode, 0, published.outputLines.join('\n'));
+        assert.ok(rowFor(repoRoot, `${TASK_ID}-F1`));
+    });
+
     it('recovers a stuck state with exactly one pending reused lane', () => {
         const repoRoot = makeRepo();
         const { lanes } = seedMixedReuseGroupedCycleWithoutChild(repoRoot);

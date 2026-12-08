@@ -14,6 +14,7 @@ import {
     readOpenLowReviewFindingsEntries
 } from '../../../src/core/task-md-table';
 import { buildTaskContentWithExistingQueue } from '../../../src/materialization/content-builders/content-builders-task-queue';
+import { restoreFollowUpTaskOpenLowFindingsFromReceipts } from '../../../src/cli/commands/gate-review-handlers/result/review-result-handlers';
 
 const MANAGED_START = '<!-- garda-agent-orchestrator:managed-start -->';
 const MANAGED_END = '<!-- garda-agent-orchestrator:managed-end -->';
@@ -97,6 +98,42 @@ test('task-reset cleanup removes only the reset task lines and drops an empty se
             [`- T-2-F1 (code review): 1 LOW → ${ARTIFACT}`]);
         removeOpenLowReviewFindingsForTask(repoRoot, 'T-2-F1');
         assert.equal(fs.readFileSync(taskPath, 'utf8'), original);
+    });
+});
+
+test('a lost Open LOW line (TASK.md write failed after the saved receipt) is restored by the next lane result from that receipt', () => {
+    withRepo(taskMd(), (repoRoot, taskPath) => {
+        const reviews = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'reviews');
+        fs.mkdirSync(reviews, { recursive: true });
+        fs.writeFileSync(path.join(repoRoot, ARTIFACT), '{}\n');
+        const preflightSha256 = 'b'.repeat(64);
+        const writeReceipt = (receiptPreflightSha256: string) => fs.writeFileSync(path.join(reviews, 'T-1-F1-code-receipt.json'), JSON.stringify({
+            task_id: 'T-1-F1', review_type: 'code', preflight_sha256: receiptPreflightSha256, reused_existing_review: false,
+            review_findings_disposition: { blocking_count: 0, findings: { low: { count: 2 } } },
+            review_findings_disposition_artifact: { snapshot_path: ARTIFACT }
+        }));
+        writeReceipt(preflightSha256);
+        // The code lane saved its receipt, then its TASK.md write failed on the queue lock.
+        const legacyLock = `${fs.realpathSync(taskPath)}.garda-status-sync.lock`;
+        fs.writeFileSync(legacyLock, 'held\n');
+        assert.throws(() => recordOpenLowReviewFindings(repoRoot, {
+            taskId: 'T-1-F1', reviewType: 'code', lowCount: 2, dispositionArtifactPath: ARTIFACT
+        }), /TASK\.md/u);
+        fs.rmSync(legacyLock);
+        assert.deepEqual(readOpenLowReviewFindingsEntries(fs.readFileSync(taskPath, 'utf8')), []);
+        const restore = () => restoreFollowUpTaskOpenLowFindingsFromReceipts({
+            repoRoot, taskId: 'T-1-F1', reviewType: 'test', reviewArtifactPath: path.join(reviews, 'T-1-F1-test.md'),
+            preflight: { required_reviews: { code: true, test: true } }, preflightSha256
+        });
+        // A receipt of another preflight cycle restores nothing.
+        writeReceipt('c'.repeat(64));
+        restore();
+        assert.deepEqual(readOpenLowReviewFindingsEntries(fs.readFileSync(taskPath, 'utf8')), []);
+        // The next result of any lane (here test) restores the code line from its receipt.
+        writeReceipt(preflightSha256);
+        restore();
+        assert.deepEqual(readOpenLowReviewFindingsEntries(fs.readFileSync(taskPath, 'utf8')),
+            [`- T-1-F1 (code review): 2 LOW → ${ARTIFACT}`]);
     });
 });
 
