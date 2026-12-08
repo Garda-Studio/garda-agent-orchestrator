@@ -381,14 +381,16 @@ function recordFollowUpTaskOpenLowFindings(
     taskId: string,
     reviewType: string,
     result: Pick<ReviewFindingsDispositionEvaluation, 'blocking_count' | 'findings'> | null | undefined,
-    dispositionSnapshotPath: string
+    dispositionSnapshotPath: string,
+    isCurrent?: () => boolean
 ): void {
     try {
         recordOpenLowReviewFindings(repoRoot, {
             taskId,
             reviewType,
             lowCount: result && result.blocking_count === 0 ? result.findings.low.count : 0,
-            dispositionArtifactPath: dispositionSnapshotPath
+            dispositionArtifactPath: dispositionSnapshotPath,
+            isCurrent
         });
     } catch (error: unknown) {
         console.log(`OpenLowReviewFindingsWarning: TASK.md was not updated: ${error instanceof Error ? error.message : String(error)}`);
@@ -398,7 +400,8 @@ function recordFollowUpTaskOpenLowFindings(
 /**
  * A TASK.md write that failed after a saved receipt (lock failure, crash) is repaired by the next result of any lane:
  * every other required lane of the same preflight cycle re-writes its line from its own fresh receipt and the
- * disposition snapshot that receipt binds. Reused, foreign or unreadable receipts are skipped.
+ * disposition snapshot that receipt binds. Reused, foreign or unreadable receipts are skipped. The receipt is re-read
+ * inside the TASK.md transaction: a newer result of that lane saved meanwhile owns its line, so nothing is written.
  */
 export function restoreFollowUpTaskOpenLowFindingsFromReceipts(options: {
     repoRoot: string;
@@ -414,9 +417,11 @@ export function restoreFollowUpTaskOpenLowFindingsFromReceipts(options: {
         if (required !== true || laneType === options.reviewType) continue;
         const receiptPath = path.join(path.dirname(options.reviewArtifactPath), `${options.taskId}-${laneType}-receipt.json`);
         let receipt: Record<string, unknown>;
+        let receiptText: string;
         try {
             if (!fs.existsSync(receiptPath)) continue;
-            receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8')) as Record<string, unknown>;
+            receiptText = fs.readFileSync(receiptPath, 'utf8');
+            receipt = JSON.parse(receiptText) as Record<string, unknown>;
         } catch {
             continue;
         }
@@ -428,7 +433,13 @@ export function restoreFollowUpTaskOpenLowFindingsFromReceipts(options: {
             || receipt.reused_existing_review === true || !isPlainRecord(result) || !Number.isInteger(result.blocking_count)
             || !Number.isInteger(result.findings?.low?.count) || !snapshotPath
             || !fs.existsSync(path.resolve(options.repoRoot, snapshotPath))) continue;
-        recordFollowUpTaskOpenLowFindings(options.repoRoot, options.taskId, laneType, result, snapshotPath);
+        recordFollowUpTaskOpenLowFindings(options.repoRoot, options.taskId, laneType, result, snapshotPath, () => {
+            try {
+                return fs.readFileSync(receiptPath, 'utf8') === receiptText;
+            } catch {
+                return false;
+            }
+        });
     }
 }
 

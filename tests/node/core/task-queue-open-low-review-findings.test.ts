@@ -1,6 +1,6 @@
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
+import fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -134,6 +134,29 @@ test('a lost Open LOW line (TASK.md write failed after the saved receipt) is res
         restore();
         assert.deepEqual(readOpenLowReviewFindingsEntries(fs.readFileSync(taskPath, 'utf8')),
             [`- T-1-F1 (code review): 2 LOW → ${ARTIFACT}`]);
+
+        // A newer code result saved between the restore's read and its TASK.md write owns the line: nothing is written.
+        recordOpenLowReviewFindings(repoRoot, {
+            taskId: 'T-1-F1', reviewType: 'code', lowCount: 0, dispositionArtifactPath: ARTIFACT
+        });
+        const receiptPath = path.join(reviews, 'T-1-F1-code-receipt.json');
+        const originalReadFileSync = fs.readFileSync;
+        let raced = false;
+        try {
+            mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) => {
+                const text = originalReadFileSync(...args);
+                if (!raced && String(args[0]) === receiptPath) {
+                    raced = true;
+                    fs.writeFileSync(receiptPath, `${String(text)}\n`);
+                }
+                return text;
+            });
+            restore();
+        } finally {
+            mock.restoreAll();
+        }
+        assert.equal(raced, true);
+        assert.deepEqual(readOpenLowReviewFindingsEntries(fs.readFileSync(taskPath, 'utf8')), []);
     });
 });
 

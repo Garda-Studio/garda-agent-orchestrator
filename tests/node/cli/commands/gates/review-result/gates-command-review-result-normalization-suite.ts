@@ -24,8 +24,10 @@ import {
     buildReviewExecutionEvidenceFixture,
     recordReviewRoutingViaCli,
     attestReviewerInvocationForTest,
-    seedPromptBoundReviewFixture
+    seedPromptBoundReviewFixture,
+    buildReviewContext
 } from './gates-command-review-result-fixtures';
+import { readOpenLowReviewFindingsEntries } from '../../../../../../src/core/task-md-table';
 import { createPartitionedTestRegistrar } from '../../gate-test-partition';
 import { writeReviewFollowUpMaterializationArtifact } from '../../gate-test-helpers';
 import { createHash } from 'node:crypto';
@@ -5399,6 +5401,111 @@ describe('gates command review result - normalization', () => {
         assert.ok(capturedErrors.some((line) => line.includes("Accepted section heading shapes include '## Findings by Severity'")));
 
         fs.rmSync(repoRoot, { recursive: true, force: true });
+    });
+
+    it('record-review-result of the test lane restores the code lane Open LOW line lost after its saved receipt', async () => {
+        const taskId = 'T-979-13-F1';
+        const parentTask = {
+            taskId: 'T-979-13',
+            notes: `Review follow-up tasks materialized: \`${taskId}\`; artifact `
+                + '`garda-agent-orchestrator/runtime/reviews/T-979-13-review-findings-follow-up-tasks.json`.'
+        };
+        // Default F-task rule: provenance without closure metadata.
+        const taskNotes = `Child of \`${parentTask.taskId}\`. review_follow_up_fingerprint=${'a'.repeat(64)}.`;
+        const repoRoot = createTempRepo();
+        try {
+            writeReviewFollowUpMaterializationArtifact(repoRoot, {
+                parentTaskId: parentTask.taskId,
+                taskId,
+                artifactRelativePath: `garda-agent-orchestrator/runtime/reviews/${parentTask.taskId}-review-findings-follow-up-tasks.json`,
+                itemFingerprint: 'a'.repeat(64)
+            });
+            const fixture = await seedPromptBoundReviewFixture({
+                repoRoot,
+                taskId,
+                taskNotes,
+                parentTask,
+                preflightOverrides: {
+                    required_reviews: {
+                        code: true, db: false, security: false, refactor: false, api: false,
+                        test: true, performance: false, infra: false, dependency: false
+                    },
+                    profile_policy_snapshot: {
+                        ...balancedProfilePolicySnapshot(),
+                        review_follow_up_task_closure_policy: resolveReviewFollowUpTaskClosurePolicy(taskNotes, {
+                            taskId,
+                            taskRows: [parentTask, { taskId, notes: taskNotes }]
+                        })
+                    }
+                }
+            });
+            const taskPath = path.join(repoRoot, 'TASK.md');
+            const recordLane = async (reviewType: string, reviewContextPath: string, reviewerIdentity: string, withLow: boolean) => {
+                attestReviewerInvocationForTest({ repoRoot, taskId, reviewType, reviewContextPath, reviewerIdentity });
+                const outputDir = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp', 'reviews', taskId, reviewType);
+                fs.mkdirSync(outputDir, { recursive: true });
+                const outputPath = path.join(outputDir, 'review-output.md');
+                const report = buildNoFindingsJsonReport(reviewContextPath, taskId, reviewType);
+                fs.writeFileSync(outputPath, `${JSON.stringify(withLow
+                    ? addFindingToReport(report, reviewContextPath, 'low', 'F-001')
+                    : report, null, 2)}\n`, 'utf8');
+                return runCliWithCapturedOutput([
+                    'gate', 'record-review-result',
+                    '--task-id', taskId,
+                    '--review-type', reviewType,
+                    '--preflight-path', fixture.preflightPath,
+                    '--review-output-path', outputPath,
+                    '--repo-root', repoRoot,
+                    '--reviewer-execution-mode', 'delegated_subagent',
+                    '--reviewer-identity', reviewerIdentity
+                ], { cwd: repoRoot });
+            };
+
+            // The code lane saves its receipt with one LOW finding, then its TASK.md write fails on the queue lock.
+            const legacyLock = `${fs.realpathSync(taskPath)}.garda-status-sync.lock`;
+            fs.writeFileSync(legacyLock, 'held\n');
+            let code;
+            try {
+                code = await recordLane('code', fixture.reviewContextPath, fixture.reviewerIdentity, true);
+            } finally {
+                fs.rmSync(legacyLock, { force: true });
+            }
+            assert.equal(code.exitCode, 0, code.errors.join('\n'));
+            assert.ok(code.logs.some((line) => line.includes('OpenLowReviewFindingsWarning')), code.logs.join('\n'));
+            const codeReceipt = JSON.parse(fs.readFileSync(path.join(fixture.reviewsRoot, `${taskId}-code-receipt.json`), 'utf8'));
+            assert.equal(codeReceipt.review_findings_disposition.blocking_count, 0);
+            assert.equal(codeReceipt.review_findings_disposition.findings.low.count, 1);
+            assert.deepEqual(readOpenLowReviewFindingsEntries(fs.readFileSync(taskPath, 'utf8')), []);
+
+            // The next result of the test lane (no findings) restores the code line from that receipt.
+            const testReviewerIdentity = `agent:${taskId}-test-reviewer`;
+            const testContextPath = path.join(fixture.reviewsRoot, `${taskId}-test-review-context.json`);
+            buildReviewContext({
+                reviewType: 'test',
+                depth: 2,
+                preflightPath: fixture.preflightPath,
+                tokenEconomyConfigPath: path.join(repoRoot, 'garda-agent-orchestrator', 'live', 'config', 'token-economy.json'),
+                scopedDiffMetadataPath: path.join(fixture.reviewsRoot, `${taskId}-test-scoped.json`),
+                outputPath: testContextPath,
+                repoRoot
+            });
+            const routing = await runCliWithCapturedOutput([
+                'gate', 'record-review-routing',
+                '--task-id', taskId,
+                '--review-type', 'test',
+                '--repo-root', repoRoot,
+                '--reviewer-execution-mode', 'delegated_subagent',
+                '--reviewer-identity', testReviewerIdentity
+            ], { cwd: repoRoot });
+            assert.equal(routing.exitCode, 0, routing.errors.join('\n'));
+            const testLane = await recordLane('test', testContextPath, testReviewerIdentity, false);
+            assert.equal(testLane.exitCode, 0, testLane.errors.join('\n'));
+            assert.deepEqual(readOpenLowReviewFindingsEntries(fs.readFileSync(taskPath, 'utf8')), [
+                `- ${taskId} (code review): 1 LOW → ${path.relative(repoRoot, path.resolve(repoRoot, codeReceipt.review_findings_disposition_artifact.snapshot_path)).replace(/\\/g, '/')}`
+            ]);
+        } finally {
+            fs.rmSync(repoRoot, { recursive: true, force: true });
+        }
     });
 
 });

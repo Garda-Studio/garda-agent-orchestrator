@@ -164,12 +164,16 @@ function updateTaskQueueFile(repoRoot: string, update: (entries: string[]) => st
     });
 }
 
-/** Sets (lowCount > 0) or clears the line of one task and review type. */
+/**
+ * Sets (lowCount > 0) or clears the line of one task and review type. `isCurrent` is re-checked inside the queue
+ * transaction; when it returns false TASK.md is left unchanged.
+ */
 export function recordOpenLowReviewFindings(repoRoot: string, options: {
     taskId: string;
     reviewType: string;
     lowCount: number;
     dispositionArtifactPath: string;
+    isCurrent?: () => boolean;
 }): void {
     const prefix = openLowReviewFindingsEntryPrefix(options.taskId, options.reviewType);
     const relativePath = path.relative(repoRoot, path.resolve(repoRoot, options.dispositionArtifactPath));
@@ -177,6 +181,7 @@ export function recordOpenLowReviewFindings(repoRoot: string, options: {
         ? formatOpenLowReviewFindingsEntry(options.taskId, options.reviewType, options.lowCount, relativePath)
         : null;
     updateTaskQueueFile(repoRoot, (entries) => {
+        if (options.isCurrent && !options.isCurrent()) return entries;
         const index = entries.findIndex((line) => line.startsWith(prefix));
         if (index < 0) return entry ? [...entries, entry] : entries;
         return entry
