@@ -69,6 +69,16 @@ function formatFinalUserReportInlineText(value: unknown): string {
         .replace(/^(\d{1,9})([.)])(?=\s)/u, '$1\\$2');
 }
 
+// A blocking reviewer launch records delegation start only after the reviewer returned, so the
+// reviewer work time runs from the prepared launch (the same anchor as the output timing checks).
+function reviewerWorkDurationMs(entry: { launch_prepared_at_utc?: string | null; review_result_recorded_at_utc?: string | null; delegation_to_result_ms?: number | null }): number | null | undefined {
+    const preparedMs = entry.launch_prepared_at_utc ? Date.parse(entry.launch_prepared_at_utc) : NaN;
+    const recordedMs = entry.review_result_recorded_at_utc ? Date.parse(entry.review_result_recorded_at_utc) : NaN;
+    return Number.isFinite(preparedMs) && Number.isFinite(recordedMs) && recordedMs >= preparedMs
+        ? recordedMs - preparedMs
+        : entry.delegation_to_result_ms;
+}
+
 function formatDurationMsAsMinutesSeconds(durationMs: number | null | undefined): string {
     if (durationMs == null || !Number.isFinite(durationMs) || durationMs < 0) {
         return 'unknown';
@@ -212,7 +222,7 @@ function buildUnescapedFinalUserReportReviewLine(
     const authenticatedTimedCount = Math.min(attemptCount, timingSelection.totalEligibleEntries);
     const durations = countNextStepArrayCopy('visit:task-audit-summary-final-report:copy:204', timingSelection.entries
         .slice(0, attemptCount))
-        .map((entry) => (countNextStepWork('visit:task-audit-summary-final-report:event:204'), formatDurationMsAsMinutesSeconds(entry.delegation_to_result_ms)));
+        .map((entry) => (countNextStepWork('visit:task-audit-summary-final-report:event:204'), formatDurationMsAsMinutesSeconds(reviewerWorkDurationMs(entry))));
     const omittedDurationCount = Math.max(0, authenticatedTimedCount - durations.length);
     if (omittedDurationCount > 0) {
         durations.push(`${omittedDurationCount} more duration(s); see machine-readable closeout evidence`);
