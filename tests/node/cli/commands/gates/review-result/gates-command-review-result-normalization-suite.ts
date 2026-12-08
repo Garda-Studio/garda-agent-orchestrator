@@ -34,6 +34,8 @@ import { sha256RedactedJsonPayload } from '../../../../../../src/core/redaction'
 import { appendTaskEvent } from '../../../../../../src/gate-runtime/task-events';
 import { fileSha256 } from '../../../../../../src/gate-runtime/hash';
 import { readReviewArtifactState } from '../../../../../../src/gates/next-step/next-step-review-artifact-readers';
+import { preserveReviewerOutput } from '../../../../../../src/gates/review/review-output-copy';
+import { resolveReviewScratchRoot } from '../../../../../../src/gates/review/review-scratch-paths';
 import { resolveFailedReviewRemediationRoute } from '../../../../../../src/gates/next-step/next-step-review-reuse-routing';
 import {
     buildReviewOutputCorrectionArtifact,
@@ -3487,6 +3489,61 @@ describe('gates command review result - normalization', () => {
             const wrongReviewer = await runCliWithCapturedOutput(recordArgs, { cwd: repoRoot });
             assert.notEqual(wrongReviewer.exitCode, 0);
             assert.equal(readTaskTimelineEvents(repoRoot, taskId).some(event => event.event_type === 'REVIEW_RECORDED'), false);
+        } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
+    });
+
+    // Field T-030-F1 (GitHub Copilot): the submitted bytes gained a trailing CRLF in transport; the completed
+    // launch's authenticated bytes are recorded instead, and only missing or tampered bytes still refuse.
+    for (const { name, transport, corruptBound, copy, recorded } of [
+        { name: 'stdin CRLF, intact bound output', transport: 'stdin', corruptBound: false, copy: 'none', recorded: true },
+        { name: 'other path, bound output restored from its copy', transport: 'path', corruptBound: true, copy: 'valid', recorded: true },
+        { name: 'stdin CRLF, bound output lost without a copy', transport: 'stdin', corruptBound: true, copy: 'none', recorded: false },
+        { name: 'stdin CRLF, bound output lost with a tampered copy', transport: 'stdin', corruptBound: true, copy: 'tampered', recorded: false }
+    ] as const) it(`record-review-result records the authenticated completed output over transport-changed bytes (${name})`, async () => {
+        const repoRoot = createTempRepo();
+        const taskId = 'T-979-transport-changed-output';
+        try {
+            const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
+            attestReviewerInvocationForTest({ repoRoot, taskId, reviewType: 'code',
+                reviewContextPath: fixture.reviewContextPath, reviewerIdentity: fixture.reviewerIdentity });
+            const outputPath = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'tmp', 'reviews', taskId, 'code', 'review-output.md');
+            fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+            const authenticated = `${JSON.stringify(buildNoFindingsJsonReport(fixture.reviewContextPath, taskId), null, 2)}\n`;
+            fs.writeFileSync(outputPath, authenticated, 'utf8');
+            rebindCompletedLaunchAttemptForTest({ repoRoot, taskId, reviewType: 'code', reviewerIdentity: fixture.reviewerIdentity,
+                reviewContextPath: fixture.reviewContextPath, launchArtifactPath: fixture.launchArtifactPath,
+                reviewerLaunchAttemptId: 'transport-changed-attempt', reviewOutputPath: outputPath,
+                recordCompletion: true, provider: 'GitHubCopilot', bindOutputDigest: true });
+            if (copy !== 'none') {
+                const preserved = preserveReviewerOutput({ repoRoot, taskId, reviewType: 'code', outputPath });
+                assert.ok(preserved);
+                if (copy === 'tampered') {
+                    fs.writeFileSync(path.join(resolveReviewScratchRoot(repoRoot), '..', '.reviewer-output-cache', taskId, preserved.sha256),
+                        `${authenticated} `);
+                }
+            }
+            if (corruptBound) fs.writeFileSync(outputPath, '{ lost reviewer output\n', 'utf8');
+            const mangled = `${authenticated.trimEnd()}\r\n\r\n`;
+            const otherPath = path.join(repoRoot, 'garda-agent-orchestrator', 'runtime', 'reviews', `${taskId}-transport-copy.md`);
+            fs.writeFileSync(otherPath, mangled, 'utf8');
+            const result = await recordJsonOutputViaTransportForTest({ repoRoot, transport: transport === 'stdin' ? 'stdin' : 'file',
+                rawOutput: mangled, args: ['gate', 'record-review-result', '--task-id', taskId, '--review-type', 'code',
+                    '--preflight-path', fixture.preflightPath,
+                    ...(transport === 'path' ? ['--review-output-path', otherPath] : ['--review-output-stdin']),
+                    '--repo-root', repoRoot, '--reviewer-execution-mode', 'delegated_subagent',
+                    '--reviewer-identity', fixture.reviewerIdentity] });
+            const events = readTaskTimelineEvents(repoRoot, taskId);
+            const output = [...result.logs, ...result.errors].join('\n');
+            assert.equal(events.some(event => event.event_type === 'REVIEW_RECORDED'), recorded, output);
+            assert.equal(events.some(event => event.event_type === 'REVIEW_OUTPUT_CORRECTION_FULL_REVIEW_REQUIRED'), !recorded, output);
+            if (recorded) {
+                assert.equal(result.exitCode, 0, output);
+                assert.equal(fs.readFileSync(path.join(fixture.reviewsRoot, `${taskId}-code-review-output.md`), 'utf8'), authenticated);
+            } else {
+                assert.notEqual(result.exitCode, 0);
+                assert.match(fs.readFileSync(path.join(fixture.reviewsRoot, `${taskId}-code-findings-validation.json`), 'utf8'),
+                    /does not match its authenticated digest/u);
+            }
         } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
     });
 

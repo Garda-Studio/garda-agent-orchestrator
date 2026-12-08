@@ -2808,7 +2808,8 @@ function signedTaskHistoryEvents(events: ReturnType<typeof readDependencyTimelin
 function restoreCompletedReviewerOutput(options: {
     repoRoot: string; taskId: string; reviewType: string; contextPath: string;
     reviewArtifactPath: string; reviewerIdentity: string; requestedOutputPath: string;
-}): { sha256: string | null; lost: boolean; authenticatedMtimeUtc?: string; authenticatedMtimeMs?: number } | null {
+}): { sha256: string | null; lost: boolean; authenticatedMtimeUtc?: string; authenticatedMtimeMs?: number;
+    authenticatedOutputPath?: string } | null {
     const timelinePath = gateHelpers.joinOrchestratorPath(options.repoRoot,
         path.join('runtime', 'task-events', `${options.taskId}.jsonl`));
     return withTaskTimelineFileReadSnapshot(timelinePath, () => {
@@ -2853,14 +2854,18 @@ function restoreCompletedReviewerOutput(options: {
     const requested = options.requestedOutputPath
         ? gateHelpers.resolvePathInsideRepo(options.requestedOutputPath, options.repoRoot, { allowMissing: true }) : null;
     const bound = boundPath ? gateHelpers.resolvePathInsideRepo(boundPath, options.repoRoot, { allowMissing: true }) : null;
-    if (!requested || !bound || normalizeArtifactPathForComparison(requested) !== normalizeArtifactPathForComparison(bound)) {
-        return { sha256, lost: false };
-    }
     const sourceMtimeUtc = getArtifactStringField(launch, 'review_output_source_mtime_utc');
     const sourceMtimeMs = launch.review_output_source_mtime_ms;
     const authenticatedMtime = Number.isFinite(Date.parse(sourceMtimeUtc))
         && typeof sourceMtimeMs === 'number' && Number.isFinite(sourceMtimeMs)
         ? { authenticatedMtimeUtc: sourceMtimeUtc, authenticatedMtimeMs: sourceMtimeMs } : null;
+    if (!requested || !bound || normalizeArtifactPathForComparison(requested) !== normalizeArtifactPathForComparison(bound)) {
+        // Stdin or another path may carry transport-changed bytes (CRLF, a stripped or added newline). The bound
+        // output, intact or restored from its verified copy, still holds the bytes the completed launch authenticated.
+        const intact = !!bound && (fileSha256(bound) === sha256
+            || (!!authenticatedMtime && restoreReviewerOutput({ ...options, outputPath: bound, sha256 }) !== 'lost'));
+        return intact && bound ? { sha256, lost: false, ...authenticatedMtime, authenticatedOutputPath: bound } : { sha256, lost: false };
+    }
     const presentHash = fileSha256(bound);
     if (presentHash === sha256) return { sha256, lost: false, ...authenticatedMtime };
     if (!authenticatedMtime) return { sha256, lost: true };
@@ -2882,7 +2887,7 @@ async function handleRecordReviewResultUnlocked(
     const timelinePath = gateHelpers.joinOrchestratorPath(repoRoot, path.join('runtime', 'task-events', `${taskId}.jsonl`));
     // The lifecycle guard and output authentication consume the same verified read snapshot. Do not retain it
     // across later gate writes: those must see their own current timeline.
-    const { preflightPath, artifactPath, contextPath, completedOutput } = withTaskTimelineFileReadSnapshot(timelinePath, () => {
+    const { preflightPath, artifactPath, contextPath, completedOutput: completedLaunchOutput } = withTaskTimelineFileReadSnapshot(timelinePath, () => {
         assertReviewLifecycleGuard(repoRoot, taskId, 'record-review-result', 'review_phase');
         const paths = dependencies.resolveCanonicalReviewPaths(
             repoRoot, taskId, reviewType, options.preflightPath, options.reviewContextPath
@@ -2894,15 +2899,24 @@ async function handleRecordReviewResultUnlocked(
             : null;
         return { ...paths, completedOutput: completed };
     });
-    const reviewOutput = await resolveReviewOutputInput(
+    let reviewOutput = await resolveReviewOutputInput(
         options,
         repoRoot,
         path.dirname(preflightPath),
         taskId,
         reviewType,
         dependencies.readReviewOutputFromStdin,
-        completedOutput !== null
+        completedLaunchOutput !== null
     );
+    let completedOutput = completedLaunchOutput;
+    const authenticatedOutputPath = completedOutput?.authenticatedOutputPath;
+    if (authenticatedOutputPath && createHash('sha256').update(reviewOutput.reviewContent, 'utf8').digest('hex') !== completedOutput?.sha256) {
+        // Record the completed launch's authenticated bytes, not the submitted copy; they are re-hashed below.
+        reviewOutput = await resolveReviewOutputInput({ ...options, reviewOutputStdin: false, reviewOutputPath: authenticatedOutputPath },
+            repoRoot, path.dirname(preflightPath), taskId, reviewType, dependencies.readReviewOutputFromStdin, true);
+    } else if (authenticatedOutputPath && completedOutput) {
+        completedOutput = { sha256: completedOutput.sha256, lost: false };
+    }
     if (completedOutput?.authenticatedMtimeUtc) reviewOutput.reviewOutputSourceMtimeUtc = completedOutput.authenticatedMtimeUtc;
     let reviewContent = reviewOutput.reviewContent;
     let reviewMaterializationFidelity = 'exact';
