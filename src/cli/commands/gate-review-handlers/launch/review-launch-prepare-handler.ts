@@ -458,7 +458,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
     // A completed attempt whose bound output predates its own launch preparation can never be recorded
     // (record-review-result refuses it every time); a fresh attempt of this review type supersedes it.
     const existingAttemptUnrecordable = !existingAttemptSuperseded
-        && isCompletedLaunchOutputOlderThanPrepared(existingArtifact);
+        && !!existingArtifact && isCompletedLaunchOutputOlderThanPrepared(launchArtifactPath, timelineEvents);
     if (existingAttestationState === 'delegation_started' && !existingAttemptSuperseded) {
         throw new Error(
             `The immutable reviewer launch attempt is already delegation_started for '${reviewType}'. ` +
@@ -543,7 +543,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         if (
             candidateState === 'launched'
             && !isCompletedReviewerLaunchAttemptConsumed(timelineEvents, candidateArtifact)
-            && !isCompletedLaunchOutputOlderThanPrepared(candidateArtifact)
+            && !isCompletedLaunchOutputOlderThanPrepared(candidateArtifactPath, timelineEvents)
         ) {
             return candidateState;
         }

@@ -1821,11 +1821,7 @@ async function terminalizeCompletedLaunchAfterFindingsRejection(options: {
     assertReviewOutputNotOlderThanDelegation({
         taskId: options.taskId,
         reviewType: options.reviewType,
-        preflightPath: options.preflightPath,
         repoRoot: options.repoRoot,
-        reviewerExecutionMode: 'delegated_subagent',
-        reviewerIdentity: options.reviewerIdentity,
-        reviewOutputSourcePath: resolvedReviewOutputSourcePath,
         reviewOutputSourceMtimeUtc: options.reviewOutputSourceMtimeUtc,
         workStartedAtUtc: getReviewWorkStartAnchorUtc(launchArtifact)
     });
@@ -2509,11 +2505,7 @@ async function recordReviewReceiptFromArtifacts(options: {
     assertReviewOutputNotOlderThanDelegation({
         taskId: options.taskId,
         reviewType: options.reviewType,
-        preflightPath: options.preflightPath,
         repoRoot: options.repoRoot,
-        reviewerExecutionMode: options.reviewerExecutionMode,
-        reviewerIdentity: options.reviewerIdentity,
-        reviewOutputSourcePath: options.rawReviewOutputSourcePath ?? options.rawReviewOutputPath ?? null,
         reviewOutputSourceMtimeUtc: options.rawReviewOutputSourceMtimeUtc,
         workStartedAtUtc: getReviewWorkStartAnchorUtc(reviewerProvenance)
     });

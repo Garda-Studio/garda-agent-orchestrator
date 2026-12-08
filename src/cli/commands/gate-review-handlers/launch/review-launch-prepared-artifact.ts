@@ -18,6 +18,7 @@ import {
     PREPARED_REVIEWER_LAUNCH_ATTESTATION_SOURCE,
     PREPARED_REVIEWER_LAUNCH_EVIDENCE_TYPE,
     findMatchingReviewerLaunchPreparedEvent,
+    isPreparedTimeFromPreparedEvent,
     getReviewerLaunchArtifactMismatchReasons,
     getStringField,
     readJsonFile
@@ -656,8 +657,17 @@ export function assertPreparedReviewerLaunchArtifact(options: {
     } else if (expectedLaunchBindingSha256 && launchBindingSha256 !== expectedLaunchBindingSha256) {
         violations.push('launch_binding_sha256 must match the current prepared launch binding');
     }
-    if (!getStringField(artifact, 'prepared_launch_event_sha256', 'preparedLaunchEventSha256')) {
+    const preparedLaunchEventSha256 = getStringField(artifact, 'prepared_launch_event_sha256', 'preparedLaunchEventSha256').toLowerCase();
+    if (!preparedLaunchEventSha256) {
         violations.push('prepared_launch_event_sha256 is required');
+    } else {
+        const preparedEvent = options.timelineEvents.find((event) => event.event_type === 'REVIEWER_LAUNCH_PREPARED'
+            && String(event.integrity?.event_sha256 || '').toLowerCase() === preparedLaunchEventSha256
+            && getStringField(event.details || {}, 'reviewer_launch_attempt_id', 'reviewerLaunchAttemptId').toLowerCase()
+                === reviewerLaunchAttemptId.toLowerCase());
+        if (!preparedEvent || !isPreparedTimeFromPreparedEvent(artifact, preparedEvent)) {
+            violations.push('launch_prepared_at_utc must match the REVIEWER_LAUNCH_PREPARED telemetry');
+        }
     }
     violations.push(...getReviewerLaunchInputPinMismatches({
         artifactPath: options.artifactPath,
@@ -670,11 +680,7 @@ export function assertPreparedReviewerLaunchArtifact(options: {
         routingEventSha256: options.routingEventSha256,
         launchBindingSha256,
         reviewerLaunchAttemptId,
-        preparedLaunchEventSha256: getStringField(
-            artifact,
-            'prepared_launch_event_sha256',
-            'preparedLaunchEventSha256'
-        ).toLowerCase(),
+        preparedLaunchEventSha256,
         reviewerLaunchInputArtifactSha256: options.reviewerLaunchInputArtifactSha256,
         timelineEvents: options.timelineEvents
     }));

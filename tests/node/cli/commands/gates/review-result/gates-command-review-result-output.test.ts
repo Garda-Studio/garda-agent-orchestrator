@@ -38,7 +38,7 @@ import {
 
 describe('gates command review result - review output', () => {
 
-    function removeInvocationDelegationTimestamps(repoRoot: string, taskId: string): void {
+    function removeInvocationPreparedTimestamp(repoRoot: string, taskId: string): void {
         const timelinePath = path.join(getOrchestratorRoot(repoRoot), 'runtime', 'task-events', `${taskId}.jsonl`);
         let previousEventSha256: string | null = null;
         const lines = fs.readFileSync(timelinePath, 'utf8')
@@ -51,8 +51,6 @@ describe('gates command review result - review output', () => {
                         ? event.details as Record<string, unknown>
                         : {};
                     delete details.launch_prepared_at_utc;
-                    delete details.delegation_started_at_utc;
-                    delete details.launched_at_utc;
                     event.details = details;
                 }
                 // This fixture tests missing timing in an intact history, independently of hash corruption.
@@ -395,7 +393,7 @@ describe('gates command review result - review output', () => {
         }
     });
 
-    it('record-review-result rejects path-mode output when delegation-start timing is ambiguous', async () => {
+    it('record-review-result refuses a launch-bound record without its prepared time even when delegation start is present', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-742-ambiguous-output';
         try {
@@ -407,7 +405,7 @@ describe('gates command review result - review output', () => {
                 reviewContextPath: fixture.reviewContextPath,
                 reviewerIdentity: fixture.reviewerIdentity
             });
-            removeInvocationDelegationTimestamps(repoRoot, taskId);
+            removeInvocationPreparedTimestamp(repoRoot, taskId);
             const reviewOutputDir = path.join(
                 repoRoot,
                 'garda-agent-orchestrator',
@@ -454,7 +452,8 @@ describe('gates command review result - review output', () => {
             const errors = result.errors.join('\n');
             assert.match(errors, /Review output path-mode timing is ambiguous/);
             assert.match(errors, /launch_prepared_at_utc \(delegation_started_at_utc for older records\) is missing or invalid/);
-            assert.match(errors, /Get-Content -Raw -LiteralPath/);
+            assert.match(errors, /Safe recovery: relaunch only the 'code' review\./);
+            assert.doesNotMatch(errors, /--review-output-stdin|Get-Content/);
             assert.equal(fs.existsSync(path.join(fixture.reviewsRoot, `${taskId}-code.md`)), false);
             assert.equal(fs.existsSync(path.join(fixture.reviewsRoot, `${taskId}-code-receipt.json`)), false);
         } finally {
@@ -981,16 +980,37 @@ describe('gates command review result - review output', () => {
         assert.equal(getReviewWorkStartAnchorUtc({ reviewer_launch_attempt_id: 'attempt-1', delegation_started_at_utc: started }), null);
         assert.equal(getReviewWorkStartAnchorUtc({ reviewer_launch_artifact_sha256: 'a'.repeat(64), delegation_started_at_utc: started }), null);
 
-        const launched = (mtimeUtc: string) => ({
-            attestation_state: 'launched',
-            launch_prepared_at_utc: prepared,
-            delegation_started_at_utc: started,
-            review_output_source_mtime_utc: mtimeUtc,
-            review_output_source_mtime_ms: Date.parse(mtimeUtc)
-        });
-        assert.equal(isCompletedLaunchOutputOlderThanPrepared(launched('2026-05-17T12:51:31.000Z')), false);
-        assert.equal(isCompletedLaunchOutputOlderThanPrepared(launched('2026-05-17T12:48:10.000Z')), true);
-        assert.equal(isCompletedLaunchOutputOlderThanPrepared({ ...launched('2026-05-17T12:48:10.000Z'), attestation_state: 'delegation_started' }), false);
-        assert.equal(isCompletedLaunchOutputOlderThanPrepared(null), false);
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-output-older-than-prepared-'));
+        try {
+            const artifactPath = path.join(root, 'reviewer-launch.json');
+            const writeLaunched = (mtimeUtc: string, extra: Record<string, unknown> = {}) => {
+                fs.writeFileSync(artifactPath, JSON.stringify({
+                    attestation_state: 'launched',
+                    reviewer_launch_attempt_id: 'attempt-1',
+                    launch_prepared_at_utc: prepared,
+                    delegation_started_at_utc: started,
+                    review_output_source_mtime_utc: mtimeUtc,
+                    review_output_source_mtime_ms: Date.parse(mtimeUtc),
+                    ...extra
+                }));
+                return createHash('sha256').update(fs.readFileSync(artifactPath)).digest('hex');
+            };
+            const completed = (sha256: string, preparedAtUtc = prepared) => [{ event_type: 'REVIEWER_LAUNCH_COMPLETED', details: {
+                reviewer_launch_attempt_id: 'attempt-1', reviewer_launch_artifact_sha256: sha256, launch_prepared_at_utc: preparedAtUtc } }];
+            assert.equal(isCompletedLaunchOutputOlderThanPrepared(artifactPath, completed(writeLaunched('2026-05-17T12:51:31.000Z'))), false);
+            const olderSha256 = writeLaunched('2026-05-17T12:48:10.000Z');
+            assert.equal(isCompletedLaunchOutputOlderThanPrepared(artifactPath, completed(olderSha256)), true);
+            assert.equal(isCompletedLaunchOutputOlderThanPrepared(artifactPath, []), false, 'Needs the completion event of this attempt');
+            // An artifact edited after completion (output age or prepared time) does not unlock a fresh reviewer.
+            const honestSha256 = writeLaunched('2026-05-17T12:51:31.000Z');
+            writeLaunched('2026-05-17T12:48:10.000Z');
+            assert.equal(isCompletedLaunchOutputOlderThanPrepared(artifactPath, completed(honestSha256)), false);
+            const forgedPreparedSha256 = writeLaunched('2026-05-17T12:51:31.000Z', { launch_prepared_at_utc: '2026-05-17T12:52:00.000Z' });
+            assert.equal(isCompletedLaunchOutputOlderThanPrepared(artifactPath, completed(forgedPreparedSha256)), false,
+                'The prepared time comes from the completion event');
+            assert.equal(isCompletedLaunchOutputOlderThanPrepared(null, []), false);
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
     });
 });

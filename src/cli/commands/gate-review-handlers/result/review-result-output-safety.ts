@@ -11,6 +11,8 @@ import {
     quotePowerShellCliValue
 } from '../../gate-flows/task-mode/task-mode-command-format';
 import { isPlainRecord } from '../../../../core/records';
+import { fileSha256 } from '../../../../core/file-hashing';
+import { readReviewArtifactJsonFile } from '../../../../gate-runtime/review/review-artifacts';
 
 export function sha256ReviewArtifactContent(content: string): string {
     return createHash('sha256')
@@ -108,70 +110,61 @@ export function getReviewWorkStartAnchorUtc(value: unknown): string | null {
 
 /**
  * A completed launch whose authenticated output mtime predates the attempt's own launch preparation is refused by
- * the check below on every resubmission; only a fresh launch attempt of that review type can be recorded.
+ * the check below on every resubmission; only a fresh launch attempt of that review type can be recorded. The control
+ * artifact counts only while its bytes are the ones REVIEWER_LAUNCH_COMPLETED recorded for this attempt, and the
+ * prepared time comes from that event, so an edited artifact cannot unlock a fresh reviewer.
  */
-export function isCompletedLaunchOutputOlderThanPrepared(launchArtifact: Record<string, unknown> | null): boolean {
-    if (!launchArtifact || String(launchArtifact.attestation_state ?? '').trim() !== 'launched'
+export function isCompletedLaunchOutputOlderThanPrepared(
+    launchArtifactPath: string | null | undefined,
+    timelineEvents: readonly { event_type: string; details?: Record<string, unknown> | null }[]
+): boolean {
+    let launchArtifact: unknown;
+    try {
+        launchArtifact = launchArtifactPath ? readReviewArtifactJsonFile(launchArtifactPath) : null;
+    } catch {
+        return false;
+    }
+    const artifactSha256 = launchArtifactPath ? fileSha256(launchArtifactPath) : null;
+    if (!isPlainRecord(launchArtifact) || !artifactSha256 || String(launchArtifact.attestation_state ?? '').trim() !== 'launched'
         || typeof launchArtifact.review_output_source_mtime_ms !== 'number'
         || !Number.isFinite(launchArtifact.review_output_source_mtime_ms)) {
         return false;
     }
+    const attemptId = getTimestampField(launchArtifact, 'reviewer_launch_attempt_id', 'reviewerLaunchAttemptId')?.toLowerCase();
+    const completed = timelineEvents.find(event => event.event_type === 'REVIEWER_LAUNCH_COMPLETED'
+        && !!attemptId
+        && getTimestampField(event.details, 'reviewer_launch_attempt_id', 'reviewerLaunchAttemptId')?.toLowerCase() === attemptId
+        && getTimestampField(event.details, 'reviewer_launch_artifact_sha256', 'reviewerLaunchArtifactSha256')?.toLowerCase()
+            === artifactSha256.toLowerCase());
     const outputMtimeMs = parseUtcTimestampMs(launchArtifact.review_output_source_mtime_utc);
-    const workStartedAtMs = parseUtcTimestampMs(getReviewWorkStartAnchorUtc(launchArtifact));
-    return outputMtimeMs != null && workStartedAtMs != null && outputMtimeMs < workStartedAtMs;
+    const preparedAtMs = parseUtcTimestampMs(getTimestampField(completed?.details, 'launch_prepared_at_utc', 'launchPreparedAtUtc'));
+    return outputMtimeMs != null && preparedAtMs != null && outputMtimeMs < preparedAtMs;
 }
 
 export function assertReviewOutputNotOlderThanDelegation(options: {
     taskId: string;
     reviewType: string;
-    preflightPath: string;
     repoRoot: string;
-    reviewerExecutionMode: string;
-    reviewerIdentity: string;
-    reviewOutputSourcePath: string | null | undefined;
     reviewOutputSourceMtimeUtc: string | null | undefined;
     /** From getReviewWorkStartAnchorUtc. */
     workStartedAtUtc: string | null | undefined;
 }): void {
     const reviewOutputSourceMtimeMs = parseUtcTimestampMs(options.reviewOutputSourceMtimeUtc);
     const workStartedAtMs = parseUtcTimestampMs(options.workStartedAtUtc);
-    if (reviewOutputSourceMtimeMs == null) {
+    if (reviewOutputSourceMtimeMs == null || (workStartedAtMs != null && reviewOutputSourceMtimeMs >= workStartedAtMs)) {
         return;
     }
-    const stdinGateCommand = [
-        `${buildGateCommandPrefix(options.repoRoot)} gate record-review-result`,
-        '--task-id', quotePowerShellCliValue(options.taskId),
-        '--review-type', quotePowerShellCliValue(options.reviewType),
-        '--preflight-path', quotePowerShellCliValue(options.preflightPath),
-        '--review-output-stdin',
-        '--repo-root', quotePowerShellCliValue(options.repoRoot),
-        '--reviewer-execution-mode', quotePowerShellCliValue(options.reviewerExecutionMode),
-        '--reviewer-identity', quotePowerShellCliValue(options.reviewerIdentity)
-    ].join(' ');
-    const stdinCommand = options.reviewOutputSourcePath
-        ? `Get-Content -Raw -LiteralPath ${quotePowerShellCliValue(options.reviewOutputSourcePath)} | ${stdinGateCommand}`
-        : stdinGateCommand;
-    if (workStartedAtMs == null) {
-        throw new Error(
-            `Review output path-mode timing is ambiguous for '${options.reviewType}': ` +
+    const reason = workStartedAtMs == null
+        ? `Review output path-mode timing is ambiguous for '${options.reviewType}': ` +
             'launch_prepared_at_utc (delegation_started_at_utc for older records) is missing or invalid, ' +
-            'so path metadata cannot prove post-launch authorship. ' +
-            'Receipt materialization remains blocked.\n\n' +
-            'Safe recovery: rerun record-review-result by piping the same delegated reviewer output through stdin after ' +
-            `delegation evidence exists. PowerShell-safe command:\n${stdinCommand}\n` +
-            'Do not backdate delegation evidence or edit file mtimes to bypass this check.'
-        );
-    }
-    if (reviewOutputSourceMtimeMs >= workStartedAtMs) {
-        return;
-    }
+            'so path metadata cannot prove the output was written for this reviewer launch attempt.'
+        : `Review output path-mode timing is impossible for '${options.reviewType}': ` +
+            `review_output_source_mtime_utc (${options.reviewOutputSourceMtimeUtc}) is earlier than ` +
+            `this reviewer launch attempt's start (${options.workStartedAtUtc}). ` +
+            'The output file existed before prepare-reviewer-launch prepared this attempt (for example an older report copied ' +
+            'with its timestamp), so path metadata cannot prove it was written for this attempt.';
     throw new Error(
-        `Review output path-mode timing is impossible for '${options.reviewType}': ` +
-        `review_output_source_mtime_utc (${options.reviewOutputSourceMtimeUtc}) is earlier than ` +
-        `this reviewer launch attempt's start (${options.workStartedAtUtc}). ` +
-        'The output file existed before prepare-reviewer-launch prepared this attempt (for example an older report copied ' +
-        'with its timestamp), so path metadata cannot prove it was written for this attempt. ' +
-        'Receipt materialization remains blocked for this output.\n\n' +
+        `${reason} Receipt materialization remains blocked for this output.\n\n` +
         `Safe recovery: relaunch only the '${options.reviewType}' review. Run prepare-reviewer-launch again for this review type; ` +
         `next-step prints the exact command: ${buildGateCommandPrefix(options.repoRoot)} next-step ` +
         `${quotePowerShellCliValue(options.taskId)} --repo-root ${quotePowerShellCliValue(options.repoRoot)}\n` +

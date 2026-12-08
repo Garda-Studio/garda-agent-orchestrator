@@ -1404,6 +1404,86 @@ describe('cli/commands/gates review launch prepared metadata', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
+    async function completeCodeLaunchWithOutput(repoRoot: string, taskId: string, outputMtime: Date | null) {
+        const fixture = await seedRoutedReviewerLaunchFixture({ repoRoot, taskId });
+        const launchArtifactPath = fixture.launchArtifactPath;
+        const prepareArgs = [
+            'gate',
+            'prepare-reviewer-launch',
+            '--task-id', taskId,
+            '--review-type', 'code',
+            '--repo-root', repoRoot,
+            '--reviewer-execution-mode', 'delegated_subagent',
+            '--reviewer-identity', fixture.reviewerIdentity,
+            '--reviewer-launch-artifact-path', launchArtifactPath
+        ];
+        const prepare = await runCliWithCapturedOutput(prepareArgs, { cwd: repoRoot });
+        assert.equal(prepare.exitCode, 0, prepare.errors.join('\n'));
+        const reviewOutputPath = String(JSON.parse(fs.readFileSync(launchArtifactPath, 'utf8')).review_output_path);
+        await recordReviewerDelegationStartedForTest({
+            repoRoot,
+            taskId,
+            reviewerIdentity: fixture.reviewerIdentity,
+            launchArtifactPath,
+            providerInvocationId: 'test-invocation-older-output'
+        });
+        fs.writeFileSync(reviewOutputPath, '{"findings":[]}\n', 'utf8');
+        if (outputMtime) fs.utimesSync(reviewOutputPath, outputMtime, outputMtime);
+        const complete = await runCliWithCapturedOutput([
+            'gate',
+            'complete-reviewer-launch',
+            '--task-id', taskId,
+            '--review-type', 'code',
+            '--repo-root', repoRoot,
+            '--reviewer-execution-mode', 'delegated_subagent',
+            '--reviewer-identity', fixture.reviewerIdentity,
+            '--reviewer-launch-artifact-path', launchArtifactPath,
+            '--provider-invocation-id', 'test-invocation-older-output',
+            '--attestation-source', 'test_provider_controller',
+            ...launchArtifactInputArgsForTest(launchArtifactPath),
+            '--fork-context', 'false'
+        ], { cwd: repoRoot });
+        assert.equal(complete.exitCode, 0, complete.errors.join('\n'));
+        return { launchArtifactPath, prepareArgs };
+    }
+
+    it('prepare-reviewer-launch supersedes a completed attempt whose authenticated output predates its preparation', async () => {
+        const repoRoot = createTempRepo();
+        try {
+            const { launchArtifactPath, prepareArgs } = await completeCodeLaunchWithOutput(
+                repoRoot, 'T-016-prepare-older-output', new Date('2000-01-01T00:00:00.000Z'));
+            const firstAttemptId = JSON.parse(fs.readFileSync(launchArtifactPath, 'utf8')).reviewer_launch_attempt_id;
+            const relaunch = await runCliWithCapturedOutput(prepareArgs, { cwd: repoRoot });
+            assert.equal(relaunch.exitCode, 0, relaunch.errors.join('\n'));
+            const fresh = JSON.parse(fs.readFileSync(launchArtifactPath, 'utf8'));
+            assert.notEqual(fresh.reviewer_launch_attempt_id, firstAttemptId);
+            assert.ok(fresh.superseded_launch_artifact.mismatches.includes('completed reviewer output predates its launch preparation'));
+        } finally {
+            fs.rmSync(repoRoot, { recursive: true, force: true });
+        }
+    });
+
+    it('prepare-reviewer-launch does not let an edited completed artifact discard its unrecorded review', async () => {
+        const repoRoot = createTempRepo();
+        try {
+            const { launchArtifactPath, prepareArgs } = await completeCodeLaunchWithOutput(repoRoot, 'T-016-prepare-edited-output', null);
+            const completed = JSON.parse(fs.readFileSync(launchArtifactPath, 'utf8')) as Record<string, unknown>;
+            // Review shopping: make the returned (possibly failed) review look unrecordable to get a fresh reviewer.
+            fs.writeFileSync(launchArtifactPath, JSON.stringify({
+                ...completed,
+                review_output_source_mtime_utc: '2000-01-01T00:00:00.000Z',
+                review_output_source_mtime_ms: Date.parse('2000-01-01T00:00:00.000Z')
+            }, null, 2) + '\n', 'utf8');
+            const editedText = fs.readFileSync(launchArtifactPath, 'utf8');
+            const relaunch = await runCliWithCapturedOutput(prepareArgs, { cwd: repoRoot });
+            assert.notEqual(relaunch.exitCode, 0);
+            assert.match(relaunch.errors.join('\n'), /immutable reviewer launch attempt is already launched/);
+            assert.equal(fs.readFileSync(launchArtifactPath, 'utf8'), editedText);
+        } finally {
+            fs.rmSync(repoRoot, { recursive: true, force: true });
+        }
+    });
+
     it('prepare-reviewer-launch leaves current prepared launch metadata unchanged', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-266-prepare-launch-current';
