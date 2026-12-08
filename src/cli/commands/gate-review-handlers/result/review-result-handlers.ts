@@ -2862,9 +2862,9 @@ function restoreCompletedReviewerOutput(options: {
     if (!requested || !bound || normalizeArtifactPathForComparison(requested) !== normalizeArtifactPathForComparison(bound)) {
         // Stdin or another path may carry transport-changed bytes (CRLF, a stripped or added newline). The bound
         // output, intact or restored from its verified copy, still holds the bytes the completed launch authenticated.
-        const intact = !!bound && (fileSha256(bound) === sha256
-            || (!!authenticatedMtime && restoreReviewerOutput({ ...options, outputPath: bound, sha256 }) !== 'lost'));
-        return intact && bound ? { sha256, lost: false, ...authenticatedMtime, authenticatedOutputPath: bound } : { sha256, lost: false };
+        // The caller restores it only when the submitted bytes do not match.
+        return bound && (!!authenticatedMtime || fileSha256(bound) === sha256)
+            ? { sha256, lost: false, ...authenticatedMtime, authenticatedOutputPath: bound } : { sha256, lost: false };
     }
     const presentHash = fileSha256(bound);
     if (presentHash === sha256) return { sha256, lost: false, ...authenticatedMtime };
@@ -2910,7 +2910,11 @@ async function handleRecordReviewResultUnlocked(
     );
     let completedOutput = completedLaunchOutput;
     const authenticatedOutputPath = completedOutput?.authenticatedOutputPath;
-    if (authenticatedOutputPath && createHash('sha256').update(reviewOutput.reviewContent, 'utf8').digest('hex') !== completedOutput?.sha256) {
+    const authenticatedSha256 = completedOutput?.sha256 || '';
+    const submittedOutputMode = reviewOutput.reviewOutputMode;
+    if (authenticatedOutputPath && createHash('sha256').update(reviewOutput.reviewContent, 'utf8').digest('hex') !== authenticatedSha256
+        && (fileSha256(authenticatedOutputPath) === authenticatedSha256 || (!!completedOutput?.authenticatedMtimeUtc
+            && restoreReviewerOutput({ repoRoot, taskId, reviewType, outputPath: authenticatedOutputPath, sha256: authenticatedSha256 }) !== 'lost'))) {
         // Record the completed launch's authenticated bytes, not the submitted copy; they are re-hashed below.
         reviewOutput = await resolveReviewOutputInput({ ...options, reviewOutputStdin: false, reviewOutputPath: authenticatedOutputPath },
             repoRoot, path.dirname(preflightPath), taskId, reviewType, dependencies.readReviewOutputFromStdin, true);
@@ -3702,7 +3706,8 @@ async function handleRecordReviewResultUnlocked(
     console.log(`ReceiptPath: ${normalizePath(receiptPath)}`);
     console.log(`ReviewerExecutionMode: ${reviewerExecutionMode}`);
     console.log(`ReviewerIdentity: ${reviewerIdentity}`);
-    console.log(`ReviewOutputMode: ${reviewOutput.reviewOutputMode}`);
+    // A submission replaced by the authenticated bound output keeps its own mode; ReviewOutputSourcePath names the recorded file.
+    console.log(`ReviewOutputMode: ${submittedOutputMode}`);
     console.log(`ReviewOutputPath: ${normalizePath(reviewOutput.reviewOutputPath)}`);
     console.log(`ReviewOutputSha256: ${rawReviewOutputSha256 || 'n/a'}`);
     console.log(`ReviewMaterializationFidelity: ${reviewMaterializationFidelity}`);

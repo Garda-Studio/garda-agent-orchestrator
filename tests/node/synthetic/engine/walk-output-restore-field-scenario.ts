@@ -27,6 +27,7 @@ export function outputRestoreFieldScenario(): WalkScenario {
             const bound = argv[argv.indexOf('--review-output-path') + 1];
             const copy = path.join(root, '.git', 'stand-transport-review-output.md');
             fs.writeFileSync(copy, fs.readFileSync(bound, 'utf8').trimEnd() + '\r\n\r\n');
+            assert.notDeepEqual(fs.readFileSync(copy), fs.readFileSync(bound), 'The planted copy must differ from the bound output');
             await runOperatorApprovedCommand(step, [[/--review-output-path\s+(?:"[^"]*"|\S+)/u, '--review-output-path ' + JSON.stringify(copy)]]);
             submitted = step.index;
             return true;
