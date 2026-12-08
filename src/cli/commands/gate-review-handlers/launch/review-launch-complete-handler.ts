@@ -464,7 +464,7 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
     if (!effectiveProviderInvocationId && !effectiveControllerInvocationId) {
         throw new Error(
             'ProviderInvocationId or ControllerInvocationId is required. ' +
-            'Run record-reviewer-delegation-started immediately after launching the delegated reviewer.'
+            'Run record-reviewer-delegation-started after launching the delegated reviewer.'
         );
     }
     const delegationStartedAtUtc = getStringField(
@@ -474,7 +474,7 @@ return async function handleCompleteReviewerLaunch(gateArgv: string[]): Promise<
     );
     if (!delegationStartedAtUtc) {
         throw new Error(
-            'delegation_started_at_utc is required. Run record-reviewer-delegation-started immediately after launching the delegated reviewer before complete-reviewer-launch.'
+            'delegation_started_at_utc is required. Run record-reviewer-delegation-started before complete-reviewer-launch.'
         );
     }
     const effectiveDelegationStartedAtUtc = delegationStartedAtUtc;

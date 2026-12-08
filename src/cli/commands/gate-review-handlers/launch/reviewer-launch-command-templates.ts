@@ -69,7 +69,7 @@ export function buildReviewerLaunchNextAction(): string {
         'ReviewerLaunchArtifactPath is main-agent control metadata; ReviewerLaunchInputArtifactPath is the reviewer-facing handoff. ' +
         'Do not reconstruct reviewer prompts from memory. ' +
         `${REVIEWER_REAL_SUBAGENT_OR_STOP_INSTRUCTION} ` +
-        'Immediately run record-reviewer-delegation-started with the resolved provider reviewer identity and launch_input evidence. ' +
+        'Run record-reviewer-delegation-started with the resolved provider reviewer identity and launch_input evidence as soon as the launch returns that identity. ' +
         'If the reviewer returns a transport or runtime error without valid review output, run record-reviewer-launch-failed and do not run complete-reviewer-launch. ' +
         'Run complete-reviewer-launch only after successful reviewer completion and after the returned review output is available at ReviewOutputPath.'
     );
@@ -83,7 +83,7 @@ export function buildPreparedReviewerLaunchNextAction(handoffArtifactNames: stri
         `${REVIEWER_REAL_SUBAGENT_OR_STOP_INSTRUCTION} ` +
         'Do not open or summarize the generated review context in the main agent. Then update only the ' +
         'after_launch_required_updates fields while preserving the prepared hashes. ' +
-        'Run record-reviewer-delegation-started immediately after provider launch. ' +
+        'Run record-reviewer-delegation-started as soon as the provider launch returns the reviewer id. ' +
         'If the reviewer returns a transport or runtime error without valid review output, run record-reviewer-launch-failed and do not run complete-reviewer-launch. ' +
         'Run complete-reviewer-launch only after successful reviewer completion and after the returned review output is available at ReviewOutputPath.'
     );

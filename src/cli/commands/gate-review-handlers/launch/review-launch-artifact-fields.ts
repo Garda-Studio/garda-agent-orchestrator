@@ -347,8 +347,8 @@ export function getReviewerLaunchArtifactMismatchReasons(
                 !== options.preparedLaunchEventSha256
         ) {
             mismatches.push('prepared_launch_event_sha256 mismatch');
-        } else if (
-            !findMatchingReviewerLaunchPreparedEvent(options.timelineEvents, {
+        } else {
+            const preparedEvent = findMatchingReviewerLaunchPreparedEvent(options.timelineEvents, {
                 taskId: options.taskId,
                 reviewType: options.reviewType,
                 reviewerExecutionMode: options.reviewerExecutionMode,
@@ -359,12 +359,24 @@ export function getReviewerLaunchArtifactMismatchReasons(
                 launchBindingSha256: options.launchBindingSha256,
                 preparedLaunchEventSha256: options.preparedLaunchEventSha256,
                 minSequenceExclusive: options.routingEventSequence
-            })
-        ) {
-            mismatches.push('prepared_launch_event_sha256 is not current telemetry');
+            });
+            if (!preparedEvent) {
+                mismatches.push('prepared_launch_event_sha256 is not current telemetry');
+            } else if (!isPreparedTimeFromPreparedEvent(artifact, preparedEvent)) {
+                mismatches.push('launch_prepared_at_utc mismatch');
+            }
         }
     }
     return mismatches;
+}
+
+/** Reviewer output timing is measured from the prepared time, so it must be the one REVIEWER_LAUNCH_PREPARED recorded. */
+export function isPreparedTimeFromPreparedEvent(
+    artifact: Record<string, unknown>,
+    preparedEvent: ReviewDependencyTimelineEvent
+): boolean {
+    const recorded = getStringField(preparedEvent.details || {}, 'launch_prepared_at_utc', 'launchPreparedAtUtc');
+    return !!recorded && getStringField(artifact, 'launch_prepared_at_utc', 'launchPreparedAtUtc') === recorded;
 }
 
 export function findMatchingReviewerLaunchPreparedEvent(

@@ -51,6 +51,7 @@ import {
     removeArtifactIfExists
 } from '../../shared-command-utils';
 import { readDependencyTimelineEvents } from '../result/review-dependency-timeline';
+import { isCompletedLaunchOutputOlderThanPrepared } from '../result/review-result-output-safety';
 import { buildOperatorNextActionBlock } from '../../../../gates/shared/operator-action-output';
 import {
     assertArtifactReviewLaneEvidence,
@@ -454,6 +455,10 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
     const existingLaunchAttemptId = existingArtifact
         ? getStringField(existingArtifact, 'reviewer_launch_attempt_id', 'reviewerLaunchAttemptId')
         : '';
+    // A completed attempt whose bound output predates its own launch preparation can never be recorded
+    // (record-review-result refuses it every time); a fresh attempt of this review type supersedes it.
+    const existingAttemptUnrecordable = !existingAttemptSuperseded
+        && !!existingArtifact && isCompletedLaunchOutputOlderThanPrepared(launchArtifactPath, timelineEvents);
     if (existingAttestationState === 'delegation_started' && !existingAttemptSuperseded) {
         throw new Error(
             `The immutable reviewer launch attempt is already delegation_started for '${reviewType}'. ` +
@@ -464,6 +469,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         existingAttestationState === 'launched'
         && existingArtifact
         && !existingAttemptSuperseded
+        && !existingAttemptUnrecordable
         && !isCompletedReviewerLaunchAttemptConsumed(timelineEvents, existingArtifact)
     ) {
         if (getStringField(existingArtifact, 'review_context_sha256', 'reviewContextSha256') !== contextSha256) {
@@ -537,6 +543,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         if (
             candidateState === 'launched'
             && !isCompletedReviewerLaunchAttemptConsumed(timelineEvents, candidateArtifact)
+            && !isCompletedLaunchOutputOlderThanPrepared(candidateArtifactPath, timelineEvents)
         ) {
             return candidateState;
         }
@@ -1242,6 +1249,7 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
             existingEvidenceType === COMPLETED_REVIEWER_LAUNCH_EVIDENCE_TYPE
             && existingAttestationState === 'launched'
             && !existingAttemptSuperseded
+            && !existingAttemptUnrecordable
             && isCurrentCompletedReviewerLaunchArtifact({
                 repoRoot,
                 artifactPath: launchArtifactPath,
@@ -1268,7 +1276,9 @@ return async function handlePrepareReviewerLaunch(gateArgv: string[]): Promise<v
         }
         supersededLaunchArtifact = snapshotSupersededReviewerLaunchArtifact({
             artifactPath: launchArtifactPath,
-            mismatches: preparedMismatches
+            mismatches: existingAttemptUnrecordable
+                ? ['completed reviewer output predates its launch preparation', ...preparedMismatches]
+                : preparedMismatches
         });
     }
     const recordInvocationCommand = buildRecordReviewInvocationCommand({

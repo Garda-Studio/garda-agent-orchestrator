@@ -107,7 +107,7 @@ import {
     assertReviewOutputNotOlderThanDelegation,
     assertReviewTreeStateFreshOrHistoricalFailure,
     buildSafeReviewOutputRetryInstruction,
-    getDelegationStartedAtUtc,
+    getReviewWorkStartAnchorUtc,
     isFailedReviewVerdictToken,
     sha256ReviewArtifactContent
 } from './review-result-output-safety';
@@ -1821,17 +1821,9 @@ async function terminalizeCompletedLaunchAfterFindingsRejection(options: {
     assertReviewOutputNotOlderThanDelegation({
         taskId: options.taskId,
         reviewType: options.reviewType,
-        preflightPath: options.preflightPath,
         repoRoot: options.repoRoot,
-        reviewerExecutionMode: 'delegated_subagent',
-        reviewerIdentity: options.reviewerIdentity,
-        reviewOutputSourcePath: resolvedReviewOutputSourcePath,
         reviewOutputSourceMtimeUtc: options.reviewOutputSourceMtimeUtc,
-        delegationStartedAtUtc: getArtifactStringField(
-            launchArtifact,
-            'delegation_started_at_utc',
-            'delegationStartedAtUtc'
-        )
+        workStartedAtUtc: getReviewWorkStartAnchorUtc(launchArtifact)
     });
     try {
         await persistReviewOutputCorrectionRequired({
@@ -2513,13 +2505,9 @@ async function recordReviewReceiptFromArtifacts(options: {
     assertReviewOutputNotOlderThanDelegation({
         taskId: options.taskId,
         reviewType: options.reviewType,
-        preflightPath: options.preflightPath,
         repoRoot: options.repoRoot,
-        reviewerExecutionMode: options.reviewerExecutionMode,
-        reviewerIdentity: options.reviewerIdentity,
-        reviewOutputSourcePath: options.rawReviewOutputSourcePath ?? options.rawReviewOutputPath ?? null,
         reviewOutputSourceMtimeUtc: options.rawReviewOutputSourceMtimeUtc,
-        delegationStartedAtUtc: getDelegationStartedAtUtc(reviewerProvenance)
+        workStartedAtUtc: getReviewWorkStartAnchorUtc(reviewerProvenance)
     });
     const strictFindingsOnlyOutput = reviewContextRequiresFindingsOnlyArtifact(parsedReviewContext);
     const expectedPassVerdict = reviewLaneContract.passVerdict;

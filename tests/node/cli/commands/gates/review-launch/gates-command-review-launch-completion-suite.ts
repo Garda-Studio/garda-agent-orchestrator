@@ -2294,6 +2294,54 @@ describe('cli/commands/gates review launch completion', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
+    it('complete-reviewer-launch rejects a forged earlier launch_prepared_at_utc after delegation started', async () => {
+        const repoRoot = createTempRepo();
+        const taskId = 'T-016-complete-forged-prepared-time';
+        const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId });
+        await prepareReviewerLaunchForTest({
+            repoRoot,
+            taskId,
+            reviewerIdentity: fixture.reviewerIdentity,
+            launchArtifactPath: fixture.launchArtifactPath
+        });
+        await recordReviewerDelegationStartedForTest({
+            repoRoot,
+            taskId,
+            reviewerIdentity: fixture.reviewerIdentity,
+            launchArtifactPath: fixture.launchArtifactPath,
+            providerInvocationId: 'test-invocation-016-forged'
+        });
+        const startedArtifact = JSON.parse(fs.readFileSync(fixture.launchArtifactPath, 'utf8')) as Record<string, unknown>;
+        // An early prepared time would let an old copied report pass the output-age check and stretch the work windows.
+        fs.writeFileSync(fixture.launchArtifactPath, JSON.stringify({
+            ...startedArtifact,
+            launch_prepared_at_utc: '2000-01-01T00:00:00.000Z'
+        }, null, 2) + '\n', 'utf8');
+        const forgedArtifactText = fs.readFileSync(fixture.launchArtifactPath, 'utf8');
+
+        const complete = await runCliWithCapturedOutput([
+            'gate',
+            'complete-reviewer-launch',
+            '--task-id', taskId,
+            '--review-type', 'code',
+            '--repo-root', repoRoot,
+            '--reviewer-execution-mode', 'delegated_subagent',
+            '--reviewer-identity', fixture.reviewerIdentity,
+            '--reviewer-launch-artifact-path', fixture.launchArtifactPath,
+            '--provider-invocation-id', 'test-invocation-016-forged',
+            '--attestation-source', 'test_provider_controller',
+            ...launchArtifactInputArgsForTest(fixture.launchArtifactPath),
+            '--fork-context', 'false'
+        ], { cwd: repoRoot });
+
+        assert.notEqual(complete.exitCode, 0);
+        assert.match(complete.errors.join('\n'), /launch_prepared_at_utc/);
+        assert.equal(fs.readFileSync(fixture.launchArtifactPath, 'utf8'), forgedArtifactText);
+        assert.equal(readTaskTimelineEvents(repoRoot, taskId).some((event) => event.event_type === 'REVIEWER_LAUNCH_COMPLETED'), false);
+
+        fs.rmSync(repoRoot, { recursive: true, force: true });
+    });
+
     it('complete-reviewer-launch rejects a substituted review execution contract binding', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-992-review-execution-binding-tamper';

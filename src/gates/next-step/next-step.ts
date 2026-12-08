@@ -531,6 +531,8 @@ import {
 import { readTimedOutIntermediateAttempt, resolveTimedOutIntermediateRoute } from './next-step-intermediate-timeout';
 import { buildProjectMemoryReviewHint } from '../project-memory-impact/project-memory-review-hint';
 import { readPersistedRemediationReviewContextRefusal } from '../../cli/commands/gate-flows/review-context/review-context-flow';
+import { isCompletedLaunchOutputOlderThanPrepared } from '../../cli/commands/gate-review-handlers/result/review-result-output-safety';
+import { readDependencyTimelineEvents } from '../../cli/commands/gate-review-handlers/result/review-dependency-timeline';
 import {
     readCurrentProtectedScopeBeforePreflight
 } from './next-step-protected-scope';
@@ -6483,6 +6485,8 @@ export function resolveNextStepDecisionRoute(
                 recordedAttemptIsCurrent: state.reviewerProvenance?.attestation_type === 'reviewer_invocation_attestation'
                     && state.reviewerProvenance.reviewer_launch_artifact_sha256 === currentReviewerLaunchArtifactEvidence?.sha256,
                 stateViolationsText: stateViolations,
+                launchOutputOlderThanPrepared: launchArtifactEvidence.state === 'launched'
+                    && isCompletedLaunchOutputOlderThanPrepared(launchArtifactEvidence.path, readDependencyTimelineEvents(taskEventsPath)),
                 launchArtifactOrphanedReason: launchArtifactEvidence.orphanedReason,
                 providerLaunchTargetSummary,
                 reviewerReadinessChain,

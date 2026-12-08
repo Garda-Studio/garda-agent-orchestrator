@@ -266,7 +266,7 @@ return async function handleRecordReviewerDelegationStarted(gateArgv: string[]):
     if (Object.prototype.hasOwnProperty.call(options, 'delegationStartedAtUtc')) {
         throw new Error(
             'Caller-supplied --delegation-started-at-utc is not accepted. ' +
-            'Omit the flag so the gate records its own UTC timestamp immediately after provider launch.'
+            'Omit the flag so the gate records its own UTC timestamp.'
         );
     }
     const attestationSource = normalizeReviewerLaunchAttestationSource(options.attestationSource);

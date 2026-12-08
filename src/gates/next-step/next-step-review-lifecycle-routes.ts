@@ -184,7 +184,7 @@ export function buildReviewerOneShotLaunchHint(options: {
         `(launch_input_sha256=${options.launchInputArtifactSha256}) ` +
         'or CopyPasteReviewerLaunchPrompt from prepare-reviewer-launch. ' +
         'ReviewerLaunchArtifactPath is main-agent control metadata, not the clean-context reviewer prompt. ' +
-        'Then run record-reviewer-delegation-started immediately after provider launch.'
+        'Then run record-reviewer-delegation-started as soon as the provider launch returns the reviewer id.'
     );
 }
 
