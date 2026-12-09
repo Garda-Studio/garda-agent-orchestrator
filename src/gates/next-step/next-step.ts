@@ -348,7 +348,9 @@ import {
 } from './next-step-pre-review-routing';
 import {
     buildBaselineOnlyPreImplementationRoute,
-    EXPECTED_RED_TEST_FIRST_GUIDANCE,
+    buildExpectedRedTestFirstCommand,
+    EXPECTED_RED_TEST_FIRST_TITLE,
+    expectedRedTestFirstGuidance,
     readFreshEntryFollowUpScopeProtection
 } from './next-step-pre-implementation-routing';
 import {
@@ -4873,10 +4875,10 @@ export function resolveNextStepDecisionRoute(
                 navigatorCommand
             }
             : postReviewSourceMutationGuard,
-        workspaceReadiness: preGuardWorkspaceReadiness.awaitingMaterializedPlannedScope
-            && hasTestFirstExpectedRedDeclaration(taskEntry)
-            ? { ...preGuardWorkspaceReadiness, reason: `${preGuardWorkspaceReadiness.reason} ${EXPECTED_RED_TEST_FIRST_GUIDANCE}` }
-            : preGuardWorkspaceReadiness,
+        workspaceReadiness: preGuardWorkspaceReadiness,
+        expectedRedTestFirst: hasTestFirstExpectedRedDeclaration(taskEntry) ? { title: EXPECTED_RED_TEST_FIRST_TITLE,
+            reason: expectedRedTestFirstGuidance(true),
+            command: buildExpectedRedTestFirstCommand({ cliPrefix, taskId, preflightCommandPath, rulePackCommandPath }) } : null,
         get workspaceRefreshCommand() { return buildWorkspaceRefreshCommand(); },
         // Only a write without an authenticated remediation transition. Lost evidence with an unchanged
         // workspace keeps its ordinary restart route (decision 2) and needs no user approval.
@@ -5522,7 +5524,9 @@ export function resolveNextStepDecisionRoute(
             taskEntry,
             taskMode,
             preflight,
-            auditedNoOpPassed: resolveAuditedNoOpState().passed
+            auditedNoOpPassed: resolveAuditedNoOpState().passed,
+            preflightCommandPath,
+            rulePackCommandPath
         }),
         resolveTestFirstExpectedFailureRoute: () => buildTestFirstExpectedFailureRoute({
             rulePackCommandPath,

@@ -23,7 +23,7 @@ import { renamedParentFieldScenario } from './walk-parent-coverage-scenarios';
 import { renameCommitFieldScenario, T030_RENAME_COMMIT_FIELD_CASE_ID } from './walk-rename-commit-field-scenario';
 import { outputRestoreFieldScenario, T030F1_OUTPUT_RESTORE_FIELD_CASE_ID } from './walk-output-restore-field-scenario';
 import { blockingLaunchFieldScenario, T016F1_BLOCKING_LAUNCH_FIELD_CASE_ID } from './walk-blocking-launch-field-scenario';
-import { expectedRedTestFirstFieldScenario, T032_EXPECTED_RED_FIRST_FIELD_CASE_ID } from './walk-expected-red-first-field-scenario';
+import { expectedRedTestFirstFieldScenario, T032_EXPECTED_RED_FIRST_FIELD_CASE_ID, T032_EXPECTED_RED_PLANNED_FIELD_CASE_ID } from './walk-expected-red-first-field-scenario';
 import { F_TASK_LOW_FIELD_CASE_IDS, followUpTaskLowFieldScenario } from './walk-recovery-coverage-scenarios';
 import { activeUpdateFieldScenario, closedTaskUpdateFieldScenario, draftUpdateFieldScenario, legacyBuiltInProfileUpdateFieldScenario,
     reviewCycleMarkBlockedFieldScenario, workflowNoChangeScenario } from './walk-update-workflow-field-scenarios';
@@ -79,6 +79,7 @@ export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2)
     if (id === T030F1_OUTPUT_RESTORE_FIELD_CASE_ID) return outputRestoreFieldScenario();
     if (id === T016F1_BLOCKING_LAUNCH_FIELD_CASE_ID) return blockingLaunchFieldScenario();
     if (id === T032_EXPECTED_RED_FIRST_FIELD_CASE_ID) return expectedRedTestFirstFieldScenario();
+    if (id === T032_EXPECTED_RED_PLANNED_FIELD_CASE_ID) return expectedRedTestFirstFieldScenario(true);
     if (id === T437_STALE_BASELINE_FIELD_CASE_ID) return staleQualityBaselineSelectionScenario();
     if (id === T437_DOC_IMPACT_FLAG_MISMATCH_FIELD_CASE_ID || id === T437_UNCHANGED_RECLASSIFICATION_FIELD_CASE_ID) return closeoutEvidenceMistakeScenario(id);
     if ((OP056_FIELD_CASE_IDS as readonly string[]).includes(id)) return workflowConfigDriftResolvedScenario(id as typeof OP056_FIELD_CASE_IDS[number]);

@@ -66,6 +66,8 @@ export interface NextStepOptionalSkillActivationRoutingOptions {
 
 export interface NextStepPreGuardRoutingOptions {
     testFirstAuthorityRefresh?: () => NextStepPreReviewRoute;
+    /** An expected-red task classifies only its failing test before the planned scope is materialized. */
+    expectedRedTestFirst?: { title: string; reason: string; command: NextStepCommand } | null;
     preflightCycleReadiness: NextStepReadinessState;
     preflightCycleRefreshCommand: string;
     protectedControlPlane: NextStepProtectedControlPlaneRoutingOptions;
@@ -286,12 +288,13 @@ export function resolveNextStepPreGuardRoute(
     }
 
     if (!options.workspaceReadiness.ready && options.workspaceReadiness.awaitingMaterializedPlannedScope) {
+        const expectedRed = options.expectedRedTestFirst;
         return {
             status: 'BLOCKED',
             nextGate: 'materialize-planned-scope',
-            title: 'Materialize planned task changes before refreshing preflight.',
-            reason: options.workspaceReadiness.reason,
-            commands: []
+            title: expectedRed?.title ?? 'Materialize planned task changes before refreshing preflight.',
+            reason: expectedRed?.reason ?? options.workspaceReadiness.reason,
+            commands: expectedRed ? [expectedRed.command] : []
         };
     }
 

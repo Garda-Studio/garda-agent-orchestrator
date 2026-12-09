@@ -139,7 +139,7 @@ test('field-r144-test-failure-docs-only', () => checkFieldCase('field-r144-test-
 test('field-r144-update-legacy-built-in-profile', () => checkFieldCase('field-r144-update-legacy-built-in-profile'));
 
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
-    assert.equal(FIELD_CASE_SCENARIOS.length, 18 + OWN_LANE_DELTA_FIELD_IDS.length + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length + R144_BACKFILL_FIELD_CASE_IDS.length
+    assert.equal(FIELD_CASE_SCENARIOS.length, 19 + OWN_LANE_DELTA_FIELD_IDS.length + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length + R144_BACKFILL_FIELD_CASE_IDS.length
         + F_TASK_LOW_FIELD_CASE_IDS.length);
     assert.ok(!new Set<string>(FIELD_CASE_IDS).has('field-onlinesample-t006-6'));
     assert.match(FIELD_LEGACY_GARDA_COMMIT, /^[a-f0-9]{40}$/u);
@@ -207,7 +207,7 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
             assert.deepEqual(scenario.expectedModes, ['code:FULL', 'test:FULL', 'test:FULL']);
             continue;
         }
-        if (scenario.id === 'field-onlinesample-t032-expected-red-test-first') {
+        if (scenario.id === 'field-onlinesample-t032-expected-red-test-first' || scenario.id === 'field-onlinesample-t032-expected-red-planned-scope') {
             // T-032: the clean-baseline route tells an expected-red task to write only the failing test, then RED, then the fix.
             assert.match(scenario.disturbanceReason ?? '', /^T-032: /u);
             assert.ok(scenario.inspectNavigation && scenario.act && scenario.inspectResult && scenario.enforceReviewExpectations);
