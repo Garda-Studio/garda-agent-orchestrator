@@ -6494,7 +6494,7 @@ export function resolveNextStepDecisionRoute(
                     && state.reviewerProvenance.reviewer_launch_artifact_sha256 === currentReviewerLaunchArtifactEvidence?.sha256,
                 stateViolationsText: stateViolations,
                 launchOutputOlderThanPrepared: launchArtifactEvidence.state === 'launched'
-                    && isCompletedLaunchOutputOlderThanPrepared(launchArtifactEvidence.path, readDependencyTimelineEvents(taskEventsPath)),
+                    && isCompletedLaunchOutputOlderThanPrepared(launchArtifactEvidence.path, readDependencyTimelineEvents(taskEventsPath, { fromSnapshot: true })),
                 launchArtifactOrphanedReason: launchArtifactEvidence.orphanedReason,
                 providerLaunchTargetSummary,
                 reviewerReadinessChain,

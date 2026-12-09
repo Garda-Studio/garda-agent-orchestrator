@@ -111,6 +111,8 @@ export const NODE_WALK_FIXTURE: WalkFixtureDescriptor = {
         'scripts/build-check.cjs': failingOnceScript(COMPILE_FAILURE_FLAG, 'build'),
         'scripts/full-suite-check.cjs': failingOnceScript(FULL_SUITE_FAILURE_FLAG, 'full suite')
     },
+    // A colored reporter (FORCE_COLOR, as on CI) wraps the spec line in SGR codes: match the line without them,
+    // and quote the retained line itself, which the gate finds verbatim in the output.
     passedCaseQuote: (_root, _source, selector, output) => output.split(/\r?\n/u).find(line =>
-        line.includes(selector) && /^(?:ok \d+ -|✔)/u.test(line.trim()))
+        line.includes(selector) && /^(?:ok \d+ -|✔)/u.test(line.replace(/\u001b\[[0-9;]*m/gu, '').trim()))
 };
