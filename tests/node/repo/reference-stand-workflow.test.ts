@@ -46,6 +46,11 @@ test('reference stand is manual only, immutable, bounded, least privilege and up
     assert.match(plan, /fetch-depth: 0/u);
     assert.ok(plan.indexOf('Verify pinned native field producer') < plan.indexOf('Validate manual selection'));
     assert.match(plan, /run: node scripts\/ci\/reference-stand-source-fixtures[.]cjs/u);
+    // The merged source identity binds process.version: plan resolves one exact Node, every shard and verdict installs it.
+    assert.match(plan, /node: \$\{\{ steps\.node\.outputs\.version \}\}/u);
+    assert.match(plan, /id: node\n {8}(?:#.*\n {8})*run: echo "version=\$\(node -p process\.versions\.node\)" >> "\$GITHUB_OUTPUT"/u);
+    assert.equal((workflow.match(/node-version: \$\{\{ needs\.plan\.outputs\.node \}\}/gu) ?? []).length, 2);
+    assert.equal((workflow.match(/node-version:/gu) ?? []).length, 3);
     assert.match(workflow, /shell: bash/u); assert.match(workflow, /command -v icacls/u);
     for (const timeout of workflow.matchAll(/timeout-minutes: (\d+)/gu)) assert.ok(Number(timeout[1]) < 360);
     assert.match(workflow, /name: Upload partial evidence even on failure\n {8}if: always\(\)/u);

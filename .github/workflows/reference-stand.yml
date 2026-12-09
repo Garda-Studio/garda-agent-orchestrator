@@ -89,6 +89,7 @@ jobs:
     outputs:
       shards: ${{ steps.matrix.outputs.shards }}
       systems: ${{ steps.matrix.outputs.systems }}
+      node: ${{ steps.node.outputs.version }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -97,6 +98,11 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24'
+      - name: Resolve one Node version for every job
+        id: node
+        # The source identity binds process.version; runner images roll out per job, so a bare major can mix patch
+        # releases across shards and the merge would refuse the run.
+        run: echo "version=$(node -p process.versions.node)" >> "$GITHUB_OUTPUT"
       - name: Verify pinned native field producer
         run: node scripts/ci/reference-stand-source-fixtures.cjs
       - name: Validate manual selection
@@ -119,7 +125,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: '24'
+          node-version: ${{ needs.plan.outputs.node }}
           cache: npm
       - name: Install dependencies
         run: npm ci --no-fund --no-audit
@@ -203,7 +209,7 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: '24'
+          node-version: ${{ needs.plan.outputs.node }}
           cache: npm
       - name: Install dependencies
         run: npm ci --no-fund --no-audit
