@@ -641,3 +641,44 @@ test('rejects missing selected-case execution despite exit zero', async t => {
     assert.ok(result.some(item => item.includes('UNRESOLVED')));
     assert.equal(binding.result_status, 'UNRESOLVED');
 });
+
+test('a passing run of one command that did not bind a case neither proves nor hides it; a newer failed run still does', async t => {
+    // OnlineSample T-033: one class-level command served the RED/GREEN class case and the checklist method cases.
+    const SHARED = 'custom/Набор.case', X = 'Набор::acceptsCard', Y = 'Набор::rejectsCard', RUNNER = 'custom/Набор.runner';
+    const repoRoot = createTempRepo(); t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+    const config = path.join(repoRoot, 'garda-agent-orchestrator/live/config');
+    fs.mkdirSync(config, { recursive: true });
+    fs.copyFileSync(path.resolve('template/config/profiles.json'), path.join(config, 'profiles.json'));
+    seedTaskQueue(repoRoot, TASK); seedInitAnswers(repoRoot); initializeGitRepo(repoRoot);
+    assert.equal(runEnterTaskMode({ repoRoot, taskId: TASK, entryMode: 'EXPLICIT_TASK_EXECUTION', requestedDepth: 2,
+        taskSummary: 'Shared command cases', provider: 'Codex' }).exitCode, 0);
+    loadTaskEntryRulePack(repoRoot, TASK); runHandshakeForTask(repoRoot, TASK); runShellSmokeForTask(repoRoot, TASK);
+    fs.mkdirSync(path.join(repoRoot, 'custom'));
+    fs.writeFileSync(path.join(repoRoot, SHARED), `// ${X}\n// ${Y}\n`);
+    // The case source is not an operand: only an explicit --selected-case binds it, as with a Maven -Dtest class.
+    fs.writeFileSync(path.join(repoRoot, RUNNER), "process.exitCode = require('node:fs').existsSync('shared-fails') ? 3 : 0;\n");
+    const preflightPath = path.join(repoRoot, 'garda-agent-orchestrator/runtime/reviews', `${TASK}-preflight.json`);
+    runClassifyChangeCommand({ repoRoot, taskId: TASK, taskIntent: 'Shared command cases', changedFiles: [SHARED, RUNNER], outputPath: preflightPath });
+    const preflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8'));
+    const command = `node ${RUNNER} ${X} ${Y}`;
+    const run = (caseId?: string) => runIntermediateCommandCommand({ repoRoot, taskId: TASK, commandSource: 'targeted-test', command,
+        selectedCases: caseId ? [{ source: SHARED, case_id: caseId, selector: caseId }] : undefined, preflightPath });
+    const read = (caseIds: string[]) => readNativeCaseObligations({ repoRoot, taskId: TASK, preflightPath,
+        preflightSha256: validationDigest(fs.readFileSync(preflightPath)), scopeContentSha256: preflight.metrics.scope_content_sha256,
+        sources: caseIds.map(case_id => ({ source_identity: readValidationFile(repoRoot, SHARED).identity, case_id, selector: case_id,
+            syntax_status: 'UNRESOLVED' as const })) });
+    const records: string[] = [];
+    for (const caseId of [X, Y, undefined]) {
+        const result = await run(caseId);
+        assert.equal(result.exitCode, 0, result.outputLines.join('\n'));
+        records.push(result.outputLines.find(line => line.startsWith('ArtifactPath: '))!.slice(14));
+    }
+    const [forX, forY] = read([X, Y]);
+    assert.equal(path.resolve(forX.case_execution!.record_path), path.resolve(records[0]), 'X keeps its own passing run');
+    assert.equal(path.resolve(forY.case_execution!.record_path), path.resolve(records[1]), 'Y keeps its own passing run');
+    fs.writeFileSync(path.join(repoRoot, 'shared-fails'), 'fail');
+    assert.notEqual((await run(Y)).exitCode, 0);
+    assert.throws(() => read([X]), /latest matching command.+not an authenticated successful execution/u,
+        'a newer failed run of the same command supersedes the older PASS even when it selected another case');
+    assert.throws(() => read([Y]), /latest matching command.+not an authenticated successful execution/u);
+});
