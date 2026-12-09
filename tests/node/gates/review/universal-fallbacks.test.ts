@@ -23,12 +23,12 @@ import { createTempRepo, initializeGitRepo, loadTaskEntryRulePack, runEnterTaskM
 const TASK = 'T-FALLBACKS';
 const TARGETS = ['probes/Покупка.orbit', 'satellites/Refund.quasar'];
 
-function matrix() {
+function matrix(caseId?: string) {
     return [{ boundary_id: 'TB-ORBIT', boundary: 'Opaque runner to retained process evidence',
         authority_source: 'Current task and preflight', mutable_inputs: ['runner output'],
         integrity_evidence: ['Current source and process hashes'], canonical_reconstruction: 'Reconstruct the bound invocation.',
         toctou_replay: 'Reject stale source identities.', negative_paths: [{ kind: 'other', scenario: 'Payment isolation',
-            expected_behavior: 'Isolate each payment.', evidence_files: TARGETS.map(target => `${target}#${target}`) }] }];
+            expected_behavior: 'Isolate each payment.', evidence_files: TARGETS.map(target => `${target}#${caseId ?? target}`) }] }];
 }
 
 function fixture(testFirst = false, targets = TARGETS, adapter = false, baseline: Record<string, string> = {}) {
@@ -201,6 +201,31 @@ test('generic RED without a reporter retains two targets, then requires the same
     const obligations = readExpectedRedReviewObligations(options);
     assert.equal(obligations.length, 4);
     assert.ok(obligations.every(item => item.result_status === 'UNRESOLVED'));
+});
+
+test('RED class cases and checklist method cases on one command both hold across alternating GREEN runs', async t => {
+    // OnlineSample T-033: the same class command ran the RED/GREEN class case and, separately, the checklist methods.
+    const f = fixture(true); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
+    const claims = (caseId: string) => TARGETS.map(source => ({ source, case_id: caseId, selector: source }));
+    const run = async (caseId: string, expectFailure = false) => {
+        const result = await runIntermediateCommandCommand({ repoRoot: f.repoRoot, taskId: TASK, commandSource: 'targeted-test',
+            command: f.command, selectedCases: claims(caseId), preflightPath: f.preflightPath, expectFailure });
+        assert.equal(result.exitCode, 0, result.outputLines.join('\n'));
+    };
+    const options = { ...f, taskId: TASK, preflightSha256: fileSha256(f.preflightPath) };
+    const assertBothHold = (label: string) => {
+        const obligations = readExpectedRedReviewObligations(options);
+        assert.deepEqual(obligations.map(item => item.target_id), ['isolates', 'isolates', 'isolates', 'isolates'], label);
+        const phases = inspectQualityValidationPhases({ ...options, matrixRequired: true, matrix: matrix('payment') });
+        assert.equal(phases?.phases.execution, 'OBSERVED', `${label}: ${JSON.stringify(phases?.phases.execution_diagnostics)}`);
+        assert.deepEqual(phases?.phases.obligations.map(item => item.target_id), ['payment', 'payment'], label);
+    };
+    await run('isolates', true);
+    fs.writeFileSync(path.join(f.repoRoot, 'engine-ready'), 'ready');
+    await run('payment'); await run('isolates');
+    assertBothHold('class GREEN after the method run');
+    await run('payment');
+    assertBothHold('method run after the class GREEN');
 });
 
 test('checklist cases bind opaque executions without a TAP report', async t => {

@@ -8,8 +8,8 @@ import type { ValidationAttempt } from '../../core/project-validation-contract';
 import { MAX_RETAINED_VALIDATION_OUTPUT_BYTES, readRetainedValidationReports } from '../../core/validation-report-evidence';
 import type { ValidationReportEvidenceBinding } from '../../core/validation-report-contract';
 import { isPlainRecord } from '../../core/records';
-import { assertCurrentIntermediateSelection, intermediateInvocationIdentity, intermediateSourcePathKey, latestMatchingIntermediateAttempt,
-    selectionMatchesCase, type IntermediateSelection } from '../../core/intermediate-selected-cases';
+import { assertCurrentIntermediateSelection, intermediateInvocationIdentity, intermediateSourcePathKey, isIntermediateSelection,
+    latestMatchingIntermediateAttempt, selectionMatchesCase, type IntermediateSelection } from '../../core/intermediate-selected-cases';
 import type { QualityValidationObligation } from '../quality-checklist/quality-checklist-validation-phases';
 import { validationPaths } from '../project-validation/authority';
 import { readValidationEventSnapshot, type ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
@@ -230,6 +230,7 @@ function projectNativeCaseObligations(options: NativeCaseObligationOptions,
         references: options.sources.map(source => ({ filePath: source.source_identity.path, caseId: source.case_id })),
         expectedSources: [...new Map(options.sources.map(source => [source.source_identity.path, source.source_identity])).values()] });
     if (violations.length) throw new Error(violations.join(' '));
+    const provenPasses = new Set(proof.entries.flatMap(entry => entry.execution_id ? [entry.execution_id] : []));
     let reviewedBindings: ReturnType<typeof readReviewedSemanticBindings> | undefined;
     const obligations = options.sources.map(reference => {
         const file = reference.source_identity.path;
@@ -246,8 +247,15 @@ function projectNativeCaseObligations(options: NativeCaseObligationOptions,
             throw new NativeCaseExecutionUnavailableError([caseSourceCorrection(file, source.case_id, claim?.selector)]);
         };
         const requiredCommand = options.requiredCommandByCase?.get(caseKey);
-        const matchingAttempts = requiredCommand ? attempts.filter(event =>
-            intermediateInvocationIdentity(event.details?.command) === requiredCommand) : attempts;
+        // An authenticated PASS whose own selection did not bind this source/case neither proves nor refutes it,
+        // even when its command bound the case elsewhere. Failed, cancelled and unfinished runs still supersede.
+        const matchingAttempts = attempts.filter(event => {
+            if (requiredCommand && intermediateInvocationIdentity(event.details?.command) !== requiredCommand) return false;
+            const binding = event.details?.selected_case_binding;
+            const selection = event.details?.selected_case_selection ?? (isPlainRecord(binding) ? binding.before : undefined);
+            return !isIntermediateSelection(selection) || selectionMatchesCase(selection, file, source.case_id)
+                || !provenPasses.has(String(event.details?.execution_id));
+        });
         const latestRun = latestMatchingIntermediateAttempt(matchingAttempts, source.source_identity.path, source.case_id);
         const latest = proof.entries.find(entry => entry.command_source !== 'typecheck'
             && entry.event_task_sequence === latestRun?.integrity?.task_sequence);

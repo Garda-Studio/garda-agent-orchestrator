@@ -139,7 +139,7 @@ test('field-r144-test-failure-docs-only', () => checkFieldCase('field-r144-test-
 test('field-r144-update-legacy-built-in-profile', () => checkFieldCase('field-r144-update-legacy-built-in-profile'));
 
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
-    assert.equal(FIELD_CASE_SCENARIOS.length, 20 + OWN_LANE_DELTA_FIELD_IDS.length + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length + R144_BACKFILL_FIELD_CASE_IDS.length
+    assert.equal(FIELD_CASE_SCENARIOS.length, 21 + OWN_LANE_DELTA_FIELD_IDS.length + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length + R144_BACKFILL_FIELD_CASE_IDS.length
         + F_TASK_LOW_FIELD_CASE_IDS.length);
     assert.ok(!new Set<string>(FIELD_CASE_IDS).has('field-onlinesample-t006-6'));
     assert.match(FIELD_LEGACY_GARDA_COMMIT, /^[a-f0-9]{40}$/u);
@@ -218,6 +218,13 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
             // T-032: the clean-baseline route tells an expected-red task to write only the failing test, then RED, then the fix.
             assert.match(scenario.disturbanceReason ?? '', /^T-032: /u);
             assert.ok(scenario.inspectNavigation && scenario.act && scenario.inspectResult && scenario.enforceReviewExpectations);
+            assert.deepEqual(scenario.expectedModes, ['code:FULL', 'test:FULL']);
+            continue;
+        }
+        if (scenario.id === 'field-onlinesample-t033-native-case-shadowing') {
+            // T-033: a passing run of the shared class command that did not bind a case keeps that case's own GREEN.
+            assert.match(scenario.disturbanceReason ?? '', /^T-033: /u);
+            assert.ok(scenario.inspectNavigation && scenario.prepare && scenario.act && scenario.inspectResult && scenario.enforceReviewExpectations);
             assert.deepEqual(scenario.expectedModes, ['code:FULL', 'test:FULL']);
             continue;
         }
