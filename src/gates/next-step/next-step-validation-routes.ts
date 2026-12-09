@@ -39,11 +39,52 @@ export type ValidationPreflightRefresh = () => { command: string };
 /** The retry gate of a typed validation inspection race (listed in NEXT_STEP_RETRY_GATES). */
 export const VALIDATION_INSPECTION_RETRY_GATE = 'validation-inspection';
 
-function buildNativeTaskCommandTemplate(cliPrefix: string, taskId: string, preflightPath: string, selectedCaseParts = ''): string {
+function obligationCases(phases: QualityValidationPhases): Array<{ source: string; case_id: string }> {
+    return phases.obligations.map(obligation => ({ source: obligation.source_identity.path, case_id: obligation.target_id }));
+}
+
+/** A task command and its selected-case claims exactly as an authenticated gate record retains them. */
+export interface RecordedTaskInvocation {
+    command: string;
+    commandSource: string;
+    cases: ReadonlyArray<{ source: string; case_id: string; selector: string }>;
+}
+
+/** Reads the recorded invocation whose claims cover these cases; null keeps the placeholder (nothing is guessed). */
+export type RecordedTaskInvocationReader = (cases: ReadonlyArray<{ source: string; case_id: string }>) => RecordedTaskInvocation | null;
+
+export const EXACT_RECORDED_COMMAND_GUIDANCE = 'Run exactly this command: a different --command, or a run without these '
+    + '--selected-case claims, is not accepted for these cases.';
+
+function buildSelectedCaseParts(cases: RecordedTaskInvocation['cases']): string {
+    return [...new Set(cases.map(item => JSON.stringify({ source: item.source, case_id: item.case_id, selector: item.selector })))]
+        .map(claim => ` --selected-case ${quoteCommandValue(claim)}`).join('');
+}
+
+function buildNativeTaskCommandTemplate(cliPrefix: string, taskId: string, preflightPath: string, selectedCaseParts = '',
+    recorded?: RecordedTaskInvocation): string {
     return `${cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(taskId)}`
-        + ' --command-source targeted-test --command "<task-test-command>"'
+        + ` --command-source ${recorded ? quoteCommandValue(recorded.commandSource) : 'targeted-test'}`
+        + ` --command ${quoteCommandValue(recorded?.command ?? '<task-test-command>')}`
         + ` ${buildGatePathCommandParts({ preflight_path: preflightPath }).join(' ')}`
-        + `${selectedCaseParts} --repo-root "."`;
+        + `${recorded ? buildSelectedCaseParts(recorded.cases) : selectedCaseParts} --repo-root "."`;
+}
+
+/** The ready-to-run command of a recorded invocation: its exact --command, --command-source and every --selected-case. */
+export function buildRecordedTaskCommand(cliPrefix: string, taskId: string, preflightPath: string,
+    recorded: RecordedTaskInvocation): string {
+    return buildNativeTaskCommandTemplate(cliPrefix, taskId, preflightPath, '', recorded);
+}
+
+/** The runnable recorded command for these cases, or null to keep the route's placeholder guidance. */
+function readRecordedCaseCommand(options: { cliPrefix: string; taskId: string; preflightPath: string;
+    readRecordedInvocation?: RecordedTaskInvocationReader }, cases: ReadonlyArray<{ source: string; case_id: string }>
+): ValidationRoute['commands'][number] | null {
+    let recorded: RecordedTaskInvocation | null = null;
+    try { recorded = cases.length ? options.readRecordedInvocation?.(cases) ?? null : null; }
+    catch { recorded = null; } // Unreadable evidence keeps the placeholder route.
+    return recorded ? buildCommand('Record current execution for the selected cases',
+        buildRecordedTaskCommand(options.cliPrefix, options.taskId, options.preflightPath, recorded)) : null;
 }
 
 /**
@@ -55,11 +96,13 @@ function buildNativeTaskCommandTemplate(cliPrefix: string, taskId: string, prefl
  */
 export function resolveFocusedRunBeforeChecklistRoute(options: {
     phases: QualityValidationPhases | null | undefined; cliPrefix: string; taskId: string; preflightPath: string;
+    readRecordedInvocation?: RecordedTaskInvocationReader;
 }): ValidationRoute | null {
     const phases = options.phases;
     if (!phases || phases.execution_kind !== 'task-command' || phases.structural !== 'BOUND' || phases.execution !== 'PENDING'
         || phases.obligations.length === 0) return null;
     const cases = [...new Set(phases.obligations.map(obligation => `${obligation.source_identity.path}#${obligation.target_id}`))];
+    const recorded = readRecordedCaseCommand(options, obligationCases(phases));
     // Each obligation is bound to its case by --selected-case, so a runner that names a class but no source file still
     // proves the selected case rather than an unrelated passing run.
     const claims = new Map(phases.obligations.map(obligation => {
@@ -72,20 +115,23 @@ export function resolveFocusedRunBeforeChecklistRoute(options: {
         status: 'BLOCKED', nextGate: 'run-intermediate-command',
         title: 'Run the selected focused cases before recording the quality checklist.',
         reason: `The completed quality-checklist answers select ${formatNextStepInlineList(cases)}, and no focused run bound to `
-            + 'the current preflight covers them yet. Run the actual focused project check for these cases through gate '
+            + 'the current preflight covers them yet. ' + (recorded ? 'Run the recorded focused command for these cases, then '
+                + 'rerun next-step: it offers the quality checklist once, recorded with their observed execution. '
+                + EXACT_RECORDED_COMMAND_GUIDANCE
+                : 'Run the actual focused project check for these cases through gate '
             + 'run-intermediate-command with --command-source targeted-test, then rerun next-step: it offers the quality '
             + 'checklist once, recorded with their observed execution. No runner or command is inferred from the source language. '
             + 'Keep each --selected-case source and case_id; its selector must name the case exactly as the actual --command '
             + '(for example a full runner ID such as Class#method). '
-            + `Declare the actual command and record it using: ${template}`,
+            + `Declare the actual command and record it using: ${template}`),
         // The agent declares the project command; a template with an unresolved command is never queued for execution.
-        commands: []
+        commands: recorded ? [recorded] : []
     };
 }
 
 export function resolveDeclaredValidationDecisionRoute(options: {
     readiness: NextStepQualityChecklistReadiness | null; cliPrefix: string; taskId: string; preflightPath: string;
-    refreshPreflight?: ValidationPreflightRefresh;
+    refreshPreflight?: ValidationPreflightRefresh; readRecordedInvocation?: RecordedTaskInvocationReader;
 }): ValidationRoute | null {
     const readiness = options.readiness;
     const nativeCommand = buildNativeTaskCommandTemplate(options.cliPrefix, options.taskId, options.preflightPath);
@@ -101,15 +147,19 @@ export function resolveDeclaredValidationDecisionRoute(options: {
             structural: phases.structural, rejectedRecipeIds: phases.execution_kind === 'task-command' ? []
                 : phases.executions.filter(execution => execution.execution === 'REJECTED').map(execution => execution.recipe_id) },
         answersPath: readiness?.answersTemplatePath ?? null, nativeCommand });
+    const recorded = phases.execution_kind === 'task-command' ? readRecordedCaseCommand(options, obligationCases(phases)) : null;
     if (phases.execution_kind === 'task-command') return {
         status: 'BLOCKED', nextGate: 'run-intermediate-command', title: 'Execute the current project check.',
-        reason: 'Structural source/case references are bound. Run the explicit project check through gate run-intermediate-command '
+        reason: recorded ? 'Structural source/case references are bound. Run the recorded focused command through gate '
+            + 'run-intermediate-command; retain its current output. Independent per-case resolution remains required. '
+            + EXACT_RECORDED_COMMAND_GUIDANCE
+            : 'Structural source/case references are bound. Run the explicit project check through gate run-intermediate-command '
             + 'with --command-source targeted-test and the actual focused --command; retain its current output. '
             + 'No runner or command is inferred from the source language. Independent per-case resolution remains required. '
             + `Declare the actual command and record it using: ${nativeCommand}`,
         // This is the initial agent declaration step. A template containing an unresolved
         // project command is guidance, never a command queued for automatic execution.
-        commands: []
+        commands: recorded ? [recorded] : []
     };
     if (pending.attempt_id) return { status: 'BLOCKED', nextGate: 'await-project-validation',
         title: 'Collect the existing declared validation attempt.',
@@ -152,8 +202,9 @@ export function resolveTestFirstAuthorityRoute(reason: string, command: string):
  * still own every admission, scope and evidence check of whatever runs next.
  */
 function resolveRejectedValidationRoute(options: {
-    cliPrefix: string; taskId: string; rejection: string; facts: NextStepValidationRejectionFacts | undefined;
+    cliPrefix: string; taskId: string; preflightPath: string; rejection: string; facts: NextStepValidationRejectionFacts | undefined;
     answersPath: string | null; nativeCommand: string; refreshPreflight?: ValidationPreflightRefresh;
+    readRecordedInvocation?: RecordedTaskInvocationReader;
 }): ValidationRoute {
     // Routing reads the typed facts only: the rejection text also carries user-supplied case ids and paths.
     const { rejection, facts } = options;
@@ -205,10 +256,13 @@ function resolveRejectedValidationRoute(options: {
             commands: [buildCommand('Retry next-step', `${buildNavigatorCommand(options.cliPrefix, options.taskId)}`
                 + ` --inspection-retry ${quoteCommandValue(facts.retryToken)}`)] };
     }
-    if (facts?.source === 'phases' && facts.executionKind === 'task-command' && facts.structural === 'BOUND')
+    if (facts?.source === 'phases' && facts.executionKind === 'task-command' && facts.structural === 'BOUND') {
+        const recorded = readRecordedCaseCommand(options, facts.cases ?? []);
         return { status: 'BLOCKED', nextGate: 'run-intermediate-command', title: 'Record current execution for the selected cases.',
-            reason: `${rejection} Declare the actual command and record it using: ${options.nativeCommand}`,
-            commands: [] };
+            reason: recorded ? `${rejection} ${EXACT_RECORDED_COMMAND_GUIDANCE}`
+                : `${rejection} Declare the actual command and record it using: ${options.nativeCommand}`,
+            commands: recorded ? [recorded] : [] };
+    }
     if (facts?.source === 'phases' && facts.structural !== 'BOUND') return { status: 'BLOCKED', nextGate: 'quality-checklist',
         title: 'Correct the trust-boundary matrix in the checklist answers.',
         reason: `${rejection} Correct the trust-boundary matrix so each selected case cites a declared validation target `

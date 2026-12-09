@@ -20,7 +20,11 @@ import type { WorkspaceSnapshotRequest } from '../workspace/workspace-snapshot-c
 import { buildCommand, buildGatePathCommandParts, quoteCommandValue } from './next-step-command-formatters';
 import type { NextStepCommand } from './next-step';
 import type { TaskQueueEntry } from './next-step-task-queue';
-import { currentExpectedRedExecutionEvidence, readExpectedRedReviewObligations, ExpectedRedEvidenceError, readRetainedExpectedRedRejection, EXPECTED_RED_RECOVERY } from '../test-first/expected-red-evidence';
+import { currentExpectedRedExecutionEvidence, readExpectedRedReviewObligations, ExpectedRedEvidenceError, readRetainedExpectedRedRejection, EXPECTED_RED_RECOVERY, taskRequiresExpectedRed } from '../test-first/expected-red-evidence';
+import { projectExpectedRedExecutions } from '../test-first/expected-red-native-projection';
+import { readValidationEventSnapshot } from '../project-validation/attempt-evidence';
+import { intermediateSourcePathKey, isIntermediateSelection } from '../../core/intermediate-selected-cases';
+import { buildRecordedTaskCommand, EXACT_RECORDED_COMMAND_GUIDANCE, type RecordedTaskInvocation } from './next-step-validation-routes';
 
 
 export interface NextStepTestFirstExpectedFailureRoute {
@@ -94,6 +98,82 @@ function sameStringList(left: readonly string[], right: readonly string[]): bool
     return left.length === right.length && left.every((entry, index) => entry === right[index]);
 }
 
+type CaseRef = { source: string; case_id: string };
+
+const recordedByGate = (event: object): boolean => (event as { actor?: unknown }).actor === 'gate';
+
+function coversCases(invocation: RecordedTaskInvocation, cases: readonly CaseRef[]): boolean {
+    return cases.every(required => invocation.cases.some(claim => claim.case_id === required.case_id
+        && intermediateSourcePathKey(claim.source) === intermediateSourcePathKey(required.source)));
+}
+
+/**
+ * GREEN of a retained RED is accepted only from the RED's own command identity with its selected cases. Read the exact
+ * --command, --command-source and recorded --selected-case claims of every retained RED from the same authenticated
+ * projection review uses. Null when that evidence cannot be read or authenticated: the caller keeps its placeholder.
+ */
+export function readRetainedRedInvocations(repoRoot: string, taskId: string, preflightPath: string): RecordedTaskInvocation[] | null {
+    try {
+        const projection = projectExpectedRedExecutions({ repoRoot, taskId, preflightPath,
+            preflightSha256: fileSha256(preflightPath) }, false);
+        if (!projection) return null;
+        const snapshot = readValidationEventSnapshot(repoRoot, taskId);
+        if (snapshot.timeline_sha256 !== projection.timelineSha256) return null;
+        const invocations = new Map<number, RecordedTaskInvocation>();
+        for (const obligation of projection.evidence.obligations) {
+            const sequence = obligation.case_execution?.event_task_sequence;
+            const event = snapshot.events.find(item => item.integrity?.task_sequence === sequence);
+            const binding = event?.details?.selected_case_binding;
+            const selection = isPlainRecord(binding) ? binding.before : undefined;
+            const command = event?.details?.command, commandSource = event?.details?.command_source;
+            if (sequence === undefined || event?.event_type !== 'TEST_FIRST_EXPECTED_FAILURE_RECORDED' || !recordedByGate(event)
+                || typeof command !== 'string' || !command.trim() || typeof commandSource !== 'string' || !commandSource.trim()
+                || !isIntermediateSelection(selection)) return null;
+            invocations.set(sequence, { command, commandSource, cases: selection.cases });
+        }
+        return invocations.size ? [...invocations.values()] : null;
+    } catch { return null; }
+}
+
+/**
+ * The recorded invocation for selected checklist cases: the retained RED when the task is expected-red and one RED covers
+ * them (its GREEN must repeat that command), otherwise the latest gate-recorded attempt of this task-mode cycle whose own
+ * claims cover every case. Null when none does, or the timeline cannot be read: the placeholder route stays.
+ */
+export function readRecordedCaseInvocation(repoRoot: string, taskId: string, preflightPath: string,
+    cases: readonly CaseRef[]): RecordedTaskInvocation | null {
+    if (!cases.length) return null;
+    try {
+        if (taskRequiresExpectedRed(repoRoot, taskId)) {
+            const red = readRetainedRedInvocations(repoRoot, taskId, preflightPath)?.find(item => coversCases(item, cases));
+            if (red) return red;
+        }
+        const events = readValidationEventSnapshot(repoRoot, taskId).events;
+        const entry = events.map(event => event.event_type).lastIndexOf('TASK_MODE_ENTERED');
+        for (const event of events.slice(entry + 1).reverse()) {
+            const details = event.details;
+            const selection = details?.selected_case_selection;
+            if (event.event_type !== 'INTERMEDIATE_COMMAND_STARTED' || !recordedByGate(event) || details?.command_source === 'typecheck'
+                || typeof details?.command !== 'string' || typeof details.command_source !== 'string'
+                || !isIntermediateSelection(selection)) continue;
+            const invocation = { command: details.command, commandSource: details.command_source, cases: selection.cases };
+            if (coversCases(invocation, cases)) return invocation;
+        }
+        return null;
+    } catch { return null; }
+}
+
+/**
+ * The ready-to-run GREEN of every retained RED: its exact command, source and selected cases, with no --expect-failure.
+ * Null when the RED evidence cannot be read or authenticated, so the caller keeps its placeholder route.
+ */
+export function buildRetainedRedGreenCommands(repoRoot: string, taskId: string, preflightPath: string, cliPrefix: string,
+    preflightCommandPath: string, label: string): NextStepCommand[] | null {
+    const invocations = readRetainedRedInvocations(repoRoot, taskId, preflightPath);
+    return invocations?.map(invocation => buildCommand(label,
+        buildRecordedTaskCommand(cliPrefix, taskId, preflightCommandPath, invocation))) ?? null;
+}
+
 /** Reuse the same authenticated RED/GREEN projection as review; reporter text has no authority. */
 function inspectNativeExpectedFailureProgress(options: TestFirstExpectedFailureRouteOptions): {
     progress: 'complete' | 'needs-green'; reason?: string;
@@ -141,12 +221,17 @@ export function buildTestFirstExpectedFailureRoute(
     }
     const nativeProgress = inspectNativeExpectedFailureProgress(options);
     if (nativeProgress?.progress === 'complete') return null;
-    if (nativeProgress?.progress === 'needs-green') return {
-        nextGate: 'test-first-expected-failure', title: 'Record current GREEN for the retained RED command.',
-        reason: `${nativeProgress.reason} Retained RED is bound to unchanged task test sources. Run the same declared command and targets successfully; assertion semantics remain pending independent review.`,
-        commands: genericCommands.map(command => ({ ...command, label: 'Record current GREEN',
-            command: command.command.replace(' --expect-failure', '') }))
-    };
+    if (nativeProgress?.progress === 'needs-green') {
+        const green = buildRetainedRedGreenCommands(options.repoRoot, options.taskId, options.preflightPath,
+            options.cliPrefix, options.preflightCommandPath, 'Record current GREEN');
+        return {
+            nextGate: 'test-first-expected-failure', title: 'Record current GREEN for the retained RED command.',
+            reason: `${nativeProgress.reason} Retained RED is bound to unchanged task test sources. Run the same declared command and targets successfully; assertion semantics remain pending independent review.`
+                + (green ? ` ${EXACT_RECORDED_COMMAND_GUIDANCE}` : ''),
+            commands: green ?? genericCommands.map(command => ({ ...command, label: 'Record current GREEN',
+                command: command.command.replace(' --expect-failure', '') }))
+        };
+    }
     if (recipeRoute && recipeRoute.recipeIds.length > 0 && !recipeRoute.violation) {
         if (!recipeRoute.expectedFailure && !recipeRoute.violation) {
             const rejection = readRetainedRecipeExpectedRedRejection(options);

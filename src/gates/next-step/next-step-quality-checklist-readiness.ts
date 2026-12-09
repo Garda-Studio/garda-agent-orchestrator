@@ -97,7 +97,9 @@ export type NextStepValidationRejectionFacts =
         /** Admitted recipes whose latest execution was rejected; a fresh run of each is the agent's way on. */
         rejectedRecipeIds: string[];
         /** A recipe's evidence was rejected by a typed authority or approval failure: no fresh run fixes that. */
-        authorityIssue?: ProjectValidationAuthorityIssue };
+        authorityIssue?: ProjectValidationAuthorityIssue;
+        /** The task-command cases the rejected phases require; the route names their recorded command when one covers them. */
+        cases?: Array<{ source: string; case_id: string }> };
 
 /** Consecutive fresh inspections a typed race may ask for before the operator decides (T-403: no endless retry). */
 export const VALIDATION_INSPECTION_RETRY_LIMIT = 3;
@@ -833,7 +835,9 @@ export function readQualityChecklistReadiness(options: {
                 rejectionFacts = { source: 'phases', executionKind: taskCommand ? 'task-command' : 'declared',
                     structural: current.phases.structural, rejectedRecipeIds: taskCommand ? []
                         : current.phases.executions.filter(item => item.execution === 'REJECTED').map(item => item.recipe_id),
-                    ...('authorityIssue' in current && current.authorityIssue ? { authorityIssue: current.authorityIssue } : {}) };
+                    ...('authorityIssue' in current && current.authorityIssue ? { authorityIssue: current.authorityIssue } : {}),
+                    ...(taskCommand ? { cases: current.phases.obligations.map(obligation =>
+                        ({ source: obligation.source_identity.path, case_id: obligation.target_id })) } : {}) };
             }
             if (readiness.status === 'PENDING_VALIDATION' && current?.phases.structural === 'INVALID'
                 && 'execution_kind' in current.phases && current.phases.execution_kind === 'task-command') {
