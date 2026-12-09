@@ -224,6 +224,30 @@ test('resolveNextStepPreGuardRoute preserves POST_PREFLIGHT rebind route wording
     assert.match(route.reason, /Rule file hashes match/);
 });
 
+test('resolveNextStepPreGuardRoute replaces the unmaterialized planned-scope guidance for an expected-red task', () => {
+    const workspaceReadiness = { ready: false, awaitingMaterializedPlannedScope: true,
+        reason: 'Implement or create the planned files first, then rerun next-step.' };
+    const command = { label: 'Classify only the failing task test',
+        command: 'node bin/garda.js gate classify-change --task-id "T-1" --changed-files "<task-test-source>" --repo-root "."' };
+    const expectedRed = resolveNextStepPreGuardRoute(basePreGuardOptions({ workspaceReadiness,
+        expectedRedTestFirst: { title: 'Write the failing test first for this expected-red task.', reason: 'Write only the failing test.', command } }));
+    assert.equal(expectedRed?.nextGate, 'materialize-planned-scope');
+    assert.equal(expectedRed?.title, 'Write the failing test first for this expected-red task.');
+    assert.equal(expectedRed?.reason, 'Write only the failing test.');
+    assert.deepEqual(expectedRed?.commands, [command]);
+
+    const ordinary = resolveNextStepPreGuardRoute(basePreGuardOptions({ workspaceReadiness, expectedRedTestFirst: null }));
+    assert.equal(ordinary?.nextGate, 'materialize-planned-scope');
+    assert.equal(ordinary?.title, 'Materialize planned task changes before refreshing preflight.');
+    assert.equal(ordinary?.reason, workspaceReadiness.reason);
+    assert.deepEqual(ordinary?.commands, []);
+
+    // Any other unready workspace keeps its ordinary refresh even for an expected-red task.
+    const refresh = resolveNextStepPreGuardRoute(basePreGuardOptions({ workspaceReadiness: { ready: false, reason: 'diff changed' },
+        expectedRedTestFirst: { title: 'x', reason: 'y', command } }));
+    assert.equal(refresh?.nextGate, 'classify-change');
+});
+
 test('resolveNextStepCompileGateRoute returns preflight refresh for compile scope drift', () => {
     const route = resolveNextStepCompileGateRoute({
         compileGatePassed: false,

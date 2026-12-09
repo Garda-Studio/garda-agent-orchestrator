@@ -16,7 +16,9 @@ import {
     getClassificationConfig
 } from '../preflight/classify-change';
 import {
-    formatNextStepInlineList
+    buildGatePathCommandParts,
+    formatNextStepInlineList,
+    quoteCommandValue
 } from './next-step-command-formatters';
 import {
     buildOrchestratorWorkRestartCommand,
@@ -29,6 +31,10 @@ import {
 import type {
     TaskQueueEntry
 } from './next-step-task-queue';
+import {
+    hasTestFirstExpectedRedDeclaration,
+    TEST_FIRST_EXPECTED_RED_MARKER
+} from '../test-first/test-first-declaration';
 import { getWorkflowConfigChangedFiles } from '../workflow-config/workflow-config-work';
 
 export interface FreshEntryProtectedScope {
@@ -38,6 +44,29 @@ export interface FreshEntryProtectedScope {
 }
 
 const GIT_CHECK_IGNORE_TIMEOUT_MS = 5000;
+
+export const EXPECTED_RED_TEST_FIRST_TITLE = 'Write the failing test first for this expected-red task.';
+
+/**
+ * Before any diff exists an expected-red task must start with the failing test alone, or its RED can no longer be bound.
+ * A planned scope would widen the refreshed preflight to the planned product files, so there the test is classified alone.
+ */
+export function expectedRedTestFirstGuidance(plannedScope: boolean): string {
+    return `TASK.md declares ${TEST_FIRST_EXPECTED_RED_MARKER}: write only the failing test first, with no implementation, then `
+        + (plannedScope ? 'classify only that test with the command below, not the other planned files' : 'rerun next-step')
+        + '. When classify-change treats the preflight as test-only, next-step gives the '
+        + '`gate run-intermediate-command ... --expect-failure` command. Record RED, and only then implement the fix.';
+}
+
+/** The same test-only classification the test-first route offers for a missing changed test. */
+export function buildExpectedRedTestFirstCommand(options: {
+    cliPrefix: string; taskId: string; preflightCommandPath?: string | null; rulePackCommandPath?: string | null;
+}): { label: string; command: string } {
+    return { label: 'Classify only the failing task test', command: `${options.cliPrefix} gate classify-change`
+        + ` --task-id ${quoteCommandValue(options.taskId)} --changed-files "<task-test-source>"`
+        + ` ${buildGatePathCommandParts({ output_path: options.preflightCommandPath ?? null,
+            rule_pack_path: options.rulePackCommandPath ?? null }).join(' ')} --repo-root "."` };
+}
 
 interface StructuredPlannedScope {
     files: string[];
@@ -58,6 +87,8 @@ export interface BaselineOnlyPreImplementationRouteOptions {
     taskMode: Record<string, unknown> | null;
     preflight: Record<string, unknown> | null;
     auditedNoOpPassed: boolean;
+    preflightCommandPath?: string | null;
+    rulePackCommandPath?: string | null;
 }
 
 function preflightRequiresAuditedNoOp(preflight: Record<string, unknown> | null): boolean {
@@ -346,16 +377,22 @@ export function buildBaselineOnlyPreImplementationRoute(
     const taskPlanDiagnosticsNote = structuredPlannedScope.diagnostics.length > 0
         ? ` ${structuredPlannedScope.diagnostics.join(' ')}`
         : '';
+    const expectedRed = hasTestFirstExpectedRedDeclaration(params.taskEntry);
     return {
         nextGate: structuredPlannedFiles.length > 0 ? 'materialize-planned-scope' : 'implementation',
-        title: structuredPlannedFiles.length > 0
-            ? 'Materialize planned task changes before compile.'
-            : 'Implement task changes before compile.',
+        title: expectedRed
+            ? EXPECTED_RED_TEST_FIRST_TITLE
+            : structuredPlannedFiles.length > 0
+                ? 'Materialize planned task changes before compile.'
+                : 'Implement task changes before compile.',
         reason:
             'The current preflight is BASELINE_ONLY with no reviewable diff, but this task has implementation intent. ' +
             'Do not run compile-gate against a clean pre-implementation baseline. ' +
             `${plannedFilesNote}${ignoredFilesNote}${taskPlanDiagnosticsNote} ` +
-            'Implement or create the planned files first, then rerun next-step so classify-change can bind the real workspace scope before compile/review.',
-        commands: []
+            (expectedRed
+                ? expectedRedTestFirstGuidance(structuredPlannedFiles.length > 0)
+                : 'Implement or create the planned files first, then rerun next-step so classify-change can bind the real workspace scope before compile/review.'),
+        commands: expectedRed && structuredPlannedFiles.length > 0 ? [buildExpectedRedTestFirstCommand({ cliPrefix: params.cliPrefix, taskId: activeTaskId,
+            preflightCommandPath: params.preflightCommandPath, rulePackCommandPath: params.rulePackCommandPath })] : []
     };
 }

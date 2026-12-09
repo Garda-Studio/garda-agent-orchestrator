@@ -38,6 +38,8 @@ export const FIELD_CASE_IDS = ['field-misleading-in-scope-refusal',
     'field-exampleapp-t016f1-blocking-launch',
     // OnlineSample T-032: a test review leaving its selected cases UNRESOLVED is refused at record, not at the gate.
     'field-onlinesample-t032-unresolved-case',
+    // OnlineSample T-032: an expected-red task at the clean baseline writes only the failing test first and records RED.
+    'field-onlinesample-t032-expected-red-test-first', 'field-onlinesample-t032-expected-red-planned-scope',
     // Sample T-014-2-F1: each review is measured from its own last review, whichever review starts the restart.
     'field-onlinesample-t014-2-f1-failed-lane-delta', 'field-onlinesample-t014-2-f1-origin-periodic-full',
     // T-403: a stale failure whose cause is gone must route to the retry of the failed step (OP-056).

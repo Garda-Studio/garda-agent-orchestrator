@@ -141,6 +141,58 @@ describe('next-step baseline-only pre-implementation routing', () => {
         assert.equal(route()?.nextGate, 'follow-up-scope-evidence', 'an invalid timeline is not absent history');
     });
 
+    it('tells an expected-red task to write only the failing test before any implementation', () => {
+        const route = (notes: string, plannedChangedFiles: string[] = []) => buildBaselineOnlyPreImplementationRoute({
+            repoRoot: process.cwd(),
+            cliPrefix: 'node bin/garda.js',
+            taskEntry: {
+                taskId: TASK_ID,
+                status: 'IN_PROGRESS',
+                area: 'workflow/test-first',
+                title: 'Fix the checkout total rounding',
+                profile: 'balanced',
+                notes
+            },
+            taskMode: { task_id: TASK_ID, task_summary: 'Fix the checkout total rounding', planned_changed_files: plannedChangedFiles },
+            preflight: buildBaselineOnlyPreflight(),
+            auditedNoOpPassed: false,
+            preflightCommandPath: 'garda-agent-orchestrator/runtime/reviews/T-1-preflight.json',
+            rulePackCommandPath: 'garda-agent-orchestrator/runtime/reviews/T-1-rule-pack.json'
+        });
+
+        const expectedRed = route('Reproduce first. Test-first: expected-red');
+        assert.equal(expectedRed?.nextGate, 'implementation');
+        assert.equal(expectedRed?.title, 'Write the failing test first for this expected-red task.');
+        assert.match(expectedRed?.reason || '', /Test-first: expected-red: write only the failing test first, with no implementation, then rerun next-step\./u);
+        assert.match(expectedRed?.reason || '', /When classify-change treats the preflight as test-only, .*--expect-failure.*Record RED, and only then implement the fix\./u);
+        assert.doesNotMatch(expectedRed?.reason || '', /Implement or create the planned files first/u);
+        assert.deepEqual(expectedRed?.commands, []);
+
+        const ordinary = route('Reproduce first.');
+        assert.equal(ordinary?.nextGate, 'implementation');
+        assert.equal(ordinary?.title, 'Implement task changes before compile.');
+        assert.match(ordinary?.reason || '', /Implement or create the planned files first, then rerun next-step/u);
+        assert.doesNotMatch(ordinary?.reason || '', /expected-red|--expect-failure/u);
+
+        // Planned product files would widen a refreshed preflight, so the planned variant classifies the test alone.
+        const planned = ['src/checkout.ts', 'tests/checkout.test.ts'];
+        const plannedRed = route('Test-first: expected-red', planned);
+        assert.equal(plannedRed?.nextGate, 'materialize-planned-scope');
+        assert.equal(plannedRed?.title, 'Write the failing test first for this expected-red task.');
+        assert.match(plannedRed?.reason || '', /then classify only that test with the command below, not the other planned files\. .*--expect-failure/u);
+        assert.doesNotMatch(plannedRed?.reason || '', /Implement or create the planned files first|rerun next-step\./u);
+        assert.deepEqual(plannedRed?.commands, [{ label: 'Classify only the failing task test',
+            command: `node bin/garda.js gate classify-change --task-id "${TASK_ID}" --changed-files "<task-test-source>"`
+                + ' --output-path "garda-agent-orchestrator/runtime/reviews/T-1-preflight.json"'
+                + ' --rule-pack-path "garda-agent-orchestrator/runtime/reviews/T-1-rule-pack.json" --repo-root "."' }]);
+
+        const plannedOrdinary = route('Reproduce first.', planned);
+        assert.equal(plannedOrdinary?.nextGate, 'materialize-planned-scope');
+        assert.equal(plannedOrdinary?.title, 'Materialize planned task changes before compile.');
+        assert.match(plannedOrdinary?.reason || '', /Implement or create the planned files first/u);
+        assert.deepEqual(plannedOrdinary?.commands, []);
+    });
+
     it('preserves explicit audit-only metadata as a no-op candidate', () => {
         const result = buildBaselineOnlyPreImplementationRoute({
             repoRoot: process.cwd(),
