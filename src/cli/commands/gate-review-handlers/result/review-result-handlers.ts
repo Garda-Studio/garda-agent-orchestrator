@@ -5,6 +5,9 @@ import {
 } from '../../../../gate-runtime/review/reviewer-provider-model';
 import { publishClosedReviewAfterGate, type ClosedReviewGateCapture } from '../../../../gates/review-attempts/review-closed-cycle-gate-hooks';
 import { admitNativeReviewCadence } from '../../../../gates/review-attempts/review-cadence-admission';
+import { getReviewOutputTerminalCaseViolations } from '../../../../gates/review/validation-terminal';
+import { isTrivialReview } from '../../../../gates/completion/completion-verdict-findings';
+import { REVIEW_TRIVIAL_OUTPUT_THRESHOLD_MESSAGE } from '../../../../core/orchestration-constants';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -2537,7 +2540,9 @@ async function recordReviewReceiptFromArtifacts(options: {
             coverageContract: parsedReviewContext.coverage_contract as ReviewCoverageContract | null | undefined,
             expectedReviewExecutionContract: parsedReviewContext.review_execution as ReviewRemediationReviewContract,
             repoRoot: options.repoRoot,
-            evidenceSnapshotCommit: resolveReviewCoverageEvidenceSnapshotCommit(preflight)
+            evidenceSnapshotCommit: resolveReviewCoverageEvidenceSnapshotCommit(preflight),
+            preflight,
+            artifactPath: options.artifactPath
         });
         findingsReport = findingsValidation.report;
         coverageValidation = findingsValidation.coverage_validation;
@@ -2817,6 +2822,8 @@ function validateFindingsOnlyReviewOutput(options: {
     expectedReviewExecutionContract: ReviewRemediationReviewContract;
     repoRoot: string;
     evidenceSnapshotCommit?: string | null;
+    preflight: Record<string, unknown>;
+    artifactPath: string;
 }): JsonReviewFindingsArtifactValidation {
     const validation = validateReviewFindingsContract({
         content: options.reviewContent,
@@ -2829,7 +2836,17 @@ function validateFindingsOnlyReviewOutput(options: {
         repoRoot: options.repoRoot,
         evidenceSnapshotCommit: options.evidenceSnapshotCommit
     });
-    return validation;
+    if (!validation.detected) return validation;
+    // The later gates read the recorded output's own content with these same checks; accept nothing they refuse.
+    const gateViolations = [
+        ...(isTrivialReview(options.reviewContent) ? [`Review artifact '${normalizePath(options.artifactPath)}' is trivial or `
+            + `obviously synthetic. ${REVIEW_TRIVIAL_OUTPUT_THRESHOLD_MESSAGE}`] : []),
+        ...getReviewOutputTerminalCaseViolations({ repoRoot: options.repoRoot, preflight: options.preflight,
+            reviewType: options.reviewType, coverageContract: options.coverageContract, content: options.reviewContent })
+    ];
+    if (gateViolations.length === 0) return validation;
+    return { ...validation, valid: false, report: null,
+        violations: [...new Set([...validation.violations, ...gateViolations])] };
 }
 
 /**
@@ -3254,7 +3271,9 @@ async function handleRecordReviewResultUnlocked(
             coverageContract: parsedReviewContext.coverage_contract as ReviewCoverageContract | null | undefined,
             expectedReviewExecutionContract: parsedReviewContext.review_execution as ReviewRemediationReviewContract,
             repoRoot,
-            evidenceSnapshotCommit: resolveReviewCoverageEvidenceSnapshotCommit(preflightPayload)
+            evidenceSnapshotCommit: resolveReviewCoverageEvidenceSnapshotCommit(preflightPayload),
+            preflight: preflightPayload,
+            artifactPath
         });
         if (findingsUntrusted) findingsValidation = { ...findingsValidation, valid: false, report: null,
             violations: [...findingsValidation.violations, legacyUnpinnedFindings
@@ -3955,7 +3974,8 @@ async function handleRecordReviewResultWithDependencies(
                 reviewContextSha256: contextSha256, reviewTreeStateSha256: dependencies.getReviewTreeStateSha256(context) || null,
                 coverageContract: context.coverage_contract as ReviewCoverageContract | null | undefined,
                 expectedReviewExecutionContract: context.review_execution as ReviewRemediationReviewContract,
-                repoRoot, evidenceSnapshotCommit: resolveReviewCoverageEvidenceSnapshotCommit(preflight) });
+                repoRoot, evidenceSnapshotCommit: resolveReviewCoverageEvidenceSnapshotCommit(preflight),
+                preflight, artifactPath: paths.artifactPath });
             if (!validation.detected || !validation.valid || !validation.report) {
                 let diagnostics = validation.violations;
                 if (!validation.detected) {

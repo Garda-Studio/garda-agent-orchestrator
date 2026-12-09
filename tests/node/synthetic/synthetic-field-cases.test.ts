@@ -139,7 +139,7 @@ test('field-r144-test-failure-docs-only', () => checkFieldCase('field-r144-test-
 test('field-r144-update-legacy-built-in-profile', () => checkFieldCase('field-r144-update-legacy-built-in-profile'));
 
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
-    assert.equal(FIELD_CASE_SCENARIOS.length, 17 + OWN_LANE_DELTA_FIELD_IDS.length + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length + R144_BACKFILL_FIELD_CASE_IDS.length
+    assert.equal(FIELD_CASE_SCENARIOS.length, 18 + OWN_LANE_DELTA_FIELD_IDS.length + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length + R144_BACKFILL_FIELD_CASE_IDS.length
         + F_TASK_LOW_FIELD_CASE_IDS.length);
     assert.ok(!new Set<string>(FIELD_CASE_IDS).has('field-onlinesample-t006-6'));
     assert.match(FIELD_LEGACY_GARDA_COMMIT, /^[a-f0-9]{40}$/u);
@@ -205,6 +205,13 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
             assert.match(scenario.disturbanceReason ?? '', /^T-016-F1: /u);
             assert.ok(scenario.execute && scenario.inspectResult && scenario.enforceReviewExpectations);
             assert.deepEqual(scenario.expectedModes, ['code:FULL', 'test:FULL', 'test:FULL']);
+            continue;
+        }
+        if (scenario.id === 'field-onlinesample-t032-unresolved-case') {
+            // OnlineSample T-032: an UNRESOLVED terminal case is refused at record; only the test reviewer corrects it.
+            assert.match(scenario.disturbanceReason ?? '', /^OnlineSample T-032: /u);
+            assert.ok(scenario.execute && scenario.inspectResult && scenario.enforceReviewExpectations);
+            assert.deepEqual(scenario.expectedModes, ['code:FULL', 'security:FULL', 'test:FULL']);
             continue;
         }
         if ((T212_FIELD_CASE_IDS as readonly string[]).includes(scenario.id)

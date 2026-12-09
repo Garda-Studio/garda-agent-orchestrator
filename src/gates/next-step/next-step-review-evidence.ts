@@ -3,7 +3,10 @@ import { readInvocationVerifiedEventIndex, readTaskTimelineRouteQuery } from '..
 import { routePreparedAfter, routeLatestLane, routeLatestReuse, routeHasBoundedEvents, type TaskRouteQuery } from '../../gate-runtime/timeline/task-route-query';
 import { countNextStepWork } from '../../core/next-step-measurement';
 import type { CompiledReviewDependencyGraph } from '../../core/review-dependency-graph';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { getReviewOutputTerminalCaseViolations } from '../review/validation-terminal';
+import type { ReviewCoverageContract } from '../review/review-coverage-ledger';
 
 import {
     getReviewExecutionDependencies,
@@ -480,8 +483,11 @@ export function findReviewGateStaleUpstreamRecovery(params: {
     requiredReviews: Record<string, boolean>;
     policyMode: EffectiveReviewExecutionPolicyMode;
     reviewStates: readonly ReviewArtifactState[];
+    preflight?: Record<string, unknown> | null;
 }): ({ kind: 'dependency-order'; violation: string } | {
     kind: 'lost-review-evidence'; violation: string; reviewType: string | null;
+} | {
+    kind: 'review-output-terminal'; violation: string; reviewType: string;
 } | {
     kind: 'stale-upstream'; downstreamReviewType: string; upstreamState: ReviewArtifactState; upstreamReviewType: string;
     latestReviewGateFailureSequence: number;
@@ -543,6 +549,20 @@ export function findReviewGateStaleUpstreamRecovery(params: {
         latestReviewGateFailureSequence
     )) {
         return null;
+    }
+    // A recorded terminal review whose own output leaves its case obligations open cannot be repaired by
+    // rebinding another lane; read it with the gate's own check before guessing a stale upstream binding.
+    for (const state of params.preflight ? params.reviewStates : []) {
+        if (!params.requiredReviewTypes.includes(state.reviewType) || !state.artifactExists || !state.contextExists) continue;
+        let violations: string[];
+        try {
+            const context = JSON.parse(fs.readFileSync(state.contextPath, 'utf8')) as Record<string, unknown>;
+            violations = getReviewOutputTerminalCaseViolations({ repoRoot: params.repoRoot, preflight: params.preflight,
+                reviewType: state.reviewType, coverageContract: context.coverage_contract as ReviewCoverageContract | undefined,
+                content: fs.readFileSync(state.artifactPath, 'utf8') });
+        } catch { continue; }
+        if (violations.length) return { kind: 'review-output-terminal', reviewType: state.reviewType,
+            violation: violations.join(' ') };
     }
     const timelineEvents = readTaskTimelineRouteQuery(path.join(params.eventsRoot, `${params.taskId}.jsonl`), params.taskId)
         ?? readImmutableTaskTimelineEventLikes(params.eventsRoot, params.taskId);

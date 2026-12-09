@@ -255,15 +255,19 @@ function resolveStaleUpstreamRecoveryDecisionRoute(
             requiredReviewTypes: options.requiredReviewTypes,
             requiredReviews: options.requiredReviews,
             policyMode: options.reviewPolicyMode,
-            reviewStates: options.reviewStates
+            reviewStates: options.reviewStates,
+            preflight: options.preflight
         });
     if (!recovery) {
         return null;
     }
-    if (recovery.kind === 'lost-review-evidence' && recovery.reviewType && options.preflight) {
+    if ((recovery.kind === 'lost-review-evidence' || recovery.kind === 'review-output-terminal')
+        && recovery.reviewType && options.preflight) {
         const reviewType = recovery.reviewType;
         const taskIntent = restartTaskIntent();
-        const restart = (reviewEvidenceOnly: boolean) => buildCommand('Recover lost review evidence', buildRestartReviewCycleCommand(
+        const lost = recovery.kind === 'lost-review-evidence';
+        const restart = (reviewEvidenceOnly: boolean) => buildCommand(lost ? 'Recover lost review evidence'
+            : `Repeat '${reviewType}' review`, buildRestartReviewCycleCommand(
             options.repoRoot, options.cliPrefix, options.taskId, taskIntent,
             options.preflightCommandPath, options.taskModePath, [],
             { includeChangedFileScope: false, reviewType, reviewEvidenceOnly }
@@ -271,8 +275,13 @@ function resolveStaleUpstreamRecoveryDecisionRoute(
         return finalizeReviewEvidenceOnlyRestartRoute({
             status: 'BLOCKED' as const,
             nextGate: 'restart-review-cycle',
-            title: `Recover lost '${reviewType}' review evidence.`,
-            reason: `${recovery.violation} Repeat the review whose receipt-bound evidence is lost; do not reconstruct it by hand.`,
+            title: lost ? `Recover lost '${reviewType}' review evidence.`
+                : `Repeat the '${reviewType}' review: its recorded output does not close its validation obligations.`,
+            reason: lost
+                ? `${recovery.violation} Repeat the review whose receipt-bound evidence is lost; do not reconstruct it by hand.`
+                : `${recovery.violation} The recorded '${reviewType}' review is the terminal lane for these selected cases; `
+                    + 'only a fresh reviewer run of that review can close them. Do not edit the recorded review output, '
+                    + 'change tests after review, or rebuild another lane\'s review context.',
             commands: [restart(true)]
         }, () => ({
             ...options, reviewType, preflight: options.preflight!, requiredReviewTypes: options.requiredReviewTypes,
