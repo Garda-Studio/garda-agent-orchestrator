@@ -35,6 +35,9 @@ import {
     getReviewWorkStartAnchorUtc,
     isCompletedLaunchOutputOlderThanPrepared
 } from '../../../../../../src/cli/commands/gate-review-handlers/result/review-result-output-safety';
+import { fileSha256 } from '../../../../../../src/core/file-hashing';
+import { withInvocationReadObservation } from '../../../../../../src/core/invocation-read-observation';
+import { withNextStepMeasurement } from '../../../../../../src/core/next-step-measurement';
 
 describe('gates command review result - review output', () => {
 
@@ -1009,6 +1012,14 @@ describe('gates command review result - review output', () => {
             assert.equal(isCompletedLaunchOutputOlderThanPrepared(artifactPath, completed(forgedPreparedSha256)), false,
                 'The prepared time comes from the completion event');
             assert.equal(isCompletedLaunchOutputOlderThanPrepared(null, []), false);
+            // next-step has already read the launch artifact; the check reuses those bytes for its hash and JSON.
+            const observedSha256 = writeLaunched('2026-05-17T12:48:10.000Z');
+            let reads: number | undefined;
+            withNextStepMeasurement(() => withInvocationReadObservation(() => {
+                assert.equal(fileSha256(artifactPath), observedSha256);
+                assert.equal(isCompletedLaunchOutputOlderThanPrepared(artifactPath, completed(observedSha256)), true);
+            }), measurement => { reads = measurement.work['payload_read:' + path.resolve(artifactPath)]; });
+            assert.equal(reads, 1);
         } finally {
             fs.rmSync(root, { recursive: true, force: true });
         }

@@ -11,8 +11,8 @@ import {
     quotePowerShellCliValue
 } from '../../gate-flows/task-mode/task-mode-command-format';
 import { isPlainRecord } from '../../../../core/records';
-import { fileSha256 } from '../../../../core/file-hashing';
-import { readReviewArtifactJsonFile } from '../../../../gate-runtime/review/review-artifacts';
+import { readInvocationFileBytes } from '../../../../core/invocation-file-observation';
+import { readReviewArtifactJsonSnapshot } from '../../../../gate-runtime/review/review-artifacts';
 
 export function sha256ReviewArtifactContent(content: string): string {
     return createHash('sha256')
@@ -118,13 +118,22 @@ export function isCompletedLaunchOutputOlderThanPrepared(
     launchArtifactPath: string | null | undefined,
     timelineEvents: readonly { event_type: string; details?: Record<string, unknown> | null }[]
 ): boolean {
-    let launchArtifact: unknown;
+    let launchArtifact: unknown = null;
+    let artifactSha256: string | null = null;
     try {
-        launchArtifact = launchArtifactPath ? readReviewArtifactJsonFile(launchArtifactPath) : null;
+        // One read: the artifact and its hash come from the same bytes, shared with the caller's own launch read.
+        const snapshot = launchArtifactPath ? readReviewArtifactJsonSnapshot(launchArtifactPath) : null;
+        if (snapshot?.active) {
+            launchArtifact = snapshot.value;
+            artifactSha256 = snapshot.valid ? snapshot.sha256 : null;
+        } else if (launchArtifactPath) {
+            const bytes = readInvocationFileBytes(launchArtifactPath);
+            launchArtifact = JSON.parse(bytes.toString('utf8'));
+            artifactSha256 = createHash('sha256').update(bytes).digest('hex');
+        }
     } catch {
         return false;
     }
-    const artifactSha256 = launchArtifactPath ? fileSha256(launchArtifactPath) : null;
     if (!isPlainRecord(launchArtifact) || !artifactSha256 || String(launchArtifact.attestation_state ?? '').trim() !== 'launched'
         || typeof launchArtifact.review_output_source_mtime_ms !== 'number'
         || !Number.isFinite(launchArtifact.review_output_source_mtime_ms)) {
