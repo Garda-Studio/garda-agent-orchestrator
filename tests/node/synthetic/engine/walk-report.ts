@@ -142,6 +142,15 @@ export function retainWalkEvidence(reduced: WalkResult, result: WalkResult, base
     retainMetricEvidence(result.nativeBudget ? reduced.nativeBudget! : reduced, budget, baseline, reportQuiet(), budget.trackedFiles !== undefined);
 }
 
+/**
+ * A `blocked` end is reported as `expected-blocked` only when the scenario's own result oracle accepted it and no
+ * finding names the scenario; every other blocked end stays `blocked`. The raw outcome on the result never changes.
+ */
+function reportedOutcome(result: WalkResult, findings: readonly StandFinding[]): string {
+    return result.outcome === 'blocked' && result.oracleAcceptedBlock
+        && !findings.some(finding => finding.id.split(':').includes(result.scenarioId)) ? 'expected-blocked' : result.outcome;
+}
+
 export function buildWalkReport(results: readonly WalkResult[], findings: StandFinding[], bounded = false): WalkReport {
     const root = path.resolve('.');
     const baseline = platformCounterBaseline(root);
@@ -163,7 +172,7 @@ export function buildWalkReport(results: readonly WalkResult[], findings: StandF
             const replay = target ? (target.sweep ? 'GARDA_SYNTHETIC_SEED=' + target.sweep.seed + ' ' : '')
                 + 'GARDA_SYNTHETIC_WALK_ONLY=' + target.scenarioId : 'GARDA_SYNTHETIC_WALK_LEVEL=sweep';
             return {
-            id: result.scenarioId, counterState: result.counterState, outcome: result.outcome, steps: result.steps.length, taskEvents: result.events.length,
+            id: result.scenarioId, counterState: result.counterState, outcome: reportedOutcome(result, findings), steps: result.steps.length, taskEvents: result.events.length,
             reviews: result.reviews.map((review) => review.lane + ':' + review.mode),
             terminalRoute: result.steps.at(-1)?.effectResult?.route ?? result.steps.at(-1)?.route ?? '(setup)', detail: result.detail, replay
         }; }),
