@@ -141,6 +141,38 @@ describe('next-step baseline-only pre-implementation routing', () => {
         assert.equal(route()?.nextGate, 'follow-up-scope-evidence', 'an invalid timeline is not absent history');
     });
 
+    it('tells an expected-red task to write only the failing test before any implementation', () => {
+        const route = (notes: string) => buildBaselineOnlyPreImplementationRoute({
+            repoRoot: process.cwd(),
+            cliPrefix: 'node bin/garda.js',
+            taskEntry: {
+                taskId: TASK_ID,
+                status: 'IN_PROGRESS',
+                area: 'workflow/test-first',
+                title: 'Fix the checkout total rounding',
+                profile: 'balanced',
+                notes
+            },
+            taskMode: { task_id: TASK_ID, task_summary: 'Fix the checkout total rounding' },
+            preflight: buildBaselineOnlyPreflight(),
+            auditedNoOpPassed: false
+        });
+
+        const expectedRed = route('Reproduce first. Test-first: expected-red');
+        assert.equal(expectedRed?.nextGate, 'implementation');
+        assert.equal(expectedRed?.title, 'Write the failing test first for this expected-red task.');
+        assert.match(expectedRed?.reason || '', /Test-first: expected-red: write only the failing test first, with no implementation/u);
+        assert.match(expectedRed?.reason || '', /binds a test-only preflight .*--expect-failure.*Record RED, and only then implement the fix\./u);
+        assert.doesNotMatch(expectedRed?.reason || '', /Implement or create the planned files first/u);
+        assert.deepEqual(expectedRed?.commands, []);
+
+        const ordinary = route('Reproduce first.');
+        assert.equal(ordinary?.nextGate, 'implementation');
+        assert.equal(ordinary?.title, 'Implement task changes before compile.');
+        assert.match(ordinary?.reason || '', /Implement or create the planned files first, then rerun next-step/u);
+        assert.doesNotMatch(ordinary?.reason || '', /expected-red|--expect-failure/u);
+    });
+
     it('preserves explicit audit-only metadata as a no-op candidate', () => {
         const result = buildBaselineOnlyPreImplementationRoute({
             repoRoot: process.cwd(),

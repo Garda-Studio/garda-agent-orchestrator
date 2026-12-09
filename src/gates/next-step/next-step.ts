@@ -348,6 +348,7 @@ import {
 } from './next-step-pre-review-routing';
 import {
     buildBaselineOnlyPreImplementationRoute,
+    EXPECTED_RED_TEST_FIRST_GUIDANCE,
     readFreshEntryFollowUpScopeProtection
 } from './next-step-pre-implementation-routing';
 import {
@@ -4872,7 +4873,10 @@ export function resolveNextStepDecisionRoute(
                 navigatorCommand
             }
             : postReviewSourceMutationGuard,
-        workspaceReadiness: preGuardWorkspaceReadiness,
+        workspaceReadiness: preGuardWorkspaceReadiness.awaitingMaterializedPlannedScope
+            && hasTestFirstExpectedRedDeclaration(taskEntry)
+            ? { ...preGuardWorkspaceReadiness, reason: `${preGuardWorkspaceReadiness.reason} ${EXPECTED_RED_TEST_FIRST_GUIDANCE}` }
+            : preGuardWorkspaceReadiness,
         get workspaceRefreshCommand() { return buildWorkspaceRefreshCommand(); },
         // Only a write without an authenticated remediation transition. Lost evidence with an unchanged
         // workspace keeps its ordinary restart route (decision 2) and needs no user approval.

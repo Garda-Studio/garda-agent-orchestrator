@@ -29,6 +29,10 @@ import {
 import type {
     TaskQueueEntry
 } from './next-step-task-queue';
+import {
+    hasTestFirstExpectedRedDeclaration,
+    TEST_FIRST_EXPECTED_RED_MARKER
+} from '../test-first/test-first-declaration';
 import { getWorkflowConfigChangedFiles } from '../workflow-config/workflow-config-work';
 
 export interface FreshEntryProtectedScope {
@@ -38,6 +42,12 @@ export interface FreshEntryProtectedScope {
 }
 
 const GIT_CHECK_IGNORE_TIMEOUT_MS = 5000;
+
+/** Before any diff exists an expected-red task must start with the failing test alone, or its RED can no longer be bound. */
+export const EXPECTED_RED_TEST_FIRST_GUIDANCE =
+    `TASK.md declares ${TEST_FIRST_EXPECTED_RED_MARKER}: write only the failing test first, with no implementation, ` +
+    'then rerun next-step so classify-change binds a test-only preflight and next-step gives the ' +
+    '`gate run-intermediate-command ... --expect-failure` command. Record RED, and only then implement the fix.';
 
 interface StructuredPlannedScope {
     files: string[];
@@ -346,16 +356,21 @@ export function buildBaselineOnlyPreImplementationRoute(
     const taskPlanDiagnosticsNote = structuredPlannedScope.diagnostics.length > 0
         ? ` ${structuredPlannedScope.diagnostics.join(' ')}`
         : '';
+    const expectedRed = hasTestFirstExpectedRedDeclaration(params.taskEntry);
     return {
         nextGate: structuredPlannedFiles.length > 0 ? 'materialize-planned-scope' : 'implementation',
-        title: structuredPlannedFiles.length > 0
-            ? 'Materialize planned task changes before compile.'
-            : 'Implement task changes before compile.',
+        title: expectedRed
+            ? 'Write the failing test first for this expected-red task.'
+            : structuredPlannedFiles.length > 0
+                ? 'Materialize planned task changes before compile.'
+                : 'Implement task changes before compile.',
         reason:
             'The current preflight is BASELINE_ONLY with no reviewable diff, but this task has implementation intent. ' +
             'Do not run compile-gate against a clean pre-implementation baseline. ' +
             `${plannedFilesNote}${ignoredFilesNote}${taskPlanDiagnosticsNote} ` +
-            'Implement or create the planned files first, then rerun next-step so classify-change can bind the real workspace scope before compile/review.',
+            (expectedRed
+                ? EXPECTED_RED_TEST_FIRST_GUIDANCE
+                : 'Implement or create the planned files first, then rerun next-step so classify-change can bind the real workspace scope before compile/review.'),
         commands: []
     };
 }
