@@ -225,6 +225,12 @@ test('merge refuses missing, duplicate, mixed identity, omitted planned scenario
             const artifact = JSON.parse(fs.readFileSync(file, 'utf8'));
             artifact.identity.seed = '1'; const { digest: _digest, ...body } = artifact; artifact.digest = walkHash(body); atomicWalkJson(file, artifact);
         },
+        // Field case (reference stand run 48346934122): a runner image rollout gave some shards another Node patch release.
+        root => {
+            const file = path.join(root, 'inputs/shard-2/shard-result.json');
+            const artifact = JSON.parse(fs.readFileSync(file, 'utf8'));
+            artifact.identity.source.node = 'v24.23.0'; const { digest: _digest, ...body } = artifact; artifact.digest = walkHash(body); atomicWalkJson(file, artifact);
+        },
         root => {
             const file = path.join(root, 'inputs/shard-2/shard-result.json');
             const artifact = JSON.parse(fs.readFileSync(file, 'utf8'));
