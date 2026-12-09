@@ -4,7 +4,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { resolveDeclaredValidationDecisionRoute } from '../../../../src/gates/next-step/next-step-validation-routes';
+import { resolveDeclaredValidationDecisionRoute, resolveFocusedRunBeforeChecklistRoute } from '../../../../src/gates/next-step/next-step-validation-routes';
+import { splitCommandLine } from '../../../../src/core/command-line';
 import { readInspectionFailureFacts, VALIDATION_INSPECTION_RETRY_LIMIT, type NextStepQualityChecklistReadiness } from '../../../../src/gates/next-step/next-step-quality-checklist-readiness';
 import { ProjectValidationAuthorityError, ValidationInspectionRaceError } from '../../../../src/core/project-validation-errors';
 import {
@@ -235,4 +236,71 @@ test('the inspection retry is bounded: unchanged content or a spent bound become
             validationRejectionFacts: { source: 'inspection', stop: 'preflight-identity' } }),
         /stable and equal to the classification the declared recipes froze/u);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// OnlineSample T-012-1: rejected or missing selected-case executions printed "<task-test-command>" without their claims.
+const RECORDED = { command: 'mvn -f backend/pom.xml -pl shipping-module "-Dtest=StubShippingProviderProfileTest" test', commandSource: 'targeted-test',
+    cases: [{ source: 'backend/src/test/java/StubShippingProviderProfileTest.java', case_id: "it's excluded outside dev",
+        selector: '-Dtest=StubShippingProviderProfileTest' }] };
+const REQUIRED = [{ source: RECORDED.cases[0].source, case_id: RECORDED.cases[0].case_id }];
+const PHASES = { schema_version: 1, task_id: TASK_ID, preflight_sha256: 'p', authority_sha256: 'a', structural: 'BOUND', execution: 'PENDING',
+    semantic: 'PENDING_INDEPENDENT_REVIEW', matrix_sha256: null, executions: [{ recipe_id: 'native-task-command', snapshot_sha256: 'p',
+        execution: 'PENDING', attempt_id: null, result_status: null, result_sha256: null }], execution_diagnostics: [], sha256: 'x',
+    execution_kind: 'task-command', obligations: [{ id: 'o', recipe_id: 'native-task-command', target_id: REQUIRED[0].case_id,
+        selector: RECORDED.cases[0].selector, source_identity: { path: REQUIRED[0].source, sha256: 'h', size: 1, identity: 'i' },
+        snapshot_sha256: 'p', execution: 'PENDING', attempt_id: null, result_status: null, result_sha256: null }] } as const;
+
+function withPlatform<T>(platform: NodeJS.Platform, run: () => T): T {
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
+    try { return run(); } finally { Object.defineProperty(process, 'platform', descriptor); }
+}
+
+function recordedRoutes(reader: Parameters<typeof resolveDeclaredValidationDecisionRoute>[0]['readRecordedInvocation']) {
+    const base = { cliPrefix: CLI, taskId: TASK_ID, preflightPath: 'runtime/current-preflight.json', readRecordedInvocation: reader };
+    return {
+        rejected: resolveDeclaredValidationDecisionRoute({ ...base, readiness: { validationRejection: 'Selected execution source/start binding is missing or foreign.',
+            validationRejectionFacts: { source: 'phases', executionKind: 'task-command', structural: 'BOUND', rejectedRecipeIds: [], cases: REQUIRED } } as never })!,
+        pending: resolveDeclaredValidationDecisionRoute({ ...base, readiness: { ready: true, evidenceStatus: 'current', validationPhases: PHASES } as never })!,
+        focused: resolveFocusedRunBeforeChecklistRoute({ ...base, phases: PHASES as never })!
+    };
+}
+
+test('missing or rejected selected-case executions print the recorded command with every claim, quoted as other routes', () => {
+    // A Windows shell doubles a single quote inside single quotes; POSIX closes, escapes and reopens it.
+    const expected = {
+        win32: { command: `'${RECORDED.command}'`, claim: `'${JSON.stringify(RECORDED.cases[0]).replace(/'/gu, "''")}'` },
+        linux: { command: `'${RECORDED.command}'`, claim: `'${JSON.stringify(RECORDED.cases[0]).replace(/'/gu, "'\\''")}'` }
+    } as const;
+    for (const platform of ['win32', 'linux'] as const) {
+        const seen: unknown[] = [];
+        const routes = withPlatform(platform, () => recordedRoutes(cases => { seen.push(cases); return RECORDED; }));
+        assert.deepEqual(seen, [REQUIRED, REQUIRED, REQUIRED]);
+        for (const [name, payload] of Object.entries(routes)) {
+            assert.equal(payload.nextGate, 'run-intermediate-command', name);
+            assert.equal(payload.commands.length, 1, name);
+            assert.equal(payload.commands[0].command, `${CLI} gate run-intermediate-command --task-id "T-9" --command-source "targeted-test"`
+                + ` --command ${expected[platform].command} --preflight-path "runtime/current-preflight.json"`
+                + ` --selected-case ${expected[platform].claim} --repo-root "."`, `${platform} ${name}`);
+            assert.doesNotMatch(payload.commands[0].command, /<task-test-command>|--expect-failure/u);
+            assert.match(payload.reason, /Run exactly this command: a different --command, or a run without these --selected-case claims, is not accepted/u);
+            assertAgentRecoverable(payload);
+        }
+    }
+    const posix = withPlatform('linux', () => recordedRoutes(() => ({ ...RECORDED, cases: [{ ...RECORDED.cases[0], case_id: 'excluded' }] })));
+    const argv = splitCommandLine(posix.rejected.commands[0].command);
+    assert.equal(argv[argv.indexOf('--command') + 1], RECORDED.command);
+    assert.deepEqual(JSON.parse(argv[argv.indexOf('--selected-case') + 1]), { ...RECORDED.cases[0], case_id: 'excluded' });
+});
+
+test('unreadable recorded evidence keeps the placeholder routes unchanged', () => {
+    const placeholder = recordedRoutes(undefined);
+    for (const reader of [() => null, () => { throw new Error('timeline integrity failed'); }]) {
+        const routes = recordedRoutes(reader);
+        for (const name of ['rejected', 'pending', 'focused'] as const) {
+            assert.deepEqual(routes[name], placeholder[name], name);
+            assert.deepEqual(routes[name].commands, []);
+            assert.match(routes[name].reason, /--command "<task-test-command>"/u);
+        }
+    }
 });

@@ -354,7 +354,9 @@ import {
     readFreshEntryFollowUpScopeProtection
 } from './next-step-pre-implementation-routing';
 import {
+    buildRetainedRedGreenCommands,
     buildTestFirstExpectedFailureRoute,
+    readRecordedCaseInvocation,
     readTestFirstAuthorityRefresh
 } from './next-step-test-first-routing';
 import { hasTestFirstExpectedRedDeclaration } from '../test-first/test-first-declaration';
@@ -416,6 +418,7 @@ import {
     resolveValidationAuthorityOperatorRoute,
     resolveFocusedRunBeforeChecklistRoute,
     resolveValidationDecisionRoute,
+    EXACT_RECORDED_COMMAND_GUIDANCE,
     type NextStepGuardDecision
 } from './next-step-validation-routes';
 import {
@@ -5482,7 +5485,8 @@ export function resolveNextStepDecisionRoute(
     const validationDecisionRoute = auditedNoOpRebindRoute ?? unchangedScopeFixNowRoute ?? resolveValidationDecisionRoute({
         resolveDeclaredValidationRoute: () => resolveDeclaredValidationDecisionRoute({
             readiness: qualityChecklistReadiness, cliPrefix, taskId, preflightPath: preflightCommandPath,
-            refreshPreflight: () => ({ command: buildWorkspaceRefreshCommand() })
+            refreshPreflight: () => ({ command: buildWorkspaceRefreshCommand() }),
+            readRecordedInvocation: cases => readRecordedCaseInvocation(repoRoot, taskId, preflightPath, cases)
         }),
         lifecycleGateIds: getActiveTaskLifecycleGateIds('validation', {
             // Required reviews still need current validation on audited zero-diff tasks.
@@ -5498,7 +5502,8 @@ export function resolveNextStepDecisionRoute(
             const invocation = readQualityChecklistInvocation();
             return invocation.command
                 ? resolveFocusedRunBeforeChecklistRoute({ phases: invocation.candidateValidationPhases, cliPrefix, taskId,
-                    preflightPath: preflightCommandPath })
+                    preflightPath: preflightCommandPath,
+                    readRecordedInvocation: cases => readRecordedCaseInvocation(repoRoot, taskId, preflightPath, cases) })
                 : null;
         },
         resolveQualityChecklistRoute: () => {
@@ -5675,15 +5680,20 @@ export function resolveNextStepDecisionRoute(
                     taskModePath, reviewType: semanticLane });
             }
         } catch (error) {
-            if (error instanceof ExpectedRedEvidenceError) return buildDecisionRouteResult({
-                status: 'BLOCKED', nextGate: error.needsGreen ? 'run-intermediate-command' : 'test-first-expected-red-stale',
-                title: error.needsGreen ? 'Record current GREEN before reviewing the retained RED.'
-                    : 'Retained expected-RED cannot support review; choose how to continue.',
-                reason: error.message, commands: error.needsGreen ? [buildCommand('Record current task GREEN',
-                    `${cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(taskId)}`
-                    + ' --command-source targeted-test --command "<task-test-command>"'
-                    + ` --preflight-path ${quoteCommandValue(preflightCommandPath)} --repo-root "."`)] : []
-            });
+            if (error instanceof ExpectedRedEvidenceError) {
+                const green = error.needsGreen ? buildRetainedRedGreenCommands(repoRoot, taskId, preflightPath, cliPrefix,
+                    preflightCommandPath, 'Record current task GREEN') : null;
+                return buildDecisionRouteResult({
+                    status: 'BLOCKED', nextGate: error.needsGreen ? 'run-intermediate-command' : 'test-first-expected-red-stale',
+                    title: error.needsGreen ? 'Record current GREEN before reviewing the retained RED.'
+                        : 'Retained expected-RED cannot support review; choose how to continue.',
+                    reason: error.message + (green ? ` ${EXACT_RECORDED_COMMAND_GUIDANCE}` : ''),
+                    commands: green ?? (error.needsGreen ? [buildCommand('Record current task GREEN',
+                        `${cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(taskId)}`
+                        + ' --command-source targeted-test --command "<task-test-command>"'
+                        + ` --preflight-path ${quoteCommandValue(preflightCommandPath)} --repo-root "."`)] : [])
+                });
+            }
             // Non-RED validation errors retain their existing gate recovery routes.
         }
     }

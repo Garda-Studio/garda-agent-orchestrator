@@ -23,7 +23,10 @@ import {
 import { runIntermediateCommandCommand } from '../../../../src/cli/commands/gates';
 import { buildFullSuiteValidationEvidence, getReviewContextFullSuiteValidationViolations } from '../../../../src/gates/review-context/review-context-validation-evidence';
 import { hasReportedFailedTestCase, readReportedTestCases } from '../../../../src/cli/commands/gate-flows/command-run/intermediate-command-scope';
-import { buildTestFirstExpectedFailureRoute } from '../../../../src/gates/next-step/next-step-test-first-routing';
+import { buildRetainedRedGreenCommands, buildTestFirstExpectedFailureRoute, readRecordedCaseInvocation, readRetainedRedInvocations } from '../../../../src/gates/next-step/next-step-test-first-routing';
+import { quoteCommandValue } from '../../../../src/gates/next-step/next-step-command-formatters';
+import { splitCommandLine } from '../../../../src/core/command-line';
+import { handleGate } from '../../../../src/cli/commands/gate-command';
 import { ProjectValidationAuthorityError } from '../../../../src/core/project-validation-errors';
 import { readProjectValidationAuthority } from '../../../../src/core/project-validation-authority';
 import { requiredExpectedRedFiles } from '../../../../src/gates/test-first/expected-red-scope';
@@ -35,7 +38,7 @@ import { resolveAuthoritativeReviewValidationObligations } from '../../../../src
 import { getNativeCaseResolutionViolations } from '../../../../src/gates/review/native-case-semantics';
 import { validationDigest } from '../../../../src/core/project-validation-identity';
 import { fileSha256 } from '../../../../src/gates/shared/helpers';
-import { resolveValidationDecisionRoute } from '../../../../src/gates/next-step/next-step-validation-routes';
+import { buildRecordedTaskCommand, resolveValidationDecisionRoute } from '../../../../src/gates/next-step/next-step-validation-routes';
 import {
     getChangedTestPathsTargetedByCommandTokens,
     isFocusedIntermediateCommand
@@ -869,6 +872,62 @@ describe('next-step test-first expected-red routing', () => {
             commandSource: 'targeted-test', command, preflightPath: fixture.preflightPath });
         assert.equal(changedTestGreen.exitCode, 0, changedTestGreen.outputLines.join('\n'));
         assert.equal(resolveRoute(fixture)?.nextGate, 'test-first-expected-failure', 'Changed tested source needs new RED.');
+    });
+    it('prints the exact GREEN command of the retained RED with every selected case, and accepts exactly that run', async () => {
+        // OnlineSample T-012-1: the GREEN route printed "<task-test-command>"; agents guessed variants that were never accepted.
+        const fixture = buildRecipeFixture('failed', TEST_PATH, { withRecipe: false, fixtureReadiness: true });
+        const command = `"${process.execPath}" opaque-checker "${TEST_PATH}"`;
+        const claim = { source: TEST_PATH, case_id: 'source readiness', selector: TEST_PATH };
+        const red = await runIntermediateCommandCommand({ repoRoot: fixture.repoRoot, taskId: TASK_ID,
+            commandSource: 'targeted-test', command, preflightPath: fixture.preflightPath, expectFailure: true, selectedCases: [claim] });
+        assert.equal(red.exitCode, 0, red.outputLines.join('\n'));
+        fs.writeFileSync(path.join(fixture.repoRoot, READINESS_FIXTURE_PATH), 'ready');
+        runClassifyChangeCommand({ repoRoot: fixture.repoRoot, taskId: TASK_ID, taskIntent: 'Complete test-only fixture readiness',
+            outputPath: fixture.preflightPath, changedFiles: [TEST_PATH], emitMetrics: false });
+        fixture.preflight = JSON.parse(fs.readFileSync(fixture.preflightPath, 'utf8'));
+        const variant = await runIntermediateCommandCommand({ repoRoot: fixture.repoRoot, taskId: TASK_ID,
+            commandSource: 'targeted-test', command: `"${process.execPath}" opaque-checker --variant "${TEST_PATH}"`,
+            preflightPath: fixture.preflightPath, selectedCases: [claim] });
+        assert.equal(variant.exitCode, 0, variant.outputLines.join('\n'));
+        const route = resolveRoute(fixture);
+        assert.equal(route?.title, 'Record current GREEN for the retained RED command.', 'A different command is not GREEN.');
+        assert.match(route!.reason, /Run exactly this command: a different --command, or a run without these --selected-case claims, is not accepted/u);
+        assert.equal(route!.commands.length, 1);
+        const printed = route!.commands[0].command;
+        assert.doesNotMatch(printed, /<task-test-command>|--expect-failure/u);
+        const preflightCommandPath = `garda-agent-orchestrator/runtime/reviews/${TASK_ID}-preflight.json`;
+        assert.equal(printed, buildRecordedTaskCommand('node bin/garda.js', TASK_ID, preflightCommandPath,
+            { command, commandSource: 'targeted-test', cases: [claim] }));
+        assert.ok(printed.includes(` --command ${quoteCommandValue(command)}`), printed);
+        assert.ok(printed.includes(` --selected-case ${quoteCommandValue(JSON.stringify(claim))}`), printed);
+        const argv = splitCommandLine(printed);
+        const value = (flag: string) => argv[argv.indexOf(flag) + 1];
+        assert.equal(value('--command'), command);
+        assert.equal(value('--command-source'), 'targeted-test');
+        assert.equal(value('--task-id'), TASK_ID);
+        assert.equal(value('--preflight-path'), preflightCommandPath);
+        assert.equal(value('--repo-root'), '.');
+        assert.deepEqual(JSON.parse(value('--selected-case')), claim);
+        const caseInvocation = (case_id: string) => readRecordedCaseInvocation(fixture.repoRoot, TASK_ID, fixture.preflightPath,
+            [{ source: TEST_PATH, case_id }]);
+        assert.equal(caseInvocation(claim.case_id)?.command, command, 'A checklist RED/GREEN case repeats its RED command, not a later variant.');
+        assert.equal(caseInvocation('another case'), null, 'No recorded claim covers this case: the placeholder stays.');
+        const cwd = process.cwd();
+        try {
+            process.chdir(fixture.repoRoot);
+            const output: string[] = [];
+            const write = process.stdout.write;
+            process.stdout.write = ((chunk: string | Uint8Array) => { output.push(String(chunk)); return true; }) as typeof process.stdout.write;
+            const exitCode = process.exitCode;
+            try { process.exitCode = 0; await handleGate(argv.slice(argv.indexOf('gate') + 1)); assert.equal(process.exitCode, 0, output.join('')); }
+            finally { process.stdout.write = write; process.exitCode = exitCode; }
+        } finally { process.chdir(cwd); }
+        assert.equal(resolveRoute(fixture), null, 'Exactly the printed GREEN is accepted.');
+        assert.equal(readRetainedRedInvocations(fixture.repoRoot, TASK_ID, fixture.preflightPath)?.[0]?.command, command);
+        const foreignPreflight = path.join(fixture.reviewsRoot, 'foreign-preflight.json');
+        fs.writeFileSync(foreignPreflight, JSON.stringify({ ...fixture.preflight, foreign: true }));
+        assert.equal(buildRetainedRedGreenCommands(fixture.repoRoot, TASK_ID, foreignPreflight, 'node bin/garda.js',
+            preflightCommandPath, 'Record current GREEN'), null, 'Unauthenticated RED evidence keeps the placeholder route.');
     });
     it('requires RED for an unselected custom source added after historical RED before current GREEN', async () => {
         const fixture = buildRecipeFixture('failed', TEST_PATH, { withRecipe: false, fixtureReadiness: true });
