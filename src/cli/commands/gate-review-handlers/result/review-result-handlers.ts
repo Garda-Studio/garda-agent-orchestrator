@@ -2838,11 +2838,25 @@ function validateFindingsOnlyReviewOutput(options: {
     });
     if (!validation.detected) return validation;
     // The later gates read the recorded output's own content with these same checks; accept nothing they refuse.
+    // Like required-reviews-check, the trivial-output check applies to a required review (skips are a later gate option).
+    const required = isPlainRecord(options.preflight.required_reviews)
+        && options.preflight.required_reviews[options.reviewType] === true;
+    // An honest negative report already fails its review by its own blocking findings and is recorded as FAIL for
+    // remediation. The gate refuses an open terminal case only in a report that would otherwise pass, so only that one is
+    // refused here; a policy that cannot be read keeps the refusal.
+    let failsByOwnFindings = false;
+    if (validation.valid && validation.report) {
+        try {
+            failsByOwnFindings = evaluateReviewFindingsReportDispositionsFromPreflight(validation.report, options.preflight)
+                .blocking_count > 0;
+        } catch { failsByOwnFindings = false; }
+    }
     const gateViolations = [
-        ...(isTrivialReview(options.reviewContent) ? [`Review artifact '${normalizePath(options.artifactPath)}' is trivial or `
-            + `obviously synthetic. ${REVIEW_TRIVIAL_OUTPUT_THRESHOLD_MESSAGE}`] : []),
-        ...getReviewOutputTerminalCaseViolations({ repoRoot: options.repoRoot, preflight: options.preflight,
-            reviewType: options.reviewType, coverageContract: options.coverageContract, content: options.reviewContent })
+        ...(required && isTrivialReview(options.reviewContent) ? [`Review artifact '${normalizePath(options.artifactPath)}' is `
+            + `trivial or obviously synthetic. ${REVIEW_TRIVIAL_OUTPUT_THRESHOLD_MESSAGE}`] : []),
+        ...(validation.valid && !failsByOwnFindings ? getReviewOutputTerminalCaseViolations({ repoRoot: options.repoRoot,
+            preflight: options.preflight, reviewType: options.reviewType, coverageContract: options.coverageContract,
+            content: options.reviewContent }) : [])
     ];
     if (gateViolations.length === 0) return validation;
     return { ...validation, valid: false, report: null,

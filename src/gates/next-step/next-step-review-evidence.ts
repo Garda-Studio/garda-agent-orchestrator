@@ -553,7 +553,9 @@ export function findReviewGateStaleUpstreamRecovery(params: {
     // A recorded terminal review whose own output leaves its case obligations open cannot be repaired by
     // rebinding another lane; read it with the gate's own check before guessing a stale upstream binding.
     for (const state of params.preflight ? params.reviewStates : []) {
-        if (!params.requiredReviewTypes.includes(state.reviewType) || !state.artifactExists || !state.contextExists) continue;
+        // A review whose scope is no longer current is repeated by its own stale-scope route, not named here.
+        if (!params.requiredReviewTypes.includes(state.reviewType) || !state.artifactExists || !state.contextExists
+            || !state.ready || !state.domainScopeCurrent) continue;
         let violations: string[];
         try {
             const context = JSON.parse(fs.readFileSync(state.contextPath, 'utf8')) as Record<string, unknown>;

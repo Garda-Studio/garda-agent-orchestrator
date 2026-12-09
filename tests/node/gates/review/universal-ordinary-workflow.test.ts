@@ -200,11 +200,14 @@ test('reviewer self-check, record and next-step close terminal case obligations 
     fs.writeFileSync(artifactPath, report('UNRESOLVED') + '\n');
     appendMandatoryTaskEvent(orchestratorRoot, f.taskId, 'COMPILE_GATE_PASSED', 'PASS', 'Unit compile.', {});
     appendMandatoryTaskEvent(orchestratorRoot, f.taskId, 'REVIEW_GATE_FAILED', 'FAIL', 'Unit gate refusal.', { violations: refused });
-    const state = { reviewType: lane, contextPath, artifactPath, contextExists: true, artifactExists: true } as ReviewArtifactState;
-    const recovery = () => findReviewGateStaleUpstreamRecovery({ repoRoot: f.repoRoot, eventsRoot: path.join(orchestratorRoot, 'runtime/task-events'),
-        taskId: f.taskId, requiredReviewTypes: [lane], requiredReviews: { [lane]: true }, policyMode: 'strict_sequential',
-        reviewStates: [state], preflight: f.preflight });
+    const state = { reviewType: lane, contextPath, artifactPath, contextExists: true, artifactExists: true,
+        ready: true, domainScopeCurrent: true } as ReviewArtifactState;
+    const recovery = (reviewState = state) => findReviewGateStaleUpstreamRecovery({ repoRoot: f.repoRoot,
+        eventsRoot: path.join(orchestratorRoot, 'runtime/task-events'), taskId: f.taskId, requiredReviewTypes: [lane],
+        requiredReviews: { [lane]: true }, policyMode: 'strict_sequential', reviewStates: [reviewState], preflight: f.preflight });
     assert.deepEqual(recovery(), { kind: 'review-output-terminal', reviewType: lane, violation: refused.join(' ') });
+    // A review whose scope is no longer current keeps its own stale-scope route.
+    assert.notEqual(recovery({ ...state, domainScopeCurrent: false })?.kind, 'review-output-terminal');
     fs.writeFileSync(artifactPath, report('PASSED') + '\n');
     assert.equal(recovery(), null, 'A fresh closing review clears the route.');
 });

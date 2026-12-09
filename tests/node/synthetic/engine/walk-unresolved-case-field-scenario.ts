@@ -15,8 +15,37 @@ const GATE_MESSAGE = 'selected case remains UNRESOLVED; source coverage is not r
  * content with the gate's message, before any gate sees it; only the test reviewer corrects it, other lanes are untouched.
  */
 export function unresolvedCaseFieldScenario(): WalkScenario {
+    const { scenario } = plantUnresolvedCases();
+    return scenario;
+}
+
+/**
+ * Honest negative control: the same UNRESOLVED case together with the reviewer's own blocking finding. The review
+ * already fails by its findings, so it is recorded as FAIL and goes to remediation as before, with no correction.
+ */
+export function unresolvedCaseWithBlockingFindingScenario(): WalkScenario {
+    const { scenario, plantedAt } = plantUnresolvedCases();
+    return { ...scenario, id: T032_UNRESOLVED_CASE_FIELD_CASE_ID + '-with-blocking-finding',
+        disturbanceReason: 'OnlineSample T-032 control: the failing test reviewer leaves each selected native case UNRESOLVED.',
+        failures: { test: 1 }, findingSeverity: 'high', fix: [{ path: 'tests/app.test.ts', append: '// covers the reported case\n' }],
+        expectedFailingGates: [], enforceReviewExpectations: false,
+        inspectResult: (_root, result) => {
+            assert.equal(result.outcome, 'done', result.detail);
+            const planted = plantedAt();
+            assert.ok(planted !== undefined, 'The failing test reviewer output carried selected native cases');
+            const recorded = result.steps.find(entry => entry.index > planted && entry.gate === 'record-review-result'
+                && entry.command?.includes('--review-type "test"'));
+            assert.ok(recorded && recorded.exitCode === 0 && !recorded.output.includes(GATE_MESSAGE),
+                'The honest negative report records as FAIL.\n' + (recorded?.output ?? ''));
+            assert.ok(!result.events.some(event => event.type === 'REVIEW_OUTPUT_CORRECTION_REQUIRED'), 'No report correction');
+            assert.ok(result.events.filter(event => event.type === 'REVIEW_RECORDED' && event.details.review_type === 'test').length >= 2,
+                'The failed test review goes to remediation and a fresh test review follows');
+        } };
+}
+
+function plantUnresolvedCases(): { scenario: WalkScenario; plantedAt: () => number | undefined } {
     let planted: number | undefined, cases = 0;
-    return {
+    const scenario: WalkScenario = {
         id: T032_UNRESOLVED_CASE_FIELD_CASE_ID,
         disturbanceReason: 'OnlineSample T-032: the test reviewer leaves each selected native case UNRESOLVED.',
         // The trust-boundary change binds the fixture's selected native case to the terminal test review.
@@ -43,7 +72,7 @@ export function unresolvedCaseFieldScenario(): WalkScenario {
             const written = fs.statSync(output).mtime;
             fs.writeFileSync(output, JSON.stringify(report, null, 2) + '\n');
             fs.utimesSync(output, written, written);
-            planted = step.index;
+            if (cases > 0) planted = step.index;
             return Promise.resolve(false);
         },
         inspectResult: (_root, result) => {
@@ -65,4 +94,5 @@ export function unresolvedCaseFieldScenario(): WalkScenario {
             assert.ok(result.events.some(event => event.type === 'REVIEW_GATE_PASSED'), 'The corrected report passes required-reviews-check');
         }
     };
+    return { scenario, plantedAt: () => planted };
 }
