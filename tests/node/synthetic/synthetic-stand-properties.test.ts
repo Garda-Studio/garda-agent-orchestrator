@@ -7,6 +7,9 @@ import { WALK_SCENARIOS } from './engine/walk-scenarios';
 import { inspectStandProperties, propertyTrace, readStandProperties, declaredTests, type TraceInventory } from './engine/stand-properties';
 import { standCheckPlan } from './engine/stand-check-plan';
 import { buildStandSummary, renderStandSummary } from './engine/stand-summary';
+import { buildWalkReport } from './engine/walk-report';
+import type { WalkResult } from './engine/navigator-walk';
+import type { StandFinding } from '../../../scripts/node-foundation/synthetic/model';
 
 const root = path.resolve('.');
 const manifest = readStandProperties(root);
@@ -70,4 +73,23 @@ test('summary retains traceability failures, actual execution evidence and hones
     ], properties: [{ id: 'scoped', statement: 'The check for the requested level ran.', concept: [], gates: [], checks: ['short-proof', 'full-proof'] }] },
     { level: 'short', final: true, partial: false, timingRequested: false, checks: [{ id: 'short-proof', status: 'PASS', log: 'short.log' }] });
     assert.equal(levelScoped[0].status, 'PASS', 'A proof assigned only to another level is not a missing requested check');
+});
+test('a field scenario ends expected-blocked only when its own result oracle accepted the block and no finding names it', () => {
+    const blocked = (scenarioId: string, oracleAcceptedBlock?: true): WalkResult => ({ scenarioId, outcome: 'blocked', detail: 'stop',
+        steps: [], reviewsByLane: {}, reviews: [], events: [], ...oracleAcceptedBlock ? { oracleAcceptedBlock } : {} });
+    const results = [blocked('field-accepted', true), blocked('field-no-oracle'), blocked('field-with-finding', true)];
+    const finding: StandFinding = { layer: 'walk', kind: 'safety', id: 'walk:gate-failed:enter-task-mode:field-with-finding', summary: 'failed', detail: {} };
+    const walk = buildWalkReport(results, [finding]);
+    assert.deepEqual(walk.scenarios.map(entry => entry.id + '=' + entry.outcome),
+        ['field-accepted=expected-blocked', 'field-no-oracle=blocked', 'field-with-finding=blocked']);
+    assert.ok(results.every(result => result.outcome === 'blocked'), 'The raw walk outcome stays blocked');
+    const field = (scenario: string) => propertyTrace({ ...manifest, checks: [{ id: 'field-cases', kind: 'family', run: 'walk', levels: ['full'], scenarios: { full: [scenario] } }],
+        properties: [{ id: 'FIELD.regressions', statement: 'Field regressions stay fixed.', concept: [], gates: [], checks: ['field-cases'] }] },
+    { level: 'full', final: true, partial: false, timingRequested: false, walk, checks: [{ id: 'walk', status: 'PASS', log: 'walk.log' }] })[0];
+    assert.equal(field('field-accepted').status, 'PASS');
+    for (const scenario of ['field-no-oracle', 'field-with-finding']) {
+        const row = field(scenario);
+        assert.equal(row.status, 'FAIL', scenario);
+        assert.equal(row.checks[0].detail, scenario + ': blocked');
+    }
 });

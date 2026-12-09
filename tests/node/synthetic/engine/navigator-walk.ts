@@ -259,6 +259,8 @@ export interface WalkResult {
         requiredAtDone?: string[] };
     checkpointControl?: { baseline: string; step: number };
     disturbances?: string[];
+    /** The scenario's own result oracle ran on this `blocked` outcome and accepted it. The outcome itself stays raw. */
+    oracleAcceptedBlock?: true;
 }
 
 interface WalkContext {
@@ -1695,7 +1697,7 @@ async function walkIsolatedTaskFamily(templateRoot: string, scenario: WalkScenar
             };
             if (!variants.length) {
                 const result = await finish(context);
-                try { await scenario.inspectResult?.(repoRoot, result); }
+                try { if (scenario.inspectResult) { await scenario.inspectResult(repoRoot, result); if (result.outcome === 'blocked') result.oracleAcceptedBlock = true; } }
                 catch (error) { result.outcome = 'exception'; result.detail = [result.detail, 'Fixture oracle: ' + String(error)].filter(Boolean).join('\n'); }
                 onResult?.(result);
                 return [result];
