@@ -12,7 +12,9 @@ import { buildQualityChecklistAnswersTemplate } from '../../../../src/gates/qual
 import { runQualityChecklistCommand } from '../../../../src/cli/commands/gate-flows/quality-checklist/quality-checklist-flow';
 import { readQualityValidationPhaseAnalysis, readReviewContextTrustBoundaryAnalysis } from '../../../../src/gates/review-context/review-context-trust-boundary-analysis';
 import { buildDeclaredReviewCoverageContract } from '../../../../src/gates/review-context/review-context-coverage';
-import { getValidationTerminalViolations } from '../../../../src/gates/review/validation-terminal';
+import { getReviewOutputTerminalCaseViolations, getValidationTerminalViolations } from '../../../../src/gates/review/validation-terminal';
+import { findReviewGateStaleUpstreamRecovery } from '../../../../src/gates/next-step/next-step-review-evidence';
+import type { ReviewArtifactState } from '../../../../src/gates/next-step/next-step-review-artifact-readers';
 import { resolveValidationSemanticReviewLanes, type EffectiveReviewSnapshot } from '../../../../src/policy/effective-review-snapshot';
 import { handleWorkflow } from '../../../../src/cli/commands/workflow-command';
 import { executeValidationRecipe } from '../../../../src/gates/project-validation/execution';
@@ -144,6 +146,70 @@ test('ordinary opaque command reaches per-case review and terminal closure witho
         command: `node ${source} --select missing-case` });
     assert.equal(failed.exitCode, 1);
     assert.ok(getValidationTerminalViolations(options).length > 0, 'A newer failed command cannot retain the old green case.');
+});
+
+test('reviewer self-check, record and next-step close terminal case obligations with the gate check (OnlineSample T-032)', async t => {
+    const source = 'unfamiliar/RootSuite.case', quote = `<result case="${CASE}">passed</result>`;
+    const f = fixture(source, `console.log(${JSON.stringify(quote)});\n`);
+    t.after(() => removeTempRepoWithRetry(f.repoRoot));
+    const execution = await runIntermediateCommandCommand({ ...f, commandSource: 'targeted-test',
+        command: `node ${source} --select ${CASE}` });
+    assert.equal(execution.exitCode, 0, execution.outputLines.join('\n'));
+    const answers = buildQualityChecklistAnswersTemplate(f).answers.map(answer => ({ ...answer,
+        status: 'PASS', answer: 'Inspected current scope.', ...(answer.rule_id === TRUST_BOUNDARY_ANALYSIS_RULE_ID
+            ? { trust_boundary_matrix: matrix(source) } : {}) }));
+    const published = runQualityChecklistCommand({ ...f, answersJson: JSON.stringify(answers), emitMetrics: false });
+    assert.equal(published.exitCode, 0, published.outputLines.join('\n'));
+    const [lane] = resolveValidationSemanticReviewLanes(f.preflight.effective_review_snapshot as EffectiveReviewSnapshot);
+    const projection = buildDeclaredReviewCoverageContract({ ...f, reviewType: lane });
+    const target = projection.validationObligations![0];
+    const hash = projection.contract.contract_sha256;
+    const report = (outcome: string, binding = target) => JSON.stringify({ coverage_ledger: { coverage_contract_sha256: hash,
+        entries: [{ obligation_id: `VALIDATION-${target.id.toUpperCase()}`, finding_ids: [], case_resolution: {
+            binding_sha256: validationDigest(binding), execution_sha256: binding.case_execution!.record_sha256,
+            output_sha256: binding.case_execution!.output_sha256, outcome, evidence_quote: quote,
+            reasoning: 'The genuine Node process emitted this exact case result.' } }] }, residual_risks: [] });
+    const selfCheck = (content: string, reviewType: string = lane, coverageContract = projection.contract) =>
+        getReviewOutputTerminalCaseViolations({ repoRoot: f.repoRoot, preflight: f.preflight, reviewType, coverageContract, content });
+    const gate = (content: string) => getValidationTerminalViolations({ ...f, requiredReviews: { [lane]: true },
+        artifacts: { [lane]: { content, receipt: { review_coverage: { status: 'PASS', contract_sha256: hash } } } } });
+    // The structural reader accepts UNRESOLVED; only the terminal check refuses it, with the gate's own message.
+    assert.deepEqual(getNativeCaseResolutionViolations({ repoRoot: f.repoRoot, obligations: [target],
+        entries: JSON.parse(report('UNRESOLVED')).coverage_ledger.entries }), []);
+    const refused = selfCheck(report('UNRESOLVED'));
+    assert.deepEqual(refused, [`VALIDATION-${target.id.toUpperCase()}: selected case remains UNRESOLVED; source coverage is not result closure.`]);
+    assert.deepEqual(gate(report('UNRESOLVED')), refused, 'Self-check and the gate refuse with one message.');
+    assert.deepEqual(selfCheck(report('PASSED')), []);
+    assert.deepEqual(gate(report('PASSED')), []);
+    // A lane that is not the frozen terminal lane keeps accepting UNRESOLVED, exactly as the gates do for it.
+    const otherLane = ['test', 'code', 'security'].find(item => item !== lane)!;
+    assert.deepEqual(selfCheck(report('UNRESOLVED'), otherLane), []);
+    // Expected-red cases are closed with the expected-red semantics, never with the GREEN rule.
+    const red = structuredClone(projection.contract);
+    const redBinding = red.obligations.find(item => item.validation_binding)!.validation_binding!;
+    redBinding.case_execution!.expected_failure = true;
+    const redRefusal = selfCheck(report('UNRESOLVED', redBinding), lane, red);
+    assert.ok(redRefusal.some(item => item.endsWith(': UNRESOLVED/UNKNOWN is not a resolved assertion result.')), redRefusal.join('\n'));
+    assert.ok(!redRefusal.some(item => item.includes('source coverage is not result closure')), redRefusal.join('\n'));
+    // next-step: a legacy recorded terminal review that leaves its case open routes a fresh run of that review only.
+    const orchestratorRoot = path.join(f.repoRoot, 'garda-agent-orchestrator');
+    const reviewsRoot = path.join(orchestratorRoot, 'runtime/reviews');
+    const contextPath = path.join(reviewsRoot, `${f.taskId}-${lane}-review-context.json`);
+    const artifactPath = path.join(reviewsRoot, `${f.taskId}-${lane}.md`);
+    fs.writeFileSync(contextPath, JSON.stringify({ coverage_contract: projection.contract }));
+    fs.writeFileSync(artifactPath, report('UNRESOLVED') + '\n');
+    appendMandatoryTaskEvent(orchestratorRoot, f.taskId, 'COMPILE_GATE_PASSED', 'PASS', 'Unit compile.', {});
+    appendMandatoryTaskEvent(orchestratorRoot, f.taskId, 'REVIEW_GATE_FAILED', 'FAIL', 'Unit gate refusal.', { violations: refused });
+    const state = { reviewType: lane, contextPath, artifactPath, contextExists: true, artifactExists: true,
+        ready: true, domainScopeCurrent: true } as ReviewArtifactState;
+    const recovery = (reviewState = state) => findReviewGateStaleUpstreamRecovery({ repoRoot: f.repoRoot,
+        eventsRoot: path.join(orchestratorRoot, 'runtime/task-events'), taskId: f.taskId, requiredReviewTypes: [lane],
+        requiredReviews: { [lane]: true }, policyMode: 'strict_sequential', reviewStates: [reviewState], preflight: f.preflight });
+    assert.deepEqual(recovery(), { kind: 'review-output-terminal', reviewType: lane, violation: refused.join(' ') });
+    // A review whose scope is no longer current keeps its own stale-scope route.
+    assert.notEqual(recovery({ ...state, domainScopeCurrent: false })?.kind, 'review-output-terminal');
+    fs.writeFileSync(artifactPath, report('PASSED') + '\n');
+    assert.equal(recovery(), null, 'A fresh closing review clears the route.');
 });
 
 test('passed selected case preserves satisfied frozen follow-up disposition without admitting unresolved evidence', async t => {
