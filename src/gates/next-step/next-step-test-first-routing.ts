@@ -10,7 +10,7 @@ import {
     TEST_FIRST_EXPECTED_RED_MARKER
 } from '../test-first/test-first-declaration';
 import { inspectRecipeExpectedRedRoute } from '../project-validation/focused';
-import { hasNonTestCoherentRecoveryChange, isExpectedRedTestScope } from '../test-first/expected-red-scope';
+import { hasNonTestCoherentRecoveryChange } from '../test-first/expected-red-scope';
 import { ProjectValidationAuthorityError } from '../../core/project-validation-errors';
 import { currentProjectValidationAuthority, readProjectValidationAuthority } from '../project-validation/authority';
 import { isPlainRecord } from '../../core/records';
@@ -20,8 +20,8 @@ import type { WorkspaceSnapshotRequest } from '../workspace/workspace-snapshot-c
 import { buildCommand, buildGatePathCommandParts, quoteCommandValue } from './next-step-command-formatters';
 import type { NextStepCommand } from './next-step';
 import type { TaskQueueEntry } from './next-step-task-queue';
-import { currentExpectedRedExecutionEvidence, readExpectedRedReviewObligations, ExpectedRedEvidenceError, readRetainedExpectedRedRejection, EXPECTED_RED_RECOVERY, taskRequiresExpectedRed } from '../test-first/expected-red-evidence';
-import { projectExpectedRedExecutions } from '../test-first/expected-red-native-projection';
+import { describeExpectedRedVerdict, EXPECTED_RED_RECOVERY, readExpectedRedVerdict, taskRequiresExpectedRed,
+    type ExpectedRedRun, type ExpectedRedVerdict } from '../test-first/expected-red-evidence';
 import { readValidationEventSnapshot } from '../project-validation/attempt-evidence';
 import { intermediateSourcePathKey, isIntermediateSelection } from '../../core/intermediate-selected-cases';
 import { buildRecordedTaskCommand, EXACT_RECORDED_COMMAND_GUIDANCE, type RecordedTaskInvocation } from './next-step-validation-routes';
@@ -107,32 +107,20 @@ function coversCases(invocation: RecordedTaskInvocation, cases: readonly CaseRef
         && intermediateSourcePathKey(claim.source) === intermediateSourcePathKey(required.source)));
 }
 
-/**
- * GREEN of a retained RED is accepted only from the RED's own command identity with its selected cases. Read the exact
- * --command, --command-source and recorded --selected-case claims of every retained RED from the same authenticated
- * projection review uses. Null when that evidence cannot be read or authenticated: the caller keeps its placeholder.
- */
+function invocationOf(red: ExpectedRedRun): RecordedTaskInvocation {
+    return { command: red.command, commandSource: red.commandSource, cases: red.cases };
+}
+
+function readVerdict(repoRoot: string, taskId: string, preflightPath: string): ExpectedRedVerdict | null {
+    try { return readExpectedRedVerdict({ repoRoot, taskId, preflightPath, preflightSha256: fileSha256(preflightPath) }); }
+    catch { return null; } // Unreadable evidence keeps the placeholder and the existing gate routes.
+}
+
+/** The exact --command, --command-source and --selected-case claims of every RED the verdict retains. */
 export function readRetainedRedInvocations(repoRoot: string, taskId: string, preflightPath: string): RecordedTaskInvocation[] | null {
-    try {
-        const projection = projectExpectedRedExecutions({ repoRoot, taskId, preflightPath,
-            preflightSha256: fileSha256(preflightPath) }, false);
-        if (!projection) return null;
-        const snapshot = readValidationEventSnapshot(repoRoot, taskId);
-        if (snapshot.timeline_sha256 !== projection.timelineSha256) return null;
-        const invocations = new Map<number, RecordedTaskInvocation>();
-        for (const obligation of projection.evidence.obligations) {
-            const sequence = obligation.case_execution?.event_task_sequence;
-            const event = snapshot.events.find(item => item.integrity?.task_sequence === sequence);
-            const binding = event?.details?.selected_case_binding;
-            const selection = isPlainRecord(binding) ? binding.before : undefined;
-            const command = event?.details?.command, commandSource = event?.details?.command_source;
-            if (sequence === undefined || event?.event_type !== 'TEST_FIRST_EXPECTED_FAILURE_RECORDED' || !recordedByGate(event)
-                || typeof command !== 'string' || !command.trim() || typeof commandSource !== 'string' || !commandSource.trim()
-                || !isIntermediateSelection(selection)) return null;
-            invocations.set(sequence, { command, commandSource, cases: selection.cases });
-        }
-        return invocations.size ? [...invocations.values()] : null;
-    } catch { return null; }
+    const verdict = readVerdict(repoRoot, taskId, preflightPath);
+    const reds = !verdict || verdict.state === 'missing' ? [] : verdict.state === 'stale' ? [verdict.red] : verdict.reds;
+    return reds.length ? reds.map(invocationOf) : null;
 }
 
 /**
@@ -163,28 +151,32 @@ export function readRecordedCaseInvocation(repoRoot: string, taskId: string, pre
     } catch { return null; }
 }
 
+function greenCommands(reds: readonly ExpectedRedRun[], cliPrefix: string, taskId: string, preflightCommandPath: string,
+    label: string): NextStepCommand[] {
+    return reds.map(red => buildCommand(label, buildRecordedTaskCommand(cliPrefix, taskId, preflightCommandPath, invocationOf(red))));
+}
+
 /**
- * The ready-to-run GREEN of every retained RED: its exact command, source and selected cases, with no --expect-failure.
- * Null when the RED evidence cannot be read or authenticated, so the caller keeps its placeholder route.
+ * The ready-to-run GREEN of every RED still waiting for one: its exact command, source and selected cases, with no
+ * --expect-failure. Null when the verdict cannot be read or no RED waits for GREEN, so the caller keeps its placeholder.
  */
 export function buildRetainedRedGreenCommands(repoRoot: string, taskId: string, preflightPath: string, cliPrefix: string,
     preflightCommandPath: string, label: string): NextStepCommand[] | null {
-    const invocations = readRetainedRedInvocations(repoRoot, taskId, preflightPath);
-    return invocations?.map(invocation => buildCommand(label,
-        buildRecordedTaskCommand(cliPrefix, taskId, preflightCommandPath, invocation))) ?? null;
+    const verdict = readVerdict(repoRoot, taskId, preflightPath);
+    return verdict?.state === 'needs-green' ? greenCommands(verdict.reds, cliPrefix, taskId, preflightCommandPath, label) : null;
 }
 
-/** Reuse the same authenticated RED/GREEN projection as review; reporter text has no authority. */
-function inspectNativeExpectedFailureProgress(options: TestFirstExpectedFailureRouteOptions): {
-    progress: 'complete' | 'needs-green'; reason?: string;
-} | null {
-    try {
-        const obligations = readExpectedRedReviewObligations({ ...options, preflightSha256: fileSha256(options.preflightPath) });
-        return obligations.some(obligation => obligation.case_execution?.expected_failure) ? { progress: 'complete' } : null;
-    } catch (error) {
-        return error instanceof ExpectedRedEvidenceError && error.needsGreen
-            ? { progress: 'needs-green', reason: error.message } : null;
-    }
+/** The fresh RED of a RED whose test bytes changed: the same exact command, with --expect-failure. */
+function buildFreshRedCommand(red: ExpectedRedRun, cliPrefix: string, taskId: string, preflightCommandPath: string): NextStepCommand {
+    return buildCommand('Record a fresh RED with the same command', buildRecordedTaskCommand(cliPrefix, taskId, preflightCommandPath,
+        invocationOf(red)).replace(/ --repo-root "\."$/u, ' --expect-failure --repo-root "."'));
+}
+
+/** The fresh RED command when the RED test bytes changed; empty otherwise. */
+export function buildStaleRedCommands(repoRoot: string, taskId: string, preflightPath: string, cliPrefix: string,
+    preflightCommandPath: string): NextStepCommand[] {
+    const verdict = readVerdict(repoRoot, taskId, preflightPath);
+    return verdict?.state === 'stale' ? [buildFreshRedCommand(verdict.red, cliPrefix, taskId, preflightCommandPath)] : [];
 }
 
 export function buildTestFirstExpectedFailureRoute(
@@ -194,7 +186,6 @@ export function buildTestFirstExpectedFailureRoute(
         !options.preflight
         || !hasTestFirstExpectedRedDeclaration(options.taskEntry)
         || String(options.preflight.task_id || '').trim() !== options.taskId
-        || !isExpectedRedTestScope(options.preflight, options.repoRoot, options.taskId)
         || !options.workspaceReady
     ) {
         return null;
@@ -206,34 +197,32 @@ export function buildTestFirstExpectedFailureRoute(
     if (!sameStringList(preflightChangedFiles, currentChangedFiles)) {
         return null;
     }
+    // Evidence that cannot be read proves no RED: the generic route asks for one.
+    const verdict: ExpectedRedVerdict = readVerdict(options.repoRoot, options.taskId, options.preflightPath) ?? { state: 'missing' };
+    if (verdict.state === 'complete') return null;
+    if (verdict.state === 'stale') return { nextGate: 'test-first-expected-failure',
+        title: 'The RED test changed after RED; record a fresh RED.', reason: describeExpectedRedVerdict(verdict),
+        commands: [buildFreshRedCommand(verdict.red, options.cliPrefix, options.taskId, options.preflightCommandPath)] };
+    if (verdict.state === 'needs-green') {
+        const preflightSha256 = fileSha256(options.preflightPath);
+        if (verdict.reds.every(red => red.preflightSha256 === preflightSha256)) return { nextGate: 'implementation',
+            title: 'Implement the behavior after retaining the failing test execution.',
+            reason: 'Native evidence retains the exact source, selected cases and actual nonzero execution. Implement the fix without '
+                + 'changing those test bytes, then run GREEN: the same command without --expect-failure. Assertion semantics remain '
+                + 'pending the ordinary independent review after implementation.',
+            commands: [] };
+        return { nextGate: 'test-first-expected-failure', title: 'Record current GREEN for the retained RED command.',
+            reason: `${describeExpectedRedVerdict(verdict)} ${EXACT_RECORDED_COMMAND_GUIDANCE}`,
+            commands: greenCommands(verdict.reds, options.cliPrefix, options.taskId, options.preflightCommandPath, 'Record current GREEN') };
+    }
     const recipeRoute = inspectRecipeExpectedRedRoute({ repoRoot: options.repoRoot, taskId: options.taskId,
         preflight: options.preflight, preflightSha256: fileSha256(options.preflightPath) });
     const genericCommands = [buildCommand('Record the declared task command expected RED',
         `${options.cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(options.taskId)}`
         + ' --command-source targeted-test --command "<task-test-command>" --expect-failure'
         + ` --preflight-path ${quoteCommandValue(options.preflightCommandPath)} --repo-root "."`)];
-    const expectedRed = currentExpectedRedExecutionEvidence(options.repoRoot, options.taskId);
-    if (expectedRed) {
-        return { nextGate: 'implementation',
-            title: 'Implement the behavior after retaining the current failing test execution.',
-            reason: 'Native evidence retains the exact source, selected cases and actual nonzero execution. Assertion semantics remain pending the ordinary independent review after implementation. Preserve these test sources, obtain complete current GREEN, and let the existing review verify both executions before task acceptance.',
-            commands: [] };
-    }
-    const nativeProgress = inspectNativeExpectedFailureProgress(options);
-    if (nativeProgress?.progress === 'complete') return null;
-    if (nativeProgress?.progress === 'needs-green') {
-        const green = buildRetainedRedGreenCommands(options.repoRoot, options.taskId, options.preflightPath,
-            options.cliPrefix, options.preflightCommandPath, 'Record current GREEN');
-        return {
-            nextGate: 'test-first-expected-failure', title: 'Record current GREEN for the retained RED command.',
-            reason: `${nativeProgress.reason} Retained RED is bound to unchanged task test sources. Run the same declared command and targets successfully; assertion semantics remain pending independent review.`
-                + (green ? ` ${EXACT_RECORDED_COMMAND_GUIDANCE}` : ''),
-            commands: green ?? genericCommands.map(command => ({ ...command, label: 'Record current GREEN',
-                command: command.command.replace(' --expect-failure', '') }))
-        };
-    }
     if (recipeRoute && recipeRoute.recipeIds.length > 0 && !recipeRoute.violation) {
-        if (!recipeRoute.expectedFailure && !recipeRoute.violation) {
+        if (!recipeRoute.expectedFailure) {
             const rejection = readRetainedRecipeExpectedRedRejection(options);
             if (rejection) return { nextGate: 'test-first-expected-failure',
                 title: 'Retained expected-RED recipe is stale; choose how to continue.',
@@ -243,9 +232,9 @@ export function buildTestFirstExpectedFailureRoute(
             nextGate: recipeRoute.expectedFailure ? 'implementation' : 'test-first-expected-failure',
             title: recipeRoute.expectedFailure ? 'Implement the behavior after retaining the declared recipe failure.'
                 : 'Record genuine expected-red evidence from the admitted recipe.',
-            reason: recipeRoute.violation ?? (recipeRoute.expectedFailure
+            reason: recipeRoute.expectedFailure
                 ? 'Native evidence retains the declared targets and complete nonzero execution. The ordinary post-implementation review must verify assertion semantics alongside current GREEN.'
-                : 'TASK.md declares expected red. Run the current admitted recipe; unexpected pass, interrupted execution and superseded evidence cannot advance implementation.'),
+                : 'TASK.md declares expected red. Run the current admitted recipe; unexpected pass, interrupted execution and superseded evidence cannot advance implementation.',
             commands: recipeRoute.expectedFailure ? [] : [buildCommand(
                 'Record declared recipe expected-red failure', `${options.cliPrefix} gate run-intermediate-command`
                 + ` --task-id ${quoteCommandValue(options.taskId)} --recipe-id ${quoteCommandValue(recipeRoute.nextRecipeId ?? recipeRoute.recipeIds[0])}`
@@ -253,13 +242,12 @@ export function buildTestFirstExpectedFailureRoute(
         };
     }
     // Source names do not establish a runnable command or its result reporter.
-    const testPaths = normalizeFileList(Array.isArray(options.preflight.changed_files) ? options.preflight.changed_files : []);
-    if (testPaths.length === 0) {
+    if (preflightChangedFiles.length === 0) {
         return {
             nextGate: 'test-first-expected-failure',
             title: 'A runnable changed test is required for expected-red evidence.',
             reason:
-                `TASK.md declares ${TEST_FIRST_EXPECTED_RED_MARKER}, but the current test-only preflight has no concrete changed source. `
+                `TASK.md declares ${TEST_FIRST_EXPECTED_RED_MARKER}, but the current preflight has no concrete changed source. `
                 + 'Materialize and classify the intended test; compile and task test remain fail-closed.',
             commands: [buildCommand('Classify the materialized task tests', `${options.cliPrefix} gate classify-change`
                 + ` --task-id ${quoteCommandValue(options.taskId)} --changed-files "<task-test-source>"`
@@ -267,9 +255,6 @@ export function buildTestFirstExpectedFailureRoute(
                     rule_pack_path: options.rulePackCommandPath }).join(' ')} --repo-root "."`)]
         };
     }
-    const rejection = readRetainedExpectedRedRejection({ ...options, preflightSha256: fileSha256(options.preflightPath) });
-    if (rejection) return { nextGate: 'test-first-expected-failure',
-        title: 'Retained expected-RED is stale; record current evidence.', reason: rejection, commands: genericCommands };
     return {
         nextGate: 'test-first-expected-failure',
         title: 'Declare the actual task test command and targets.',
@@ -277,9 +262,10 @@ export function buildTestFirstExpectedFailureRoute(
             (recipeRoute?.violation ? `Optional recipe cannot apply: ${recipeRoute.violation} ` : '')
             + `TASK.md declares ${TEST_FIRST_EXPECTED_RED_MARKER}. No command or reporter is inferred from source names or build manifests. `
             + 'Use gate run-intermediate-command with --command-source targeted-test, the actual project --command, '
-            + '--expect-failure and the current --preflight-path. Bind opaque selectors with --selected-case; retained output and exact source identities reach the ordinary independent review after implementation. '
+            + '--expect-failure and the current --preflight-path while the test fails before the fix. Bind opaque selectors with --selected-case; '
+            + 'the ordinary independent review verifies assertion semantics. GREEN is the same command after the fix. A build, compile or dependency failure is not a RED. '
             + 'Alternatively, declare the actual project command, target association and supported result format through an admitted recipe. '
-            + 'Process failure alone cannot establish assertion semantics or final acceptance; current source and retained output authentication remain required.',
+            + `${EXPECTED_RED_RECOVERY}`,
         commands: genericCommands
     };
 }

@@ -85,14 +85,16 @@ Rules:
 - Test-first expected-red is an explicit exception to ordinary passing focused
   validation: only after explicit operator approval may the agent add the exact marker `Test-first: expected-red` in the task's
   `TASK.md` Notes, then follow the `next-step` command that adds
-  `--expect-failure`. That mode accepts only a current test-only preflight and a
-  concrete changed focused test. A real non-zero test exit is recorded with
-  bounded output; an unexpected pass, timeout, cancellation, unrelated test,
-  foreign task, stale preflight, or modified artifact fails closed. After the
-  evidence is recorded, `next-step` exposes implementation and still requires
+  `--expect-failure`. RED is a run of a concrete changed focused test that
+  fails on a test; a build, compile, dependency or timeout failure, an
+  unexpected pass, cancellation, a foreign task or a modified artifact is no
+  RED. GREEN is the same command (same `--command` and `--command-source`)
+  passing after the fix while the RED test bytes are unchanged; `next-step`
+  prints it. RED stays valid across preflight refreshes and review-cycle
+  restarts. After RED, `next-step` exposes implementation and still requires
   refreshed preflight, compile, task tests, reviews, and completion after the
   production change.
-- Changing a test after its RED was recorded (including a review finding fix) invalidates that RED. If retained RED is stale or predates task re-entry, record a fresh RED for the current test bytes when the implementation can still fail it, or with operator approval remove the `Test-first: expected-red` marker and continue the ordinary cycle; tests, compile, task tests and every required review remain mandatory. Do not use `task-reset` for this.
+- Changing a test after its RED was recorded (including a review finding fix) invalidates that RED. Then record a fresh RED for the current test bytes with the same command when the implementation can still fail it (set the fix aside for that run), or with operator approval remove the `Test-first: expected-red` marker and continue the ordinary cycle; tests, compile, task tests and every required review remain mandatory. Do not use `task-reset` for this.
 - If the command is not eligible for `run-intermediate-command`, use the Manual
   Validation Logs pattern below so chat output remains bounded and auditable.
 

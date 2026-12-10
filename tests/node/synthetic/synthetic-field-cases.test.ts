@@ -139,7 +139,7 @@ test('field-r144-test-failure-docs-only', () => checkFieldCase('field-r144-test-
 test('field-r144-update-legacy-built-in-profile', () => checkFieldCase('field-r144-update-legacy-built-in-profile'));
 
 test('field-cases are permanent full/sweep scenarios with two own modules and independent result oracles', () => {
-    assert.equal(FIELD_CASE_SCENARIOS.length, 22 + OWN_LANE_DELTA_FIELD_IDS.length + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length + R144_BACKFILL_FIELD_CASE_IDS.length
+    assert.equal(FIELD_CASE_SCENARIOS.length, 24 + OWN_LANE_DELTA_FIELD_IDS.length + R144_FIELD_CASE_IDS.length + T212_FIELD_CASE_IDS.length + R144_BACKFILL_FIELD_CASE_IDS.length
         + F_TASK_LOW_FIELD_CASE_IDS.length);
     assert.ok(!new Set<string>(FIELD_CASE_IDS).has('field-onlinesample-t006-6'));
     assert.match(FIELD_LEGACY_GARDA_COMMIT, /^[a-f0-9]{40}$/u);
@@ -226,6 +226,12 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
             assert.match(scenario.disturbanceReason ?? '', /^T-012-1: /u);
             assert.ok(scenario.inspectNavigation && scenario.execute && scenario.act && scenario.inspectResult && scenario.enforceReviewExpectations);
             assert.deepEqual(scenario.expectedModes, ['code:FULL', 'test:FULL']);
+            continue;
+        }
+        if (scenario.id === 'field-onlinesample-t0121-scope-extension-baseline' || scenario.id === 'field-onlinesample-t0121-build-failure-red') {
+            // T-012-1: the simple TDD contract (RED, fix, GREEN of the same command) survives a scope extension; a build failure is no RED.
+            assert.match(scenario.disturbanceReason ?? '', /^T-012-1: /u);
+            assert.ok(scenario.execute && scenario.act && scenario.inspectResult);
             continue;
         }
         if (scenario.id === 'field-onlinesample-t033-native-case-shadowing') {

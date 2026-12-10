@@ -383,7 +383,7 @@ describe('cli/commands/gates intermediate command wrapper', () => {
         }
     });
 
-    it('rejects foreign, non-test-only, stale, and unrelated expected-red bindings before execution', async () => {
+    it('rejects foreign, stale, and unrelated expected-red bindings before execution', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-INVALID-RED-BINDING';
         try {
@@ -414,8 +414,8 @@ describe('cli/commands/gates intermediate command wrapper', () => {
             writePreflight({ task_id: 'T-FOREIGN' });
             await assert.rejects(invoke, /preflight task_id must match/u);
 
-            writePreflight({ scope_category: 'mixed', changed_files: ['tests/node/gates/focused-command.test.ts', 'src/implementation.ts'] });
-            await assert.rejects(invoke, /current test-only preflight scope/u);
+            // Simple TDD contract (1.4.4): a mixed scope is no longer refused here; a present fix makes the test pass,
+            // so the run itself refuses the RED (see expected-red-opaque-production-inputs.test.ts).
 
             writePreflight({});
             await assert.rejects(

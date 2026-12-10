@@ -194,8 +194,9 @@ export const COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [
         edits: [{ path: 'tests/app.test.ts', append: '// expected red case\n' }],
         setup: root => queue(root, text => text.replace('Synthetic navigator walk.', 'Test-first: expected-red.'))
     }),
+    // Simple TDD contract (1.4.4): a changed RED test gets the fresh-RED command, and a missing GREEN the exact GREEN command.
     ...([false, true] as const).map(stale => handoff(stale ? 'test-first-red-stale' : 'test-first-current-green',
-        stale ? 'test-first-expected-red-stale' : 'run-intermediate-command', stale ? /fresh RED|current test bytes/iu : /current passing focused tests/iu, {
+        'test-first-expected-failure', stale ? /fresh RED for the current test bytes/iu : /GREEN is missing for the recorded RED/iu, {
         counterState: 'task-local-expected-red',
         fixture: { ...legacyTaskFixture('node --test --test-reporter=tap tests/status.test.cjs', ['tests/status.test.cjs']),
             caseCommand: 'node --test --test-reporter=tap tests/status.test.cjs',

@@ -30,7 +30,14 @@ import { handleGate } from '../../../../src/cli/commands/gate-command';
 import { ProjectValidationAuthorityError } from '../../../../src/core/project-validation-errors';
 import { readProjectValidationAuthority } from '../../../../src/core/project-validation-authority';
 import { requiredExpectedRedFiles } from '../../../../src/gates/test-first/expected-red-scope';
-import { readExpectedRedExecutionEvidence, readExpectedRedReviewObligations, readRetainedExpectedRedRejection } from '../../../../src/gates/test-first/expected-red-evidence';
+import { readExpectedRedVerdict, readExpectedRedReviewObligations } from '../../../../src/gates/test-first/expected-red-evidence';
+
+/** The recorded RED bindings of the one TDD verdict, before or after GREEN; null when no RED is retained. */
+function readRedEvidence(options: Parameters<typeof readExpectedRedVerdict>[0]) {
+    const verdict = readExpectedRedVerdict(options);
+    return verdict.state === 'needs-green' || verdict.state === 'complete'
+        ? { obligations: verdict.obligations.filter(item => item.case_execution?.expected_failure) } : null;
+}
 import { readReviewPolicyAdoption } from '../../../../src/gates/required-reviews/required-reviews-check-contracts';
 import { readImmutableValidationEventSnapshot } from '../../../../src/gates/project-validation/attempt-evidence';
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
@@ -297,7 +304,7 @@ afterEach(() => {
     }
 });
 
-it('refuses an explicit retained GREEN claim after file-only RED, including after policy adoption', async t => {
+it('keeps the first GREEN of a file-only RED over a later forged case claim, including after policy adoption', async t => {
     const testPath = 'modules/safety/checkcase.custom';
     const fixture = buildRecipeFixture('failed', testPath, { withRecipe: false, opaqueAssertion: true, productionReadiness: true });
     const runOptions = { repoRoot: fixture.repoRoot, taskId: TASK_ID, commandSource: 'targeted-test',
@@ -324,13 +331,16 @@ it('refuses an explicit retained GREEN claim after file-only RED, including afte
             selectedCases: [{ source: testPath, case_id: testPath, selector: testPath }] });
         assert.equal(explicitGreen.exitCode, 0, explicitGreen.outputLines.join('\n'));
     } finally { legacyMatcher.mock.restore(); }
-    const correction = (error: Error) => {
-        assert.ok(error.message.includes(`source "${testPath}", case "${testPath}", selector "${testPath}"`), error.message);
-        assert.match(error.message, /identifier as written in that file as case_id/u);
-        assert.match(error.message, /selector may stay the full runner ID/u);
-        return true;
+    // Simple TDD contract (1.4.4): the first GREEN of the RED command answers the RED. A later run never replaces it, so
+    // the forged file-only claim proves nothing (formerly it superseded the GREEN and the read threw its correction).
+    const forgedSequence = Number(readImmutableValidationEventSnapshot(fixture.repoRoot, TASK_ID).events
+        .filter(event => event.event_type === 'INTERMEDIATE_COMMAND_RUN').at(-1)?.integrity?.task_sequence);
+    const keepsFirstGreen = () => {
+        const obligations = read();
+        assert.equal(obligations.length, 2);
+        assert.ok(obligations.every(item => Number(item.case_execution?.event_task_sequence) < forgedSequence));
     };
-    assert.throws(read, correction);
+    keepsFirstGreen();
 
     const bundle = getOrchestratorRoot(fixture.repoRoot);
     const mode = JSON.parse(fs.readFileSync(path.join(bundle, `runtime/reviews/${TASK_ID}-task-mode.json`), 'utf8'));
@@ -347,7 +357,7 @@ it('refuses an explicit retained GREEN claim after file-only RED, including afte
     assert.equal(entered.exitCode, 0, entered.outputLines.join('\n'));
     loadTaskEntryRulePack(fixture.repoRoot, TASK_ID); runHandshakeForTask(fixture.repoRoot, TASK_ID); runShellSmokeForTask(fixture.repoRoot, TASK_ID);
     classify();
-    assert.throws(read, correction);
+    keepsFirstGreen();
 });
 
 it('retains native test-first RED and GREEN across approved lane adoption and coherent re-entry', async () => {
@@ -390,13 +400,16 @@ it('retains native test-first RED and GREEN across approved lane adoption and co
         assert.equal(entered.exitCode, 0, entered.outputLines.join('\n'));
         loadTaskEntryRulePack(fixture.repoRoot, TASK_ID); runHandshakeForTask(fixture.repoRoot, TASK_ID); runShellSmokeForTask(fixture.repoRoot, TASK_ID);
         const current = classify();
-        assert.equal(readRetainedExpectedRedRejection({ ...fixture, taskId: TASK_ID, preflightSha256: current.preflight_sha256 }), null);
+        assert.equal(readExpectedRedVerdict({ ...fixture, taskId: TASK_ID, preflightSha256: current.preflight_sha256 }).state, 'complete');
         assert.deepEqual(read(), original, 'passed reviews must keep their exact RED/GREEN obligation bindings');
     }
 });
 
 describe('next-step test-first expected-red routing', () => {
-    for (const reentry of [false, true]) it(`blocks ${reentry ? 'pre-entry' : 'changed'} retained RED through next-step and builds review after approved marker removal without reset`, async () => {
+    // Simple TDD contract (1.4.4): only changed RED test bytes need a fresh RED, which next-step offers as a runnable command
+    // instead of an operator stop; a RED recorded before task re-entry stays valid while its test bytes are unchanged
+    // (formerly both blocked at test-first-expected-red-stale).
+    for (const reentry of [false, true]) it(`${reentry ? 'keeps pre-entry RED of unchanged test bytes' : 'asks for a fresh RED after the RED test changed'} and builds review after approved marker removal without reset`, async () => {
         const testPath = 'modules/safety/checkcase.custom';
         const fixture = buildRecipeFixture('failed', testPath, { withRecipe: false, opaqueAssertion: true,
             productionReadiness: true, navigation: true });
@@ -432,10 +445,15 @@ describe('next-step test-first expected-red routing', () => {
         const blocked = withNextStepMeasurement(next, value => { redMeasurement = value; });
         assert.ok((redMeasurement!.work['visit:expected_red_event'] ?? 0) > 0,
             'Actual retained native RED event visits must remain visible inside a shared derivation.');
-        assert.equal(blocked.status, 'BLOCKED');
-        assert.equal(blocked.next_gate, 'test-first-expected-red-stale', blocked.reason);
+        if (reentry) {
+            assert.equal(blocked.next_gate, 'build-review-context', blocked.reason);
+            assert.ok(semanticValidationObligations(fixture), 'The pre-entry RED and its GREEN reach the review.');
+            return;
+        }
+        assert.equal(blocked.next_gate, 'test-first-expected-failure', blocked.reason);
         assert.ok(blocked.reason.includes(testPath), blocked.reason);
-        if (reentry) assert.match(blocked.reason, /predates task re-entry/u);
+        assert.ok(blocked.commands.some(command => command.command.includes('--expect-failure')
+            && command.command.includes('opaque-checker')), JSON.stringify(blocked.commands));
         assert.match(blocked.reason, /fresh RED for the current test bytes/u);
         assert.match(blocked.reason, /with operator approval remove/u);
         // T-403: the only task-reset text allowed is the read-only reopen preview; a real reset is never offered.
@@ -462,7 +480,9 @@ describe('next-step test-first expected-red routing', () => {
         assert.equal(eventsAfter.filter(event => /RESET/u.test(String(event.event_type))).length, 0);
     });
 
-    it('names pre-entry recipe RED in mixed-scope navigation and review errors', async () => {
+    // Simple TDD contract (1.4.4): a recipe RED needs its test-only recipe scope; in a mixed scope next-step asks for the
+    // native RED of the actual command (formerly an operator stop that named the pre-entry recipe RED).
+    it('asks for a native RED when a pre-entry recipe RED cannot apply to the mixed scope', async () => {
         const testPath = 'specifications/case';
         const fixture = buildRecipeFixture('failed', testPath, {
             opaqueRecipe: true, productionReadiness: true, navigation: true });
@@ -504,14 +524,10 @@ describe('next-step test-first expected-red routing', () => {
         assert.equal(suite.exitCode, 0, suite.outputText);
         const next = () => resolveNextStep({ repoRoot: fixture.repoRoot, taskId: TASK_ID });
         const blocked = next();
-        assert.equal(blocked.status, 'BLOCKED');
-        assert.equal(blocked.next_gate, 'test-first-expected-red-stale', blocked.reason);
-        const assertRecovery = (message: string) => {
-            assert.ok(message.includes(testPath), message);
-            assert.match(message, /before task re-entry|predates task re-entry/u);
-            assert.match(message, /fresh RED for the current test bytes/u);
-            assert.match(message, /with operator approval remove/u);
-        };
+        assert.equal(blocked.next_gate, 'test-first-expected-failure', blocked.reason);
+        assert.match(blocked.reason, /Optional recipe cannot apply/u);
+        assert.ok(blocked.commands.some(command => command.command.includes('--expect-failure')), JSON.stringify(blocked.commands));
+        const assertRecovery = (message: string) => assert.match(message, /with operator approval remove/u);
         assertRecovery(blocked.reason);
         // T-403: the only task-reset text allowed is the read-only reopen preview; a real reset is never offered.
         assert.ok(!blocked.commands.some(command => command.label !== SAFE_EXIT_LABEL && command.command.includes('task-reset')));
@@ -585,7 +601,7 @@ describe('next-step test-first expected-red routing', () => {
         assert.equal(record.status, 'PENDING_REVIEW');
         assert.equal(run.exitCode, 0, run.outputLines.join('\n'));
         assert.equal(resolveRoute(fixture)?.nextGate, 'implementation', 'Retain failure facts, then continue the existing implementation-before-review workflow.');
-        const evidence = readExpectedRedExecutionEvidence({ ...fixture, taskId: TASK_ID,
+        const evidence = readRedEvidence({ ...fixture, taskId: TASK_ID,
             preflightSha256: fileSha256(fixture.preflightPath) });
         assert.equal(evidence?.obligations.length, 1, 'Actual retained failure must reach the existing independent case contract.');
         const binding = evidence!.obligations[0];
@@ -632,8 +648,8 @@ describe('next-step test-first expected-red routing', () => {
         assert.equal((await runIntermediateCommandCommand({ ...options, command })).exitCode, 0);
         const obligations = () => resolveAuthoritativeReviewValidationObligations({ ...fixture,
             reviewType: resolveValidationSemanticReviewLanes(fixture.preflight.effective_review_snapshot as EffectiveReviewSnapshot)[0] });
-        if (rejectedLast) assert.throws(obligations, /RED|execution|successful/i);
-        else assert.equal(obligations()?.length, 2, 'An earlier rejected capture must not poison a later valid RED/GREEN pair.');
+        // Simple TDD contract (1.4.4): a rejected capture records no RED, so it never poisons the valid RED/GREEN pair, before or after it.
+        assert.equal(obligations()?.length, 2, 'A rejected capture must not poison the valid RED/GREEN pair.');
     });
     for (const symbolic of [false, true]) it(`keeps opaque RED and current GREEN in ordinary review after production changes (${symbolic})`, async () => {
         const testPath = 'modules/safety/checkcase.custom';
@@ -658,7 +674,7 @@ describe('next-step test-first expected-red routing', () => {
         const obligations = () => resolveAuthoritativeReviewValidationObligations({ ...fixture,
             reviewType: resolveValidationSemanticReviewLanes(fixture.preflight.effective_review_snapshot as EffectiveReviewSnapshot)[0] });
         assert.throws(obligations, error => {
-            assert.match(String(error), /Run and record current passing focused tests/u);
+            assert.match(String(error), /GREEN is missing for the recorded RED/u);
             assert.doesNotMatch(String(error), /with operator approval remove/u);
             return true;
         }, 'Valid retained RED without GREEN must request GREEN, not replacement RED.');
@@ -679,7 +695,8 @@ describe('next-step test-first expected-red routing', () => {
             changedFiles: [testPath, 'src/app.ts', 'opaque-checker'], emitMetrics: false });
         fixture.preflight = JSON.parse(fs.readFileSync(fixture.preflightPath, 'utf8'));
         assert.equal((await runIntermediateCommandCommand(runOptions)).exitCode, 0);
-        assert.throws(obligations, /RED|identity|input|source/i, 'Historical RED cannot reuse a changed helper.');
+        // Simple TDD contract (1.4.4): RED binds the test bytes only; a changed helper keeps it, and GREEN reruns the command.
+        assert.equal(obligations()?.length, 2, 'A changed helper keeps the RED of unchanged test bytes.');
         fs.writeFileSync(helperPath, helperBefore); classify();
         assert.equal((await runIntermediateCommandCommand(runOptions)).exitCode, 0);
         assert.equal(obligations()?.length, 2);
@@ -929,7 +946,9 @@ describe('next-step test-first expected-red routing', () => {
         assert.equal(buildRetainedRedGreenCommands(fixture.repoRoot, TASK_ID, foreignPreflight, 'node bin/garda.js',
             preflightCommandPath, 'Record current GREEN'), null, 'Unauthenticated RED evidence keeps the placeholder route.');
     });
-    it('requires RED for an unselected custom source added after historical RED before current GREEN', async () => {
+    // Simple TDD contract (1.4.4, OnlineSample T-012-1): RED and GREEN of the recorded command complete TDD; a test source
+    // added later needs no RED of its own (formerly every changed test source needed one and next-step asked for RED again).
+    it('completes TDD with RED and GREEN of the recorded command when a custom source is added after RED', async () => {
         const fixture = buildRecipeFixture('failed', TEST_PATH, { withRecipe: false, fixtureReadiness: true });
         const command = `"${process.execPath}" opaque-checker "${TEST_PATH}"`;
         const red = await runIntermediateCommandCommand({ repoRoot: fixture.repoRoot, taskId: TASK_ID,
@@ -947,8 +966,7 @@ describe('next-step test-first expected-red routing', () => {
         const green = await runIntermediateCommandCommand({ repoRoot: fixture.repoRoot, taskId: TASK_ID,
             commandSource: 'targeted-test', command, preflightPath: fixture.preflightPath });
         assert.equal(green.exitCode, 0, green.outputLines.join('\n'));
-        assert.equal(resolveRoute(fixture)?.nextGate, 'test-first-expected-failure',
-            'Historical RED for one test cannot exempt another current non-document source.');
+        assert.equal(resolveRoute(fixture), null, 'RED, fix and GREEN of the same command leave no test-first route.');
     });
     it('requires authentic RED before accepting a current test-only GREEN fixture run', async () => {
         const fixture = buildRecipeFixture('failed', TEST_PATH, { withRecipe: false, fixtureReadiness: true });
@@ -996,7 +1014,7 @@ describe('next-step test-first expected-red routing', () => {
                 commandSource: 'targeted-test', command: `"${process.execPath}" ${program} ${TEST_PATH}`,
                 preflightPath: fixture.preflightPath, expectFailure: true });
             assert.equal(run.exitCode, 0, run.outputLines.join('\n'));
-            const red = readExpectedRedExecutionEvidence({ ...fixture, taskId: TASK_ID,
+            const red = readRedEvidence({ ...fixture, taskId: TASK_ID,
                 preflightSha256: fileSha256(fixture.preflightPath) });
             assert.ok(red?.obligations.length);
             assert.ok(red.obligations.every(binding => binding.result_status === 'UNRESOLVED'));
@@ -1202,7 +1220,9 @@ describe('next-step test-first expected-red routing', () => {
         assert.equal(resolveRoute(fixture)?.nextGate, 'implementation');
     });
 
-    it('requires RED for an extra custom test source rather than treating every unrecognized file as documentation', async () => {
+    // Simple TDD contract (1.4.4): the RED binds the test its command ran; another changed test needs no RED of its own
+    // (formerly the RED evidence was refused until the extra source had one).
+    it('binds RED to the test its command ran while an extra custom test source is also changed', async () => {
         const testPath = 'specifications/first.custom';
         const fixture = buildRecipeFixture('failed', testPath, { withRecipe: false, opaqueAssertion: true,
             withChangelog: true, extraTestPath: 'specifications/extra.custom' });
@@ -1212,9 +1232,9 @@ describe('next-step test-first expected-red routing', () => {
             command: `"${process.execPath}" opaque-checker "${testPath}"`,
             selectedCases: [{ source: testPath, case_id: 'source readiness', selector: testPath }] });
         assert.equal(red.exitCode, 0, red.outputLines.join('\n'));
-        assert.equal(readExpectedRedExecutionEvidence({ ...fixture, taskId: TASK_ID,
-            preflightSha256: fileSha256(fixture.preflightPath) }), null);
-        assert.equal(resolveRoute(fixture)?.nextGate, 'test-first-expected-failure');
+        assert.deepEqual(readRedEvidence({ ...fixture, taskId: TASK_ID,
+            preflightSha256: fileSha256(fixture.preflightPath) })?.obligations.map(item => item.source_identity.path), [testPath]);
+        assert.equal(resolveRoute(fixture)?.nextGate, 'implementation');
         assert.deepEqual(requiredExpectedRedFiles({ ...fixture.preflight,
             changed_files: ['CHANGELOG.md', 'docs/declared.md', 'extra.unknown', 1], declared_test_paths: ['docs/declared.md']
         }, fixture.repoRoot), ['docs/declared.md', 'extra.unknown', 1]);
@@ -1231,7 +1251,7 @@ describe('next-step test-first expected-red routing', () => {
             selectedCases: [{ source: testPath, case_id: 'source readiness', selector: testPath }] });
         assert.equal(run.exitCode, 0, run.outputLines.join('\n'));
 
-        const evidence = readExpectedRedExecutionEvidence({ ...fixture, taskId: TASK_ID,
+        const evidence = readRedEvidence({ ...fixture, taskId: TASK_ID,
             preflightSha256: fileSha256(fixture.preflightPath) });
         assert.equal(evidence?.obligations.length, 1, 'documentation in a test-only scope must not hide the test RED');
         assert.equal(evidence?.obligations[0].source_identity.path, testPath);
@@ -1259,12 +1279,15 @@ describe('next-step test-first expected-red routing', () => {
         assert.match(route?.commands[0].command ?? '', /--expect-failure/u);
     });
 
-    it('keeps undeclared and non-test-only scopes on the ordinary fail-closed path', () => {
+    // Simple TDD contract (1.4.4, OnlineSample T-012-1): RED needs no test-only scope, so a mixed scope without RED is asked
+    // for one (formerly no route, and next-step looped on restart-review-cycle).
+    it('keeps undeclared tasks on the ordinary path and asks a mixed scope for its RED', () => {
         const undeclared = buildFixture({ declared: false });
         const mixed = buildFixture({ scopeCategory: 'mixed', changedFiles: [TEST_PATH, 'src/app.ts'] });
 
         assert.equal(resolveRoute(undeclared), null);
-        assert.equal(resolveRoute(mixed), null);
+        assert.equal(resolveRoute(mixed)?.nextGate, 'test-first-expected-failure');
+        assert.match(resolveRoute(mixed)?.commands[0].command ?? '', /--expect-failure/u);
     });
 
     it('does not reuse expected-red routing after the current workspace scope changes', () => {

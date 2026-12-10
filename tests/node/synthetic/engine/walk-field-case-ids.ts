@@ -44,6 +44,9 @@ export const FIELD_CASE_IDS = ['field-misleading-in-scope-refusal',
     'field-onlinesample-t033-native-case-shadowing',
     // OnlineSample T-012-1: GREEN of a retained RED is offered as the RED's exact command with its selected cases.
     'field-onlinesample-t0121-exact-green-command',
+    // OnlineSample T-012-1: TDD is RED, fix, GREEN of the same command. A scope extension with a second RED class and an
+    // unrelated test baseline keeps restart-review-cycle working; a build failure is no RED and says how to run the tests.
+    'field-onlinesample-t0121-scope-extension-baseline', 'field-onlinesample-t0121-build-failure-red',
     // Sample T-014-2-F1: each review is measured from its own last review, whichever review starts the restart.
     'field-onlinesample-t014-2-f1-failed-lane-delta', 'field-onlinesample-t014-2-f1-origin-periodic-full',
     // T-403: a stale failure whose cause is gone must route to the retry of the failed step (OP-056).
