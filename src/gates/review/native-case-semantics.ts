@@ -1,8 +1,8 @@
 import * as path from 'node:path';
 import type { TrustBoundarySourceEvidence } from '../../core/trust-boundary-analysis';
 import { caseSourceCorrection, containsCaseIdentifier, MAX_BOUNDARY_SOURCE_REFERENCES, readBoundarySources } from '../../core/trust-boundary-source-evidence';
-import { readValidationFile, validationDigest } from '../../core/project-validation-identity';
-import type { ValidationAttempt } from '../../core/project-validation-contract';
+import { asBoundValidationIdentity, readValidationFile, validationDigest } from '../../core/project-validation-identity';
+import type { ValidationAttempt, ValidationFileIdentity } from '../../core/project-validation-contract';
 import { MAX_RETAINED_VALIDATION_OUTPUT_BYTES, readRetainedValidationReports } from '../../core/validation-report-evidence';
 import type { ValidationReportEvidenceBinding } from '../../core/validation-report-contract';
 import { isPlainRecord } from '../../core/records';
@@ -366,7 +366,7 @@ export function getNativeCaseResolutionViolations(options: {
     if ((options.requirePassed || options.requireExpectedRed) && !options.repoRoot)
         return ['Native case terminal closure requires actual retained source, record and output inspection.'];
     const violations: string[] = [], outputs = new Map<string, { text: string; relative: string; digest: string }>();
-    const sources = new Map<string, string>();
+    const sources = new Map<string, ValidationFileIdentity>();
     const records = new Map<string, string>();
     const entriesById = new Map<string, typeof options.entries[number][]>();
     const expectedExecutions = new Set<string>(), assertionFailures = new Set<string>();
@@ -414,10 +414,10 @@ export function getNativeCaseResolutionViolations(options: {
                 readValidationFile(options.repoRoot, record, MAX_CONTROL_BYTES).identity.sha256);
             if (records.get(record) !== execution.record_sha256) throw new Error('Native case execution record changed.');
             const source = binding.source_identity;
-            const expected = validationDigest(source);
             if (!sources.has(source.path)) sources.set(source.path,
-                validationDigest(readValidationFile(options.repoRoot, source.path, MAX_CONTROL_BYTES).identity));
-            if (sources.get(source.path) !== expected) throw new Error('Native case source identity changed.');
+                readValidationFile(options.repoRoot, source.path, MAX_CONTROL_BYTES).identity);
+            if (validationDigest(asBoundValidationIdentity(sources.get(source.path)!, source)) !== validationDigest(source))
+                throw new Error('Native case source identity changed.');
             const key = validationDigest(execution);
             if (!outputs.has(key)) outputs.set(key, { ...retainedNativeCaseOutput(options.repoRoot, execution), digest: execution.output_sha256 });
             if (!outputs.get(key)!.text.includes(resolution.evidence_quote))
@@ -432,9 +432,9 @@ export function getNativeCaseResolutionViolations(options: {
                 violations.push('Native case output changed during batched resolution inspection.');
         } catch (error) { violations.push(`Native case output recheck rejected: ${String(error)}`); }
     }
-    for (const [relative, digest] of sources) {
+    for (const [relative, identity] of sources) {
         try {
-            if (validationDigest(readValidationFile(options.repoRoot!, relative, MAX_CONTROL_BYTES).identity) !== digest)
+            if (validationDigest(readValidationFile(options.repoRoot!, relative, MAX_CONTROL_BYTES).identity) !== validationDigest(identity))
                 violations.push('Native case source changed during batched resolution inspection.');
         } catch (error) { violations.push(`Native case source recheck rejected: ${String(error)}`); }
     }

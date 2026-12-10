@@ -19,6 +19,15 @@ export function readValidationFile(root: string, relative: string, maximumBytes 
     const { identity, bytes } = readObservedValidationFile(root, relative, maximumBytes);
     return { identity, bytes };
 }
+const CONTENT_FILE_IDENTITY = 'content';
+/** Path and bytes only: a review binding of this identity survives a checkout or stash that restores the same bytes. */
+export function contentValidationIdentity(identity: ValidationFileIdentity): ValidationFileIdentity {
+    return { path: identity.path, sha256: identity.sha256, size: identity.size, identity: CONTENT_FILE_IDENTITY };
+}
+/** The live file identity in the form a binding recorded: content-only bindings compare path and bytes, others the whole file. */
+export function asBoundValidationIdentity(live: ValidationFileIdentity, bound: ValidationFileIdentity): ValidationFileIdentity {
+    return bound.identity === CONTENT_FILE_IDENTITY ? contentValidationIdentity(live) : live;
+}
 
 export interface ValidationFileObservation {
     identity: ValidationFileIdentity;
