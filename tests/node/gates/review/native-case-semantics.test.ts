@@ -4,7 +4,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { runClassifyChangeCommand, runIntermediateCommandCommand } from '../../../../src/cli/commands/gates';
 import { readValidationFile, validationDigest } from '../../../../src/core/project-validation-identity';
-import { readNativeCaseObligations, readExpectedRedNativeCaseObligations, getNativeCaseResolutionViolations } from '../../../../src/gates/review/native-case-semantics';
+import { readNativeCaseObligations, getNativeCaseResolutionViolations } from '../../../../src/gates/review/native-case-semantics';
+import { readExpectedRedVerdict } from '../../../../src/gates/test-first/expected-red-evidence';
 import { buildNativeCaseReviewCoverageContract } from '../../../../src/gates/review-context/review-context-coverage';
 import { classifyReviewOutputCorrectionDiagnostics } from '../../../../src/gates/review/review-output-correction';
 import { validateReviewFindingsContract } from '../../../../src/gates/review/review-findings-artifact-verdict';
@@ -108,7 +109,8 @@ test('a direct caller cannot use a file-only execution to observe an absent case
         preflightSha256: f.preflightSha256, scopeContentSha256: f.preflight.metrics.scope_content_sha256,
         sources: [{ ...f.sources[0], case_id: SOURCE, selector: SOURCE }], allowImplicitFileSelection: true };
     assert.throws(() => readNativeCaseObligations(forged), /Cannot bind source.+custom/u);
-    assert.equal(readExpectedRedNativeCaseObligations(forged), null);
+    // A passing file-only run is no RED: the one TDD verdict derives no RED/GREEN obligation from it.
+    assert.equal(readExpectedRedVerdict(forged).state, 'missing');
 });
 
 function rebindCycle(f: Awaited<ReturnType<typeof fixture>>, adopt: boolean, retainCarry = true) {

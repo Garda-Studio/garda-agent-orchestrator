@@ -38,7 +38,6 @@ import { collectFullSuiteValidationEvidence } from '../../../../src/gates/comple
 import { collectOrderedTimelineEvents } from '../../../../src/gates/completion/completion-evidence';
 import { buildReportTaskDetail } from '../../../../src/reports/report-data/task-detail';
 import { parseCanonicalActiveTaskQueue, replaceTaskMdTableCell } from '../../../../src/core/task-md-table';
-import { isExpectedRedTestScope } from '../../../../src/gates/test-first/expected-red-scope';
 import { checkRequiredReviews, validatePreflightForReview } from '../../../../src/gates/required-reviews/required-reviews-check';
 import { runCompletionGate } from '../../../../src/gates/completion';
 
@@ -270,21 +269,6 @@ test('product targets are refused as tests while unknown-stack test targets rema
         const accepted = select(f.root, { command: `quartz-run ${target} ${TARGET}`, targets: [target, TARGET],
             reason: `${TASK_ID} verifies ${SOURCE} behavior` });
         assert.ok(accepted && accepted.action === 'set');
-    } finally { f.cleanup(); }
-});
-
-test('expected RED cannot hide a changed product file behind a target or fixture mapping', () => {
-    const f = fixture();
-    try {
-        fs.appendFileSync(path.join(f.root, SOURCE), '// product implementation changed\n');
-        const preflightPath = classifyCurrent(f);
-        const selection = select(f.root, { extra: ['--task-test-plan', JSON.stringify({
-            support: [{ path: SOURCE, role: 'fixture', targets: [TARGET] }] })] });
-        assert.ok(selection && selection.action === 'set');
-        const preflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8'));
-        assert.equal(isExpectedRedTestScope(preflight, f.root, TASK_ID, [SOURCE, TARGET]), false);
-        assert.equal(isExpectedRedTestScope({ ...preflight, scope_category: 'test-only', declared_test_paths: [SOURCE, TARGET] },
-            f.root, TASK_ID), false);
     } finally { f.cleanup(); }
 });
 

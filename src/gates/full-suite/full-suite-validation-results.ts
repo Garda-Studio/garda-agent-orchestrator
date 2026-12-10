@@ -601,7 +601,7 @@ const MAVEN_FAILED_CLASS = /<<<\s+(?:FAILURE|ERROR)!\s+--\s+in\s+([A-Za-z_$][\w$
 const SOURCE_EXTENSION = /^[A-Za-z_][\w.-]*\.(?:[cm]?[jt]sx?|py|java|kt|kts|groovy|scala|go|rs|rb|cs|php|swift|c|cc|cpp|h|hpp|vue|svelte)$/iu;
 
 /** Failed surefire/failsafe test classes, or null when the output is not Maven test output. */
-function collectMavenFailedTests(outputLines: string[]): Map<string, Set<string>> | null {
+export function collectMavenFailedTests(outputLines: string[]): Map<string, Set<string>> | null {
     if (!outputLines.some(line => MAVEN_OUTPUT.test(line))) return null;
     const classes = new Map<string, Set<string>>();
     for (const line of outputLines) {

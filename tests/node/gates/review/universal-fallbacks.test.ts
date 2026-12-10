@@ -9,7 +9,7 @@ import { inspectReviewerFocusedValidationCommand, validateReviewFindingsReport }
 import { findReviewFocusedFindingTestPaths, detectMissingFocusedValidationEvidenceFailureReason } from '../../../../src/gates/next-step/next-step-review-artifact-failure-detection';
 import { readFocusedTestRequiredByReview, readPostReviewFocusedIntermediateEvidence } from '../../../../src/gates/next-step/next-step-focused-intermediate-evidence';
 import { buildTestFirstExpectedFailureRoute } from '../../../../src/gates/next-step/next-step-test-first-routing';
-import { readExpectedRedExecutionEvidence, readExpectedRedReviewObligations } from '../../../../src/gates/test-first/expected-red-evidence';
+import { readExpectedRedVerdict, readExpectedRedReviewObligations } from '../../../../src/gates/test-first/expected-red-evidence';
 import { readNativeCaseObligations } from '../../../../src/gates/review/native-case-semantics';
 import { inspectQualityValidationPhases } from '../../../../src/gates/quality-checklist/quality-checklist-validation-phases';
 import { taskCompileDeclaration } from '../../../../src/gates/compile/compile-gate';
@@ -190,7 +190,9 @@ test('generic RED without a reporter retains two targets, then requires the same
     assert.ok(route()?.commands.length, 'Generic RED must offer a runnable command template.');
     const red = await f.run(true); assert.equal(red.exitCode, 0, red.outputLines.join('\n'));
     const options = { ...f, taskId: TASK, preflightSha256: fileSha256(f.preflightPath) };
-    assert.equal(readExpectedRedExecutionEvidence(options)?.obligations.length, 2);
+    const verdict = readExpectedRedVerdict(options);
+    assert.equal(verdict.state, 'needs-green');
+    assert.equal(verdict.state === 'needs-green' && verdict.reds[0].files.length, 2);
     assert.equal(route()?.nextGate, 'implementation');
     assert.throws(() => readExpectedRedReviewObligations(options), /GREEN|successful/u);
     fs.writeFileSync(path.join(f.repoRoot, 'engine-ready'), 'ready');
@@ -242,7 +244,9 @@ test('checklist cases bind opaque executions without a TAP report', async t => {
     assert.equal(phases?.phases.obligations.length, 2);
 });
 
-test('mixed implementation scope cannot hide a newly added test without its own RED', async t => {
+test('a test added beside the fix needs no RED of its own: RED and GREEN of the recorded command complete TDD', async t => {
+    // Simple TDD contract (1.4.4): RED is required only for the tests the RED run bound. A test or data file added later
+    // with the fix is verified by the ordinary test review and the task test, not by another RED (OnlineSample T-012-1).
     const f = fixture(true); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
     const red = await f.run(true); assert.equal(red.exitCode, 0, red.outputLines.join('\n'));
     const extra = 'probes/added.test.cjs';
@@ -251,8 +255,9 @@ test('mixed implementation scope cannot hide a newly added test without its own 
     const preflight = f.classify([...TARGETS, extra, 'engine-ready']);
     assert.equal(preflight.scope_category, 'mixed');
     const green = await f.run(); assert.equal(green.exitCode, 0, green.outputLines.join('\n'));
-    assert.throws(() => readExpectedRedReviewObligations({ ...f, taskId: TASK,
-        preflightSha256: fileSha256(f.preflightPath) }), /expected-RED|Expected-RED|expected-red/u);
+    const obligations = readExpectedRedReviewObligations({ ...f, taskId: TASK, preflightSha256: fileSha256(f.preflightPath) });
+    assert.deepEqual(obligations.map(item => item.source_identity.path).sort(), [...TARGETS, ...TARGETS].sort());
+    assert.equal(obligations.filter(item => item.case_execution?.expected_failure).length, 2);
 });
 
 test('the Node adapter also retains both declared targets as successful process evidence', async t => {

@@ -7,7 +7,7 @@ import { handleSet } from '../../../../src/cli/commands/workflow/workflow-comman
 import { readValidationFile } from '../../../../src/core/project-validation-identity';
 import { buildDefaultWorkflowConfig } from '../../../../src/core/workflow-config';
 import { resolveReviewReuseClassificationConfig } from '../../../../src/gates/review-reuse/review-reuse';
-import { readExpectedRedExecutionEvidence, readExpectedRedReviewObligations, readRetainedExpectedRedRejection } from '../../../../src/gates/test-first/expected-red-evidence';
+import { readExpectedRedVerdict, readExpectedRedReviewObligations } from '../../../../src/gates/test-first/expected-red-evidence';
 import { createTempRepo, initializeGitRepo, loadTaskEntryRulePack, runEnterTaskMode,
     runHandshakeForTask, runShellSmokeForTask, seedInitAnswers, seedTaskQueue } from '../../cli/commands/gates/preflight/gates-preflight-fixtures';
 import { readTaskTimelineEvents } from '../../cli/commands/gate-test-helpers';
@@ -78,13 +78,17 @@ function fixture(mutation?: string, explicitCases = true, changedSupport = false
     return { repoRoot, write, classify, implement, run, options };
 }
 
+const redFiles = (f: ReturnType<typeof fixture>) => {
+    const verdict = readExpectedRedVerdict(f.options());
+    assert.equal(verdict.state, 'needs-green', JSON.stringify(verdict));
+    return verdict.state === 'needs-green' ? verdict.reds.flatMap(red => red.files.map(file => file.path)) : [];
+};
+
 test('RED covers a changed declared fixture through its test result without a separate fixture result', async t => {
     const f = fixture(undefined, true, true); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
     const result = await f.run(true);
     assert.equal(result.exitCode, 0, result.outputLines.join('\n'));
-    const red = readExpectedRedExecutionEvidence(f.options());
-    assert.ok(red, 'the declared support file must not need a standalone test result');
-    assert.deepEqual(red.obligations.map(item => item.source_identity.path), [TARGET]);
+    assert.deepEqual(redFiles(f), [TARGET], 'the declared support file must not need a standalone test result');
     f.implement();
     assert.equal((await f.run()).exitCode, 0);
     assert.equal(readExpectedRedReviewObligations(f.options()).length, 2);
@@ -94,17 +98,20 @@ test('RED covers a shared fixture through its changed test while another declare
     const f = fixture(undefined, true, true, false, true); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
     const result = await f.run(true);
     assert.equal(result.exitCode, 0, result.outputLines.join('\n'));
-    assert.ok(readExpectedRedExecutionEvidence(f.options()));
+    assert.ok(redFiles(f).includes(TARGET));
 });
 
-test('RED still refuses a changed real test without its own result when a fixture is covered', async t => {
+// Simple TDD contract (1.4.4): the RED binds the task tests its own command ran. Another changed test needs no separate RED
+// result (formerly refused); the ordinary test review and task test verify it.
+test('RED binds every declared task test its command ran, without a separate result per changed test', async t => {
     const f = fixture(undefined, true, true, true); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
     assert.equal((await f.run(true)).exitCode, 0);
-    assert.equal(readExpectedRedExecutionEvidence(f.options()), null);
+    assert.deepEqual(redFiles(f).sort(), [TARGET, 'qa/unexecuted.case'].sort());
 });
 
 for (const fileRole of [false, true]) for (const role of ['helper', 'fixture'] as const) {
-    test(`RED requires its own result for a changed ${fileRole ? 'file_roles' : 'pattern'} test declared as ${role}`, async t => {
+    // Formerly a changed test declared as support refused the RED; now a task test operand of the RED command is a RED test source.
+    test(`a changed ${fileRole ? 'file_roles' : 'pattern'} test declared as ${role} is a RED test source of the command that ran it`, async t => {
         const support = fileRole ? 'qa/secondary.quartz' : 'tests/b.test.js';
         const f = fixture(undefined, true, true, false, false, { path: support, role, fileRole });
         t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
@@ -115,19 +122,21 @@ for (const fileRole of [false, true]) for (const role of ['helper', 'fixture'] a
         assert.ok(!preflight.declared_test_paths?.includes(support), 'support is not a declared runnable target');
         const result = await f.run(true);
         assert.equal(result.exitCode, 0, result.outputLines.join('\n'));
-        assert.equal(readExpectedRedExecutionEvidence(f.options()), null, 'another test cannot cover this changed test');
+        assert.deepEqual(redFiles(f).sort(), [TARGET, support].sort());
         f.implement();
-        assert.throws(() => readExpectedRedReviewObligations(f.options()), /expected-RED|Expected-RED/u);
+        assert.throws(() => readExpectedRedReviewObligations(f.options()), /GREEN/u);
+        assert.equal((await f.run()).exitCode, 0);
+        assert.equal(readExpectedRedReviewObligations(f.options()).length, 2);
     });
 }
 
 for (const explicitCases of [true, false]) test(`retains opaque implementation operands after RED with explicit cases=${explicitCases}`, async t => {
     const f = fixture(undefined, explicitCases); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
     assert.equal((await f.run(true)).exitCode, 0);
-    assert.ok(readExpectedRedExecutionEvidence(f.options())?.obligations.length);
+    assert.deepEqual(redFiles(f), [TARGET]);
     f.implement();
-    assert.equal(readRetainedExpectedRedRejection(f.options()), null);
-    assert.throws(() => readExpectedRedReviewObligations(f.options()), /GREEN|successful execution/u);
+    assert.equal(readExpectedRedVerdict(f.options()).state, 'needs-green', 'the changed implementation operand is no RED test source');
+    assert.throws(() => readExpectedRedReviewObligations(f.options()), /GREEN/u);
     const green = await f.run(); assert.equal(green.exitCode, 0, green.outputLines.join('\n'));
     const obligations = readExpectedRedReviewObligations(f.options());
     assert.equal(obligations.length, 2);
@@ -135,27 +144,43 @@ for (const explicitCases of [true, false]) test(`retains opaque implementation o
     assert.equal(obligations[0].source_identity.sha256, obligations[1].source_identity.sha256);
 });
 
-test('rejects recording RED after the implementation has entered the task scope', async t => {
+// Formerly refused at admission (test-only preflight required); now the run itself decides: the present fix makes the test pass.
+test('refuses RED after the implementation is present because the test no longer fails', async t => {
     const f = fixture(); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
     f.implement();
-    await assert.rejects(() => f.run(true), /before implementation|test-only/u);
+    const result = await f.run(true);
+    assert.notEqual(result.exitCode, 0);
+    assert.match(result.outputLines.join('\n'), /TEST_FIRST_EXPECTED_FAILURE_NOT_REPRODUCED/u);
+    assert.equal(readExpectedRedVerdict(f.options()).state, 'missing');
 });
 
-for (const input of [TARGET, SUPPORT, RUNNER]) test(`retained RED rejects changed immutable input ${input}`, async t => {
+test('a changed RED test source asks for a fresh RED with the same command', async t => {
+    const f = fixture(); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
+    assert.equal((await f.run(true)).exitCode, 0);
+    fs.appendFileSync(path.join(f.repoRoot, TARGET), '\nchanged after RED\n');
+    f.implement();
+    const verdict = readExpectedRedVerdict(f.options());
+    assert.equal(verdict.state, 'stale');
+    assert.deepEqual(verdict.state === 'stale' && verdict.changed, [TARGET]);
+    assert.throws(() => readExpectedRedReviewObligations(f.options()), /fresh RED/u);
+});
+
+// Only the RED test bytes bind the RED; a changed fixture or runner is reviewed by the ordinary test review.
+for (const input of [SUPPORT, RUNNER]) test(`retained RED survives a change of the non-test input ${input}`, async t => {
     const f = fixture(); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
     assert.equal((await f.run(true)).exitCode, 0);
     fs.appendFileSync(path.join(f.repoRoot, input), '\nchanged after RED\n');
     f.implement();
-    assert.match(readRetainedExpectedRedRejection(f.options()) ?? '', /no longer current|changed|unavailable/iu);
+    assert.equal(readExpectedRedVerdict(f.options()).state, 'needs-green');
 });
 
-test('retained RED verifies the original output hash after the implementation changes', async t => {
+test('a tampered RED output is no RED', async t => {
     const f = fixture(); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
     assert.equal((await f.run(true)).exitCode, 0);
     const event = readTaskTimelineEvents(f.repoRoot, TASK).find(item => item.event_type === 'TEST_FIRST_EXPECTED_FAILURE_RECORDED')!;
     fs.appendFileSync(String((event.details as Record<string, unknown>).output_artifact_path), 'tampered');
     f.implement();
-    assert.match(readRetainedExpectedRedRejection(f.options()) ?? '', /output artifact size or sha256/u);
+    assert.equal(readExpectedRedVerdict(f.options()).state, 'missing');
 });
 
 for (const input of [TARGET, SUPPORT, SOURCE]) test(`rejects mutation during RED execution of ${input}`, async t => {

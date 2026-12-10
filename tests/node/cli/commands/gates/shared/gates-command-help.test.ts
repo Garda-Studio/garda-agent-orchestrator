@@ -499,7 +499,8 @@ describe('cli/commands/gates command help and syntax remediation', () => {
         assert.ok(combinedOutput.includes('--expect-failure'));
         assert.ok(combinedOutput.includes('Test-first: expected-red'));
         assert.ok(combinedOutput.includes('unexpected pass'));
-        assert.ok(combinedOutput.includes('test-only preflight'));
+        assert.ok(combinedOutput.includes('build, compile, dependency or timeout failure'));
+        assert.ok(combinedOutput.includes('same --command and --command-source'));
     });
 
     it('advertises recipe execution without raw command or budget overrides', async () => {

@@ -14,6 +14,7 @@ import {
 import { assertCanonicalTaskId } from '../../core/task-ids';
 import { redactSecretText } from '../../core/redaction';
 import { normalizePath } from '../shared/helpers';
+import { collectMavenFailedTests } from './full-suite-validation-results';
 import {
     type FullSuiteFailureEvidence,
     type FullSuiteFailureEvidenceCopiedLog,
@@ -536,6 +537,31 @@ function copyFailureEvidenceLog(
         },
         sourceLines: redactedContent.split(/\r?\n/u)
     };
+}
+
+// Failed-test lines of runners outside the parsers above: pytest, Jest/Vitest and Gradle.
+const OTHER_FAILED_TEST = [/^FAILED\s+\S+::\S/u, /^\s*[✕×]\s+\S/u, /^\S.*\s>\s.+\sFAILED$/u];
+// The run stopped before any test could fail: a build, compile, dependency or test-collection error.
+const NOT_TEST_FAILURE = /COMPILATION ERROR|BUILD FAILURE|Compilation failed|cannot find symbol|Could not resolve dependencies|Failed to execute goal|\[build failed\]|error TS\d{4}|ERROR collecting|ModuleNotFoundError|ImportError|SyntaxError/u;
+
+/**
+ * Expected-RED admission: did the output show tests that ran and failed? Known runners (Maven/Surefire, TAP and node:test,
+ * Go, pytest, Jest, Gradle, assertion errors) answer through the existing failure parsers. A build, compile, dependency or
+ * timeout stop is not a RED. Output of an opaque runner that none of them recognizes stays for the test review.
+ */
+export function classifyExpectedRedOutput(outputLines: string[]): 'test-failure' | 'not-test-failure' | 'unrecognized' {
+    const maven = collectMavenFailedTests(outputLines);
+    const lines = outputLines.map(line => line.trim());
+    if (maven) return maven.size > 0 || lines.some(line => Number(/\bTests run: \d+, Failures: (\d+), Errors: (\d+)/u.exec(line)
+        ?.slice(1).reduce((sum, count) => sum + Number(count), 0)) > 0) ? 'test-failure' : 'not-test-failure';
+    const failures = collectTopFailuresFromLines({ lines: outputLines, source: 'main_output', sourcePath: null,
+        artifactPath: null, seenKeys: new Set() });
+    if (failures.some(failure => failure.kind === 'assertion' || hasConcreteFailedTest(failure)
+        && failure.kind !== 'timeout' && failure.kind !== 'process_hang')
+        || lines.some(line => OTHER_FAILED_TEST.some(pattern => pattern.test(line)))) return 'test-failure';
+    if (failures.some(failure => failure.kind === 'timeout' || failure.kind === 'process_hang')
+        || lines.some(line => NOT_TEST_FAILURE.test(line) || /^TAP version 1[34]$/u.test(line) || /^FAIL\t\S/u.test(line))) return 'not-test-failure';
+    return 'unrecognized';
 }
 
 export function persistFullSuiteFailureEvidence(options: FullSuiteFailureEvidenceOptions): FullSuiteFailureEvidence | null {

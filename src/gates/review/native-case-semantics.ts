@@ -1,6 +1,4 @@
 import * as path from 'node:path';
-import { countNextStepWork } from '../../core/next-step-measurement';
-import { projectExpectedRedExecutions, type ExpectedRedEvidenceOptions } from '../test-first/expected-red-native-projection';
 import type { TrustBoundarySourceEvidence } from '../../core/trust-boundary-analysis';
 import { caseSourceCorrection, containsCaseIdentifier, MAX_BOUNDARY_SOURCE_REFERENCES, readBoundarySources } from '../../core/trust-boundary-source-evidence';
 import { readValidationFile, validationDigest } from '../../core/project-validation-identity';
@@ -8,11 +6,11 @@ import type { ValidationAttempt } from '../../core/project-validation-contract';
 import { MAX_RETAINED_VALIDATION_OUTPUT_BYTES, readRetainedValidationReports } from '../../core/validation-report-evidence';
 import type { ValidationReportEvidenceBinding } from '../../core/validation-report-contract';
 import { isPlainRecord } from '../../core/records';
-import { assertCurrentIntermediateSelection, intermediateInvocationIdentity, intermediateSourcePathKey, isIntermediateSelection,
+import { assertCurrentIntermediateSelection, intermediateSourcePathKey, isIntermediateSelection,
     latestMatchingIntermediateAttempt, selectionMatchesCase, type IntermediateSelection } from '../../core/intermediate-selected-cases';
 import type { QualityValidationObligation } from '../quality-checklist/quality-checklist-validation-phases';
 import { validationPaths } from '../project-validation/authority';
-import { readValidationEventSnapshot, type ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
+import type { ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
 import { readTaskOwnedIntermediateExecutionEvidence } from './focused-intermediate-evidence';
 import { iterateRemediationOriginCandidates } from '../review-remediation/review-remediation-origin';
 import { collectRemediationLaneHistory } from '../review-remediation/review-remediation-scope-review-types';
@@ -150,50 +148,13 @@ interface NativeCaseObligationOptions {
     scopeContentSha256: string; sources: readonly TrustBoundarySourceEvidence[];
     inspection?: ValidationEvidenceInspection;
     preserveSemanticBinding?: boolean;
-    requiredCommandByCase?: ReadonlyMap<string, string>;
 }
 
 export function readNativeCaseObligations(options: NativeCaseObligationOptions): QualityValidationObligation[] {
     return projectNativeCaseObligations(options);
 }
 
-/** Derive both sides of the expected-RED review from the task's verified history. */
-export function readExpectedRedNativeCaseObligations(options: ExpectedRedEvidenceOptions): QualityValidationObligation[] | null {
-    const projection = projectExpectedRedExecutions(options, false);
-    if (!projection) return null;
-    const red = projection.evidence;
-    const native = readValidationEventSnapshot(options.repoRoot, options.taskId, options.inspection);
-    if (native.timeline_sha256 !== projection.timelineSha256)
-        throw new Error('Expected-RED/GREEN timeline changed during review projection.');
-    const requiredCommandByCase = new Map(red.obligations.flatMap(item => {
-        const event = native.events.find(event => event.integrity?.task_sequence === item.case_execution!.event_task_sequence);
-        const identity = intermediateInvocationIdentity(event?.details?.command);
-        return identity ? [[JSON.stringify([item.source_identity.path, item.target_id]), identity] as const] : [];
-    }));
-    const green = projectNativeCaseObligations({ ...options, preflightSha256: native.preflight_sha256,
-        requiredCommandByCase,
-        preserveSemanticBinding: true,
-        scopeContentSha256: native.scope_content_sha256, sources: red.obligations.map(item => (countNextStepWork('visit:expected_red_obligation'), ({
-            source_identity: item.source_identity, case_id: item.target_id, selector: item.selector, syntax_status: 'UNRESOLVED' }))) }, projection.fileOnlyCases);
-    for (const failed of red.obligations) {
-        countNextStepWork('visit:expected_red_obligation');
-        const passed = green.find(item => (countNextStepWork('visit:expected_red_obligation'), item.target_id === failed.target_id
-            && validationDigest(item.source_identity) === validationDigest(failed.source_identity)));
-        if (!passed?.case_execution || passed.case_execution.event_task_sequence <= failed.case_execution!.event_task_sequence)
-            throw new Error('Expected-RED requires a later current GREEN for every unchanged selected case.');
-        const redEvent = native.events.find(event => event.integrity?.task_sequence === failed.case_execution!.event_task_sequence);
-        const greenEvent = native.events.find(event => event.integrity?.task_sequence === passed.case_execution!.event_task_sequence);
-        const redCommand = intermediateInvocationIdentity(redEvent?.details?.command);
-        if (!redCommand || intermediateInvocationIdentity(greenEvent?.details?.command) !== redCommand)
-            throw new Error('Expected-RED requires the same declared command for current GREEN on the unchanged targets.');
-    }
-    if (readValidationEventSnapshot(options.repoRoot, options.taskId, options.inspection).timeline_sha256 !== native.timeline_sha256)
-        throw new Error('Expected-RED/GREEN timeline changed during review projection.');
-    return [...red.obligations, ...green];
-}
-
-function projectNativeCaseObligations(options: NativeCaseObligationOptions,
-    expectedRedFileOnlyCases?: ReadonlySet<string>): QualityValidationObligation[] {
+function projectNativeCaseObligations(options: NativeCaseObligationOptions): QualityValidationObligation[] {
     if (!options.sources.length) return [];
     const timelinePath = validationPaths(options.repoRoot, options.taskId).timeline;
     const timeline = readValidationFile(options.repoRoot, timelinePath, MAX_CONTROL_BYTES);
@@ -237,20 +198,14 @@ function projectNativeCaseObligations(options: NativeCaseObligationOptions,
         const { identity, text } = sources.get(file)!;
         const source = { ...reference, source_identity: identity };
         const tokenMatches = containsCaseIdentifier(text, source.case_id);
-        const caseKey = JSON.stringify([file, source.case_id]);
         const validateCaseIdentifier = (selection?: IntermediateSelection) => {
-            // File-only RED/GREEN uses a synthesized label. Each execution must prove its own selection mode.
-            if (tokenMatches || (expectedRedFileOnlyCases?.has(caseKey) && source.case_id === file
-                && selection?.cases.length === 0
-                && selection.sources.some(identity => validationDigest(identity) === validationDigest(source.source_identity)))) return;
+            if (tokenMatches) return;
             const claim = selection?.cases.find(item => item.source === file && item.case_id === source.case_id);
             throw new NativeCaseExecutionUnavailableError([caseSourceCorrection(file, source.case_id, claim?.selector)]);
         };
-        const requiredCommand = options.requiredCommandByCase?.get(caseKey);
         // An authenticated PASS whose own selection did not bind this source/case neither proves nor refutes it,
         // even when its command bound the case elsewhere. Failed, cancelled and unfinished runs still supersede.
         const matchingAttempts = attempts.filter(event => {
-            if (requiredCommand && intermediateInvocationIdentity(event.details?.command) !== requiredCommand) return false;
             const binding = event.details?.selected_case_binding;
             const selection = event.details?.selected_case_selection ?? (isPlainRecord(binding) ? binding.before : undefined);
             return !isIntermediateSelection(selection) || selectionMatchesCase(selection, file, source.case_id)
@@ -294,9 +249,7 @@ function projectNativeCaseObligations(options: NativeCaseObligationOptions,
             && (binding.case_execution?.scope_content_sha256 === options.scopeContentSha256
                 || reviewedBindings?.preservesDocuments && events.some(event =>
                     event.integrity?.task_sequence === binding.case_execution?.event_task_sequence
-                    && event.details.command === latest.command && event.details.command_source === latest.command_source))
-            && (!requiredCommand || events.some(event => event.integrity?.task_sequence === binding.case_execution?.event_task_sequence
-                && intermediateInvocationIdentity(event.details?.command) === requiredCommand)));
+                    && event.details.command === latest.command && event.details.command_source === latest.command_source)));
         if (reviewed?.case_execution) {
             const execution = reviewed.case_execution;
             const retained = readValidationFile(options.repoRoot, path.relative(options.repoRoot,

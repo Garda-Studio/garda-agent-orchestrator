@@ -354,7 +354,7 @@ import {
     readFreshEntryFollowUpScopeProtection
 } from './next-step-pre-implementation-routing';
 import {
-    buildRetainedRedGreenCommands,
+    buildRetainedRedGreenCommands, buildStaleRedCommands,
     buildTestFirstExpectedFailureRoute,
     readRecordedCaseInvocation,
     readTestFirstAuthorityRefresh
@@ -5691,7 +5691,7 @@ export function resolveNextStepDecisionRoute(
                     commands: green ?? (error.needsGreen ? [buildCommand('Record current task GREEN',
                         `${cliPrefix} gate run-intermediate-command --task-id ${quoteCommandValue(taskId)}`
                         + ' --command-source targeted-test --command "<task-test-command>"'
-                        + ` --preflight-path ${quoteCommandValue(preflightCommandPath)} --repo-root "."`)] : [])
+                        + ` --preflight-path ${quoteCommandValue(preflightCommandPath)} --repo-root "."`)] : buildStaleRedCommands(repoRoot, taskId, preflightPath, cliPrefix, preflightCommandPath))
                 });
             }
             // Non-RED validation errors retain their existing gate recovery routes.
