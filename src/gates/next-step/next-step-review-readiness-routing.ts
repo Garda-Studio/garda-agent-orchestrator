@@ -5,7 +5,7 @@ import {
 import {
     REVIEWER_ONE_SHOT_LAUNCH_DEFAULT_INSTRUCTION
 } from '../../gate-runtime/reviewer-session-contract';
-import { REVIEWER_RETURNED_OUTPUT_SAVE_NOTE } from '../review/reviewer-execution-contract';
+import { REVIEWER_CALLER_OUTPUT_CHECK_NOTE, REVIEWER_RETURNED_OUTPUT_SAVE_NOTE } from '../review/reviewer-execution-contract';
 
 export type DelegatedReviewLaunchArtifactState =
     'missing_or_invalid'
@@ -215,7 +215,7 @@ export function resolveDelegatedReviewReadinessRoute(
                 reason:
                     `Required review '${options.reviewType}' has recorded reviewer delegation start evidence for the current routing event and review context. ` +
                     `After the delegated reviewer returns, run complete-reviewer-launch so the gate records completion attestation without redefining the reviewer start time. ` +
-                    `${REVIEWER_RETURNED_OUTPUT_SAVE_NOTE} ` +
+                    `${REVIEWER_RETURNED_OUTPUT_SAVE_NOTE} ${REVIEWER_CALLER_OUTPUT_CHECK_NOTE} ` +
                     `Provider-owned placeholders in the command are only --attestation-source; replace it with the delegated reviewer launch result after provider completion. Launch-input artifact path, launch-input hash, reviewer identity, review type, and fork-context are already gate-owned command fragments when printed. ` +
                     `${options.providerLaunchTargetSummary} ${options.instructions.opaqueHandoff} ${options.reviewerReadinessChain} ${options.launchCompletionChain}`,
                 commands: [options.commands.completeLaunch]

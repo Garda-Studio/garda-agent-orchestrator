@@ -16,7 +16,9 @@ import {
     buildCopyPasteReviewerLaunchPrompt,
     type ReviewerLaunchPromptOptions
 } from '../../../../../../src/cli/commands/gate-review-handlers/launch/reviewer-handoff-support';
-import { buildReviewerTerminalContractLines } from '../../../../../../src/gates/review/reviewer-execution-contract';
+import {
+    REVIEWER_CALLER_CHECK_CORRECTION_LINE, buildReviewerTerminalContractLines
+} from '../../../../../../src/gates/review/reviewer-execution-contract';
 import { buildReviewerFindingsOutputTemplateJson } from '../../../../../../src/gates/review/reviewer-findings-prompt-contract';
 
 function buildPromptOptions(executionProvider: string, reviewType = 'code'): ReviewerLaunchPromptOptions {
@@ -71,6 +73,7 @@ describe('cli/commands/gates review launch prepared prompt artifacts', () => {
         assert.ok(prompt.includes('Do not run Garda workflow gates or record results'));
         assert.ok(prompt.includes('gate record-review-result --check-only'));
         assert.match(prompt, /Required last step if ReviewOutputPath is not writable:.*--review-output-stdin/u);
+        assert.ok(prompt.includes(REVIEWER_CALLER_CHECK_CORRECTION_LINE));
         assert.ok(prompt.includes('Do not launch another reviewer or subagent'));
         assert.ok(prompt.includes('Only read the artifacts named in this handoff and write the completed review JSON to the single ReviewOutputPath'));
         assert.ok(prompt.includes('Missing prior focused execution evidence is not by itself a finding or residual risk'));

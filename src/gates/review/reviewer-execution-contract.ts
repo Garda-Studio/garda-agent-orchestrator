@@ -14,6 +14,26 @@ export const REVIEWER_RETURNED_OUTPUT_SAVE_NOTE = 'The reviewer needs no write a
     + 'record command when no ReviewOutputPath is given, then record it; '
     + 'do not relaunch the reviewer for a missing output file.';
 
+/**
+ * For the launching agent: some reviewers cannot run the read-only self-check, so the caller runs it on the returned
+ * draft before completing the launch and sends the diagnostics back to the same reviewer.
+ */
+export const REVIEWER_CALLER_OUTPUT_CHECK_NOTE = 'Before complete-reviewer-launch, check the returned draft yourself: '
+    + 'save the reviewer\'s JSON unchanged to ReviewOutputPath (never edit it), then run the read-only '
+    + '`record-review-result --check-only ... --review-output-path` command from the launch prompt\'s "Required last step". '
+    + 'If it prints diagnostics, send them verbatim to the same reviewer conversation (for example SendMessage, '
+    + '`agy -r <conversation_id> -p`, `codex exec resume <thread_id>`, `claude -p --resume <session_id>`, '
+    + 'or the provider\'s resume option) and ask for one corrected JSON object that fixes only those diagnostics and keeps its findings. '
+    + 'If the provider cannot continue a conversation, send one new message to the same provider and reviewer role '
+    + 'with the original launch prompt, the reviewer\'s previous JSON and the diagnostics, asking only for the corrected JSON. '
+    + 'Save and check each answer the same way. After at most 2 correction rounds, run complete-reviewer-launch '
+    + 'even if the check still fails.';
+
+/** For the reviewer: how to answer the check diagnostics the launching agent sends back. */
+export const REVIEWER_CALLER_CHECK_CORRECTION_LINE = 'If you cannot run commands or write files, return the JSON as your reply; '
+    + 'the launching agent runs this check. If you receive its diagnostics, fix only those, keep your findings, '
+    + 'do not redo the review, and return one corrected JSON object.';
+
 export function buildReviewerTerminalContractLines(): string[] {
     return [
         '- This reviewer-only handoff is not task implementation under repository AGENTS/start-task rules: do not open TASK.md or `.agents/workflows/start-task.md`, do not enter task mode, and do not act as the orchestrator.',
