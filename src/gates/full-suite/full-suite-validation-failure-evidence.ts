@@ -542,7 +542,11 @@ function copyFailureEvidenceLog(
 // Failed-test lines of runners outside the parsers above: pytest, Jest/Vitest and Gradle.
 const OTHER_FAILED_TEST = [/^FAILED\s+\S+::\S/u, /^\s*[✕×]\s+\S/u, /^\S.*\s>\s.+\sFAILED$/u];
 // The run stopped before any test could fail: a build, compile, dependency or test-collection error.
-const NOT_TEST_FAILURE = /COMPILATION ERROR|BUILD FAILURE|Compilation failed|cannot find symbol|Could not resolve dependencies|Failed to execute goal|\[build failed\]|error TS\d{4}|ERROR collecting|ModuleNotFoundError|ImportError|SyntaxError/u;
+const NOT_TEST_FAILURE = /COMPILATION ERROR|BUILD FAILURE|Compilation failed|Compilation error|cannot find symbol|Could not resolve dependencies|Failed to execute goal|\[build failed\]|error TS\d{4}|could not compile|Build FAILED|error CS\d{4}|ERROR collecting|ModuleNotFoundError|ImportError|SyntaxError/u;
+// A test case ran: Vitest/Jest `file > test` lines, passed-test marks, the Mocha summary, Go, cargo, dotnet test and Gradle
+// test lines. A build marker after it belongs to a failing test (a test of a parser may fail with SyntaxError), not the build.
+const TESTS_STARTED = [/^(?:FAIL|PASS|[✓✔√✕×])\s+\S.*\s>\s\S/u, /^[✓✔√]\s+\S/u, /^\d+ (?:passing|failing)\b/u, /^=== RUN\s/u,
+    /^running \d+ tests?$/u, /^Starting test execution\b/u, /^\S.*\s>\s.+\s(?:PASSED|FAILED|SKIPPED)$/u];
 
 /**
  * Expected-RED admission: did the output show tests that ran and failed? Known runners (Maven/Surefire, TAP and node:test,
@@ -559,8 +563,10 @@ export function classifyExpectedRedOutput(outputLines: string[]): 'test-failure'
     if (failures.some(failure => failure.kind === 'assertion' || hasConcreteFailedTest(failure)
         && failure.kind !== 'timeout' && failure.kind !== 'process_hang')
         || lines.some(line => OTHER_FAILED_TEST.some(pattern => pattern.test(line)))) return 'test-failure';
+    const started = lines.findIndex(line => TESTS_STARTED.some(pattern => pattern.test(line)));
     if (failures.some(failure => failure.kind === 'timeout' || failure.kind === 'process_hang')
-        || lines.some(line => NOT_TEST_FAILURE.test(line) || /^TAP version 1[34]$/u.test(line) || /^FAIL\t\S/u.test(line))) return 'not-test-failure';
+        || lines.slice(0, started < 0 ? lines.length : started).some(line => NOT_TEST_FAILURE.test(line))
+        || lines.some(line => /^TAP version 1[34]$/u.test(line) || /^FAIL\t\S/u.test(line))) return 'not-test-failure';
     return 'unrecognized';
 }
 

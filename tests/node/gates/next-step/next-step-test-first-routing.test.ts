@@ -161,6 +161,21 @@ function resolveRoute(fixture: Fixture) {
     });
 }
 
+/** Runs a navigator-printed `gate ...` command exactly as printed, from the fixture root. */
+async function runPrintedGate(repoRoot: string, printed: string): Promise<void> {
+    const argv = splitCommandLine(printed);
+    const cwd = process.cwd();
+    try {
+        process.chdir(repoRoot);
+        const output: string[] = [];
+        const write = process.stdout.write;
+        process.stdout.write = ((chunk: string | Uint8Array) => { output.push(String(chunk)); return true; }) as typeof process.stdout.write;
+        const exitCode = process.exitCode;
+        try { process.exitCode = 0; await handleGate(argv.slice(argv.indexOf('gate') + 1)); assert.equal(process.exitCode, 0, output.join('')); }
+        finally { process.stdout.write = write; process.exitCode = exitCode; }
+    } finally { process.chdir(cwd); }
+}
+
 /** Case validation binds the test lane; code is only the fallback without mandatory test review. */
 function semanticValidationLane(fixture: Fixture): string {
     const preflight = JSON.parse(fs.readFileSync(fixture.preflightPath, 'utf8')) as Record<string, unknown>;
@@ -929,16 +944,7 @@ describe('next-step test-first expected-red routing', () => {
             [{ source: TEST_PATH, case_id }]);
         assert.equal(caseInvocation(claim.case_id)?.command, command, 'A checklist RED/GREEN case repeats its RED command, not a later variant.');
         assert.equal(caseInvocation('another case'), null, 'No recorded claim covers this case: the placeholder stays.');
-        const cwd = process.cwd();
-        try {
-            process.chdir(fixture.repoRoot);
-            const output: string[] = [];
-            const write = process.stdout.write;
-            process.stdout.write = ((chunk: string | Uint8Array) => { output.push(String(chunk)); return true; }) as typeof process.stdout.write;
-            const exitCode = process.exitCode;
-            try { process.exitCode = 0; await handleGate(argv.slice(argv.indexOf('gate') + 1)); assert.equal(process.exitCode, 0, output.join('')); }
-            finally { process.stdout.write = write; process.exitCode = exitCode; }
-        } finally { process.chdir(cwd); }
+        await runPrintedGate(fixture.repoRoot, printed);
         assert.equal(resolveRoute(fixture), null, 'Exactly the printed GREEN is accepted.');
         assert.equal(readRetainedRedInvocations(fixture.repoRoot, TASK_ID, fixture.preflightPath)?.[0]?.command, command);
         const foreignPreflight = path.join(fixture.reviewsRoot, 'foreign-preflight.json');
@@ -967,6 +973,98 @@ describe('next-step test-first expected-red routing', () => {
             commandSource: 'targeted-test', command, preflightPath: fixture.preflightPath });
         assert.equal(green.exitCode, 0, green.outputLines.join('\n'));
         assert.equal(resolveRoute(fixture), null, 'RED, fix and GREEN of the same command leave no test-first route.');
+    });
+    // 1.4.4 review follow-up: GREEN must have run the RED tests. A passing run of the RED command that observed none of the RED
+    // test sources (here a conventional focused command run without --preflight-path, so the gate binds no selection) proves
+    // nothing about the RED.
+    it('keeps GREEN missing until a passing run of the RED command observes the RED test bytes', async () => {
+        const fixture = buildRecipeFixture('failed', TEST_PATH, { withRecipe: false, fixtureReadiness: true });
+        const command = `node scripts/node-foundation/build-scripts.cjs test.js ${TEST_PATH}`;
+        const red = await runIntermediateCommandCommand({ repoRoot: fixture.repoRoot, taskId: TASK_ID,
+            commandSource: 'targeted-test', command, preflightPath: fixture.preflightPath, expectFailure: true });
+        assert.equal(red.exitCode, 0, red.outputLines.join('\n'));
+        fs.writeFileSync(path.join(fixture.repoRoot, READINESS_FIXTURE_PATH), 'ready');
+        const unobserved = await runIntermediateCommandCommand({ repoRoot: fixture.repoRoot, taskId: TASK_ID,
+            commandSource: 'targeted-test', command });
+        assert.equal(unobserved.exitCode, 0, unobserved.outputLines.join('\n'));
+        const last = readTaskTimelineEvents(fixture.repoRoot, TASK_ID).filter(event => event.event_type === 'INTERMEDIATE_COMMAND_RUN').at(-1);
+        assert.equal(last?.outcome, 'PASSED');
+        assert.equal((last?.details as Record<string, unknown>).selected_case_binding, undefined, 'The run bound no RED test source.');
+        const verdict = () => readExpectedRedVerdict({ ...fixture, taskId: TASK_ID, preflightSha256: fileSha256(fixture.preflightPath) }).state;
+        assert.equal(verdict(), 'needs-green');
+        const green = buildRetainedRedGreenCommands(fixture.repoRoot, TASK_ID, fixture.preflightPath, 'node bin/garda.js',
+            `garda-agent-orchestrator/runtime/reviews/${TASK_ID}-preflight.json`, 'Record current GREEN');
+        assert.equal(green?.length, 1, 'next-step still prints the GREEN command.');
+        await runPrintedGate(fixture.repoRoot, green![0].command);
+        assert.equal(verdict(), 'complete', 'The navigator-printed GREEN observes the RED test.');
+        assert.equal(resolveRoute(fixture), null);
+    });
+    // 1.4.4 review follow-up: a review may ask to rename a RED test. Once a fresh RED binds the new path, the old path that no
+    // longer exists is superseded instead of keeping the verdict stale forever.
+    it('completes TDD after a RED test is renamed and a fresh RED is recorded at the new path', async () => {
+        const fixture = buildRecipeFixture('failed', TEST_PATH, { withRecipe: false, fixtureReadiness: true });
+        const renamed = 'tests/node/gates/renamed-red.test.ts';
+        const runAt = (testPath: string, expectFailure: boolean) => runIntermediateCommandCommand({ repoRoot: fixture.repoRoot,
+            taskId: TASK_ID, commandSource: 'targeted-test', command: `"${process.execPath}" opaque-checker "${testPath}"`,
+            preflightPath: fixture.preflightPath, ...(expectFailure ? { expectFailure } : {}) });
+        assert.equal((await runAt(TEST_PATH, true)).exitCode, 0);
+        fs.renameSync(path.join(fixture.repoRoot, TEST_PATH), path.join(fixture.repoRoot, renamed));
+        runClassifyChangeCommand({ repoRoot: fixture.repoRoot, taskId: TASK_ID, taskIntent: 'Rename the RED test after review',
+            outputPath: fixture.preflightPath, changedFiles: [TEST_PATH, renamed], emitMetrics: false });
+        fixture.preflight = JSON.parse(fs.readFileSync(fixture.preflightPath, 'utf8'));
+        const verdict = () => readExpectedRedVerdict({ ...fixture, taskId: TASK_ID, preflightSha256: fileSha256(fixture.preflightPath) });
+        assert.equal(verdict().state, 'stale', 'Without a fresh RED the moved test still needs one.');
+        const fresh = await runAt(renamed, true);
+        assert.equal(fresh.exitCode, 0, fresh.outputLines.join('\n'));
+        assert.equal(verdict().state, 'needs-green');
+        fs.writeFileSync(path.join(fixture.repoRoot, READINESS_FIXTURE_PATH), 'ready');
+        assert.equal((await runAt(renamed, false)).exitCode, 0);
+        const complete = verdict();
+        assert.equal(complete.state, 'complete');
+        assert.deepEqual(complete.state === 'complete' ? [...new Set(complete.obligations.map(item => item.source_identity.path))] : [], [renamed]);
+    });
+    // 1.4.4 review follow-up: RED/GREEN review bindings are path and bytes. A git stash/pop of the unchanged RED test gives it a
+    // new inode and birthtime but keeps every obligation and the passed case resolutions; changed bytes need a fresh RED and review.
+    it('keeps RED and GREEN review bindings across a stash and pop of the unchanged test', async () => {
+        const fixture = buildRecipeFixture('failed', TEST_PATH, { withRecipe: false, fixtureReadiness: true });
+        const command = `"${process.execPath}" opaque-checker "${TEST_PATH}"`;
+        const run = (expectFailure: boolean) => runIntermediateCommandCommand({ repoRoot: fixture.repoRoot, taskId: TASK_ID,
+            commandSource: 'targeted-test', command, preflightPath: fixture.preflightPath, ...(expectFailure ? { expectFailure } : {}) });
+        assert.equal((await run(true)).exitCode, 0);
+        fs.writeFileSync(path.join(fixture.repoRoot, READINESS_FIXTURE_PATH), 'ready');
+        assert.equal((await run(false)).exitCode, 0);
+        const read = () => readExpectedRedVerdict({ ...fixture, taskId: TASK_ID, preflightSha256: fileSha256(fixture.preflightPath) });
+        const before = read();
+        assert.equal(before.state, 'complete');
+        const obligations = before.state === 'complete' ? before.obligations : [];
+        const entries = obligations.map(binding => ({ obligation_id: `VALIDATION-${binding.id.toUpperCase()}`, case_resolution: {
+            binding_sha256: validationDigest(binding), execution_sha256: binding.case_execution!.record_sha256,
+            output_sha256: binding.case_execution!.output_sha256,
+            ...(binding.case_execution!.expected_failure
+                ? { outcome: 'FAILED', failure_kind: 'ASSERTION', evidence_quote: 'not ok 1 - source readiness' }
+                : { outcome: 'PASSED', evidence_quote: 'ok 1 - source readiness' }),
+            reasoning: 'The retained run reports the selected readiness case.' } }));
+        const violations = () => [
+            ...getNativeCaseResolutionViolations({ repoRoot: fixture.repoRoot, entries, requireExpectedRed: true,
+                obligations: obligations.filter(item => item.case_execution?.expected_failure) }),
+            ...getNativeCaseResolutionViolations({ repoRoot: fixture.repoRoot, entries, requirePassed: true,
+                obligations: obligations.filter(item => !item.case_execution?.expected_failure) })];
+        assert.equal(obligations.length, 2);
+        assert.deepEqual(violations(), [], 'The passed review resolutions hold before the stash.');
+        const inode = () => fs.statSync(path.join(fixture.repoRoot, TEST_PATH), { bigint: true }).ino;
+        const inodeBefore = inode();
+        // A host core.autocrlf would rewrite the popped bytes; this stash must restore exactly the same bytes.
+        execFileSync('git', ['config', 'core.autocrlf', 'false'], { cwd: fixture.repoRoot, stdio: 'ignore' });
+        execFileSync('git', ['stash', 'push', '--', TEST_PATH], { cwd: fixture.repoRoot, stdio: 'ignore' });
+        execFileSync('git', ['stash', 'pop'], { cwd: fixture.repoRoot, stdio: 'ignore' });
+        assert.notEqual(inode(), inodeBefore, 'The stash and pop re-created the test file.');
+        assert.deepEqual(read(), before, 'Unchanged test bytes keep the exact RED/GREEN obligations.');
+        assert.deepEqual(violations(), [], 'Passed review resolutions stay valid after the stash and pop.');
+        fs.appendFileSync(path.join(fixture.repoRoot, TEST_PATH), '\nedited after review\n');
+        assert.ok(violations().some(item => /source identity changed/u.test(item)), 'Changed test bytes need the review again.');
+        runClassifyChangeCommand({ repoRoot: fixture.repoRoot, taskId: TASK_ID, taskIntent: 'Edit the RED test after review',
+            outputPath: fixture.preflightPath, changedFiles: [TEST_PATH], emitMetrics: false });
+        assert.equal(read().state, 'stale', 'Changed test bytes need a fresh RED.');
     });
     it('requires authentic RED before accepting a current test-only GREEN fixture run', async () => {
         const fixture = buildRecipeFixture('failed', TEST_PATH, { withRecipe: false, fixtureReadiness: true });

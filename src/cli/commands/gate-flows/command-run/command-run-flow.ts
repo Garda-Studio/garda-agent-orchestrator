@@ -796,7 +796,9 @@ export async function runIntermediateCommandCommand(
         );
         const redRefusal = testFailure === 'not-test-failure' && status === 'FAILED'
             ? ['Reason: the tests did not run to a failed test, so this is not a RED. Fix the build (for example add -am for a '
-                + 'Maven submodule so its dependencies are built), make sure the command runs the task tests, and rerun it with --expect-failure.']
+                + 'Maven submodule so its dependencies are built; if the test does not compile because the class under test does not '
+                + 'exist yet, add a minimal stub so the test compiles and fails on an assertion), make sure the command runs the task '
+                + 'tests, and rerun it with --expect-failure.']
             : [];
         const visibleLines = status === 'PASSED' ? statusLines : [...statusLines, ...redRefusal, ...reports?.violations ?? [], ...boundedTail(rawLines)];
         const telemetry = buildOutputTelemetry(rawLines, visibleLines, {

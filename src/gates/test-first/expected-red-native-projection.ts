@@ -3,7 +3,7 @@ import { countNextStepWork } from '../../core/next-step-measurement';
 import { isPlainRecord } from '../../core/records';
 import { createTaskTestScopeMatcher } from '../../core/file-role-bindings';
 import { resolveReviewReuseClassificationConfig } from '../review-reuse/review-reuse';
-import { readValidationFile, validationDigest } from '../../core/project-validation-identity';
+import { contentValidationIdentity, readValidationFile, validationDigest } from '../../core/project-validation-identity';
 import type { ValidationFileIdentity } from '../../core/project-validation-contract';
 import { intermediateSourcePathKey, isIntermediateSelection, type SelectedCaseClaim } from '../../core/intermediate-selected-cases';
 import { readValidationEventSnapshot, type ValidationEvidenceInspection } from '../project-validation/attempt-evidence';
@@ -78,7 +78,9 @@ function isAuthentic(repoRoot: string, execution: NativeCaseExecution): boolean 
     } catch { return false; }
 }
 
-function obligation(taskId: string, run: RecordedRun, source: ValidationFileIdentity, claim: SelectedCaseClaim): QualityValidationObligation {
+function obligation(taskId: string, run: RecordedRun, live: ValidationFileIdentity, claim: SelectedCaseClaim): QualityValidationObligation {
+    // Path and bytes, never inode or birthtime: a stash/pop or checkout that restores the same bytes keeps passed reviews.
+    const source = contentValidationIdentity(live);
     const binding = { task_id: taskId, preflight_sha256: run.preflightSha256, source_identity: source,
         case_id: claim.case_id, case_execution: run.execution };
     return { id: validationDigest(binding), recipe_id: 'native-task-command', target_id: claim.case_id, selector: claim.selector,
@@ -96,21 +98,6 @@ export function readExpectedRedVerdict(options: ExpectedRedEvidenceOptions): Exp
     const classification = resolveReviewReuseClassificationConfig(preflight, options.repoRoot);
     const isTaskTest = createTaskTestScopeMatcher(classification.test_trigger_regexes, classification.file_roles,
         Array.isArray(preflight.declared_test_paths) ? preflight.declared_test_paths.filter((file): file is string => typeof file === 'string') : []);
-    const reds: ExpectedRedRun[] = [];
-    const covered = new Set<string>();
-    for (let index = events.length - 1; index >= 0; index--) {
-        countNextStepWork('visit:expected_red_event');
-        const run = events[index].event_type === 'TEST_FIRST_EXPECTED_FAILURE_RECORDED' ? readRun(events[index], true) : null;
-        if (!run || !isAuthentic(options.repoRoot, run.execution)) continue;
-        const caseSources = new Set(run.cases.map(claim => intermediateSourcePathKey(claim.source)));
-        const files = run.observed.filter(source => (countNextStepWork('visit:expected_red_source'),
-            caseSources.has(intermediateSourcePathKey(source.path)) || isTaskTest(source.path)));
-        // A later RED that bound every test source of this one replaces it.
-        if (!files.length || files.every(source => covered.has(intermediateSourcePathKey(source.path)))) continue;
-        for (const source of files) covered.add(intermediateSourcePathKey(source.path));
-        reds.push({ ...run, files });
-    }
-    if (!reds.length) return { state: 'missing' };
     const current = new Map<string, ValidationFileIdentity | null>();
     const live = (file: string): ValidationFileIdentity | null => {
         if (!current.has(file)) {
@@ -119,6 +106,24 @@ export function readExpectedRedVerdict(options: ExpectedRedEvidenceOptions): Exp
         }
         return current.get(file)!;
     };
+    const reds: ExpectedRedRun[] = [];
+    const covered = new Set<string>();
+    for (let index = events.length - 1; index >= 0; index--) {
+        countNextStepWork('visit:expected_red_event');
+        const run = events[index].event_type === 'TEST_FIRST_EXPECTED_FAILURE_RECORDED' ? readRun(events[index], true) : null;
+        if (!run || !isAuthentic(options.repoRoot, run.execution)) continue;
+        const caseSources = new Set(run.cases.map(claim => intermediateSourcePathKey(claim.source)));
+        // Once a later RED exists, a test file of this one that no longer exists was moved or removed (a review may ask to
+        // rename a RED test): the later RED supersedes it.
+        const gone = (file: string) => covered.size > 0 && !covered.has(intermediateSourcePathKey(file)) && !live(file);
+        const files = run.observed.filter(source => (countNextStepWork('visit:expected_red_source'),
+            caseSources.has(intermediateSourcePathKey(source.path)) || isTaskTest(source.path)) && !gone(source.path));
+        // A later RED that bound every test source of this one replaces it.
+        if (!files.length || files.every(source => covered.has(intermediateSourcePathKey(source.path)))) continue;
+        for (const source of files) covered.add(intermediateSourcePathKey(source.path));
+        reds.push({ ...run, cases: run.cases.filter(claim => !gone(claim.source)), files });
+    }
+    if (!reds.length) return { state: 'missing' };
     for (const red of reds) {
         // Content bytes only: a checkout or stash that restores the same bytes keeps the RED.
         const changed = red.files.filter(source => live(source.path)?.sha256 !== source.sha256).map(source => source.path);
@@ -135,9 +140,10 @@ export function readExpectedRedVerdict(options: ExpectedRedEvidenceOptions): Exp
                 && event.details?.command === red.command && event.details?.command_source === red.commandSource);
         const lastFailure = runs.reduce((last, event, index) => event.outcome === 'PASSED' ? last : index, -1);
         const green = runs.slice(lastFailure + 1).map(event => readRun(event, false))
-            // A GREEN that observed a RED test source saw the RED bytes; the rest were checked as current above.
-            .find(run => run && isAuthentic(options.repoRoot, run.execution) && !red.files.some(source => run.observed.some(item => intermediateSourcePathKey(item.path)
-                === intermediateSourcePathKey(source.path) && item.sha256 !== source.sha256)));
+            // A GREEN ran the RED tests: it observed every RED test source with the RED bytes. A passing run that observed
+            // none of them (no --preflight-path, or a stale preflight) proves nothing about the RED.
+            .find(run => run && isAuthentic(options.repoRoot, run.execution) && red.files.every(source => run.observed.some(item =>
+                intermediateSourcePathKey(item.path) === intermediateSourcePathKey(source.path) && item.sha256 === source.sha256)));
         if (!green) pending.push(red);
         const claims = red.cases.length ? red.cases
             : red.files.map(source => ({ source: source.path, case_id: source.path, selector: source.path }));
