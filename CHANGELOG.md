@@ -48,6 +48,7 @@
 - Classification errors now require FULL review instead of falling back to possibly empty triggers.
 - Reviewer evidence that quotes short code tokens, string literals, test names or CLI output is no longer rejected as generic wording, and the rejection names the rule that matched.
 - Delegated reviewers get the exact findings JSON template and must self-check their report before returning it.
+- The launching agent now runs the same read-only report check itself before completing a reviewer launch and sends any errors back to the same reviewer (at most 2 rounds), so a reviewer that cannot run commands, such as Antigravity in print mode, no longer needs a full new review for a format error.
 - `gate record-reviewer-delegation-started` accepts optional `--reviewer-provider` and `--reviewer-model`; the values appear in the review receipt and final report.
 - When a reviewer prompt or template changes before launch, `next-step` asks to rebuild that review context instead of looping on `prepare-reviewer-launch`.
 - GitHub Copilot reviewer guidance forbids built-in agents such as `code-review`, which ignore the Garda report contract.

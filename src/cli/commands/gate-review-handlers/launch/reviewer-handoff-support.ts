@@ -4,6 +4,7 @@ import { compactGuidance } from '../../../../core/compact/guidance';
 import { redactSecretText } from '../../../../core/redaction';
 import { buildExhaustiveReviewContractLines } from '../../../../gates/review-context/review-context-artifacts';
 import {
+    REVIEWER_CALLER_CHECK_CORRECTION_LINE,
     buildReviewerFocusedSelfValidationContractLines,
     buildReviewerTerminalContractLines
 } from '../../../../gates/review/reviewer-execution-contract';
@@ -567,6 +568,7 @@ export function buildCopyPasteReviewerLaunchPrompt(options: ReviewerLaunchPrompt
         `Required last step, from the repository root: ${selfCheck} --review-output-path ${quoteRecordReviewResultCommandValue(toRepoRelativeCommandPath(options.repoRoot, options.reviewOutputPath))} --repo-root "."`,
         `Required last step if ReviewOutputPath is not writable: pipe the complete draft JSON to stdin of this command from the repository root: ${selfCheck} --review-output-stdin --repo-root "."`,
         'This check is read-only. Fix every diagnostic and rerun it until it passes; only then return the same JSON object. It does not record the review.',
+        REVIEWER_CALLER_CHECK_CORRECTION_LINE,
         'Do not replace the required JSON object with a summary sentence.',
         ...buildReviewerTerminalContractLines()
     );
@@ -625,6 +627,7 @@ export function buildReviewerLaunchInputHandoffArtifact(
             'Only read the artifacts named in this handoff.',
             ...buildReviewerFocusedSelfValidationContractLines().map((line) => line.replace(/^- /u, '')),
             'Run the required read-only self-check from the launch prompt using review_output_path when writable or stdin otherwise. Return the same JSON only after the check passes.',
+            REVIEWER_CALLER_CHECK_CORRECTION_LINE,
             ...buildReviewerTerminalContractLines().map((line) => line.replace(/^- /u, ''))
         ],
         local_trust_boundary: options.localTrustBoundary

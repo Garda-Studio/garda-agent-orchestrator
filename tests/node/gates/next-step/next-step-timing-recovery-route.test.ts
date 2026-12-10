@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { resolveDelegatedReviewReadinessRoute, type DelegatedReviewReadinessRouteOptions } from '../../../../src/gates/next-step/next-step-review-readiness-routing';
+import { REVIEWER_CALLER_OUTPUT_CHECK_NOTE } from '../../../../src/gates/review/reviewer-execution-contract';
 
 test('timing-untrusted receipt starts fresh evidence recovery once and then permits a new launch', () => {
     const command = (name: string) => ({ label: name, command: name });
@@ -33,4 +34,10 @@ test('timing-untrusted receipt starts fresh evidence recovery once and then perm
     assert.equal(resolveDelegatedReviewReadinessRoute({ ...afterRestart, routingCurrent: true })?.nextGate, 'prepare-reviewer-launch');
     assert.equal(resolveDelegatedReviewReadinessRoute({ ...options, recordedAttemptIsCurrent: false })?.nextGate, 'record-review-result',
         'a fresh invocation must record its result before the old receipt can cause another restart');
+    const started = resolveDelegatedReviewReadinessRoute({ ...options, hiddenTimingTrustRemediation: null,
+        currentReviewContextInvocationAttested: false, receiptExists: false, stateReady: false,
+        launchArtifactState: 'delegation_started' });
+    assert.equal(started?.nextGate, 'complete-reviewer-launch');
+    assert.ok(started?.reason.includes(REVIEWER_CALLER_OUTPUT_CHECK_NOTE),
+        'before completion the caller checks the returned draft and sends diagnostics back to the same reviewer');
 });

@@ -72,6 +72,57 @@ it('preserves the attested controller invocation when a Codex report requires co
     }
 });
 
+it('lets the launching agent check and correct a returned draft before completing the launch, then records it normally', async (t) => {
+    const repoRoot = createTempRepo(t);
+    const taskId = 'T-CALLER-CHECK';
+    const providerInvocationId = 'provider-caller-check';
+    const fixture = await seedPromptBoundReviewFixture({ repoRoot, taskId, provider: 'Claude' });
+    const { launchArtifactPath, reviewerIdentity } = fixture;
+    await prepareReviewerLaunchForTest({ repoRoot, taskId, reviewerIdentity, launchArtifactPath });
+    await recordReviewerDelegationStartedForTest({ repoRoot, taskId, reviewerIdentity, launchArtifactPath,
+        providerInvocationId, attestationSource: 'provider.spawn_agent' });
+    const launchBytes = fs.readFileSync(launchArtifactPath);
+    const outputPath = String((JSON.parse(launchBytes.toString('utf8')) as Record<string, unknown>).review_output_path);
+    const eventsBefore = JSON.stringify(readTaskTimelineEvents(repoRoot, taskId));
+    const checkArgs = ['gate', 'record-review-result', '--check-only', '--task-id', taskId, '--review-type', 'code',
+        '--review-context-path', fixture.reviewContextPath, '--review-output-path', outputPath, '--repo-root', repoRoot];
+
+    // The reviewer could not run the check itself; the caller saves its returned JSON unchanged and checks it.
+    const report = buildNoFindingsJsonReviewReport(fixture.reviewContextPath, taskId);
+    report.unexpected = true;
+    fs.writeFileSync(outputPath, JSON.stringify(report));
+    const rejected = await runCliWithCapturedOutput(checkArgs, { cwd: repoRoot });
+    assert.notEqual(rejected.exitCode, 0);
+    assert.match(rejected.errors.join('\n'), /unknown field 'unexpected'/u);
+    // The same reviewer returns a corrected object for the diagnostics.
+    delete report.unexpected;
+    fs.writeFileSync(outputPath, JSON.stringify(report));
+    const passed = await runCliWithCapturedOutput(checkArgs, { cwd: repoRoot });
+    assert.equal(passed.exitCode, 0, passed.errors.join('\n'));
+    assert.deepEqual(fs.readFileSync(launchArtifactPath), launchBytes, 'check-only must not consume or change the launch');
+    assert.equal(JSON.stringify(readTaskTimelineEvents(repoRoot, taskId)), eventsBefore, 'check-only must not append task events');
+
+    const complete = await runCliWithCapturedOutput([
+        'gate', 'complete-reviewer-launch', '--task-id', taskId, '--review-type', 'code',
+        '--repo-root', repoRoot, '--reviewer-execution-mode', 'delegated_subagent',
+        '--reviewer-identity', reviewerIdentity, '--reviewer-launch-artifact-path', launchArtifactPath,
+        '--provider-invocation-id', providerInvocationId, '--attestation-source', 'provider.spawn_agent',
+        ...launchArtifactInputArgsForTest(launchArtifactPath), '--fork-context', 'false', '--record-invocation'
+    ], { cwd: repoRoot });
+    assert.equal(complete.exitCode, 0, complete.errors.join('\n'));
+    const recorded = await runCliWithCapturedOutput([
+        'gate', 'record-review-result', '--task-id', taskId, '--review-type', 'code',
+        '--preflight-path', fixture.preflightPath, '--review-output-path', outputPath,
+        '--repo-root', repoRoot, '--reviewer-execution-mode', 'delegated_subagent',
+        '--reviewer-identity', reviewerIdentity
+    ], { cwd: repoRoot });
+    assert.equal(recorded.exitCode, 0, [...recorded.errors, ...recorded.logs].join('\n'));
+    assert.equal(fs.existsSync(path.join(fixture.reviewsRoot, `${taskId}-code-receipt.json`)), true);
+    assert.equal(fs.existsSync(path.join(fixture.reviewsRoot, `${taskId}-code-output-correction.json`)), false);
+    assert.deepEqual(readTaskTimelineEvents(repoRoot, taskId)
+        .filter((event) => String(event.event_type).startsWith('REVIEW_OUTPUT_CORRECTION')), []);
+});
+
 it('checks a reviewer draft without writing evidence or changing any task files', async () => {
     const repoRoot = createTempRepo();
     const taskId = 'T-SELF-CHECK';
