@@ -316,6 +316,26 @@ describe('gates/task-audit-summary structured review findings', () => {
         assert.doesNotMatch(finalUserReport, /src\/app\.ts:1/u);
     });
 
+    it('F-task with an untouched closure policy points its LOW finding to TASK.md and omits the all-zero policy line', () => {
+        // Field case OnlineSample T-012-1-F1: a LOW passed under review_finding_policy.findings.low and was listed in
+        // TASK.md "Open LOW review findings", but the report said "Follow-ups: none" and printed an all-zero policy line.
+        const taskId = 'T-AUDIT-CLOSURE-DEFAULT-F1';
+        const fixture = seedFollowUpClosurePolicyReview(taskId, { skip_low_findings: true, forbid_child_tasks: false });
+        tempRoots.push(fixture.repoRoot);
+        const closeout = structuredClone(buildTaskAuditSummary({
+            taskId, repoRoot: fixture.repoRoot, reviewsRoot: fixture.reviewsRoot
+        }).final_closeout);
+        const audit = closeout.review_findings_audit!;
+        Object.assign(audit.review_follow_up_task_closure_policy!, {
+            skip_low_findings: false, ignored_low_findings_count: 0, retained_current_task_count: 0,
+            prohibited_descendant_creation_count: 0
+        });
+        Object.assign(audit.lanes[0].findings[0], { action: 'ignore', source_rule: 'review_finding_policy.findings.low' });
+        const report = formatFinalUserReport(closeout);
+        assert.doesNotMatch(report, /F-task closure policy:/u);
+        assert.match(report, /\(low\): [^\n]* -> TASK\.md "Open LOW review findings"/u);
+    });
+
     it('reports ignored low findings and prohibited descendants from the frozen F-task closure policy', () => {
         const ignoredTaskId = 'T-AUDIT-CLOSURE-IGNORE-F1';
         const ignoredFixture = seedFollowUpClosurePolicyReview(ignoredTaskId, {

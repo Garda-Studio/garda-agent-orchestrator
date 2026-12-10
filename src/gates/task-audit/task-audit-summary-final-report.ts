@@ -344,7 +344,12 @@ function buildReviewFindingSections(closeout: FinalCloseoutArtifact): {
                     + (item.source_rule === 'review_follow_up_task_closure_policy.skip_low_findings'
                         ? ' [ignored by F-task skip-low policy]'
                         : '')
-                ), () => (item.follow_up_task_id ? ` -> ${formatFinalUserReportInlineText(item.follow_up_task_id)}` : ''));
+                ), () => (item.follow_up_task_id
+                    ? ` -> ${formatFinalUserReportInlineText(item.follow_up_task_id)}`
+                    : (summary.review_follow_up_task_closure_policy && item.severity === 'low'
+                        && item.source_rule === 'review_finding_policy.findings.low'
+                        ? ' -> TASK.md "Open LOW review findings"'
+                        : '')));
             }
             if (
                 hasMaterializedFollowUp
@@ -448,7 +453,10 @@ export function formatFinalUserReport(closeout: FinalCloseoutArtifact): string {
     ];
     lines.push(...formatFinalUserReportSectionEntries(reviewSection, 'review', 'none required'));
     const closurePolicy = closeout.review_findings_audit?.review_follow_up_task_closure_policy;
-    if (closurePolicy) {
+    // Print the F-task policy line only when it changed the outcome; all-zero counters are noise.
+    if (closurePolicy && (closurePolicy.ignored_low_findings_count > 0
+        || closurePolicy.retained_current_task_count > 0
+        || closurePolicy.prohibited_descendant_creation_count > 0)) {
         lines.push('');
         lines.push(
             `F-task closure policy: skip_low_findings=${closurePolicy.skip_low_findings}; `
