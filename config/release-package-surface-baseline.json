@@ -4,15 +4,15 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "0e666309746b51770428b314fa6005d7714dcaff08c4f4f9b7f51cc5b00655c9",
-  "tarballSha256": "b815f94b9ecf0d1b5d3e4d82fee6ce667a2b5ac336de5d3149170ce044a029c3",
+  "packedFileManifestSha256": "2ff1382dd24312f99a555e875ff8aceed716fb9cfdc2f1e0d5e0247b2bf2efa5",
+  "tarballSha256": "52aff6e7e5d712da47754f1a3ba5d0be231b1f6659ec7d019150d313a126d0e1",
   "tarballSha256ByPlatform": {
-    "win32": "b815f94b9ecf0d1b5d3e4d82fee6ce667a2b5ac336de5d3149170ce044a029c3"
+    "win32": "52aff6e7e5d712da47754f1a3ba5d0be231b1f6659ec7d019150d313a126d0e1"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
     "AGENT_INIT_PROMPT.md": "a6b66842b3d97b1ba8eb2f496c334e3c5afe9e300d0a77e3a17a98c2c2bd2e50",
-    "CHANGELOG.md": "7c662340f8a6557dec69fb42d6871b0e7bc1cfde028142b4036a259e88ca0dfd",
+    "CHANGELOG.md": "640738cf3295fd9c634e75fdda27e6b4311c6f1c4ae9ac66f1883b3ad0481042",
     "CONTRIBUTING.md": "940e1e5d62fc8c700bc0c67d61db074038b9b9d7225c39b740d181b831036bab",
     "HOW_TO.md": "7c62c0860ce885ffa575af4951080f9d64fcef8bee89cd46872699ec993b7256",
     "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
@@ -1745,8 +1745,8 @@
   },
   "metrics": {
     "fileCount": 1732,
-    "unpackedSizeBytes": 31230498,
-    "installedSizeBytes": 31236094,
+    "unpackedSizeBytes": 31207945,
+    "installedSizeBytes": 31213541,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1852,5 +1852,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "1.4.4 simple TDD follow-ups (exact GREEN, content validation identity, expected-red output classification) and the caller-side reviewer report check add audited exec/fs/readFile uses in shipped gate code"
+  "rationale": "Shortened 1.4.4 CHANGELOG section; text only"
 }
