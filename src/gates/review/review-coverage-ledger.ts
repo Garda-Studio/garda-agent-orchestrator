@@ -838,7 +838,6 @@ function describeGenericObservation(observation: string): string | null {
     const original = String(observation || '').trim();
     const normalized = original.toLowerCase();
     if (normalized.length < 24) return 'it is shorter than 24 characters';
-    if (normalized.split(/\s+/u).length < 4) return 'it has fewer than 4 words';
     const unquoted = normalized.replace(QUOTED_OBSERVATION_SEGMENT_PATTERN, segment => segment.slice(1, -1));
     const statusWithoutReferences = removeReviewStatusReferences(original).toLowerCase();
     if (isGenericReviewStatusDeclaration(unquoted)
