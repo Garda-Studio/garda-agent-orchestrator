@@ -958,7 +958,7 @@ function validateTrustedPublishDocsContract(repoRoot: string, version: string | 
         'selected deployment branches/tags',
         'v*',
         'Trusted Publisher',
-        'Shubchynskyi',
+        'Garda-Studio',
         'publish.yml',
         'npm staged publishing approval',
         'Require two-factor authentication and disallow tokens',

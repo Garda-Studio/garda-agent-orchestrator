@@ -168,7 +168,7 @@ Before an authorized release dispatch, complete these repository and registry ch
 2. Configure the GitHub repository Environment `npm-release` for release tags. Use selected deployment branches/tags so only tags matching `v*` can deploy to this environment. GitHub required reviewers are optional for the solo-maintainer flow and must not be treated as the release approval control when no second reviewer exists.
 3. On npmjs.com, open the `garda-agent-orchestrator` package settings and configure Trusted Publisher:
    - Publisher: GitHub Actions.
-   - Organization or user: `Shubchynskyi`.
+   - Organization or user: `Garda-Studio`.
    - Repository: `garda-agent-orchestrator`.
    - Workflow filename: `publish.yml`.
    - Environment name: `npm-release`.
@@ -186,7 +186,7 @@ supply these dispatch inputs:
 
 | Input | Value |
 | --- | --- |
-| `repository` | Exact current repository, `Shubchynskyi/garda-agent-orchestrator` |
+| `repository` | Exact current repository, `Garda-Studio/garda-agent-orchestrator` |
 | `commit` | Full lowercase 40-character SHA matching that tag and the run SHA |
 | `authorization` | `I authorize this selected run` |
 | `job` | `validate` by default; `stage-publish` only with staging authorization |
