@@ -1053,6 +1053,8 @@ describe('next-step test-first expected-red routing', () => {
         assert.deepEqual(violations(), [], 'The passed review resolutions hold before the stash.');
         const inode = () => fs.statSync(path.join(fixture.repoRoot, TEST_PATH), { bigint: true }).ino;
         const inodeBefore = inode();
+        // Keep the old inode alive so the re-created file cannot reuse its number (Linux reuses a freed inode at once).
+        fs.linkSync(path.join(fixture.repoRoot, TEST_PATH), path.join(fixture.repoRoot, '.git', 'old-test-inode'));
         // A host core.autocrlf would rewrite the popped bytes; this stash must restore exactly the same bytes.
         execFileSync('git', ['config', 'core.autocrlf', 'false'], { cwd: fixture.repoRoot, stdio: 'ignore' });
         execFileSync('git', ['stash', 'push', '--', TEST_PATH], { cwd: fixture.repoRoot, stdio: 'ignore' });
