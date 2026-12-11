@@ -1019,7 +1019,7 @@ test('formatVerifyResult shows PASS when all checks pass', () => {
 });
 
 /* ------------------------------------------------------------------ */
-/*  formatVerifyResultCompact (T-019)                                 */
+/*  formatVerifyResultCompact                                         */
 /* ------------------------------------------------------------------ */
 
 test('formatVerifyResultCompact emits single line on success', () => {

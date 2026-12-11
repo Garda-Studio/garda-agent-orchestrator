@@ -873,7 +873,7 @@ describe('gates/next-step decomposed parent routing', () => {
         assert.ok(firstResult.reason.includes('transitioned completed parent task(s) to DONE: T-603'));
         assert.equal(secondResult.status, 'BLOCKED');
         assert.equal(secondResult.next_gate, 'decomposed-parent-obligations');
-        // T-403: no agent command can progress this parent: only the operator's read-only reopen preview is offered.
+        // No agent command can progress this parent: only the operator's read-only reopen preview is offered.
         assert.deepEqual(secondResult.commands.map(entry => entry.label), [SAFE_EXIT_LABEL]);
         assert.match(secondResult.reason, /Current parent decomposition reference is missing or invalid/);
         assert.doesNotMatch(secondResult.reason, /Treat this task as terminal/);

@@ -317,7 +317,7 @@ describe('gates/task-audit-summary structured review findings', () => {
     });
 
     it('F-task with an untouched closure policy points its LOW finding to TASK.md and omits the all-zero policy line', () => {
-        // Field case OnlineSample T-012-1-F1: a LOW passed under review_finding_policy.findings.low and was listed in
+        // Field case: a LOW passed under review_finding_policy.findings.low and was listed in
         // TASK.md "Open LOW review findings", but the report said "Follow-ups: none" and printed an all-zero policy line.
         const taskId = 'T-AUDIT-CLOSURE-DEFAULT-F1';
         const fixture = seedFollowUpClosurePolicyReview(taskId, { skip_low_findings: true, forbid_child_tasks: false });

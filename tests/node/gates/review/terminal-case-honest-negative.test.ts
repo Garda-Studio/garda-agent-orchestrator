@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { createWalkTemplate, walkTask } from '../../synthetic/engine/navigator-walk';
 import { unresolvedCaseWithBlockingFindingScenario } from '../../synthetic/engine/walk-unresolved-case-field-scenario';
 
-test('an UNRESOLVED terminal case with the reviewer\'s own blocking finding records as FAIL and goes to remediation (OnlineSample T-032 control)',
+test('an UNRESOLVED terminal case with the reviewer\'s own blocking finding records as FAIL and goes to remediation',
     { timeout: 1_800_000, concurrency: false }, async () => {
         const template = await createWalkTemplate(path.resolve('.'));
         try {

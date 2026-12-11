@@ -45,7 +45,7 @@ function fieldDecision(repoRoot: string, extra: Partial<Parameters<typeof runRec
     });
 }
 
-describe('cli/gates record-strict-decomposition-decision against the task plan (field T-212)', () => {
+describe('cli/gates record-strict-decomposition-decision against the task plan', () => {
     it('refuses the field single-cycle decision that ignores the planned sub-cards and routes to the split', () => {
         withFieldRepo((repoRoot) => {
             assert.throws(() => fieldDecision(repoRoot), (error: Error) => {
@@ -130,7 +130,7 @@ describe('cli/gates record-strict-decomposition-decision against the task plan (
 
     it('reads the baseline from the preflight next-step navigates with', () => {
         withFieldRepo((repoRoot) => {
-            // Field round 2: an alternate preflight with nine files must not pass an estimate the default path would allow.
+            // Field case: an alternate preflight with nine files must not pass an estimate the default path would allow.
             const alternate = path.join(repoRoot, 'alt', 'T-212-preflight.json');
             fs.mkdirSync(path.dirname(alternate), { recursive: true });
             fs.writeFileSync(alternate, JSON.stringify({ task_id: TASK_ID, changed_files: Array.from({ length: 9 }, (_v, i) => `src/f${i}.ts`) }));
@@ -143,7 +143,7 @@ describe('cli/gates record-strict-decomposition-decision against the task plan (
 
     it('treats an unreadable preflight as missing, the same way next-step does', () => {
         withFieldRepo((repoRoot) => {
-            // Field round 3: a truncated alternate preflight made the command next-step offered throw, every time.
+            // Field case: a truncated alternate preflight made the command next-step offered throw, every time.
             const alternate = path.join(repoRoot, 'alt', 'T-212-preflight.json');
             fs.mkdirSync(path.dirname(alternate), { recursive: true });
             fs.writeFileSync(alternate, '{"task_id": "T-212", "changed_files": ["src/a.ts"');

@@ -102,7 +102,7 @@ export function fieldCase(id: typeof FIELD_CASE_IDS[number], modules: 1 | 2 = 2)
     const base = fieldSpringScenario(id, modules);
     const legacyProducer = id === 'field-onlinesample-op035-follow-up-attribution';
     if (id === 'field-onlinesample-op035-follow-up-attribution') {
-        // OP-035: old native Maven parsing authenticates exception/time tokens as refs.
+        // Old native Maven parsing authenticates exception/time tokens as refs.
         // Fake only the toolchain output, before its own output digest is recorded.
         const runner = base.fixture!.files['.stand/runner.cjs'];
         const broad = "else if (broad) output = 'worker 7f3a: repository audit\\n3 checks broke in an unrelated resource boundary';";
@@ -314,7 +314,7 @@ function onlineSampleCaseSourceScenario(): WalkScenario {
                 assert.equal(result.commands.length, 0);
                 stage = 2;
             } else if (stage === 3) {
-                // Sample T-007-4: the selected case runs before the checklist that depends on it, so the checklist is recorded once.
+                // Field case: the selected case runs before the checklist that depends on it, so the checklist is recorded once.
                 assert.equal(result.next_gate, 'run-intermediate-command', result.reason);
                 assert.equal(result.commands.length, 0);
                 assert.ok(result.reason.includes(source + '#' + method), result.reason);

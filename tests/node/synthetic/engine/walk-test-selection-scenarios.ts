@@ -24,10 +24,10 @@ const MODULE_COMMAND = `backend/mvnw${process.platform === 'win32' ? '.cmd' : ''
 /**
  * Field cases of the 1.4.4 false out-of-scope follow-ups. Before the materialize step creates a follow-up row for a
  * failure the task narrowed away from, it reruns the recorded command once: a pass needs no row, anything else is a row.
- * - stale (ExampleApp T-016): the run was refused before execution, so nothing is recorded and nothing reruns.
- * - own (OnlineSample T-029-F1): the task's own command failed, the agent narrowed and fixed it, the rerun passes.
+ * - stale: the run was refused before execution, so nothing is recorded and nothing reruns.
+ * - own: the task's own command failed, the agent narrowed and fixed it, the rerun passes.
  * - outside: a genuine unrelated failure fails again on the rerun and becomes exactly one follow-up row.
- * - superset (Opus H1): the own command failed, a second test changed, the superset is selected; no dead end.
+ * - superset: the own command failed, a second test changed, the superset is selected; no dead end.
  * - flaky: an unrelated test fails once and passes on the rerun; no row, and the reports say so.
  * - docs-only: the genuine outside failure after the code change was reverted, so only documentation remains in scope;
  *   the task still reaches DONE with one row and the materialize step runs once.
@@ -49,12 +49,12 @@ export function fieldTaskTestFailureScenario(kind: 'stale' | 'own' | 'outside' |
     return {
         id: `field-r144-test-failure-${kind}`,
         disturbanceReason: {
-            stale: 'ExampleApp T-016: a stale test selection is refused before execution and creates no follow-up.',
-            own: 'OnlineSample T-029-F1: the task’s own command fails, the agent narrows and fixes it, and the rerun passes.',
+            stale: 'A stale test selection is refused before execution and creates no follow-up.',
+            own: 'The task’s own command fails, the agent narrows and fixes it, and the rerun passes.',
             outside: 'A genuine unrelated test failure fails again on the rerun and becomes one follow-up.',
-            superset: 'Opus H1: the own command fails, a second test changes, and the superset selection must not dead-end.',
+            superset: 'The own command fails, a second test changes, and the superset selection must not dead-end.',
             flaky: 'An unrelated test fails once and passes on the rerun, so no follow-up is created.',
-            'docs-only': 'Opus HIGH-1 A: the code change is reverted after narrowing, so only documentation remains in scope.'
+            'docs-only': 'The code change is reverted after narrowing, so only documentation remains in scope.'
         }[kind],
         fixture: { ...NODE_WALK_FIXTURE, projectTestCommand: project },
         get selectionTargets() { return kind === 'superset' && failureSeen ? [target, added] : [target]; },
@@ -82,7 +82,7 @@ export function fieldTaskTestFailureScenario(kind: 'stale' | 'own' | 'outside' |
             assert.equal(runGit(root, ['commit', '-qm', 'Seed a test outside the task scope']).status, 0);
         },
         execute: async (root, step) => {
-            // ExampleApp: the selected target changes after selection, before the run starts.
+            // Field case: the selected target changes after selection, before the run starts.
             if (kind === 'stale' && !failureSeen && step.gate === 'full-suite-validation') {
                 fs.appendFileSync(path.join(root, target), '// Target edited after selection.\n');
             }
@@ -414,7 +414,7 @@ export function recordedFailureRecheckScenario(): WalkScenario {
         expectedDoneGuidance: undefined,
         expectedReviews: { test: 1 },
         expectedModes: ['test:FULL'],
-        // OnlineSample selected the parent's tests literally too, so the child recheck has no symbolic mapping to carry.
+        // The field project selected the parent's tests literally too, so the child recheck has no symbolic mapping to carry.
         execute: async (root, step) => executeLegacyLiteralSelection(root, step),
         get testSelectionCommand() { return currentTask === child || !narrowed ? command : 'node --test tests/app.test.ts'; },
         setup: root => {

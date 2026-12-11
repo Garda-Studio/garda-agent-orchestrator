@@ -100,7 +100,7 @@ function readTemplateOptionalQualityCheckRuleIds(repoRoot: string): string[] {
 
 
 function seedHistoricalCommands(repoRoot: string, liveRuleDir: string, compileCommand?: string): void {
-    let content = fs.readFileSync(path.join(repoRoot, 'tests/node/fixtures/online-sample-installed-rules/40-commands.md'), 'utf8');
+    let content = fs.readFileSync(path.join(repoRoot, 'tests/node/fixtures/legacy-installed-rules/40-commands.md'), 'utf8');
     if (compileCommand) content = content.replace(
         /(^### Compile Gate \(Mandatory\)[\s\S]*?\x60\x60\x60[^\r\n]*\r?\n)[\s\S]*?(\r?\n\x60\x60\x60)/mu,
         (_raw, head: string, tail: string) => head + compileCommand + tail

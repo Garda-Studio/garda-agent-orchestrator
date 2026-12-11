@@ -158,7 +158,7 @@ test('Next does not prescribe a native focused command for an unclassified decla
     assert.doesNotMatch(instruction, /--command-source targeted-test/u);
 });
 
-test('the reopen preview alone keeps the route instruction (T-403 safe exit)', () => {
+test('the reopen preview alone keeps the route instruction', () => {
     const reason = 'Error: Task/validation contract conflict: docs-only rules suppress both lanes. Ask the operator to resolve the task scope.';
     const exit = applyNextStepSafeExit({ taskId: 'T-9', navigatorCommand: base.navigator_command, status: 'BLOCKED',
         nextGate: 'project-validation-evidence', reason, commands: [] as Array<{ label: string; command: string }>, decision: 'operator' as const });

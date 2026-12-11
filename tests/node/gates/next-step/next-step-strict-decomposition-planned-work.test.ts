@@ -20,7 +20,7 @@ function requirement(notes: string, plannedFiles: string[] = [], preflight: Reco
     });
 }
 
-describe('gates/next-step strict decomposition decision before implementation (field sample T-014-2, T-212)', () => {
+describe('gates/next-step strict decomposition decision before implementation', () => {
     it('asks for the decision at the first preflight when the notes plan sub-cards or cap the files', () => {
         const subCards = requirement('Card approved; run its sub-cards in order, one task each.');
         assert.equal(subCards.required, true);

@@ -20,7 +20,7 @@ function fixture(autocrlf: string, attributes = '') {
 }
 
 for (const [autocrlf, attributes] of [['true', ''], ['input', ''], ['false', '*.txt text eol=lf\n'], ['false', '*.txt text eol=crlf\n']])
-    test(`T-404 accepts Git EOL conversion autocrlf=${autocrlf} attributes=${attributes.trim() || 'unspecified'}`, () => {
+    test(`accepts Git EOL conversion autocrlf=${autocrlf} attributes=${attributes.trim() || 'unspecified'}`, () => {
         const f = fixture(autocrlf, attributes);
         try {
             f.write('one\r\ntwo\r\n'); runGit(f.root, ['add', 'input.txt']);
@@ -34,7 +34,7 @@ for (const [autocrlf, attributes] of [['true', ''], ['input', ''], ['false', '*.
 for (const [autocrlf, attributes, bytes] of [
     ['false', '', 'one\r\ntwo\r\n'], ['true', '*.txt -text\n', 'one\r\ntwo\r\n'],
     ['true', '', 'one\0\r\ntwo\r\n'], ['true', '', 'one\rbare\r\ntwo\r\n']
-]) test(`T-404 keeps exact bytes when Git does not convert ${autocrlf}/${attributes.trim()}/${JSON.stringify(bytes)}`, () => {
+]) test(`keeps exact bytes when Git does not convert ${autocrlf}/${attributes.trim()}/${JSON.stringify(bytes)}`, () => {
     const f = fixture(autocrlf, attributes);
     try {
         f.write(bytes); runGit(f.root, ['add', 'input.txt']);
@@ -44,7 +44,7 @@ for (const [autocrlf, attributes, bytes] of [
     } finally { f.clean(); }
 });
 
-test('T-404 staged evidence never runs configured clean, smudge or textconv commands', () => {
+test('staged evidence never runs configured clean, smudge or textconv commands', () => {
     const f = fixture('true');
     try {
         f.write('one\r\ntwo\r\n'); runGit(f.root, ['add', 'input.txt']);
@@ -64,7 +64,7 @@ function stageTextFiles(root: string, count: number): string[] {
     return files;
 }
 
-test('T-404 batches staged EOL metadata and reads autocrlf once per snapshot', (context) => {
+test('batches staged EOL metadata and reads autocrlf once per snapshot', (context) => {
     const f = fixture('true');
     try {
         const files = stageTextFiles(f.root, 12);
@@ -95,7 +95,7 @@ test('T-404 batches staged EOL metadata and reads autocrlf once per snapshot', (
     } finally { f.clean(); }
 });
 
-test('T-404 staged EOL metadata uses bounded path batches for large scopes', (context) => {
+test('staged EOL metadata uses bounded path batches for large scopes', (context) => {
     const f = fixture('true');
     try {
         const files = stageTextFiles(f.root, 100);
@@ -114,7 +114,7 @@ test('T-404 staged EOL metadata uses bounded path batches for large scopes', (co
 });
 
 for (const corruption of ['missing', 'duplicate', 'foreign'])
-    test(`T-404 staged EOL metadata rejects ${corruption} records`, (context) => {
+    test(`staged EOL metadata rejects ${corruption} records`, (context) => {
         const f = fixture('true');
         try {
             const files = stageTextFiles(f.root, 2);

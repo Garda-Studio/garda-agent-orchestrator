@@ -117,7 +117,7 @@ for (const findings of [[], [finding]]) test('single and merged verdicts, findin
     for (const gate of ['compile-gate', 'completion-gate', 'required-reviews-check'])
         assert.ok(raw.coverage.gates.find(item => item.id === 'gate:' + gate)!.steps > 0);
     assert.equal(merged.speed.step_timing, 'INCONCLUSIVE');
-    // T-486: raw shards are not copied into the verdict again; walk.log points at each shard's own artifact input.
+    // Raw shards are not copied into the verdict again; walk.log points at each shard's own artifact input.
     assert.equal(fs.existsSync(path.join(root, 'merged/shards')), false);
     assert.match(fs.readFileSync(path.join(root, 'merged/walk.log'), 'utf8'), /^Raw shard evidence: shard 1 artifact input shard-1\/walk[.]log$/mu);
     assert.equal(buildStandSummary({ ...input, shard: { index: 1, total: 2 } }).verdict, 'PARTIAL');
@@ -199,7 +199,7 @@ test('sweep merge independently reconstructs variants and requires the family co
     sealReferenceShard(directory, common, { index: owner, total: 2 }, { ...input, checks: owner === 1 ? checks : checks.filter(check => check.id === 'walk') });
     assert.throws(() => mergeReferenceShards(path.join(root, 'inputs'), path.join(root, 'tampered'), source), /checkpoint family/u);
 }));
-test('worker job copies excluded from the shard upload are not needed to merge (T-486)', () => temporary(root => {
+test('worker job copies excluded from the shard upload are not needed to merge', () => temporary(root => {
     for (const index of [1, 2]) {
         for (const job of ['walk/full-job-0', 'walk/ordinary-job-1', 'baselines-job-2']) {
             fs.mkdirSync(path.join(root, 'inputs', 'shard-' + index, job), { recursive: true });

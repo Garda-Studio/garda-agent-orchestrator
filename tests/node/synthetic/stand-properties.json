@@ -171,19 +171,19 @@
       ],
       "file": "tests/node/synthetic/synthetic-field-lifecycle.test.ts",
       "tests": [
-        "field R3-1-A: a previous release with a large operator block under Skill Packs updates through the ",
-        "field R3-1-B: an unedited previous release migrates with a backup and passes VERIFY",
-        "field C2-1: an outdated marked selector is refreshed from the template and outside operator text is kept",
-        "field C2-6: a marked file without the selector and with an edited Skill Packs section keeps well-formed markers",
-        "field F1: every workspace-snapshot cache hit equals a fresh snapshot after each build-output configuration change"
+        "field: a previous release with a large operator block under Skill Packs updates through the ",
+        "field: an unedited previous release migrates with a backup and passes VERIFY",
+        "field: an outdated marked selector is refreshed from the template and outside operator text is kept",
+        "field: a marked file without the selector and with an edited Skill Packs section keeps well-formed markers",
+        "field: every workspace-snapshot cache hit equals a fresh snapshot after each build-output configuration change"
       ],
       "cases": [
-        "field R3-1-A: a previous release with a large operator block under Skill Packs updates through the candidate launcher",
-        "field R3-1-A: a previous release with a large operator block under Skill Packs updates through the installed launcher",
-        "field R3-1-B: an unedited previous release migrates with a backup and passes VERIFY",
-        "field C2-1: an outdated marked selector is refreshed from the template and outside operator text is kept",
-        "field C2-6: a marked file without the selector and with an edited Skill Packs section keeps well-formed markers",
-        "field F1: every workspace-snapshot cache hit equals a fresh snapshot after each build-output configuration change"
+        "field: a previous release with a large operator block under Skill Packs updates through the candidate launcher",
+        "field: a previous release with a large operator block under Skill Packs updates through the installed launcher",
+        "field: an unedited previous release migrates with a backup and passes VERIFY",
+        "field: an outdated marked selector is refreshed from the template and outside operator text is kept",
+        "field: a marked file without the selector and with an edited Skill Packs section keeps well-formed markers",
+        "field: every workspace-snapshot cache hit equals a fresh snapshot after each build-output configuration change"
       ]
     },
     {
@@ -3777,7 +3777,7 @@
     },
     {
       "unproved": "real agent decisions, clean-context behavior or semantic review quality",
-      "external": "T-406/T-408 and real-project acceptance with real agents"
+      "external": "release acceptance runs and real-project acceptance with real agents"
     },
     {
       "unproved": "quiet-machine step timing when timing is NOT_REQUESTED, INCONCLUSIVE or UNBASELINED",

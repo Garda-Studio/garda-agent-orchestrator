@@ -59,7 +59,7 @@ test('summary retains traceability failures, actual execution evidence and hones
         timingRequested: false, traceability: rows, traceProblems: ['Unmapped registry gate: injected'], limits: manifest.limits });
     assert.equal(summary.verdict, 'FAIL');
     const markdown = renderStandSummary(summary);
-    for (const expected of ['Property traceability', 'injected', 'three OS', 'T-406/T-408', 'real-project acceptance']) assert.ok(markdown.includes(expected), expected);
+    for (const expected of ['Property traceability', 'injected', 'three OS', 'release acceptance runs', 'real-project acceptance']) assert.ok(markdown.includes(expected), expected);
     const checks = manifest.checks.filter(check => check.tests?.length && check.levels.includes('short'));
     const observed = propertyTrace(manifest, { level: 'short', final: true, partial: false, timingRequested: false,
         checks: checks.map(check => ({ id: check.run, status: 'PASS', log: 'fake.log', executed_tests: ['different test'] })) });

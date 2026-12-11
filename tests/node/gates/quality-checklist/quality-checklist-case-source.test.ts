@@ -126,7 +126,7 @@ async function assertStructuralAndObserved(f: ReturnType<typeof fixture>, comman
         observed?.execution_diagnostics.join('\n'));
 }
 
-test('OP-050 Maven-shaped selector refuses unrelated test and production sources and accepts an inherited case', async t => {
+test('Maven-shaped selector refuses unrelated test and production sources and accepts an inherited case', async t => {
     const base = 'backend/application/src/test/java/example/BasePermissionTest.java';
     const child = 'backend/application/src/test/java/example/CatalogPermissionIntegrationTest.java';
     const other = 'backend/application/src/test/java/example/ProductPublicationPostgresIntegrationTest.java';
@@ -146,7 +146,7 @@ test('OP-050 Maven-shaped selector refuses unrelated test and production sources
         base, caseId, selector, [other, production, child]);
 });
 
-test('OP-050 pytest node ID refuses the wrong file and accepts the cited case', async t => {
+test('pytest node ID refuses the wrong file and accepts the cited case', async t => {
     const selected = 'tests/test_permissions.py', source = 'tests/base_permissions.py', wrong = 'tests/test_products.py';
     const caseId = 'test_denied', selector = selected + '::TestPermission::' + caseId;
     const runner = runnerFixture('pytest', selector);
@@ -162,7 +162,7 @@ test('OP-050 pytest node ID refuses the wrong file and accepts the cited case', 
         source, caseId, selector, [wrong, selected]);
 });
 
-test('OP-050 Go selector refuses a nonmatching identifier and accepts the focused case', async t => {
+test('Go selector refuses a nonmatching identifier and accepts the focused case', async t => {
     const source = 'policy/auth_test.go', wrong = 'policy/categories.go', caseId = 'TestDenied';
     const runner = runnerFixture('go', '-run=' + caseId);
     const f = fixture(t, { ...runner.files, 'go.mod': 'module example.com/permissions\n\ngo 1.20\n',
@@ -175,7 +175,7 @@ test('OP-050 Go selector refuses a nonmatching identifier and accepts the focuse
         source, caseId, caseId, [wrong]);
 });
 
-test('OP-050 pytest accepts a source identifier with the full parametrized selector', async t => {
+test('pytest accepts a source identifier with the full parametrized selector', async t => {
     const source = 'tests/test_price.py', wrong = 'tests/test_discount.py';
     const caseId = 'test_price', selector = source + '::test_price[zero]';
     const runner = runnerFixture('pytest', selector);
@@ -193,7 +193,7 @@ test('OP-050 pytest accepts a source identifier with the full parametrized selec
     await assertStructuralAndObserved(f, command, source, caseId, selector, [wrong]);
 });
 
-test('OP-050 UTF-16 C# sources bind in both capture paths with the original byte hash', async t => {
+test('UTF-16 C# sources bind in both capture paths with the original byte hash', async t => {
     const stub = 'tools/check.cjs', little = 'tests/Price.LittleEndian.cs', big = 'tests/Price.BigEndian.cs';
     const wrong = 'tests/OtherPrices.cs';
     const caseId = 'Denied', selector = 'PriceTests.Denied';
@@ -216,7 +216,7 @@ test('OP-050 UTF-16 C# sources bind in both capture paths with the original byte
     }
 });
 
-test('OP-050 nested Node test using a shared assertion helper is structurally bound and observed', async t => {
+test('nested Node test using a shared assertion helper is structurally bound and observed', async t => {
     const source = 'tests/catalog-permission.test.cjs', wrong = 'tests/product-publication.test.cjs';
     const caseId = 'rejects an expired token';
     const f = fixture(t, {
@@ -234,7 +234,7 @@ test('OP-050 nested Node test using a shared assertion helper is structurally bo
     }
 });
 
-test('OP-050 rejects lone surrogates and blank case IDs with the two-field correction', async t => {
+test('rejects lone surrogates and blank case IDs with the two-field correction', async t => {
     const source = 'tests/permissions.cjs', selector = 'permissions';
     const f = fixture(t, { [source]: 'function 𐐀() {}\n' }, source);
     for (const caseId of ['\ud801', '\udc00', '', ' \t ']) {
@@ -249,7 +249,7 @@ test('OP-050 rejects lone surrogates and blank case IDs with the two-field corre
     }
 });
 
-test('OP-050 resubmits a base-accepted pending checklist after an installed task upgrades', async t => {
+test('resubmits a base-accepted pending checklist after an installed task upgrades', async t => {
     const source = 'tests/permissions.cjs', wrong = 'tests/products.cjs';
     const caseId = 'rejectsUnauthorized', selector = 'Suite.rejectsUnauthorized[no grant]';
     const f = fixture(t, { [source]: 'function rejectsUnauthorized() {}\n', [wrong]: '// Product checks\n' }, source);
@@ -257,7 +257,7 @@ test('OP-050 resubmits a base-accepted pending checklist after an installed task
     fs.writeFileSync(f.answersPath, JSON.stringify(wrongAnswers));
     const boundarySources = require('../../../../src/core/trust-boundary-source-evidence') as
         typeof import('../../../../src/core/trust-boundary-source-evidence');
-    // Before OP-050, the gate bound each exact file identity without requiring the case token.
+    // Earlier releases bound each exact file identity without requiring the case token.
     // Publish through the real gate so the legacy-shaped artifact and timeline entry agree.
     const legacyRead = t.mock.method(boundarySources, 'readBoundarySourceEvidence',
         (options: Parameters<typeof boundarySources.readBoundarySourceEvidence>[0]) => {
@@ -313,7 +313,7 @@ test('a selected case without a current focused run runs before the quality chec
     const f = fixture(t, { [source]: 'function rejectsUnauthorized() {}\n' }, source);
     const navigation = () => resolveNextStep({ repoRoot: f.repoRoot, taskId: f.taskId });
     fs.writeFileSync(f.answersPath, JSON.stringify(f.selectAnswers(source, caseId)));
-    // Field order before (sample T-007-4): checklist recorded PENDING, focused run, checklist recorded again.
+    // Field order before: checklist recorded PENDING, focused run, checklist recorded again.
     const first = navigation();
     assert.equal(first.next_gate, 'run-intermediate-command', first.reason);
     assert.equal(first.commands.length, 0, 'The agent declares the actual focused project command.');

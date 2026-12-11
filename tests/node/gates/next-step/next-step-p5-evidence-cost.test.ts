@@ -7,7 +7,7 @@ import { withTaskTimelineReadSnapshot } from '../../../../src/gate-runtime/task-
 import { readCompleteReviewTimelineEvidence } from '../../../../src/gates/next-step/next-step-review-evidence';
 import { TASK_ID, appendEvent, eventsRoot, makeTempRepo } from './next-step-review-cycle-fixtures';
 
-test('P5 T-451-3 current compile witness costs no more with 16 closed compiles than with 2 (RED on base)', t => {
+test('current compile witness costs no more with 16 closed compiles than with 2 (RED on base)', t => {
     const samples: { cycles: number; candidates: number }[] = [];
     for (const cycles of [2, 16]) {
         const repoRoot = makeTempRepo();

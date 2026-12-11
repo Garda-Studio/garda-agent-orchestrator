@@ -522,7 +522,7 @@ test('native commit accepts a rename whose source and destination are both audit
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('OP-066: native commit accepts a git mv source recorded as the audited preflight previous_path of an accepted destination', async (t) => {
+test('native commit accepts a git mv source recorded as the audited preflight previous_path of an accepted destination', async (t) => {
     const root = fixture();
     try {
         runGit(root, ['reset', '--', 'accepted.txt']);
@@ -568,7 +568,7 @@ test('OP-066: native commit accepts a git mv source recorded as the audited pref
     } finally { t.mock.restoreAll(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('OP-066: native commit rejects a rename source recorded only by a non-staged (worktree) rename record', async (t) => {
+test('native commit rejects a rename source recorded only by a non-staged (worktree) rename record', async (t) => {
     const root = fixture();
     try {
         runGit(root, ['reset', '--', 'accepted.txt']);

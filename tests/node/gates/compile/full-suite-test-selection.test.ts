@@ -34,7 +34,7 @@ describe('current task test selection', () => {
         }
         assert.deepEqual(getFullSuiteTestSelectionViolations(root, 'mvn verify -DskipTests=false', []), []);
     });
-    it('rejects the OnlineSample previous-task selector instead of accepting its green exit', t => {
+    it('rejects the field previous-task selector instead of accepting its green exit', t => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-test-selection-'));
         t.after(() => fs.rmSync(root, { recursive: true, force: true }));
         const files = ['backend/partners-module/src/test/java/com/example/PartnerCustomerCrmServiceTest.java',

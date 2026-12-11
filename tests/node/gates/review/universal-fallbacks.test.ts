@@ -206,7 +206,7 @@ test('generic RED without a reporter retains two targets, then requires the same
 });
 
 test('RED class cases and checklist method cases on one command both hold across alternating GREEN runs', async t => {
-    // OnlineSample T-033: the same class command ran the RED/GREEN class case and, separately, the checklist methods.
+    // Field case: the same class command ran the RED/GREEN class case and, separately, the checklist methods.
     const f = fixture(true); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
     const claims = (caseId: string) => TARGETS.map(source => ({ source, case_id: caseId, selector: source }));
     const run = async (caseId: string, expectFailure = false) => {
@@ -246,7 +246,7 @@ test('checklist cases bind opaque executions without a TAP report', async t => {
 
 test('a test added beside the fix needs no RED of its own: RED and GREEN of the recorded command complete TDD', async t => {
     // Simple TDD contract (1.4.4): RED is required only for the tests the RED run bound. A test or data file added later
-    // with the fix is verified by the ordinary test review and the task test, not by another RED (OnlineSample T-012-1).
+    // with the fix is verified by the ordinary test review and the task test, not by another RED.
     const f = fixture(true); t.after(() => fs.rmSync(f.repoRoot, { recursive: true, force: true }));
     const red = await f.run(true); assert.equal(red.exitCode, 0, red.outputLines.join('\n'));
     const extra = 'probes/added.test.cjs';

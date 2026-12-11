@@ -191,7 +191,7 @@ test('lost startup and corrupt preflight rebuild startup evidence before classif
     } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
 });
 
-// Operator decision 2026-11-04: lost or corrupt startup evidence binds no review. Before preflight Garda repeats the
+// Lost or corrupt startup evidence binds no review. Before preflight Garda repeats the
 // startup checks through the real gates (new evidence, new authenticated events) instead of asking for task-reset.
 test('real CLI rebuilds lost or corrupt handshake evidence before preflight through the startup gates', { timeout: 300_000 }, () => {
     for (const smokeFirst of [false, true]) {

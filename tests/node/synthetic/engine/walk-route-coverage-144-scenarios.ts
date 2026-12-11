@@ -196,7 +196,7 @@ async function reclassifyUnchangedScope(steps: readonly WalkStep[], step: WalkSt
     step.output = [step.output, refresh.output].filter(Boolean).join('\n');
 }
 
-/** T-473 baseline project checks also walk the full route inventory: the red declared check routes to a fix. */
+/** Baseline project checks also walk the full route inventory: the red declared check routes to a fix. */
 function baselineChecks(): WalkScenario {
     const scenario = baselineProjectCheckScenario();
     return { ...scenario, id: 'coverage-baseline-project-checks', expectedRoutes: [route('next-step-baseline-check-route.ts', 'Make the declared project check green again.')] };

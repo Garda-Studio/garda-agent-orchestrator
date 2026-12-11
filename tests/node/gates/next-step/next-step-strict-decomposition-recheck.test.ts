@@ -37,7 +37,7 @@ function route(options: {
     });
 }
 
-describe('gates/next-step strict decomposition recheck (field T-212: six estimated files, nine changed, nine failed reviews)', () => {
+describe('gates/next-step strict decomposition recheck (field case: six estimated files, nine changed, nine failed reviews)', () => {
     it('routes back to a re-decision once the changed files exceed the recorded estimate', () => {
         const result = route({ decision: { estimatedChangedFiles: 6 }, changedFiles: 9 });
         assert.equal(result?.status, 'BLOCKED');

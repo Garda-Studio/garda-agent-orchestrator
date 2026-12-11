@@ -4030,7 +4030,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.ok(!result.commands[0].command.includes('restart-review-cycle'));
     });
 
-    it('routes T-004-2-style failed-review rework to restart-review-cycle before stale preflight refresh', () => {
+    it('routes failed-review rework to restart-review-cycle before stale preflight refresh', () => {
         const repoRoot = makeTempRepo();
         seedStartedTask(repoRoot, TASK_ID);
         markTaskInProgress(repoRoot, TASK_ID);
@@ -4222,7 +4222,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.ok(!command.includes('gate required-reviews-check'), command);
     });
 
-    it('routes T-004-3-style frontend code-review remediation to restart-review-cycle', () => {
+    it('routes frontend code-review remediation to restart-review-cycle', () => {
         const repoRoot = makeTempRepo();
         const frontendPath = path.join(repoRoot, 'frontend', 'src', 'App.tsx');
         fs.mkdirSync(path.dirname(frontendPath), { recursive: true });
@@ -4252,7 +4252,7 @@ describe('gates/next-step', { concurrency: 2 }, () => {
         assert.ok(!result.commands[0].command.includes('gate classify-change'));
     });
 
-    it('routes T-004-3-style db migration remediation to restart-review-cycle', () => {
+    it('routes db migration remediation to restart-review-cycle', () => {
         const repoRoot = makeTempRepo();
         const migrationPath = path.join(repoRoot, 'db', 'migrations', '001-init.sql');
         fs.mkdirSync(path.dirname(migrationPath), { recursive: true });

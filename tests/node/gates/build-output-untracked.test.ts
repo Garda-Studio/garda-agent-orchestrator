@@ -9,7 +9,7 @@ import { buildScopedDiff } from '../../../src/gates/preflight/build-scoped-diff'
 import { buildGitDiffSummary } from '../../../src/gates/review-context/review-context-diff';
 import { assertReviewTreeStateFresh, buildReviewTreeState } from '../../../src/gates/review/review-tree-state';
 
-test('T-404 build output does not alter scope fingerprints, scoped diff, review diff or tree', () => {
+test('build output does not alter scope fingerprints, scoped diff, review diff or tree', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-output-scope-'));
     const control = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-output-control-'));
     const write = (file: string, text: string) => {
@@ -49,7 +49,7 @@ test('T-404 build output does not alter scope fingerprints, scoped diff, review 
 });
 
 for (const operation of ['deletion', 'rename'] as const) {
-    test(`T-404 preserves committed build-directory ${operation} across checkpoint review consumers`, async t => {
+    test(`preserves committed build-directory ${operation} across checkpoint review consumers`, async t => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-output-checkpoint-'));
         const control = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-output-checkpoint-control-'));
         try {
@@ -101,7 +101,7 @@ for (const operation of ['deletion', 'rename'] as const) {
 }
 
 for (const policy of [[], ['^generated/']]) {
-    test(`T-404 nested project scoped diff uses its own ${policy.length ? 'custom' : 'empty'} build policy`, () => {
+    test(`nested project scoped diff uses its own ${policy.length ? 'custom' : 'empty'} build policy`, () => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-output-nested-'));
         const project = path.join(root, 'project'), control = path.join(root, 'control');
         const write = (file: string, text: string) => {
@@ -139,7 +139,7 @@ for (const policy of [[], ['^generated/']]) {
 }
 
 for (const operation of ['deletion', 'rename'] as const) {
-    test(`T-404 nested project preserves staged build-directory ${operation} endpoints`, () => {
+    test(`nested project preserves staged build-directory ${operation} endpoints`, () => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-output-nested-staged-'));
         const project = path.join(root, 'project'), control = path.join(root, 'control');
         try {
@@ -170,7 +170,7 @@ for (const operation of ['deletion', 'rename'] as const) {
     });
 }
 
-test('T-404 excluded-only scope never expands to unrelated tracked or untracked changes', () => {
+test('excluded-only scope never expands to unrelated tracked or untracked changes', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-output-empty-'));
     const control = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-output-empty-control-'));
     try {

@@ -113,7 +113,7 @@ export function preservedDeltaFieldScenario(): WalkScenario {
 }
 
 /**
- * Sample T-014-2-F1 (Garda 1.4.4): every review is measured from its own last review. A README wording fix next to a masked
+ * Field case: every review is measured from its own last review. A README wording fix next to a masked
  * secret stays a document; a review that failed earlier repeats in DELTA when another review starts the restart; the
  * periodic FULL of the review that started the restart stays its own and says so.
  */

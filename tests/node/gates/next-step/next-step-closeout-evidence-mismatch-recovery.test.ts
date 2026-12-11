@@ -122,7 +122,7 @@ function recordDocImpact(repoRoot: string, flags: { updated: boolean; notNeeded:
     appendEvent(repoRoot, TASK_ID, 'DOC_IMPACT_ASSESSED', 'PASS', docImpact);
 }
 
-/** T-437 up to its completion failure: all reviews passed, project memory UPDATED, doc-impact claims not-needed. */
+/** Up to its completion failure: all reviews passed, project memory UPDATED, doc-impact claims not-needed. */
 function seedT437CompletionFailure(violations: readonly string[] = [MISMATCH_VIOLATION]): string {
     const repoRoot = makeTempRepo();
     writeProjectMemoryWorkflowConfig(repoRoot, { enabled: true, mode: 'update' });
@@ -191,7 +191,7 @@ describe('gates/next-step closeout evidence mismatch recovery', () => {
             'the wrong doc-impact record stays in history and the corrected one follows it');
     });
 
-    it('recovers a task whose agent already reclassified the unchanged scope after the mismatch (T-437 state)', () => {
+    it('recovers a task whose agent already reclassified the unchanged scope after the mismatch', () => {
         const repoRoot = seedT437CompletionFailure();
         classify(repoRoot, '2026-11-24T23:32:06.928Z');
 

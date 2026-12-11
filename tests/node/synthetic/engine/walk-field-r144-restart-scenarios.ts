@@ -12,7 +12,7 @@ import { nativeWalkCommand } from './walk-native';
 import { LEGACY_BROAD_COMMAND, LEGACY_TASK_TARGET } from './walk-legacy-task-contract';
 import { lostCompileEvidence } from './walk-reuse-coverage-scenarios';
 
-// Sources: evidence-9114e8b711.md (R2-1/T-468) and evidence-a02fd5ae1c.md.
+// Sources: two field reports from the final 1.4.4 review.
 // C6.1.3/C6.1.4: building context cannot confer PASS authority. C6.2.1/C6.2.4:
 // unchanged criteria preserve reviews; an operator criterion repeats every mandatory lane FULL.
 const TASK = 'T-WALK';
@@ -115,7 +115,7 @@ async function runGateStep(step: WalkStep, argv: string[]): Promise<void> {
 }
 
 /**
- * R2-1/T-468: the second build of the same new code context must not accept the context that the first, refused build
+ * The second build of the same new code context must not accept the context that the first, refused build
  * only saved. Rebuilding while the reviewer launch is pending is refused as out of order, so the second build is reached
  * as in a field run: the compile report is lost after the first build, the walker recovers it as next-step names (compile-gate,
  * or a coherent restart inside a restarted cycle; a review-cycle stop is approved by the modeled operator), and next-step
@@ -130,7 +130,7 @@ export function criteriaDoubleContext(id: string, operatorIntent: boolean): Walk
         expectedGates: [...operatorIntent ? [] : ['restart-coherent-cycle'], 'build-review-context', 'required-reviews-check'],
         // The recovery cycle after the lost report repeats the first cycle's steps on the same workspace by design.
         progressBoundary: () => String(builds),
-        disturbanceReason: 'R2-1/T-468 (C6.2.4): after code PASS the operator changes ' + (operatorIntent ? 'confirmed intent' : 'the TASK.md requirement')
+        disturbanceReason: 'Field case (C6.2.4): after code PASS the operator changes ' + (operatorIntent ? 'confirmed intent' : 'the TASK.md requirement')
             + '; the new code context is built, the compile report is lost, and after the recovery next-step names the same code'
             + ' context is built again without any intervening reviewer.',
         prepare: async (root, steps, run) => {
@@ -184,7 +184,7 @@ export function criteriaDoubleContext(id: string, operatorIntent: boolean): Walk
 }
 
 /**
- * R2-1/T-468, non-criteria control: after the code PASS only the review depth changes (the agent builds the code
+ * Non-criteria control: after the code PASS only the review depth changes (the agent builds the code
  * context at depth 1 instead of the reviewed depth 2); criteria, sources and scope stay the same. A lost handshake makes
  * next-step restart the coherent cycle and rebuild the code context, then a lost compile report makes it recover the
  * restarted cycle and build the code context again; every such build runs at the changed depth. The second
@@ -218,7 +218,7 @@ export function depthDoubleContext(id: string): WalkScenario {
         expectedModes: ['code:FULL', 'test:FULL', 'code:FULL'],
         expectedGates: ['restart-coherent-cycle', 'build-review-context', 'required-reviews-check'],
         progressBoundary: () => String(builds),
-        disturbanceReason: 'R2-1/T-468 (C6.1.3/C6.1.4): after code PASS only the review depth changes; the handshake is lost and after the'
+        disturbanceReason: 'Field case (C6.1.3/C6.1.4): after code PASS only the review depth changes; the handshake is lost and after the'
             + ' coherent restart the code context is built at the new depth, then the compile report is lost and after the recovery'
             + ' next-step names the same code context is built again without any intervening reviewer.',
         execute: async (root, step) => {

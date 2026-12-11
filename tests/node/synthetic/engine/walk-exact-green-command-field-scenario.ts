@@ -41,7 +41,7 @@ async function runRed(step: WalkStep): Promise<boolean> {
 }
 
 /**
- * OnlineSample T-012-1 (`Test-first: expected-red`, seq 19 RED, seq 35-52 GREEN attempts): the RED ran
+ * Field case (`Test-first: expected-red`, seq 19 RED, seq 35-52 GREEN attempts): the RED ran
  * `mvn ... -Dtest=StubShippingProviderProfileTest test`, while every GREEN request printed `--command "<task-test-command>"`.
  * GREEN is accepted only from the RED's own command identity with its selected case, so the agent's guesses (the task's
  * `-am` full-suite command, extra classes, #method selectors, no --selected-case) passed but never counted, and it looped.

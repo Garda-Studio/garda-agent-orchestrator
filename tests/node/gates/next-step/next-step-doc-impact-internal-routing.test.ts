@@ -161,7 +161,7 @@ test('optional task-scoped memory evidence excludes another task while preservin
     } finally { removeTempRepoWithRetry(f.repoRoot); }
 });
 
-test('generated doc-impact lets the recorded project-memory status win over a project-memory path in scope (T-437)', async () => {
+test('generated doc-impact lets the recorded project-memory status win over a project-memory path in scope', async () => {
     const f = fixture(['src/app.ts', memoryFile]);
     try {
         const plan = (status: string | null) => buildDocImpactCommandPlan('node bin/garda.js', taskId, f.preflightPath,

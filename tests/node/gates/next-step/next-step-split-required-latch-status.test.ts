@@ -1120,7 +1120,7 @@ describe('gates/next-step split-required latch status', () => {
         assert.equal(result.status, 'BLOCKED');
         assert.equal(result.next_gate, 'split-required-latch');
         assert.match(result.reason, /latch evidence is invalid/i);
-        // T-403: an operator decision carries only the read-only reopen preview, never an unscoped classify.
+        // An operator decision carries only the read-only reopen preview, never an unscoped classify.
         assert.deepEqual(result.commands.map(entry => entry.label), [SAFE_EXIT_LABEL]);
         assert.ok(fs.readFileSync(path.join(repoRoot, 'TASK.md'), 'utf8').includes('| T-634 | 🟫 SPLIT_REQUIRED |'));
     });

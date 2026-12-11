@@ -17,8 +17,8 @@ import type { R144_FIELD_CASE_IDS, R144_KNOWN_GAP_IDS } from './walk-field-case-
 import { criteriaDoubleContext, depthDoubleContext, protectedRestart } from './walk-field-r144-restart-scenarios';
 
 /*
- * Permanent field cases for the defects the 1.4.4 final review found after the stand was green (reports
- * case-r144-r1..r3, review-r144-freshness, fix144-review). Each expectation is derived from the concept rules:
+ * Permanent field cases for the defects the 1.4.4 final review found after the stand was green.
+ * Each expectation is derived from the concept rules:
  * an approved lane-policy change keeps passed reviews and a criteria change reruns FULL (C6.2.4); a refusal names
  * the missing fact and an executable route, and only an authority decision is an operator handoff (C2.4); every
  * offered command must be accepted by its handler; RED is bound to the declared targets, and declared support is
@@ -86,7 +86,7 @@ async function approveOfferedAdoption(_root: string, step: WalkStep): Promise<bo
     return true;
 }
 
-/** R2-2: enabling or disabling an optional lane for an unchanged scope keeps every passed review. */
+/** Enabling or disabling an optional lane for an unchanged scope keeps every passed review. */
 function laneChange(id: typeof R144_FIELD_CASE_IDS[number], variant: 'enable' | 'disable' | 'enable-with-criteria'): WalkScenario {
     const action = variant === 'disable' ? 'disable' : 'enable';
     const modes = variant === 'disable' ? ['code:FULL', 'api:FULL', 'test:FULL']
@@ -129,7 +129,7 @@ const seedLegacyPrefix = (root: string) => {
 };
 const timelineLines = (root: string) => fs.readFileSync(path.join(root, TIMELINE), 'utf8').split('\n').filter(line => line.trim());
 
-/** R3-2: a history whose authenticated chain starts after an unsigned prefix continues through every gate. */
+/** A history whose authenticated chain starts after an unsigned prefix continues through every gate. */
 function legacyPrefixContinue(): WalkScenario {
     return { ...CLEAN, id: 'field-r144-legacy-prefix-continue', edits: EDITS, reviewerSelfCheck: true,
         disturbanceReason: 'R3-2: the task timeline keeps one unsigned event written before task-event integrity existed.',
@@ -148,7 +148,7 @@ function legacyPrefixContinue(): WalkScenario {
 }
 const isRecord = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value);
 
-/** R3-2 negative control: an unsigned prefix authenticates nothing, so a launch found only there is refused. */
+/** Negative control: an unsigned prefix authenticates nothing, so a launch found only there is refused. */
 function legacyPrefixForgedLaunch(): WalkScenario {
     let refused = '';
     return { ...CLEAN, id: 'field-r144-legacy-prefix-forged-launch', edits: EDITS, reviewerSelfCheck: true,
@@ -178,7 +178,7 @@ function legacyPrefixForgedLaunch(): WalkScenario {
         inspectResult: () => { assert.ok(refused, 'The forged-launch self-check ran and was refused'); } };
 }
 
-/** R1-1: a lane the operator adds to the task after preflight is recovered by an executable refresh. */
+/** A lane the operator adds to the task after preflight is recovered by an executable refresh. */
 function omittedRequiredLane(): WalkScenario {
     let injected = false, offered = false;
     return { ...CLEAN, id: 'field-r144-omitted-required-lane-refresh', edits: EDITS, reviewerSelfCheck: true,
@@ -196,7 +196,7 @@ function omittedRequiredLane(): WalkScenario {
         inspectResult: (_root, result) => { if (result.outcome === 'done') assert.ok(offered); } };
 }
 
-/** R1-1 (round 2): an unavailable declared lane is an operator decision; the navigator must not loop on a refresh. */
+/** An unavailable declared lane is an operator decision; the navigator must not loop on a refresh. */
 function unavailableRequiredLane(id: typeof R144_FIELD_CASE_IDS[number], selectedBeforeDisable: boolean): WalkScenario {
     let refusals = 0;
     return { ...CLEAN, id, edits: EDITS, reviewerSelfCheck: true, execute: approveOfferedAdoption, expectedFailingGates: ['load-rule-pack'],
@@ -237,7 +237,7 @@ function unavailableRequiredLane(id: typeof R144_FIELD_CASE_IDS[number], selecte
         inspectResult: (_root, result) => { if (result.outcome === 'done') assert.equal(refusals, 1, 'Exactly one operator refusal'); } };
 }
 
-/** R1-2: a changed declared fixture is covered by its target's RED result, with no standalone result of its own. */
+/** A changed declared fixture is covered by its target's RED result, with no standalone result of its own. */
 function redChangedDeclaredFixture(): WalkScenario {
     const base = stackScenario(UNKNOWN, 7, 'generic');
     const support = UNKNOWN.helpers[0];
@@ -271,7 +271,7 @@ const STORED_COMPILE_RETRY_ROUTE = (() => {
     catch { return null; }
 })();
 
-/** R1-3: after a real task-local compile failure with no project command, the route retries the stored command. */
+/** After a real task-local compile failure with no project command, the route retries the stored command. */
 function failedTaskLocalCompile(): WalkScenario {
     const base = stackScenario(UNKNOWN, 1, 'generic');
     const fixture = { ...base.fixture!, configuredCompileCommand: UNCONFIGURED_COMPILE };
@@ -328,7 +328,7 @@ export function r144FieldCase(id: typeof R144_FIELD_CASE_IDS[number]): WalkScena
     }
 }
 
-/** Known gaps (T-469 item 3): complete scenarios kept outside the registered catalog. */
+/** Known gaps: complete scenarios kept outside the registered catalog. */
 export function r144KnownGapCase(id: typeof R144_KNOWN_GAP_IDS[number]): WalkScenario {
     return id === 'field-r144-legacy-prefix-continue' ? legacyPrefixContinue() : legacyPrefixForgedLaunch();
 }

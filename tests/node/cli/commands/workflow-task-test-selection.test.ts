@@ -221,7 +221,7 @@ test('an expired selection that still covers the changed tests is offered for on
 });
 
 test('next-step offered selection progresses while the live quality baseline is older than shipped', async () => {
-    // Field case (T-437): the selector counted the automatic baseline stamp as a second requested setting.
+    // Field case: the selector counted the automatic baseline stamp as a second requested setting.
     const staleBaseline = '2026-07-21.t969';
     const f = fixture({ disableQuality: true, afterCompile: true, baselineVersion: staleBaseline });
     try {
@@ -388,7 +388,7 @@ for (const branch of ['before the run', 'after a selected test changed it'] as c
     });
 }
 
-test('a changed production path with literal route brackets does not block selecting an ordinary test (OP-051)', async () => {
+test('a changed production path with literal route brackets does not block selecting an ordinary test', async () => {
     const f = fixture({ noPlanned: true });
     try {
         const route = 'src/app/api/auth/[...nextauth]/route.js';

@@ -471,7 +471,7 @@ describe('next-step test-first expected-red routing', () => {
             && command.command.includes('opaque-checker')), JSON.stringify(blocked.commands));
         assert.match(blocked.reason, /fresh RED for the current test bytes/u);
         assert.match(blocked.reason, /with operator approval remove/u);
-        // T-403: the only task-reset text allowed is the read-only reopen preview; a real reset is never offered.
+        // The only task-reset text allowed is the read-only reopen preview; a real reset is never offered.
         assert.ok(!blocked.commands.some(command => command.label !== SAFE_EXIT_LABEL && command.command.includes('task-reset')));
         assert.ok(!blocked.commands.some(command => /task-reset.*--confirm/u.test(command.command)));
         const review = () => runBuildReviewContextCommand({ ...fixture, reviewType: 'code', depth: 2 });
@@ -544,7 +544,7 @@ describe('next-step test-first expected-red routing', () => {
         assert.ok(blocked.commands.some(command => command.command.includes('--expect-failure')), JSON.stringify(blocked.commands));
         const assertRecovery = (message: string) => assert.match(message, /with operator approval remove/u);
         assertRecovery(blocked.reason);
-        // T-403: the only task-reset text allowed is the read-only reopen preview; a real reset is never offered.
+        // The only task-reset text allowed is the read-only reopen preview; a real reset is never offered.
         assert.ok(!blocked.commands.some(command => command.label !== SAFE_EXIT_LABEL && command.command.includes('task-reset')));
         assert.ok(!blocked.commands.some(command => /task-reset.*--confirm/u.test(command.command)));
         const review = () => runBuildReviewContextCommand({ ...fixture, reviewType: 'code', depth: 2 });
@@ -906,7 +906,7 @@ describe('next-step test-first expected-red routing', () => {
         assert.equal(resolveRoute(fixture)?.nextGate, 'test-first-expected-failure', 'Changed tested source needs new RED.');
     });
     it('prints the exact GREEN command of the retained RED with every selected case, and accepts exactly that run', async () => {
-        // OnlineSample T-012-1: the GREEN route printed "<task-test-command>"; agents guessed variants that were never accepted.
+        // Field case: the GREEN route printed "<task-test-command>"; agents guessed variants that were never accepted.
         const fixture = buildRecipeFixture('failed', TEST_PATH, { withRecipe: false, fixtureReadiness: true });
         const command = `"${process.execPath}" opaque-checker "${TEST_PATH}"`;
         const claim = { source: TEST_PATH, case_id: 'source readiness', selector: TEST_PATH };
@@ -952,7 +952,7 @@ describe('next-step test-first expected-red routing', () => {
         assert.equal(buildRetainedRedGreenCommands(fixture.repoRoot, TASK_ID, foreignPreflight, 'node bin/garda.js',
             preflightCommandPath, 'Record current GREEN'), null, 'Unauthenticated RED evidence keeps the placeholder route.');
     });
-    // Simple TDD contract (1.4.4, OnlineSample T-012-1): RED and GREEN of the recorded command complete TDD; a test source
+    // Simple TDD contract (field case): RED and GREEN of the recorded command complete TDD; a test source
     // added later needs no RED of its own (formerly every changed test source needed one and next-step asked for RED again).
     it('completes TDD with RED and GREEN of the recorded command when a custom source is added after RED', async () => {
         const fixture = buildRecipeFixture('failed', TEST_PATH, { withRecipe: false, fixtureReadiness: true });
@@ -1379,7 +1379,7 @@ describe('next-step test-first expected-red routing', () => {
         assert.match(route?.commands[0].command ?? '', /--expect-failure/u);
     });
 
-    // Simple TDD contract (1.4.4, OnlineSample T-012-1): RED needs no test-only scope, so a mixed scope without RED is asked
+    // Simple TDD contract (field case): RED needs no test-only scope, so a mixed scope without RED is asked
     // for one (formerly no route, and next-step looped on restart-review-cycle).
     it('keeps undeclared tasks on the ordinary path and asks a mixed scope for its RED', () => {
         const undeclared = buildFixture({ declared: false });

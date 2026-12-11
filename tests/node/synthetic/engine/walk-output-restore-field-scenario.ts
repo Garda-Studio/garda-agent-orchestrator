@@ -8,7 +8,7 @@ import { runOperatorApprovedCommand } from './walk-operator-approval';
 export const T030F1_OUTPUT_RESTORE_FIELD_CASE_ID = 'field-exampleapp-t030f1-output-restore';
 
 /**
- * ExampleApp T-030-F1 (GitHub Copilot): the main agent recorded the completed code reviewer's report from another file
+ * Field case: the main agent recorded the completed code reviewer's report from another file
  * whose bytes gained a trailing CRLF in transport. The completed launch still authenticates the reviewer's own bytes,
  * so they are recorded; no correction package and no second full reviewer.
  */

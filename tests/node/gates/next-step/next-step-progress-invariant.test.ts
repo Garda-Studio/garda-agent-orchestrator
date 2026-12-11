@@ -36,7 +36,7 @@ const gate = { label: 'Retry', command: `${CLI} gate classify-change --task-id "
 const preview = { label: SAFE_EXIT_LABEL, command: `${CLI} gate task-reset --task-id "T-9" --reopen --dry-run --repo-root "."` };
 
 test('the progress invariant rejects commandless, diagnostic-only and operator-only routes and accepts the rest', () => {
-    // Field shapes: OP-046/OP-048/OP-054/OP-055 (no command) and OP-056 (doctor only) on a route without a decision.
+    // Field shapes: no command, or doctor only, on a route without a decision.
     for (const nextGate of ['compile-gate', 'classify-change', 'task-reset', null]) {
         assert.match(String(findNextStepProgressViolation(subject({ nextGate }))), /has no command/u, String(nextGate));
     }
@@ -56,10 +56,10 @@ test('the progress invariant rejects commandless, diagnostic-only and operator-o
         assert.equal(findNextStepProgressViolation(subject({ nextGate, commands })), null, nextGate);
         assert.match(String(findNextStepProgressViolation(subject({ nextGate, commands, reason: ' ' }))), /states no decision/u, nextGate);
     }
-    // LOW-5: the guard route always carries a real command, so a regression to none (or the preview alone) is reported.
+    // The guard route always carries a real command, so a regression to none (or the preview alone) is reported.
     assert.match(String(findNextStepProgressViolation(subject({ nextGate: 'post-review-source-mutation-guard' }))), /lost the command/u);
     assert.match(String(findNextStepProgressViolation(subject({ nextGate: 'post-review-source-mutation-guard', commands: [preview] }))), /lost the command/u);
-    // HIGH-1 / MEDIUM-2: the exemptions follow the producing route's marker, not a shared gate name.
+    // The exemptions follow the producing route's marker, not a shared gate name.
     for (const nextGate of ['project-validation-evidence', 'task-audit-summary']) {
         assert.match(String(findNextStepProgressViolation(subject({ nextGate }))), /has no command/u, nextGate);
         assert.equal(findNextStepProgressViolation(subject({ nextGate, decision: 'operator' })), null, nextGate);
@@ -117,7 +117,7 @@ test('meta: the safe exit never hides a route without an agent command from the 
     }
 });
 
-test('meta: a real route resolver that returns no command is reported on the rendered answer (T-403 H1)', () => {
+test('meta: a real route resolver that returns no command is reported on the rendered answer', () => {
     const route = resolveClassifyDecisionRoute({
         preflightExists: true, classifyChangePassed: false,
         readFailedGateRecovery: () => ({ nextGate: 'compile-gate', title: 'Stuck.', reason: 'A failed step without a retry.' }),
@@ -132,7 +132,7 @@ test('meta: a real route resolver that returns no command is reported on the ren
     assert.match(String(check(result)), /has no command/u);
 });
 
-test('a resolved stale failure re-offers the failed classification instead of its maintenance route (OP-056)', () => {
+test('a resolved stale failure re-offers the failed classification instead of its maintenance route', () => {
     const route = resolveClassifyDecisionRoute({
         preflightExists: true,
         classifyChangePassed: false,
@@ -161,7 +161,7 @@ test('a resolved stale failure re-offers the failed classification instead of it
     assert.equal(kept?.nextGate, 'operator-maintenance');
 });
 
-test('a resolved failure is never proven by an unreadable Git workspace (T-403 M1)', () => {
+test('a resolved failure is never proven by an unreadable Git workspace', () => {
     const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-t403-m1-'));
     try {
         const configPath = path.join(repoRoot, 'garda-agent-orchestrator/live/config/workflow-config.json');
@@ -191,7 +191,7 @@ const controlPlaneError = 'Preflight scope touches protected orchestrator contro
     + 'garda-agent-orchestrator/dist/x.js. Restart task mode as orchestrator work before preflight classification. '
     + 'Suggested command: node garda-agent-orchestrator/bin/garda.js gate enter-task-mode --task-id "T-9" --orchestrator-work';
 
-test('the failed classification is re-offered once per observed content resolution (T-403 M2, M3, N2)', () => {
+test('the failed classification is re-offered once per observed content resolution', () => {
     for (const error of [workflowConfigError, controlPlaneError]) {
         const first = failure(5, error, WITNESS_A);
         let reads = 0;
@@ -225,7 +225,7 @@ function writeProtectedLayout(repoRoot: string): { config: string; bundleFile: s
     return { config, bundleFile };
 }
 
-test('the content witness sees a restore that keeps the old modification time (T-403 N2, N3)', () => {
+test('the content witness sees a restore that keeps the old modification time', () => {
     const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-t403-n3-'));
     try {
         const files = writeProtectedLayout(repoRoot);
@@ -266,7 +266,7 @@ test('the content witness sees a restore that keeps the old modification time (T
     }
 });
 
-test('the operator decision of a not-ready final report reaches the rendered next-step answer (T-403 N1)', () => {
+test('the operator decision of a not-ready final report reaches the rendered next-step answer', () => {
     const route = resolveCompletedCloseoutDecisionRoute({
         completionGatePassed: true, latestCompletionCurrent: true, postDoneDriftBlocked: false, postDoneDriftReason: '',
         finalReportContractReady: false, finalReportContractBlocker: 'Review receipt bindings are missing.', finalReport: null,
@@ -304,7 +304,7 @@ test('a navigator run of another task or with effects is a stated step, a plain 
     assert.equal(findNextStepProgressViolation(subject({ commands: [effects] })), null);
 });
 
-test('a gate-less operator decision is accepted only for the exported parent-acceptance reason (LOW-4)', () => {
+test('a gate-less operator decision is accepted only for the exported parent-acceptance reason', () => {
     const reason = PARENT_SOURCE_PREREQUISITES_REASON;
     assert.equal(findNextStepProgressViolation(subject({ nextGate: null, reason })), null);
     assert.match(String(findNextStepProgressViolation(subject({ nextGate: null, reason: 'Something else.' }))), /has no command/u);

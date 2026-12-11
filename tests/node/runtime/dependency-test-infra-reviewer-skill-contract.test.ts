@@ -22,7 +22,7 @@ const SKILLS = [
 ] as const;
 type Skill = typeof SKILLS[number];
 
-// These are the conflicting recipes present before T-153-5, not accepted report formats.
+// These are the conflicting recipes of earlier skill versions, not accepted report formats.
 const LEGACY_RECIPES = /REVIEW PASSED|REVIEW FAILED|## Verdict|## Deferred Findings|Justification:|docs\/reviews\/TEMPLATE\.md|historical audit-only guidance|Config source:|exact verdict token|Produce final .*verdict/u;
 
 function materializeSkill(context: TestContext, skill: Skill) {

@@ -7,7 +7,7 @@ import { classifyReviewRemediationDelta } from '../../../../src/gates/review-rem
 import { createTempRepo } from '../../cli/commands/gate-test-helpers';
 import { buildLeafTestDeltaClassification } from '../next-step/next-step-benchmark-remediation-fixture';
 
-// T-487 D3: a test reverted to HEAD during remediation leaves the current preflight scope but stayed in the DELTA
+// A test reverted to HEAD during remediation leaves the current preflight scope but stayed in the DELTA
 // union, so the DELTA contract could never match the preflight scope (dead end). It now names the file and goes FULL.
 test('a baseline file reverted out of the current scope makes the remediation FULL and names the file', () => {
     const repoRoot = createTempRepo();

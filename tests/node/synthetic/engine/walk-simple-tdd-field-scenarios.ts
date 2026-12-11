@@ -56,7 +56,7 @@ async function runRed(step: WalkStep, command: string, cases: readonly object[])
 const isRedRequest = (step: WalkStep) => step.gate === 'test-first-expected-failure' && !!step.command?.includes('--expect-failure');
 
 /**
- * OnlineSample T-012-1 (`Test-first: expected-red`, seq 19-91). RED and GREEN of the stub-provider class passed, then, with
+ * Field case (`Test-first: expected-red`, seq 19-91): RED and GREEN of the stub-provider class passed, then, with
  * the operator's approval, the scope grew: a second test class (CarrierAdapterProfileTest) with its own fresh RED and fix,
  * and the baseline data file of an unrelated test (ModuleBoundaryTest's known-module-violations.json under src/test/).
  * restart-review-cycle refused with "Retained expected-RED is unavailable for the current selected sources", because every
@@ -179,7 +179,7 @@ const MAVEN_WRAPPER = [
 ].join('\n');
 
 /**
- * OnlineSample T-012-1 (seq 19): the RED command built one Maven submodule without -am, so it stopped at a compilation
+ * Field case (seq 19): the RED command built one Maven submodule without -am, so it stopped at a compilation
  * error before any test ran, and that nonzero exit was accepted as RED. A RED must show a failed test: the build failure
  * is refused with the actionable message, the agent adds -am as told, the real RED follows, then the fix and GREEN of that
  * same command, and the task reaches DONE.

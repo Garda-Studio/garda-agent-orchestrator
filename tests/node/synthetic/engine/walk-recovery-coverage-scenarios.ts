@@ -109,7 +109,7 @@ function readEvents(root: string, taskId: string): Array<{ event_type: string; d
 }
 
 /**
- * OnlineSample T-014-2-F1: a grouped follow-up task reran domain reviews and restarted on every LOW-only round.
+ * Field case: a grouped follow-up task reran domain reviews and restarted on every LOW-only round.
  * Its own code review now passes with only LOW findings and links them in TASK.md; a MEDIUM in the same result
  * makes the LOW fix_now too and the review restarts once.
  */

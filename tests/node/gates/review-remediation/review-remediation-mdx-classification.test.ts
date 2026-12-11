@@ -29,7 +29,7 @@ test('a redacted value in a document keeps the document out of the review mode, 
             currentChangedFiles: ['store-frontend/src/lib/api.ts', readme], isOrdinaryDocument,
             modePolicy: buildDefaultReviewRemediationModePolicy() });
 
-        // Field T-014-2-F1: the README held a redacted token line, so an ordinary wording edit counted as 'global'.
+        // Field case: the README held a redacted token line, so an ordinary wording edit counted as 'global'.
         fs.writeFileSync(path.join(repoRoot, readme), `# Store\n${secretLine}Usage notes, updated.\n`);
         const wording = classify();
         assert.deepEqual(wording.changed_files, ['store-frontend/src/lib/api.ts']);

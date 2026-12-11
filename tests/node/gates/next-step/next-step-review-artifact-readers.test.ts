@@ -1148,7 +1148,7 @@ test('getScopedDiffMetadataReadiness rejects missing and empty scoped diff metad
     assert.match(empty.reason, /has no output diff lines/);
 });
 
-test('getScopedDiffMetadataReadiness checks bare metadata without a full context contract derivation (T-503)', () => {
+test('getScopedDiffMetadataReadiness checks bare metadata without a full context contract derivation', () => {
     const reviewsRoot = tempRoot('garda-next-step-scoped-derivation-');
     const metadataPath = path.join(reviewsRoot, 'T-100-security-scoped.json');
     const preflightPath = path.join(reviewsRoot, 'T-100-preflight.json');

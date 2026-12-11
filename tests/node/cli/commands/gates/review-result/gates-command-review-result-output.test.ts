@@ -370,7 +370,7 @@ describe('gates command review result - review output', () => {
                 delegation_used: true
             });
             attestReviewerInvocationForTest({ repoRoot, taskId, reviewType: 'code', reviewContextPath, reviewerIdentity: 'agent:code-reviewer' });
-            // ExampleApp T-016-F1: the reviewer wrote its output before the blocking launch returned its id.
+            // Field case: the reviewer wrote its output before the blocking launch returned its id.
             const beforeDelegationStarted = new Date(Date.parse(TEST_REVIEW_LAUNCHED_AT_UTC) - 500);
             assert.ok(beforeDelegationStarted.getTime() > Date.parse(TEST_REVIEW_LAUNCH_PREPARED_AT_UTC));
             fs.utimesSync(reviewOutputPath, beforeDelegationStarted, beforeDelegationStarted);

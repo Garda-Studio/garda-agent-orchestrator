@@ -850,7 +850,7 @@ describe('cli/commands/gates – evidence-only review restart', () => {
             assert.equal(second.lane_decisions.find((lane) => lane.review_type === 'refactor')?.mode, 'DELTA',
                 JSON.stringify(second.lane_decisions));
             // The test review failed before the code review: its next review is a DELTA of the fix since its own failed
-            // review, whichever review started this restart (field T-014-2-F1).
+            // review, whichever review started this restart.
             assert.equal(second.lane_decisions.find((lane) => lane.review_type === 'test')?.mode, 'DELTA',
                 JSON.stringify(second.lane_decisions));
             assert.equal(secondCycle.authoritative_review_classification.source, 'delta');

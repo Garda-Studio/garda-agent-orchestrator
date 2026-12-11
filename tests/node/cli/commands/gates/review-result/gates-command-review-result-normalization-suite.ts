@@ -1344,7 +1344,7 @@ describe('gates command review result - normalization', () => {
         fs.rmSync(repoRoot, { recursive: true, force: true });
     });
 
-    it('record-review-result does not convert T-547-2 PASS residual-risk noise into deferred findings', async () => {
+    it('record-review-result does not convert PASS residual-risk noise into deferred findings', async () => {
         const repoRoot = createTempRepo();
         const taskId = 'T-547-2-residual-risk-noise';
         seedTaskQueue(repoRoot, taskId);
@@ -3494,7 +3494,7 @@ describe('gates command review result - normalization', () => {
         } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
     });
 
-    // Field T-030-F1 (GitHub Copilot): the submitted bytes gained a trailing CRLF in transport; the completed
+    // Field case: the submitted bytes gained a trailing CRLF in transport; the completed
     // launch's authenticated bytes are recorded instead, and only missing or tampered bytes still refuse.
     for (const { name, transport, corruptBound, copy, recorded } of [
         { name: 'stdin CRLF, intact bound output', transport: 'stdin', corruptBound: false, copy: 'none', recorded: true },

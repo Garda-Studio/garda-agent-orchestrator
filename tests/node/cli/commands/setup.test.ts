@@ -541,7 +541,7 @@ test('handleSetup preserves project-specific compile gate command during contrac
         });
 
         const historicalCommands = fs.readFileSync(path.join(findRepoRoot(),
-            'tests/node/fixtures/online-sample-installed-rules/40-commands.md'), 'utf8');
+            'tests/node/fixtures/legacy-installed-rules/40-commands.md'), 'utf8');
         fs.writeFileSync(commandsPath, historicalCommands.replace(
             /(^### Compile Gate \(Mandatory\)\r?\n\x60\x60\x60bash\r?\n)[\s\S]*?(\r?\n\x60\x60\x60)/mu,
             (_raw: string, head: string, tail: string) => head + '.\\gradlew.bat clean testClasses --console=plain' + tail

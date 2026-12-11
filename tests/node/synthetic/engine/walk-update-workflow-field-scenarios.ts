@@ -64,7 +64,7 @@ export function legacyBuiltInProfileUpdateFieldScenario(): WalkScenario {
     return {
         ...IDLE_WALK,
         id: 'field-r144-update-legacy-built-in-profile',
-        disturbanceReason: 'ExampleApp 1.2.0 upgrade: balanced remains FULL-only by omission after update.',
+        disturbanceReason: 'Field 1.2.0 upgrade: balanced remains FULL-only by omission after update.',
         setup: root => {
             seedUpdate(root);
             const profiles = readProfiles(root);

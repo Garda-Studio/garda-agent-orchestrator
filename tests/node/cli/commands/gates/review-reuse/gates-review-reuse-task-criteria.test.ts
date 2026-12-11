@@ -83,7 +83,7 @@ async function rebuildAfterTaskQueueEdit(taskId: string, edit: (taskQueue: strin
 }
 
 describe('cli/commands/gates - review reuse after a task criteria change', () => {
-    for (const legacyReceipt of [false, true]) for (const change of ['task row', 'operator intent'] as const) it(`R2-1: repeated context builds cannot revive a ${legacyReceipt ? 'legacy' : 'current'} PASS after changing ${change}`, async () => {
+    for (const legacyReceipt of [false, true]) for (const change of ['task row', 'operator intent'] as const) it(`repeated context builds cannot revive a ${legacyReceipt ? 'legacy' : 'current'} PASS after changing ${change}`, async () => {
         const result = await rebuildAfterTaskQueueEdit(`T-criteria-repeat-${change === 'task row' ? 'row' : 'intent'}`,
             text => change === 'task row' ? text.replace('Update app flow', 'Update app flow and reject empty status') : text, {
                 reviewType: 'code', builds: 4, legacyReceipt,
@@ -100,7 +100,7 @@ describe('cli/commands/gates - review reuse after a task criteria change', () =>
             assert.doesNotMatch(built.outputLines.join('\n'), /ReviewReuseDecision: accepted|CurrentPassReviewEvidence: True/u);
         }
     });
-    it('R2-1: a context that only an earlier refused build saved never authorizes reuse on a repeated build', async () => {
+    it('a context that only an earlier refused build saved never authorizes reuse on a repeated build', async () => {
         // The reviewed context was built at depth 2. Another review depth changes the reuse inputs but not the task
         // criteria; the first build refuses reuse and saves the new context, which no reviewer has reviewed.
         const result = await rebuildAfterTaskQueueEdit('T-criteria-unreviewed-saved', text => text, { reviewType: 'code', builds: 3, depth: '3' });

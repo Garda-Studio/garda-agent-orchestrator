@@ -7,7 +7,7 @@ import { compareWalk, createWalkTemplate, walkTask, type WalkScenario } from '..
 import { WALK_SCENARIOS } from '../../synthetic/engine/walk-scenarios';
 import type { SweepDisturbance } from '../../synthetic/engine/walk-sweep';
 
-// Operator decision 2026-11-04: corrupt startup evidence binds no review, so Garda rebuilds it through the real gates
+// Corrupt startup evidence binds no review, so Garda rebuilds it through the real gates
 // instead of refusing until a task reset. Before preflight the startup checks repeat; after it the coherent cycle
 // restarts. The walk reaches DONE, every review runs once as planned, and nothing asks for task-reset.
 test('corrupt startup evidence is rebuilt by Garda before and after preflight', { timeout: 1_800_000, concurrency: false }, async () => {

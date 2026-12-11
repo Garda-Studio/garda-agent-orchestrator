@@ -612,7 +612,7 @@ describe('review-context trust-boundary handoff', () => {
         } finally { await f.cleanup(); }
     }
 
-    // T-437: a passed review whose follow-up waits for grouped publication at completion was read as a missing
+    // A passed review whose follow-up waits for grouped publication at completion was read as a missing
     // per-finding follow-up, so the PASS counted as failed and its semantic validation bindings were dropped.
     it('keeps an authenticated PASS with a pending grouped follow-up under its own cycle signed compile policy', async () => {
         assert.deepEqual(await pendingGroupedFollowUpLaneStatus(['own'], ['other']), [true, true],

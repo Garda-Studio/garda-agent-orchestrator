@@ -24,7 +24,7 @@ function resolveJsonPointer(document: unknown, dottedField: string): unknown {
     );
 }
 
-// Field shape of sample T-007-4-F1: two retained JUnit adapter reports (~260 KB and ~120 KB of base64).
+// Field case: two retained JUnit adapter reports (~260 KB and ~120 KB of base64).
 function buildAdapterReport(caseCount: number): string {
     const cases = Array.from({ length: caseCount }, (_, index) => (
         `  <testcase classname="shop.OrderServiceTest" name="case_${index}_keeps_order_total" time="0.01${index % 10}"/>`

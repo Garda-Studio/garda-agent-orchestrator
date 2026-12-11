@@ -80,7 +80,7 @@ describe('classify-change POST_PREFLIGHT rebinding', () => {
         assert.equal(f.loadPostPreflight().exitCode, 0);
         const loadedEvents = f.rulePackEvents().length;
 
-        // Field (sample T-007-4 calls 12-15): classify-change, then a separate bind-rule-pack-to-preflight call.
+        // Field case: classify-change, then a separate bind-rule-pack-to-preflight call.
         fs.writeFileSync(f.appPath, 'const a = 2;\n', 'utf8');
         const refreshed = f.classify();
         assert.equal(refreshed.rulePackRebind?.passed, true, refreshed.rulePackRebind?.outputLines.join('\n'));

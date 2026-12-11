@@ -157,7 +157,7 @@ test('typed full-suite projection preserves the entire existing report contract 
     const existingDefinitions = WORKFLOW_SETTING_DEFINITIONS.filter(
         entry => entry.id !== 'task-test-selection-require-operator-confirmation' && entry.id !== 'parent-audit-enabled'
     );
-    // OP-031 deliberately changed only these two presentation strings. Keep the
+    // A deliberate change touched only these two presentation strings. Keep the
     // independent pre-migration digest for every other field and definition.
     const localCommit = existingDefinitions.find(entry => entry.id === 'local-commit-enabled');
     assert.ok(localCommit);

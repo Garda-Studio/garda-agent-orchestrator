@@ -1,5 +1,5 @@
 {
-  "source": "X:/workspace/OnlineSample/garda-agent-orchestrator/live/docs/agent-rules",
+  "source": "<installed project>/garda-agent-orchestrator/live/docs/agent-rules",
   "copiedReadOnly": true,
   "sha256": {
     "00-core.md": "f7b60203b6c3e1c680b65ba04e8e3d56e165d2c6be28a733edbf844ce8d2f791",

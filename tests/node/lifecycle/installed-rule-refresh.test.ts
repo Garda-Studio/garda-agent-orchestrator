@@ -23,7 +23,7 @@ function findRoot(): string {
 const root = findRoot();
 const owned = ['00-core.md', '35-strict-coding-rules.md', '70-security.md', '80-task-workflow.md', '90-skill-catalog.md'];
 const mixed = ['40-commands.md', '50-structure-and-docs.md', '60-operating-rules.md'];
-const fixtureRoot = path.join(root, 'tests/node/fixtures/online-sample-installed-rules');
+const fixtureRoot = path.join(root, 'tests/node/fixtures/legacy-installed-rules');
 
 function workspace() {
     const targetRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gao-rule-refresh-'));

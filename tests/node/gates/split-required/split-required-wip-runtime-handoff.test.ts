@@ -1316,7 +1316,7 @@ describe('split-required WIP restored-runtime handoff', () => {
     });
 
     for (const diffRenames of ['true', 'false']) {
-        it(`T-168 restores a staged rename through the real rebuilt CLI with diff.renames=${diffRenames}`, {
+        it(`restores a staged rename through the real rebuilt CLI with diff.renames=${diffRenames}`, {
             timeout: 120_000
         }, async (context) => {
             const repoRoot = makeRealRuntimeSourceRepo();

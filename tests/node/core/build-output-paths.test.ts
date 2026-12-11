@@ -29,7 +29,7 @@ function fixture() {
     return { root, write, clean: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
-test('T-404 ignores only untracked build output while retaining tracked and ordinary untracked files', () => {
+test('ignores only untracked build output while retaining tracked and ordinary untracked files', () => {
     const f = fixture();
     try {
         for (const directory of OUTPUTS) f.write(`nested/${directory}/результат.dat`);
@@ -44,7 +44,7 @@ test('T-404 ignores only untracked build output while retaining tracked and ordi
     } finally { f.clean(); }
 });
 
-test('T-404 configured untracked build patterns replace defaults and preserve explicit empty configuration', () => {
+test('configured untracked build patterns replace defaults and preserve explicit empty configuration', () => {
     const f = fixture();
     try {
         const config = 'garda-agent-orchestrator/live/config/paths.json';
@@ -60,7 +60,7 @@ test('T-404 configured untracked build patterns replace defaults and preserve ex
     } finally { f.clean(); }
 });
 
-test('T-419 keeps ignored explicit Garda executable runtime in scope while filtering ordinary build output', () => {
+test('keeps ignored explicit Garda executable runtime in scope while filtering ordinary build output', () => {
     const f = fixture();
     try {
         f.write('package.json', JSON.stringify({ name: 'garda-agent-orchestrator' }));
@@ -88,7 +88,7 @@ for (const [label, packageContents] of [
     ['missing', undefined], ['unrelated', '{"name":"ordinary-project"}'],
     ['lookalike', '{"name":"garda-agent-orchestrator-fork"}'], ['malformed', '{"name":']
 ] as const) {
-    test(`T-419 retains build filtering for ${label} Garda package identity`, () => {
+    test(`retains build filtering for ${label} Garda package identity`, () => {
         const f = fixture();
         try {
             if (packageContents !== undefined) {
@@ -104,7 +104,7 @@ for (const [label, packageContents] of [
     });
 }
 
-test('T-404 legacy paths migration adds missing build defaults without rewriting project customization', () => {
+test('legacy paths migration adds missing build defaults without rewriting project customization', () => {
     const defaults = { untracked_build_output_regexes: ['(^|/)target/', '\\.py[co]$'] };
     const legacy: Record<string, unknown> = { runtime_roots: ['custom/'] };
     assert.ok(migrateLegacyManagedPathRegexes(legacy, defaults).includes('untracked_build_output_regexes'));
@@ -121,7 +121,7 @@ for (const [label, patterns, expected] of [
     ['custom', ['(^|/)generated/'], ['src/explicit.ts', 'target/generated.ts', 'target/tracked.ts']],
     ['empty', [], ['generated/output.ts', 'src/explicit.ts', 'target/generated.ts', 'target/tracked.ts']]
 ] as const) {
-    test(`T-404 normalizes explicit path aliases before ${label} build policy`, () => {
+    test(`normalizes explicit path aliases before ${label} build policy`, () => {
         const f = fixture();
         try {
             if (patterns !== undefined) {

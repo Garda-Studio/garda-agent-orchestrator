@@ -154,7 +154,7 @@ export const WALK_SCENARIOS: readonly WalkScenario[] = [
             expectedReviews: { code: 1, test: 2 }, expectedModes: ['code:FULL', 'test:FULL', 'test:FULL'] }
     ]),
     {
-        // The failed TEST review repeats in DELTA from its own last review when CODE starts the next restart (sample T-014-2-F1).
+        // The failed TEST review repeats in DELTA from its own last review when CODE starts the next restart.
         id: 'test-then-code-failure-keeps-performance', edits: BASE_EDITS, requiredLanes: ['performance'],
         failureAttempts: { test: [1], code: [2] }, fix: [SOURCE_FIX],
         expectedReviews: { code: 3, performance: 1, test: 2 },

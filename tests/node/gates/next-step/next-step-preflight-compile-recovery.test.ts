@@ -1835,7 +1835,7 @@ describe('gates/next-step preflight compile recovery', () => {
     });
 
     it('keeps an unchanged dirty baseline of another active task out of a planned-scope refresh', () => {
-        // OP-040: a normal (non-orchestrator) task with planned files must not adopt an unchanged
+        // A normal (non-orchestrator) task with planned files must not adopt an unchanged
         // baseline file that another allowed active task left in the worktree.
         const repoRoot = makeTempRepo();
         initGitRepo(repoRoot);

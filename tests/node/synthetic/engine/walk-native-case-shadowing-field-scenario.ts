@@ -38,7 +38,7 @@ const PREFLIGHT = 'garda-agent-orchestrator/runtime/reviews/' + TASK + '-preflig
 const intermediate = (command: string, cases: readonly object[]) => ['run-intermediate-command', '--task-id', TASK,
     '--command-source', 'targeted-test', '--command', command, ...cases.flatMap(item => ['--selected-case', JSON.stringify(item)]),
     '--preflight-path', PREFLIGHT, '--repo-root', '.'];
-/** OnlineSample T-033 seq 65-79, then 81-87, in the agent's order; every run passes after the fix. */
+/** Field case: seq 65-79, then 81-87, in the agent's order; every run passes after the fix. */
 const BATCHES = [
     [intermediate(CLASS_COMMAND, METHOD_CASES), intermediate(CLASS_COMMAND, [CLASS_CASE]), intermediate(CLASS_COMMAND, METHOD_CASES),
         intermediate(TWO_CLASS_COMMAND, [CLASS_CASE]), intermediate(CLASS_COMMAND, [])],
@@ -47,7 +47,7 @@ const BATCHES = [
 const POST_PREFLIGHT_GATES = ['compile-gate', 'run-intermediate-command', 'project-validation-evidence', 'quality-checklist', 'full-suite-validation'];
 
 /**
- * OnlineSample T-033 (`Test-first: expected-red`): one class-level command ran the RED/GREEN class case and, in other
+ * Field case (`Test-first: expected-red`): one class-level command ran the RED/GREEN class case and, in other
  * runs, the four checklist method cases of the same file. A later passing run of that command which did not bind a case
  * (no --selected-case, or only the other cases) hid that case's own GREEN: the class GREEN got the stale-RED route and the
  * checklist phases were rejected as "source/start binding is missing or foreign". Such a run neither proves nor refutes
