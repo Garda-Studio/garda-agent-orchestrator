@@ -10,7 +10,9 @@ export const UNKNOWN_GATE_OBLIGATIONS = {
     discovery: ['enter-task-mode'], compile: ['compile-gate'], selection: ['task-test-selection'],
     execution: ['full-suite-validation'], expectedRed: ['test-first-expected-failure'],
     checklist: ['quality-checklist'], reviews: ['record-review-result'],
-    focused: ['run-intermediate-command'], followUp: ['materialize-review-follow-up-tasks'], completion: ['completion-gate']
+    // Simple TDD contract (1.4.4): a code-only fix keeps the RED and its first GREEN, so the two-target run after a finding
+    // is the task test validation of the selected command, not another focused GREEN.
+    focused: ['full-suite-validation'], followUp: ['materialize-review-follow-up-tasks'], completion: ['completion-gate']
 } as const;
 
 /** Long opaque gate tour. Today's product refusals remain failures; unknown stack is never a declared handoff. */
@@ -83,11 +85,16 @@ export function unknownStackGateTour(renamed = false): WalkScenario {
             const failedCode = result.events.findIndex(event => event.type === 'REVIEW_RECORDED'
                 && event.details.review_type === 'code');
             assert.ok(restart > failedCode && failedCode >= 0);
-            assert.equal(result.events.slice(failedCode + 1, restart).filter(event =>
-                event.type === 'REVIEW_PHASE_STARTED').length, 0,
-            'Restart defers fresh contexts until selected-case GREEN; it must not prepare stale contexts twice');
-            assert.ok(finding && result.steps.some(step => step.index > finding.index && (step.gate === 'run-intermediate-command'
-                || step.preparation?.some(action => action.command.startsWith('run-intermediate-command ')))), 'Focused validation after the finding');
+            // The fix leaves the RED test bytes unchanged, so restart keeps the RED and its GREEN (no case-execution
+            // prerequisite to defer on) and prepares only the invalidated upstream lane; dependents wait for its pass.
+            assert.deepEqual([...new Set(result.events.slice(failedCode + 1, restart).filter(event =>
+                event.type === 'REVIEW_PHASE_STARTED').map(event => event.details.review_type))], ['code'],
+            'Restart prepares only the invalidated upstream lane before its re-review');
+            assert.ok(finding && !result.steps.some(step => step.index > finding.index && step.gate === 'test-first-expected-failure'),
+                'A code-only fix keeps the recorded RED and GREEN');
+            // stackExecutionViolations above binds the last passing run to the fixed source bytes of both targets.
+            assert.ok(result.steps.some(step => step.index > finding.index && step.gate === 'full-suite-validation' && step.exitCode === 0),
+                'Two-target task test validation after the finding');
             assert.match(fs.readFileSync(path.join(root, 'TASK.md'), 'utf8'), /Resolve recorded out-of-scope test failures/u);
         }
     };
