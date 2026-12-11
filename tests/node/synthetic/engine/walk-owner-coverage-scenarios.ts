@@ -161,7 +161,16 @@ function crashedOwnerAtPlacement(placement: 'before_test_review' | 'before_compl
                     assert.ok(recovered > reviews && reviews >= 0 && passed > recovered, result.detail);
                     assert.equal(result.outcome, 'done', result.detail);
                 } }
-            : { expectedReviews: { code: 1 }, expectedModes: ['code:FULL'] }) };
+            : { expectedReviews: { code: 1 }, expectedModes: ['code:FULL'],
+                // The intended end: recovery stays before the test reviewer and offers the dead-marker recovery command.
+                inspectResult: (_root, result) => {
+                    const last = result.steps.at(-1);
+                    assert.equal(result.outcome, 'blocked', result.detail);
+                    assert.equal(last?.gate, 'full-suite-validation', result.detail);
+                    assert.ok(!result.reviews.some(review => review.lane === 'test'), result.detail);
+                    assert.ok((last?.command ?? '').includes('gate full-suite-run-marker-recovery')
+                        && (last?.command ?? '').includes('--clear-dead-marker'), result.detail);
+                } }) };
 }
 
 export const OWNER_COVERAGE_WALK_SCENARIOS: readonly WalkScenario[] = [fullSuiteOwner(false), fullSuiteOwner(true), recipeOwner(),
