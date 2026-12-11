@@ -24,7 +24,7 @@ import { removeWalkDirectory } from './engine/walk-checkpoint';
 import { captureWalkOutput } from './engine/walk-output';
 import { baselineProjectCheckScenario } from './engine/walk-baseline-check-field-scenario';
 
-test('field OP-036: a generated coherent restart retains unchanged declared tests for selection',
+test('field: a generated coherent restart retains unchanged declared tests for selection',
     { timeout: 1_800_000, concurrency: false }, async () => {
         const baseline = WALK_SCENARIOS.find(scenario => scenario.id === 'clean-pass');
         assert.ok(baseline);
@@ -99,7 +99,7 @@ test('field OP-036: a generated coherent restart retains unchanged declared test
         }
     });
 
-test('field T-473: a declared project check red before the task stops entry, and a check the task breaks is routed to a fix',
+test('field: a declared project check red before the task stops entry, and a check the task breaks is routed to a fix',
     { timeout: 7_200_000, concurrency: false }, async () => {
         const template = await createWalkTemplate(path.resolve('.'));
         try {
@@ -159,7 +159,7 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
             continue;
         }
         if ((OP056_FIELD_CASE_IDS as readonly string[]).includes(scenario.id)) {
-            // T-403 backfill cases: each keeps its source finding, an independent result oracle and an exact review contract.
+            // Each keeps its source finding, an independent result oracle and an exact review contract.
             assert.match(scenario.disturbanceReason ?? '', /^OP-056: /u, scenario.id);
             assert.ok(scenario.inspectNavigation && scenario.inspectResult && scenario.enforceReviewExpectations, scenario.id);
             assert.equal(Object.values(scenario.expectedReviews).reduce((sum, count) => sum + count, 0), scenario.expectedModes.length, scenario.id);
@@ -167,7 +167,7 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
         }
         if (['field-t437-stale-quality-baseline-selection', 'field-t437-doc-impact-flag-mismatch',
             'field-t437-unchanged-reclassification-keeps-reviews'].includes(scenario.id)) {
-            // T-437 backfill case: keeps its source finding, an independent result oracle and an exact review contract.
+            // Keeps its source finding, an independent result oracle and an exact review contract.
             assert.match(scenario.disturbanceReason ?? '', /^T-437: /u, scenario.id);
             assert.ok(scenario.inspectNavigation && scenario.inspectResult && scenario.enforceReviewExpectations, scenario.id);
             assert.equal(Object.values(scenario.expectedReviews).reduce((sum, count) => sum + count, 0), scenario.expectedModes.length, scenario.id);
@@ -187,55 +187,55 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
             continue;
         }
         if (scenario.id === 'field-onlinesample-t030-rename-commit') {
-            // OP-066: the oracle commits the audited git mv through the native human-commit gate.
+            // The oracle commits the audited git mv through the native human-commit gate.
             assert.match(scenario.disturbanceReason ?? '', /^OP-066: /u);
             assert.ok(scenario.setup && scenario.act && scenario.inspectResult);
             assert.deepEqual(scenario.expectedModes, ['code:FULL', 'test:FULL']);
             continue;
         }
         if (scenario.id === 'field-exampleapp-t030f1-output-restore') {
-            // T-030-F1: a transport-changed copy records the completed launch's authenticated report without a relaunch.
+            // A transport-changed copy records the completed launch's authenticated report without a relaunch.
             assert.match(scenario.disturbanceReason ?? '', /^T-030-F1: /u);
             assert.ok(scenario.execute && scenario.inspectResult && scenario.enforceReviewExpectations);
             assert.deepEqual(scenario.expectedModes, ['code:FULL', 'test:FULL']);
             continue;
         }
         if (scenario.id === 'field-exampleapp-t016f1-blocking-launch') {
-            // T-016-F1: a blocking-launch output records first time; only output older than its preparation relaunches.
+            // A blocking-launch output records first time; only output older than its preparation relaunches.
             assert.match(scenario.disturbanceReason ?? '', /^T-016-F1: /u);
             assert.ok(scenario.execute && scenario.inspectResult && scenario.enforceReviewExpectations);
             assert.deepEqual(scenario.expectedModes, ['code:FULL', 'test:FULL', 'test:FULL']);
             continue;
         }
         if (scenario.id === 'field-onlinesample-t032-unresolved-case') {
-            // OnlineSample T-032: an UNRESOLVED terminal case is refused at record; only the test reviewer corrects it.
+            // Field case: an UNRESOLVED terminal case is refused at record; only the test reviewer corrects it.
             assert.match(scenario.disturbanceReason ?? '', /^OnlineSample T-032: /u);
             assert.ok(scenario.execute && scenario.inspectResult && scenario.enforceReviewExpectations);
             assert.deepEqual(scenario.expectedModes, ['code:FULL', 'security:FULL', 'test:FULL']);
             continue;
         }
         if (scenario.id === 'field-onlinesample-t032-expected-red-test-first' || scenario.id === 'field-onlinesample-t032-expected-red-planned-scope') {
-            // T-032: the clean-baseline route tells an expected-red task to write only the failing test, then RED, then the fix.
+            // The clean-baseline route tells an expected-red task to write only the failing test, then RED, then the fix.
             assert.match(scenario.disturbanceReason ?? '', /^T-032: /u);
             assert.ok(scenario.inspectNavigation && scenario.act && scenario.inspectResult && scenario.enforceReviewExpectations);
             assert.deepEqual(scenario.expectedModes, ['code:FULL', 'test:FULL']);
             continue;
         }
         if (scenario.id === 'field-onlinesample-t0121-exact-green-command') {
-            // T-012-1: the GREEN route prints the retained RED's exact command and selected cases, and the agent runs it.
+            // The GREEN route prints the retained RED's exact command and selected cases, and the agent runs it.
             assert.match(scenario.disturbanceReason ?? '', /^T-012-1: /u);
             assert.ok(scenario.inspectNavigation && scenario.execute && scenario.act && scenario.inspectResult && scenario.enforceReviewExpectations);
             assert.deepEqual(scenario.expectedModes, ['code:FULL', 'test:FULL']);
             continue;
         }
         if (scenario.id === 'field-onlinesample-t0121-scope-extension-baseline' || scenario.id === 'field-onlinesample-t0121-build-failure-red') {
-            // T-012-1: the simple TDD contract (RED, fix, GREEN of the same command) survives a scope extension; a build failure is no RED.
+            // The simple TDD contract (RED, fix, GREEN of the same command) survives a scope extension; a build failure is no RED.
             assert.match(scenario.disturbanceReason ?? '', /^T-012-1: /u);
             assert.ok(scenario.execute && scenario.act && scenario.inspectResult);
             continue;
         }
         if (scenario.id === 'field-onlinesample-t033-native-case-shadowing') {
-            // T-033: a passing run of the shared class command that did not bind a case keeps that case's own GREEN.
+            // A passing run of the shared class command that did not bind a case keeps that case's own GREEN.
             assert.match(scenario.disturbanceReason ?? '', /^T-033: /u);
             assert.ok(scenario.inspectNavigation && scenario.prepare && scenario.act && scenario.inspectResult && scenario.enforceReviewExpectations);
             assert.deepEqual(scenario.expectedModes, ['code:FULL', 'test:FULL']);
@@ -248,7 +248,7 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
             continue;
         }
         if ((F_TASK_LOW_FIELD_CASE_IDS as readonly string[]).includes(scenario.id)) {
-            // OnlineSample T-014-2-F1: the follow-up task reviews only code and test, with an independent TASK.md/disposition oracle.
+            // Field case: the follow-up task reviews only code and test, with an independent TASK.md/disposition oracle.
             assert.match(scenario.disturbanceReason ?? '', /^OnlineSample T-014-2-F1: /u, scenario.id);
             assert.ok(scenario.inspectResult && scenario.enforceReviewExpectations, scenario.id);
             assert.deepEqual(Object.keys(scenario.expectedReviews).sort(), ['code', 'test'], scenario.id);
@@ -261,7 +261,7 @@ test('field-cases are permanent full/sweep scenarios with two own modules and in
             continue;
         }
         if ((OWN_LANE_DELTA_FIELD_IDS as readonly string[]).includes(scenario.id)) {
-            // Sample T-014-2-F1: exact launch modes plus an oracle on the recorded restart decision.
+            // Field case: exact launch modes plus an oracle on the recorded restart decision.
             assert.ok(scenario.inspectResult && scenario.remediationSequence?.length, scenario.id);
             assert.equal(Object.values(scenario.expectedReviews).reduce((sum, count) => sum + count, 0), scenario.expectedModes.length, scenario.id);
             continue;

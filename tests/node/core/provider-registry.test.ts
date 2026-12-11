@@ -1,5 +1,5 @@
 /**
- * T-110: Regression tests proving that the canonical provider registry stays
+ * Regression tests proving that the canonical provider registry stays
  * in sync with derived helpers (constants, materialization profiles, reviewer routing).
  */
 import { describe, it } from 'node:test';

@@ -148,7 +148,7 @@ test('ordinary opaque command reaches per-case review and terminal closure witho
     assert.ok(getValidationTerminalViolations(options).length > 0, 'A newer failed command cannot retain the old green case.');
 });
 
-test('reviewer self-check, record and next-step close terminal case obligations with the gate check (OnlineSample T-032)', async t => {
+test('reviewer self-check, record and next-step close terminal case obligations with the gate check', async t => {
     const source = 'unfamiliar/RootSuite.case', quote = `<result case="${CASE}">passed</result>`;
     const f = fixture(source, `console.log(${JSON.stringify(quote)});\n`);
     t.after(() => removeTempRepoWithRetry(f.repoRoot));

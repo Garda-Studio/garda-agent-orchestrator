@@ -7,7 +7,7 @@ import type { WalkScenario } from './navigator-walk';
 export const T016F1_BLOCKING_LAUNCH_FIELD_CASE_ID = 'field-exampleapp-t016f1-blocking-launch';
 
 /**
- * ExampleApp T-016-F1 (GitHub Copilot): the main agent launched the code reviewer blocking, so the reviewer wrote its
+ * Field case: the main agent launched the code reviewer blocking, so the reviewer wrote its
  * output before the delegation start recorded after it returned. The output is measured from the attempt's launch
  * preparation: it records on the first attempt, with no relaunch. Negative: the test reviewer's output is older than
  * its launch preparation; that output is still refused and only the test review is relaunched.

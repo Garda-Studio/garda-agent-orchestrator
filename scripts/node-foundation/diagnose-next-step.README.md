@@ -7,7 +7,7 @@ This opt-in recorder lives outside `src`. It is not compiled into `dist`, is not
 From the source checkout, create a session **outside the measured project**:
 
 ```powershell
-node scripts/node-foundation/build-scripts.cjs diagnose-next-step.js init-session --repo-root "X:/workspace/OnlineSample" --output-dir "X:/workspace/GardaDiagnostics" --label "OnlineSample live task"
+node scripts/node-foundation/build-scripts.cjs diagnose-next-step.js init-session --repo-root "C:/path/to/project" --output-dir "C:/path/to/garda-diagnostics" --label "live task"
 ```
 
 This only creates an external session. It does not invoke Garda or change the project. The printed session directory contains a standalone recorder and `next-step.cjs`. It remains usable independently of later source worktree builds.
@@ -15,7 +15,7 @@ This only creates an external session. It does not invoke Garda or change the pr
 Tell the task agent to replace each ordinary navigator invocation with:
 
 ```powershell
-node "<session>/next-step.cjs" T-006-2
+node "<session>/next-step.cjs" T-001
 ```
 
 Run the single command suggested by Garda normally, then call this wrapper again. Even when the shell batch contains a preceding gate, the recorder's measured interval covers only its own navigator child process. The wrapper itself launches **only** `node <launcher> next-step <task> --repo-root <root> --as-json` and sets `GARDA_NEXT_STEP_TIMING=1` only in that child's environment. It never executes suggested gates/effects, changes their arguments or authorizes task actions.
@@ -39,9 +39,9 @@ node scripts/node-foundation/build-scripts.cjs diagnose-task-command.js install-
 It adds `commands.cjs` and one unified `run.cjs` without overwriting the original recorder or logs:
 
 ```powershell
-node "<session>/run.cjs" T-006-3 next-step
-node "<session>/run.cjs" T-006-3 -- node garda-agent-orchestrator/bin/garda.js gate <gate-name> <exact-gate-arguments>
-node "<session>/run.cjs" T-006-3 -- <executable> <literal-arguments>
+node "<session>/run.cjs" T-001 next-step
+node "<session>/run.cjs" T-001 -- node garda-agent-orchestrator/bin/garda.js gate <gate-name> <exact-gate-arguments>
+node "<session>/run.cjs" T-001 -- <executable> <literal-arguments>
 ```
 
 The navigator uses the existing session settings and records a CPU profile for each call. Other commands stream stdout/stderr to the agent while retaining exact bytes in `commands/command-*/`. `started.json` and `result.json` retain exact requested/executed argv, cwd, UTC timestamps, child wall time, exit/signal/error/timeout and output hashes. Failed commands remain evidence; the native nonzero exit is preserved. No suggested gate is executed automatically. A started record without a result is incomplete, not PASS.

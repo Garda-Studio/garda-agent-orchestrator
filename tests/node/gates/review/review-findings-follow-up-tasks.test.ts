@@ -2575,7 +2575,7 @@ describe('review findings follow-up task materialization', () => {
         assert.ok(baselineRoute?.commands[0]?.command.includes('--orchestrator-work'));
         assert.ok(baselineRoute?.commands[0]?.command.includes('--planned-changed-file "src/gates/review/example.ts"'));
         assert.ok(baselineRoute?.commands[0]?.command.includes('--operator-confirmed yes'));
-        // T-437-F1: the same protected scope is known before the first entry, so its first command declares it.
+        // The same protected scope is known before the first entry, so its first command declares it.
         // Under the self-guard of an installed project, entry refuses agent-declared orchestrator work outright.
         const guardedEntry = resolveNextStep({ repoRoot, taskId: `${TASK_ID}-F1` });
         assert.equal(guardedEntry.next_gate, 'operator-maintenance', guardedEntry.reason);
@@ -4579,7 +4579,7 @@ function seedMixedReuseGroupedCycleWithoutChild(repoRoot: string, refactorEviden
     lanes: string[];
     artifacts: Record<string, SeededReviewArtifacts>;
 } {
-    // Field case OP-043: cycle 1 completes every lane, a fix restarts the cycle,
+    // Field case: cycle 1 completes every lane, a fix restarts the cycle,
     // cycle 2 reuses some lanes and reviews the rest freshly, and the first cycle
     // never reached grouped follow-up materialization.
     const reusedLanes: Array<[string, boolean]> = [['code', true], ['api', true], ['db', false], ['security', false]];

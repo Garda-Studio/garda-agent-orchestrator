@@ -12,7 +12,7 @@ Compile first so `src/bin/garda.ts` is emitted as `bin/garda.js` and can launch 
 For a fresh source contribution, follow the [contributor workflow](https://github.com/Garda-Studio/garda-agent-orchestrator/blob/master/docs/contributor-workflow.md). It uses the checkout's own CLI, creates ignored local workflow files through setup, and completes real agent onboarding before task execution. Run `npm ci` before the initial build. The commands below illustrate a scripted workspace; completion flags must describe onboarding steps that actually occurred.
 
 ```text
-cd X:/workspace/garda-agent-orchestrator
+cd C:\path\to\garda-agent-orchestrator
 
 npm run build
 
@@ -58,7 +58,7 @@ cd C:\Temp\garda-folder-test
 npm init -y
 git init
 
-npm install X:/workspace/garda-agent-orchestrator
+npm install C:\path\to\garda-agent-orchestrator
 
 npx garda-agent-orchestrator
 npx garda-agent-orchestrator setup --target-root . --no-prompt --assistant-language English --assistant-brevity concise --source-of-truth Codex --enforce-no-auto-commit false --claude-orchestrator-full-access false --token-economy-enabled true
@@ -70,7 +70,7 @@ npx garda-agent-orchestrator status --target-root .
 This is the best pre-publish smoke test.
 
 ```text
-cd X:/workspace/garda-agent-orchestrator
+cd C:\path\to\garda-agent-orchestrator
 npm pack --dry-run
 npm pack
 
@@ -79,7 +79,7 @@ cd C:\Temp\garda-npm-test
 npm init -y
 git init
 
-npm install X:/workspace/garda-agent-orchestrator\garda-agent-orchestrator-<current-version>.tgz
+npm install C:\path\to\garda-agent-orchestrator\garda-agent-orchestrator-<current-version>.tgz
 
 npx garda-agent-orchestrator
 npx garda-agent-orchestrator setup --target-root . --no-prompt --assistant-language English --assistant-brevity concise --source-of-truth Codex --enforce-no-auto-commit false --claude-orchestrator-full-access false --token-economy-enabled true
@@ -101,7 +101,7 @@ Useful when you want to avoid `npx`.
 Use this to test the global CLI before publish.
 
 ```text
-cd X:/workspace/garda-agent-orchestrator
+cd C:\path\to\garda-agent-orchestrator
 npm pack
 npm install -g .\garda-agent-orchestrator-<current-version>.tgz
 
@@ -113,7 +113,7 @@ garda status --target-root .
 ## 8. Recommended Local Validation Before Publish
 
 ```text
-cd X:/workspace/garda-agent-orchestrator
+cd C:\path\to\garda-agent-orchestrator
 
 npm run release:preflight
 npm run test:release-smoke
@@ -168,7 +168,7 @@ Before an authorized release dispatch, complete these repository and registry ch
 2. Configure the GitHub repository Environment `npm-release` for release tags. Use selected deployment branches/tags so only tags matching `v*` can deploy to this environment. GitHub required reviewers are optional for the solo-maintainer flow and must not be treated as the release approval control when no second reviewer exists.
 3. On npmjs.com, open the `garda-agent-orchestrator` package settings and configure Trusted Publisher:
    - Publisher: GitHub Actions.
-   - Organization or user: `Shubchynskyi`.
+   - Organization or user: `Garda-Studio`.
    - Repository: `garda-agent-orchestrator`.
    - Workflow filename: `publish.yml`.
    - Environment name: `npm-release`.
@@ -186,7 +186,7 @@ supply these dispatch inputs:
 
 | Input | Value |
 | --- | --- |
-| `repository` | Exact current repository, `Shubchynskyi/garda-agent-orchestrator` |
+| `repository` | Exact current repository, `Garda-Studio/garda-agent-orchestrator` |
 | `commit` | Full lowercase 40-character SHA matching that tag and the run SHA |
 | `authorization` | `I authorize this selected run` |
 | `job` | `validate` by default; `stage-publish` only with staging authorization |

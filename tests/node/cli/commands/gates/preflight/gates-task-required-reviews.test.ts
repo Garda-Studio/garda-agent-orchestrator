@@ -133,7 +133,7 @@ describe('classify-change task required-review metadata', () => {
                 const refusal = resolveNextStep({ repoRoot, taskId });
                 assert.equal(refusal.next_gate, 'task-metadata-validation');
                 assert.match(refusal.reason, /review-capabilities enable/u);
-                // T-403: the operator decision carries only the read-only reopen preview, never a refused classify-change.
+                // The operator decision carries only the read-only reopen preview, never a refused classify-change.
                 assert.deepEqual(refusal.commands.map(entry => entry.label), [SAFE_EXIT_LABEL]);
                 const skillDir = path.join(repoRoot, 'garda-agent-orchestrator/live/skills/api-review');
                 fs.mkdirSync(skillDir, { recursive: true });
@@ -174,7 +174,7 @@ describe('classify-change task required-review metadata', () => {
             fs.writeFileSync(taskPath, original.replace('Required reviews: code, test.', 'Required reviews: code, api, test.'));
             const refusal = resolveNextStep({ repoRoot, taskId });
             assert.match(refusal.reason, /operator.*change.*task's required reviews/u);
-            // T-403: the operator decision carries only the read-only reopen preview, never a refused classify-change.
+            // The operator decision carries only the read-only reopen preview, never a refused classify-change.
             assert.deepEqual(refusal.commands.map(entry => entry.label), [SAFE_EXIT_LABEL]);
             fs.writeFileSync(taskPath, original);
             const next = resolveNextStep({ repoRoot, taskId });
@@ -268,7 +268,7 @@ describe('classify-change task required-review metadata', () => {
         } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
     });
 
-    it('refuses the OnlineSample legacy/canonical conflict without publishing a successful preflight', { concurrency: false }, () => {
+    it('refuses the field legacy/canonical conflict without publishing a successful preflight', { concurrency: false }, () => {
         const repoRoot = createTempRepo(), taskId = 'T-legacy-api-disabled';
         try {
             prepareTask(repoRoot, taskId,

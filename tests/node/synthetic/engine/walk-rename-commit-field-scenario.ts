@@ -14,7 +14,7 @@ const SOURCE = 'src/legacy/format.ts';
 const DESTINATION = 'src/status/format.ts';
 const BODY = `export function formatStatus(value: string) {\n${Array.from({ length: 20 }, (_, index) => `    // step ${index}\n`).join('')}    return value;\n}\n`;
 
-/** OnlineSample T-030 (OP-066): a `git mv` rename plus modification is audited, then committed by the native human-commit gate. */
+/** Field case: a `git mv` rename plus modification is audited, then committed by the native human-commit gate. */
 export function renameCommitFieldScenario(): WalkScenario {
     let moved = false;
     return {

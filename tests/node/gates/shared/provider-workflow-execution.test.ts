@@ -1,5 +1,5 @@
 /**
- * T-011: Validate real workflow execution per provider family.
+ * Validate real workflow execution per provider family.
  *
  * Router materialization is already well-tested in cross-provider-router-matrix.
  * This file covers the *execution* side: handshake diagnostics, provider

@@ -58,5 +58,5 @@ docs_local
 /garda-agent-orchestrator/
 /TASK.md
 
-# Per-task change notes stay local (moved to docs_local/changes)
+# Per-task change notes stay local
 docs/changes/

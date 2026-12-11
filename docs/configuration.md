@@ -718,7 +718,7 @@ When such files are test code in your project, declare them by exact repository-
 Agent rules in `live/docs/agent-rules/40-commands.md` include a **Compact Command Hints** section that teaches agents to use efficient CLI flags. This reduces token consumption on everyday shell commands without any infrastructure changes.
 
 See `template/docs/agent-rules/40-commands.md` section `## Compact Command Hints` for the full reference.
-## Task test validation naming and migration (T-457)
+## Task test validation naming and migration
 
 Use `gate task-test-validation` and `workflow set --task-test-command ...` for the selected tests of the current task. The `--task-test-*` settings mirror the previous `--full-suite-*` settings; `--task-tests on|off` controls enablement. In configuration, `task_test_validation` and the legacy `full_suite_validation` section have the same contract. Keep one section; conflicting aliases are rejected. Existing configuration remains readable and does not need a rewrite.
 

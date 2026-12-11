@@ -520,7 +520,7 @@ describe('gates/next-step review cycle continuation', () => {
         );
     });
 
-    it('keeps the continuation through the rework preflight and first restart, and expires it on the second restart (OP-052)', () => {
+    it('keeps the continuation through the rework preflight and first restart, and expires it on the second restart', () => {
         const repoRoot = makeTempRepo();
         seedStartedTask(repoRoot, TASK_ID);
         writeReviewCycleContinuation(repoRoot, TASK_ID, {

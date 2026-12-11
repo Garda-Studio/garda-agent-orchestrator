@@ -1551,7 +1551,7 @@ export function isOperatorResetHandoff(result: Pick<ReturnType<typeof resolveNex
         && argv.includes('--dry-run') && !argv.includes('--confirm') && hasHumanRecovery(result.reason, 'task-reset');
 }
 
-/** The T-403 dead end: blocked with neither a command nor an instruction. */
+/** The dead end: blocked with neither a command nor an instruction. */
 export function isDeadEnd(result: Pick<ReturnType<typeof resolveNextStep>,
     'status' | 'next_gate' | 'task_id' | 'navigator_command' | 'commands' | 'reason'>): boolean {
     // The safe-exit preview is the operator's fallback: judge the route by what it states without it.

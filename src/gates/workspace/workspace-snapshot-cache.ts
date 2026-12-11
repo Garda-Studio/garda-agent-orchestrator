@@ -20,7 +20,7 @@ import { normalizeGitChangeClassificationEvidence } from '../../core/git-change-
 import { canonicalPathList, pathListSha256 } from '../shared/canonical-path-list';
 import { readUntrackedBuildOutputRegexes } from '../../core/build-output-paths';
 
-// Bind excluded build outputs separately. Version 8 is reserved by feature/2.0.
+// Bind excluded build outputs separately. Version 8 is reserved.
 const CACHE_VERSION = 10;
 const CACHE_INTEGRITY_SCHEMA_VERSION = 3;
 const CACHE_RELATIVE_PATH = path.join('runtime', 'cache', 'workspace-snapshot.json');

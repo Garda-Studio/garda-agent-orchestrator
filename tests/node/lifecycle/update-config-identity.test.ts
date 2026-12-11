@@ -512,7 +512,7 @@ function captureProjectContinuity(projectRoot: string) {
     const operatorNotes = taskContent.slice(taskContent.indexOf('## Operator Notes'));
     assert.match(operatorNotes, /^## Operator Notes\n/u);
     return { files: preserved.map(file => ({ path: file, bytes: fs.readFileSync(path.join(projectRoot, file)) })),
-        // Round 4 F3 intentionally compacts legacy padding on the next queue write.
+        // The queue write intentionally compacts legacy padding on the next queue write.
         // Compare every cell verbatim after delimiter padding, preserving values and inner whitespace.
         queueRows: queue.rows.map(row => row.cells.map(cell => cell.trimmed)), operatorNotes,
         mode: fs.existsSync(modePath) ? fs.readFileSync(modePath) : null,

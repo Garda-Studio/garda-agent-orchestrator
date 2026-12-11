@@ -307,7 +307,7 @@ describe('gates/task-audit-summary final user report rendering', () => {
     });
 
     it('measures reviewer work from the prepared launch when delegation start was recorded after a blocking reviewer returned', () => {
-        // OnlineSample T-031-F1: prepared 17:04:47, output 17:06:33, delegation start 17:07:31, result recorded 17:07:49.
+        // Field case: prepared 17:04:47, output 17:06:33, delegation start 17:07:31, result recorded 17:07:49.
         const renderedReport = formatFinalUserReport(makeFinalUserReportCloseout({
             review_timing_audit: {
                 entries: [makeFinalUserReportTimingEntry('code', 18_000, {

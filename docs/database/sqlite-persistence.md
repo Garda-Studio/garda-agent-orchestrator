@@ -1,10 +1,10 @@
 # SQLite Persistence Contract
 
-Status: Accepted derived-projection contract after the staged T-1000 sequence.
+Status: Accepted derived-projection contract after the staged rollout below.
 
 This ADR defines the ownership, compatibility, migration, recovery, and
 measurement contract for Garda's SQLite work. It does not make SQLite an
-authoritative store. The T-1000-6 cutover review retained canonical-file
+authoritative store. The cutover review (stage 5) retained canonical-file
 authority, so SQLite remains a disposable, rebuildable projection.
 
 ## Decision
@@ -32,7 +32,7 @@ copy, removal, backup, and rebuild operations confined to one workspace.
 ## Scope And Non-Goals
 
 This contract covers the derived orchestration catalog introduced by the first
-four T-1000 stages and the later project-memory search index. It deliberately
+rollout stages and the later project-memory search index. It deliberately
 does not:
 
 - replace canonical files;
@@ -40,7 +40,7 @@ does not:
   sentinels, or recovery archives into SQLite;
 - permit SQLite-only completion, security, or review decisions;
 - introduce a networked or machine-global database;
-- authorize an authoritative-state cutover; T-1000-6 completed with canonical
+- authorize an authoritative-state cutover; the cutover review completed with canonical
   files retained as the trust and recovery boundary.
 
 ## Source-Of-Truth Matrix
@@ -68,7 +68,7 @@ hash.
 
 ### Derived Catalog Schema v2
 
-T-1000-2 implements the internal adapter under
+Stage 1 implements the internal adapter under
 `src/runtime/sqlite-catalog/`. Schema version 1 contains:
 
 - `canonical_sources` for workspace-relative source identity, observation time,
@@ -81,7 +81,7 @@ T-1000-2 implements the internal adapter under
 - `schema_migrations` for immutable migration checksums and application-version
   provenance.
 
-T-1000-3 adds schema version 2, which stores the last reconciled canonical
+Stage 2 adds schema version 2, which stores the last reconciled canonical
 runtime mutation generation in `catalog_state`. Existing canonical writers
 advance the integrity-checked generation journal only after their file write
 commits. They do not need to open SQLite. If a projection refresh is skipped or
@@ -93,14 +93,14 @@ record hash plus source sequence, byte offset, and source timestamp where those
 values exist. The adapter replaces a complete projection inside one bounded
 `BEGIN IMMEDIATE` transaction only when the normalized projection contains at
 most 10,000 rows, including source and metric-label rows. Larger inputs return
-`rebuild_required` before a writer transaction starts. T-1000-3 must handle that
+`rebuild_required` before a writer transaction starts. Stage 2 handles that
 result through the explicit, progress-reported rebuild outside the interactive
 write path. Failed or contended bounded writes roll back and return a deferred result.
 Initial schema migration also holds the workspace catalog maintenance lock and
 uses the contract's five-second maximum maintenance wait. This stage does not
 scan canonical files, change any command's read path, or make SQLite
-authoritative. T-1000-3 adds the scanner and maintenance orchestration without
-changing query authority; hot read-path adoption remains T-1000-4.
+authoritative. Stage 2 adds the scanner and maintenance orchestration without
+changing query authority; hot read-path adoption is stage 3.
 
 ## Canonical-First Write And Read Ordering
 
@@ -124,7 +124,7 @@ filesystem entries, and no live connection lease exists. Exceeding either
 bound, a live connection, or unsafe metadata returns `deferred` before file
 content is read and leaves the generation stale for explicit reconciliation or
 rebuild. This bound keeps a full-history or large-artifact scan out of
-established-project write latency while T-1000-4 owns benchmark-qualified
+established-project write latency while stage 3 owns benchmark-qualified
 incremental query adoption. Scheduling never changes the canonical result: an
 unavailable SQLite runtime or malformed input inside the bounded envelope emits
 a bounded diagnostic. Normal writes do not create a missing catalog implicitly;
@@ -139,7 +139,7 @@ values back to canonical files.
 
 ### Reconciliation And Maintenance Commands
 
-T-1000-3 projects the canonical active task table, integrity-checked per-task
+Stage 2 projects the canonical active task table, integrity-checked per-task
 event streams, task ledgers, retention state, bounded review metadata referenced
 by those streams, and runtime metrics. A stable snapshot hash covers the sorted
 canonical source identities and content hashes. Normal reconciliation validates
@@ -384,7 +384,7 @@ before the catalog becomes eligible for reads.
 - Raw logs, diffs, prompts, reviewer output bodies, secrets, and arbitrary
   project files are not copied into the catalog.
 - Project-memory indexing is allowlisted, hash-bound, and separately scoped by
-  T-1000-5.
+  stage 4.
 
 ## Benchmark Baseline And Adoption Gates
 
@@ -428,12 +428,12 @@ Query adoption requires all of the following:
 - deterministic rebuild, corruption fallback, concurrency, and migration tests;
 - bounded lock behavior and a working canonical-file fallback.
 
-Any path that misses its gate remains on the canonical reader. T-1000-4 records
-the before/after evidence; T-1000-6 considered authority and rejected the
+Any path that misses its gate remains on the canonical reader. Stage 3 records
+the before/after evidence; stage 5 considered authority and rejected the
 cutover because sustained reliability plus tested export, backup, restore,
 downgrade, and rollback paths were not available.
 
-The T-1000-4 local benchmark and the resulting adaptive adoption boundary are
+The stage 3 local benchmark and the resulting adaptive adoption boundary are
 recorded in [SQLite Query Adoption Evidence](https://github.com/Garda-Studio/garda-agent-orchestrator/blob/master/docs/database/sqlite-query-adoption-evidence.md).
 
 ## Authority Cutover Decision
@@ -464,11 +464,11 @@ remain prohibited.
 
 ## Staged Rollout
 
-1. T-1000-2 builds the derived catalog without changing read authority.
-2. T-1000-3 adds canonical-first ingestion, parity, repair, and rebuild.
-3. T-1000-4 adopts only benchmark-qualified hot queries with file fallback.
-4. T-1000-5 adds hash-bound project-memory search indexing.
-5. T-1000-6 retains canonical-file authority because the cutover prerequisites
+1. Stage 1 builds the derived catalog without changing read authority.
+2. Stage 2 adds canonical-first ingestion, parity, repair, and rebuild.
+3. Stage 3 adopts only benchmark-qualified hot queries with file fallback.
+4. Stage 4 adds hash-bound project-memory search indexing.
+5. Stage 5 retains canonical-file authority because the cutover prerequisites
    are not satisfied.
 
 ## Primary References

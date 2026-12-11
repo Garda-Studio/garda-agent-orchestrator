@@ -526,7 +526,7 @@ describe('gate build-review-context CLI flow binding', () => {
             }
         );
         // The task mode and preflight prescribe depth 2, the depth the code review was recorded at and the depth
-        // next-step passes to build-review-context. Depth 3 is prescribed by nothing, so T-468 refuses the tolerant
+        // next-step passes to build-review-context. Depth 3 is prescribed by nothing, so reuse refuses the tolerant
         // remediation path for it; that refusal must not block the prescribed-depth reuse that follows.
         assert.equal(getEffectiveDepthForPostPreflightRules(
             JSON.parse(fs.readFileSync(preflightPath, 'utf8')) as Record<string, unknown>,

@@ -181,14 +181,14 @@ function reportObservation(identity: string, hash: string, modified: string, cre
         modified_ns: modified, changed_ns: modified, created_ns: created };
 }
 
-test('T-404 accepts a rewritten pre-existing report with retained creation time and new identity', () => {
+test('accepts a rewritten pre-existing report with retained creation time and new identity', () => {
     const before = reportObservation('1:10:1', 'a', '2');
     const rewritten = reportObservation('1:11:1', 'b', '11');
     assert.doesNotThrow(() => assertFreshValidationReport(rewritten, before, 10n, '1970-01-01T00:00:00.001Z'));
     assert.throws(() => assertFreshValidationReport(rewritten, null, 10n, '1970-01-01T00:00:00.001Z'), /foreign|freshly written/);
 });
 
-test('T-404 refuses a merely touched old report and names the directory to clear', () => {
+test('refuses a merely touched old report and names the directory to clear', () => {
     const before = reportObservation('1:10:1', 'a', '2');
     assert.throws(() => assertFreshValidationReport(reportObservation('1:10:1', 'a', '11'), before, 10n,
         '1970-01-01T00:00:00.001Z'), /[Cc]lear.*reports/);

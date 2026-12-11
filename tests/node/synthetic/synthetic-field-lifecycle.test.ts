@@ -100,7 +100,7 @@ const operatorBlock = '```bash\r\n# Project commands: 日本語, $& and `literal
     + 'project action --flag="keep  spaces"\r\n'.repeat(16000) + '```\r\n';
 
 for (const launcher of ['candidate', 'installed'])
-    test(`field R3-1-A: a previous release with a large operator block under Skill Packs updates through the ${launcher} launcher`,
+    test(`field: a previous release with a large operator block under Skill Packs updates through the ${launcher} launcher`,
         { timeout: 900_000 }, () => {
             const project = createProject(root, previous, 'r3-1-a-' + launcher);
             const installed = read(project).toString('utf8');
@@ -122,7 +122,7 @@ for (const launcher of ['candidate', 'installed'])
             assertVerifyPasses(project);
         });
 
-test('field R3-1-B: an unedited previous release migrates with a backup and passes VERIFY', { timeout: 900_000 }, () => {
+test('field: an unedited previous release migrates with a backup and passes VERIFY', { timeout: 900_000 }, () => {
     const project = createProject(root, previous, 'r3-1-b');
     const installed = read(project);
     const update = updateWith(project, candidate.cli);
@@ -140,7 +140,7 @@ function reinit(project: Project): CommandResult {
     return cli(project, ['reinit', '--target-root', project.root, '--init-answers-path', ANSWERS, '--no-prompt'], project.cli, 300_000);
 }
 
-test('field C2-1: an outdated marked selector is refreshed from the template and outside operator text is kept', { timeout: 900_000 }, () => {
+test('field: an outdated marked selector is refreshed from the template and outside operator text is kept', { timeout: 900_000 }, () => {
     const project = createProject(root, candidate, 'c2-1');
     const installed = read(project).toString('utf8');
     const section = templateSection(candidate, SELECTOR);
@@ -161,7 +161,7 @@ test('field C2-1: an outdated marked selector is refreshed from the template and
     assertVerifyPasses(project);
 });
 
-test('field C2-6: a marked file without the selector and with an edited Skill Packs section keeps well-formed markers', { timeout: 900_000 }, () => {
+test('field: a marked file without the selector and with an edited Skill Packs section keeps well-formed markers', { timeout: 900_000 }, () => {
     const project = createProject(root, candidate, 'c2-6');
     const installed = read(project).toString('utf8');
     const section = templateSection(candidate, SELECTOR);
@@ -198,7 +198,7 @@ function snapshotFacts(repoRoot: string) {
     return { changed: [...value.changed_files].sort(), ignored: [...value.ignored_build_output_files ?? []].sort() };
 }
 
-test('field F1: every workspace-snapshot cache hit equals a fresh snapshot after each build-output configuration change', { timeout: 900_000 }, () => {
+test('field: every workspace-snapshot cache hit equals a fresh snapshot after each build-output configuration change', { timeout: 900_000 }, () => {
     const project = createProject(root, candidate, 'f1');
     const pathsFile = path.join(project.root, BUNDLE, 'live/config/paths.json');
     const original = JSON.parse(fs.readFileSync(pathsFile, 'utf8')) as Record<string, unknown>;

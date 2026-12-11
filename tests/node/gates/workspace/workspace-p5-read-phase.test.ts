@@ -10,7 +10,7 @@ import { withInvocationGitReadObservation } from '../../../../src/core/invocatio
 import { withNextStepMeasurement, type NextStepMeasurement } from '../../../../src/core/next-step-measurement';
 import { createWorkspaceSnapshotRequest, createDeferredWorkspaceSnapshotRequest, type WorkspaceSnapshotRequest } from '../../../../src/gates/workspace/workspace-snapshot-cache';
 
-test('P5 T-415-1 one workspace observation per stable phase, fresh observation after mutation', async t => {
+test('one workspace observation per stable phase, fresh observation after mutation', async t => {
     const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-p5-phase-'));
     t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
     const git = (...args: string[]) => execFileSync('git', ['-C', repoRoot, ...args], { stdio: 'pipe' });
@@ -44,7 +44,7 @@ test('P5 T-415-1 one workspace observation per stable phase, fresh observation a
     });
     assert.notEqual(phases[0].scope_content_sha256, phases[1].scope_content_sha256,
         'The second phase must observe the changed source bytes');
-    await t.test('T-415-1 repeated consumers add no probes (RED on base)', () => {
+    await t.test('repeated consumers add no probes (RED on base)', () => {
         t.diagnostic(JSON.stringify(repeatMeasurements.map(measured => measured.io)));
         assert.deepEqual(repeatMeasurements.map(measured => measured.io), [undefined, undefined]);
     });

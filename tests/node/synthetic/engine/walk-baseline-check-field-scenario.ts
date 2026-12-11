@@ -18,7 +18,7 @@ const PLAN_CARD = 'plan card T-007-1';
 const RED_STOP = /Project check node tools\/validate-plan\.cjs is red before this task\. Fix it first \(separately\), or remove it from baseline_checks \(workflow set --baseline-checks\), then run enter-task-mode again\./u;
 
 /**
- * The project's own plan validator, as in the OnlineSample shop: no Garda gate runs it. Default mode reports the old
+ * The project's own plan validator, as in the field project: no Garda gate runs it. Default mode reports the old
  * missing cards (red before the task until the operator adds them). `--app` is green at entry and fails while the
  * product change has no plan card in the regression test, and reports whether the task row is active yet (entry runs it
  * before the status change).
@@ -48,7 +48,7 @@ function events(root: string, type: string): Array<{ outcome: string; details: R
 }
 
 /**
- * T-473 (OnlineSample): T-007-1 only added a contract document, but the project's required plan validator was already red
+ * Field case: the task only added a contract document, but the project's required plan validator was already red
  * on old cards, and nothing told the agent how to treat a red check it did not cause. With both checks declared as
  * baseline checks, the red plan validator stops task-mode entry with one instruction; the operator adds the old cards
  * separately (its own commit) and entry proceeds with both checks green. The task then breaks `--app`: task test

@@ -14,7 +14,7 @@ const WORKFLOW_CONFIGS = ['garda-agent-orchestrator/live/config/workflow-config.
 const CONTROL_PLANE_FILES = ['garda-agent-orchestrator/live/docs/agent-rules/70-security.md'];
 
 export const T437_STALE_BASELINE_FIELD_CASE_ID = 'field-t437-stale-quality-baseline-selection';
-/** The live quality baseline of the T-437 deployment: older than the shipped one. */
+/** The live quality baseline of the field deployment: older than the shipped one. */
 const T437_LIVE_BASELINE = '2026-07-21.t969';
 
 export const OP056_FIELD_CASE_IDS = ['field-onlinesample-op056-config-drift-resolved', 'field-onlinesample-op056-retry-while-drifted-resolved',
@@ -58,7 +58,7 @@ async function runDuringProtectedUpdate(root: string, step: WalkStep, attempts: 
 }
 
 /**
- * OP-056 (OnlineSample T-014-1-2, 2026-11-23), dead-end class (a): a Garda update changed both workflow-config files
+ * Field case, dead-end class (a): a Garda update changed both workflow-config files
  * under the active task, so the preflight classification failed with a protected workflow-config signal; the operator
  * rolled the update back. The latest PREFLIGHT_FAILED event must no longer pin the navigator to the self-guard
  * maintenance route (doctor only): next-step re-checks the cause against the current files and offers the failed
@@ -116,7 +116,7 @@ function liveQualityBaseline(root: string): string {
 }
 
 /**
- * T-437 (real 2.0 deployment, 2026-11-24), dead-end class (b): the installed live workflow config still carries an older
+ * Field case, dead-end class (b): the installed live workflow config still carries an older
  * quality baseline than the shipped one. Next-step offers its own `workflow set --task-test-command ...` selection; the
  * selector counted the automatic baseline stamp as a second requested setting and refused it, so the only way on was a
  * Garda update. The offered selection must be accepted by its handler while the live baseline stays untouched (the selection
@@ -130,7 +130,7 @@ export function staleQualityBaselineSelectionScenario(): WalkScenario {
         edits: [{ path: 'src/app.ts', append: '// Product change.\n' }, { path: 'tests/app.test.ts', append: '// Task regression.\n' }],
         expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL'], enforceReviewExpectations: true,
         expectedGates: ['task-test-selection'],
-        disturbanceReason: 'T-437: the installed live workflow config keeps an older quality baseline than the shipped one while next-step offers the task-test selection.',
+        disturbanceReason: 'Field case: the installed live workflow config keeps an older quality baseline than the shipped one while next-step offers the task-test selection.',
         // After agent-init (which stamps the shipped baseline): the older installation's live config and the
         // protected manifest that installation trusted, before task entry.
         setup: root => {
@@ -174,7 +174,7 @@ async function reclassifyUnchangedScope(steps: readonly WalkStep[], step: WalkSt
 }
 
 /**
- * T-437 (real 2.0 deployment, 2026-11-24), dead-end class (c): all reviews passed, project-memory-impact recorded its
+ * Field case, dead-end class (c): all reviews passed, project-memory-impact recorded its
  * status, and the agent ran doc-impact-gate with the other project-memory flag than the one next-step offered. Completion
  * rejected the mismatch; next-step then asked for a preflight refresh, the agent reclassified the unchanged tree, and the
  * navigator offered an operator-confirmed restart with every review again. The walk agent repeats both mistakes (it runs
@@ -195,8 +195,8 @@ export function closeoutEvidenceMistakeScenario(id: typeof T437_DOC_IMPACT_FLAG_
         expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL'], enforceReviewExpectations: true,
         expectedFailingGates: [],
         disturbanceReason: flagMistake
-            ? 'T-437: the agent passes the other project-memory flag to doc-impact-gate, then reclassifies the unchanged tree after the completion failure.'
-            : 'T-437: general rule, the agent reclassifies the unchanged tree after the review gate passed.',
+            ? 'Field case: the agent passes the other project-memory flag to doc-impact-gate, then reclassifies the unchanged tree after the completion failure.'
+            : 'General rule: the agent reclassifies the unchanged tree after the review gate passed.',
         configure: () => { mistaken = false; reclassified = false; offeredFlag = ''; seenSteps = []; },
         execute: async (root, step) => {
             if (flagMistake && !mistaken && step.gate === 'doc-impact-gate') {
@@ -205,8 +205,8 @@ export function closeoutEvidenceMistakeScenario(id: typeof T437_DOC_IMPACT_FLAG_
                 mistaken = true;
                 await runOperatorApprovedCommand(step, [[offeredFlag, PROJECT_MEMORY_FLAGS.find(flag => flag !== offeredFlag) ?? '']]);
                 assert.equal(step.exitCode, 0, 'doc-impact-gate records the wrong flag: ' + step.output);
-                // As in T-437, the agent goes straight on to completion, which rejects the contradicting claim and records
-                // COMPLETION_GATE_FAILED. The release T-437 ran on routed this state to completion-gate; the current CLI
+                // As in the field case, the agent goes straight on to completion, which rejects the contradicting claim and records
+                // COMPLETION_GATE_FAILED. The release the field task ran on routed this state to completion-gate; the current CLI
                 // refuses that out-of-order call without a record, so the walk runs the gate's own verdict and records its
                 // failure through the same lifecycle emitter the completion-gate handler uses.
                 const taskId = /--task-id "([^"]+)"/u.exec(step.command ?? '')?.[1];

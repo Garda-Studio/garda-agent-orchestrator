@@ -20,7 +20,7 @@ import {
     resolveStrictDecompositionFailedReviewCheckpoint
 } from '../../../../src/gates/task-mode/strict-decomposition-recheck';
 
-/** The field T-212 row: its notes plan sub-cards and point at an approved card with a six-file cap per sub-card. */
+/** The field task row: its notes plan sub-cards and point at an approved card with a six-file cap per sub-card. */
 const FIELD_PARENT_NOTES = 'Card: docs_local/task-cards/proposals/T-212-proposal.md (approved 2026-10-20; run its sub-cards in order, '
     + 'one task each; save an approved task plan before start). Card: docs_local/task-cards/T-212.md (DRAFT). Read T-212-1 history.';
 const FIELD_CARD = [

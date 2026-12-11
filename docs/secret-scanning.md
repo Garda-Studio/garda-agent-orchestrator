@@ -11,7 +11,7 @@ to diagnostics and artifacts.
 | Layer | Purpose |
 |---|---|
 | **Secret scanning (this doc)** | Prevents secrets from entering the repository. |
-| **Runtime redaction (T-014)** | Sanitises secrets that reach diagnostics/artifacts at runtime. |
+| **Runtime redaction** | Sanitises secrets that reach diagnostics/artifacts at runtime. |
 
 Together the two layers form a defence-in-depth approach: scanning stops
 secrets at the source while redaction limits exposure if a secret slips

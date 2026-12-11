@@ -70,7 +70,7 @@ describe('security review task-intent classification', () => {
         assert.equal(result.required_reviews.code, true);
     });
 
-    it('recognizes the exact structured follow-up shape that created T-979-17-F1', () => {
+    it('recognizes the exact structured follow-up shape of a field security follow-up task', () => {
         const taskIntent =
             '[security] Follow up medium F-001: Dirty-baseline command scope preserves outside-root paths';
 

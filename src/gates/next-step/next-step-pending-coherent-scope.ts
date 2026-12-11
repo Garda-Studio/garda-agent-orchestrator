@@ -30,7 +30,7 @@ export function resolvePendingCoherentScopeRoute(input: {
         const preview = `${cliPrefix} gate task-reset --task-id ${task} --reopen --dry-run --repo-root "."`;
         const reset = `${cliPrefix} gate task-reset --task-id ${task} --reopen --one-action --confirm`
             + ' --operator-confirmed yes --operator-confirmed-at-utc "<ISO-8601 timestamp>" --repo-root "."';
-        // Only the operator may confirm the reset: the one command is the operator-only --confirm reset (T-403 operator decision).
+        // Only the operator may confirm the reset: the one command is the operator-only --confirm reset.
         return {
             status: 'BLOCKED', nextGate: 'task-reset', decision: 'operator',
             title: 'Ask the operator to reset the task and enter task mode again.',

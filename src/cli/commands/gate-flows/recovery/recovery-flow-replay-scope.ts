@@ -216,7 +216,7 @@ export function getReviewCyclePrePreflightRefreshPlan(
     repoRoot: string,
     taskId: string,
     options: {
-        /** The user approved a new review cycle after REVIEW_GATE_PASSED (operator decision 5); completion stays closed. */
+        /** The user approved a new review cycle after REVIEW_GATE_PASSED; completion stays closed. */
         reviewGateReopenApproved?: boolean;
         /** The caller verified a lost review context and its receipt with an unchanged workspace. */
         verifiedLostReviewContextRecovery?: boolean;

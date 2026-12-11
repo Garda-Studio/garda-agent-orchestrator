@@ -28,7 +28,7 @@ test('P5 linear history tolerance rejects repeated verification/parsing and any 
     }
 });
 
-test('P5 T-451-3 new cost regressions are collected by default and release coverage without running those groups', () => {
+test('new cost regressions are collected by default and release coverage without running those groups', () => {
     const root = getRepoRoot(), buildRoot = path.resolve(__dirname, '../../..');
     const scripts = (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts;
     const build: BuildResult = { repoRoot: root, buildRoot, copiedFiles: [], generatedCliPath: '', manifestPath: '' };

@@ -69,7 +69,7 @@ const scenarios: WalkScenario[] = [
         }
     },
     {
-        // OP-065: a test fix restart keeps the code PASS. The trust-boundary checklist goes stale with the restart, so the
+        // A test fix restart keeps the code PASS. The trust-boundary checklist goes stale with the restart, so the
         // restart prepares no context and the code receipt is reused after it, under its decision. The repeated test
         // reviewer then fails to launch; the evidence-only restart of 'test' keeps that reused code receipt as it is,
         // and the navigator must accept it after build-review-context and finish.

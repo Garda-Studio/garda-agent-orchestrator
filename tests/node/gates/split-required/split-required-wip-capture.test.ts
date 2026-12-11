@@ -292,7 +292,7 @@ function captureDirectories(repoRoot: string): string[] {
 
 describe('split-required WIP capture boundary', () => {
     for (const diffRenames of ['true', 'false']) {
-        it(`T-168 captures both staged rename endpoints and restores the exact index with diff.renames=${diffRenames}`, (context) => {
+        it(`captures both staged rename endpoints and restores the exact index with diff.renames=${diffRenames}`, (context) => {
             const repoRoot = makeRepo();
             context.after(() => removeTempRoot(repoRoot));
             const before = prepareStagedRename(repoRoot, diffRenames);
@@ -322,7 +322,7 @@ describe('split-required WIP capture boundary', () => {
             assertStagedRenameRestored(repoRoot, before);
         });
 
-        it(`T-168 rejects a staged rename whose source endpoint is outside scope with diff.renames=${diffRenames}`, (context) => {
+        it(`rejects a staged rename whose source endpoint is outside scope with diff.renames=${diffRenames}`, (context) => {
             const repoRoot = makeRepo();
             context.after(() => removeTempRoot(repoRoot));
             const before = prepareStagedRename(repoRoot, diffRenames);
@@ -337,7 +337,7 @@ describe('split-required WIP capture boundary', () => {
             assert.deepEqual(captureDirectories(repoRoot), []);
         });
 
-        it(`T-168 rolls back a staged rename after a suspension failure with diff.renames=${diffRenames}`, (context) => {
+        it(`rolls back a staged rename after a suspension failure with diff.renames=${diffRenames}`, (context) => {
             const repoRoot = makeRepo();
             context.after(() => removeTempRoot(repoRoot));
             const before = prepareStagedRename(repoRoot, diffRenames);

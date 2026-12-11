@@ -8,7 +8,7 @@ import { COMMON_REVIEW_MATRIX, MATRIX_MODES, commonReviewMatrixCells, matrixLaun
 import { STACK_MANIFESTS } from './engine/walk-stack-fixtures';
 import { assertMatrixReuseReceipt, nativeReviewMatrixScenario, requireMatrixReuseOrigin } from './engine/review-matrix-native';
 
-test('the five T-022-2 audit controls encode scope, changed intent, first review, structural repair and recovery rules', () => {
+test('the five field audit controls encode scope, changed intent, first review, structural repair and recovery rules', () => {
     const controls = COMMON_REVIEW_MATRIX.filter(row => row.id.startsWith('audit-'));
     assert.equal(controls.length, 5);
     const s1 = controls.find(row => row.id === 'audit-s1-config-expansion')!;

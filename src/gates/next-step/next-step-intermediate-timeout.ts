@@ -82,7 +82,7 @@ export function resolveTimedOutIntermediateRoute(options: {
             + 'running it again unchanged fails the same way. With operator confirmation, run it with the explicit '
             + `limit below (twice the observed run time). Alternatively split the check into smaller runs with `
             + '--selected-case so that each one finishes within the default limit.',
-        // 1.4.4 has no typed command boundaries: the label carries the operator confirmation, as other routes do.
+        // There are no typed command boundaries: the label carries the operator confirmation, as other routes do.
         commands: [buildCommand('Run the check with a longer limit after operator confirmation', withTimeout)]
     };
 }

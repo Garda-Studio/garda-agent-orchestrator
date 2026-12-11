@@ -23,11 +23,11 @@ The registered finite guard classes are:
 | Independent / chain / fanout | Production and middle-node helper repairs require different downstream sets. |
 | Missing/corrupt receipt/report/context | Authentic result evidence is required; a derived context is rebuilt without a new review. |
 | Invalid report | Original reviewer corrects its report; an unavailable reviewer permits only that lane's fresh launch. |
-| T-022-2 S1: CODE failure and config scope expansion | CODE repeats in FULL; first reviews of other required lanes are FULL. |
-| T-022-2 S2: changed task-intent after CODE/DB/SECURITY PASS | Native coherent restart; all mandatory lanes are FULL and old PASS evidence cannot be reused. |
-| T-022-2 S3: bounded production and structural test fix after PERFORMANCE FAIL | CODE/REFACTOR/PERFORMANCE DELTA; first TEST FULL; unrelated accepted lanes recorded as reuse. |
-| T-022-2 S4: 28 structural test lines after TEST FAIL | REFACTOR/TEST DELTA; all other accepted lanes recorded as reuse. |
-| T-022-2 recovery | Invalid command and a real occupied test marker are refused; closeout recovery adds zero fresh launches. |
+| Field S1: CODE failure and config scope expansion | CODE repeats in FULL; first reviews of other required lanes are FULL. |
+| Field S2: changed task-intent after CODE/DB/SECURITY PASS | Native coherent restart; all mandatory lanes are FULL and old PASS evidence cannot be reused. |
+| Field S3: bounded production and structural test fix after PERFORMANCE FAIL | CODE/REFACTOR/PERFORMANCE DELTA; first TEST FULL; unrelated accepted lanes recorded as reuse. |
+| Field S4: 28 structural test lines after TEST FAIL | REFACTOR/TEST DELTA; all other accepted lanes recorded as reuse. |
+| Field recovery | Invalid command and a real occupied test marker are refused; closeout recovery adds zero fresh launches. |
 
 The original stand also retains its policy, scope, protected-boundary, launch, reset, evidence, scheduling and disturbance families. Release CI selects all deep families on every stack on both Linux and Windows. This matrix complements those checks; it does not replace their counter ceilings, integrity checks or route coverage.
 
@@ -63,7 +63,7 @@ This is a finite matrix of explicit states and guard boundaries. It makes no cla
 
 ## Exact fresh-launch oracle
 
-The five `audit-*` controls come from section 6 of `evidence-831e75192c.md`. They are rule controls, not claims of confirmed needless launches in that task. S3/S4 freeze the field project's structural-test threshold of 20 before task entry, so 28 lines require REFACTOR. The ordinary matrix threshold remains 50. S1 adds a real config file and a small production fix; S2 changes the actual `--task-intent` through native coherent restart. It does not duplicate the separate refined-initial-intent scenario owned by `w1-intent`. Recovery uses an actual native task-test owner and its emitted marker, preserves that marker during the rejected concurrent call, then lets the owner finish. No marker, PASS, source receipt or lifecycle event is fabricated. Inventory exposes the five rules and their launch contracts as `auditControls`.
+The five `audit-*` controls come from an audit of the field task's review launches. They are rule controls, not claims of confirmed needless launches in that task. S3/S4 freeze the field project's structural-test threshold of 20 before task entry, so 28 lines require REFACTOR. The ordinary matrix threshold remains 50. S1 adds a real config file and a small production fix; S2 changes the actual `--task-intent` through native coherent restart. It does not duplicate the separate refined-initial-intent scenario owned by `w1-intent`. Recovery uses an actual native task-test owner and its emitted marker, preserves that marker during the rejected concurrent call, then lets the owner finish. No marker, PASS, source receipt or lifecycle event is fabricated. Inventory exposes the five rules and their launch contracts as `auditControls`.
 
 The same launch sequence is expected on every stack. In parallel policies the deterministic synthetic agent selects the canonical permitted launch order. Reuse does not add a fresh launch.
 

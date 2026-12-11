@@ -12,7 +12,7 @@ import { buildTaskValidationPlan } from '../../../src/core/task-validation-plan'
 import { taskTestProcessEvidenceViolations } from '../../../src/gates/full-suite/task-test-execution-proof';
 import { detectStaleValidationEvidenceFailureReason } from '../../../src/gates/next-step/next-step-review-artifact-failure-detection';
 
-test('T-457: new and legacy config names normalize identically without rewriting input', context => {
+test('new and legacy config names normalize identically without rewriting input', context => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-p4-names-'));
     context.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const configPath = path.join(root, 'garda-agent-orchestrator/live/config/workflow-config.json');
@@ -32,7 +32,7 @@ test('T-457: new and legacy config names normalize identically without rewriting
     assert.throws(() => loadFullSuiteValidationConfig(root), /Conflicting/u);
 });
 
-test('T-457: both gate names explain task tests and navigator offers the task command option', () => {
+test('both gate names explain task tests and navigator offers the task command option', () => {
     const current = getGateHelpEntry('task-test-validation');
     assert.deepEqual(getGateHelpEntry('full-suite-validation'), current);
     assert.match(current.summary, /selected task tests/u);
@@ -44,7 +44,7 @@ test('T-457: both gate names explain task tests and navigator offers the task co
     assert.doesNotMatch(command, /--full-suite-command/u);
 });
 
-test('T-441: a bare old PASS cannot substitute for a bound selection and execution', () => {
+test('a bare old PASS cannot substitute for a bound selection and execution', () => {
     const barePass = { exit_code: 0, timed_out: false };
     assert.ok(taskTestProcessEvidenceViolations(undefined, barePass).length);
     const plan = buildTaskValidationPlan('runner checks/own.case', [{ path: 'checks/own.case', sha256: 'a'.repeat(64) }]);
@@ -52,7 +52,7 @@ test('T-441: a bare old PASS cannot substitute for a bound selection and executi
     assert.ok(taskTestProcessEvidenceViolations(undefined, barePass, plan).length);
 });
 
-test('T-457: stale-evidence recovery reads current and legacy validation names', () => {
+test('stale-evidence recovery reads current and legacy validation names', () => {
     for (const name of ['full-suite validation', 'task test validation', 'task-test-validation', 'TaskTestValidation']) {
         const report = `TEST REVIEW FAILED\nEvidence-only failure: ${name} is stale.\n## Findings by Severity\nNone.\n`;
         assert.ok(detectStaleValidationEvidenceFailureReason(report), name);

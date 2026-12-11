@@ -57,7 +57,7 @@ describe('managed configuration byte identity', () => {
 
     for (const status of ['IN_PROGRESS', 'IN_REVIEW']) {
         for (const [format, serialize] of Object.entries(formats)) {
-            it(`T-419 defers new path defaults during ${status} in ${format} format and migrates after completion`, () => {
+            it(`defers new path defaults during ${status} in ${format} format and migrates after completion`, () => {
                 const existing = { runtime_roots: ['units/'], ordinary_doc_paths: ['notes/domain.md'] };
                 const template = { runtime_roots: ['src/'], ordinary_doc_paths: [],
                     untracked_build_output_regexes: ['(^|/)target/'], metrics_path: 'runtime/metrics.jsonl' };

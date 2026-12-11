@@ -229,7 +229,7 @@ it('retains configuration binding for a docs-only review context', () => {
     /command/u);
 });
 
-it('builds the test review context after task tests are turned off mid-task (T-484)', () => {
+it('builds the test review context after task tests are turned off mid-task', () => {
     const { options, configPath } = makeFixture('code');
     seedFullSuiteValidation(options.repoRoot, TASK_ID, 'PASSED');
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;

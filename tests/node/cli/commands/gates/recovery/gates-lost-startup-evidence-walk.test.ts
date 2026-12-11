@@ -7,7 +7,7 @@ import { WALK_SCENARIOS } from '../../../../synthetic/engine/walk-scenarios';
 import type { EconomyFacts } from '../../../../synthetic/engine/walk-economy';
 import { removeWalkDirectory } from '../../../../synthetic/engine/walk-checkpoint';
 
-// Operator decision 2026-11-04: lost or corrupt startup evidence binds no review. Garda rebuilds it through the real
+// Lost or corrupt startup evidence binds no review. Garda rebuilds it through the real
 // startup gates: before preflight by repeating handshake-diagnostics and shell-smoke-preflight, after it through
 // restart-coherent-cycle, which keeps passed reviews for an unchanged workspace and asks no approval.
 

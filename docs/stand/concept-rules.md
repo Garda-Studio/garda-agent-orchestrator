@@ -1,6 +1,6 @@
 # Concept rule IDs (sections 2–7)
 
-Stable clause inventory of stack-universal-validation-concept.md (binding review source, November 2026). IDs identify clauses, not a second product implementation. The shared product API remains src/core/task-validation-plan.ts. History-work wording incorporates the binding phase-2 operator decision: linear event work is allowed with one read/verification per event and a growth tolerance.
+Stable clause inventory of the stack-universal validation concept (binding review source, November 2026). IDs identify clauses, not a second product implementation. The shared product API remains src/core/task-validation-plan.ts. History-work wording allows linear event work with one read/verification per event and a growth tolerance.
 
 When the concept changes, add a stable ID here before mapping its property in stand-properties.json. The meta-test enumerates this inventory independently of property mappings, and rejects missing IDs and new gates. Never delete a failed rule or weaken an expectation to obtain green.
 

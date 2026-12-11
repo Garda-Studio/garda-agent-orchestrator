@@ -545,7 +545,7 @@ test('validateManifest works against the real repo MANIFEST.md', () => {
 });
 
 /* ------------------------------------------------------------------ */
-/*  formatManifestResultCompact (T-019)                               */
+/*  formatManifestResultCompact                                       */
 /* ------------------------------------------------------------------ */
 
 test('formatManifestResultCompact emits single line on success', () => {

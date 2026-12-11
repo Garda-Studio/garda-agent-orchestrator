@@ -9,7 +9,7 @@ export const T032_UNRESOLVED_CASE_FIELD_CASE_ID = 'field-onlinesample-t032-unres
 const GATE_MESSAGE = 'selected case remains UNRESOLVED; source coverage is not result closure.';
 
 /**
- * OnlineSample T-032 (GitHub Copilot): the test reviewer left its selected native cases UNRESOLVED (it cited the test
+ * Field case: the test reviewer left its selected native cases UNRESOLVED (it cited the test
  * source, not the retained result). Self-check and record-review-result accepted that report, required-reviews-check
  * refused it, and next-step looped on rebuilding the upstream code context. The record refuses the report for its own
  * content with the gate's message, before any gate sees it; only the test reviewer corrects it, other lanes are untouched.

@@ -101,7 +101,7 @@ export type NextStepValidationRejectionFacts =
         /** The task-command cases the rejected phases require; the route names their recorded command when one covers them. */
         cases?: Array<{ source: string; case_id: string }> };
 
-/** Consecutive fresh inspections a typed race may ask for before the operator decides (T-403: no endless retry). */
+/** Consecutive fresh inspections a typed race may ask for before the operator decides (no endless retry). */
 export const VALIDATION_INSPECTION_RETRY_LIMIT = 3;
 
 function readLiveFileSha256(filePath: string): string | null {

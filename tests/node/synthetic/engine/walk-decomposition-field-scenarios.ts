@@ -4,9 +4,9 @@ import * as path from 'node:path';
 import type { WalkScenario } from './navigator-walk';
 
 /**
- * Field T-212 (2026-11-25): a formal single-cycle decision ("about six files") grew to nine files; child rows were hand-added.
- * Field sample T-014-2 (Garda 1.4.4): the decision was first demanded after the code was written, at the preflight refresh.
- * Sol review (round 2): a split recorded after implementation dead-ended between WIP suspension and materialization.
+ * Field case: a formal single-cycle decision ("about six files") grew to nine files; child rows were hand-added.
+ * Field case: the decision was first demanded after the code was written, at the preflight refresh.
+ * Field review: a split recorded after implementation dead-ended between WIP suspension and materialization.
  */
 export const T212_FIELD_CASE_IDS = ['field-t212-decomposition-estimate-exceeded', 'field-t212-materialized-decomposition-children',
     'field-t014-2-decision-before-implementation', 'field-t212-late-split-materialize'] as const;
@@ -111,7 +111,7 @@ function writeWorkPackageContract(root: string): string {
 /**
  * The split is recorded only after the implementation: next-step captures and suspends the parent WIP, offers the
  * materialize command, and after it the parent is DECOMPOSED with the first child next. No step dead-ends.
- * Sol round 3: the agent edits the parent again after the suspension; next-step recaptures that edit, keeping the
+ * Field review: the agent edits the parent again after the suspension; next-step recaptures that edit, keeping the
  * first capture, before the materialize command can link the children.
  */
 function lateSplitScenario(): WalkScenario {
@@ -119,7 +119,7 @@ function lateSplitScenario(): WalkScenario {
     return {
         id: T212_FIELD_CASE_IDS[3], profile: 'strict', expectedReviews: {}, expectedModes: [], edits: EDITS,
         expectedTerminalStatus: 'DECOMPOSED', expectedBlockedGate: 'child-task', expectedGuidance: /next unfinished child/iu,
-        disturbanceReason: 'Sol round 2: a split-required decision recorded after implementation must reach the child rows.',
+        disturbanceReason: 'Field review: a split-required decision recorded after implementation must reach the child rows.',
         prepare: async (root, steps, run) => {
             const last = steps.at(-1);
             if (decided && !materialized && last?.effectResult?.gate === 'strict-decomposition-split-routing') {

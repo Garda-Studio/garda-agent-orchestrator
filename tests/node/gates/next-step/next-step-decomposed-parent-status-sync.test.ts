@@ -325,7 +325,7 @@ describe('gates/next-step decomposed parent status sync', () => {
         }
     });
 
-    it('ignores T-408-style operational backticks after an explicit child list', () => {
+    it('ignores operational backticks after an explicit child list', () => {
         const repoRoot = makeTempRepo();
         fs.writeFileSync(path.join(repoRoot, 'TASK.md'), [
             '# TASK.md',

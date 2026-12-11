@@ -236,7 +236,7 @@ function canCreateSymlinks(): boolean {
             // On Windows, EPERM usually means "Developer Mode" is off or not running as Admin.
             // This is a legitimate environment constraint, not a code failure.
             if (process.platform === 'win32' && e.code === 'EPERM') {
-                // Policy: T-494 decides to keep explicit skip with a clear diagnostic.
+                // Policy: keep the explicit skip with a clear diagnostic.
                 // Coverage fallback: resolveRealPath and isSubpath are still tested via 
                 // non-escaping paths and deep ancestor resolution (see above).
                 return false;

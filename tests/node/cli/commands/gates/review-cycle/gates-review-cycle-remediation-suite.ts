@@ -2752,7 +2752,7 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
         });
     });
 
-    // The field flow (OP-065) refreshes only the checklist after the restart: no compile separates that restart from
+    // The field flow refreshes only the checklist after the restart: no compile separates that restart from
     // the reused code receipt, so a later evidence-only restart keeps the code context and its reused receipt.
     for (const keepPreflightAndCompile of [false, true]) it('restart-review-cycle preserves upstream lanes when failed test remediation edits an existing test file'
         + (keepPreflightAndCompile ? ' and only the checklist is refreshed' : ''), { concurrency: false }, async () => {
@@ -2926,7 +2926,7 @@ describe('cli/commands/gates – review-cycle remediation reuse policy', {
         });
         assert.equal(evidenceRestart.exitCode, 0, evidenceRestart.outputLines.join('\n'));
         assert.match(evidenceRestart.outputLines.join('\n'), /DetectionSource: review_evidence_only/u);
-        // OP-065: the kept code review is itself a reused receipt. The navigator offers its context build once.
+        // The kept code review is itself a reused receipt. The navigator offers its context build once.
         const navigatorBeforeCodeReuse = resolveNextStepAfterEffects(taskId, repoRoot);
         assert.equal(navigatorBeforeCodeReuse.next_gate, 'build-review-context', navigatorBeforeCodeReuse.reason);
         assert.match(navigatorBeforeCodeReuse.commands[0].command, /--review-type "?code"?/u, navigatorBeforeCodeReuse.reason);

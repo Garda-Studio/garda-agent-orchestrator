@@ -326,7 +326,7 @@ test('update preflight retains active timeline evidence when the queue has a mal
         /Active task discovery is unknown.*TASK\.md line 6 has 10 cells instead of 9.*Finish task T-CLOSED/u);
 });
 
-test('update preflight names a second table under Active Queue that hides an IN_PROGRESS row (T-499)', t => {
+test('update preflight names a second table under Active Queue that hides an IN_PROGRESS row', t => {
     const w = workspace(t);
     writeTaskQueue(w.targetRoot, 'DONE', 'T-CLOSED');
     fs.appendFileSync(path.join(w.targetRoot, 'TASK.md'), '\n| ID | Status | Priority | Area | Title | Owner | Updated | Profile | Notes |\n'

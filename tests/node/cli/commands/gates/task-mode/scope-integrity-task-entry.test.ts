@@ -25,8 +25,8 @@ import { buildGitDiffSummary } from '../../../../../../src/gates/review-context/
 import { buildReviewTreeState } from '../../../../../../src/gates/review/review-tree-state';
 import { scopeEntryFixture, writeScopeFile } from '../../../../scope-integrity-fixtures';
 
-// P3 / T-428: a declaration of an exact source survives a build-like directory name.
-test('P3 T-428 native entry keeps exact planned sources visible across scope and review consumers', t => {
+// A declaration of an exact source survives a build-like directory name.
+test('native entry keeps exact planned sources visible across scope and review consumers', t => {
     const f = scopeEntryFixture(t);
     const sources = ['bin/release.sh', 'nested/build/generate.py', 'out/handwritten.ts', 'dist/publish.sh'];
     f.enter(sources);
@@ -49,7 +49,7 @@ test('P3 T-428 native entry keeps exact planned sources visible across scope and
     assert.deepEqual(tree.changed_files, [...sources].sort());
 });
 
-test('P3 T-428 attached approved plan publishes exact visibility without a second explicit declaration', t => {
+test('attached approved plan publishes exact visibility without a second explicit declaration', t => {
     const f = scopeEntryFixture(t);
     const planPath = resolveCanonicalTaskPlanPath(f.root, f.taskId);
     writeScopeFile(f.root, path.relative(f.root, planPath), serializeTaskPlan(validateTaskPlan({
@@ -66,7 +66,7 @@ test('P3 T-428 attached approved plan publishes exact visibility without a secon
     assert.ok(!snapshot.changed_files.includes('bin/other.sh'));
 });
 
-test('P3 T-428 planned visibility changes invalidate persisted scope and retained read generations', t => {
+test('planned visibility changes invalidate persisted scope and retained read generations', t => {
     const f = scopeEntryFixture(t);
     f.enter(['src/app.ts']);
     writeScopeFile(f.root, 'bin/release.sh');
@@ -84,7 +84,7 @@ test('P3 T-428 planned visibility changes invalidate persisted scope and retaine
     assert.throws(() => getWorkspaceSnapshot(f.root, 'git_auto', true, [], generation), /planned|authenticated|generation/iu);
 });
 
-test('P3 T-428 repeated reads in a stable generation add zero Git ACL or filesystem probes', t => {
+test('repeated reads in a stable generation add zero Git ACL or filesystem probes', t => {
     const f = scopeEntryFixture(t);
     f.enter(['bin/release.sh']);
     writeScopeFile(f.root, 'bin/release.sh');
@@ -106,9 +106,9 @@ test('P3 T-428 repeated reads in a stable generation add zero Git ACL or filesys
     });
 });
 
-// P3 / T-456: native identity maps preserve exact paths; ordinary values remain redacted.
+// Native identity maps preserve exact paths; ordinary values remain redacted.
 for (const staged of [false, true]) {
-    test(`P3 T-456 native ${staged ? 'staged' : 'unstaged'} baseline preserves path-keyed digests and protected continuation`, t => {
+    test(`native ${staged ? 'staged' : 'unstaged'} baseline preserves path-keyed digests and protected continuation`, t => {
         const f = scopeEntryFixture(t, true);
         const files = ['src/core/auth/token.ts', 'src/credentials/password.ts', 'src/secrets/api-key.ts'];
         for (const file of files) writeScopeFile(f.root, file, 'export const local = 1;\n');
@@ -143,7 +143,7 @@ for (const staged of [false, true]) {
     });
 }
 
-test('P3 T-456 arbitrary caller JSON never gains a native digest-map redaction exemption', () => {
+test('arbitrary caller JSON never gains a native digest-map redaction exemption', () => {
     const payload = { event_source: 'enter-task-mode', status: 'PASSED', outcome: 'PASS', task_id: 'T-P3-SCOPE',
         dirty_workspace_baseline: { changed_files: ['src/auth/token.ts'],
             file_hashes: { 'src/auth/token.ts': 'a'.repeat(64) },
@@ -160,7 +160,7 @@ test('P3 T-456 arbitrary caller JSON never gains a native digest-map redaction e
 });
 
 for (const linkedMetadata of [false, true]) {
-    test(`P3 T-428 fresh process restores native visibility with ${linkedMetadata ? 'linked' : 'ordinary'} Git metadata`, t => {
+    test(`fresh process restores native visibility with ${linkedMetadata ? 'linked' : 'ordinary'} Git metadata`, t => {
         const f = scopeEntryFixture(t);
         if (linkedMetadata) {
             fs.renameSync(path.join(f.root, '.git'), path.join(f.root, '.git-storage'));
@@ -183,7 +183,7 @@ for (const linkedMetadata of [false, true]) {
     });
 }
 
-test('P3 T-428 modified native visibility metadata cannot retain a foreign scope hint', t => {
+test('modified native visibility metadata cannot retain a foreign scope hint', t => {
     const f = scopeEntryFixture(t);
     f.enter(['bin/release.sh']);
     writeScopeFile(f.root, 'bin/release.sh');
@@ -195,7 +195,7 @@ test('P3 T-428 modified native visibility metadata cannot retain a foreign scope
     assert.deepEqual(filterBuildOutputScopePaths(f.root, ['bin/release.sh', 'bin/foreign.sh']), []);
 });
 
-test('P3 T-428 native refusal publishes no new planned-source hint', t => {
+test('native refusal publishes no new planned-source hint', t => {
     const f = scopeEntryFixture(t);
     assert.throws(() => runEnterTaskMode({ repoRoot: f.root, taskId: f.taskId, provider: 'Codex',
         taskSummary: 'Refused protected source scope', plannedChangedFiles: ['bin/refused.sh'],
@@ -204,7 +204,7 @@ test('P3 T-428 native refusal publishes no new planned-source hint', t => {
     assert.deepEqual(filterBuildOutputScopePaths(f.root, ['bin/refused.sh']), []);
 });
 
-test('P3 T-428 external metadata replacement invalidates the invocation after retained scope reads', t => {
+test('external metadata replacement invalidates the invocation after retained scope reads', t => {
     const f = scopeEntryFixture(t);
     f.enter(['bin/release.sh']);
     writeScopeFile(f.root, 'bin/release.sh');
@@ -218,7 +218,7 @@ test('P3 T-428 external metadata replacement invalidates the invocation after re
     }), /changed|snapshot|observation/iu);
 });
 
-test('P3 T-428 approved-plan visibility preserves an existing build-like dirty baseline without granting ownership', t => {
+test('approved-plan visibility preserves an existing build-like dirty baseline without granting ownership', t => {
     const f = scopeEntryFixture(t);
     const planPath = resolveCanonicalTaskPlanPath(f.root, f.taskId);
     writeScopeFile(f.root, path.relative(f.root, planPath), serializeTaskPlan(validateTaskPlan({
@@ -234,7 +234,7 @@ test('P3 T-428 approved-plan visibility preserves an existing build-like dirty b
     assert.ok(!baseline.entry_authorized_files.includes('bin/release.sh'));
 });
 
-test('P3 T-428 malformed approved source scope refuses before native artifact publication', t => {
+test('malformed approved source scope refuses before native artifact publication', t => {
     const f = scopeEntryFixture(t);
     const planPath = resolveCanonicalTaskPlanPath(f.root, f.taskId);
     writeScopeFile(f.root, path.relative(f.root, planPath), serializeTaskPlan(validateTaskPlan({
@@ -246,7 +246,7 @@ test('P3 T-428 malformed approved source scope refuses before native artifact pu
     assert.equal(fs.existsSync(f.artifactPath), false);
 });
 
-test('P3 T-428 external same-scope native re-entry invalidates retained readers after the existing entry read', t => {
+test('external same-scope native re-entry invalidates retained readers after the existing entry read', t => {
     const f = scopeEntryFixture(t);
     const files = ['bin/release.sh'];
     f.enter(files);
@@ -270,7 +270,7 @@ test('P3 T-428 external same-scope native re-entry invalidates retained readers 
     assert.throws(() => getWorkspaceSnapshot(f.root, 'git_auto', true, [], generation), /planned-source scope changed/u);
 });
 
-test('P3 T-428 unavailable native entry digest never becomes empty visibility authority', t => {
+test('unavailable native entry digest never becomes empty visibility authority', t => {
     const f = scopeEntryFixture(t);
     f.enter(['bin/release.sh']);
     const original = hashes.fileSha256;

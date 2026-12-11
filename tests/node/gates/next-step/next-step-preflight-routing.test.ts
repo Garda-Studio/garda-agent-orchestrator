@@ -1041,7 +1041,7 @@ describe('gates/next-step preflight routing', () => {
         const text = formatNextStepText(result);
 
         assert.equal(result.next_gate, 'manual-scope-selection', result.reason);
-        // T-403: an operator decision carries only the read-only reopen preview, never an unscoped classify.
+        // An operator decision carries only the read-only reopen preview, never an unscoped classify.
         assert.deepEqual(result.commands.map(entry => entry.label), [SAFE_EXIT_LABEL]);
         assert.match(result.reason, /cannot safely infer/u);
         assert.match(result.reason, /Candidate dirty paths/u);
@@ -1061,7 +1061,7 @@ describe('gates/next-step preflight routing', () => {
         const text = formatNextStepText(result);
 
         assert.equal(result.next_gate, 'manual-scope-selection', result.reason);
-        // T-403: an operator decision carries only the read-only reopen preview, never an unscoped classify.
+        // An operator decision carries only the read-only reopen preview, never an unscoped classify.
         assert.deepEqual(result.commands.map(entry => entry.label), [SAFE_EXIT_LABEL]);
         assert.ok(result.reason.includes('docs/legacy-dirty.md'));
         assert.equal(text.includes('gate classify-change'), false);

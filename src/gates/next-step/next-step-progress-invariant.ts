@@ -4,7 +4,7 @@ import type { NextStepCommand, NextStepStatus } from './next-step';
 import { PARENT_SOURCE_PREREQUISITES_REASON } from '../parent-audit/parent-audit-source-prerequisites-reason';
 
 /**
- * T-403: the no-dead-end invariant of the navigator. A BLOCKED answer must carry a command that can move the task on
+ * The no-dead-end invariant of the navigator. A BLOCKED answer must carry a command that can move the task on
  * (an agent command: not a read-only diagnostic, not operator-only, not the safe-exit preview itself), unless its step is
  * one of two explicit, justified exemptions, named by a marker the producing route sets (`decision`) or, for gates whose
  * producers all share one purpose, by the lists below. The safe-exit preview never counts as progress: it is the fallback the

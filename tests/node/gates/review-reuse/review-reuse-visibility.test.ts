@@ -16,7 +16,7 @@ const mockProvenance = {
     routing_event_sha256: 'c'.repeat(64)
 };
 
-describe('Review Trust Summary Visibility (T-071)', () => {
+describe('Review Trust Summary Visibility', () => {
     test('surfaces REUSED marker when all reviews are reused', () => {
         const entries = [
             {

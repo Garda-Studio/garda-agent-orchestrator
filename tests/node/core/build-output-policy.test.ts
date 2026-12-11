@@ -8,7 +8,7 @@ import { DEFAULT_UNTRACKED_BUILD_OUTPUT_REGEXES, filterBuildOutputScopePaths,
 import { runGit } from '../../../src/core/git-helpers';
 import { validatePathsConfig } from '../../../src/schemas/config-artifacts-core';
 
-test('T-404 managed build defaults and schema validation share the runtime contract', () => {
+test('managed build defaults and schema validation share the runtime contract', () => {
     const template = JSON.parse(fs.readFileSync(path.resolve('template/config/paths.json'), 'utf8'));
     assert.deepEqual(template.untracked_build_output_regexes, DEFAULT_UNTRACKED_BUILD_OUTPUT_REGEXES);
     assert.deepEqual(validatePathsConfig(template).untracked_build_output_regexes, DEFAULT_UNTRACKED_BUILD_OUTPUT_REGEXES);
@@ -18,7 +18,7 @@ test('T-404 managed build defaults and schema validation share the runtime contr
     }
 });
 
-test('T-404 preserves staged deletion and exact Git path components in build filtering', () => {
+test('preserves staged deletion and exact Git path components in build filtering', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-output-policy-'));
     try {
         runGit(root, ['init']);
@@ -36,7 +36,7 @@ test('T-404 preserves staged deletion and exact Git path components in build fil
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('T-404 preserves both tracked endpoints of staged rename inside build directories', () => {
+test('preserves both tracked endpoints of staged rename inside build directories', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-output-rename-'));
     try {
         runGit(root, ['init']);

@@ -2097,7 +2097,7 @@ describe('gates/next-step quality checklist routing', () => {
         assert.deepEqual(fs.readFileSync(artifactPath), refreshedArtifact);
     });
 
-    it('keeps T-839-derived ACTION_REQUIRED checklist findings ahead of full-suite and review routing', () => {
+    it('keeps ACTION_REQUIRED checklist findings ahead of full-suite and review routing', () => {
         const repoRoot = makeTempRepo();
         writeWorkflowConfig(repoRoot, {
             fullSuiteEnabled: true,

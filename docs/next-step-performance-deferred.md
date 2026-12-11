@@ -1,7 +1,8 @@
 # Deferred next-step optimizations
 
-Round 6b supersedes the original P2, P3 and P5 deferral decisions. This document
-describes the implemented boundaries and the remaining concrete fallback cases.
+This document describes the implemented next-step performance boundaries, which
+supersede the original P2, P3 and P5 deferral decisions, and the remaining
+concrete fallback cases.
 Within an invocation, consumers may share one checked observation, provided the
 A1 final dependency check rejects changed inputs before output and effects.
 Quality derivations are recomputed from checked inputs in each invocation.
@@ -131,10 +132,10 @@ parsing and reduction now use the existing checked per-invocation observations.
 The shared dependency recorder and loaded-code identity remain for their other
 consumers, including authenticated closed-cycle and terminal summaries.
 
-## Superseded Round 6 decisions
+## Superseded deferral decisions
 
 The original P2/P3/P5 deferrals described consumers that repeatedly acquired
-implicit inputs and checked freshness independently. Round 6b replaces those
+implicit inputs and checked freshness independently. The implemented design replaces those
 premises with authenticated invocation observations, immutable derivations and the
 final dependency check described above. Those original deferrals do not apply to
 the implemented work. Cross-call reuse still requires current byte and identity

@@ -1489,7 +1489,7 @@ describe('gates/next-step strict decomposition', () => {
         seedRulePack(repoRoot, TASK_ID, 'POST_PREFLIGHT', path.join(reviewsRoot(repoRoot), `${TASK_ID}-task-mode.json`), preflightPath);
         assert.equal(resolveNextStep({ taskId: TASK_ID, repoRoot }).next_gate, 'strict-decomposition-split-routing');
         assert.equal(listSplitRequiredWip({ repoRoot, taskId: TASK_ID }).manifests.length, 1);
-        // Field round 3: the parent is edited again after its suspension; the matching manifest must not hide it.
+        // Field case: the parent is edited again after its suspension; the matching manifest must not hide it.
         fs.writeFileSync(path.join(repoRoot, 'src', 'app.ts'), 'export const value = 3;\n', 'utf8');
         const queue = fs.readFileSync(queuePath, 'utf8');
         const refused = materializeDecompositionChildren({ repoRoot, taskId: TASK_ID, cliPrefix: 'node bin/garda.js' });

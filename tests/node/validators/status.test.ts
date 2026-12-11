@@ -2041,7 +2041,7 @@ test('getStatusSnapshot surfaces protected-manifest INVALID and blocks readyForT
 });
 
 /* ------------------------------------------------------------------ */
-/*  formatStatusSnapshotCompact (T-019)                               */
+/*  formatStatusSnapshotCompact                                       */
 /* ------------------------------------------------------------------ */
 
 test('formatStatusSnapshotCompact emits single line when ready', () => {

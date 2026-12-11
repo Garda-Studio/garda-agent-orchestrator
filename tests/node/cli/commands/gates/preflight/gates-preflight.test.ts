@@ -1832,7 +1832,7 @@ describe('cli/commands/gates — preflight', () => {
     });
 
     it('classify-change requires no declared review for an empty diff', { concurrency: false }, () => {
-        // OP-042: declared lanes review a diff. An empty diff has nothing to read, so it closes
+        // Declared lanes review a diff. An empty diff has nothing to read, so it closes
         // through audited no-op evidence instead of an unreachable review or test selection.
         const repoRoot = createTempRepo();
         const outputPath = path.join(repoRoot, 'preflight-declared-zero-diff.json');

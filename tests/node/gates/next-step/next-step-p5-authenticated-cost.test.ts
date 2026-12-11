@@ -8,7 +8,7 @@ import { createAuthenticatedNextStepHistoryFixture, completeAuthenticatedHistory
 import { appendMandatoryTaskEvent } from '../../../../src/gate-runtime/task-events';
 import { assertP5ActiveBudget, assertP5HistoryGrowth, assertP5NoIndex, assertP5ProcessBudget, measureP5, p5Differences, readP5AddedHistory, type P5Sample } from './next-step-p5-cost-fixture';
 
-test('P5 T-451-2-3/T-451-3 authenticated active, required-review, DONE and drift routes', { timeout: 600_000 }, async t => {
+test('authenticated active, required-review, DONE and drift routes', { timeout: 600_000 }, async t => {
     const active: P5Sample[] = [];
     const fixture = await createAuthenticatedNextStepHistoryFixture(1, 1, state => {
         const sample = measureP5('active-review', 'native-one-cycle', () => resolveNextStep(state));
@@ -22,7 +22,7 @@ test('P5 T-451-2-3/T-451-3 authenticated active, required-review, DONE and drift
             assertP5ActiveBudget(sample); assertP5ProcessBudget(sample, 18, 13);
         }
     });
-    await t.test('T-451-2-3 current authenticated review routes avoid catalog acquisition/enumeration', () => {
+    await t.test('current authenticated review routes avoid catalog acquisition/enumeration', () => {
         for (const sample of [...active, required]) assertP5NoIndex(sample);
     });
     await completeAuthenticatedHistoryFixture(fixture);
@@ -44,20 +44,20 @@ test('P5 T-451-2-3/T-451-3 authenticated active, required-review, DONE and drift
     assert.equal(longer.result.status, 'DONE', longer.result.reason);
     const stable = (sample: P5Sample) => ({ ...sample.result, generated_utc: '<time>' });
     assert.deepEqual(stable(longer), stable(done), 'History-only growth must preserve the entire terminal navigation result');
-    await t.test('T-451-2-3 DONE uses authenticated materialized projection without report/index work', () => {
+    await t.test('DONE uses authenticated materialized projection without report/index work', () => {
         for (const sample of [done, longer]) {
             assert.equal(sample.measurement.work.terminal_materialized_projection_selected, 1);
             assertP5ProcessBudget(sample, 10, 8);
             assertP5ActiveBudget(sample); assertP5NoIndex(sample);
         }
     });
-    await t.test('T-451-3 DONE history grows by one canonical pass; non-history work has zero growth', () => {
+    await t.test('DONE history grows by one canonical pass; non-history work has zero growth', () => {
         assertP5HistoryGrowth(done, longer, historyInput);
     });
     fs.appendFileSync(path.join(fixture.repoRoot, fixture.files[0]), 'export const p5Drift = true;\n');
     const drift = measureP5('post-done-drift', '126-extra-notes', () => resolveNextStep(fixture));
     assert.equal(drift.result.next_gate, 'post-done-drift', drift.result.reason);
-    await t.test('T-451-2-3 source drift keeps projection authentication without history/index work (RED on base)', () => {
+    await t.test('source drift keeps projection authentication without history/index work (RED on base)', () => {
         assert.equal(drift.measurement.work.terminal_materialized_projection_selected, 1);
         assertP5ProcessBudget(drift, 10, 8);
         assertP5ActiveBudget(drift); assertP5NoIndex(drift);

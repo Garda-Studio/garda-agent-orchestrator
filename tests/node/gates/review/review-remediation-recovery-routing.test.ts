@@ -762,7 +762,7 @@ describe('review remediation selective recovery routing', () => {
             },
             requiredReviews: { code: true, test: true },
             reviewExecutionPolicyMode: 'strict_sequential' as const,
-            // Field T-014-2-F1: a test fix changed the code review's coverage contract, so its reuse was rejected.
+            // Field case: a test fix changed the code review's coverage contract, so its reuse was rejected.
             reusableReceipts: [{ review_type: 'code', reuse_status: 'REJECTED' as const, findings_satisfied: false,
                 reason: 'reused review coverage contract does not match the current review context' }]
         };
@@ -816,7 +816,7 @@ describe('review remediation selective recovery routing', () => {
             return rehashDelta(delta);
         };
         const periodic = modePolicy.max_consecutive_delta_reviews;
-        // Field T-014-2-F1: the code review's periodic FULL must not take the test review's own DELTA away.
+        // Field case: the code review's periodic FULL must not take the test review's own DELTA away.
         const parent = withAssessment(makeDelta('structural_test', 'code'), periodic);
         const options = { taskId: TASK_ID, currentReviewType: 'code',
             classification: { source: 'delta' as const, delta: parent, profilePolicySnapshot,

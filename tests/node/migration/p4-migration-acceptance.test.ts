@@ -31,7 +31,7 @@ after(() => {
     }
 });
 
-test('P4/T-441 §8.1–4: real old PASS remains authenticated and readable without rewriting history', { timeout: 180_000 }, () => {
+test('§8.1–4: real old PASS remains authenticated and readable without rewriting history', { timeout: 180_000 }, () => {
     const project = createProject(root, old, 'pass');
     prepare(project);
     succeeds(select(project));
@@ -73,7 +73,7 @@ test('P4/T-441 §8.1–4: real old PASS remains authenticated and readable witho
 });
 
 for (const baseline of BASELINES) {
-    test(`P4/T-441 §8.3,6: ${baseline} broad FAILED narrows without attribution; only the materialize step reruns the broad command once`, { timeout: 180_000 }, () => {
+    test(`§8.3,6: ${baseline} broad FAILED narrows without attribution; only the materialize step reruns the broad command once`, { timeout: 180_000 }, () => {
         const project = createProject(root, baseline === BASELINES[0] ? old : tagged, 'broad-failed');
         prepare(project);
         // 9cc56c65 predates mandatory selections and cannot admit this opaque broad runner.
@@ -140,7 +140,7 @@ for (const baseline of BASELINES) {
     });
 }
 
-test('P4/T-457: reset and real re-entry cannot inherit the earlier test selection', { timeout: 180_000 }, () => {
+test('reset and real re-entry cannot inherit the earlier test selection', { timeout: 180_000 }, () => {
     const project = createProject(root, tagged, 'reset');
     prepare(project);
     assert.equal(loadTaskFullSuiteConfig(project.root, TASK).selection.status, 'missing');
@@ -160,7 +160,7 @@ test('P4/T-457: reset and real re-entry cannot inherit the earlier test selectio
     assert.doesNotMatch(premature.output, /FULL_SUITE_VALIDATION_PASSED/u);
 });
 
-test('P4/T-441: a failed own target cannot be dropped while migrating to a new selection', { timeout: 180_000 }, () => {
+test('a failed own target cannot be dropped while migrating to a new selection', { timeout: 180_000 }, () => {
     const project = createProject(root, old, 'own-failed');
     fs.writeFileSync(path.join(project.root, project.sourcePath), 'exports.total = (a, b) => a - b;\n');
     prepare(project);
@@ -198,7 +198,7 @@ test('P4/T-441: a failed own target cannot be dropped while migrating to a new s
     assert.deepEqual(fs.readFileSync(failureOutputPath), failureOutput, 'own-failure raw evidence also survives recovery');
 });
 
-test('P4/T-441 §8.5: an old active task without execution identity gets an own-test selection route', { timeout: 180_000 }, () => {
+test('§8.5: an old active task without execution identity gets an own-test selection route', { timeout: 180_000 }, () => {
     const project = createProject(root, old, 'no-execution');
     succeeds(cli(project, ['workflow', 'set', '--target-root', project.root, '--full-suite-command', OWN_COMMAND,
         '--operator-confirmed', 'yes', '--operator-confirmed-at-utc', new Date().toISOString()]));
@@ -222,7 +222,7 @@ test('P4/T-441 §8.5: an old active task without execution identity gets an own-
     assert.equal(ownRunCount(project), 2, 'missing old identity requires a new own-test process, not reuse of the old PASS');
 });
 
-test('P4/T-441: selecting the old project command offers executable own-test reselection', { timeout: 180_000 }, () => {
+test('selecting the old project command offers executable own-test reselection', { timeout: 180_000 }, () => {
     const project = createProject(root, tagged, 'project-command');
     prepare(project);
     succeeds(select(project, BROAD_COMMAND));
@@ -234,7 +234,7 @@ test('P4/T-441: selecting the old project command offers executable own-test res
     assert.doesNotMatch(next, /operator.*(?:decision|confirmation).*required/iu);
 });
 
-test('P4/T-441: interrupted update exception rolls back real materialization without losing old evidence', { timeout: 300_000 }, () => {
+test('interrupted update exception rolls back real materialization without losing old evidence', { timeout: 300_000 }, () => {
     const project = createProject(root, old, 'update-exception');
     prepare(project);
     succeeds(select(project));
@@ -250,7 +250,7 @@ test('P4/T-441: interrupted update exception rolls back real materialization wit
     succeeds(gate(project, 'next-step', ['--as-json']));
 });
 
-test('P4/T-441: actual killed update retains a verified snapshot and permits safe rollback or routed refusal', { timeout: 300_000 }, () => {
+test('actual killed update retains a verified snapshot and permits safe rollback or routed refusal', { timeout: 300_000 }, () => {
     const project = createProject(root, old, 'update-crash');
     enter(project);
     const before = retainedBytes(project);
@@ -274,7 +274,7 @@ test('P4/T-441: actual killed update retains a verified snapshot and permits saf
     }
 });
 
-test('P4/T-441 §8.2: a damaged old execution artifact cannot become reusable PASS', { timeout: 180_000 }, () => {
+test('§8.2: a damaged old execution artifact cannot become reusable PASS', { timeout: 180_000 }, () => {
     const project = createProject(root, tagged, 'tampered');
     prepare(project);
     succeeds(select(project));
@@ -292,7 +292,7 @@ test('P4/T-441 §8.2: a damaged old execution artifact cannot become reusable PA
     assert.doesNotMatch(output, /"gate"\s*:\s*"(?:completion-gate|human-commit)"/u);
 });
 
-test('P4/T-406,T-408: focused packed upgrade preserves active owner and continues real Node tests', { timeout: 300_000 }, () => {
+test('focused packed upgrade preserves active owner and continues real Node tests', { timeout: 300_000 }, () => {
     const packed = packRuntime(root, candidate);
     assert.match(fs.readFileSync(path.join(packed.root, 'docs/configuration.md'), 'utf8'), /task_test_validation.*full_suite_validation/u,
         'the packed publication must include the current T-457 configuration migration note');
@@ -332,7 +332,7 @@ test('P4/T-406,T-408: focused packed upgrade preserves active owner and continue
 });
 
 for (const shape of ['python', 'opaque'] as const) {
-    test(`P4/T-406,T-408: ${shape} project shape resumes an old active task through native own-test execution`, { timeout: 180_000 }, () => {
+    test(`${shape} project shape resumes an old active task through native own-test execution`, { timeout: 180_000 }, () => {
         if (shape === 'python') succeeds(command('python', ['--version'], root));
         const project = createProject(root, old, `shape-${shape}`, false, shape);
         prepare(project);
@@ -354,7 +354,7 @@ for (const shape of ['python', 'opaque'] as const) {
     });
 }
 
-test('P4/T-441 §8.1,7: old failed test review continues remediation and preserves the passed code lane', { timeout: 420_000 }, async () => {
+test('§8.1,7: old failed test review continues remediation and preserves the passed code lane', { timeout: 420_000 }, async () => {
     const project = createProject(root, old, 'failed-review');
     prepare(project);
     succeeds(select(project));
@@ -408,7 +408,7 @@ test('P4/T-441 §8.1,7: old failed test review continues remediation and preserv
         'migration must not synthesize a review or replay the passed lane');
 });
 
-test('P4/T-450-1-F1: native legacy entry plus actual update retains the same accepted task owner', { timeout: 300_000 }, () => {
+test('native legacy entry plus actual update retains the same accepted task owner', { timeout: 300_000 }, () => {
     const project = createProject(root, old, 'legacy-update', true);
     enter(project);
     const before = parseCanonicalActiveTaskQueue(fs.readFileSync(path.join(project.root, 'TASK.md'), 'utf8')).rows;

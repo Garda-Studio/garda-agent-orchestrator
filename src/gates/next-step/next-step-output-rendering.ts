@@ -58,7 +58,7 @@ export interface RenderNextStepOutputParams {
     decision?: NextStepRouteDecision | null;
 }
 
-/** The single output builder: every answer passes the T-403 no-dead-end invariant here. */
+/** The single output builder: every answer passes the no-dead-end invariant here. */
 export function renderNextStepOutput(rawParams: RenderNextStepOutputParams): NextStepResult {
     const params = applyNextStepSafeExit(rawParams);
     return {

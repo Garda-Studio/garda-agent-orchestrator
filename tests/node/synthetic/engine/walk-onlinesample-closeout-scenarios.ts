@@ -11,7 +11,7 @@ const TASK = 'T-WALK';
 const CARD = 'docs/tasks/consent.md';
 const LANES = ['code', 'db', 'security', 'refactor', 'api', 'performance', 'test'];
 
-/** OP-038: acceptance criteria must survive FULL, DELTA and retained FULL evidence through native closeout. */
+/** Acceptance criteria must survive FULL, DELTA and retained FULL evidence through native closeout. */
 export function onlineSampleCloseoutScenario(): WalkScenario {
     const manifest = structuredClone(STACK_MANIFESTS.find(item => item.id === 'spring-maven')!);
     const suite = manifest.suites[0];

@@ -465,7 +465,7 @@ function replaceAllAtPathBoundary(source: string, search: string, replacement: s
     return source.replace(new RegExp(`${escaped}(?![\\p{L}\\p{N}_-])`, 'giu'), () => replacement);
 }
 
-// For testing: reset cached values (not exported at module level).
+// Test hook: resets the cached home directory and user name.
 export function _resetCachedValues(): void {
     cachedHomedir = null;
     cachedUsername = null;

@@ -36,7 +36,7 @@ async function runGate(step: WalkStep, argv: string[]): Promise<boolean> {
 }
 
 /**
- * OnlineSample T-032 (GitHub Copilot): at the clean BASELINE_ONLY preflight the pre-implementation route said only
+ * Field case: at the clean BASELINE_ONLY preflight the pre-implementation route said only
  * "implement the planned files", so the agent wrote the test and the fix together and could no longer record RED.
  * The modeled agent does what the route says: given the expected-red guidance it writes only the failing test,
  * otherwise it writes the test and the fix together as in the field. With planned files (entered with

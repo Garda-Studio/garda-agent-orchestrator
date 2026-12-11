@@ -121,7 +121,7 @@ describe('parseNpmPackageSpec', () => {
 
     it('returns null for Windows absolute paths', () => {
         assert.equal(parseNpmPackageSpec('C:\\Users\\pkg'), null);
-        assert.equal(parseNpmPackageSpec('X:/workspace/pkg'), null);
+        assert.equal(parseNpmPackageSpec('C:/work/pkg'), null);
     });
 
     it('returns null for file: protocol', () => {

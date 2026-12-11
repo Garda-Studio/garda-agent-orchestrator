@@ -13,7 +13,7 @@ const header = '| ID | Status | Priority | Area | Title | Assignee | Updated | P
 const active = '| T-LEGACY | IN_PROGRESS | P1 | migration | Continue accepted work | agent:legacy | 2026-11-05 | balanced | keep \\| escaped note |';
 const closed = '| T-CLOSED | DONE | P2 | migration | Historical task | agent:previous | 2026-11-04 | balanced | never reopen |';
 
-test('P4/T-450-1-F1: alignment keeps every accepted headerless legacy owner and row field', () => {
+test('alignment keeps every accepted headerless legacy owner and row field', () => {
     const input = `# Project tasks\n\nKeep user prose.\n\n${header}${active}\n${closed}\n\n## Local planning\nKeep this too.\n`;
     const before = parseCanonicalActiveTaskQueue(input);
     assert.deepEqual(before.rows.map(row => row.taskId), ['T-LEGACY', 'T-CLOSED'], 'legacy input must be accepted before alignment');
@@ -27,7 +27,7 @@ test('P4/T-450-1-F1: alignment keeps every accepted headerless legacy owner and 
     assert.match(output, /## Local planning\nKeep this too[.]/u);
 });
 
-test('P4/T-441 §8.8: canonical active and closed tasks retain status through alignment', () => {
+test('§8.8: canonical active and closed tasks retain status through alignment', () => {
     const input = `# Project tasks\n\n## Active Queue\n\n${header}${active}\n${closed}\n\n## Local planning\nKeep prose.\n`;
     const output = buildTaskContentWithExistingQueue(template, input)!;
     const rows = parseCanonicalActiveTaskQueue(output).rows;
@@ -36,7 +36,7 @@ test('P4/T-441 §8.8: canonical active and closed tasks retain status through al
     assert.match(output, /Keep prose[.]/u);
 });
 
-test('P4/T-450-1-F1: ambiguous legacy queues refuse alignment with a repair route', () => {
+test('ambiguous legacy queues refuse alignment with a repair route', () => {
     for (const input of [`${header}${active}\n${active}\n`, `${header}${active}\n\n${header}${closed}\n`,
         `${header}| T-BROKEN | IN_PROGRESS |\n`]) {
         assert.throws(() => buildTaskContentWithExistingQueue(template, input), /ambiguous.*(?:Fix|Keep).*retry/isu);

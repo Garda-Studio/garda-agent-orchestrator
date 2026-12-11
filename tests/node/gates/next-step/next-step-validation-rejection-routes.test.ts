@@ -238,7 +238,7 @@ test('the inspection retry is bounded: unchanged content or a spent bound become
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-// OnlineSample T-012-1: rejected or missing selected-case executions printed "<task-test-command>" without their claims.
+// Field case: rejected or missing selected-case executions printed "<task-test-command>" without their claims.
 const RECORDED = { command: 'mvn -f backend/pom.xml -pl shipping-module "-Dtest=StubShippingProviderProfileTest" test', commandSource: 'targeted-test',
     cases: [{ source: 'backend/src/test/java/StubShippingProviderProfileTest.java', case_id: "it's excluded outside dev",
         selector: '-Dtest=StubShippingProviderProfileTest' }] };

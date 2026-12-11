@@ -18,7 +18,7 @@ import type { ReviewFindingsValidationArtifact } from '../../../../src/gates/rev
 import type { ReviewFindingsDispositionArtifact } from '../../../../src/gates/review/review-findings-disposition-artifact';
 import type { ReviewCoverageContract } from '../../../../src/gates/review/review-coverage-ledger';
 
-// OP-045: a fresh FULL review recorded an authenticated fix_now failure. Recording it changed the canonical
+// A fresh FULL review recorded an authenticated fix_now failure. Recording it changed the canonical
 // validation obligations, so the navigator refreshed the quality checklist, rebuilt the review context and then
 // asked for a new reviewer of the same unchanged code instead of routing to the fix.
 
@@ -270,7 +270,7 @@ test('a rebuilt-context fix_now failure authorizes the fix beside accepted defer
     assert.match(fixed.title, /Restart failed 'code' review remediation cycle/u);
 });
 
-// OnlineSample T-014-1-2: an API review passed with a deferred finding, the code review failed with a fix_now
+// Field case: an API review passed with a deferred finding, the code review failed with a fix_now
 // finding, and restart-review-cycle refreshed the preflight for the fix. The fix then continued before the code
 // lane was reviewed again. The failed review is bound to the earlier preflight, so the navigator found no current
 // failure and the post-review guard stopped with `commands: []`. The open remediation must keep its restart route.

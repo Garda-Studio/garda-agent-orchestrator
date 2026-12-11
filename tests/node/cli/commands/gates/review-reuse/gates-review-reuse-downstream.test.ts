@@ -399,7 +399,7 @@ describe('cli/commands/gates - review reuse downstream reuse', () => {
         return { repoRoot, buildSecurity };
     }
 
-    it('T-468: a test-only delta does not carry a domain PASS to a review depth the classification did not prescribe', async () => {
+    it('a test-only delta does not carry a domain PASS to a review depth the classification did not prescribe', async () => {
         // The tolerated test-only scope mismatch must not also hide an agent-chosen depth (prescribed here: 2).
         const { repoRoot, buildSecurity } = await testOnlyDeltaAfterDomainPass('T-468-domain-test-delta-depth');
         try {
@@ -424,7 +424,7 @@ describe('cli/commands/gates - review reuse downstream reuse', () => {
         } finally { fs.rmSync(repoRoot, { recursive: true, force: true }); }
     });
 
-    it('T-468: reviewer routing cannot change under a test-only delta reuse', async () => {
+    it('reviewer routing cannot change under a test-only delta reuse', async () => {
         // A different source of truth contradicts the task-mode runtime identity, so no context is built at all.
         const { repoRoot, buildSecurity } = await testOnlyDeltaAfterDomainPass('T-468-domain-test-delta-routing');
         try {

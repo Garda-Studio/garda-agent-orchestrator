@@ -473,7 +473,7 @@ test('review timing trust rejects output artifacts older than reviewer launch wh
     assert.equal(result.message, HIDDEN_REVIEW_TIMING_DISTRUST_MESSAGE);
 });
 
-// ExampleApp T-016-F1: a blocking reviewer launch records delegation start only after the reviewer returned.
+// Field case: a blocking reviewer launch records delegation start only after the reviewer returned.
 const BLOCKING_LAUNCH_TIMING = {
     launch_prepared_at_utc: '2026-05-17T12:48:11.000Z',
     delegation_started_at_utc: '2026-05-17T12:51:38.000Z',

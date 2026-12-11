@@ -516,7 +516,7 @@ jobs:
           CLI="node ${GITHUB_WORKSPACE}/bin/garda.js"
 
           echo "::group::1. Setup (built source checkout)"
-          # T-806 makes compile_gate.command fail closed when project discovery
+          # compile_gate.command fails closed when project discovery
           # cannot prove a compile/build/type-check command. The smoke workspace
           # is synthetic, so seed a tiny project-specific build script before
           # setup and let normal discovery materialize `npm run build`.

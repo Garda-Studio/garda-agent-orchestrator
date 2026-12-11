@@ -54,7 +54,7 @@ function failure(sequence: number, violations: string[]): TimelineEventEntry {
     return event(sequence, 'COMPLETION_GATE_FAILED', { violations });
 }
 
-/** The T-437 shape: reviewed classification, compile, reviews, completion failure, then an identical reclassification. */
+/** The field shape: reviewed classification, compile, reviews, completion failure, then an identical reclassification. */
 function seed(latestOverrides: Record<string, unknown> = {}, betweenEvents: TimelineEventEntry[] = [],
     reviewedEvents: TimelineEventEntry[] = [event(89, 'COMPILE_GATE_PASSED'), event(171, 'REVIEW_GATE_PASSED'), event(175, 'COMPLETION_GATE_FAILED')]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garda-unchanged-reclass-'));

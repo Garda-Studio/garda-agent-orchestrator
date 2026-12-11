@@ -224,7 +224,7 @@ test('validateReviewCoverageLedger handles code operands and reference locations
         ['FAIL', 'LGTM for parser.ts#L88-L90, ship it.'],
         ['FAIL', 'LGTM for parser.ts(88,12), ship it.'],
         ['PASS', 'parseMode reads `everything[0]` before validation.'],
-        // Field case OnlineSample T-012-1-F1: concrete code-heavy evidence with few whitespace-separated words.
+        // Field case: concrete code-heavy evidence with few whitespace-separated words.
         ['PASS', 'isAvailable(String) checks providers.containsKey(normalizeProviderCode(providerCode)).'],
         ['PASS', 'parseMode reads `everything["active"]` before validation.'],
         ['PASS', 'parseMode reads `everything[key]` before validation.'],

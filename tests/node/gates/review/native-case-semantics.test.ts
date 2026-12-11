@@ -645,7 +645,7 @@ test('rejects missing selected-case execution despite exit zero', async t => {
 });
 
 test('a passing run of one command that did not bind a case neither proves nor hides it; a newer failed run still does', async t => {
-    // OnlineSample T-033: one class-level command served the RED/GREEN class case and the checklist method cases.
+    // Field case: one class-level command served the RED/GREEN class case and the checklist method cases.
     const SHARED = 'custom/Набор.case', X = 'Набор::acceptsCard', Y = 'Набор::rejectsCard', RUNNER = 'custom/Набор.runner';
     const repoRoot = createTempRepo(); t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
     const config = path.join(repoRoot, 'garda-agent-orchestrator/live/config');
