@@ -1493,7 +1493,7 @@ export function runClassifyChangeCommand(options: ClassifyChangeCommandOptions):
                 emitMandatoryPreflightFailedEvent(orchestratorRoot, resolvedTaskId, {
                     error: failureMessage,
                     task_intent: String(options.taskIntent || ''),
-                    // T-403: next-step re-offers a protected failure only after this content changed (null fails closed).
+                    // next-step re-offers a protected failure only after this content changed (null fails closed).
                     ...(hasProtectedPreflightRecoverySignal(failureMessage)
                         ? { [PREFLIGHT_CAUSE_WITNESS_FIELD]: computePreflightCauseWitness(repoRoot) }
                         : {}),

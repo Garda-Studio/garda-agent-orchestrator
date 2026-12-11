@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const CI_WORKFLOW_SHA256 = 'd5f8b572a4720a49ad1c6a46242b44e2a73c99b9aff8cc286d12249f4458b93a';
+const CI_WORKFLOW_SHA256 = '319bf45de02cc311af50128241c8a0547077d03d021ace1bf8fc19ca5d5213c0';
 const SELECTOR_SHA256 = '3aee937f85155981782745e4f51263da6ea59420a95e9eba5b88d65fcacdc39a';
 // Accepted common-baseline scripts, including the current coverage commands and the packaging suite watchdog.
 const CI_SCRIPTS_SHA256 = '963a1d4f2d4336b431443916d69e12ce8ab701553effea378c7f3afad54d60a7';

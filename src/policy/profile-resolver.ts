@@ -1267,10 +1267,10 @@ export function resolveEffectivePolicy(
         if (lane.built_in) {
             continue;
         }
-        // T-729-2 records custom-lane profile intent in review_catalog_policy.
-        // Task/scope selection and immutable lifecycle snapshots are owned by
-        // T-729-3, so the compatibility effective policy must not expose a
-        // custom lane as selected before that boundary exists.
+        // Custom-lane profile intent is recorded in review_catalog_policy.
+        // Task/scope selection and immutable lifecycle snapshots own lane
+        // selection, so the compatibility effective policy must not expose a
+        // custom lane as selected.
         reviewPolicy[lane.id] = false;
     }
     const reviewFindingPolicyResolution = resolveReviewFindingPolicy(

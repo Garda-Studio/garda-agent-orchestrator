@@ -845,9 +845,9 @@ function classifyFromBaseline(options: {
 }
 
 /**
- * Pure T-979-37 classification boundary. It deliberately does not select or rerun
- * review lanes: T-979-38 maps this result to the snapshotted rerun policy and
- * T-979-40 integrates that policy with recovery routing.
+ * Pure classification boundary. It deliberately does not select or rerun
+ * review lanes: the snapshotted rerun policy maps this result, and recovery
+ * routing applies that policy.
  */
 export function classifyReviewRemediationDelta(
     options: ClassifyReviewRemediationDeltaOptions

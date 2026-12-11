@@ -93,7 +93,7 @@ export interface FailedGateRecovery {
     reason: string;
     label?: string;
     command?: string;
-    /** T-403: the recorded cause is gone in the current files; the caller re-offers the failed classification. */
+    /** The recorded cause is gone in the current files; the caller re-offers the failed classification. */
     resolvedFailure?: boolean;
 }
 
@@ -136,7 +136,7 @@ function resolveBundleRootForNextStep(repoRoot: string): string {
 }
 
 /**
- * T-403 live re-evaluation of a protected classification failure (OP-056). The cause is gone only when, with the inputs
+ * Live re-evaluation of a protected classification failure. The cause is gone only when, with the inputs
  * classify-change itself uses, the workflow-config files match the task-mode baseline again, the protected manifest
  * matches (or none exists) and no protected path is in the current scope. A resolved cause approves nothing: the
  * caller only re-offers classify-change, which runs all of its checks again.

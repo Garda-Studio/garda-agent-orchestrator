@@ -93,7 +93,7 @@ export function toRepoDisplayPath(repoRoot: string, filePath: string): string {
     return normalizePath(path.relative(repoRoot, resolved));
 }
 
-/** No commands, or only the T-403 safe-exit preview the output builder appended. */
+/** No commands, or only the safe-exit preview the output builder appended. */
 export function isOnlySafeExit(commands: readonly NextStepCommand[]): boolean {
     return commands.every(command => command.label === SAFE_EXIT_LABEL);
 }
@@ -112,7 +112,7 @@ export function buildNextStepInstruction(
     result: Pick<NextStepResult, 'status' | 'next_gate' | 'task_id' | 'navigator_command' | 'commands'>
         & Partial<Pick<NextStepResult, 'route_decision' | 'present_artifacts'>> & { reason?: string }
 ): string | null {
-    // The T-403 reopen preview is the operator's read-only fallback, not the route's step: keep the route's own instruction.
+    // The reopen preview is the operator's read-only fallback, not the route's step: keep the route's own instruction.
     if (result.status === 'DONE' || !isOnlySafeExit(result.commands)) return null;
     const rerun = 'then rerun the Navigator.';
     const cliPrefix = result.navigator_command.split(' next-step ')[0] || 'garda';

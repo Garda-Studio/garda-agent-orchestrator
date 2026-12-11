@@ -54,7 +54,7 @@ candidate. Keep the candidate directory ignored or outside the checkout.
    and each release job's build and embedded bootstrap. The other OS's
    conditional provisioning step may be skipped. Rerun attempts, job identities,
   freshness and reviewed workflow/npm-script contracts are checked.
-- Existing `security-evidence.json` is live-reverified through the T-057 adapter
+- Existing `security-evidence.json` is live-reverified through the security-evidence adapter
   for the same candidate, full dependency graph and blocking OSV scan.
 - The canonical local queue must contain one `release/pre-release-go-no-go`
   boundary. Every row before it forms the release lane. A linked non-release

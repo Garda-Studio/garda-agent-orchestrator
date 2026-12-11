@@ -2779,7 +2779,7 @@ export function getScopedDiffMetadataReadiness(options: {
     }
 
     // Only the scoped-diff part of the contract applies to bare metadata. A full contract derivation here counted as
-    // one more review context on every scoped-diff lane step (T-503: security/refactor work budget overruns).
+    // one more review context on every scoped-diff lane step (security/refactor work budget overruns).
     const contractViolations = getScopedDiffMetadataContractViolations({
         contextPath: metadataPath,
         reviewContext: {

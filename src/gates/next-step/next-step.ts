@@ -3617,7 +3617,7 @@ export function resolveNextStepDecisionRoute(
                     && hasAuthenticatedPassedReceiptForLostContext({ repoRoot, reviewsRoot, taskId,
                         reviewType: candidate.reviewType, contextSha256: pin });
             })) return route;
-        // The user-approved restart-review-cycle (operator decision 5) reopens the closed gate itself: it reruns
+        // The user-approved restart-review-cycle reopens the closed gate itself: it reruns
         // preflight and compile before any review-phase write, so the guard no longer refuses its reviews.
         if (route.nextGate === 'restart-review-cycle'
             && route.commands.some((entry) => /\s--review-restart-approved\s/u.test(entry.command))) return route;
@@ -3649,7 +3649,7 @@ export function resolveNextStepDecisionRoute(
             taskIntent: restartTaskIntent
         });
     // classify-change, compile-gate and completion-gate verify the startup evidence files. Lost or corrupt startup
-    // evidence is rebuilt by Garda instead of letting that gate refuse (operator decision 2026-11-04). Evaluated only
+    // evidence is rebuilt by Garda instead of letting that gate refuse. Evaluated only
     // when one of these gates is about to be named, so other routes do no extra work.
     const lostStartupEvidenceRoute = (route: NextStepDecisionRoutePayload): NextStepDecisionRoutePayload => {
         if (!route.nextGate || !(STARTUP_EVIDENCE_VERIFYING_GATES.has(route.nextGate) || route.nextGate === 'restart-coherent-cycle')

@@ -588,8 +588,8 @@ export function validateHistoricalReviewReuseCandidate(options: {
     const documentationReview = options.codeScopeFingerprint.documentation_review;
     const acceptableContextReuseHashes = [
         expectedContextReuseSha256,
-        // Only receipt-bound previous bytes count: a context that a refused build merely saved was never reviewed
-        // (R2-1, T-468). Regenerated documentation contexts are mutable, so they rely on the receipt hashes alone.
+        // Only receipt-bound previous bytes count: a context that a refused build merely saved was never reviewed.
+        // Regenerated documentation contexts are mutable, so they rely on the receipt hashes alone.
         documentationReview
             ? null
             : receiptBoundPreviousReuseSha256
@@ -899,7 +899,7 @@ export function validateHistoricalReviewReuseCandidate(options: {
     const reviewScopeChangedAfterPriorReview = !!expectedReviewScopeSha256
         && !!currentReviewScopeSha256
         && expectedReviewScopeSha256 !== currentReviewScopeSha256;
-    // A tolerated scope mismatch may follow a depth the changed scope prescribes, never one the agent chose (T-468).
+    // A tolerated scope mismatch may follow a depth the changed scope prescribes, never one the agent chose.
     // The reviewer source of truth cannot change inside a task mode; criteria and contracts are checked on every path.
     const currentReviewDepth = options.currentReviewContext?.depth;
     const scopeTolerantDepth = typeof currentReviewDepth === 'number' && (currentReviewDepth === options.prescribedReviewDepth

@@ -176,7 +176,7 @@ Additional provider-relevant test suites:
 | Delegation rules | `garda-agent-orchestrator/live/skills/orchestration/SKILL.md` |
 | Dated native primary sources and probe limits | [Provider client evidence](provider-client-evidence.md) |
 | Explicit client / host / negative-evidence contract | `src/core/provider/provider-client-context.ts`, `tests/node/core/provider-client-context.test.ts` |
-| Execution-path tests (T-011) | `tests/node/gates/shared/provider-workflow-execution.test.ts` |
+| Execution-path tests | `tests/node/gates/shared/provider-workflow-execution.test.ts` |
 | Cross-provider router tests | `tests/node/materialization/cross-provider-router-matrix.test.ts` |
 | Provider compliance tests | `tests/node/validators/provider-compliance.test.ts` |
 | Review capabilities config | `garda-agent-orchestrator/live/config/review-capabilities.json` |

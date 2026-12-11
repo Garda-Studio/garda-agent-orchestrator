@@ -440,7 +440,7 @@ function assertAcceptedNativeIndexContent(
     }
 }
 
-/** OP-066: `git mv` sources recorded by the audited preflight classification (`previous_path`) of an accepted destination. */
+/** `git mv` sources recorded by the audited preflight classification (`previous_path`) of an accepted destination. */
 function readAcceptedRenameSources(
     cwd: string, audit: ReturnType<typeof buildTaskAuditSummary>, acceptedFiles: ReadonlySet<string>
 ): Map<string, string> {

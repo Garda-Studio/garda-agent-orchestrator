@@ -337,7 +337,7 @@ export function resolveCompletedCloseoutRouteFromState(
 
 /**
  * The grouped closeout is pending but its final audit is not PASS. Like the ungrouped final-report blocker, the reported
- * closeout evidence is never rebuilt by an agent: the operator decides its repair, so the route says so (T-403).
+ * closeout evidence is never rebuilt by an agent: the operator decides its repair, so the route says so.
  */
 export function resolveGroupedFollowUpAuditBlockedRoute(blocker: string | null):
     Omit<CloseoutRoutingRoute, 'commands' | 'finalReport'> & { commands: never[] } {

@@ -30,7 +30,7 @@ from provider identity and follow the task's authorized review requirements.
 | Observation date | 2026-10-09 UTC |
 | Source examined | `9cd2020178a2ef7e0e56854830c76d5ab73500cb`, before this instruction correction |
 | Declared session tool | `collaboration.spawn_agent` with `fork_turns="none"`, from the actual session tool schema |
-| Real launch evidence | The preceding owned T-079 code/test reviews used fresh isolated launches, real invocation identities, validated native receipts and post-commit acceptance; owner-local artifacts remain separate from source |
+| Real launch evidence | Earlier code/test reviews used fresh isolated launches, real invocation identities, validated native receipts and post-commit acceptance; owner-local artifacts remain separate from source |
 | Garda runtime | 1.4.4; this is the orchestrator version, not a Codex client version |
 | Local execution platform | Linux, Node.js 24.19.0 |
 | Codex desktop/app version | Unknown; no versioned desktop probe is claimed |
@@ -164,14 +164,14 @@ The following documented examples are distinct from versioned loading/launch pro
 | Probe | Actual observation | What remains unknown |
 | --- | --- | --- |
 | Local Codex CLI | `codex --version`, executable `/opt/codex/bin/codex`, exit 0: `0.159.0-alpha.3`, observed 2026-10-09 UTC on Linux / Node 24.19.0. Startup PATH-alias warning was retained locally. | No conversation, authentication, instruction-loading or delegation probe. This executable's version is not the existing desktop/app version. |
-| Existing Codex session | Actual tool declaration and prior owned T-079 / T-129-1 fresh independent launches with native receipts. App/desktop version unknown. | No general compatibility claim for all Codex surfaces or on-disk profile loading. No foreign receipt import. |
+| Existing Codex session | Actual tool declaration and earlier fresh independent launches with native receipts. App/desktop version unknown. | No general compatibility claim for all Codex surfaces or on-disk profile loading. No foreign receipt import. |
 | Other eight client families | Dated primary documentation only; no installed-client probe performed. | Version, enabled settings, access, native loading, profile/skill discovery and session launch remain unknown. |
 | DeepSeek host selection | Deterministic resolver tests require an explicit concrete known host and preserve the historical provider identity. | No standalone DeepSeek-client loading or launch claim; reported unsupported/unavailable host operations are refused. |
 
 Fixture assertions, parsed documents and reported versions never become native
 `PASS`. These unknowns require future versioned probes on available platforms;
 Windows/macOS and hosted CI are not part of this local evidence. Native profile
-emission (T-132), skill/discovery work (T-131/T-133), migration (T-187) and remaining
+emission, skill/discovery work, migration and remaining
 native adapter/config integration are separate scopes. No paid conversation, dummy
 review, automatic fallback or changed user model/access setting is authorized here.
 

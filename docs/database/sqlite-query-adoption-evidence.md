@@ -1,6 +1,6 @@
 # SQLite Query Adoption Evidence
 
-Status: T-1000-4 benchmark record, 2026-08-03.
+Status: benchmark record of the query adoption stage, 2026-08-03.
 
 The measurements below compare canonical file readers and the derived SQLite
 query boundary in the same Node process and worktree. Each warm result uses 10
@@ -11,7 +11,7 @@ cross-machine latency claims.
 
 | Field | Value |
 |---|---|
-| Base Git revision | `799669a3` plus the T-1000-4 worktree |
+| Base Git revision | `799669a3` plus the query adoption changes |
 | OS | Microsoft Windows 11 Home 10.0.26200 (build 26200) |
 | CPU | Intel Core Ultra 9 275HX |
 | Storage | NVMe Samsung SSD 990 PRO 4TB |
@@ -44,7 +44,7 @@ compatible, ready, generation-current, source-current catalog may serve the
 aggregate. Missing, stale, changed, locked, incompatible, or corrupt catalogs
 select the canonical fallback.
 
-The original T-1000-4 capture retained the decision metric (p95) but not the
+The original capture retained the decision metric (p95) but not the
 sample medians. The acceptance thresholds below are p95 thresholds, so this
 record does not reconstruct or invent missing median values. Future benchmark
 captures should retain medians as diagnostics in addition to the required p95.
