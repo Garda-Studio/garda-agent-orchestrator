@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import * as path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { inspectDisposableAuthority } from '../../../src/lifecycle/cleanup/owned-disposable-artifact-inventory';
 import { readErasureQueue, resolveErasureSelection, TaskErasureReadSnapshot } from '../../../src/lifecycle/cleanup/task-erasure-selection';
 import { createWip, makeWipRepo, preview, writeQueue } from './cleanup-wip-fixtures';
 
-// T-485: Garda writes `⬜ DRAFT` rows for out-of-scope follow-ups. Queue inventory readers treat them as inactive rows
+// Garda writes `⬜ DRAFT` rows for out-of-scope follow-ups. Queue inventory readers treat them as inactive rows
 // (like TODO without a journal) instead of refusing the whole queue with "unknown status".
 describe('DRAFT queue rows in cleanup readers', () => {
     let root: string;
@@ -26,15 +24,6 @@ describe('DRAFT queue rows in cleanup readers', () => {
         assert.equal(blockers.some(blocker => blocker.code === 'ACTIVE_TASK'), false);
         draftQueue('🟦 MAYBE');
         assert.throws(() => readErasureQueue(new TaskErasureReadSnapshot(root)), /unknown status: T-CLEAN-2/u);
-    });
-
-    it('disposable artifact authority accepts a DRAFT row without a journal', () => {
-        draftQueue();
-        const bundle = path.join(root, 'garda-agent-orchestrator');
-        const snapshot = inspectDisposableAuthority(root, bundle, 'T-CLEAN-1', []);
-        assert.deepEqual(snapshot.blockers, []);
-        draftQueue('🟦 MAYBE');
-        assert.throws(() => inspectDisposableAuthority(root, bundle, 'T-CLEAN-1', []), /unknown status/u);
     });
 
     it('WIP cleanup preview stays READY beside a DRAFT row', () => {

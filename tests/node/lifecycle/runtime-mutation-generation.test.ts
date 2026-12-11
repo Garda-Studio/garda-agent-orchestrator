@@ -255,36 +255,6 @@ const WRITER_COVERAGE_EDGES = Object.freeze({
         edgeSourcePath: 'src/materialization/install/install-filesystem-stage.ts',
         edgeMarker: 'withLifecycleRuntimeMutationGenerationForPath('
     },
-    disposableRegistration: {
-        candidatePath: 'src/lifecycle/cleanup/owned-disposable-artifact-registration.ts',
-        ownerPath: 'src/lifecycle/cleanup/owned-disposable-artifact-registration.ts',
-        edgeSourcePath: 'src/lifecycle/cleanup/owned-disposable-artifact-registration.ts',
-        edgeMarker: 'withLifecycleRuntimeMutationGeneration('
-    },
-    disposableJournal: {
-        candidatePath: 'src/lifecycle/cleanup/owned-disposable-artifact-journal.ts',
-        ownerPath: 'src/lifecycle/cleanup/owned-disposable-artifact-journal.ts',
-        edgeSourcePath: 'src/lifecycle/cleanup/owned-disposable-artifact-journal.ts',
-        edgeMarker: 'withLifecycleRuntimeMutationGeneration('
-    },
-    disposableRemoval: {
-        candidatePath: 'src/lifecycle/cleanup/owned-disposable-artifact-removal.ts',
-        ownerPath: 'src/lifecycle/cleanup/owned-disposable-artifact-journal.ts',
-        edgeSourcePath: 'src/lifecycle/cleanup/owned-disposable-artifact-removal.ts',
-        edgeMarker: 'withOwnedDisposableRetirementMutation('
-    },
-    disposableRecovery: {
-        candidatePath: 'src/lifecycle/cleanup/owned-disposable-artifact-recovery.ts',
-        ownerPath: 'src/lifecycle/cleanup/owned-disposable-artifact-journal.ts',
-        edgeSourcePath: 'src/lifecycle/cleanup/owned-disposable-artifact-recovery.ts',
-        edgeMarker: 'withOwnedDisposableRecoveryMutation('
-    },
-    disposableRecoveryStateMachine: {
-        candidatePath: 'src/lifecycle/cleanup/owned-disposable-artifact-recovery-mutation.ts',
-        ownerPath: 'src/lifecycle/cleanup/owned-disposable-artifact-journal.ts',
-        edgeSourcePath: 'src/lifecycle/cleanup/owned-disposable-artifact-journal.ts',
-        edgeMarker: 'createOwnedDisposableRecoveryMutation('
-    },
     scratchRegistration: {
         candidatePath: 'src/lifecycle/cleanup/scratch-writer-ownership.ts',
         ownerPath: 'src/lifecycle/cleanup/scratch-writer-ownership.ts',
@@ -303,26 +273,6 @@ const NON_CANONICAL_MUTATION_CAPABILITIES = Object.freeze({
     'src/core/auth/protected-coherent-scope.ts': {
         sourceMarker: "'garda-private', 'coherent-scope'",
         boundary: 'Git-private authenticated receipt and append rollback outside the six toxin roots'
-    },
-    'src/lifecycle/cleanup/owned-disposable-artifact-inventory.ts': {
-        sourceMarker: 'inventoryDisposableTree(',
-        boundary: 'read-only transitive bounded disposable inventory and owner proof reads; mutation entrypoints are classified separately'
-    },
-    'src/lifecycle/cleanup/owned-disposable-artifact-preview.ts': {
-        sourceMarker: 'inspectOwnedDisposableArtifact(',
-        boundary: 'read-only transitive disposable selection and owner preview reads; mutation entrypoints are classified separately'
-    },
-    'src/lifecycle/cleanup/owned-disposable-artifact-recovery-authority.ts': {
-        sourceMarker: 'inspectOwnedDisposableArtifactOwner(',
-        boundary: 'read-only transitive authenticated retained retirement authority reads; mutation entrypoints are classified separately'
-    },
-    'src/lifecycle/cleanup/owned-disposable-artifact-recovery-progress.ts': {
-        sourceMarker: 'readOwnedDisposableRetirementProgress(',
-        boundary: 'read-only transitive authenticated retirement progress reads; mutation entrypoints are classified separately'
-    },
-    'src/lifecycle/cleanup/owned-disposable-artifact-recovery-snapshot.ts': {
-        sourceMarker: 'readOwnedDisposableArtifactRecoveryProgress(',
-        boundary: 'read-only transitive bounded recovery snapshot reads; mutation entrypoints are classified separately'
     },
     'src/lifecycle/cleanup/task-erasure-preview.ts': {
         sourceMarker: 'collectTaskScopedArtifactInventory(',
@@ -455,65 +405,10 @@ const ROOT_WRITER_COVERAGE = Object.freeze({
 } as const);
 
 const JOURNAL_OWNER_PATTERN = /(?:withLifecycleRuntimeMutationGeneration(?:ForPath)?|beginRuntimeMutationGeneration)/u;
-// T-438 audited be35bac6's diagnostic text and legacy hook-name deltas; writer ownership is unchanged.
-// Audited 478a4f54's blocking append error-cause propagation; writer ownership and journal semantics are unchanged.
-// Round 6/6b audit since 7c41a217: review-artifact changes affect checked reads only.
-// Merge 5705a5a3 retires guides through existing contained removal, rollback and lifecycle ownership.
-// Install mode/text and update reporting retain their existing writer and generation owners.
-// 2026-10-27 A+B audit: Q4 private-cache writer removed; verified index adds no writers.
-// 2026-10-28 independent rule-refresh audit: 115 bounded files / 27 edges; new report store owns backup/report writes.
-// 2026-11-03 compile cache audit: 116 bounded files / 27 edges; the weekly Node compile cache reset writes only the user cache;
-// update-availability-source only reads the bundle version from the now mutation-capable bundle sync module.
-// 2026-11-03 update diagnostics and cache audit: 117 bounded files / 27 edges; progress writes only to stderr;
-// busy cache rename errors remain advisory and update reporting excludes them from console warnings.
-// 2026-11-05 audit: compact review serialization retains its existing owner. Task-owned and legacy review-copy
-// cleanup now owns its mutation journal; include that writer in the sealed surface (118 files / 28 edges).
-// 2026-11-05 snapshot cost audit: 118 bounded files / 28 edges; no writer or journal owner changes. The contained
-// directory walk inspects the bound chain before each creation instead of before each component, the temporary file is
-// inspected once before the identity check unless a mode copy needs it, and the update snapshot skips copying bundle
-// items that the sync backup replaces right afterwards (createRollbackSnapshot stays inside its generation journal).
-// 2026-11-06 read-reuse audit: review-artifacts.ts only shares already admitted bytes and their hash with other readers
-// of the same identity-checked file; no writer, journal owner or mutation edge changes.
-// 2026-11-07 CI audit since aa4243f5: the only bounded delta is migration snippet matching.
-// It reads current/legacy wording through a new uncached helper; all 28 writer edges and journals remain unchanged.
-// 2026-11-08 audit since 63f6b36f: 118 bounded files / 28 edges; only review-artifacts.ts changed. Read scopes in one
-// invocation share one captured review generation and defer its final check to invocation exit. The write guard now
-// checks that generation and any active barrier against a live realpath of the reviews directory. No writer, journal
-// owner or mutation edge changes.
-// 2026-11-14 fix-ci1 audit since e3269edf: 119 bounded files / 28 journal edges. Frozen review projections
-// only brand checked reads; migration warnings keep report/backup writes in rule-refresh-report-store;
-// both update callers add a read-only manual-selector preflight. Review, update-apply, rollback and report
-// writers retain their existing journal owners. All changed files and owner paths were reviewed.
-// 1.4.4 audit from 96111910 to ef836f3a: 119 bounded files and 28 journal edges. Only task-events-io.ts
-// changed in the seal. The optional synchronous guard checks the queue while the task-event lease is held.
-// The task-event writer still begins its generation before the lease, aborts unwritten or duplicate appends,
-// and settles persisted writes after releasing the task-event lease. Aggregate publication follows that lease.
-// Outside this source seal, grouped lane and queue recovery uses the queue and recoverable-file transaction locks,
-// and report staging and restoration use completion finalization. Grouped lineage and DONE still delegate to
-// the existing task-event journal owner.
-// 1.4.4 protected entry audit: 123 bounded files and 31 journal edges. Task-mode writes through
-// the review journal, timeline append and cadence publication share the task-event journal,
-// and the authenticated coherent-scope receipt and its rollback stay in Git-private state.
-// The update guard adds a read-only preflight. Bundle apply checks it under the lifecycle lock
-// before starting the existing mutation journal. The 124-file surface retains the 31 writer edges.
-// T-473 audit: entry recording and validation evaluation append mandatory task events through
-// task-events-io.ts. The review, completion and navigation baseline checks are readers.
-// The bounded surface now includes the baseline writer (125 files and 33 journal edges).
-// The terminal TASK.md update preflight reads the queue and timeline and formats reset guidance.
-// Bundle apply still owns the same journal boundary and the writer edges are unchanged.
-// 6d31a42a shares realpath observations and parsed review reads. b2dacbdb rejects DRAFT at task entry.
-// Both changes retain the same 125 bounded files and 33 journal edges.
-// 1.4.4 setup audit: uninstall recognizes legacy Claude allowlist entries through the existing
-// project-settings cleanup. The 125 bounded files, 62 mutation candidates and 33 journal edges are unchanged.
-// 1.4.4 retained task-test result audit: canonical publication and missing-result restoration
-// use the existing lifecycle generation wrapper for runtime/reviews. Full-suite timeline appends
-// still delegate to task-events-io.ts. Cleanup changes only the retention policy and candidate
-// selection for existing journaled removal and compression paths. The seal covers
-// 126 bounded files, 63 mutation candidates and 36 journal edges.
-// 1.4.4 linked-worktree update rollback: update.ts keeps the bytes of the commit guard hook outside the
-// root-relative snapshot and writes them back through the existing contained writer when the update rolls back.
-// No writer, journal owner or edge was added.
-const BOUNDED_MUTATION_SURFACE_SHA256 = 'b9fe018188227a697d2efe463471937b4ae178cb358124e114c3f1c6b082c40f';
+// Digest of every source file in the bounded lifecycle mutation surface. A change to any of these files needs a
+// writer-audit review: every mutation-capable file must still name its journal owner or an explicit non-toxin
+// boundary in this file. Update this digest only after that review.
+const BOUNDED_MUTATION_SURFACE_SHA256 = '30ef16bffc56105a1d1f64eab57334378854e2ad6be7711c8b1ef2f231f9552c';
 const READ_ONLY_FS_OPERATIONS = new Set([
     'access', 'accessSync', 'close', 'closeSync', 'exists', 'existsSync',
     'fstat', 'fstatSync', 'lstat', 'lstatSync', 'open', 'opendir', 'opendirSync',
