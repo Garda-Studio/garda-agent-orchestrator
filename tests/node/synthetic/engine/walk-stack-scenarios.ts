@@ -130,8 +130,10 @@ export function stackScenario(manifest: StackManifest, archetype: number, mode: 
                 applyStackEdits(root, suites.map(suite => stackSourceEdit(suite, 5, true))); repaired = true; return true;
             }
             if (archetype === 7 && gate === 'test-first-expected-failure') {
+                // Simple TDD contract: after the fix the same gate asks for GREEN, the same command without --expect-failure.
+                const green = /GREEN is missing for the recorded RED/u.test(steps.at(-1)?.reason ?? '');
                 for (const invocation of invocations) await run(['run-intermediate-command', '--task-id', 'T-WALK',
-                    '--command-source', 'targeted-test', '--command', invocation.command, '--expect-failure',
+                    '--command-source', 'targeted-test', '--command', invocation.command, ...(green ? [] : ['--expect-failure']),
                     ...stackSelectedCases(invocation).flatMap(claim => ['--selected-case', JSON.stringify(claim)]),
                     '--preflight-path', BUNDLE + '/runtime/reviews/T-WALK-preflight.json', '--repo-root', '.']);
                 return true;
