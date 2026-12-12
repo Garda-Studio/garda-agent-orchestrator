@@ -130,7 +130,7 @@ export function criteriaDoubleContext(id: string, operatorIntent: boolean): Walk
         expectedGates: [...operatorIntent ? [] : ['restart-coherent-cycle'], 'build-review-context', 'required-reviews-check'],
         // The recovery cycle after the lost report repeats the first cycle's steps on the same workspace by design.
         progressBoundary: () => String(builds),
-        disturbanceReason: 'Field case (C6.2.4): after code PASS the operator changes ' + (operatorIntent ? 'confirmed intent' : 'the TASK.md requirement')
+        disturbanceReason: 'R2-1/T-468 (C6.2.4): after code PASS the operator changes ' + (operatorIntent ? 'confirmed intent' : 'the TASK.md requirement')
             + '; the new code context is built, the compile report is lost, and after the recovery next-step names the same code'
             + ' context is built again without any intervening reviewer.',
         prepare: async (root, steps, run) => {
@@ -218,7 +218,7 @@ export function depthDoubleContext(id: string): WalkScenario {
         expectedModes: ['code:FULL', 'test:FULL', 'code:FULL'],
         expectedGates: ['restart-coherent-cycle', 'build-review-context', 'required-reviews-check'],
         progressBoundary: () => String(builds),
-        disturbanceReason: 'Field case (C6.1.3/C6.1.4): after code PASS only the review depth changes; the handshake is lost and after the'
+        disturbanceReason: 'R2-1/T-468 (C6.1.3/C6.1.4): after code PASS only the review depth changes; the handshake is lost and after the'
             + ' coherent restart the code context is built at the new depth, then the compile report is lost and after the recovery'
             + ' next-step names the same code context is built again without any intervening reviewer.',
         execute: async (root, step) => {

@@ -130,7 +130,7 @@ export function staleQualityBaselineSelectionScenario(): WalkScenario {
         edits: [{ path: 'src/app.ts', append: '// Product change.\n' }, { path: 'tests/app.test.ts', append: '// Task regression.\n' }],
         expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL'], enforceReviewExpectations: true,
         expectedGates: ['task-test-selection'],
-        disturbanceReason: 'Field case: the installed live workflow config keeps an older quality baseline than the shipped one while next-step offers the task-test selection.',
+        disturbanceReason: 'T-437: the installed live workflow config keeps an older quality baseline than the shipped one while next-step offers the task-test selection.',
         // After agent-init (which stamps the shipped baseline): the older installation's live config and the
         // protected manifest that installation trusted, before task entry.
         setup: root => {
@@ -195,8 +195,8 @@ export function closeoutEvidenceMistakeScenario(id: typeof T437_DOC_IMPACT_FLAG_
         expectedReviews: { code: 1, test: 1 }, expectedModes: ['code:FULL', 'test:FULL'], enforceReviewExpectations: true,
         expectedFailingGates: [],
         disturbanceReason: flagMistake
-            ? 'Field case: the agent passes the other project-memory flag to doc-impact-gate, then reclassifies the unchanged tree after the completion failure.'
-            : 'General rule: the agent reclassifies the unchanged tree after the review gate passed.',
+            ? 'T-437: the agent passes the other project-memory flag to doc-impact-gate, then reclassifies the unchanged tree after the completion failure.'
+            : 'T-437: general rule, the agent reclassifies the unchanged tree after the review gate passed.',
         configure: () => { mistaken = false; reclassified = false; offeredFlag = ''; seenSteps = []; },
         execute: async (root, step) => {
             if (flagMistake && !mistaken && step.gate === 'doc-impact-gate') {
