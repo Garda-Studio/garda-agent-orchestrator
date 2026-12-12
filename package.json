@@ -117,9 +117,10 @@
     "VERSION"
   ],
   "devDependencies": {
-    "@cyclonedx/cyclonedx-npm": "6.0.1",
+    "@cyclonedx/cyclonedx-npm": "7.0.1",
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.19.17",
+    "ajv": "8.20.0",
     "c8": "^11.0.0",
     "eslint": "^10.3.0",
     "typescript": "^5.9.3",
@@ -127,8 +128,8 @@
   },
   "overrides": {
     "brace-expansion": "5.0.12",
-    "glob": "14.0.2",
-    "minimatch": "11.0.1"
+    "glob": "14.0.9",
+    "minimatch": "11.0.12"
   },
   "c8": {
     "all": true,
