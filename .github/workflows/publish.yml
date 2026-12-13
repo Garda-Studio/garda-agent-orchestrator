@@ -145,6 +145,12 @@ jobs:
           npm install -g npm@11.15.0
           test "$(npm --version)" = "11.15.0"
 
+      - name: Prepare embedded release bundle
+        run: npm run build
+
+      - name: Bootstrap embedded release bundle
+        run: node bin/garda.js bootstrap --destination garda-agent-orchestrator
+
       - name: Run local release proof
         run: npm run release:preflight
 

@@ -39,7 +39,7 @@ const TRUSTED_RELEASE_CI_PROOF_STEP_SHA256 = '6c179f18032c2487f7697a8cec81441bad
 const TRUSTED_RELEASE_CANDIDATE_PACK_STEP_SHA256 = '71b6cc1a398455b0df7347d6e4f50f786da3574b385159db4c5195290a4b1eb6';
 const TRUSTED_RELEASE_PUBLISH_JOB_SHA256 = '52a73a487bda8ff52233db573c1e7aa1f656d7775fac61d9649fe40e0e8acc8f';
 // Bind all release jobs, workflow permissions, and immutable action pins.
-const TRUSTED_RELEASE_WORKFLOW_SHA256 = '045951a7b79f385167198ffd83d9171b8062893697c7adb08bf93e20dc4d32c9';
+const TRUSTED_RELEASE_WORKFLOW_SHA256 = 'fe077e5d88f523cc56713c0b50a88c835a3e95165ccb229c2fd1dd0cbcfc71ec';
 // Bind all manual workflow bytes, including executable scalar comments, while
 // permitting CRLF and canonical quoting of the exact reviewed action pins.
 const TRUSTED_SECRET_WORKFLOW_CONTRACT_SHA256 = 'f4672aff59bc5ab3558f28c670abb360c1b75ddf4d34b72e429c80b7bf40e38b';
