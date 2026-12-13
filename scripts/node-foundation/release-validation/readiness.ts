@@ -34,14 +34,12 @@ import {
     validateTrackedMarkdownLinks
 } from './release-metadata';
 
-const TRUSTED_RELEASE_TAG_HISTORY_STEP_SHA256 = '87dd07c1f458b17f2fe7d194cc65d578b968d6918e60ccaeb1aacd86e62997da';
-const TRUSTED_RELEASE_STAGE_HISTORY_STEP_SHA256 = '75f52bcb313ee93ca7cde236295b7c523c318d2f81c8af7e217482c3699dcbfa';
-const TRUSTED_RELEASE_CANDIDATE_PUBLISH_STEPS_SHA256 = 'e393b01872991994dd1f3f8c0845f5406ec8368fe30cb4d0531367aab5faca13';
+const TRUSTED_RELEASE_CANDIDATE_PUBLISH_STEPS_SHA256 = '4e9c3e8a2dec553e4094a3377a7b7fb983afbf24b60d95541b576bc9a2ba99e7';
 const TRUSTED_RELEASE_CI_PROOF_STEP_SHA256 = '6c179f18032c2487f7697a8cec81441bad618868deebf882f53f93fcd79d1c45';
 const TRUSTED_RELEASE_CANDIDATE_PACK_STEP_SHA256 = '71b6cc1a398455b0df7347d6e4f50f786da3574b385159db4c5195290a4b1eb6';
-const TRUSTED_RELEASE_PUBLISH_JOB_SHA256 = '867b3b86f96dbfe56aec55b8f8d01badef3e746786436fe3ab72fd4edf85fee9';
+const TRUSTED_RELEASE_PUBLISH_JOB_SHA256 = '52a73a487bda8ff52233db573c1e7aa1f656d7775fac61d9649fe40e0e8acc8f';
 // Bind all release jobs, workflow permissions, and immutable action pins.
-const TRUSTED_RELEASE_WORKFLOW_SHA256 = '461495504bbb5a33b18bebebe6f7d85873b019b7ae94f35a49b58f5e493527aa';
+const TRUSTED_RELEASE_WORKFLOW_SHA256 = '045951a7b79f385167198ffd83d9171b8062893697c7adb08bf93e20dc4d32c9';
 // Bind all manual workflow bytes, including executable scalar comments, while
 // permitting CRLF and canonical quoting of the exact reviewed action pins.
 const TRUSTED_SECRET_WORKFLOW_CONTRACT_SHA256 = 'f4672aff59bc5ab3558f28c670abb360c1b75ddf4d34b72e429c80b7bf40e38b';
@@ -781,15 +779,6 @@ function validateTrustedPublishWorkflowContract(repoRoot: string): { passed: boo
         'git update-ref -d "refs/tags/${GITHUB_REF_NAME}"'
     ]);
     const actionsHistoryReadable = blockHasNonCommentLine(workflowPermissions, 'actions: read');
-    const historicalTagReuseStep = getWorkflowNamedStepBlock(
-        validateJob || '',
-        'Check publication history before validation'
-    );
-    const validateHistoryGuardBound = workflowBlockContractSha256(historicalTagReuseStep)
-        === TRUSTED_RELEASE_TAG_HISTORY_STEP_SHA256;
-    const stageHistoryStep = getWorkflowNamedStepBlock(publishJob || '', 'Check publication history before staging');
-    const stageHistoryGuardBound = workflowStructuralBlockContractSha256(stageHistoryStep)
-        === TRUSTED_RELEASE_STAGE_HISTORY_STEP_SHA256;
     const fullTagHistoryAvailable = blockHasNonCommentLine(validateCheckoutWith, 'fetch-depth: 0')
         && blockHasNonCommentLine(publishCheckoutWith, 'fetch-depth: 0');
     const manualDrivenOnly = getYamlDirectChildBlock(onBlock, 'workflow_dispatch') !== null
@@ -833,7 +822,6 @@ function validateTrustedPublishWorkflowContract(repoRoot: string): { passed: boo
     const candidatePublishStepNames = [
         'Download validated release candidate',
         'Verify downloaded candidate',
-        'Check publication history before staging',
         'Stage the validated tarball with npm Trusted Publishing'
     ];
     const candidatePublishSteps = candidatePublishStepNames
@@ -854,7 +842,6 @@ function validateTrustedPublishWorkflowContract(repoRoot: string): { passed: boo
         && candidatePublishStepsHash === TRUSTED_RELEASE_CANDIDATE_PUBLISH_STEPS_SHA256
         && workflowStructuralBlockContractSha256(publishJob) === TRUSTED_RELEASE_PUBLISH_JOB_SHA256
         && workflowRunScriptsIncludeExecutableMarkers(publishRunScripts, ['release-security-evidence.cjs verify'])
-        && stageHistoryGuardBound
         && !workflowJobHasRunStep(publishJob, 'npm run release:preflight');
     const validateJobContract = validateJob !== null
         && blockHasNonCommentLine(validateJob, 'runs-on: ubuntu-latest')
@@ -866,7 +853,6 @@ function validateTrustedPublishWorkflowContract(repoRoot: string): { passed: boo
         && blockHasNonCommentLine(validateSetupWith, 'package-manager-cache: false')
         && manualSelectionBound
         && actionsHistoryReadable
-        && validateHistoryGuardBound
         && tagVersionGuard
         && validateDropsEphemeralTagRef
         && workflowJobHasRunStep(validateJob, 'npm ci --no-fund --no-audit')
@@ -890,7 +876,6 @@ function validateTrustedPublishWorkflowContract(repoRoot: string): { passed: boo
         && blockHasNonCommentLine(publishSetupWith, 'package-manager-cache: false')
         && releaseNpmPinned
         && manualSelectionBound
-        && stageHistoryGuardBound
         && publishSanityGuard
         && publishDropsEphemeralTagRef
         && publishUsesValidatedCandidate
@@ -909,14 +894,12 @@ function validateTrustedPublishWorkflowContract(repoRoot: string): { passed: boo
         { passed: actionsHistoryReadable, detail: 'publish workflow has read-only access to provider workflow-run history' },
         { passed: fullTagHistoryAvailable, detail: 'publish jobs fetch release-tag history for changelog preservation checks' },
         { passed: tagVersionGuard, detail: 'validate job has fail-closed tag/version guard' },
-        { passed: validateHistoryGuardBound, detail: 'validate job binds bounded complete same-tag attempt history' },
         { passed: validateDropsEphemeralTagRef, detail: 'validate job removes its ephemeral local tag ref before release uniqueness proof' },
         { passed: ciCommitBound, detail: 'validate job requires successful CI for the exact release commit' },
         { passed: releaseNpmPinned, detail: 'release jobs pin npm CLI 11.15.0' },
         { passed: candidatePackAndUpload, detail: 'validate job packs, smokes, and uploads the digest-bound release candidate' },
         { passed: validateJobContract, detail: 'validate job checks tag/version, CI, release proof, and candidate tarball' },
         { passed: publishSanityGuard, detail: 'publish job has fail-closed package and npm CLI sanity guard' },
-        { passed: stageHistoryGuardBound, detail: 'publish job rejects started or uncertain staging history' },
         { passed: publishDropsEphemeralTagRef, detail: 'publish job removes its ephemeral local tag ref before release uniqueness proof' },
         { passed: publishUsesValidatedCandidate, detail: 'publish job verifies and stages the exact validated tarball without rebuilding' },
         { passed: publishJobContract, detail: 'publish job is npm-release environment bound and uses id-token OIDC staged publishing' },

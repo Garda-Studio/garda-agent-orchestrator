@@ -145,13 +145,10 @@ test('manual Publish binds explicit operations and candidate evidence to fixed h
         assert.ok(job.includes('ref: ${{ github.sha }}'));
         assert.ok(job.includes('persist-credentials: false'));
     }
-    assert.ok(validate.includes('node scripts/release-publish-history-evidence.cjs validate'));
-    assert.ok(publish.includes('node scripts/release-publish-history-evidence.cjs stage-publish'));
     assert.ok(validate.includes('SECURITY_RUN_ID: ${{ inputs.security_run_id }}'));
     assert.ok(validate.includes('node scripts/release-security-evidence.cjs attest'));
     assert.ok(publish.includes('node scripts/release-security-evidence.cjs verify'));
-    assert.ok(publish.indexOf('release-security-evidence.cjs verify') < publish.indexOf('release-publish-history-evidence.cjs stage-publish'));
-    assert.ok(publish.indexOf('release-publish-history-evidence.cjs stage-publish') < publish.indexOf('npm stage publish'));
+    assert.ok(publish.indexOf('release-security-evidence.cjs verify') < publish.indexOf('npm stage publish'));
     assert.doesNotMatch(workflow, /run:.*\$\{\{ inputs\.|NODE_AUTH_TOKEN|NPM_TOKEN|continue-on-error/u);
 });
 

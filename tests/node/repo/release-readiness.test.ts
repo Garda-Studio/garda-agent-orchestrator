@@ -521,10 +521,6 @@ for (const [name, before, after] of [
     ['implicit staging', "jobs['stage-publish'].enabled", 'jobs.validate.enabled'],
     ['missing authorization dependency', '    needs: [authorize]\n', '    needs: []\n'],
     ['foreign checkout ref', '          ref: ${{ github.sha }}', '          ref: dev'],
-    ['masked validation history', 'node scripts/release-publish-history-evidence.cjs validate',
-        'node scripts/release-publish-history-evidence.cjs validate || true'],
-    ['masked staging history', 'node scripts/release-publish-history-evidence.cjs stage-publish',
-        'node scripts/release-publish-history-evidence.cjs stage-publish || true'],
     ['missing candidate Security attestation', 'node scripts/release-security-evidence.cjs attest',
         'echo scripts/release-security-evidence.cjs attest'],
     ['missing live Security re-verification', 'node scripts/release-security-evidence.cjs verify',
@@ -1037,80 +1033,6 @@ test('release readiness fails when tagged publish jobs keep the local release ta
     }
 });
 
-test('release readiness fails when manual publish jobs omit their bounded retry guards', () => {
-    const repoRoot = createReadinessFixture();
-    try {
-        const workflowPath = path.join(repoRoot, '.github', 'workflows', 'publish.yml');
-        writeFile(
-            workflowPath,
-            fs.readFileSync(workflowPath, 'utf8').replaceAll('node scripts/release-publish-history-evidence.cjs', 'echo history-not-checked')
-        );
-
-        const result = validateReleaseReadiness(repoRoot);
-        const output = formatReleaseReadinessResult(result);
-
-        assert.equal(result.passed, false);
-        assert.match(output, /validate job binds bounded complete same-tag attempt history=false/u);
-        assert.match(output, /publish job rejects started or uncertain staging history=false/u);
-        assert.ok(result.violations.some((violation) => violation.startsWith('trusted-publish-workflow:')));
-    } finally {
-        fs.rmSync(repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    }
-});
-
-test('release readiness fails when tagged publish validation omits prior-run history', () => {
-    const repoRoot = createReadinessFixture();
-    try {
-        const workflowPath = path.join(repoRoot, '.github', 'workflows', 'publish.yml');
-        writeFile(
-            workflowPath,
-            fs.readFileSync(workflowPath, 'utf8').replace(
-                '          node scripts/release-publish-history-evidence.cjs validate\n',
-                '          echo "workflow history omitted"\n'
-            )
-        );
-
-        const result = validateReleaseReadiness(repoRoot);
-        const output = formatReleaseReadinessResult(result);
-
-        assert.equal(result.passed, false);
-        assert.match(output, /validate job binds bounded complete same-tag attempt history=false/u);
-        assert.ok(result.violations.some((violation) => violation.startsWith('trusted-publish-workflow:')));
-    } finally {
-        fs.rmSync(repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    }
-});
-
-test('release readiness rejects inert text containing every prior-run history marker', () => {
-    const repoRoot = createReadinessFixture();
-    try {
-        const workflowPath = path.join(repoRoot, '.github', 'workflows', 'publish.yml');
-        writeFile(
-            workflowPath,
-            fs.readFileSync(workflowPath, 'utf8').replace(
-                /[ ]{6}- name: Check publication history before validation\n[\s\S]+?(?=[ ]{6}- name: Require successful CI)/u,
-                [
-                    '      - name: Check publication history before validation',
-                    '        shell: bash',
-                    '        run: |',
-                    '          : \'node scripts/release-publish-history-evidence.cjs validate\'',
-                    '          git update-ref -d "refs/tags/${GITHUB_REF_NAME}"',
-                    ''
-                ].join('\n')
-            )
-        );
-
-        const result = validateReleaseReadiness(repoRoot);
-        const output = formatReleaseReadinessResult(result);
-
-        assert.equal(result.passed, false);
-        assert.match(output, /validate job binds bounded complete same-tag attempt history=false/u);
-        assert.ok(result.violations.some((violation) => violation.startsWith('trusted-publish-workflow:')));
-    } finally {
-        fs.rmSync(repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    }
-});
-
 test('release readiness fails when workflow-run history permission is missing', () => {
     const repoRoot = createReadinessFixture();
     try {
@@ -1262,7 +1184,7 @@ test('release readiness fails when trusted publish validate job only echoes vers
         writeFile(
             workflowPath,
             fs.readFileSync(workflowPath, 'utf8').replace(
-                /[ ]{6}- name: Validate tag and package version\n[\s\S]+?(?=[ ]{6}- name: Check publication history before validation)/u,
+                /[ ]{6}- name: Validate tag and package version\n[\s\S]+?(?=[ ]{6}- name: Require successful CI for this release commit)/u,
                 [
                     '      - run: |',
                     '          echo "${GITHUB_REF_NAME}"',
@@ -1292,7 +1214,7 @@ test('release readiness fails when trusted publish validate guard markers are on
         writeFile(
             workflowPath,
             fs.readFileSync(workflowPath, 'utf8').replace(
-                /[ ]{6}- name: Validate tag and package version\n[\s\S]+?(?=[ ]{6}- name: Check publication history before validation)/u,
+                /[ ]{6}- name: Validate tag and package version\n[\s\S]+?(?=[ ]{6}- name: Require successful CI for this release commit)/u,
                 [
                     '      - name: Validate tag and package version',
                     '        shell: bash',

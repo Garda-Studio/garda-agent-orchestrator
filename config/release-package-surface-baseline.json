@@ -4,10 +4,10 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "856eb8a3910986c6e8348082f79d3a5b865e213005adab0fef17dedf7ff24b66",
-  "tarballSha256": "8924fa0ba4497c68970afdbbae61521b8ec557af2de8c7aea8293a35b4d787dc",
+  "packedFileManifestSha256": "05ff834fb8e266de430fb440d731db18406de7ffea78c569a108a833740b1ee9",
+  "tarballSha256": "8554297e771561f09ce707e3850a4f56e504f9cae659e45529c402f94e852f8b",
   "tarballSha256ByPlatform": {
-    "win32": "8924fa0ba4497c68970afdbbae61521b8ec557af2de8c7aea8293a35b4d787dc"
+    "win32": "8554297e771561f09ce707e3850a4f56e504f9cae659e45529c402f94e852f8b"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
@@ -18,7 +18,7 @@
     "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
     "MANIFEST.md": "2bb33053d6aca5ac84b67693f8f357d9287b42edf6c0213afa962778d4b745b9",
     "NOTICE": "2673fbe9c004eb83749edf4ee9009315e8140fbc31904d74a4d201b0332e1705",
-    "README.md": "e493b1a1c669c5746951c5e506034ece46e78cc5f1a877e27012e8eb71b615c6",
+    "README.md": "ed429111e83aec364d0abf8082039ea50200ed422198813540293831b2daf37b",
     "SECURITY.md": "ed561e4b42775dfdff979f4a8a860851eecd4b122de5941f5e4b379f4de0fb4e",
     "TRADEMARKS.md": "b83e45e9165be62597e8847644b2dafdcf3a90df6d40cd68ce115e447f5f6cd5",
     "VERSION": "d03d8b268b4171328ac2458ce8ca82d69a1fde38469d4e4faae4f8fa8d8a5e35",
@@ -1504,22 +1504,22 @@
     "docs/database/sqlite-persistence.md": "3978f580d2de9183a09e040a3b914f7c5647b8717d9930e6cfb50b12f6264053",
     "docs/database/sqlite-query-adoption-evidence.md": "1509d773e33d6704ba9a1f3bbf301c019078fadeafb0a18e0b019d12e5f45d26",
     "docs/findings-contracts.md": "1d3de0e220d7fb409d11fb878d0dce6eeff0572f982a1efdd4d8b2567cab5a87",
-    "docs/manual-ci.md": "401f5ef5b7fca2a7f119734b3dd4ffb88eb494bee4844905b92ecf8046542937",
-    "docs/node-platform-foundation.md": "e156c84b070ca8a2dc0be04c6c7ad9704d49c07fb0aa20ef925dd8739bb1e71b",
+    "docs/manual-ci.md": "93f90abab0a33a57eb173da1fa95717912a341094c1b9f51dbccdfbe9e4603d4",
+    "docs/node-platform-foundation.md": "baabe90e025014bba67369c1b14ac59332f4395ecbfe8486331edf963ee627f8",
     "docs/node-runtime-contract.md": "5723f9b245528810af88711b569f6f2320e758b05fe8133d6eb6df5493c0e392",
     "docs/operator-consistency-runbook.md": "fd48f3de1a70cae653464e24afe50143826956792838944a4ffda9122491add0",
     "docs/orchestrator-work-and-isolation.md": "4632ebc674438dbef4932b5be2379f50d423f490a3b38461dd2bc8f8164ec677",
     "docs/parent-task-completion.md": "92f33737668b17bf0a5ade1f726bf493716c976e7dd9e9e7565b083cb7d6f62d",
     "docs/provider-client-evidence.md": "9db71cdcda9f67770ba3177a8d242825104b930707a1914ba7e127819e0be106",
     "docs/providers.md": "9e090ec6a13232957821036970b4d5480064609fda334dfe07bff032ee56c348",
-    "docs/release-readiness.md": "7f8d23501d24e5f3ca66def28a1d9ae69f0da30b62d198016f829e131362bdc7",
-    "docs/run-methods.md": "c9b4afabf47da35c249f2b6a83f3f0353b5af5bf65f5d1cf27cea2897aa61572",
+    "docs/release-readiness.md": "9f985869ac887f646471d9537937f61cf501c4b88fdc2fc3f1fba95c1a7a5d2b",
+    "docs/run-methods.md": "192bf53d6c443b0da31719e3bc98b4dba589ee6afe117f40be56ea5e0c3834c2",
     "docs/sbom.md": "ec0c4630ddabedbc5ecfaa1d1f1ee744eed2c62446c646db866cd85b8e2947af",
     "docs/secret-scanning.md": "ed517585204cdf017153dfcea6403dd00366324943a18836de3ac582fe42305b",
     "docs/task-plan-workflow.md": "b4b06047d62f6e54cbcfa3b5ea34828d9aa1d2040aae6e2e16fcee9325aa3396",
     "docs/threat-model.md": "632cae1d4ff4cfe521b80edce95503ccb0d22a2380f886358c00e3e57fa59c34",
     "docs/work-example.md": "e56465c6286a0980ba8277e2cdaf14d41482150c8c34fd58510d59d6b1a942e2",
-    "package.json": "fde7aaa42f146c6686ced3892c465ea72eec1f66829afa460bc17fe33a9bc538",
+    "package.json": "486efceaf72224d5deeafda9c2cf02f259c360cca85a96ef823b1daf6fcc732b",
     "template/.agents/workflows/start-task.md": "83b3057f3f832b3520a4ce8be13788ca416cd5423f1ec0b70f8a0f1fc38f8907",
     "template/.antigravity/rules.md": "051561e479a60ab7fedee062e4761c1edc9b31184622f56b753bc4cfd2795eac",
     "template/.github/copilot-instructions.md": "2512cd26d1cab2413567f692f15063e4d5144c5a274cda7317a33b0cfc6cbcfb",
@@ -1733,8 +1733,8 @@
   },
   "metrics": {
     "fileCount": 1720,
-    "unpackedSizeBytes": 31049590,
-    "installedSizeBytes": 31055186,
+    "unpackedSizeBytes": 31043821,
+    "installedSizeBytes": 31049417,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1840,5 +1840,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "Removed the unused owned-disposable artifact library and cleaned internal references from packed docs and source comments for the public release."
+  "rationale": "1.4.4 release: README demo links merged from master, development dependency overrides in package.json, and removal of the publication-history guard from the release docs"
 }

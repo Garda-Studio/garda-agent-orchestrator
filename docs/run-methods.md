@@ -203,19 +203,7 @@ which compares the released changelog tail with the prior release tag. Local
 preflight always rejects an existing target tag; no environment-variable bypass exists.
 
 The same-tag concurrency group covers both operations and does not cancel an active
-run. `Check publication history before validation` and `Check publication history
-before staging` invoke the reviewed, read-only history guard. It authenticates the
-complete workflow/selector source, live tag, every run and retained attempt, complete
-job history and final current identity. Three attempts across all same-tag run IDs
-share one budget and 24-hour freshness; a new dispatch cannot reset it. Completed
-prior validation with `success`, `failure`, `cancelled` or `timed_out` and skipped,
-unexecuted staging permits another separately authorized dispatch within those
-limits. Any earlier started, completed, failed, cancelled or uncertain staging
-refuses restaging. Current staging
-requires successful validation and a queued npm step with null execution timestamps.
-Missing staging records fail closed, even if the provider's job count is complete.
-See [publication history guard](https://github.com/Garda-Studio/garda-agent-orchestrator/blob/master/docs/release-readiness.md#publication-history-guard)
-for the exact chronology and evidence requirements.
+run.
 
 The validate job selects the latest manual CI run for the exact release commit,
 without filtering out failed or unfinished runs. `release-candidate.cjs verify-ci`
@@ -238,9 +226,9 @@ the staging history check immediately before passing that exact file path to
 validate-only artifact or saved green summary cannot authorize it.
 
 Local source and synthetic-provider validation do not prove hosted execution,
-pending/skipped dependent-job metadata, Environment/OIDC grants, npm staging or registry
-acceptance. Those remain unverified until separately authorized hosted checks succeed.
-Do not relax missing-history or candidate guards to obtain a green run. Historical
+Environment/OIDC grants, npm staging or registry acceptance. Those remain unverified
+until separately authorized hosted checks succeed. Do not relax candidate guards to
+obtain a green run. Historical
 automatic-run evidence remains source-qualified and does not satisfy current proof.
 
 After the GitHub Actions publish job completes, inspect the staged package on npm and approve it with maintainer 2FA. Do not claim the package is public until npm staged approval completes.

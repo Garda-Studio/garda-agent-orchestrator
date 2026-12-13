@@ -48,8 +48,7 @@ jobs require its success and their explicit selection.
 commit that executed both required scans. Validation packs and smokes one candidate,
 then verifies its bytes and records candidate-bound Security evidence before upload.
 Staging downloads only that run's artifact, verifies the expected name/digest and
-live Security proof again, and checks publication history immediately before npm
-staging. A later staging dispatch validates its own candidate; it cannot consume
+live Security proof again before npm staging. A later staging dispatch validates its own candidate; it cannot consume
 an earlier validate-only artifact as authorization. Both operations share a
 same-tag concurrency group with cancellation disabled.
 
@@ -105,32 +104,9 @@ fixture cannot authorize publication. Discovery and verification share step-leve
 proof is required for either Publish operation; validate-only is not a cheaper
 substitute for candidate release validation.
 
-The Publish workflow invokes `node scripts/release-publish-history-evidence.cjs
-validate` at `Check publication history before validation` and `stage-publish`
-at `Check publication history before staging`. The read-only guard uses the current
-manual tag runner's repository, full SHA, tag, run ID and attempt from GitHub
-environment data. It obtains authenticated GET evidence itself rather than
-accepting a saved summary, verifies the reviewed complete workflow/selector source
-and live tag target, and rechecks current identity before returning.
-
-Retries are limited to three total attempts across every same-tag run ID; a new
-dispatch cannot reset that budget. Evidence must remain within 24-hour freshness.
-Successful
-authorization may be retained within a run, but every contributing attempt and its
-complete job history must be authenticated. Known validation-only failure with
-unexecuted, skipped staging may retry; any earlier executed/failed/cancelled or
-uncertain stage history refuses restaging. The current staging check additionally
-requires successful validation and a queued npm step that has never started.
-Current validation also permits its own strictly unstarted queued stage job;
-queued stage history from an earlier run or attempt is rejected.
-See [publication history guard](release-readiness.md#publication-history-guard)
-for checkpoint names, freshness, source binding and serialization constraints.
-This read-only guard executes no workflow, rerun, artifact upload or publication.
-
 Current source-contract and synthetic-provider tests do not establish hosted
-Actions execution, pending/skipped dependent-job metadata, Environment/OIDC grants,
-npm staging or registry outcomes. Missing stage records and uncertain timestamps
-fail closed; obtain separately authorized hosted evidence before operational use.
+Actions execution, Environment/OIDC grants, npm staging or registry outcomes;
+obtain separately authorized hosted evidence before operational use.
 Historical automatic-run proof is source-qualified history, not current acceptance.
 
 Security accepts the same six dispatch inputs. Its default selects only `npm-audit`

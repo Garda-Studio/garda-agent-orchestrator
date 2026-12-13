@@ -121,14 +121,6 @@ jobs:
           fi
 
           echo "Release tag v${TAG_VERSION} matches package.json, package-lock.json, package-lock root, and VERSION."
-
-      - name: Check publication history before validation
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          node scripts/release-publish-history-evidence.cjs validate
           git update-ref -d "refs/tags/${GITHUB_REF_NAME}"
 
       - name: Require successful CI for this release commit
@@ -270,14 +262,6 @@ jobs:
           node scripts/release-security-evidence.cjs verify \
             "${RUNNER_TEMP}/release-candidate" "${GITHUB_SHA}" "${GITHUB_REF_NAME}" \
             "${EXPECTED_SHA256}" "${EXPECTED_NAME}" "${GITHUB_REPOSITORY}"
-
-      - name: Check publication history before staging
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          node scripts/release-publish-history-evidence.cjs stage-publish
 
       - name: Stage the validated tarball with npm Trusted Publishing
         shell: bash

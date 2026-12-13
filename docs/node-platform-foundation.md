@@ -160,11 +160,10 @@ and no long-lived npm token. Registry acceptance, staged approval and public pro
 must be verified before claiming a public release or attestation.
 
 This source contract and its local synthetic-provider tests do not establish hosted
-Actions execution, pending/skipped job metadata, Environment/OIDC grants or npm registry
+Actions execution, Environment/OIDC grants or npm registry
 outcomes. Obtain separate authorization for those checks. Historical automatic-run
 proof remains source-qualified history, not current release evidence. See the
-[manual release runbook](run-methods.md#81-manual-npm-staged-publish) and
-[publication history guard](release-readiness.md#publication-history-guard).
+[manual release runbook](run-methods.md#81-manual-npm-staged-publish).
 
 ### `npm run release:preflight`
 

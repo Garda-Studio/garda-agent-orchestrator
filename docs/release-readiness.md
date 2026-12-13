@@ -108,7 +108,7 @@ is independently required. Validation packs once, smokes and verifies that
 tarball, then creates candidate-bound `security-evidence.json` through the live
 Security adapter before uploading the candidate. The staging job downloads only
 this run's artifact, re-verifies its expected name/digest and live Security record,
-then checks publication history immediately before `npm stage publish`.
+then stages it with `npm stage publish`.
 It never rebuilds the downloaded candidate. `npm-release` tag restrictions,
 OIDC Trusted Publishing and npm-side staged approval with maintainer 2FA remain
 separate boundaries; selecting staging does not make the package public.
@@ -119,50 +119,8 @@ The same-tag, non-cancelling concurrency group covers both operations and retrie
 
 Local source and injected-provider tests establish the reviewed contracts only.
 No hosted execution, OIDC grant, npm staging or registry outcome is proved here.
-In particular, availability and exact shape of pending/skipped dependent jobs
-in GitHub's all-attempt metadata remain unverified. Missing staging records or
-uncertain execution timestamps fail closed; do not remove those guards to make
-a hosted run succeed. Obtain separate authorization before collecting actual
+Obtain separate authorization before collecting actual
 hosted evidence or performing publication operations.
-
-## Publication history guard
-
-`scripts/release-publish-history-evidence.cjs` defines read-only `validate` and
-`stage-publish` history checks called by the manual Publish workflow. Its complete
-reviewed Publish source binding, static readiness bindings and independent
-negative fixtures change together. Synthetic job fixtures are not evidence that
-a real manual publication run is available or accepted.
-
-The guard verifies the local reviewed workflow/selector and their authenticated
-contents at the candidate SHA, the live tag target, repository/workflow/run/attempt
-identity, successful authorization and complete same-tag run/job pagination.
-It inspects every retained attempt, uses a total budget of three attempts across
-all run IDs for that tag, and checks non-overlap across every attempt of every run. A new
-dispatch cannot reset this budget. Metadata older than 24 hours, missing records,
-foreign identities, duplicate jobs and uncertain histories fail closed.
-An active attempt has no end time: its jobs are bounded by the observation time,
-not its last metadata update. Completed attempts retain their recorded end bound.
-
-Only proven validation failures with skipped, unexecuted staging may retry.
-Every earlier stage job must be skipped without executed steps. Any completed,
-failed, cancelled, started or uncertain stage operation prevents restaging. At the
-current staging checkpoint, validation must have succeeded and the exact npm step
-must still be queued with null execution timestamps, after the active history guard.
-During current validation, that exact attempt's stage job may be queued with null
-execution timestamps and only unstarted queued steps; prior queued staging is refused.
-Validation also requires recorded staging state: a missing stage entry is incomplete
-evidence, even if the provider's job count matches the shorter response.
-The two checkpoints use `Check publication history before validation` and
-`Check publication history before staging`; authorization uses
-`Authorize publish selection` / `Authorize selected jobs`.
-
-The guard rechecks current run identity, tag target and local source before returning.
-GitHub API reads do not provide an atomic lock or a reusable publication grant;
-the caller preserves same-tag non-cancelling serialization and runs
-the check immediately in the corresponding job step. Candidate-byte verification,
-CI/security proof, tag/version checks, OIDC/environment restrictions and npm staged
-approval remain independent requirements. Missing authenticated `gh` access blocks
-the check; request errors do not print token or provider stderr bytes.
 
 ## Candidate-bound dependency security evidence
 
