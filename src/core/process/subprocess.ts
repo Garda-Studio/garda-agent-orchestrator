@@ -1170,7 +1170,8 @@ export function spawnStreamed(command: string, args: string[], options?: SpawnSt
             detached: process.platform !== 'win32'
         };
         if (opts.env) {
-            spawnOpts.env = opts.envMode === 'replace' ? opts.env : { ...process.env, ...opts.env };
+            // Copy: Node's spawn writes NODE_V8_COVERAGE into the passed env object, which may be a frozen recipe snapshot.
+            spawnOpts.env = opts.envMode === 'replace' ? { ...opts.env } : { ...process.env, ...opts.env };
         }
 
         const creationWindowStartUtcMs = performance.timeOrigin + performance.now();

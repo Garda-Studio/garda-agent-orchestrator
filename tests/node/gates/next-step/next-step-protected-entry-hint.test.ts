@@ -69,19 +69,21 @@ describe('gates/next-step protected task-mode entry scope', () => {
         assert.doesNotMatch(unprotected, /--orchestrator-work/u);
     });
 
-    it('explains protected entry scope only for an entry command without the flag', () => {
+    it('explains protected entry scope only for an entry command without the flag', t => {
+        const repoRoot = makeRepo(true);
+        t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
         const route = { reason: 'No TASK_MODE_ENTERED event exists for this task.',
             commands: [{ label: 'Enter task mode', command: 'garda gate enter-task-mode --task-id "T"' }] };
-        const hinted = withProtectedEntryScopeHint(process.cwd(), route);
+        const hinted = withProtectedEntryScopeHint(repoRoot, route);
         assert.match(hinted.reason, /^No TASK_MODE_ENTERED event exists for this task\. If your planned files include protected orchestrator files/u);
         assert.match(hinted.reason, /src\/cli\//u);
         assert.match(hinted.reason, /ask the operator to confirm orchestrator work/u);
         assert.match(hinted.reason, /--orchestrator-work --operator-confirmed yes --operator-confirmed-at-utc/u);
         assert.deepEqual(hinted.commands, route.commands);
         const declared = { ...route, commands: [{ label: 'Enter', command: `${route.commands[0].command} --orchestrator-work` }] };
-        assert.equal(withProtectedEntryScopeHint(process.cwd(), declared), declared);
+        assert.equal(withProtectedEntryScopeHint(repoRoot, declared), declared);
         const other = { ...route, commands: [{ label: 'Load rules', command: 'garda gate load-rule-pack --task-id "T"' }] };
-        assert.equal(withProtectedEntryScopeHint(process.cwd(), other), other);
+        assert.equal(withProtectedEntryScopeHint(repoRoot, other), other);
     });
 
     it('states the protected scope requirement before the first entry call in a source checkout', t => {

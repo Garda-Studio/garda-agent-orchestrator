@@ -19,30 +19,31 @@ function stripAnsi(value: string): string {
 function withColorEnv<T>(env: { NO_COLOR?: string | undefined; FORCE_COLOR?: string | undefined }, action: () => T): T {
     const previousNoColor = process.env.NO_COLOR;
     const previousForceColor = process.env.FORCE_COLOR;
+    const setOrDelete = (key: 'NO_COLOR' | 'FORCE_COLOR', value: string | undefined): void => {
+        if (value === undefined) {
+            delete process.env[key];
+        } else {
+            process.env[key] = value;
+        }
+    };
+    const restore = (): void => {
+        setOrDelete('NO_COLOR', previousNoColor);
+        setOrDelete('FORCE_COLOR', previousForceColor);
+    };
+    setOrDelete('NO_COLOR', env.NO_COLOR);
+    setOrDelete('FORCE_COLOR', env.FORCE_COLOR);
+    let result: T;
     try {
-        if (env.NO_COLOR === undefined) {
-            delete process.env.NO_COLOR;
-        } else {
-            process.env.NO_COLOR = env.NO_COLOR;
-        }
-        if (env.FORCE_COLOR === undefined) {
-            delete process.env.FORCE_COLOR;
-        } else {
-            process.env.FORCE_COLOR = env.FORCE_COLOR;
-        }
-        return action();
-    } finally {
-        if (previousNoColor === undefined) {
-            delete process.env.NO_COLOR;
-        } else {
-            process.env.NO_COLOR = previousNoColor;
-        }
-        if (previousForceColor === undefined) {
-            delete process.env.FORCE_COLOR;
-        } else {
-            process.env.FORCE_COLOR = previousForceColor;
-        }
+        result = action();
+    } catch (error) {
+        restore();
+        throw error;
     }
+    if (result instanceof Promise) {
+        return result.finally(restore) as T;
+    }
+    restore();
+    return result;
 }
 
 async function captureStdout(action: () => void | Promise<void>): Promise<string> {
