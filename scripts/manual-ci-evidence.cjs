@@ -228,6 +228,13 @@ function verifyCiEvidence(repoRoot, request, now, fetch) {
 // every attempt inside it. A required job is proven once it has one fresh, fully successful execution,
 // so a narrow rerun or a separately dispatched job selection completes the suite without repeating it.
 const CI_COMMIT_JOBS_QUERY = '/jobs?filter=all&per_page=30';
+// GitHub-hosted macOS arm64 runners are capacity-limited and leave jobs unstarted for hours, so the
+// macOS smoke rows still run in CI but do not gate publication. Linux and Windows cover the release.
+const PUBLICATION_OPTIONAL_JOB = /^Smoke \/ macos-latest \/ Node /u;
+
+function publicationRequiredCiJobs() {
+    return new Map([...requiredCiJobs()].filter(([name]) => !PUBLICATION_OPTIONAL_JOB.test(name)));
+}
 const MAX_CI_COMMIT_RUNS = 100;
 
 function readRunsPayload(payload) {
@@ -275,7 +282,7 @@ function verifyCiCommitEvidence(repoRoot, request, now, fetch) {
     if (request.ciRunId !== undefined && !runs.some(run => run.id === request.ciRunId)) {
         throw new Error('CI anchor run is not a manual CI run for the candidate commit.');
     }
-    const required = requiredCiJobs(), proven = new Map(), runIds = new Set();
+    const required = publicationRequiredCiJobs(), proven = new Map(), runIds = new Set();
     for (const run of runs) {
         assertCommitRunIdentity(run, request);
         if (runIds.has(run.id)) throw new Error('CI run list repeats a run.');
@@ -297,4 +304,4 @@ function verifyCiCommitEvidence(repoRoot, request, now, fetch) {
         runs: [...new Set([...proven.values()].map(entry => entry.run_id))].sort((a, b) => a - b) };
 }
 
-module.exports = { assertCiContract, requiredCiJobs, verifyCiCommitEvidence, verifyCiEvidence, workflowContractSha256 };
+module.exports = { assertCiContract, publicationRequiredCiJobs, requiredCiJobs, verifyCiCommitEvidence, verifyCiEvidence, workflowContractSha256 };

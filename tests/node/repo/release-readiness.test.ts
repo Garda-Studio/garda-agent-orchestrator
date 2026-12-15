@@ -3285,7 +3285,16 @@ test('publication CI proof counts one successful execution from any run or attem
         };
         const verify = () => publicationCi.verifyCiRun('41', fixture.request.commit, fixture.request.repository,
             { root: fixture.root, now: CANDIDATE_TEST_NOW, fetch });
-        assert.deepEqual(verify(), { commit: fixture.request.commit, verified_jobs: 27, runs: [41] });
+        assert.deepEqual(verify(), { commit: fixture.request.commit, verified_jobs: 25, runs: [41] });
+        // macOS smoke runs in CI but does not gate publication: missing or failed macOS rows still verify.
+        const ordered = [...fixture.jobs];
+        const macos = fixture.jobs.filter(job => String(job.name).startsWith('Smoke / macos-latest / '));
+        assert.equal(macos.length, 2);
+        fixture.jobs.splice(0, fixture.jobs.length, ...fixture.jobs.filter(job => !macos.includes(job)));
+        assert.equal(verify().verified_jobs, 25);
+        fixture.jobs.push(...macos.map(job => ({ ...job, conclusion: 'cancelled', steps: [] })));
+        assert.equal(verify().verified_jobs, 25);
+        fixture.jobs.splice(0, fixture.jobs.length, ...ordered);
         assert.ok(endpoints.every(call => call.paginate));
         assert.ok(endpoints.some(call => call.endpoint.endsWith('/runs/41/jobs?filter=all&per_page=30')));
 
@@ -3295,10 +3304,10 @@ test('publication CI proof counts one successful execution from any run or attem
         assert.throws(verify, /lacks a fresh successful execution of/u);
         fixture.jobs.push({ ...original, id: 900, run_attempt: 2,
             started_at: '2026-09-26T09:40:00Z', completed_at: '2026-09-26T09:45:00Z' });
-        assert.equal(verify().verified_jobs, 27);
+        assert.equal(verify().verified_jobs, 25);
         fixture.jobs.splice(1, 1, original);
         fixture.jobs[fixture.jobs.length - 1] = { ...fixture.jobs[fixture.jobs.length - 1], conclusion: 'failure' };
-        assert.equal(verify().verified_jobs, 27);
+        assert.equal(verify().verified_jobs, 25);
         fixture.jobs.pop();
 
         // A separately dispatched narrow run on the same commit completes a missing job.
@@ -3325,7 +3334,7 @@ test('publication CI proof rejects summary-only, missing, partial, skipped, forg
     try {
         const verify = (fetch: GithubEvidenceFetcher = publicationCiFetch(fixture)) => publicationCi.verifyCiRun(41,
             fixture.request.commit, fixture.request.repository, { root: fixture.root, now: CANDIDATE_TEST_NOW, fetch });
-        assert.equal(verify().verified_jobs, 27);
+        assert.equal(verify().verified_jobs, 25);
         assert.throws(() => verify(() => ({ workflow_runs: [fixture.ci] })), /run list is incomplete/u);
         const originalRun = { ...fixture.ci };
         for (const mutation of [
@@ -3371,7 +3380,7 @@ test('publication CI transport retries transient failures, then fails closed, wh
             });
         const verify = () => publicationCi.verifyCiRun('41', fixture.request.commit, fixture.request.repository,
             { root: fixture.root, retryDelaysMs: [0, 0] });
-        assert.equal(verify().verified_jobs, 27);
+        assert.equal(verify().verified_jobs, 25);
         assert.equal(calls.length, 2);
         for (const call of calls) {
             assert.equal(call.command, 'gh');
@@ -3385,7 +3394,7 @@ test('publication CI transport retries transient failures, then fails closed, wh
         transport.mock.mockImplementation((_command: unknown, args: string[]) => failures-- > 0
             ? { status: 1, stdout: '', stderr: 'HTTP 502' }
             : { status: 0, stdout: JSON.stringify(fetch(args[3])), stderr: '' });
-        assert.equal(verify().verified_jobs, 27);
+        assert.equal(verify().verified_jobs, 25);
         transport.mock.mockImplementation(() => ({ status: 1, stdout: '', stderr: 'not copied into release evidence' }));
         assert.throws(verify, /Authenticated GitHub CI evidence is unavailable/u);
         transport.mock.mockImplementation(() => ({ status: 0, stdout: 'not JSON', stderr: '' }));

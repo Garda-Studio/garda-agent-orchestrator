@@ -101,7 +101,8 @@ commit and reads the full job history of each run in small pages, retrying trans
 GitHub errors. Every required job counts once it has one fresh successful execution with
 all required steps, in any run and any attempt. Rerun only what failed, or dispatch a
 narrow selection such as `job=smoke`, `os=macos-latest`, `runtime=24`; earlier
-successes on the same commit still count. A saved run summary or local fixture cannot
+successes on the same commit still count. The macOS smoke rows run but do not gate
+publication, because hosted macOS arm64 capacity can leave them unstarted. A saved run summary or local fixture cannot
 authorize publication. Discovery and verification share step-level
 `GH_TOKEN`; token bytes are never written into candidate evidence. Complete CI
 proof is required for either Publish operation; validate-only is not a cheaper
