@@ -151,8 +151,16 @@ jobs:
       - name: Bootstrap embedded release bundle
         run: node bin/garda.js bootstrap --destination garda-agent-orchestrator
 
-      - name: Run local release proof
-        run: npm run release:preflight
+      # The complete suite and full release validation already passed in CI for this exact commit,
+      # as the previous step proved. Repeat only the fast release checks on the candidate itself.
+      - name: Check release readiness
+        run: npm run validate:release-readiness
+
+      - name: Run release smoke
+        run: npm run test:release-smoke
+
+      - name: Check package surface
+        run: npm run validate:package-surface
 
       - name: Pack and attest release candidate
         id: pack

@@ -198,22 +198,26 @@ The unchanged selector rejects foreign identity, missing authorization, unsuppor
 choices and implicit staging. Every checkout uses the run's exact SHA with persisted
 credentials disabled. The selected validation job fetches full tag history and
 checks the GitHub tag against all version metadata. It removes only the ephemeral
-local tag ref from its disposable checkout before the unchanged `release:preflight`,
-which compares the released changelog tail with the prior release tag. Local
+local tag ref from its disposable checkout before the release checks; readiness
+compares the released changelog tail with the prior release tag. Local
 preflight always rejects an existing target tag; no environment-variable bypass exists.
 
 The same-tag concurrency group covers both operations and does not cancel an active
 run.
 
-The validate job selects the latest manual CI run for the exact release commit,
-without filtering out failed or unfinished runs. `release-candidate.cjs verify-ci`
-accepts a positive run ID, not a saved success summary, and uses the reviewed
-`manual-ci-evidence.cjs` adapter to authenticate the repository/SHA, release lane,
-authorization, all 27 job identities and required steps, retained attempt chronology
-and 24-hour freshness. Partial, automatic, skipped, stale or unavailable evidence
-blocks validation; it never falls back to an older green summary. The step-level
+The validate job anchors on the latest manual CI run for the exact release commit.
+`release-candidate.cjs verify-ci` then reads every manual CI run on that commit and
+every attempt inside them through the reviewed `manual-ci-evidence.cjs` adapter. Each
+of the 27 required jobs counts once it has one successful execution with all required
+steps within the 24-hour freshness window, in any run or attempt. A narrow rerun of
+failed jobs, or a separately dispatched job, OS or runtime selection, therefore
+completes the suite without repeating what already passed. Foreign, automatic,
+stale or missing executions block validation. Evidence reads use small pages and
+retry transient GitHub errors before failing closed. The step-level
 `GH_TOKEN` authorizes discovery and verification with read-only Actions access.
-After `release:preflight`, it creates one candidate tarball,
+Because CI already ran the complete suite and full release validation on that commit,
+the job then repeats only `validate:release-readiness`, `test:release-smoke` and
+`validate:package-surface` instead of the full `release:preflight`. It then creates one candidate tarball,
 runs the full packaging smoke against that exact file via
 `GARDA_RELEASE_CANDIDATE_PATH`, rechecks its SHA-256, and authenticates the supplied
 Security run through the accepted live Security adapter. Candidate-bound

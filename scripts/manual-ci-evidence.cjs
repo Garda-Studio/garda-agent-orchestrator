@@ -224,4 +224,77 @@ function verifyCiEvidence(repoRoot, request, now, fetch) {
         verified_jobs: latest.size, attempts: [...timelines.keys()].sort((a, b) => a - b) };
 }
 
-module.exports = { assertCiContract, requiredCiJobs, verifyCiEvidence, workflowContractSha256 };
+// Publication evidence is commit-scoped: every manual CI run on the candidate commit counts, and so does
+// every attempt inside it. A required job is proven once it has one fresh, fully successful execution,
+// so a narrow rerun or a separately dispatched job selection completes the suite without repeating it.
+const CI_COMMIT_JOBS_QUERY = '/jobs?filter=all&per_page=30';
+const MAX_CI_COMMIT_RUNS = 100;
+
+function readRunsPayload(payload) {
+    const pages = (Array.isArray(payload) ? payload : [payload]).map(record);
+    if (!pages.length || pages.some(page => !Array.isArray(page.workflow_runs))) throw new Error('CI run list evidence is missing.');
+    const runs = pages.flatMap(page => page.workflow_runs).map(record);
+    if (runs.length > MAX_CI_COMMIT_RUNS || !Number.isSafeInteger(pages[0].total_count) ||
+        pages.some(page => page.total_count !== runs.length)) throw new Error('CI run list is incomplete or unbounded.');
+    return runs;
+}
+
+function assertCommitRunIdentity(run, request) {
+    if (!Number.isSafeInteger(run.id) || run.id <= 0 || run.head_sha !== request.commit ||
+        record(run.repository).full_name !== request.repository) {
+        throw new Error('CI run belongs to another repository or candidate commit.');
+    }
+    if (!['dev', 'main', 'master'].includes(run.head_branch) || run.event !== 'workflow_dispatch' ||
+        !['.github/workflows/ci.yml', '.github/workflows/ci.yml@' + run.head_branch].includes(run.path)) {
+        throw new Error('CI run is not a manually authorized release-lane workflow.');
+    }
+}
+
+function provenJobExecution(job, required, now) {
+    if (job.status !== 'completed' || job.conclusion !== 'success') return false;
+    try {
+        const started = recentTimestamp(job.started_at, now), completed = recentTimestamp(job.completed_at, now);
+        if (started > completed) return false;
+        assertSuccessfulSteps(job, required);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function verifyCiCommitEvidence(repoRoot, request, now, fetch) {
+    if (!/^[a-f0-9]{40}$/u.test(request.commit) || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(request.repository) ||
+        (request.ciRunId !== undefined && (!Number.isSafeInteger(request.ciRunId) || request.ciRunId <= 0)) ||
+        !(now instanceof Date) || !Number.isFinite(now.getTime())) {
+        throw new Error('Invalid CI verification identity or time.');
+    }
+    assertCiContract(repoRoot);
+    const actions = 'repos/' + request.repository + '/actions';
+    const runs = readRunsPayload(fetch(actions + '/workflows/ci.yml/runs?head_sha=' + request.commit +
+        '&event=workflow_dispatch&per_page=30', true));
+    if (request.ciRunId !== undefined && !runs.some(run => run.id === request.ciRunId)) {
+        throw new Error('CI anchor run is not a manual CI run for the candidate commit.');
+    }
+    const required = requiredCiJobs(), proven = new Map(), runIds = new Set();
+    for (const run of runs) {
+        assertCommitRunIdentity(run, request);
+        if (runIds.has(run.id)) throw new Error('CI run list repeats a run.');
+        runIds.add(run.id);
+        const jobIds = new Set();
+        for (const job of readJobsPayload(fetch(actions + '/runs/' + run.id + CI_COMMIT_JOBS_QUERY, true))) {
+            if (!Number.isSafeInteger(job.id) || job.id <= 0 || jobIds.has(job.id) ||
+                job.run_id !== run.id || job.head_sha !== request.commit) throw new Error('CI job identity is duplicate or foreign.');
+            jobIds.add(job.id);
+            if (!required.has(job.name) || proven.has(job.name)) continue;
+            if (provenJobExecution(job, required.get(job.name), now)) {
+                proven.set(job.name, { run_id: run.id, run_attempt: job.run_attempt });
+            }
+        }
+    }
+    const missing = [...required.keys()].filter(name => !proven.has(name));
+    if (missing.length) throw new Error('CI evidence lacks a fresh successful execution of: ' + missing.join(', '));
+    return { commit: request.commit, verified_jobs: proven.size,
+        runs: [...new Set([...proven.values()].map(entry => entry.run_id))].sort((a, b) => a - b) };
+}
+
+module.exports = { assertCiContract, requiredCiJobs, verifyCiCommitEvidence, verifyCiEvidence, workflowContractSha256 };
