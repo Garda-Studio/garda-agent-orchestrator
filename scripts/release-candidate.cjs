@@ -14,6 +14,26 @@ function readJson(filePath) {
     return JSON.parse(fs.readFileSync(filePath, 'utf8'));
 }
 
+// npm 11 runs pack lifecycle scripts in the foreground, so their stdout precedes the
+// --json report. Accept only one complete top-level JSON array, delimited by lines that
+// are exactly "[" and "]"; every field is still checked against the real tarball.
+function parsePackReport(text) {
+    try {
+        return JSON.parse(text);
+    } catch {
+        const lines = text.split(/\r?\n/u);
+        const start = lines.findIndex((line) => line === '[');
+        let end = lines.length - 1;
+        while (end > start && lines[end].trim() === '') end -= 1;
+        if (start < 0 || lines[end] !== ']') throw new Error('npm pack report is not valid JSON.');
+        return JSON.parse(lines.slice(start, end + 1).join('\n'));
+    }
+}
+
+function readPackReport(filePath) {
+    return parsePackReport(fs.readFileSync(filePath, 'utf8'));
+}
+
 function assertRegularFile(filePath) {
     const stat = fs.lstatSync(filePath);
     if (!stat.isFile() || stat.isSymbolicLink()) {
@@ -173,7 +193,7 @@ function main(argv) {
     }
     if (command === 'create' && args.length === 7) {
         const [reportPath, directory, commit, tag, name, version, outputPath] = args;
-        const manifest = createManifest(readJson(reportPath), directory, commit, tag, name, version);
+        const manifest = createManifest(readPackReport(reportPath), directory, commit, tag, name, version);
         fs.writeFileSync(path.join(directory, 'candidate-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
         fs.appendFileSync(outputPath, 'tarball_sha256=' + manifest.tarball_sha256 + '\n' +
             'tarball_name=' + manifest.tarball_name + '\n');
@@ -197,4 +217,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { assertSafeName, createManifest, verifyCiRun, verifyManifest };
+module.exports = { assertSafeName, createManifest, parsePackReport, verifyCiRun, verifyManifest };
