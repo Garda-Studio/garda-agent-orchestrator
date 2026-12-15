@@ -4,10 +4,11 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "05ff834fb8e266de430fb440d731db18406de7ffea78c569a108a833740b1ee9",
-  "tarballSha256": "8554297e771561f09ce707e3850a4f56e504f9cae659e45529c402f94e852f8b",
+  "packedFileManifestSha256": "e9a190cdbf02ad0dfb3dbf2356d47cd867281000595242880a76ca8421820835",
+  "tarballSha256": "cffecd93469120b5887aa00881e7427af6fae773e81178498b2dbb97cd97c81a",
   "tarballSha256ByPlatform": {
-    "win32": "8554297e771561f09ce707e3850a4f56e504f9cae659e45529c402f94e852f8b"
+    "linux": "818feb2f0ed4cdb3d491992d9298b75d2acd5dca0da8b2b560ba32e1507c41e4",
+    "win32": "cffecd93469120b5887aa00881e7427af6fae773e81178498b2dbb97cd97c81a"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
@@ -353,7 +354,7 @@
     "dist/src/core/parent-completion-policy.js": "06ae5d862eabb66a6a52c61f3fbb1059b12f3cbd0fe46641af6dd491ded7995c",
     "dist/src/core/paths.js": "3d402be30842e512472da9cdf2b0dd745f617991dbcf96cfa4ac038e714b21dc",
     "dist/src/core/preflight-code-change.js": "d35fb7dea7dea8a302c676e7eeb2b69a4f15afdb5d1684adb1d0e6fcb0396e76",
-    "dist/src/core/process/subprocess.js": "bee31119b3c0291a87fa898a7bdbbb6bc8d9f9f608c0f42fba74cf6699979afb",
+    "dist/src/core/process/subprocess.js": "e71a405cb029f178a835d56fc16d1855762a42716cd0e945a3e44d65b4ec9658",
     "dist/src/core/project-memory-rollout.js": "3be4f731385e995727a6b7f325aaabfb24d63e277452c8514b6ff1c128041e3f",
     "dist/src/core/project-memory.js": "f2bd612ef0950d34694d9efffdfd08980689231638be076052bd74bab6073f0b",
     "dist/src/core/project-validation-authority.js": "6e6c40e0f287f9599b17c8554029288a75c7cffcd233fbb68bc503a17f9005d6",
@@ -1733,8 +1734,8 @@
   },
   "metrics": {
     "fileCount": 1720,
-    "unpackedSizeBytes": 31043821,
-    "installedSizeBytes": 31049417,
+    "unpackedSizeBytes": 31043953,
+    "installedSizeBytes": 31049549,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1840,5 +1841,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "1.4.4 release: README demo links merged from master, development dependency overrides in package.json, and removal of the publication-history guard from the release docs"
+  "rationale": "1.4.4 release: refresh after the subprocess env-copy fix (dist/src/core/process/subprocess.js changed). Enrolled the linux digest from an independent Node 24.22.3 / npm 11.15.0 pack on Ubuntu (WSL): identical packed-file manifest e9a190cd..., hashes and security metrics; the only tar header difference is bin/garda.js 0755 on POSIX versus 0644 on Windows. The same digest was measured by the ubuntu npm Publish run 49533451652."
 }
