@@ -2895,9 +2895,27 @@ const CANDIDATE_TEST_NOW = new Date('2026-09-26T10:00:00.000Z');
 const CANDIDATE_TEST_REPOSITORY = 'Garda-Studio/garda-agent-orchestrator';
 const publicationCi = require(path.join(process.cwd(), 'scripts/release-candidate.cjs')) as {
     verifyCiRun(runId: string | number, commit: string, repository: string, dependencies?: {
-        root: string; now: Date; fetch: GithubEvidenceFetcher;
-    }): { run_id: number; run_attempt: number; verified_jobs: number; attempts: number[] };
+        root?: string; now?: Date; fetch?: GithubEvidenceFetcher; retryDelaysMs?: number[];
+    }): { commit: string; verified_jobs: number; runs: number[] };
 };
+
+// Commit-scoped publication CI evidence: one run list for the candidate commit, then each run's jobs in small pages.
+function publicationCiFetch(fixture: { request: CandidateReadinessRequest; ci: Record<string, unknown>; jobs: Record<string, unknown>[] },
+    extraRuns: Array<{ run: Record<string, unknown>; jobs: Record<string, unknown>[] }> = []): GithubEvidenceFetcher {
+    const actions = 'repos/' + fixture.request.repository + '/actions';
+    return endpoint => {
+        if (endpoint === actions + '/workflows/ci.yml/runs?head_sha=' + fixture.request.commit + '&event=workflow_dispatch&per_page=30') {
+            const runs = [fixture.ci, ...extraRuns.map(entry => entry.run)];
+            return [{ total_count: runs.length, workflow_runs: runs }];
+        }
+        for (const entry of [{ run: fixture.ci, jobs: fixture.jobs }, ...extraRuns]) {
+            if (endpoint === actions + '/runs/' + String(entry.run.id) + '/jobs?filter=all&per_page=30') {
+                return [{ total_count: entry.jobs.length, jobs: entry.jobs }];
+            }
+        }
+        throw new Error('Unexpected publication CI endpoint: ' + endpoint);
+    };
+}
 
 function candidateQueue(extraRows: string[] = []): string {
     return [
@@ -3256,29 +3274,47 @@ test('candidate readiness accepts recovered upstream failures only after every s
     }
 });
 
-test('publication CI proof rejects failed and reversed retained attempts after authenticating the complete manual matrix', () => {
+test('publication CI proof counts one successful execution from any run or attempt on the candidate commit', () => {
     const fixture = createCandidateReadinessFixture();
     try {
         const endpoints: Array<{ endpoint: string; paginate: boolean }> = [];
-        const prior = { ...fixture.ci };
+        let extraRuns: Array<{ run: Record<string, unknown>; jobs: Record<string, unknown>[] }> = [];
         const fetch: GithubEvidenceFetcher = (endpoint, paginate = false) => {
             endpoints.push({ endpoint, paginate });
-            return endpoint.endsWith('/attempts/1') ? prior : fixture.fetch(endpoint);
+            return publicationCiFetch(fixture, extraRuns)(endpoint, paginate);
         };
         const verify = () => publicationCi.verifyCiRun('41', fixture.request.commit, fixture.request.repository,
             { root: fixture.root, now: CANDIDATE_TEST_NOW, fetch });
-        assert.deepEqual(verify(), { run_id: 41, run_attempt: 1, commit: fixture.request.commit,
-            verified_jobs: 27, attempts: [1] });
-        assert.ok(endpoints.some(call => call.endpoint.endsWith('/jobs?filter=all&per_page=100') && call.paginate));
-        fixture.jobs.push({ ...fixture.jobs[1], id: 900, run_attempt: 2,
+        assert.deepEqual(verify(), { commit: fixture.request.commit, verified_jobs: 27, runs: [41] });
+        assert.ok(endpoints.every(call => call.paginate));
+        assert.ok(endpoints.some(call => call.endpoint.endsWith('/runs/41/jobs?filter=all&per_page=30')));
+
+        // A failed first attempt is superseded by a later successful rerun, and the reverse also counts.
+        const original = fixture.jobs[1];
+        fixture.jobs[1] = { ...original, conclusion: 'failure' };
+        assert.throws(verify, /lacks a fresh successful execution of/u);
+        fixture.jobs.push({ ...original, id: 900, run_attempt: 2,
             started_at: '2026-09-26T09:40:00Z', completed_at: '2026-09-26T09:45:00Z' });
-        Object.assign(fixture.ci, { run_attempt: 2, run_started_at: '2026-09-26T09:40:00Z', updated_at: '2026-09-26T09:50:00Z' });
-        assert.deepEqual(verify().attempts, [1, 2]);
-        fixture.jobs[fixture.jobs.length - 1].conclusion = 'failure';
-        assert.throws(verify, /Latest CI matrix job did not succeed/u);
-        fixture.jobs[fixture.jobs.length - 1].conclusion = 'success';
-        prior.updated_at = '2026-09-26T09:55:00Z';
-        assert.throws(verify, /attempt timelines are reversed or overlapping/u);
+        assert.equal(verify().verified_jobs, 27);
+        fixture.jobs.splice(1, 1, original);
+        fixture.jobs[fixture.jobs.length - 1] = { ...fixture.jobs[fixture.jobs.length - 1], conclusion: 'failure' };
+        assert.equal(verify().verified_jobs, 27);
+        fixture.jobs.pop();
+
+        // A separately dispatched narrow run on the same commit completes a missing job.
+        const moved = fixture.jobs.pop() as Record<string, unknown>;
+        assert.throws(verify, new RegExp('lacks a fresh successful execution of: ' + String(moved.name).replace(/[/.]/gu, '\\$&'), 'u'));
+        extraRuns = [{ run: { ...fixture.ci, id: 43 }, jobs: [{ ...moved, id: 901, run_id: 43 }] }];
+        assert.deepEqual(verify().runs, [41, 43]);
+        extraRuns = [{ run: { ...fixture.ci, id: 43, head_sha: 'b'.repeat(40) }, jobs: [{ ...moved, id: 901, run_id: 43 }] }];
+        assert.throws(verify, /another repository or candidate commit/u);
+        extraRuns = [{ run: { ...fixture.ci, id: 43 }, jobs: [{ ...moved, id: 901, run_id: 41 }] }];
+        assert.throws(verify, /identity is duplicate or foreign/u);
+        extraRuns = [];
+        fixture.jobs.push(moved);
+
+        assert.throws(() => publicationCi.verifyCiRun('44', fixture.request.commit, fixture.request.repository,
+            { root: fixture.root, now: CANDIDATE_TEST_NOW, fetch }), /anchor run is not a manual CI run/u);
     } finally {
         fs.rmSync(fixture.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
@@ -3287,19 +3323,18 @@ test('publication CI proof rejects failed and reversed retained attempts after a
 test('publication CI proof rejects summary-only, missing, partial, skipped, forged and stale success', () => {
     const fixture = createCandidateReadinessFixture();
     try {
-        const verify = (fetch: GithubEvidenceFetcher = fixture.fetch) => publicationCi.verifyCiRun(41,
+        const verify = (fetch: GithubEvidenceFetcher = publicationCiFetch(fixture)) => publicationCi.verifyCiRun(41,
             fixture.request.commit, fixture.request.repository, { root: fixture.root, now: CANDIDATE_TEST_NOW, fetch });
         assert.equal(verify().verified_jobs, 27);
-        assert.throws(() => verify(() => ({ workflow_runs: [fixture.ci] })), /another run, repository or candidate commit/u);
+        assert.throws(() => verify(() => ({ workflow_runs: [fixture.ci] })), /run list is incomplete/u);
         const originalRun = { ...fixture.ci };
         for (const mutation of [
             { id: 42 }, { head_sha: 'b'.repeat(40) }, { repository: { full_name: 'foreign/repo' } },
             { event: 'push' }, { event: 'pull_request' }, { head_branch: 'feature' },
-            { path: '.github/workflows/foreign.yml' }, { conclusion: 'failure' }, { status: 'in_progress' },
-            { updated_at: '2026-09-24T10:00:00Z' }, { updated_at: '2026-09-27T10:00:00Z' }
+            { path: '.github/workflows/foreign.yml' }
         ]) {
             Object.assign(fixture.ci, originalRun, mutation);
-            assert.throws(() => verify(), JSON.stringify(mutation));
+            assert.throws(() => verify(), Error, JSON.stringify(mutation));
         }
         Object.assign(fixture.ci, originalRun);
         const originalJobs = [...fixture.jobs];
@@ -3307,7 +3342,8 @@ test('publication CI proof rejects summary-only, missing, partial, skipped, forg
             [{ ...originalJobs[0], conclusion: 'skipped' }, ...originalJobs.slice(1)],
             [{ ...originalJobs[0], steps: [] }, ...originalJobs.slice(1)],
             [{ ...originalJobs[0], head_sha: 'b'.repeat(40) }, ...originalJobs.slice(1)],
-            [...originalJobs, { ...originalJobs[1], id: 999 }],
+            [{ ...originalJobs[0], completed_at: '2026-09-20T09:00:00Z', started_at: '2026-09-20T08:00:00Z' }, ...originalJobs.slice(1)],
+            [...originalJobs, { ...originalJobs[1] }],
             [...originalJobs.slice(0, -1), { ...originalJobs.at(-1), steps: [{ name: 'Install dependencies', status: 'completed', conclusion: 'success' }] }]
         ]) {
             fixture.jobs.splice(0, fixture.jobs.length, ...jobs);
@@ -3315,38 +3351,45 @@ test('publication CI proof rejects summary-only, missing, partial, skipped, forg
         }
         fixture.jobs.splice(0, fixture.jobs.length, ...originalJobs);
         assert.throws(() => verify(endpoint => endpoint.includes('/jobs')
-            ? [{ total_count: originalJobs.length + 1, jobs: originalJobs }] : fixture.fetch(endpoint)), /history is incomplete/u);
+            ? [{ total_count: originalJobs.length + 1, jobs: originalJobs }] : publicationCiFetch(fixture)(endpoint)), /history is incomplete/u);
         assert.throws(() => verify(() => { throw new Error('Authenticated Actions evidence unavailable (offline control).'); }), /evidence unavailable/u);
     } finally {
         fs.rmSync(fixture.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
 });
 
-test('publication CI transport rejects missing or malformed evidence while pinning host and paginated jobs', t => {
+test('publication CI transport retries transient failures, then fails closed, while pinning host and paginated reads', t => {
     const fixture = createCandidateReadinessFixture();
     try {
         t.mock.timers.enable({ apis: ['Date'], now: CANDIDATE_TEST_NOW });
         const calls: Array<{ command: unknown; args: string[]; options: childProcess.SpawnSyncOptions }> = [];
+        const fetch = publicationCiFetch(fixture);
         const transport = t.mock.method(require('node:child_process'), 'spawnSync',
             (command: unknown, args: string[], options: childProcess.SpawnSyncOptions) => {
                 calls.push({ command, args, options });
-                return { status: 0, stdout: JSON.stringify(fixture.fetch(args[3])), stderr: '' };
+                return { status: 0, stdout: JSON.stringify(fetch(args[3])), stderr: '' };
             });
-        assert.equal(publicationCi.verifyCiRun('41', fixture.request.commit, fixture.request.repository).verified_jobs, 27);
+        const verify = () => publicationCi.verifyCiRun('41', fixture.request.commit, fixture.request.repository,
+            { root: fixture.root, retryDelaysMs: [0, 0] });
+        assert.equal(verify().verified_jobs, 27);
         assert.equal(calls.length, 2);
         for (const call of calls) {
             assert.equal(call.command, 'gh');
             assert.deepEqual(call.args.slice(0, 3), ['api', '--hostname', 'github.com']);
+            assert.deepEqual(call.args.slice(4), ['--paginate', '--slurp']);
             assert.equal(call.options.maxBuffer, 16 * 1024 * 1024);
             assert.equal(call.options.shell, undefined);
             assert.equal(call.options.windowsHide, true);
         }
-        assert.deepEqual(calls[1].args.slice(4), ['--paginate', '--slurp']);
+        let failures = 2;
+        transport.mock.mockImplementation((_command: unknown, args: string[]) => failures-- > 0
+            ? { status: 1, stdout: '', stderr: 'HTTP 502' }
+            : { status: 0, stdout: JSON.stringify(fetch(args[3])), stderr: '' });
+        assert.equal(verify().verified_jobs, 27);
         transport.mock.mockImplementation(() => ({ status: 1, stdout: '', stderr: 'not copied into release evidence' }));
-        assert.throws(() => publicationCi.verifyCiRun('41', fixture.request.commit, fixture.request.repository),
-            /Authenticated GitHub CI evidence is unavailable/u);
+        assert.throws(verify, /Authenticated GitHub CI evidence is unavailable/u);
         transport.mock.mockImplementation(() => ({ status: 0, stdout: 'not JSON', stderr: '' }));
-        assert.throws(() => publicationCi.verifyCiRun('41', fixture.request.commit, fixture.request.repository));
+        assert.throws(verify);
     } finally {
         fs.rmSync(fixture.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }

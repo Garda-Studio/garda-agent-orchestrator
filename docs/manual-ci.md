@@ -94,12 +94,15 @@ latest row or a matrix family without later complete execution is also rejected.
 A rerun cannot expand a partial selection into release coverage; a different selection
 requires a separately authorized dispatch. This validation does not launch a rerun.
 
-Publish candidate validation uses this same authenticated complete-suite adapter.
-Its read-only discovery selects the latest manual CI run ID for the exact SHA without
-filtering for success. `node scripts/release-candidate.cjs verify-ci <ci-run-id>
-<commit-sha> <owner/repo>` then fetches the current run, paginated full job history
-and retained attempts itself. A saved run summary, older green fallback or local
-fixture cannot authorize publication. Discovery and verification share step-level
+Publish candidate validation is commit-scoped instead. Its read-only discovery selects
+the latest manual CI run ID for the exact SHA as an anchor. `node scripts/release-candidate.cjs
+verify-ci <ci-run-id> <commit-sha> <owner/repo>` then lists every manual CI run on that
+commit and reads the full job history of each run in small pages, retrying transient
+GitHub errors. Every required job counts once it has one fresh successful execution with
+all required steps, in any run and any attempt. Rerun only what failed, or dispatch a
+narrow selection such as `job=smoke`, `os=macos-latest`, `runtime=24`; earlier
+successes on the same commit still count. A saved run summary or local fixture cannot
+authorize publication. Discovery and verification share step-level
 `GH_TOKEN`; token bytes are never written into candidate evidence. Complete CI
 proof is required for either Publish operation; validate-only is not a cheaper
 substitute for candidate release validation.
