@@ -208,11 +208,13 @@ run.
 The validate job anchors on the latest manual CI run for the exact release commit.
 `release-candidate.cjs verify-ci` then reads every manual CI run on that commit and
 every attempt inside them through the reviewed `manual-ci-evidence.cjs` adapter. Each
-of the 27 required jobs counts once it has one successful execution with all required
+of the 25 required jobs counts once it has one successful execution with all required
 steps within the 24-hour freshness window, in any run or attempt. A narrow rerun of
 failed jobs, or a separately dispatched job, OS or runtime selection, therefore
 completes the suite without repeating what already passed. Foreign, automatic,
-stale or missing executions block validation. Evidence reads use small pages and
+stale or missing executions block validation. The two macOS smoke rows still run in CI
+but do not gate publication, because hosted macOS arm64 capacity can leave them
+unstarted for hours. Evidence reads use small pages and
 retry transient GitHub errors before failing closed. The step-level
 `GH_TOKEN` authorizes discovery and verification with read-only Actions access.
 Because CI already ran the complete suite and full release validation on that commit,
