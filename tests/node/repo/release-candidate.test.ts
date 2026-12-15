@@ -118,3 +118,26 @@ test('release candidate creation rejects a dishonest or unsafe npm pack report',
         fs.rmSync(fixture.root, { recursive: true, force: true });
     }
 });
+
+test('release candidate creation accepts npm 11 foreground lifecycle output before the pack report and nothing else', () => {
+    const fixture = createTarFixture();
+    try {
+        const report = JSON.stringify(JSON.parse(fs.readFileSync(fixture.reportPath, 'utf8')), null, 2);
+        const create = () => runCandidate([
+            'create', fixture.reportPath, fixture.directory, commit, 'v1.2.3',
+            'garda-agent-orchestrator', '1.2.3', fixture.outputPath
+        ]);
+        fs.writeFileSync(fixture.reportPath, '> garda-agent-orchestrator@1.2.3 prepack\nSCRIPTS_BUILD_REUSE accepted\nRELEASE_CLEAN_WORKTREE_OK\n' + report + '\n');
+        const accepted = create();
+        assert.equal(accepted.status, 0, accepted.stderr);
+        assert.match(accepted.stdout, /RELEASE_CANDIDATE_MANIFEST_CREATED/u);
+        for (const payload of ['SCRIPTS_BUILD_REUSE accepted\n{"name":"garda-agent-orchestrator"}\n',
+            'SCRIPTS_BUILD_REUSE accepted\n' + report + '\ntrailing output\n',
+            'SCRIPTS_BUILD_REUSE accepted\n' + report.slice(0, -2) + '\n']) {
+            fs.writeFileSync(fixture.reportPath, payload);
+            assert.notEqual(create().status, 0, payload);
+        }
+    } finally {
+        fs.rmSync(fixture.root, { recursive: true, force: true });
+    }
+});
