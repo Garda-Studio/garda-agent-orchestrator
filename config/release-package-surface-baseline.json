@@ -4,11 +4,11 @@
     "name": "garda-agent-orchestrator",
     "version": "1.4.4"
   },
-  "packedFileManifestSha256": "e9a190cdbf02ad0dfb3dbf2356d47cd867281000595242880a76ca8421820835",
-  "tarballSha256": "cffecd93469120b5887aa00881e7427af6fae773e81178498b2dbb97cd97c81a",
+  "packedFileManifestSha256": "4428e9001daca35eea157afb2b2729ef32400da73841f756e4cd51985cd9b6fe",
+  "tarballSha256": "2e361b2e07c8c33057a007e49e2401cdade5ab4c547d06db08e9c5baf760cfad",
   "tarballSha256ByPlatform": {
-    "linux": "818feb2f0ed4cdb3d491992d9298b75d2acd5dca0da8b2b560ba32e1507c41e4",
-    "win32": "cffecd93469120b5887aa00881e7427af6fae773e81178498b2dbb97cd97c81a"
+    "linux": "c0f4a27efe309bfab6f156963979a0afe15197223be56e83c42347c081f74554",
+    "win32": "2e361b2e07c8c33057a007e49e2401cdade5ab4c547d06db08e9c5baf760cfad"
   },
   "packedFileSha256": {
     ".gitattributes": "099d1a09ca2f02b2d7d071bcc19fdd2cda5c66f01f133abe9ff9d63294a1055c",
@@ -1505,7 +1505,7 @@
     "docs/database/sqlite-persistence.md": "3978f580d2de9183a09e040a3b914f7c5647b8717d9930e6cfb50b12f6264053",
     "docs/database/sqlite-query-adoption-evidence.md": "1509d773e33d6704ba9a1f3bbf301c019078fadeafb0a18e0b019d12e5f45d26",
     "docs/findings-contracts.md": "1d3de0e220d7fb409d11fb878d0dce6eeff0572f982a1efdd4d8b2567cab5a87",
-    "docs/manual-ci.md": "93f90abab0a33a57eb173da1fa95717912a341094c1b9f51dbccdfbe9e4603d4",
+    "docs/manual-ci.md": "1301345d9992809a5a977780b45a5fca18a00b343be1dec76a8a3b3982677efc",
     "docs/node-platform-foundation.md": "baabe90e025014bba67369c1b14ac59332f4395ecbfe8486331edf963ee627f8",
     "docs/node-runtime-contract.md": "5723f9b245528810af88711b569f6f2320e758b05fe8133d6eb6df5493c0e392",
     "docs/operator-consistency-runbook.md": "fd48f3de1a70cae653464e24afe50143826956792838944a4ffda9122491add0",
@@ -1513,8 +1513,8 @@
     "docs/parent-task-completion.md": "92f33737668b17bf0a5ade1f726bf493716c976e7dd9e9e7565b083cb7d6f62d",
     "docs/provider-client-evidence.md": "9db71cdcda9f67770ba3177a8d242825104b930707a1914ba7e127819e0be106",
     "docs/providers.md": "9e090ec6a13232957821036970b4d5480064609fda334dfe07bff032ee56c348",
-    "docs/release-readiness.md": "9f985869ac887f646471d9537937f61cf501c4b88fdc2fc3f1fba95c1a7a5d2b",
-    "docs/run-methods.md": "192bf53d6c443b0da31719e3bc98b4dba589ee6afe117f40be56ea5e0c3834c2",
+    "docs/release-readiness.md": "5079d3256077360153b3c2a45a3b46c59b4562e067aef4608a1db3df0ec95ab3",
+    "docs/run-methods.md": "1bfb595cd38b54ce7b5f22774768c6971c436ce3344b1485b378937a9a746eac",
     "docs/sbom.md": "ec0c4630ddabedbc5ecfaa1d1f1ee744eed2c62446c646db866cd85b8e2947af",
     "docs/secret-scanning.md": "ed517585204cdf017153dfcea6403dd00366324943a18836de3ac582fe42305b",
     "docs/task-plan-workflow.md": "b4b06047d62f6e54cbcfa3b5ea34828d9aa1d2040aae6e2e16fcee9325aa3396",
@@ -1734,8 +1734,8 @@
   },
   "metrics": {
     "fileCount": 1720,
-    "unpackedSizeBytes": 31043953,
-    "installedSizeBytes": 31049549,
+    "unpackedSizeBytes": 31044690,
+    "installedSizeBytes": 31050286,
     "productionDependencyCount": 0,
     "lifecycleScripts": {
       "postpack": "node scripts/package-legacy-entrypoint-compat.cjs remove",
@@ -1841,5 +1841,5 @@
       "writeFile": 0
     }
   },
-  "rationale": "1.4.4 release: refresh after the subprocess env-copy fix (dist/src/core/process/subprocess.js changed). Enrolled the linux digest from an independent Node 24.22.3 / npm 11.15.0 pack on Ubuntu (WSL): identical packed-file manifest e9a190cd..., hashes and security metrics; the only tar header difference is bin/garda.js 0755 on POSIX versus 0644 on Windows. The same digest was measured by the ubuntu npm Publish run 49533451652."
+  "rationale": "1.4.4 release: refresh after the commit-scoped CI evidence change rewrote three packed docs (docs/manual-ci.md, docs/release-readiness.md, docs/run-methods.md). Enrolled the linux digest from an independent Node 24.22.3 / npm 11.15.0 pack on Ubuntu (WSL): identical packed-file manifest 4428e900..., hashes and security metrics; tar header modes unchanged from the previous audit, where the only difference is bin/garda.js 0755 on POSIX versus 0644 on Windows."
 }
